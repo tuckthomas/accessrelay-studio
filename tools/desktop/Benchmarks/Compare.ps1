@@ -15,6 +15,9 @@ $rows = @(Import-Csv -LiteralPath $Csv | Where-Object {
 } | Sort-Object { [int]$_.Order })
 if (!$rows.Count -or $rows.Count % $BlockSize -or $Control -eq $Candidate -or
     @($rows.Label | Sort-Object -Unique).Count -ne $BlockSize) { throw 'Expected complete matched blocks.' }
+if ($Scenario -eq 'warm' -and @($rows | Group-Object { $_.WaitForForeground -eq 'True' }).Count -gt 1) {
+    throw 'Keep the foreground observation method constant throughout a keyboard comparison.'
+}
 foreach ($label in ($rows.Label | Sort-Object -Unique)) {
     if (@($rows | Where-Object Label -eq $label | Select-Object -ExpandProperty Build -Unique).Count -ne 1) {
         throw 'Expected one build identity per label.'

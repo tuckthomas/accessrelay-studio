@@ -229,6 +229,17 @@ Use it separately if the desktop cannot grant foreground focus. A
 Keep all three labels in the input CSV when comparing any two rows of a
 three-build block. The comparison resamples whole blocks.
 
+For an attended warm keyboard comparison, `-WaitForForeground` permits
+up to three seconds for the first foreground grant after both controls
+become accessible. The observer checks for 150 ms of stable foreground,
+including time already observed while Home loads. Bring only the unique
+Studio verification window from the expected path to the front. Apply the same
+procedure to every label. The observer does not activate windows. It
+checks ownership and foreground again before mouse or keyboard input.
+`ForegroundWaitMs` measures the initial wait. It remains in the timed
+result. Blank means the optional check was never reached. Record the
+activation method and treat an interruption as an incomplete block.
+
 If a run loses foreground focus, preserve that batch including the failure.
 Resume the rotation in a fresh batch from the **beginning** of the interrupted
 block. For example, with seven complete blocks and an interruption in the
@@ -236,6 +247,24 @@ eighth, use `-FirstBlock 8 -Blocks 23` to finish a 30-block series. Keep the
 same binary hashes, display conditions and fixtures. Report all attempts and
 exclude the interrupted block as a unit from paired estimates. Never replace
 a slow result or omit a product failure from the failure rate.
+
+Run the three-build audit outside the timed series. Pass **every** batch
+for the profile, including interrupted ones, and the total number of
+complete blocks expected. With no interruption pass one directory.
+
+```powershell
+$dirs = @('artifacts/benchmarks/runs/warm30', 'artifacts/benchmarks/runs/warmRetry')
+& "$tools/Export-StudioMatrix.ps1" -Directory $dirs -Prefix 'artifacts/benchmarks/warm' -Blocks 30
+& "$tools/Export-StudioMatrix.ps1" -Directory 'artifacts/benchmarks/runs/idle5' -Prefix 'artifacts/benchmarks/visible' -Blocks 5
+```
+
+The attempts file links each ID to its batch, block and selection. Only a
+guarded interruption before sending a key can be excluded automatically.
+The audit checks the rotation, build labels, exits and five-second
+residual recheck. It writes the selected runs, per-build summaries,
+exit totals, paired estimates and, for idle runs, the interval data.
+Use the same prefix for one series only. Check binary hashes separately.
+A version string alone may be shared by distinct local builds.
 
 ## Cold starts after manual restarts
 

@@ -140,16 +140,20 @@ internal static partial class WindowsObserver
     // Both shells can route keyboard input into their embedded browser.
     private static bool Navigate(nint window, Run run)
     {
+        // Preserve why an input was withheld without recording a window, key or process identifier.
+        bool Reject(string reason) { run.InputGuard = reason; return false; }
         GuiInfo info = new() { Size = Marshal.SizeOf<GuiInfo>() };
         int tid = GetWindowThreadProcessId(window, out int pid);
-        if (!GetGUIThreadInfo(run.App == "Xbox" ? 0 : tid, ref info)) return false;
-        return pid == run.Host && GetForegroundWindow() == window
-            && info.Focus != 0 && info.Active == window && (BelongsTo(info.Focus, run.Host)
-                || (run.App == "Xbox" && run.Browser != 0 && BelongsTo(info.Focus, run.Browser)
-                    && GetAncestor(info.Focus, 2) == window))
-            && !new[] { 9, 16, 17, 18, 40, 91, 92 }.Any(k => GetAsyncKeyState(k) < 0)
-            && GetForegroundWindow() == window
-            && SendInput(2, [new() { Type = 1, Key = 9 }, new() { Type = 1, Key = 9, Flags = 2 }], Marshal.SizeOf<Input>()) == 2;
+        if (!GetGUIThreadInfo(run.App == "Xbox" ? 0 : tid, ref info)) return Reject("thread");
+        if (pid != run.Host || GetForegroundWindow() != window) return Reject("foreground");
+        if (info.Focus == 0 || info.Active != window) return Reject("focus");
+        if (!BelongsTo(info.Focus, run.Host) && !(run.App == "Xbox" && run.Browser != 0 &&
+                BelongsTo(info.Focus, run.Browser) && GetAncestor(info.Focus, 2) == window))
+            return Reject("owner");
+        if (new[] { 9, 16, 17, 18, 40, 91, 92 }.Any(k => GetAsyncKeyState(k) < 0)) return Reject("busy");
+        if (GetForegroundWindow() != window) return Reject("changed");
+        return SendInput(2, [new() { Type = 1, Key = 9 }, new() { Type = 1, Key = 9, Flags = 2 }],
+            Marshal.SizeOf<Input>()) == 2 || Reject("dispatch");
     }
 
     [DllImport("user32")] private static extern bool ShowWindowAsync(nint window, int command);
@@ -322,10 +326,17 @@ internal static partial class WindowsObserver
     internal static void CheckHome(nint window, Stopwatch timer, Run run, string content, string from, string to)
     {
         nint browser = 0;
+        nint initialWindow = run.WaitForForeground ? GetForegroundWindow() : 0;
+        double? foregroundSince = null;
         while (timer.Elapsed.TotalSeconds < 30)
         {
             try
             {
+                if (run.WaitForForeground)
+                {
+                    if (GetForegroundWindow() == window) foregroundSince ??= timer.Elapsed.TotalMilliseconds;
+                    else foregroundSince = null;
+                }
                 if (browser == 0 && run.App == "Studio")
                 {
                     if (run.Browser == 0) { Thread.Sleep(20); continue; }
@@ -342,6 +353,28 @@ internal static partial class WindowsObserver
                     var next = Find(root, to, true);
                     if (first != null && next != null)
                     {
+                        if (run.WaitForForeground && run.ForegroundWaitMs == null)
+                        {
+                            // A fast native window can expose both controls before initial
+                            // activation. Never request activation, retry an input, or
+                            // subtract the observer's wait from the interaction time.
+                            double started = timer.Elapsed.TotalMilliseconds;
+                            while (true)
+                            {
+                                double now = timer.Elapsed.TotalMilliseconds;
+                                var current = GetForegroundWindow();
+                                if (current == window) foregroundSince ??= now;
+                                else foregroundSince = null;
+                                run.ForegroundWaitMs = now - started;
+                                if (!BelongsTo(window, run.Host) || now - started >= 3000 ||
+                                    (current != window && current != 0 && current != initialWindow))
+                                { run.Failure = "interrupted"; return; }
+                                // A newly activated window can lose foreground for a few
+                                // milliseconds during the handoff. Observe it before input.
+                                if (now - foregroundSince >= 150) break;
+                                Thread.Sleep(10);
+                            }
+                        }
                         if (run.FrameHelper != null)
                         {
                             ObserveFocus(window, timer, run, root, content, first, next);
@@ -351,7 +384,10 @@ internal static partial class WindowsObserver
                         {
                             if (!SelectWorkspace(window, run.Host, first)) { run.Failure = "interrupted"; return; }
                         }
-                        else if (GetForegroundWindow() == window && BelongsTo(window, run.Host)) first.SetFocus();
+                        else if (GetForegroundWindow() == window && BelongsTo(window, run.Host))
+                        {
+                            if (!run.WaitForForeground || !first.Current.HasKeyboardFocus) first.SetFocus();
+                        }
                         else { run.Failure = "interrupted"; return; }
                         for (int i = 0; i < 100 && !first.Current.HasKeyboardFocus; i++) Thread.Sleep(10);
                         if (!first.Current.HasKeyboardFocus) { run.Failure = "initial-focus"; return; }

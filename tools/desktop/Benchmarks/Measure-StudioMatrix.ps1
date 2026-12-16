@@ -12,9 +12,11 @@ param(
     [ValidateSet('empty','one','all15')][string]$Profile = 'all15',
     [ValidatePattern('^[a-zA-Z0-9_-]{1,40}$')][string]$ControlLabel = 'shipping',
     [ValidatePattern('^[a-zA-Z0-9_-]{1,40}$')][string]$CandidateLabel = 'full',
+    [switch]$WaitForForeground,
     [switch]$IncludeNative
 )
 $ErrorActionPreference = 'Stop'
+if ($WaitForForeground -and $Scenario -ne 'warm') { throw 'Foreground wait applies to keyboard launches only.' }
 $bench = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot 'bin/Release/net10.0-windows10.0.26100.0/DesktopBenchmarks.exe')).Path
 $apps = @((Resolve-Path -LiteralPath $Control).Path,(Resolve-Path -LiteralPath $Candidate).Path)
 $labels = @($ControlLabel,$CandidateLabel,'native')
@@ -51,6 +53,7 @@ for ($block = $first; $block -lt $first + $Blocks; ++$block) {
         $options = @('--studio',$apps[[math]::Min(1,$slot)],'--fixture',$fixture,'--label',$labels[$slot],
             '--profile',$Profile,'--scenario',$Scenario,'--order',$order,'--batch',$Batch)
         if ($slot -eq 2) { $options += '--native-home' }
+        if ($WaitForForeground) { $options += '--wait-for-foreground' }
         switch ($Scenario) {
             'setup' { $options += '--content-only' }
             'content' { $options += '--content-only' }

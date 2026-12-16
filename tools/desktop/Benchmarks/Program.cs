@@ -45,6 +45,10 @@ if (Option("workload-seconds") is string seconds)
 }
 bool passive = playback != null || exerciseInput || idle || presentation || recover || early || args.Contains("--content-only");
 bool pages = args.Contains("--pages");
+bool waitForForeground = args.Contains("--wait-for-foreground");
+if (waitForForeground && (xbox || scenario != "warm" || passive || noUia || pages || args.Contains("--chooser") ||
+    args.Contains("--trace") || args.Contains("--frame-observer")))
+    throw new ArgumentException("Foreground observation requires a normal Studio keyboard run.");
 bool chooser = args.Contains("--chooser");
 if (chooser && (xbox || nativeHome || noUia || pages || args.Contains("--trace")))
     throw new ArgumentException("The chooser is a separate keyboard or passive probe of the entry window only.");
@@ -135,6 +139,7 @@ if (resume)
 }
 var run = new Run
 {
+    WaitForForeground = waitForForeground,
     ScopedPort = scopedPort,
     ScopedRoot = scopedPort == null ? null : Path.GetFullPath(Required("fixture")),
     FrameHelper = frames == null ? null : Path.GetFullPath(frames),
@@ -375,6 +380,9 @@ internal sealed class Run
     public double? VisibleMs { get; set; }
     public double? ContentMs { get; set; }
     public double? RecoveryMs { get; set; }
+    public bool WaitForForeground { get; init; }
+    public double? ForegroundWaitMs { get; set; }
+    public string? InputGuard { get; set; }
     public double? KeyMs { get; set; }
     public int KeyCount { get; set; }
     public double? InteractiveMs { get; set; }

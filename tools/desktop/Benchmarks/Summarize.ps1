@@ -2,7 +2,7 @@
 # Run from the repository root. Never copy fixture data, file paths, device names or process IDs to a report.
 [CmdletBinding()]
 param(
-    [string]$Directory = 'artifacts/benchmarks/runs',
+    [string[]]$Directory = 'artifacts/benchmarks/runs',
     [string]$Csv = 'artifacts/benchmarks/measurements.csv',
     [string]$IdleCsv = 'artifacts/benchmarks/idle.csv',
     [string]$PagesCsv,
@@ -175,6 +175,9 @@ $rows = foreach ($file in Get-ChildItem -LiteralPath $Directory -Filter '*.json'
         ProcessStartMs = Get-RoundedValue $r.ProcessStartMs
         VisibleMs = Get-RoundedValue $r.VisibleMs
         ContentMs = Get-RoundedValue $r.ContentMs
+        WaitForForeground = [bool]$r.WaitForForeground
+        ForegroundWaitMs = Get-RoundedValue $r.ForegroundWaitMs
+        InputGuard = $r.InputGuard
         KeyMs = Get-RoundedValue ($r.KeyMs ?? $r.TabMs)
         KeyCount = $r.KeyCount
         InteractiveMs = Get-RoundedValue $r.InteractiveMs
@@ -217,7 +220,7 @@ if ($StartupCsv -and $startupRows.Count) { $startupRows | Export-Csv -NoTypeInfo
 if ($PagesCsv -and $pageRows.Count) { $pageRows | Export-Csv -NoTypeInformation -LiteralPath $PagesCsv }
 foreach ($group in $rows | Group-Object Build, Label, Profile, Scenario, Trace) {
     $success = @($group.Group | Where-Object Outcome -eq success)
-    foreach ($metric in 'VisibleMs','ContentMs','InteractiveMs','LaunchPeakBytes','IdlePrivateWsBytes','IdleCpuPct','WindowGoneAfterMs','HostExitedAfterMs','LastNewExitAfterMs','ShutdownMs','Residual') {
+    foreach ($metric in 'VisibleMs','ContentMs','ForegroundWaitMs','InteractiveMs','LaunchPeakBytes','IdlePrivateWsBytes','IdleCpuPct','WindowGoneAfterMs','HostExitedAfterMs','LastNewExitAfterMs','ShutdownMs','Residual') {
         $valid = if ($metric -eq 'Residual') { $group.Group }
             elseif ($metric -eq 'ShutdownMs') { $success }
             else { $group.Group | Where-Object { $_.Outcome -eq 'success' -or $_.InteractiveVerified -or $_.IdleVerified } }

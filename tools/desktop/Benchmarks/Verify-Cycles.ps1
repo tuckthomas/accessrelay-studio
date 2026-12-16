@@ -2,7 +2,7 @@
 # Audit a completed block without printing paths, PIDs or raw process information.
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory)][string]$Directory,
+    [Parameter(Mandatory)][string[]]$Directory,
     [string]$Scenario = 'close-cycles',
     [ValidateSet('Studio','Native')][string]$App = 'Studio',
     [string]$Label,
@@ -19,6 +19,9 @@ $cycles = @(foreach ($file in Get-ChildItem -LiteralPath $Directory -Filter '*.j
         if ($run.Id -ne $file.BaseName -or $run.Trace) { 'identity' }
         if ($RequireKeyboard -and ($run.InteractiveMs -le 0 -or $run.KeyCount -ne 1 -or
             $run.KeyMs -lt $run.ContentMs -or $run.InteractiveMs -lt $run.KeyMs -or $run.InteractiveMs -gt $run.CloseMs)) { 'keyboard' }
+        if ($RequireKeyboard -and ($run.InputGuard -or ($run.WaitForForeground -and
+            ($null -eq $run.ForegroundWaitMs -or $run.ForegroundWaitMs -lt 0 -or
+             $run.ForegroundWaitMs -ge 3000 -or $run.KeyMs - $run.ContentMs -lt $run.ForegroundWaitMs)))) { 'activation' }
         if ($run.Outcome -ne 'success') { $run.Outcome }
         if ($run.Ambiguous.Count -or $run.Unreadable.Count) { 'ownership' }
         if ($main.Count -ne 1 -or $null -eq $run.HostExitMs -or $main[0].ExitMs -ne $run.HostExitMs) { 'host' }
