@@ -155,8 +155,9 @@ for ($pair = 1; $pair -le $Pairs; $pair++) {
             $owned = @($lifetimes | Where-Object Slot -eq $item.Slot)
             $ownResidual = @($owned | Where-Object { $null -eq $_.AfterHostMs -or $_.AfterHostMs -gt 5000 }).Count
             if ($ownResidual -and !$item.Error) { $item.Error = 'late-helper' }
-            $expectedExit = if ($SharedProfile -and $item.Slot -eq 1) { 'webview.shared' } else { 'webview.released' }
-            if (!$Prior -and $item.Frame -and !$item.Error -and $profileEvents -notcontains $expectedExit) {
+            $expectedExit = if ($SharedProfile -and $item.Slot -eq 1) { $profileEvents -contains 'webview.shared' }
+                else { $profileEvents -contains 'webview.released' -or $profileEvents -contains 'webview.processesExited' }
+            if (!$Prior -and $item.Frame -and !$item.Error -and !$expectedExit) {
                 $item.Error = 'profile-release'
             }
             [pscustomobject]@{ Pair=$pair; Slot=$item.Slot; HostHash=$version; Queued=$item.Queued; Frame=$item.Frame
@@ -164,6 +165,8 @@ for ($pair = 1; $pair -le $Pairs; $pair++) {
                 PairHelpers=$helpers.Count; NonzeroHelpers=$bad; ExitCodes=$exitCodes; ResidualAfter5s=$residual
                 LastBrowserAfterHostMs=$lag; Remaining=$remaining; Helpers=$owned.Count; OwnResidual=$ownResidual
                 ProfileReleased=$profileEvents -contains 'webview.released'; Shared=$profileEvents -contains 'webview.shared'
+                ProcessesExited=$profileEvents -contains 'webview.processesExited'
+                ObserverUnavailable=$profileEvents -contains 'webview.observer.unavailable'
                 HostMs=if ($item.RequestedAt -and $item.App.HasExited) {
                     [math]::Round(($item.App.ExitTime.ToUniversalTime() - $item.RequestedAt).TotalMilliseconds,1)
                 }

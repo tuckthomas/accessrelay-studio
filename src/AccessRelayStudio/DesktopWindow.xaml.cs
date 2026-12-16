@@ -887,24 +887,52 @@ public sealed partial class DesktopWindow : Window
         _profileHandle = null;
     }
 
+    // The SDK notification can arrive well after the last browser process exits.
+    // For an ordinary exit only, observe the current environment before closing
+    // the controller. Never use this snapshot to move or clear a profile.
+    private static async Task ObserveBrowserExitAsync(CoreWebView2Environment environment, uint browserId,
+        TaskCompletionSource<string> exited, CancellationToken cancellation)
+    {
+        try
+        {
+            var ids = environment.GetProcessInfos().Select(info => checked((int)info.ProcessId)).Distinct().ToArray();
+            if (!ids.Contains(checked((int)browserId))) return;
+            await Task.WhenAll(ids.Select(async id =>
+            {
+                using var process = Process.GetProcessById(id);
+                await process.WaitForExitAsync(cancellation).ConfigureAwait(false);
+            })).ConfigureAwait(false);
+            exited.TrySetResult("webview.processesExited");
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
+        catch (Exception error)
+        {
+            // The snapshot can race a helper exit, or a process may deny observation.
+            // In either case we still have the environment's exit notification.
+            BenchmarkTrace.Record("webview.observer.unavailable", new { type = error.GetType().Name });
+        }
+    }
+
     private async Task CloseBrowserAsync()
     {
         if (_web is not { } core || _initializing) return;
-        // Close() releases the controller, not necessarily the browser or the
-        // profile. Keep pumping messages until this environment releases both.
-        // Another Studio window can legitimately keep a shared browser alive.
-        var exited = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        // Keep pumping messages during runtime shutdown. The SDK event is
+        // authoritative for profile release. We never modify the profile here.
+        using var observing = new CancellationTokenSource();
+        Task observer = Task.CompletedTask;
+        var exited = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
         CoreWebView2Environment? environment = null;
         uint browserId = 0;
         void OnExit(CoreWebView2Environment _, CoreWebView2BrowserProcessExitedEventArgs args)
         {
-            if (args.BrowserProcessId == browserId) exited.TrySetResult(true);
+            if (args.BrowserProcessId == browserId) exited.TrySetResult("webview.released");
         }
         try
         {
             environment = core.Environment;
             browserId = core.BrowserProcessId;
             environment.BrowserProcessExited += OnExit;
+            observer = ObserveBrowserExitAsync(environment, browserId, exited, observing.Token);
             ReleaseBrowserOnClose();
             using var timing = BenchmarkTrace.Measure("webview.release");
             if (OtherEditorOpen())
@@ -928,7 +956,7 @@ public sealed partial class DesktopWindow : Window
                     await exited.Task.WaitAsync(TimeSpan.FromSeconds(8));
                 }
             }
-            BenchmarkTrace.Record("webview.released");
+            BenchmarkTrace.Record(await exited.Task);
         }
         catch (TimeoutException) { BenchmarkTrace.Record("webview.release.timeout"); }
         catch (Exception error)
@@ -937,6 +965,8 @@ public sealed partial class DesktopWindow : Window
         }
         finally
         {
+            observing.Cancel();
+            await observer;
             if (environment is not null) Cleanup(() => environment.BrowserProcessExited -= OnExit);
             ReleaseBrowserOnClose();
         }

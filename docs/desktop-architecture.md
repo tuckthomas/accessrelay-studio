@@ -220,8 +220,17 @@ After the user accepts a close, Studio stops output, completes or cancels
 the preference import and releases the editor while the UI dispatcher
 can still run. Editors using one cache each hold a shared handle on the
 empty `studio-windows` file in that cache. Windows releases the handle
-on exit. The file contains no data. Only the last editor waits for
-WebView2 to release the profile. If that takes more than 750 ms, Studio
+on exit. The file contains no data. Only the last editor waits for browser
+shutdown. For an ordinary exit, Studio observes the process IDs from
+[GetProcessInfos](https://learn.microsoft.com/en-us/microsoft-edge/webview2/reference/winrt/microsoft_web_webview2_core/corewebview2environment#getprocessinfos)
+before closing its controller. The SDK exit event remains available if
+a process cannot be observed. A direct exit is traced as
+`webview.processesExited` and the SDK event as `webview.released`.
+The list omits Crashpad. The independent benchmark still includes it in
+exit and memory totals. Only the SDK event confirms full profile release.
+No profile is moved, cleared or deleted on close.
+
+If shutdown takes more than 750 ms, Studio
 shows a closing message and allows eight more seconds for the runtime
 to finish. A timeout is recorded in the optional benchmark trace.
 No other window or browser is terminated. If a close is slow, compare
