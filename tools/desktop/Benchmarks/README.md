@@ -593,6 +593,7 @@ $check = './tools/desktop/Benchmarks/Verify-ConcurrentStartup.ps1'
 & $check -Studio $candidateExe -SharedProfile -Pairs 2
 $ages = @(0,800,1200,1600,800,1600,0,1200,1200,0,1600,800,1600,1200,800,0)
 & $check -Studio $candidateExe -Single -Pairs $ages.Count -FrameAgeMs $ages
+& $check -Studio $candidateExe -Single -ReuseProfile -BrowserFallback -Pairs 3
 ```
 
 The first case opens independent windows together. The second reuses
@@ -604,6 +605,10 @@ last client. The fourth series varies the earliest close request relative to
 has identified the browser. Record the actual age from `desktop.close.accepted`
 minus `desktop.firstFrame` on the monotonic clock. All delays inside Studio
 count toward shutdown, including any time before the controller closes.
+The last command simulates an unavailable process snapshot and requires
+an SDK exit notification. This switch works only with tracing and an
+isolated verification profile. Confirm that `NewProfileWait` occurs only
+on the first, immediately closed visit and that later visits skip it.
 
 For an older verification build without the startup dispatch
 and release markers use `-Prior`. The five-second check still applies.

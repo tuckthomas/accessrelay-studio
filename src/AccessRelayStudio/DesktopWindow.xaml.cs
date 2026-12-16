@@ -30,6 +30,7 @@ public sealed partial class DesktopWindow : Window
     private string? _browserCache;
     private IDisposable? _profileHandle;
     private bool _existingProfile;
+    private long _newProfileFrame;
     private const string AppUrl = AppOrigin + "/index.html";
     private readonly SharedPreviewWriter _previewWriter = new();
     private const string MediaOrigin = "https://media.accessrelay.test";
@@ -344,6 +345,7 @@ public sealed partial class DesktopWindow : Window
                 _profileHandle?.Dispose();
                 _profileHandle = OpenProfileHandle(cache);
                 _existingProfile = existing;
+                _newProfileFrame = 0;
                 _web = core;
                 core.NavigationStarting += (_, args) => args.Cancel = !TrustedPage(args.Uri);
                 // The event sender can be a different managed projection. Capture this
@@ -529,6 +531,8 @@ public sealed partial class DesktopWindow : Window
         switch (method)
         {
             case "app.firstFrame":
+                if (_ready && !_existingProfile && _newProfileFrame == 0)
+                    _newProfileFrame = Stopwatch.GetTimestamp();
                 InterfaceReady();
                 if (_ready && _web != null && _browserCache != null)
                     _preferenceMigration ??= DesktopOrigin.MigrateAsync(_web, DesktopContent, _browserCache, _existingProfile, _lifetime.Token);
@@ -887,30 +891,56 @@ public sealed partial class DesktopWindow : Window
         _profileHandle = null;
     }
 
-    // The SDK notification can arrive well after the last browser process exits.
-    // For an ordinary exit only, observe the current environment before closing
-    // the controller. Never use this snapshot to move or clear a profile.
-    private static async Task ObserveBrowserExitAsync(CoreWebView2Environment environment, uint browserId,
-        TaskCompletionSource<string> exited, CancellationToken cancellation)
+    // A WebView2 exit subscription can delay the UI dispatcher after the
+    // browser has already exited. For an ordinary close, register process
+    // waits before releasing the controller. A snapshot never authorizes a
+    // profile move or deletion. Only BrowserProcessExited can confirm that.
+    private static Task[] ObserveBrowserGroup(CoreWebView2Environment environment, uint browserId,
+        CancellationToken cancellation)
     {
+        if (DesktopEnvironment.IsVerification && BenchmarkTrace.Enabled &&
+            Environment.GetCommandLineArgs().Contains("--verify-browser-fallback", StringComparer.Ordinal)) return [];
         try
         {
             var ids = environment.GetProcessInfos().Select(info => checked((int)info.ProcessId)).Distinct().ToArray();
-            if (!ids.Contains(checked((int)browserId))) return;
-            await Task.WhenAll(ids.Select(async id =>
-            {
-                using var process = Process.GetProcessById(id);
-                await process.WaitForExitAsync(cancellation).ConfigureAwait(false);
-            })).ConfigureAwait(false);
+            if (!ids.Contains(checked((int)browserId))) return [];
+            return ids.Select(WaitForProcessAsync).ToArray();
+        }
+        catch (Exception error)
+        {
+            BenchmarkTrace.Record("webview.snapshot.failed", new { type = error.GetType().Name });
+            return [];
+        }
+
+        async Task WaitForProcessAsync(int id)
+        {
+            using var process = Process.GetProcessById(id);
+            await process.WaitForExitAsync(cancellation).ConfigureAwait(false);
+        }
+    }
+
+    private static async Task ObserveBrowserExitAsync(Task[] waits, TaskCompletionSource<string> exited,
+        CancellationToken cancellation)
+    {
+        try
+        {
+            await Task.WhenAll(waits).ConfigureAwait(false);
+            BenchmarkTrace.Record("webview.observer.exited");
             exited.TrySetResult("webview.processesExited");
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
         catch (Exception error)
         {
-            // The snapshot can race a helper exit, or a process may deny observation.
-            // In either case we still have the environment's exit notification.
-            BenchmarkTrace.Record("webview.observer.unavailable", new { type = error.GetType().Name });
+            BenchmarkTrace.Record("webview.observer.failed", new { type = error.GetType().Name });
         }
+    }
+
+    private void ShowClosing(string message)
+    {
+        DesktopAnnouncement.Update(DesktopLoadingText, DesktopLoading, message);
+        DesktopRetry.Visibility = DesktopEmergencyStop.Visibility = DesktopReport.Visibility = Visibility.Collapsed;
+        DesktopContent.Visibility = Visibility.Collapsed;
+        DesktopLoading.Visibility = Visibility.Visible;
     }
 
     private async Task CloseBrowserAsync()
@@ -921,7 +951,7 @@ public sealed partial class DesktopWindow : Window
         using var observing = new CancellationTokenSource();
         Task observer = Task.CompletedTask;
         var exited = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
-        CoreWebView2Environment? environment = null;
+        CoreWebView2Environment? subscribed = null;
         uint browserId = 0;
         void OnExit(CoreWebView2Environment _, CoreWebView2BrowserProcessExitedEventArgs args)
         {
@@ -929,10 +959,32 @@ public sealed partial class DesktopWindow : Window
         }
         try
         {
-            environment = core.Environment;
+            // Closing a newly created profile immediately after its first frame
+            // can stall the runtime for over six seconds. Give it only the
+            // remainder of that first 1.6 s, while other resources shut down.
+            // Never wait on startup, on an existing profile or before a frame.
+            if (_newProfileFrame != 0)
+            {
+                var remaining = TimeSpan.FromMilliseconds(1600) - Stopwatch.GetElapsedTime(_newProfileFrame);
+                if (remaining > TimeSpan.Zero)
+                {
+                    using var settling = BenchmarkTrace.Measure("webview.newProfile");
+                    ShowClosing("Closing Studio… Finishing the browser session.");
+                    await Task.Delay(remaining);
+                }
+            }
+            var environment = core.Environment;
             browserId = core.BrowserProcessId;
-            environment.BrowserProcessExited += OnExit;
-            observer = ObserveBrowserExitAsync(environment, browserId, exited, observing.Token);
+            var waits = ObserveBrowserGroup(environment, browserId, observing.Token);
+            if (waits.Length > 0) observer = ObserveBrowserExitAsync(waits, exited, observing.Token);
+            // A helper may disappear between enumeration and registration.
+            // Arrange the fallback before Close and drain even a partial set.
+            if (waits.Length == 0 || waits.Any(wait => wait.IsFaulted))
+            {
+                BenchmarkTrace.Record("webview.observer.unavailable");
+                environment.BrowserProcessExited += OnExit;
+                subscribed = environment;
+            }
             ReleaseBrowserOnClose();
             using var timing = BenchmarkTrace.Measure("webview.release");
             if (OtherEditorOpen())
@@ -949,10 +1001,7 @@ public sealed partial class DesktopWindow : Window
                 }
                 if (!exited.Task.IsCompleted)
                 {
-                    DesktopAnnouncement.Update(DesktopLoadingText, DesktopLoading, "Closing Studio… Finishing the browser session.");
-                    DesktopRetry.Visibility = DesktopEmergencyStop.Visibility = DesktopReport.Visibility = Visibility.Collapsed;
-                    DesktopContent.Visibility = Visibility.Collapsed;
-                    DesktopLoading.Visibility = Visibility.Visible;
+                    ShowClosing("Closing Studio… Finishing the browser session.");
                     await exited.Task.WaitAsync(TimeSpan.FromSeconds(8));
                 }
             }
@@ -967,7 +1016,7 @@ public sealed partial class DesktopWindow : Window
         {
             observing.Cancel();
             await observer;
-            if (environment is not null) Cleanup(() => environment.BrowserProcessExited -= OnExit);
+            if (subscribed is not null) Cleanup(() => subscribed.BrowserProcessExited -= OnExit);
             ReleaseBrowserOnClose();
         }
     }
@@ -1009,10 +1058,7 @@ public sealed partial class DesktopWindow : Window
                     {
                         Cleanup(() =>
                         {
-                            DesktopAnnouncement.Update(DesktopLoadingText, DesktopLoading, "Closing Studio… Waiting for controller input to finish.");
-                            DesktopRetry.Visibility = DesktopEmergencyStop.Visibility = DesktopReport.Visibility = Visibility.Collapsed;
-                            DesktopContent.Visibility = Visibility.Collapsed;
-                            DesktopLoading.Visibility = Visibility.Visible;
+                            ShowClosing("Closing Studio… Waiting for controller input to finish.");
                             BenchmarkTrace.Record("desktop.close.waitingForInput");
                         });
                     }

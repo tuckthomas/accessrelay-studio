@@ -223,16 +223,27 @@ empty `studio-windows` file in that cache. Windows releases the handle
 on exit. The file contains no data. Only the last editor waits for browser
 shutdown. For an ordinary exit, Studio observes the process IDs from
 [GetProcessInfos](https://learn.microsoft.com/en-us/microsoft-edge/webview2/reference/winrt/microsoft_web_webview2_core/corewebview2environment#getprocessinfos)
-before closing its controller. The SDK exit event remains available if
-a process cannot be observed. A direct exit is traced as
-`webview.processesExited` and the SDK event as `webview.released`.
+before closing its controller. If an ID is unavailable or a wait fails
+to register, Studio subscribes to the SDK exit event before closing.
+Subscribing on every launch delayed the UI thread even after the
+process group had exited on the test PC. In the optional trace,
+`webview.observer.exited` marks the signal on a worker,
+`webview.processesExited` the UI response, and `webview.released`
+the SDK fallback.
 The list omits Crashpad. The independent benchmark still includes it in
 exit and memory totals. Only the SDK event confirms full profile release.
 No profile is moved, cleared or deleted on close.
 
-If shutdown takes more than 750 ms, Studio
-shows a closing message and allows eight more seconds for the runtime
-to finish. A timeout is recorded in the optional benchmark trace.
+If a new browser profile closes within 1.6 seconds of its first frame,
+Studio shows the closing message immediately. It gives that profile
+the remaining fraction of the interval before releasing the controller.
+This avoids a much longer runtime wait observed on first use. Input,
+output and media cleanup proceed in parallel. The guard never delays
+startup, existing profiles, or a cancellation before the first frame.
+The optional trace records this time as `webview.newProfile`.
+
+If the browser still runs 750 ms after controller close, Studio shows
+a closing message and allows eight more seconds for the runtime to finish. A timeout is recorded in the optional benchmark trace.
 No other window or browser is terminated. If a close is slow, compare
 `webview.release` and `runtime.disposeAsync` in the trace and check
 whether a recording, controller or second editor was active.

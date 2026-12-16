@@ -8,11 +8,13 @@ param(
     [switch]$Single,
     [switch]$ReuseProfile,
     [switch]$SharedProfile,
+    [switch]$BrowserFallback,
     [ValidateRange(0,10000)][int[]]$FrameAgeMs,
     [string]$EvidenceRoot = (Join-Path $env:TEMP 'AccessRelay-StartupChecks')
 )
 $ErrorActionPreference = 'Stop'
 if ($Single -and $SharedProfile) { throw 'A shared profile requires two windows.' }
+if ($BrowserFallback -and $Prior) { throw 'The fallback check requires the updated browser observer.' }
 $useFrameAge = $PSBoundParameters.ContainsKey('FrameAgeMs')
 if ($useFrameAge -and (!$Single -or $FrameAgeMs.Count -ne $Pairs)) {
     throw 'Supply one first-frame age per single-window trial.'
@@ -49,8 +51,9 @@ for ($pair = 1; $pair -le $Pairs; $pair++) {
             $folder = if ($SharedProfile) { 'shared' } else { $slot }
             $fixture = (New-Item -ItemType Directory -Path "$root/$profile-$folder" -Force).FullName
             $trace = "$root/$pair-$slot.jsonl"
-            $app = Start-Process -FilePath $exe -WorkingDirectory $bin -WindowStyle Hidden -PassThru -ArgumentList @(
-                '--ui-verification-data', ('"' + $fixture + '"'), '--ui-offline') -Environment @{ACCESSRELAY_BENCHMARK_TRACE=$trace}
+            $arguments = @('--ui-verification-data', ('"' + $fixture + '"'), '--ui-offline')
+            if ($BrowserFallback) { $arguments += '--verify-browser-fallback' }
+            $app = Start-Process -FilePath $exe -WorkingDirectory $bin -WindowStyle Hidden -PassThru -ArgumentList $arguments -Environment @{ACCESSRELAY_BENCHMARK_TRACE=$trace}
             $apps += [pscustomobject]@{ App=$app; Trace=$trace; Slot=$slot; Frame=$false; Queued=$false; Error=''; Requested=$false }
             $null = $app.Handle
         }
@@ -172,6 +175,8 @@ for ($pair = 1; $pair -le $Pairs; $pair++) {
             if ($ownResidual -and !$item.Error) { $item.Error = 'late-helper' }
             $expectedExit = if ($SharedProfile -and $item.Slot -eq 1) { $profileEvents -contains 'webview.shared' }
                 else { $profileEvents -contains 'webview.released' -or $profileEvents -contains 'webview.processesExited' }
+            if ($BrowserFallback -and (!$profileEvents -or $profileEvents -notcontains 'webview.observer.unavailable' -or
+                $profileEvents -contains 'webview.processesExited') -and !$item.Error) { $item.Error = 'fallback-not-used' }
             if (!$Prior -and $item.Frame -and !$item.Error -and !$expectedExit) {
                 $item.Error = 'profile-release'
             }
@@ -183,6 +188,7 @@ for ($pair = 1; $pair -le $Pairs; $pair++) {
                 ProfileReleased=$profileEvents -contains 'webview.released'; Shared=$profileEvents -contains 'webview.shared'
                 ProcessesExited=$profileEvents -contains 'webview.processesExited'
                 ObserverUnavailable=$profileEvents -contains 'webview.observer.unavailable'
+                NewProfileWait=$profileEvents -contains 'webview.newProfile'
                 HostMs=if ($item.RequestedAt -and $item.App.HasExited) {
                     [math]::Round(($item.App.ExitTime.ToUniversalTime() - $item.RequestedAt).TotalMilliseconds,1)
                 }
