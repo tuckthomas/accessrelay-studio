@@ -89,8 +89,12 @@ function Invoke-ProfileVisit([string]$Name, [string]$Target) {
         node (Join-Path $PSScriptRoot 'Verify-DesktopBridge.cjs') --endpoint "http://127.0.0.1:$port" --data-root $fixture --playback-roundtrip $mode --browser-pid $browser.Id | Out-Host
         if ($LASTEXITCODE) { throw "Profile check failed on $Name." }
         $stop = [Diagnostics.Stopwatch]::StartNew()
-        if (!$app.CloseMainWindow() -or !$app.WaitForExit(30000) -or $app.ExitCode -ne 0 -or
-            !$browser.WaitForExit(5000) -or $browser.ExitCode -ne 0) { throw 'The visit did not close cleanly.' }
+        if (!$app.CloseMainWindow()) { throw "Close request failed on $Name." }
+        if (!$app.WaitForExit(30000)) { throw "Host did not exit on $Name." }
+        if (!$browser.WaitForExit(5000)) { throw "Browser did not exit on $Name." }
+        if ($app.ExitCode -ne 0 -or $browser.ExitCode -ne 0) {
+            throw "Unexpected exit on $Name. Host $($app.ExitCode), browser $($browser.ExitCode)."
+        }
         $stop.Stop()
         $op = if ($mode -eq 'seed') { 'create' } else { 'read' }
         & $helper --rollback-calibration $fixture $op | Out-Host

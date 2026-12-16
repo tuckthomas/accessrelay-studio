@@ -28,6 +28,7 @@ public sealed partial class DesktopWindow : Window
     private Task? _preferenceMigration;
     private Task<DesktopControllerService.StartupProfiles>? _profileRead;
     private string? _browserCache;
+    private IDisposable? _profileHandle;
     private bool _existingProfile;
     private const string AppUrl = AppOrigin + "/index.html";
     private readonly SharedPreviewWriter _previewWriter = new();
@@ -83,11 +84,7 @@ public sealed partial class DesktopWindow : Window
         ApplyTheme("light");
         _statusTimer = DispatcherQueue.CreateTimer(); _statusTimer.Interval = TimeSpan.FromMilliseconds(250);
         _statusTimer.Tick += (_, _) => PublishStatus();
-        DesktopRoot.Loaded += async (_, _) =>
-        {
-            if (Environment.GetCommandLineArgs().Contains("--native-home", StringComparer.Ordinal)) await OpenNativeHomeAsync();
-            else await InitializeAsync();
-        };
+        DesktopRoot.Loaded += DesktopLoaded;
         DesktopReport.Click += async (_, _) => await ReviewFailureAsync();
         DesktopRetry.Click += async (_, _) => await OpenStudioAsync();
         DesktopEmergencyStop.Click += async (_, _) =>
@@ -107,8 +104,24 @@ public sealed partial class DesktopWindow : Window
             _statusTimer.Stop(); _gameplayWindow?.Close();
             _lifetime.Dispose();
             _nativeHome?.Hide();
-            using (BenchmarkTrace.Measure("webview.close")) _browser?.Close();
+            ReleaseBrowserOnClose();
         };
+    }
+
+    private void DesktopLoaded(object sender, RoutedEventArgs args)
+    {
+        DesktopRoot.Loaded -= DesktopLoaded;
+        if (_closing) return;
+        // WinUI raises Loaded inside a protected layout pass. Browser creation
+        // can pump messages, so leave that pass before initializing either shell.
+        if (!DispatcherQueue.TryEnqueue(async () =>
+        {
+            if (_closing) return;
+            BenchmarkTrace.Record("desktop.queued");
+            if (Environment.GetCommandLineArgs().Contains("--native-home", StringComparer.Ordinal)) await OpenNativeHomeAsync();
+            else await InitializeAsync();
+        }) && !_closing)
+            ShowError("Studio could not schedule startup. Close the window and reopen Studio.");
     }
 
     private async Task PrepareControllerAsync()
@@ -224,7 +237,12 @@ public sealed partial class DesktopWindow : Window
             _web = null;
             _browser = null;
             try { browser.Close(); }
-            finally { DesktopContent.Children.Remove(browser); }
+            finally
+            {
+                _profileHandle?.Dispose();
+                _profileHandle = null;
+                DesktopContent.Children.Remove(browser);
+            }
             RestoreHomeFocus();
         }
         catch (OperationCanceledException) when (_closing) { }
@@ -323,6 +341,8 @@ public sealed partial class DesktopWindow : Window
                 core.DownloadStarting += (_, args) => args.Cancel = true;
                 core.PermissionRequested += (_, args) => args.State = CoreWebView2PermissionState.Deny;
                 _browserCache = cache;
+                _profileHandle?.Dispose();
+                _profileHandle = OpenProfileHandle(cache);
                 _existingProfile = existing;
                 _web = core;
                 core.NavigationStarting += (_, args) => args.Cancel = !TrustedPage(args.Uri);
@@ -827,6 +847,101 @@ public sealed partial class DesktopWindow : Window
         await CloseAsync();
     }
 
+    // The renderer list can be empty after our last controller closes even
+    // though a second Studio is still using the same browser. Each live editor
+    // shares a zero-byte file. Windows releases the handle even after a crash.
+    private static IDisposable? OpenProfileHandle(string cache)
+    {
+        try
+        {
+            return File.OpenHandle(Path.Combine(cache, "studio-windows"), FileMode.OpenOrCreate,
+                FileAccess.ReadWrite, FileShare.ReadWrite);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return null; }
+    }
+
+    private bool OtherEditorOpen()
+    {
+        if (_browserCache is null) return false;
+        try
+        {
+            using var probe = File.OpenHandle(Path.Combine(_browserCache, "studio-windows"), FileMode.Open,
+                FileAccess.Read, FileShare.None);
+            return false;
+        }
+        catch (IOException error) when ((error.HResult & 0xffff) == 32) { return true; }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return false; }
+    }
+
+    private void ReleaseBrowserOnClose()
+    {
+        if (_browser is not { } browser) return;
+        using var timing = BenchmarkTrace.Measure("webview.close");
+        _ready = false;
+        _browser = null;
+        _web = null;
+        if (_detachBrowserEvents is { } detach) Cleanup(detach);
+        _detachBrowserEvents = null;
+        Cleanup(browser.Close);
+        _profileHandle?.Dispose();
+        _profileHandle = null;
+    }
+
+    private async Task CloseBrowserAsync()
+    {
+        if (_web is not { } core || _initializing) return;
+        // Close() releases the controller, not necessarily the browser or the
+        // profile. Keep pumping messages until this environment releases both.
+        // Another Studio window can legitimately keep a shared browser alive.
+        var exited = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        CoreWebView2Environment? environment = null;
+        uint browserId = 0;
+        void OnExit(CoreWebView2Environment _, CoreWebView2BrowserProcessExitedEventArgs args)
+        {
+            if (args.BrowserProcessId == browserId) exited.TrySetResult(true);
+        }
+        try
+        {
+            environment = core.Environment;
+            browserId = core.BrowserProcessId;
+            environment.BrowserProcessExited += OnExit;
+            ReleaseBrowserOnClose();
+            using var timing = BenchmarkTrace.Measure("webview.release");
+            if (OtherEditorOpen())
+            {
+                BenchmarkTrace.Record("webview.shared");
+                return;
+            }
+            if (await Task.WhenAny(exited.Task, Task.Delay(750)) != exited.Task)
+            {
+                if (OtherEditorOpen())
+                {
+                    BenchmarkTrace.Record("webview.shared");
+                    return;
+                }
+                if (!exited.Task.IsCompleted)
+                {
+                    DesktopAnnouncement.Update(DesktopLoadingText, DesktopLoading, "Closing Studio… Finishing the browser session.");
+                    DesktopRetry.Visibility = DesktopEmergencyStop.Visibility = DesktopReport.Visibility = Visibility.Collapsed;
+                    DesktopContent.Visibility = Visibility.Collapsed;
+                    DesktopLoading.Visibility = Visibility.Visible;
+                    await exited.Task.WaitAsync(TimeSpan.FromSeconds(8));
+                }
+            }
+            BenchmarkTrace.Record("webview.released");
+        }
+        catch (TimeoutException) { BenchmarkTrace.Record("webview.release.timeout"); }
+        catch (Exception error)
+        {
+            BenchmarkTrace.Record("webview.release.failed", new { type = error.GetType().Name });
+        }
+        finally
+        {
+            if (environment is not null) Cleanup(() => environment.BrowserProcessExited -= OnExit);
+            ReleaseBrowserOnClose();
+        }
+    }
+
     private async Task CloseAsync()
     {
         if (_closing) return;
@@ -837,6 +952,7 @@ public sealed partial class DesktopWindow : Window
         BenchmarkTrace.Record("desktop.close.accepted");
         _closing = true; _lifetime.Cancel(); _statusTimer.Stop(); _gameplayWindow?.Close();
         _assistant?.BeginClosing();
+        Task browserClosed = Task.CompletedTask;
         try
         {
             using (BenchmarkTrace.Measure("close.assistant.stop")) _assistant?.Stop();
@@ -847,6 +963,7 @@ public sealed partial class DesktopWindow : Window
             using (BenchmarkTrace.Measure("close.voice")) Cleanup(() => _voice?.Dispose());
             await DiscardProfileReadAsync();
             if (_preferenceMigration != null) await _preferenceMigration;
+            browserClosed = CloseBrowserAsync();
             if (_vision is not null) using (BenchmarkTrace.Measure("close.xbox")) await _vision.XboxShutdown;
             if (_assistant is not null) using (BenchmarkTrace.Measure("close.assistant")) await _assistant.DisposeAsync();
             try { if (_controller is not null) using (BenchmarkTrace.Measure("close.output.wait")) await _controller.WaitForOutputAsync(); } catch (Exception) { }
@@ -875,6 +992,7 @@ public sealed partial class DesktopWindow : Window
                 _runtime = null;
             }
             using (BenchmarkTrace.Measure("close.performance")) Cleanup(() => _performance.Dispose());
+            await browserClosed;
             _allowClose = true; Close();
         }
     }

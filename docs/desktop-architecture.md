@@ -209,6 +209,25 @@ copies it beside the executable. Anyone with that build can read the address.
 Remove or update the packaged copy when changing recipients. Missing or invalid
 configuration leaves JSON export available. Verification profiles disable email.
 
+## Opening and closing the editor
+
+The main window queues startup once the XAML Loaded callback returns.
+This keeps browser creation out of the layout pass. The production x64
+Release publish uses ReadyToRun. Pass `-p:PublishReadyToRun=false` to
+compare a normal Release publish. Both modes support dynamic add-ons.
+
+After the user accepts a close, Studio stops output, completes or cancels
+the preference import and releases the editor while the UI dispatcher
+can still run. Editors using one cache each hold a shared handle on the
+empty `studio-windows` file in that cache. Windows releases the handle
+on exit. The file contains no data. Only the last editor waits for
+WebView2 to release the profile. If that takes more than 750 ms, Studio
+shows a closing message and allows eight more seconds for the runtime
+to finish. A timeout is recorded in the optional benchmark trace.
+No other window or browser is terminated. If a close is slow, compare
+`webview.release` and `runtime.disposeAsync` in the trace and check
+whether a recording, controller or second editor was active.
+
 ## Investigating a WebView2 exit
 
 If the interface stops, the native recovery controls remain available. Use

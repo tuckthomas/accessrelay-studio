@@ -484,3 +484,26 @@ compressed bytes and the decompressed size of every stored image. Export only th
 fields in the summary scripts. Inspect every omission or interrupted run.
 Keep raw traces, process inventories, screenshots, profiles, debugger
 addresses, credentials, recordings and crash dumps out of reports.
+
+## First-frame and shared-profile shutdown
+
+Use the trusted production release built from this checkout. The script
+creates offline profiles in a fresh evidence root, pins Studio and WebView2
+processes by identity and sends normal close only to its verification
+windows. It saves `results.csv`, `helpers.csv` and private traces there.
+Run from the source root. Keep these stress cases out of timing batches.
+
+```powershell
+$check = './tools/desktop/Benchmarks/Verify-ConcurrentStartup.ps1'
+& $check -Studio $candidateExe -Pairs 10
+& $check -Studio $candidateExe -Single -ReuseProfile -Pairs 6
+& $check -Studio $candidateExe -SharedProfile -Pairs 2
+```
+
+The first case opens independent windows together. The second reuses
+one profile across launches. The third waits until the first window has
+a usable editor, opens another on the same cache, then checks that closing
+the first leaves the other responsive. Shared helpers count against the
+last client. For an older verification build without the startup dispatch
+and release markers use `-Prior`. The five-second check still applies.
+An additional wait captures actual late exits without clearing failures.

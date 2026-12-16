@@ -56,7 +56,8 @@ try {
             do {
                 Start-Sleep -Milliseconds 250
                 $studioProcess.Refresh()
-                if ($studioProcess.HasExited -or [datetime]::UtcNow -gt $deadline) { throw 'Isolated Studio did not initialize.' }
+                if ($studioProcess.HasExited) { throw "Isolated Studio exited during initialization with code $($studioProcess.ExitCode)." }
+                if ([datetime]::UtcNow -gt $deadline) { throw 'Timed out waiting for the isolated Studio window and listener.' }
                 $listener = Get-NetTCPConnection -State Listen -LocalPort $port -ErrorAction SilentlyContinue
             } until ($listener -and $studioProcess.MainWindowHandle -and $studioProcess.MainWindowTitle -like '*Verification*')
             $hwnd = $studioProcess.MainWindowHandle
