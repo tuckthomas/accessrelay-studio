@@ -248,8 +248,16 @@ $dest = 'artifacts/benchmarks'
 & "$tools/Summarize.ps1" -Directory "$raw/visible" -Csv "$dest/insiders.csv" -IdleCsv "$dest/insiders-seconds.csv"
 $trios = 1..5 | ForEach-Object { "$raw/visible-studio-$_" }
 & "$tools/Export-StudioMatrix.ps1" -Directory $trios -Prefix "$dest/studio" -Blocks 5
+& "$tools/Verify-Idle.ps1" -Runs "$dest/studio-runs.csv" -Samples "$dest/studio-idle.csv" -RequireForeground
+& "$tools/Verify-Idle.ps1" -Runs "$dest/insiders.csv" -Samples "$dest/insiders-seconds.csv" -RequireForeground
 & "$tools/Compare-Insiders.ps1" -Scenario idle -Blocks 5 -InsidersVersion $confirmedVersion -XboxCsv "$dest/insiders.csv" -StudioCsv "$dest/studio-runs.csv"
 ```
+
+Use `Verify-Idle.ps1` to recalculate CPU and private-memory totals from
+the published samples, with the time-zero baseline excluded from memory
+medians. `-RequireForeground` checks all 120 measured points. Omit the
+switch when inspecting historical records without foreground observations.
+Keep an otherwise visible run with missing focus evidence separate.
 
 A positive difference means Studio used less of the measured resource
 or took less time. Use percentage points for CPU and bytes for memory.
@@ -329,6 +337,33 @@ residual recheck. It writes the selected runs, per-build summaries,
 exit totals, paired estimates and, for idle runs, the interval data.
 Use the same prefix for one series only. Check binary hashes separately.
 A version string alone may be shared by distinct local builds.
+
+## Launch manifest
+
+Create the index after exporting the sanitized CSVs. The input list must
+contain the attempt and selected-run tables for each complete Studio
+matrix. For example, to index the December 15 and 16 qualification files
+from the repository root, use the following PowerShell commands.
+
+```powershell
+$tables = Get-ChildItem -LiteralPath .agents/reports -File |
+    Where-Object Name -match '^2026-12-(15|16)-studio-.*\.csv$'
+$manifest = ./tools/desktop/Benchmarks/Get-RunManifest.ps1 -Table $tables.FullName
+$manifest | Export-Csv -NoTypeInformation -LiteralPath .agents/reports/2026-12-16-studio-qualification-manifest.csv
+```
+
+`SourceTable` and the one-based `DataRow` locate each launch, excluding
+the header. `Projection` points to a second representation of the same
+attempt, for example a selected result in a matrix. This is a single
+launch even if it appears in both files. The index checks identity,
+order, build, outcome and matching selections. It skips its own output,
+per-second samples and aggregates.
+
+Only tables with the observer's run ID, UTC time and outcome enter the
+index. A blank field means the source did not supply it. Use `Selected`
+only for the matched Studio matrices. Other tests, including keyboard
+setup, recovery and helper timeout checks, use their own criteria.
+A listed attempt does not necessarily contribute to a reported median.
 
 ## Cold starts after manual restarts
 
