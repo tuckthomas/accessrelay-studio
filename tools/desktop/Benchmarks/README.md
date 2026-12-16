@@ -259,6 +259,23 @@ medians. `-RequireForeground` checks all 120 measured points. Omit the
 switch when inspecting historical records without foreground observations.
 Keep an otherwise visible run with missing focus evidence separate.
 
+To attribute CPU after validating the intervals, keep the matching
+local run files. These two commands export the approved numeric totals.
+
+```powershell
+& "$tools/Get-IdleAttribution.ps1" -Directory $trios -Runs "$dest/studio-runs.csv" |
+    Export-Csv -LiteralPath "$dest/studio-cpu.csv" -NoTypeInformation
+& "$tools/Get-IdleAttribution.ps1" -Directory "$raw/visible" -Runs "$dest/insiders.csv" |
+    Export-Csv -LiteralPath "$dest/insiders-cpu.csv" -NoTypeInformation
+```
+
+The host, all owned `msedgewebview2.exe` processes and the remaining
+helpers must add up to the original CPU ticks, including processes that
+exited during observation. `WebView2SharePct` is the browser share of
+the application's CPU time. The other CPU percentages use total machine
+capacity. The host can include framework, application and browser work.
+These process boundaries do not isolate the cost of WinUI.
+
 A positive difference means Studio used less of the measured resource
 or took less time. Use percentage points for CPU and bytes for memory.
 `LastNewExitAfterMs` is relative to the close request and excludes
