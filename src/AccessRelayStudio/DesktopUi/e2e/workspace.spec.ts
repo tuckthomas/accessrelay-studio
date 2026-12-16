@@ -85,3 +85,17 @@ test('mapping primary action stays visible on a desktop window', async ({ page }
   await expect(page.getByRole('combobox', { name: 'What should it do?' })).toHaveAccessibleDescription("Keep this control's usual behavior.");
   await page.screenshot({ path: testInfo.outputPath('controller-final.png'), fullPage: false });
 });
+test('nested workspace resource tiles stay visually distinct from their parent card in light and dark mode', async ({ page }) => {
+  await page.goto('/');
+  const parent = page.locator('.workspace-resources');
+  const tile = page.locator('.resource-tile').first();
+  await expect(tile).toBeVisible();
+  const lightParentBg = await parent.evaluate(el => getComputedStyle(el).backgroundColor);
+  const lightTileBg = await tile.evaluate(el => getComputedStyle(el).backgroundColor);
+  expect(lightTileBg).not.toBe(lightParentBg);
+  expect(lightTileBg).toBe('rgb(255, 255, 255)');
+  await page.getByRole('button', { name: 'Switch to dark mode' }).click();
+  const darkParentBg = await parent.evaluate(el => getComputedStyle(el).backgroundColor);
+  const darkTileBg = await tile.evaluate(el => getComputedStyle(el).backgroundColor);
+  expect(darkTileBg).not.toBe(darkParentBg);
+});

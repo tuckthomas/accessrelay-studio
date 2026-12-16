@@ -10,7 +10,11 @@
   --sidebar: var(--canvas);
   --surface: #f0f3f5;
   --surface-raised: #ffffff;
+  --surface-elevated: #ffffff;
+  --surface-elevated-border: #b4c2cd;
+  --surface-elevated-shadow: 0 1px 3px #173b5412;
   --surface-inset: #e3e9ed;
+  --meter-track: #dfe6eb;
   --line: #ccd6dd;
   --line-strong: #80929e;
   --accent: #276c55;
@@ -69,7 +73,11 @@
   --canvas: #11171d;
   --surface: #202a34;
   --surface-raised: #172029;
+  --surface-elevated: #141c23;
+  --surface-elevated-border: #5a6f80;
+  --surface-elevated-shadow: 0 1px 3px #00000040;
   --surface-inset: #17222b;
+  --meter-track: #2b3947;
   --line: #455563;
   --line-strong: #788d9c;
   --accent: #87dfb8;
