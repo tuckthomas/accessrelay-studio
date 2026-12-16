@@ -11,6 +11,10 @@ namespace EliteScriptStudio.Input
         private PaddleButtons _paddles;
         private PaddleButtons _pressedPaddles;
         private bool _connected = true;
+        private readonly AutoResetEvent _changed = new(false);
+        public WaitHandle DeviceChanged => _changed;
+        private int _polls;
+        internal int Polls => Volatile.Read(ref _polls);
         private long _connectionVersion = 1;
         private CoPilotSettings _coPilot = new();
         private ControllerState _companion;
@@ -23,11 +27,12 @@ namespace EliteScriptStudio.Input
         { lock (_gate) { _state = state; _paddles = paddles; } }
         internal void TapPaddle(PaddleButtons paddle) { lock (_gate) _pressedPaddles |= paddle; }
         internal void SetConnection(bool connected, long connectionVersion)
-        { lock (_gate) { _connected = connected; _connectionVersion = connectionVersion; } }
+        { lock (_gate) { _connected = connected; _connectionVersion = connectionVersion; _changed.Set(); } }
         public ControllerSample Poll()
         {
             lock (_gate)
             {
+            Interlocked.Increment(ref _polls);
             var pressed = _pressedPaddles; _pressedPaddles = PaddleButtons.None;
             return new(_connected || (_coPilot.Enabled && _companionConnected),
                 CoPilotInput.Merge(_state, _connected, _companion, _companionConnected, _coPilot), "Simulated device", "verification", false, "",
@@ -39,7 +44,7 @@ namespace EliteScriptStudio.Input
         public void SelectDevice(string? id) { }
         internal bool VirtualOutputActive { get; private set; }
         public void SetVirtualOutputActive(bool active) => VirtualOutputActive = active;
-        public void Dispose() { }
+        public void Dispose() => _changed.Dispose();
     }
 }
 

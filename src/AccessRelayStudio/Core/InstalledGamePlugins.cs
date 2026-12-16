@@ -48,11 +48,13 @@ internal sealed class InstalledGamePlugins(string directory, Func<string, string
         _ => "image/jpeg",
     };
 
-    internal void Reload()
+    internal GamePackInventory Reload() => Activate(new GamePackLibrary(directory).Scan());
+
+    internal GamePackInventory Activate(GamePackInventory inventory)
     {
-        var packs = new GamePackLibrary(directory).LoadAll(out var issues);
-        var errors = issues.ToList(); var active = new List<Loaded>();
-        foreach (var group in packs.Where(pack => Supports(pack.Manifest)).GroupBy(pack => pack.Manifest.GameId))
+        using var timing = BenchmarkTrace.Measure("plugins.activate");
+        var errors = inventory.Errors.ToList(); var active = new List<Loaded>();
+        foreach (var group in inventory.Packs.Where(pack => Supports(pack.Manifest)).GroupBy(pack => pack.Manifest.GameId))
         {
             // New implementations supersede older enabling manifests without deleting user data.
             var pack = group.OrderByDescending(p => p.Manifest.Version, GamePackVersions.Order).First();
@@ -77,6 +79,7 @@ internal sealed class InstalledGamePlugins(string directory, Func<string, string
             catch (Exception error) { errors.Add(pack.Manifest.Name + ": " + error.GetBaseException().Message); }
         }
         _active = active.ToArray(); Errors = errors.ToArray();
+        return inventory;
     }
 
     internal string WorkflowPath(string gameId, string role = "train")

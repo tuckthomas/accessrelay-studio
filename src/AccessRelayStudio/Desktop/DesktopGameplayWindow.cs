@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Text.Json;
+using EliteScriptStudio.Desktop;
 using Microsoft.UI;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Windowing;
@@ -14,7 +15,8 @@ namespace EliteScriptStudio.Desktop;
 /// <summary>A movable view of the owner's session. Owns no capture, inference or controller worker.</summary>
 internal sealed class DesktopGameplayWindow : Window
 {
-    private const string Url = "https://studio.local/index.html?surface=gameplay";
+    private const string Url = DesktopOrigin.Origin + "/index.html?surface=gameplay";
+    private readonly SharedPreviewWriter _previewWriter = new();
     private readonly WebView2 _browser = new();
     private readonly Grid _root = new();
     private readonly DispatcherQueueTimer _timer;
@@ -57,12 +59,14 @@ internal sealed class DesktopGameplayWindow : Window
         core.Settings.AreDevToolsEnabled = DesktopEnvironment.IsVerification;
         core.Settings.AreDefaultContextMenusEnabled = core.Settings.AreBrowserAcceleratorKeysEnabled = false;
         core.Settings.IsStatusBarEnabled = core.Settings.AreHostObjectsAllowed = core.Settings.AreDefaultScriptDialogsEnabled = false;
-        core.SetVirtualHostNameToFolderMapping("studio.local", Path.Combine(AppContext.BaseDirectory, "DesktopUi"), CoreWebView2HostResourceAccessKind.DenyCors);
+        core.SetVirtualHostNameToFolderMapping(DesktopOrigin.Host, Path.Combine(AppContext.BaseDirectory, "DesktopUi"), CoreWebView2HostResourceAccessKind.DenyCors);
         core.NavigationStarting += (_, args) => args.Cancel = !TrustedPage(args.Uri);
         core.NewWindowRequested += (_, args) => args.Handled = true;
         core.DownloadStarting += (_, args) => args.Cancel = true;
         core.PermissionRequested += (_, args) => args.State = CoreWebView2PermissionState.Deny;
-        core.WebMessageReceived += MessageReceivedAsync;
+        // The WinRT event may project a different managed wrapper for the
+        // same browser. Retain the exact core that owns this trusted viewer.
+        core.WebMessageReceived += (_, args) => MessageReceivedAsync(core, args);
         core.AddWebResourceRequestedFilter("https://media.accessrelay.test/vision/preview*", CoreWebView2WebResourceContext.All);
         core.WebResourceRequested += async (sender, args) => await DesktopMediaResponse.SendAsync(sender, args,
             uri => !_closed && uri.AbsolutePath == "/vision/preview" ? _media("preview") : null);
@@ -76,7 +80,7 @@ internal sealed class DesktopGameplayWindow : Window
     }
 
     private static bool TrustedPage(string source) => Uri.TryCreate(source, UriKind.Absolute, out var uri)
-        && uri.Scheme == "https" && uri.Host == "studio.local" && uri.IsDefaultPort && uri.AbsolutePath == "/index.html"
+        && uri.Scheme == "https" && uri.Host == DesktopOrigin.Host && uri.IsDefaultPort && uri.AbsolutePath == "/index.html"
         && uri.Query == "?surface=gameplay";
 
     internal void SetTheme(string theme)
@@ -122,6 +126,10 @@ internal sealed class DesktopGameplayWindow : Window
             switch (method)
             {
                 case "app.bootstrap": _ready = true; PresentationChanged?.Invoke(); result = Status(); break;
+                case "app.previewFrame":
+                    await _previewWriter.SendAsync(sender, id, _media("preview"),
+                        () => !_closed && _ready && sender == _web && TrustedPage(sender.Source));
+                    return;
                 case "vision.stop": await _stop(); break;
                 case "app.gameplayAttach": break;
                 default: throw new InvalidOperationException("This action is unavailable in the capture window.");

@@ -8,15 +8,39 @@ namespace EliteScriptStudio.Desktop;
 
 internal sealed partial class DesktopVisionService
 {
+#if STUDIO_PLAYBACK_FIXTURE
+    private readonly XboxHomeAccount _xboxAccount = PlaybackFixture.CreateAccount();
+#else
     private static readonly HttpClient XboxHttp = new(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(20) };
     private readonly XboxHomeAccount _xboxAccount = new(XboxHttp, new RefreshStore());
+#endif
     private IReadOnlyList<XboxConsole> _consoles = [];
+    private DateTimeOffset? _lastDiscovery;
     private XboxDevicePrompt? _signInPrompt;
     private XboxConsole? _console;
-    private XboxRemoteConnection? _xbox;
+    private readonly XboxPlaybackOwner<XboxRemoteConnection> _playback = new();
+    private XboxRemoteConnection? _xbox => _playback.Current;
     private DesktopXboxPlayer? _xboxPlayer;
-    private string? _resumeControllerConsole;
-    internal Task XboxShutdown { get; private set; } = Task.CompletedTask;
+    internal Task XboxShutdown => _playback.Shutdown;
+    internal Func<Task>? StopAllFromPlayer { private get; init; }
+
+    internal Task StopPlayerAsync()
+    {
+        _playback.ForgetController();
+        return DisconnectXboxAsync();
+    }
+
+    private async void StopFromPlayer(XboxRemoteConnection connection)
+    {
+        if (_disposed || _xbox != connection) return;
+        try
+        {
+            if (StopAllFromPlayer != null) await StopAllFromPlayer();
+            else await StopPlayerAsync();
+            _notice = "All processing stopped.";
+        }
+        catch (Exception e) { _notice = "Stop All reported an error. " + e.Message; }
+    }
     internal bool XboxCpuConversion { get; set; }
     private bool _direct, _signedIn;
     private string _windowSelection = "", _consoleMessage = "";
@@ -42,6 +66,20 @@ internal sealed partial class DesktopVisionService
     private string DirectSourceId => _console is null ? "" : "xhome-" + Convert.ToHexStringLower(SHA256.HashData(
         Encoding.UTF8.GetBytes("xhome-webrtc-bgra-v1\ndirect-gamepad-v1\n" + _console.Id)));
     private string SelectedSourceTitle => _direct ? _console?.Name ?? "Xbox Remote Play" : SelectedSource().Title;
+    internal sealed record PlayerStatus(bool Direct, bool SignedIn, IReadOnlyList<XboxConsole> Consoles, string? Selected,
+        bool Connected, bool Controller, string Message, XboxDevicePrompt? Prompt, DateTimeOffset? LastDiscovery);
+
+    internal PlayerStatus Player => new(_direct, _signedIn, _consoles, _console?.Id,
+        _xbox is { Stopping: false, Peer: not null }, _xbox?.Peer?.HasControllerOutput == true,
+        _xbox?.Status ?? _consoleMessage, _signInPrompt, _lastDiscovery);
+
+    internal Task<object?> PlayerCommandAsync(string action, string? id = null)
+    {
+        if (DesktopEnvironment.XboxUnavailable)
+            throw new InvalidOperationException("Isolated verification does not access Xbox accounts.");
+        return InvokeAsync(action, System.Text.Json.JsonSerializer.SerializeToElement(new { id }));
+    }
+
     private object XboxSnapshot() => new
     {
         direct = _direct, signedIn = _signedIn, consoles = _consoles, consoleId = _console?.Id,
@@ -57,43 +95,68 @@ internal sealed partial class DesktopVisionService
         _runtime()?.SetVisionArmed(false);
     }
 
-    private void StopXboxConnection(XboxRemoteConnection connection)
-    {
-        if (_xbox != connection || connection.Stopping) return;
-        if (connection.Peer is { } peer) _resumeControllerConsole = peer.HasControllerOutput ? _console?.Id : null;
-        _luaController?.StopOutput();
-        connection.Cancel();
-    }
+    private Task DisconnectXboxAsync() => _playback.DisconnectAsync();
 
-    private Task DisconnectXboxAsync()
+    private Task<bool> OpenXboxPlayerAsync(XboxHomeService service, string console, CancellationToken ct)
     {
-        if (_xbox is { } connection) StopXboxConnection(connection);
-        return XboxShutdown;
-    }
-
-    private async Task FinishXboxPlayerAsync(XboxRemoteConnection connection, DesktopXboxPlayer player)
-    {
-        await connection.Completion;
-        try { player.Destroy(); }
-        finally
+        DesktopXboxPlayer? window = null;
+        XboxRemoteConnection Create()
         {
-            if (_xbox == connection)
+            window = new DesktopXboxPlayer(_owner);
+            try { return new XboxRemoteConnection(service, console, window.Handle, XboxCpuConversion); }
+            catch { window.Destroy(); throw; }
+        }
+        void Present(XboxRemoteConnection connection)
+        {
+            _xboxPlayer = window!;
+            window!.CloseRequested += () => _playback.Stop(connection, console);
+            window.StopRequested += () => StopFromPlayer(connection);
+#if STUDIO_PLAYBACK_FIXTURE
+            PlaybackFixture.ObserveConnection(connection);
+#endif
+            window.Show();
+        }
+        void Release(XboxRemoteConnection connection)
+        {
+            _xboxPlayer = null;
+            _consoleMessage = connection.Status;
+            try { window!.Destroy(); }
+            finally
             {
-                _xbox = null;
-                _xboxPlayer = null;
-                _consoleMessage = connection.Status;
-                if (!_disposed)
-                {
-                    if (connection.HadControllerAtEnd) _resumeControllerConsole = _console?.Id;
-                    _luaController?.StopOutput();
-                    if (_direct && _selectedSourceId.Length != 0) InvalidateSource("");
-                }
+                if (!_disposed && _direct && _selectedSourceId.Length != 0) InvalidateSource("");
             }
+        }
+        return _playback.ConnectAsync(console, Create, Present, Release,
+            () => { if (!_disposed) _luaController?.StopOutput(); }, ct);
+    }
+
+    private void ClearConsoles()
+    {
+        _console = null; _consoles = []; _lastDiscovery = null; _consoleMessage = "";
+        _playback.ForgetController();
+    }
+
+    private async Task<XboxHomeService> XboxServiceAsync(CancellationToken ct)
+    {
+        try { return await _xboxAccount.ServiceAsync(ct); }
+        catch
+        {
+            if (!_xboxAccount.HasAccount)
+            {
+                _signedIn = false;
+                ClearConsoles();
+            }
+            throw;
         }
     }
 
     private async Task XboxActionAsync(string action, System.Text.Json.JsonElement args, CancellationToken ct)
     {
+        // Both the native screen and the editor route here. An isolated profile must
+        // never consult the user's credential vault or start an interactive sign-in.
+        if ((DesktopEnvironment.XboxUnavailable && (action != "captureMode" || args.Text("id") == "xbox")) ||
+            (DesktopEnvironment.IsVerification && action == "xboxSignIn"))
+            throw new InvalidOperationException("Isolated verification does not access Xbox accounts.");
         if (action == "xboxShowPlayer")
         {
             if (_xbox is { Stopping: false } && _xboxPlayer is { } player) player.Show();
@@ -101,7 +164,7 @@ internal sealed partial class DesktopVisionService
         }
         if (action == "xboxControllerDisconnect")
         {
-            if (_direct) { _resumeControllerConsole = null; _luaController?.StopOutput(); }
+            if (_direct) { _playback.ForgetController(); _luaController?.StopOutput(); }
             return;
         }
         RequireStopped();
@@ -113,11 +176,14 @@ internal sealed partial class DesktopVisionService
             if (direct == _direct) return;
             if (direct)
             {
-                _signedIn = _xboxAccount.HasAccount; _windowSelection = _selectedSourceId; _consoleMessage = "";
+                _signedIn = _xboxAccount.HasAccount;
+                if (!_signedIn) ClearConsoles();
+                _windowSelection = _selectedSourceId; _consoleMessage = "";
                 _luaController?.StopOutput();
             }
-            else { await DisconnectXboxAsync(); _resumeControllerConsole = null; }
-            _direct = direct; InvalidateSource(direct ? "" : _windowSelection); RefreshSources();
+            else { await DisconnectXboxAsync(); _playback.ForgetController(); }
+            _direct = direct; InvalidateSource(direct ? "" : _windowSelection);
+            if (!direct) RefreshSources();
             _notice = direct ? "Choose your Xbox console." : "Choose a gameplay window.";
             return;
         }
@@ -126,65 +192,51 @@ internal sealed partial class DesktopVisionService
         {
             case "xboxSignIn":
                 if (_xbox is not null) await DisconnectXboxAsync();
-                _resumeControllerConsole = null;
+                ClearConsoles();
                 await _xboxAccount.SignInAsync(prompt =>
                 {
                     _signInPrompt = prompt;
                     if (prompt is not null) Process.Start(new ProcessStartInfo(prompt.VerificationUri.AbsoluteUri) { UseShellExecute = true });
                 }, ct);
-                _signedIn = true; _console = null; _consoles = [];
+                _signedIn = true;
                 goto case "xboxRefresh";
             case "xboxRefresh":
+                Core.BenchmarkTrace.Record("xbox.refresh");
                 try
                 {
-                    var service = await _xboxAccount.ServiceAsync(ct);
+                    var service = await XboxServiceAsync(ct);
                     var consoles = await service.ConsolesAsync(ct);
                     ct.ThrowIfCancellationRequested(); _consoles = consoles;
+                    _lastDiscovery = DateTimeOffset.Now;
+                    Core.BenchmarkTrace.Record("xbox.listReady");
                     if (_xbox is null) _console = consoles.FirstOrDefault(x => x.Id == _console?.Id) ?? consoles.FirstOrDefault();
                     _consoleMessage = _notice = consoles.Count == 0 ? "No home consoles were found for this account." : "Choose a console to connect.";
                 }
-                finally { _signedIn = _xboxAccount.HasAccount; }
+                finally
+                {
+                    _signedIn = _xboxAccount.HasAccount;
+                    if (!_signedIn) ClearConsoles();
+                }
                 break;
             case "xboxConsole":
                 if (_xbox is { Ended: false }) throw new InvalidOperationException("Disconnect before changing consoles.");
-                if (_console?.Id != args.Text("id")) _resumeControllerConsole = null;
+                if (_console?.Id != args.Text("id")) _playback.ForgetController();
                 _console = _consoles.FirstOrDefault(x => x.Id == args.Text("id")) ?? throw new InvalidOperationException("Refresh the console list.");
                 break;
             case "xboxConnect":
+                Core.BenchmarkTrace.Record("xbox.connect");
                 if (_console is null) throw new InvalidOperationException("Choose a console first.");
                 if (_xbox is { Stopping: false, Peer: not null } && _xboxPlayer is { } current) { current.Show(); return; }
                 await DisconnectXboxAsync();
-                var client = await _xboxAccount.ServiceAsync(ct);
+                var client = await XboxServiceAsync(ct);
                 ct.ThrowIfCancellationRequested();
-                var window = new DesktopXboxPlayer(_owner);
-                XboxRemoteConnection connection;
-                try { connection = new XboxRemoteConnection(client, _console.Id, window.Handle, XboxCpuConversion); }
-                catch { window.Destroy(); throw; }
-                _xbox = connection;
-                _xboxPlayer = window;
-                window.CloseRequested += () => StopXboxConnection(connection);
-                XboxShutdown = FinishXboxPlayerAsync(connection, window);
-                using (ct.Register(connection.Cancel))
-                {
-                    try
-                    {
-                        window.Show();
-                        await connection.Ready;
-                        ct.ThrowIfCancellationRequested();
-                        if (connection.Stopping || _xbox != connection) throw new OperationCanceledException("Xbox playback closed.");
-                    }
-                    catch { await DisconnectXboxAsync(); throw; }
-                }
+                bool resumeController = await OpenXboxPlayerAsync(client, _console.Id, ct);
                 InvalidateSource(DirectSourceId); _notice = "Xbox connected. Start capture to observe the stream.";
-                if (_resumeControllerConsole == _console.Id)
-                {
-                    _resumeControllerConsole = null;
-                    await _connectOutput();
-                }
+                if (resumeController) await _connectOutput();
                 break;
-            case "xboxDisconnect": await DisconnectXboxAsync(); _consoleMessage = _notice = "Xbox disconnected."; break;
+            case "xboxDisconnect": await _playback.DisconnectAsync(_console?.Id); _consoleMessage = _notice = "Xbox disconnected."; break;
             case "xboxSignOut":
-                await DisconnectXboxAsync(); _resumeControllerConsole = null; _xboxAccount.SignOut(); _signedIn = false; _consoles = []; _console = null; InvalidateSource("");
+                await DisconnectXboxAsync(); ClearConsoles(); _xboxAccount.SignOut(); _signedIn = false; InvalidateSource("");
                 _consoleMessage = _notice = "Signed out of Xbox."; break;
             default: throw new InvalidDataException("Unknown Xbox Remote Play command.");
         }

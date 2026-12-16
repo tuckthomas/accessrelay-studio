@@ -19,7 +19,8 @@ button:disabled { opacity: .52; }
 input, select, textarea { width: 100%; min-width: 0; min-height: 43px; border: 1px solid var(--line-strong); border-radius: 9px; background: var(--surface-raised); padding: 9px 12px; color: var(--ink); transition: border-color .16s, box-shadow .16s; }
 input:hover, select:hover, textarea:hover { border-color: var(--accent); }
 .assistant-panel pre, .training-jobs pre { white-space: pre-wrap; overflow-wrap: anywhere; overflow: auto; max-height: 24rem; }
-.assistant-panel code, .training-jobs code { overflow-wrap: anywhere; }
+.assistant-panel code, .training-jobs code, .diagnostic-contact { overflow-wrap: anywhere; }
+.diagnostic-preview { margin: 0; padding: 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-raised); white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; line-height: 1.5; user-select: text; }
 .assistant-panel .detail-line, .training-jobs .detail-line { flex-wrap: wrap; align-items: flex-start; }
 input:focus, select:focus, textarea:focus { border-color: var(--accent); }
 input[type=checkbox], input[type=radio] { width: 18px; height: 18px; min-height: 0; accent-color: var(--accent); flex-shrink: 0; padding: 0; }
@@ -146,6 +147,7 @@ svg { flex-shrink: 0; }
 .meter-group { display: flex; flex-direction: column; gap: 7px; }
 .meter-label { display: flex; align-items: center; justify-content: space-between; color: var(--muted); font-size: 14px; }
 .meter { height: 7px; background: var(--meter-track, var(--surface-inset)); overflow: hidden; border-radius: 5px; }
+.workspace-resources .meter > span { transition: none; }
 .meter > span { background: var(--accent); height: 100%; display: block; border-radius: inherit; transition: width .12s linear; }
 .meter-warning > span { background: var(--warning); }
 .spin { animation: spin 1s linear infinite; }
@@ -308,7 +310,7 @@ details[open] > summary { margin-bottom: 12px; }
 .training-folder-path { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:100%; }
 .remote-play-preview .card-heading { align-items: center; }
 .remote-play-stage { display: flex; align-items: center; justify-content: center; aspect-ratio: 16 / 9; background: var(--surface-inset); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
-.remote-play-stage img { width: 100%; height: 100%; object-fit: contain; }
+.remote-play-stage img, .remote-play-stage canvas { display: block; width: 100%; height: 100%; object-fit: contain; }
 .remote-play-picture { position: relative; width: 100%; max-height: 100%; }
 .remote-play-signal { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .remote-play-preview-details { margin-top: 12px; color: var(--muted); font-size: 14px; }
@@ -396,5 +398,4 @@ html[data-surface="gameplay"], html[data-surface="gameplay"] body, html[data-sur
 .detached-gameplay { height: 100dvh; padding: 16px; display: flex; flex-direction: column; gap: 12px; }
 .detached-gameplay .remote-play-preview { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .detached-gameplay .remote-play-stage { flex: 1; min-height: 0; aspect-ratio: auto; }
-.detached-gameplay .remote-play-stage img { width: 100%; height: 100%; object-fit: contain; }
 @media(max-width:640px) { .detached-gameplay .card-heading { flex-wrap: wrap; gap: 12px; margin-bottom: 12px; } }

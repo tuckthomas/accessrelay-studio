@@ -26,7 +26,7 @@ props; capture and output start through the existing explicit application action
 
 Checked UI resources use
 `https://plugins.accessrelay.test/plugins/<package>/<manifest-hash>/...` with CORS
-limited to `https://studio.local`. This is intercepted local content, not a public
+limited to `https://studio.accessrelay.test`. This is intercepted local content, not a public
 server. The origin is unmapped because WebView2 does not raise `WebResourceRequested`
 for virtual-host folder mappings.
 See [Microsoft's request-interception documentation](https://learn.microsoft.com/en-us/microsoft-edge/webview2/how-to/webresourcerequested).

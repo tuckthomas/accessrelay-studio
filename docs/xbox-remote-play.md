@@ -4,13 +4,40 @@ In **Live Gameplay → Capture source**, select an open window by title or choos
 
 In **Settings → Direct Xbox Remote Play → Capture color conversion**, Automatic uses D3D12 for supported NV12 decoder surfaces after a local conversion check. Select **CPU** to convert after download. The setting takes effect on the next Xbox connection. Live Gameplay shows the conversion path selected for capture.
 
+## Optional native Home preview
+
+Launch `AccessRelayStudio.exe --native-home` to try this option.
+The usual launch still opens Studio. Native Home starts with standard WinUI
+buttons, a console selector and the color-conversion setting. Open Studio is
+the first keyboard stop, followed by Stop All. Sign in or refresh the list,
+choose a console and select Connect. The selection is checked against a fresh
+console list before connecting. The last successful check time is shown
+with the list. During a refresh you can still choose from the current
+account's list. Names stay in memory and clear when sign-in expires or
+you sign out. Connect the controller separately.
+
+Open Studio starts the editor in the same process. Use **Player Home** on
+Workspace to return. The session and player still belong to the same desktop
+service. Return within five seconds to reuse the editor. After that, Studio
+can release the hidden WebView and recreate it on the next visit. An unsaved
+draft, detached viewer, training recording, pending request or unfinished
+preference import can keep it open. Playback continues during this switch.
+If a connection fails, check the account and network, refresh the console list
+and retry. Use Stop All before changing controller routes. An active window
+capture must stop before switching to direct Xbox playback.
+
+This preview has only been exercised with isolated settings and synthetic
+streams. Verification mode does not sign in from native Home. Account,
+console, controller and playback handoff still require hardware validation.
+Keep the previous build available for regular play.
+
 ## Connect on Windows
 
 1. Enable remote features on the Xbox and use its Microsoft account. For the first run, put the Windows PC and Xbox on the same LAN and end any existing Remote Play session on the console.
 2. Get the **AccessRelayStudio-win-x64** artifact from the Studio PR’s Windows build and extract the complete folder. For the updated 2K27 add-on, extract **nba2k27-package** from the paired Marketplace PR. In Studio choose **Controller → Plugins → Import package** and open its `pack.json`.
 3. For direct playback, run the included `RemotePlay/Install-XboxRemotePlay.ps1` from an administrator PowerShell. It installs the complete official GStreamer 1.26.10 MSVC x64 runtime after checking the publisher’s SHA-256 digest. The same script is in `scripts/` in a source checkout. Restart Studio after installation.
 4. Open **Live Gameplay → Capture source → Direct Xbox Remote Play**. Choose **Sign in to Xbox** and enter the displayed code on the Microsoft page opened by Studio. Choose the home console and **Connect Xbox**. Studio opens its **Xbox Remote Play** window and plays audio on the default Windows device. **Show Xbox player** brings the window back while connected. Closing the player ends the session. Choose **Connect Xbox** to reopen it.
-5. Choose **Start capture** for preview, recording or live analysis. Select the physical controller in Studio and choose **Connect controller** in Live Gameplay to send its inputs to the console. Reconnecting to the same console restores previously enabled controller output. To use the 2K27 meter, enable the shot meter in the game, then open **Add-Ons → NBA 2K27 → Shot meter** in Studio. Select **P4 · Large right paddle**, confirm the PC Profile Numpad mapping in Xbox Accessories and run practice calibration for this source. Keep the physical right stick centered and hold P4 through the stroke. Studio sends full-down, the timed transition to full-up and neutral. Release P4 between attempts.
+5. Choose **Start capture** for preview, recording or live analysis. Select the physical controller in Studio and choose **Connect controller** in Live Gameplay to send its inputs to the console. If you deliberately disconnect or close the player and reconnect to the same console, Studio can restore the controller output you enabled. After a lost session, Stop All, sign-out or a change of console, choose **Connect controller** again. To use the 2K27 meter, enable the shot meter in the game, then open **Add-Ons → NBA 2K27 → Shot meter** in Studio. Select **P4 · Large right paddle**, confirm the PC Profile Numpad mapping in Xbox Accessories and run practice calibration for this source. Keep the physical right stick centered and hold P4 through the stroke. Studio sends full-down, the timed transition to full-up and neutral. Release P4 between attempts.
 6. Stop capture and finish any recording before changing source. **Disconnect Xbox** ends the native session. **Sign out** also removes the account’s refresh credential from Windows Credential Locker. To resume window capture, select the window title under **Capture source**.
 
 ## Interpret the numbers
@@ -42,13 +69,22 @@ Per-shot diagnostics store the native sample, its local clock timestamp and its 
 
 The `Diagnostics/Vision/attempt-*.json` files in the app folder carry the shot evidence. The add-on also displays the location of its separate `ShotFeedbackHistory.jsonl`. When comparing the two capture sources, use the same console, PC, controller, shot, resolution and network, calibrate each source and keep separate sets of logs. Compare frame age, handoff timing, drops and shot outcomes over repeated trials.
 
+## Stopping playback quickly
+
+Press **F9** with the Xbox Remote Play player, native Home or Studio
+editor focused. In the player you can also open the window menu with
+**Alt+Space** and choose **Stop All**. Home, the editor and the native
+recovery screen have Stop All buttons. The shortcut stays within Studio.
+Stop All clears the route to the console. To
+resume, reconnect and explicitly enable any capture or output you need.
+
 ## Troubleshooting
 
 - **No consoles listed.** Confirm the console has remote features enabled for the signed-in account, then choose **Refresh consoles**.
 - **Another session is active.** End the existing session in the Xbox app, then reconnect from Studio.
 - **Media runtime unavailable.** Studio recognizes the complete MSVC x64 runtime in `RemotePlay/GStreamer` beside the app, or in the standard Windows installation. A custom installation can supply its absolute root through `GSTREAMER_1_0_ROOT_MSVC_X86_64`.
 - **A connection fails before the picture appears.** The latest attempt is recorded in `Diagnostics/XboxRemotePlay.log` beside Studio. It shows which audio, video and data tracks the Xbox accepted, how many network candidates Studio received, and whether ICE, DTLS and the Xbox channel handshake completed. It also records the first decoded picture and audio.
-- **A connection drops during play.** Studio disarms assistance and ends the old observation. Reconnect, start capture and arm again.
-- **Testing scope.** The automated player test exchanges audio, video and controller reports with a second native peer. Hardware decoder selection, audible playback, actual console sign-in and relative shot performance require a physical Windows/console run. CPU BGRA is the direct vision input in this build.
+- **A connection drops during play.** Studio disarms assistance and ends the old observation. If signaling survives a media interruption, Studio also checks for eight consecutive seconds without audio progress, video decoding or presentation after both tracks have started. A gap in sampling resets this check. Reconnect, start capture and arm again.
+- **Testing scope.** The automated player test exchanges audio, video and controller reports with a second native peer. The Windows loopback checks cover hardware decode, automatic and CPU conversion, player handoff and recovery. Audible playback, actual console sign-in, physical controller behavior and relative shot performance still require a Windows PC and console. Both conversion paths supply BGRA frames to vision.
 
-[Studio checklist](../.agents/plans/in-progress/xbox-remote-play-capture.md) · [Studio PR](https://github.com/tuckthomas/accessrelay-studio/pull/2) · [Marketplace PR](https://github.com/tuckthomas/accessrelay-marketplace/pull/1)
+[Studio checklist](../.agents/plans/completed/xbox-remote-play-capture.md) · [Studio PR](https://github.com/tuckthomas/accessrelay-studio/pull/2) · [Marketplace PR](https://github.com/tuckthomas/accessrelay-marketplace/pull/1)

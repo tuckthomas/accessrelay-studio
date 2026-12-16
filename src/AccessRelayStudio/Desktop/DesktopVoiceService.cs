@@ -33,7 +33,8 @@ internal sealed class DesktopVoiceService : IDesktopModule
     private int _cleanedStartMs, _cleanedEndMs;
     private bool _useCleaned;
     private readonly Func<StudioRuntime?> _runtime;
-    private readonly VoiceCommandStore _commandStore = new(DesktopEnvironment.DataDirectory("VoiceCommands"));
+    private readonly VoiceCommandStore _commandStore = new(DesktopEnvironment.DataDirectory("VoiceCommands")
+        ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AccessRelayStudio", "VoiceCommands"));
     private VoiceCommandSettings _commandSettings = new();
     private Guid _commandProfile;
     private VoiceCommandSession? _commandSession;
@@ -65,6 +66,14 @@ internal sealed class DesktopVoiceService : IDesktopModule
     {
         _runtime = runtime;
         _owner = owner;
+    }
+
+    private bool _prepared;
+    internal void Prepare()
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (_prepared) return;
+        using var timing = BenchmarkTrace.Measure("voice.discover");
         try
         {
             Refresh();
@@ -77,10 +86,12 @@ internal sealed class DesktopVoiceService : IDesktopModule
             if ((selected?.Effects ?? selected?.Processing) is { } settings) _settings = settings with { Muted = false };
         }
         catch (Exception error) { _message = "Voice setup could not be loaded. " + error.Message; }
+        _prepared = true;
     }
 
     public object GetState()
     {
+        if (!_prepared) return new { prepared = false, status = GetStatus() };
         RefreshCommandProfile();
         return new
     {
@@ -129,8 +140,10 @@ internal sealed class DesktopVoiceService : IDesktopModule
         ObjectDisposedException.ThrowIf(_disposed, this);
         try
         {
+            if (action != "stop") Prepare();
             switch (action)
             {
+                case "prepare": Prepare(); return null;
                 case "refreshDevices": RequireIdle(); Refresh(); return null;
                 case "routeSave":
                     RequireStopped();

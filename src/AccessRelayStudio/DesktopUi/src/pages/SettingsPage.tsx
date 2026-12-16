@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Badge, Button, Card, Field, Icon, Notice, SectionHeader, Select, SelectOption, type PageProps } from '../ui';
+import { DiagnosticsPanel } from './DiagnosticsPanel';
 import { AssistantPanel } from './AssistantPanel';
 
 export function SettingsPage({ state, command, openSwitchNavigation }: PageProps & { openSwitchNavigation?: () => void }) {
@@ -38,6 +39,7 @@ export function SettingsPage({ state, command, openSwitchNavigation }: PageProps
     <Card title="Switch and controller navigation" description="Navigate Studio with one or two switches. F8 starts or stops scanning; Escape stops it.">
       <Button onClick={openSwitchNavigation}>Switch navigation</Button>
     </Card>
+    <DiagnosticsPanel command={command} />
     <Card title="About this Studio" description="A local workspace for controller input, gameplay capture and voice.">
       <div className="detail-list"><div className="detail-line"><span>Installed build</span><strong>{state.version || 'Local build'}</strong></div>
         <div className="detail-line"><span>Platform</span><span>{state.platform || 'Windows x64'}</span></div>

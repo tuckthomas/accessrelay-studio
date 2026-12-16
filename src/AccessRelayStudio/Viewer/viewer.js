@@ -64,16 +64,17 @@ document.title = modelInfo.name;
 document.querySelector(".viewer-name").textContent = modelInfo.name;
 stage.setAttribute("aria-label", `Interactive ${modelInfo.name}`);
 const embeddedDesktop = window.parent !== window && location.origin === "https://scene.accessrelay.test";
+const listeners = new AbortController();
 const bridge = embeddedDesktop ? {
-  postMessage(payload) { window.parent.postMessage({ channel: "accessrelay-controller", payload }, "https://studio.local"); },
+  postMessage(payload) { window.parent.postMessage({ channel: "accessrelay-controller", payload }, "https://studio.accessrelay.test"); },
   addEventListener(type, callback) {
     if (type !== "message") return;
     window.addEventListener("message", event => {
-      if (event.source === window.parent && event.origin === "https://studio.local" && event.data?.channel === "accessrelay-controller")
+      if (event.source === window.parent && event.origin === "https://studio.accessrelay.test" && event.data?.channel === "accessrelay-controller")
         callback({ data: event.data.payload });
-    });
+    }, { signal: listeners.signal });
   }
-} : location.origin === "https://studio.local" && location.pathname === "/Viewer/index.html" ? window.chrome?.webview : null;
+} : location.origin === "https://studio.accessrelay.test" && location.pathname === "/Viewer/index.html" ? window.chrome?.webview : null;
 const requestedTheme = new URLSearchParams(location.search).get("theme");
 document.documentElement.dataset.theme = requestedTheme === "light" || requestedTheme === "sage" ? "light" : "dark";
 const scene = new Scene();
@@ -108,6 +109,16 @@ let bindings = {};
 let renderer;
 let model;
 let dirty = true;
+let frame = 0;
+let released = false;
+let lighting;
+let resizeObserver;
+
+function invalidate() {
+  dirty = true;
+  if (model && !frame && !released && !document.hidden)
+    frame = requestAnimationFrame(render);
+}
 let settling = false;
 let hovered = "";
 let frameAt = 0;
@@ -181,7 +192,7 @@ function select(id) {
   if (!parts.has(id))
     return;
   input.selected = id;
-  dirty = true;
+  invalidate();
   updateCallouts();
   bridge?.postMessage({ type: "select", control: id });
 }
@@ -190,7 +201,7 @@ function highlight(id) {
   if (id === hovered)
     return;
   hovered = id;
-  dirty = true;
+  invalidate();
 }
 
 function finite(value, minimum, maximum) {
@@ -226,7 +237,7 @@ function onHostMessage(data) {
   } else {
     return;
   }
-  dirty = true;
+  invalidate();
   updateCallouts();
 }
 
@@ -306,7 +317,8 @@ function initializeParts() {
 function initializeLighting() {
   const environment = new RoomEnvironment();
   const generator = new PMREMGenerator(renderer);
-  scene.environment = generator.fromScene(environment, 0.05).texture;
+  lighting = generator.fromScene(environment, 0.05);
+  scene.environment = lighting.texture;
   scene.environmentIntensity = 0.74;
   generator.dispose();
   environment.dispose();
@@ -328,7 +340,7 @@ function start() {
   renderer.outputColorSpace = SRGBColorSpace;
   renderer.autoClear = false;
   initializeLighting();
-  canvas.addEventListener("webglcontextlost", () => fail(new Error("The graphics context was lost.")));
+  canvas.addEventListener("webglcontextlost", () => fail(new Error("The graphics context was lost.")), { signal: listeners.signal });
   return new GLTFLoader().loadAsync(new URL(`../Model/${modelInfo.file}`, import.meta.url).href);
 }
 
@@ -347,7 +359,7 @@ function viewportSizes() {
       callout.startY = label.top + label.height / 2 - pane.top;
     }
   }
-  dirty = true;
+  invalidate();
 }
 
 function fitCamera(view) {
@@ -461,6 +473,8 @@ function updatePose(delta) {
 }
 
 function render(now) {
+  frame = 0;
+  if (released || document.hidden) return;
   const delta = Math.min(0.05, (now - (frameAt || now - 16)) / 1000);
   frameAt = now;
   if (dirty || settling) {
@@ -481,7 +495,7 @@ function render(now) {
     }
     dirty = false;
   }
-  requestAnimationFrame(render);
+  if (settling) frame = requestAnimationFrame(render);
 }
 
 function pickAt(view, rect, x, y) {
@@ -561,7 +575,7 @@ function movePointer(view, event) {
     } else if (drag.control.endsWith("Trigger")) {
       drag.travel = Math.min(1, drag.initialTravel + Math.hypot(dx, dy) / drag.travelPixels);
     }
-    dirty = true;
+    invalidate();
     return;
   }
 
@@ -571,7 +585,7 @@ function movePointer(view, event) {
   view.pane.classList.add("dragging");
   view.yaw = drag.yaw - dx * 0.009;
   view.pitch = MathUtils.clamp(drag.pitch + dy * 0.007, -1.10, 1.10);
-  dirty = true;
+  invalidate();
 }
 
 function hoverPart(view, control) {
@@ -590,7 +604,7 @@ function releaseDrag() {
   if (view.pane.hasPointerCapture(pointerId))
     view.pane.releasePointerCapture(pointerId);
   hoverPart(view, "");
-  dirty = true;
+  invalidate();
   updateCallouts();
 }
 
@@ -613,7 +627,7 @@ for (const view of views) {
       return;
     view.zoom = MathUtils.clamp(view.zoom * Math.exp(-event.deltaY * 0.0012), 0.7, 1.65);
     event.preventDefault();
-    dirty = true;
+    invalidate();
   }, { passive: false });
 }
 
@@ -638,12 +652,49 @@ resetButton.addEventListener("click", () => {
     view.pitch = defaultPitch;
     view.zoom = 1;
   }
-  dirty = true;
+  invalidate();
 });
 
-window.addEventListener("blur", releaseDrag);
+window.addEventListener("blur", releaseDrag, { signal: listeners.signal });
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) invalidate();
+  else { cancelAnimationFrame(frame); frame = 0; releaseDrag(); }
+}, { signal: listeners.signal });
+
+function disposeModel(root) {
+  const resources = new Set();
+  root?.traverse(node => {
+    if (node.geometry) resources.add(node.geometry);
+    if (node.skeleton) resources.add(node.skeleton);
+    for (const material of Array.isArray(node.material) ? node.material : [node.material]) {
+      if (!material) continue;
+      resources.add(material);
+      for (const value of Object.values(material))
+        if (value?.isTexture) resources.add(value);
+    }
+  });
+  for (const resource of resources) resource.dispose();
+}
+
+// The iframe is removed when leaving Controller or selecting a different model.
+window.addEventListener("pagehide", event => {
+  if (event.persisted || released) return;
+  released = true;
+  listeners.abort();
+  cancelAnimationFrame(frame);
+  resizeObserver?.disconnect();
+  disposeModel(model);
+  scene.clear();
+  parts.clear();
+  pickable.clear();
+  scene.environment = null;
+  lighting?.dispose();
+  renderer?.dispose();
+  renderer?.forceContextLoss();
+}, { signal: listeners.signal });
 
 function fail(error) {
+  if (released) return;
   const detail = error instanceof Error ? error.message : String(error);
   message.hidden = false;
   message.textContent = "The 3D controller could not open.";
@@ -654,6 +705,10 @@ function fail(error) {
 
 try {
   const gltf = await start();
+  if (released) {
+    disposeModel(gltf.scene);
+    throw new Error("The viewer closed during model loading.");
+  }
   model = gltf.scene;
   const bounds = new Box3().setFromObject(model);
   bounds.getCenter(modelCenter);
@@ -664,8 +719,9 @@ try {
   resetButton.disabled = false;
   setLayout("front");
   updateCallouts();
-  new ResizeObserver(viewportSizes).observe(stage);
-  requestAnimationFrame(render);
+  resizeObserver = new ResizeObserver(viewportSizes);
+  resizeObserver.observe(stage);
+  invalidate();
   bridge?.postMessage({ type: "ready", model: modelKey });
 } catch (error) {
   fail(error);

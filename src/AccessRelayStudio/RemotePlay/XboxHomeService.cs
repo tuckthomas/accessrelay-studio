@@ -6,7 +6,6 @@ using System.Text.Json;
 
 namespace EliteScriptStudio.RemotePlay;
 
-internal sealed record XboxIce(string Candidate, int SdpMLineIndex, string? SdpMid);
 internal sealed class XboxHomeService(HttpClient http, Uri region, string bearer, Func<CancellationToken, Task<string>> transferToken)
 {
     private const string DeviceInfo = """{"appInfo":{"env":{"clientAppId":"www.xbox.com","clientAppType":"browser","clientAppVersion":"21.1.98","clientSdkVersion":"8.5.3","httpEnvironment":"prod","sdkInstallId":""}},"dev":{"hw":{"make":"Microsoft","model":"unknown","sdktype":"web"},"os":{"name":"windows","platform":"desktop"},"displayInfo":{"dimensions":{"widthInPixels":1920,"heightInPixels":1080},"pixelDensity":{"dpiX":1,"dpiY":1}}}}""";

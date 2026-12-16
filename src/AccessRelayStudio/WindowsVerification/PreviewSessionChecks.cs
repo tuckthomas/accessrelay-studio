@@ -131,24 +131,33 @@ internal static class PreviewSessionChecks
             Check(session.DiagnosticSnapshot is { Failed: false, StoredFrames: >= 3 }, "Diagnostic recording did not preserve live images.");
             if (!diagnosticOnly)
             {
-            session.StartTraining(directory, profile, "Synthetic preview regression window");
-            long recordingFrames = session.Status.Frames;
-            WaitFor(() => session.Status.Frames >= recordingFrames + 5, "Hidden training capture stopped advancing", session);
-            Check(session.IsRecordingTraining && runtime.IsVisionTrainingRecording,
-                "Hidden preview stopped the training take or its authoritative guard.");
-            AssertNoPreview(session, "Training capture published a hidden preview.");
-            AssertPassthrough(runtime, physical);
-            session.StopTraining();
-            WaitFor(() => !runtime.IsVisionTrainingRecording, "Hidden training take did not finalize", session);
-            string[] metadataPaths = Directory.GetFiles(directory, "session.json", SearchOption.AllDirectories);
-            Check(metadataPaths.Length == 1, "Preview toggles created more than one training take.");
-            using (var metadata = JsonDocument.Parse(File.ReadAllText(metadataPaths[0])))
-            {
-                Check(metadata.RootElement.GetProperty("complete").GetBoolean() &&
-                    metadata.RootElement.GetProperty("frames").GetArrayLength() >= 3,
-                    "The hidden training take did not persist captured frames.");
-            }
-
+                // Confirm the real WGC dimensions. Non-client borders and DPI can change the captured size.
+                var source = session.Status;
+                var capture = settings with
+                {
+                    TrainingCapture = new()
+                    {
+                        Configured = true, SourceWidth = source.CaptureWidth, SourceHeight = source.CaptureHeight,
+                        EvidenceMode = VisionEvidenceMode.SceneFirst
+                    }
+                };
+                session.StartTraining(directory, profile, "Synthetic preview regression window", capture);
+                long recordingFrames = session.Status.Frames;
+                WaitFor(() => session.Status.Frames >= recordingFrames + 5, "Hidden training capture stopped advancing", session);
+                Check(session.IsRecordingTraining && runtime.IsVisionTrainingRecording,
+                    "Hidden preview stopped the training take or its authoritative guard.");
+                AssertNoPreview(session, "Training capture published a hidden preview.");
+                AssertPassthrough(runtime, physical);
+                session.StopTraining();
+                WaitFor(() => !runtime.IsVisionTrainingRecording, "Hidden training take did not finalize", session);
+                string[] metadataPaths = Directory.GetFiles(directory, "session.json", SearchOption.AllDirectories);
+                Check(metadataPaths.Length == 1, "Preview toggles created more than one training take.");
+                using (var metadata = JsonDocument.Parse(File.ReadAllText(metadataPaths[0])))
+                {
+                    Check(metadata.RootElement.GetProperty("complete").GetBoolean() &&
+                        metadata.RootElement.GetProperty("frames").GetArrayLength() >= 3,
+                        "The hidden training take did not persist captured frames.");
+                }
             }
             session.SetPreviewEnabled(true);
             using (var resumed = WaitPreview(session))

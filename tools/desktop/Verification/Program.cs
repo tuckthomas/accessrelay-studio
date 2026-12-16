@@ -28,6 +28,7 @@ string directory = Path.Combine(root, "AccessRelayDesktopEvidence-" + Guid.NewGu
 Directory.CreateDirectory(directory);
 try
 {
+    await DiagnosticReportChecks.RunAsync(Path.Combine(directory, "diagnostics"));
     await ResourceMonitorChecks.RunAsync(Path.Combine(directory, "preferences"));
     var source = new byte[3 * 2 * 4 + 8];
     for (int row = 0; row < 2; row++)

@@ -11,6 +11,7 @@
     <None Update="Fixtures/bars-320x180.h264" CopyToOutputDirectory="PreserveNewest" />
     <Compile Include="Program.cs" />
     <Compile Include="GStreamerLoopbackChecks.cs" />
+    <Compile Include="LocalPlaybackMedia.cs" />
     <Compile Include="XboxColorConversionBenchmark.cs" />
     <Compile Include="DirectStreamChecks.cs" />
     <Compile Include="XboxHomeServiceChecks.cs" />
@@ -21,6 +22,9 @@
     <Compile Include="RuntimeTrainingChecks.cs" />
     <Compile Include="RuntimeAccessibilityChecks.cs" />
     <Compile Include="RuntimeTestDevices.cs" />
+    <Compile Include="InputLifetimeChecks.cs" />
+    <Compile Include="FocusFrameObserver.cs" />
+    <Compile Include="PlayerFrameObserver.cs" />
     <Compile Include="RuntimeShotTrainerChecks.cs" />
     <Compile Include="PreviewSessionChecks.cs" />
     <Compile Include="TestCaptureProfile.cs" />

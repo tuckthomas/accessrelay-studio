@@ -3,12 +3,12 @@ export interface SystemStatus { cpuPercent?: number | null; memoryUsedBytes?: nu
   appCpuPercent?: number | null; appMemoryBytes?: number | null; appPrivateBytes?: number | null; appThreadCount?: number | null;
   logicalProcessors?: number; sampledAtUtc?: string | null; samplesCollected?: number; isSampling?: boolean; error?: string | null;
   history?: { atUtc: string; cpuPercent?: number | null; gpuPercent?: number | null; appCpuPercent?: number | null }[] | null }
-export interface StudioState { version: string; controller: any; vision: any; voice: any; settings: any; marketplace?: any; gamePlugins?: import('./game-plugins/api').GameUiDescriptor[]; system?: SystemStatus; gameplayWindow?: { detached: boolean } }
+export interface StudioState { preparedPage?: string; version: string; controller: any; vision: any; voice: any; settings: any; marketplace?: any; gamePlugins?: import('./game-plugins/api').GameUiDescriptor[]; system?: SystemStatus; gameplayWindow?: { detached: boolean } }
 export interface StudioStatus { controller?: any; vision?: any; voice?: any; system?: SystemStatus; gameplayWindow?: { detached: boolean }; theme?: 'light' | 'dark' }
 type HostMessage = { type: 'snapshot'; state: StudioState } | { type: 'status'; status: StudioStatus }
-  | { type: 'closeRequested' }
+  | { type: 'closeRequested' } | { type: 'diagnosticsChanged' }
   | { type: 'response'; id: string; ok: boolean; result?: any; error?: string };
-type WebView = { postMessage: (value: any) => void; addEventListener: (name: string, handler: (event: MessageEvent) => void) => void;
+type WebView = { releaseBuffer?: (buffer: ArrayBuffer) => void; postMessage: (value: any) => void; addEventListener: (name: string, handler: (event: MessageEvent) => void) => void;
   removeEventListener: (name: string, handler: (event: MessageEvent) => void) => void };
 declare global { interface Window { chrome?: { webview?: WebView } } }
 const getWebView = () => window.chrome?.webview;
@@ -26,7 +26,7 @@ export class DesktopBridge {
       if (!pending) return;
       window.clearTimeout(pending.timer); this.pending.delete(message.id);
       if (message.ok) pending.resolve(message.result); else pending.reject(new Error(message.error || 'The action could not be completed.'));
-    } else if (message.type === 'snapshot' || message.type === 'status' || message.type === 'closeRequested') this.listeners.forEach(listener => listener(message));
+    } else if (message.type === 'snapshot' || message.type === 'status' || message.type === 'closeRequested' || message.type === 'diagnosticsChanged') this.listeners.forEach(listener => listener(message));
   };
   subscribe(listener: (message: HostMessage) => void) {
     this.listeners.add(listener);
@@ -38,7 +38,7 @@ export class DesktopBridge {
     if (!webview) {
       if (!isDesignPreview) throw new Error('The desktop connection is unavailable. Close this window and reopen AccessRelay Studio.');
       const result = await previewCommand(method, params);
-      if (method !== 'app.bootstrap') this.listeners.forEach(listener => listener({ type: 'snapshot', state: structuredClone(previewState) }));
+      if (method !== 'app.bootstrap' && method !== 'app.firstFrame' && !method.startsWith('app.diagnostics.')) this.listeners.forEach(listener => listener({ type: 'snapshot', state: structuredClone(previewState) }));
       return result;
     }
     if (!this.attached) { webview.addEventListener('message', this.onMessage); this.attached = true; }
@@ -91,13 +91,22 @@ export const previewState: StudioState = {
     status: { isRunning: false, isStarting: false, busy: false, message: 'Voice processing is off.', inputPeak: 0, outputPeak: 0, bufferedMilliseconds: 0 } },
   settings: { driverAvailable: true, profileDirectory: 'Local profile storage', appDirectory: 'Installed application folder', platform: 'Windows x64', resourceMonitoringEnabled: true }
 };
+let keepPreviewReports = false;
 async function previewCommand(method: string, args: any): Promise<any> {
   await new Promise(resolve => setTimeout(resolve, 80));
   const controller = previewState.controller;
   const voice = previewState.voice;
   const action = method.split('.')[1];
   if (method === 'app.bootstrap') return structuredClone(previewState);
-  if (method === 'app.page') return null;
+  if (method === 'app.page' || method === 'app.firstFrame' || method === 'app.diagnostics.dismiss') return null;
+  if (method === 'app.diagnostics.retention' || method === 'app.diagnostics.state') {
+    if (method === 'app.diagnostics.retention') keepPreviewReports = args.enabled === true;
+    return { enabled: keepPreviewReports, performance: false, failure: false, simulated: true };
+  }
+  if (method === 'app.diagnostics.preview') return {
+    id: 'preview', recipient: 'support@example.invalid',
+    json: JSON.stringify({ schema: 1, kind: 'manual', studioVersion: 'local', firstFrameMs: 1740, interfaceFailures: 0 }, null, 2)
+  };
   if (method === 'app.draftState') return null;
   if (method === 'app.themeSet') return null;
   if (method === 'app.resourceMonitoringSet') { previewState.settings.resourceMonitoringEnabled = args.enabled === true; return null; }

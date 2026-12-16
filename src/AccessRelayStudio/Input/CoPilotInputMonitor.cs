@@ -4,16 +4,19 @@ namespace EliteScriptStudio.Input;
 
 /// <summary>Two independently verified physical readers. Configuration/disposal is
 /// on the HWND thread; polling owns the readers between configuration transactions.</summary>
-internal sealed class CoPilotInputMonitor(EliteInputMonitor primary, Func<EliteInputMonitor> createCompanion) : IControllerInput
+internal sealed class CoPilotInputMonitor(EliteInputMonitor primary, Func<GameInputFallback, EliteInputMonitor> createCompanion) : IControllerInput
 {
     private readonly object _gate = new();
     private EliteInputMonitor? _companion;
+    private readonly GameInputFallback _companionBackground = new();
+    private bool _resetCompanion, _ended;
     private CoPilotSettings _settings = new();
     private long _version = 1, _primaryVersion = -1, _companionVersion = -1;
     private int _reserved;
     private IReadOnlyList<ControllerDevice> _primaryDevices = [], _companionDevices = [], _devices = [];
     private string? _firstSource, _secondSource;
     private string _source = "Co-pilot physical input";
+    public WaitHandle? DeviceChanged => ((IControllerInput)primary).DeviceChanged;
     public CoPilotSettings CoPilotSettings => Volatile.Read(ref _settings);
 
     public void ConfigureCoPilot(CoPilotSettings settings)
@@ -21,6 +24,7 @@ internal sealed class CoPilotInputMonitor(EliteInputMonitor primary, Func<EliteI
         settings.Validate();
         lock (_gate)
         {
+            ObjectDisposedException.ThrowIf(_ended, this);
             bool samePair = _settings.Enabled && settings.Enabled && _settings.PrimaryDeviceId == settings.PrimaryDeviceId
                 && _settings.CompanionDeviceId == settings.CompanionDeviceId;
             if (settings.Enabled && !samePair && (!_devices.Any(device => device.Id == settings.PrimaryDeviceId)
@@ -29,7 +33,7 @@ internal sealed class CoPilotInputMonitor(EliteInputMonitor primary, Func<EliteI
             EliteInputMonitor? replacement = null;
             if (settings.Enabled && (_companion is null || _settings.CompanionDeviceId != settings.CompanionDeviceId))
             {
-                replacement = createCompanion();
+                replacement = createCompanion(_companionBackground);
                 replacement.SelectDevice(settings.CompanionDeviceId);
                 replacement.SetVirtualOutputActive(Volatile.Read(ref _reserved) != 0);
             }
@@ -39,13 +43,23 @@ internal sealed class CoPilotInputMonitor(EliteInputMonitor primary, Func<EliteI
             if ((settings.Enabled || _settings.Enabled) && settings.PrimaryDeviceId.Length != 0) primary.SelectDevice(settings.PrimaryDeviceId);
             Volatile.Write(ref _settings, settings); _version++;
             // Polling is fenced by _gate; no retired reader can be in a native call.
-            retired?.Dispose();
+            if (retired is not null)
+            {
+                _resetCompanion = true;
+                retired.Dispose();
+            }
         }
     }
     public ControllerSample Poll()
     {
         lock (_gate)
         {
+            ObjectDisposedException.ThrowIf(_ended, this);
+            if (_resetCompanion)
+            {
+                _companionBackground.Reset();
+                _resetCompanion = false;
+            }
             primary.SetVirtualOutputActive(Volatile.Read(ref _reserved) != 0);
             var first = primary.Poll();
             var settings = _settings;
@@ -90,5 +104,21 @@ internal sealed class CoPilotInputMonitor(EliteInputMonitor primary, Func<EliteI
     }
     public Action<double>? CreateVibrationSink(long connectionVersion) =>
         Volatile.Read(ref _version) == connectionVersion ? primary.CreateVibrationSink(Volatile.Read(ref _primaryVersion)) : null;
-    public void Dispose() { lock (_gate) { try { _companion?.Dispose(); } finally { primary.Dispose(); } } }
+    public void EndPolling()
+    {
+        lock (_gate)
+        {
+            if (_ended) return;
+            _ended = true;
+        }
+        // Never hold the configuration lock across native callback drain or final Release.
+        try { _companionBackground.Dispose(); }
+        finally { primary.EndPolling(); }
+    }
+
+    public void Dispose()
+    {
+        EndPolling(); // Also covers a host that failed before it started the poller.
+        lock (_gate) { try { _companion?.Dispose(); } finally { primary.Dispose(); } }
+    }
 }

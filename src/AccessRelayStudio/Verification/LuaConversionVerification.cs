@@ -106,7 +106,17 @@ internal static class LuaConversionVerification
                 [new(0, new(0, 0, 0, 0, 0, short.MinValue, 101)), new(40, new(0, 0, 0, 0, 0, 0, 0))], 80);
             var original = Legacy().WithRecording(recording).WithBinding(ControlId.A, new(ScriptKind.Recorded, RecordingId: recording.Id));
             store.Save(original); store.SaveSelectedId(original.Id);
-            var migrated = store.MigrateLuaProfiles().Single();
+            var pending = store.LoadAll(CancellationToken.None);
+            if (Directory.Exists(Path.Combine(directory, "Backups")) || store.Load(original.Id).Recordings.Count != 1)
+                throw new Exception("Profile reads must not convert or back up files.");
+            try { store.LoadAll(new CancellationToken(true)); throw new Exception("A cancelled preload read the profile."); }
+            catch (OperationCanceledException) { }
+            store.Save(original with { Name = "Saved during startup" });
+            try { store.MigrateLoadedProfiles(pending); throw new Exception("Stale startup read overwrote an edit."); }
+            catch (InvalidOperationException error) when (error.Message.Contains("another window")) { }
+            if (store.Load(original.Id).Name != "Saved during startup" || Directory.Exists(Path.Combine(directory, "Backups")))
+                throw new Exception("A conflicting read changed the current profile or left a spurious backup.");
+            var migrated = store.MigrateLoadedProfiles(store.LoadAll()).Single();
             if (migrated.Recordings.Count != 0 || migrated.Timings.Count != 0 || !migrated.LuaScripts.ContainsKey(recording.Id)) throw new Exception("Saved conversion was incomplete.");
             if (store.LoadSelectedId() != original.Id) throw new Exception("Migration changed selected profile.");
             var saved = File.ReadAllText(Path.Combine(directory, original.Id.ToString("N") + ".json"));

@@ -2,8 +2,62 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using EliteScriptStudio.Vision;
 
+if (args is ["--rollback-calibration", var fixtureRoot, var operation])
+{
+    // Only the isolated recording round-trip driver may create this test archive.
+    if (operation is not ("create" or "read") || !File.Exists(Path.Combine(fixtureRoot, "fixture-rollback")))
+        throw new ArgumentException("Supply the isolated rollback fixture and either create or read.");
+    var profileFile = Directory.GetFiles(Path.Combine(fixtureRoot, "Plugins", "nba2k27", "Profiles"), "*.json").Single();
+    var profileId = Guid.ParseExact(Path.GetFileNameWithoutExtension(profileFile), "N");
+    var saved = new VisionSettingsStore(Path.Combine(fixtureRoot, "Vision")).Load(profileId);
+    var path = Path.Combine(fixtureRoot, "Calibration", profileId.ToString("N") + ".json");
+    var estimate = VisionCalibration.Estimate(Enumerable.Range(1, 5)
+        .Select(i => new VisionCalibrationAttempt("synthetic-" + i, true, true, i + 4)), 0);
+    // This digest identifies an artificial test vector. No model or output is enabled.
+    string digest = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData("local rollback test"u8));
+    if (saved.ModelManifestPath.Length != 0 || saved.CorrectionMs != estimate.RecommendedCorrectionMs ||
+        saved.TempoCorrectionMs != 3 || saved.CameraView != "2K" || !saved.AnimationProfile.StartsWith("nba2k27:", StringComparison.Ordinal))
+        throw new InvalidDataException("Synthetic timing or model state did not survive.");
+    if (operation == "create")
+    {
+        if (File.Exists(path)) throw new IOException("Never overwrite an existing calibration.");
+        VisionCalibration.Save(path, new()
+        {
+            ModelManifestHash = digest, AnimationProfile = saved.AnimationProfile, GameVersion = "Synthetic",
+            CameraConfiguration = saved.CameraView, ExecutionProvider = saved.ExecutionProviderName,
+            ProcedureVersion = "synthetic-rollback", CaptureWidth = 1920, CaptureHeight = 1080,
+            Crop = saved.Crop, CreatedAtUtc = DateTimeOffset.UtcNow, Estimate = estimate
+        });
+    }
+    var archive = VisionCalibration.Load(path);
+    if (!archive.Matches(digest, saved, 1920, 1080) || archive.Estimate != estimate ||
+        archive.Matches(digest, saved, 1280, 720))
+        throw new InvalidDataException("Synthetic calibration identity or estimate changed.");
+    Console.WriteLine("PASS synthetic calibration archive and timing, including mismatched dimensions.");
+    return;
+}
+
+if (args is ["--player-frames", var playerPid, var playerHandle, var responseRoot])
+{
+    PlayerFrameObserver.Run(uint.Parse(playerPid), (nint)long.Parse(playerHandle), responseRoot);
+    return;
+}
+
+if (args is ["--focus-frames", var window, var processId, var x, var y, var csv])
+{
+    FocusFrameObserver.Run((nint)long.Parse(window), uint.Parse(processId), int.Parse(x), int.Parse(y), csv);
+    return;
+}
+
 if (args is ["--shot-feedback-replay", var library, var recording, var report])
 { ShotFeedbackReplayChecks.Run(library, recording, report); return; }
+
+if (args is ["--xbox-webrtc-schedule", "auto" or "cpu", var schedule])
+{
+    if (File.Exists(schedule)) throw new IOException("Use a new scheduling output file.");
+    GStreamerLoopbackChecks.Run(forceCpu: args[1] == "cpu", schedule: schedule).GetAwaiter().GetResult();
+    return;
+}
 
 if (args is ["--xbox-webrtc-loopback"] or ["--xbox-webrtc-loopback", "--cpu-color"])
 {
@@ -15,6 +69,8 @@ if (args is ["--xbox-color-benchmark"]) { XboxColorConversionBenchmark.Run(); re
 
 if (args is ["--direct-stream"]) { DirectStreamChecks.Run(); XboxHomeServiceChecks.Run().GetAwaiter().GetResult(); return; }
 
+if (args is ["--input-lifetime"]) { InputLifetimeChecks.Run(); return; }
+if (args is ["--idle-wake"]) { RuntimeAccessibilityChecks.CheckIdleWake(); return; }
 if (args is ["--shot-trainer"]) { RuntimeShotTrainerChecks.Run(); return; }
 
 if (args is ["--signal-context"])

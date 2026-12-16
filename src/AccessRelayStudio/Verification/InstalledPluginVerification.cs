@@ -5,12 +5,45 @@ using EliteScriptStudio.Core;
 
 internal static class InstalledPluginVerification
 {
+    internal static void VerifyRefresh(string directory)
+    {
+        var library = new GamePackLibrary(Path.GetFullPath(directory));
+        var reference = library.Scan();
+        Check(reference.Packs.Length >= 3 && reference.Errors.IsEmpty, "Use a valid multi-version fixture.");
+        var versions = reference.Packs.OrderByDescending(pack => pack.Manifest.Version, GamePackVersions.Order).ToArray();
+        var newest = versions[0].Manifest;
+        var prior = versions[1].Manifest;
+        var oldest = versions[^1];
+        var pin = new GamePackReference(oldest.Manifest.Id, oldest.Manifest.Version, oldest.ManifestSha256,
+            ImmutableDictionary<string, double>.Empty);
+        string[] Identity(GamePackInventory snapshot) => snapshot.Packs.Select(p => p.ManifestSha256).Order().ToArray();
+        var expected = Identity(reference);
+        for (int block = 0; block < 6; block++)
+        {
+            foreach (var full in new[] { block % 2 == 0, block % 2 != 0 })
+            {
+                var timer = System.Diagnostics.Stopwatch.StartNew();
+                var snapshot = full ? library.Scan() : library.Refresh(null, (newest.Id, newest.Version));
+                timer.Stop();
+                Check(snapshot.Errors.IsEmpty && snapshot.Packs.Length == (full ? versions.Length : 1) &&
+                    snapshot.Packs.Any(p => p.ManifestSha256 == versions[0].ManifestSha256), "Refresh selected the wrong implementation.");
+                var hashed = snapshot.Packs.Sum(p => p.Manifest.Assets.Sum(a => (long)a.Bytes));
+                Console.WriteLine(FormattableString.Invariant($"{block + 1},{(full ? "full" : "preferred")},{snapshot.Packs.Length},{snapshot.Deferred.Length},{hashed},{timer.Elapsed.TotalMilliseconds:F3}"));
+            }
+        }
+        var renewed = library.Refresh(pin, (prior.Id, prior.Version));
+        Check(renewed.Packs.Length == 3 && renewed.Deferred.Length == versions.Length - 3 &&
+            Identity(renewed.Resolve(default)).SequenceEqual(expected), "Exact pin, updated version or history changed.");
+        Console.WriteLine("PASS winners, changed version, exact pin and restored inventory");
+    }
+
     internal static void Run(string manifest, string evidence, string? profileFile = null)
     {
         evidence = Path.GetFullPath(evidence); Directory.CreateDirectory(evidence);
         string library = Path.Combine(evidence, "installed-" + Guid.NewGuid().ToString("N"));
         var loader = new InstalledGamePlugins(library, component => Path.Combine(evidence, component));
-        loader.Reload(); Check(loader.Plugins.Count == 0, "An absent plugin exposed an implementation.");
+        var empty = loader.Reload();
+        Check(empty.Packs.IsEmpty && empty.Errors.IsEmpty && loader.Plugins.Count == 0, "An absent plugin exposed an implementation.");
         var imported = new GamePackLibrary(library).Import(Path.GetFullPath(manifest), CancellationToken.None);
         foreach (var invalid in new[] {
             imported.Manifest with { Runtime = imported.Manifest.Runtime! with { ContractVersion = 9 } },
@@ -22,7 +55,9 @@ internal static class InstalledPluginVerification
             try { invalid.Validate(); throw new Exception("Invalid extension metadata was accepted."); }
             catch (InvalidDataException) { }
         }
-        loader.Reload(); Check(loader.Errors.Length == 0, string.Join("\n", loader.Errors));
+        var inventory = loader.Reload(); Check(loader.Errors.Length == 0, string.Join("\n", loader.Errors));
+        Check(inventory.Packs.Single().ManifestSha256 == imported.ManifestSha256 && inventory.Errors.IsEmpty && empty.Packs.IsEmpty,
+            "Activation and controller inventory did not retain separate, consistent snapshots.");
         Check(loader.Plugins.Count == 1, "An installed implementation did not load.");
         var plugin = loader.Plugins.Single();
         Check(plugin.Id == imported.Manifest.GameId, "Game identity changed.");
@@ -42,6 +77,10 @@ internal static class InstalledPluginVerification
             byte[] corrupt = original.ToArray(); corrupt[0] ^= 1; File.WriteAllBytes(scriptPath, corrupt);
             try { _ = loader.ReadUi(new Uri(prefix + script.Path)); throw new Exception("A changed UI resource was accepted."); }
             catch (InvalidDataException) { }
+            var rejected = loader.Reload();
+            Check(rejected.Packs.IsEmpty && rejected.Errors.Length == 1 && rejected.Errors.SequenceEqual(loader.Errors)
+                && loader.Plugins.Count == 0 && inventory.Packs.Length == 1 && inventory.Errors.IsEmpty,
+                "An invalid refresh retained executable content or mutated the earlier inventory.");
         }
         finally { File.WriteAllBytes(scriptPath, original); }
         string? fingerprint = null;
@@ -55,11 +94,54 @@ internal static class InstalledPluginVerification
             Check(restored.Profiles.Single(p => p.Id == saved.Id).ConfigurationFingerprint == fingerprint, "Existing profile fields/fingerprint did not survive the installed runtime round trip.");
         }
         loader.Reload(); Check(ReferenceEquals(plugin, loader.Plugins.Single()), "A library refresh replaced active plugin state.");
+        VerifyPreferredActivation(library, loader, imported, plugin);
         File.WriteAllText(Path.Combine(evidence, "result.json"), JsonSerializer.Serialize(new { success = true, imported.Manifest.Id, imported.Manifest.Version,
             imported.ManifestSha256, implementationAssembly = plugin.GetType().Assembly.GetName().Name,
             resourceCount = imported.Manifest.Assets.Length, profileFingerprint = fingerprint }, new JsonSerializerOptions { WriteIndented = true }));
         Console.WriteLine("SUCCESS installed extension loaded from its own assembly, shared the host contract and served only checked UI resources."
             + (fingerprint is null ? "" : " Existing profile fingerprint retained: " + fingerprint));
     }
+    private static void VerifyPreferredActivation(string library, InstalledGamePlugins loader,
+        GamePackDefinition installed, IVisionGamePlugin original)
+    {
+        var packs = new GamePackLibrary(library);
+        string next = Path.Combine(library, "next-version");
+        Directory.CreateDirectory(next);
+        installed.CopyTo(next, CancellationToken.None);
+        string manifest = Path.Combine(next, "pack.json");
+        var newer = installed.Manifest with { Version = "99.0.1" };
+        void Write(GamePackManifest value) =>
+            File.WriteAllBytes(manifest, JsonSerializer.SerializeToUtf8Bytes(value, GamePackDefinition.Json));
+
+        void Compare(bool fallback)
+        {
+            loader.Activate(packs.Scan());
+            string[] errors = loader.Errors;
+            int count = loader.Plugins.Count;
+            var preferred = packs.ScanPreferred();
+            loader.Activate(preferred);
+            Check(errors.Length > 0 && errors.SequenceEqual(loader.Errors) && count == loader.Plugins.Count,
+                "Preferred activation changed a full scan failure.");
+            Check(fallback ? ReferenceEquals(original, loader.Plugins.Single()) : count == 0,
+                "An invalid implementation ran or selected a different fallback.");
+            Check(preferred.Resolve(default).Packs.Length == packs.Scan().Packs.Length,
+                "Deferred versions failed to round-trip after a rejected activation.");
+        }
+
+        // A broken factory fails closed exactly like the full loader. A missing or
+        // incompatible implementation must fall back before activation.
+        Write(newer with { Runtime = newer.Runtime! with { Factory = "Verification.MissingFactory" } });
+        Compare(false);
+        Write(newer with { Runtime = newer.Runtime! with { ContractVersion = 99 } });
+        Compare(true);
+        Write(newer);
+        File.Delete(Path.Combine(next, newer.Runtime!.Assembly));
+        Compare(true);
+        Directory.Move(next, Path.Combine(library, ".removed-version"));
+        var restored = loader.Activate(packs.Refresh(null, (newer.Id, newer.Version)));
+        Check(restored.Packs.Length == 1 && loader.Errors.Length == 0 && ReferenceEquals(original, loader.Plugins.Single()),
+            "Removing a rejected update invalidated the working implementation.");
+    }
+
     private static void Check(bool condition, string message) { if (!condition) throw new InvalidDataException(message); }
 }

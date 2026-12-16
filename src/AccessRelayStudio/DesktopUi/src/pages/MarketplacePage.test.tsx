@@ -40,6 +40,28 @@ it('groups game add-ons onto a game card with cover art provided by the add-on a
   expect(command).not.toHaveBeenCalled();
 });
 
+it('opens a validated installed game while the catalog is loading and after an offline failure', async () => {
+  let fail!: () => void;
+  const command = vi.fn(() => new Promise((_, reject) => { fail = () => reject(new Error('Catalog offline')); }));
+  const openGameAddon = vi.fn().mockResolvedValue(null);
+  const local = { id: 'nba2k27', packageId: 'nba2k27', version: '2.1.16' };
+  const props = { installedPlugins: [{ id: local.id, name: 'NBA 2K27' }], gameDescriptors: [local],
+    command, openGameAddon };
+  const { rerender } = render(<MarketplacePage state={{ loaded: false }} {...props} />);
+  const game = screen.getByRole('button', { name: 'Open NBA 2K27' });
+  expect((game as HTMLButtonElement).disabled).toBe(false);
+  fail();
+  await screen.findByText('Catalog offline');
+  fireEvent.click(game);
+  await waitFor(() => expect(openGameAddon).toHaveBeenCalledWith(expect.objectContaining({ pluginId: local.id })));
+  expect(screen.queryByRole('button', { name: 'Install' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Source' })).toBeNull();
+  rerender(<MarketplacePage {...props} state={{ loaded: true, entries: [{ ...entries[1], ...local,
+    installed: true, gameId: local.id, kind: 'training-plugin', trainingPluginId: local.id }] }} />);
+  await screen.findByRole('button', { name: /Source/ });
+  expect(screen.getAllByRole('button', { name: 'Open NBA 2K27' })).toHaveLength(1);
+});
+
 it('filters scripts/plugins using shared controls and keeps already-installed items disabled', () => {
   const command = vi.fn();
   render(<MarketplacePage state={{ loaded: true, entries }} command={command} />);

@@ -9,6 +9,8 @@ vi.mock('./api', async importOriginal => {
   } } };
 });
 import { App } from './App';
+import { SwitchNavigation } from './SwitchNavigation';
+import { initializeTheme } from './theme';
 import { previewState } from './api';
 let state: any;
 beforeEach(() => {
@@ -24,8 +26,111 @@ async function openMappingDraft() {
   render(<App />);
   await screen.findByRole('heading', { name: 'Your workspace', exact: true });
   fireEvent.click(screen.getByRole('button', { name: 'Controller', exact: true }));
-  selectValue(screen.getByLabelText('What should it do?'), 'lua:' + draftScriptId);
+  selectValue(await screen.findByLabelText('What should it do?'), 'lua:' + draftScriptId);
 }
+describe('opening workspaces on demand', () => {
+  it('handles unmodified F9 once in the editor and releases the shortcut on unmount', async () => {
+    const view = render(<App />);
+    const button = await screen.findByRole('button', { name: 'Stop All' });
+    expect(button.getAttribute('aria-keyshortcuts')).toBe('F9');
+    const stops = () => harness.command.mock.calls.filter(([method]) => method === 'app.stopAll');
+    for (const modifier of ['repeat', 'ctrlKey', 'altKey', 'shiftKey', 'metaKey'])
+      fireEvent.keyDown(button, { key: 'F9', [modifier]: true });
+    expect(stops()).toHaveLength(0);
+    fireEvent.keyDown(button, { key: 'F9' });
+    await screen.findByText('Processing stopped.');
+    expect(stops()).toHaveLength(1);
+    view.unmount();
+    fireEvent.keyDown(window, { key: 'F9' });
+    expect(stops()).toHaveLength(1);
+  });
+  it('keeps Stop All available through a failed page request and retry', async () => {
+    state.preparedPage = 'workspace';
+    state.voice = { prepared: false, status: {} };
+    state.settings.startupError = 'Controller monitoring is unavailable.';
+    let fail = true;
+    harness.command.mockImplementation(async (method: string, args: any) => {
+      if (method === 'app.bootstrap') return structuredClone(state);
+      if (method === 'app.page' && args.page === 'controller' && fail) throw new Error('Failed to open the library');
+      if (method === 'app.stopAll') return { message: 'Processing stopped.' };
+    });
+    render(<App />);
+    await screen.findByText('Controller monitoring is unavailable.');
+    expect(harness.command).toHaveBeenCalledWith('app.bootstrap', { home: true });
+    fireEvent.click(screen.getByRole('button', { name: 'Controller' }));
+    await screen.findByText('Failed to open the library');
+    fireEvent.click(screen.getByRole('button', { name: 'Stop All' }));
+    await screen.findByText('Processing stopped.');
+    expect(harness.command).toHaveBeenCalledWith('app.stopAll', {});
+    fail = false;
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    await screen.findByText('Opening Controller…');
+    emit({ type: 'snapshot', state: { ...state, preparedPage: 'voice' } });
+    expect(screen.queryByLabelText('What should it do?')).toBeNull();
+    emit({ type: 'snapshot', state: { ...state, preparedPage: 'controller' } });
+    await screen.findByLabelText('What should it do?');
+  });
+});
+
+describe('previous desktop settings', () => {
+  const switchKey = 'accessrelay-switch-navigation-v1';
+  function restore() {
+    localStorage.setItem(switchKey, JSON.stringify({ mode: 'step', source: 'keyboard', intervalMs: 2300,
+      debounceMs: 250, stepKey: 'F13', activateKey: 'F14', step: 'dPadRight', activate: 'a' }));
+    act(() => { window.dispatchEvent(new Event(switchKey + '-imported')); });
+  }
+  afterEach(() => {
+    localStorage.removeItem('accessrelay.theme'); localStorage.removeItem(switchKey);
+    initializeTheme();
+  });
+  it('reflects a late theme import in the existing workspace without restarting it', async () => {
+    render(<App />);
+    const workspace = await screen.findByRole('heading', { name: 'Your workspace' });
+    localStorage.setItem('accessrelay.theme', 'dark');
+    act(() => { window.dispatchEvent(new Event('accessrelay.theme-imported')); });
+    expect(document.documentElement.dataset.theme).toBe('dark');
+    expect(screen.getByRole('button', { name: 'Switch to light mode' })).toBeTruthy();
+    expect(harness.command).toHaveBeenCalledWith('app.themeSet', { theme: 'dark' });
+    expect(screen.getByRole('heading', { name: 'Your workspace' })).toBe(workspace);
+  });
+  it('loads the previous switch settings before opening the scanner', async () => {
+    render(<SwitchNavigation controller={{}} status={{}} command={harness.command} />);
+    restore();
+    fireEvent.click(screen.getByRole('button', { name: 'Switch navigation' }));
+    expect((await screen.findByLabelText('Scan interval (ms)') as HTMLInputElement).value).toBe('2300');
+  });
+  it('preserves switch settings being edited when a late import arrives', async () => {
+    render(<SwitchNavigation controller={{}} status={{}} command={harness.command} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Switch navigation' }));
+    const interval = await screen.findByLabelText('Scan interval (ms)') as HTMLInputElement;
+    fireEvent.change(interval, { target: { value: '2000' } });
+    restore();
+    expect(interval.value).toBe('2000');
+  });
+});
+
+describe('optional startup measurements', () => {
+  const marks = () => harness.command.mock.calls.filter(([method]) => method === 'app.benchmark');
+  it('sends no marks by default', async () => {
+    render(<App />);
+    await screen.findByRole('heading', { name: 'Your workspace' });
+    expect(marks()).toEqual([]);
+  });
+  it('marks the populated render once and ignores synthetic input and status updates', async () => {
+    state.settings.benchmarkTrace = true;
+    render(<App />);
+    await screen.findByRole('heading', { name: 'Your workspace' });
+    await waitFor(() => expect(marks()).toHaveLength(2));
+    fireEvent.keyDown(window, { key: 'Tab' });
+    fireEvent.pointerDown(window);
+    emit({ type: 'status', status: {} });
+    emit({ type: 'snapshot', state: structuredClone(state) });
+    expect(marks()).toEqual([
+      ['app.benchmark', { stage: 'commit' }],
+      ['app.benchmark', { stage: 'frame' }]
+    ]);
+  });
+});
 describe('workspace draft and capture visibility', () => {
   it('keeps an unsaved mapping through status updates and a cancelled navigation', async () => {
     await openMappingDraft();

@@ -17,6 +17,9 @@ internal static class MarketplaceVerification
         {
             string path = await client.DownloadPackAsync(entry, Path.Combine(root, "download", entry.Id), CancellationToken.None);
             var installed = library.Import(path, CancellationToken.None);
+            var refreshed = library.Refresh(null, (entry.Id, entry.Version));
+            if (refreshed.Errors.Length != 0 || !refreshed.Packs.Any(pack => pack.ManifestSha256 == entry.ManifestSha256))
+                throw new Exception("Selective refresh lost or rejected the installed package.");
             var profile = installed.CreateProfile(ImmutableDictionary<string, double>.Empty);
             if (profile.ScriptsEnabled || profile.GamePack?.Id != entry.Id || installed.ManifestSha256 != entry.ManifestSha256)
                 throw new Exception("Marketplace installation changed activation state or identity.");
@@ -32,9 +35,11 @@ internal static class MarketplaceVerification
         using var oversizedHttp = new HttpClient(new OversizedResponse());
         try { await new MarketplaceClient(oversizedHttp).ReadAsync(CancellationToken.None); throw new Exception("Oversized catalog accepted."); }
         catch (InvalidDataException) { }
-        var reloaded = library.LoadAll(out var errors);
-        if (errors.Length != 0 || reloaded.Count != catalog.Entries.Length) throw new Exception("Installed packages did not reload cleanly.");
-        Console.WriteLine($"SUCCESS: live catalog, {reloaded.Count} real package downloads/imports, sandbox validation, inactive profiles, hashes and download/path limits. Evidence: {root}");
+        var (reloaded, errors) = library.Scan();
+        if (errors.Length != 0 || reloaded.Length != catalog.Entries.Length ||
+            catalog.Entries.Any(entry => !reloaded.Any(pack => pack.Manifest.Id == entry.Id && pack.ManifestSha256 == entry.ManifestSha256)))
+            throw new Exception("Installed packages did not reload cleanly.");
+        Console.WriteLine($"SUCCESS: live catalog, {reloaded.Length} real package downloads/imports, sandbox validation, inactive profiles, hashes and download/path limits. Evidence: {root}");
     }
     private sealed class OversizedResponse : HttpMessageHandler
     {

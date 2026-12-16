@@ -6,12 +6,17 @@ using System.Text.Json.Serialization;
 
 namespace EliteScriptStudio.Core;
 
-internal sealed record GamePackDefinition(string DirectoryPath, GamePackManifest Manifest, string ManifestSha256, byte[] ManifestBytes)
+internal sealed record GamePackDefinition(string DirectoryPath, GamePackManifest Manifest, string ManifestSha256, ImmutableArray<byte> ManifestBytes)
 {
     internal static readonly JsonSerializerOptions Json = new()
     { PropertyNamingPolicy = JsonNamingPolicy.CamelCase, MaxDepth = 16, UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
         Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase, false) } };
-    internal static GamePackDefinition Read(string manifestPath)
+    internal sealed record Metadata(string Path, GamePackManifest Manifest, string Sha256, ImmutableArray<byte> Bytes);
+
+    internal static GamePackDefinition Read(string manifestPath, GamePackScanCounts? counts = null) =>
+        ValidateResources(Discover(manifestPath, counts), counts);
+
+    internal static Metadata Discover(string manifestPath, GamePackScanCounts? counts)
     {
         string root = Path.GetDirectoryName(Path.GetFullPath(manifestPath))!;
         if (Path.GetFileName(manifestPath) != "pack.json") throw new InvalidDataException("Select a file named pack.json.");
@@ -19,13 +24,23 @@ internal sealed record GamePackDefinition(string DirectoryPath, GamePackManifest
         using var stream = File.OpenRead(manifestPath);
         if (stream.Length is <= 0 or > 128 * 1024) throw new InvalidDataException("Game-pack manifest exceeds 128 KiB or is empty.");
         byte[] bytes = new byte[stream.Length]; stream.ReadExactly(bytes);
+        if (counts != null) counts.Manifests++;
         var manifest = JsonSerializer.Deserialize<GamePackManifest>(bytes, Json) ?? throw new InvalidDataException("Empty game-pack manifest.");
         manifest.Validate();
-        var pack = new GamePackDefinition(root, manifest, Convert.ToHexStringLower(SHA256.HashData(bytes)), bytes);
+        return new(manifestPath, manifest, Convert.ToHexStringLower(SHA256.HashData(bytes)), [.. bytes]);
+    }
+
+    internal static GamePackDefinition ValidateResources(Metadata metadata, GamePackScanCounts? counts, CancellationToken cancellation = default)
+    {
+        var manifest = metadata.Manifest;
+        var pack = new GamePackDefinition(Path.GetDirectoryName(Path.GetFullPath(metadata.Path))!, manifest, metadata.Sha256, metadata.Bytes);
         foreach (var asset in manifest.Assets)
         {
+            cancellation.ThrowIfCancellationRequested();
             using var file = pack.OpenResource(asset);
-            if (!string.Equals(Convert.ToHexStringLower(SHA256.HashData(file)), asset.Sha256, StringComparison.OrdinalIgnoreCase))
+            string digest = Convert.ToHexStringLower(SHA256.HashData(file));
+            if (counts != null) { counts.Assets++; counts.Bytes += file.Position; }
+            if (!string.Equals(digest, asset.Sha256, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException("A game-pack resource SHA-256 does not match: " + asset.Path);
             if (asset.Kind == GamePackAssetKind.Lua) _ = new LuaControllerProgram(pack.Lua(asset, manifest.ResolveTuning(ImmutableDictionary<string, double>.Empty)));
         }
@@ -127,36 +142,137 @@ internal sealed record GamePackDefinition(string DirectoryPath, GamePackManifest
                     throw new InvalidDataException("Game-pack resource changed during import.");
             }
         }
-        cancellation.ThrowIfCancellationRequested(); File.WriteAllBytes(Path.Combine(destination, "pack.json"), ManifestBytes);
+        cancellation.ThrowIfCancellationRequested(); File.WriteAllBytes(Path.Combine(destination, "pack.json"), ManifestBytes.AsSpan());
     }
 }
+internal sealed class GamePackScanCounts
+{
+    public int Discovered { get; set; }
+    public int Manifests { get; set; }
+    public int Assets { get; set; }
+    public long Bytes { get; set; }
+    public int Failures { get; set; }
+    public int Deferred { get; set; }
+}
+// These identifiers never reach an extension, the browser or a profile until validation succeeds.
+internal sealed record DeferredGamePack(string Path, string Id, string Version, string Hash);
+internal sealed record GamePackInventory(ImmutableArray<GamePackDefinition> Packs, ImmutableArray<string> Errors)
+{
+    internal ImmutableArray<DeferredGamePack> Deferred { get; init; } = [];
+
+    internal GamePackInventory Resolve(CancellationToken cancellation, GamePackReference? pin = null)
+    {
+        if (Deferred.IsEmpty) return this;
+        var verified = Packs.ToBuilder();
+        var issues = Errors.ToBuilder();
+        var remaining = Deferred.ToBuilder();
+        foreach (var entry in Deferred)
+        {
+            cancellation.ThrowIfCancellationRequested();
+            if (pin is not null && (entry.Id != pin.Id || entry.Version != pin.Version)) continue;
+            remaining.Remove(entry);
+            try
+            {
+                // Reopen even if the length and timestamp still match the discovery pass.
+                var metadata = GamePackDefinition.Discover(entry.Path, null);
+                if (entry.Hash != metadata.Sha256)
+                    throw new InvalidDataException("The installed pack changed. Refresh the library.");
+                var pack = GamePackDefinition.ValidateResources(metadata, null, cancellation);
+                if (verified.Any(p => p.Manifest.Id == entry.Id && p.Manifest.Version == entry.Version))
+                    throw new InvalidDataException("Duplicate pack/version; the first library entry was retained.");
+                verified.Add(pack);
+            }
+            catch (Exception error) when (GamePackLibrary.Invalid(error))
+            { issues.Add(Path.GetFileName(Path.GetDirectoryName(entry.Path)) + ": " + error.Message); }
+        }
+        return new(verified.ToImmutable(), issues.ToImmutable()) { Deferred = remaining.ToImmutable() };
+    }
+}
+
 internal sealed class GamePackLibrary(string directory, string? bundledDirectory = null)
 {
-    internal IReadOnlyList<GamePackDefinition> LoadAll(out string[] errors)
+    internal static bool Invalid(Exception error) => error is IOException or UnauthorizedAccessException
+        or InvalidDataException or JsonException or DecoderFallbackException;
+
+    internal GamePackInventory Scan() => Scan(default);
+    internal GamePackInventory Scan(CancellationToken cancellation) => ScanCore(false, cancellation);
+    internal GamePackInventory ScanPreferred(CancellationToken cancellation = default) => ScanCore(true, cancellation);
+
+    // Always rediscover the inventory, including removals. Fully reopen the affected
+    // version even when older than the winner, plus every winner and the active pin.
+    // Everything else returns to inert history. Timestamps never confer trust.
+    internal GamePackInventory Refresh(GamePackReference? pin, (string Id, string Version)? changed,
+        CancellationToken cancellation = default) => ScanCore(true, cancellation, pin, changed);
+
+    private GamePackInventory ScanCore(bool preferred, CancellationToken cancellation, GamePackReference? pin = null,
+        (string Id, string Version)? changed = null)
     {
-        var result = new List<GamePackDefinition>(); var issues = new List<string>();
+        using var timing = BenchmarkTrace.Measure("packs.validate");
+        var counts = BenchmarkTrace.Enabled ? new GamePackScanCounts() : null;
+        var issues = new List<string>();
+        var discovered = new List<GamePackDefinition.Metadata>();
+        var deferred = new List<DeferredGamePack>();
+        int seen = 0;
         foreach (string root in new[] { bundledDirectory, directory }.OfType<string>().Distinct())
         {
             if (!Directory.Exists(root)) continue;
             foreach (string folder in Directory.EnumerateDirectories(root).Where(path => !Path.GetFileName(path).StartsWith('.')).Take(129))
             {
-                string manifest = Path.Combine(folder, "pack.json");
-                if (result.Count + issues.Count >= 128) { issues.Add("Game-pack library scan limit reached (128)."); break; }
+                cancellation.ThrowIfCancellationRequested();
+                if (++seen > 128) { issues.Add("Game-pack library scan limit reached (128)."); break; }
                 try
                 {
-                    var pack = GamePackDefinition.Read(manifest);
-                    if (result.Any(previous => previous.Manifest.Id == pack.Manifest.Id && previous.Manifest.Version == pack.Manifest.Version))
-                        throw new InvalidDataException("Duplicate pack/version; the first library entry was retained.");
-                    result.Add(pack);
+                    if (counts != null) counts.Discovered++;
+                    discovered.Add(GamePackDefinition.Discover(Path.Combine(folder, "pack.json"), counts));
                 }
-                catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or JsonException or DecoderFallbackException) { issues.Add(Path.GetFileName(Path.GetDirectoryName(manifest)) + ": " + error.Message); }
+                catch (Exception error) when (Invalid(error)) { issues.Add(Path.GetFileName(folder) + ": " + error.Message); }
             }
         }
-        errors = issues.ToArray(); return result;
+
+        var result = new Dictionary<string, GamePackDefinition>();
+        var chosen = new HashSet<string>(StringComparer.Ordinal);
+        // A corrupt newest release must not hide the previous good implementation.
+        IEnumerable<GamePackDefinition.Metadata> candidates = preferred
+            ? discovered.OrderByDescending(m => m.Manifest.Version, GamePackVersions.Order) : discovered;
+        foreach (var entry in candidates)
+        {
+            cancellation.ThrowIfCancellationRequested();
+            var manifest = entry.Manifest;
+            string group = InstalledGamePlugins.Supports(manifest) ? "game/" + manifest.GameId : "pack/" + manifest.Id;
+            bool duplicate = result.Values.Any(p => p.Manifest.Id == manifest.Id && p.Manifest.Version == manifest.Version);
+            bool required = (pin?.Id == manifest.Id && pin.Version == manifest.Version) ||
+                (changed is { } update && update.Id == manifest.Id && update.Version == manifest.Version);
+            if (preferred && chosen.Contains(group) && !duplicate && !required)
+            {
+                deferred.Add(new(entry.Path, manifest.Id, manifest.Version, entry.Sha256));
+                continue;
+            }
+            try
+            {
+                var pack = GamePackDefinition.ValidateResources(entry, counts, cancellation);
+                if (duplicate) throw new InvalidDataException("Duplicate pack/version; the first library entry was retained.");
+                result.Add(entry.Path, pack);
+                chosen.Add(group);
+            }
+            catch (Exception error) when (Invalid(error))
+            { issues.Add(Path.GetFileName(Path.GetDirectoryName(entry.Path)) + ": " + error.Message); }
+        }
+        if (counts != null)
+        {
+            counts.Failures = issues.Count; counts.Deferred = deferred.Count;
+            BenchmarkTrace.Record("packs.counts", counts);
+        }
+        return new([.. discovered.Where(m => result.ContainsKey(m.Path)).Select(m => result[m.Path])], [.. issues])
+            { Deferred = [.. deferred] };
     }
     internal GamePackDefinition Import(string manifestPath, CancellationToken cancellation)
     {
-        cancellation.ThrowIfCancellationRequested(); var pack = GamePackDefinition.Read(manifestPath);
+        cancellation.ThrowIfCancellationRequested();
+        return Import(GamePackDefinition.Read(manifestPath), cancellation);
+    }
+    internal GamePackDefinition Import(GamePackDefinition pack, CancellationToken cancellation)
+    {
+        cancellation.ThrowIfCancellationRequested();
         Directory.CreateDirectory(directory); GamePackDefinition.RejectLinks(directory, directory);
         string destination = Path.Combine(directory, pack.Manifest.Id + "@" + pack.Manifest.Version);
         if (Directory.Exists(destination))

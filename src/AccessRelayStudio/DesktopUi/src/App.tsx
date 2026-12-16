@@ -3,17 +3,20 @@ import { desktop, isDesignPreview } from './api';
 import type { StudioState, StudioStatus } from './api';
 import { Badge, Button, DiscardDialog, Icon, Modal, Notice, hasUnsavedChanges, subscribeUnsavedChanges } from './ui';
 import { WorkspacePage } from './pages/WorkspacePage';
-import { ControllerPage } from './pages/ControllerPage';
-import { SettingsPage } from './pages/SettingsPage';
-import { VoicePage } from './pages/VoicePage';
-import { VisionPage } from './pages/VisionPage';
-import { TrainingJobsPanel } from './pages/TrainingJobsPanel';
-import { MarketplacePage } from './pages/MarketplacePage';
-import { GameAddonPage, type GameAddonDescriptor } from './pages/GameAddonPage';
+import type { GameAddonDescriptor } from './pages/GameAddonPage';
 import { AnnouncementContext, LiveAnnouncements, useStatusAnnouncements } from './announcements';
-import { currentTheme, saveTheme, type Theme } from './theme';
+import { currentTheme, initializeTheme, saveTheme, type Theme } from './theme';
 import { SwitchNavigation } from './SwitchNavigation';
 import { GamePluginProvider } from './game-plugins/registry';
+import { workspaceModule } from './WorkspaceModule';
+
+const ControllerPage = workspaceModule(() => import('./pages/ControllerPage').then(module => module.ControllerPage));
+const SettingsPage = workspaceModule(() => import('./pages/SettingsPage').then(module => module.SettingsPage));
+const VoicePage = workspaceModule(() => import('./pages/VoicePage').then(module => module.VoicePage));
+const VisionPage = workspaceModule(() => import('./pages/VisionPage').then(module => module.VisionPage));
+const TrainingJobsPanel = workspaceModule(() => import('./pages/TrainingJobsPanel').then(module => module.TrainingJobsPanel));
+const MarketplacePage = workspaceModule(() => import('./pages/MarketplacePage').then(module => module.MarketplacePage));
+const GameAddonPage = workspaceModule(() => import('./pages/GameAddonPage').then(module => module.GameAddonPage));
 
 type Page = 'workspace' | 'controller' | 'vision' | 'training' | 'voice' | 'marketplace' | 'gameAddon' | 'settings';
 const navigation: { id: Page; label: string; icon: string }[] = [
@@ -24,14 +27,58 @@ const navigation: { id: Page; label: string; icon: string }[] = [
   { id: 'voice', label: 'Voice', icon: 'audio' },
   { id: 'marketplace', label: 'Add-Ons', icon: 'store' }
 ];
+// Only mounted by opt-in verification runs. Keep render counting off the native message bridge.
+function TraceCommit() {
+  useEffect(() => { window.dispatchEvent(new Event('accessrelay-benchmark-commit')); });
+  return null;
+}
+
 export function App() {
   const [navigationRequest, setNavigationRequest] = useState(0);
   const [theme, setTheme] = useState<Theme>(currentTheme);
+  useEffect(() => {
+    const imported = () => { initializeTheme(); setTheme(currentTheme()); };
+    window.addEventListener('accessrelay.theme-imported', imported);
+    return () => window.removeEventListener('accessrelay.theme-imported', imported);
+  }, []);
   useEffect(() => { void desktop.command('app.themeSet', { theme }).catch(() => {}); }, [theme]);
   const [page, setPage] = useState<Page>('workspace');
+  const [openingError, setOpeningError] = useState('');
+  const [openingAttempt, retryOpening] = useState(0);
+  const [stopMessage, setStopMessage] = useState('');
   const [pendingPage, setPendingPage] = useState<Page | null>(null);
   const [activeGameAddon, setActiveGameAddon] = useState<GameAddonDescriptor | null>(null);
   const [state, setState] = useState<StudioState | null>(null);
+  const loaded = state !== null;
+  useEffect(() => {
+    if (!loaded) return;
+    let id = requestAnimationFrame(() => {
+      id = requestAnimationFrame(() => { void desktop.command('app.firstFrame').catch(() => {}); });
+    });
+    return () => cancelAnimationFrame(id);
+  }, [loaded]);
+  const traceHome = state?.settings?.benchmarkTrace === true;
+  useEffect(() => {
+    if (!traceHome) return;
+    const mark = (stage: 'commit' | 'frame' | 'input') => {
+      void desktop.command('app.benchmark', { stage }).catch(() => {});
+    };
+    mark('commit');
+    // Two callbacks bound the first paint opportunity. External focus remains the timing endpoint.
+    let frame = requestAnimationFrame(() => { frame = requestAnimationFrame(() => mark('frame')); });
+    const stop = () => {
+      window.removeEventListener('pointerdown', input, true);
+      window.removeEventListener('keydown', input, true);
+    };
+    function input(event: Event) {
+      if (!event.isTrusted) return;
+      stop();
+      mark('input');
+    }
+    window.addEventListener('pointerdown', input, true);
+    window.addEventListener('keydown', input, true);
+    return () => { cancelAnimationFrame(frame); stop(); };
+  }, [traceHome]);
   const [status, setStatus] = useState<StudioStatus>({});
   const [error, setError] = useState('');
   const [bootError, setBootError] = useState('');
@@ -42,7 +89,7 @@ export function App() {
   }, [page]);
   const bootstrap = useCallback(async () => {
     setBootError('');
-    try { const result = await desktop.command('app.bootstrap'); setState(result); }
+    try { const result = await desktop.command('app.bootstrap', { home: true }); setState(result); }
     catch (e) { setBootError(e instanceof Error ? e.message : String(e)); }
   }, []);
   useEffect(() => {
@@ -58,10 +105,17 @@ export function App() {
     void desktop.command('app.draftState', { dirty }).catch(() => {});
   }), []);
   useEffect(() => {
-    const presentation = () => { void desktop.command('app.page', { page, visible: !document.hidden }).catch(() => {}); };
+    let latest = 0;
+    const presentation = () => {
+      const request = ++latest;
+      setOpeningError('');
+      void desktop.command('app.page', { page, visible: !document.hidden }).catch(reason => {
+        if (request === latest) setOpeningError(reason instanceof Error ? reason.message : String(reason));
+      });
+    };
     presentation(); document.addEventListener('visibilitychange', presentation);
-    return () => document.removeEventListener('visibilitychange', presentation);
-  }, [page]);
+    return () => { latest++; document.removeEventListener('visibilitychange', presentation); };
+  }, [page, openingAttempt]);
   const invoke = useCallback(async (method: string, args: any = {}) => {
     try { return await desktop.command(method, args); }
     catch (e) { const message = e instanceof Error ? e.message : String(e); setError(message); throw e; }
@@ -70,6 +124,22 @@ export function App() {
   const visionCommand = useCallback((action: string, args?: any) => invoke('vision.' + action, args), [invoke]);
   const voiceCommand = useCallback((action: string, args?: any) => invoke('voice.' + action, args), [invoke]);
   const appCommand = useCallback((action: string, args?: any) => invoke('app.' + action, args), [invoke]);
+  const stopAll = useCallback(async () => {
+    setStopMessage('');
+    window.dispatchEvent(new Event('accessrelay-stop-all'));
+    try { const result = await appCommand('stopAll'); setStopMessage(result?.message || 'Processing stopped.'); }
+    catch { /* Shared error notification */ }
+  }, [appCommand]);
+  useEffect(() => {
+    if (!loaded) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'F9' || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+      event.preventDefault();
+      if (!event.repeat) void stopAll();
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [loaded, stopAll]);
   const marketplaceCommand = useCallback((action: string, args?: any) => invoke('app.marketplace.' + action, args), [invoke]);
   const controllerStatus = status.controller || state?.controller?.status || {};
   const voiceStatus = status.voice || state?.voice?.status || {};
@@ -87,7 +157,10 @@ export function App() {
     <p>{bootError || 'Opening your workspace…'}</p>
     {bootError ? <Button variant="primary" onClick={() => void bootstrap()}>Try again</Button> : <Icon name="loader" className="spin" />}
   </div></main>;
-  return <GamePluginProvider descriptors={state.gamePlugins}><AnnouncementContext.Provider value={announcement}><div className="app-shell">
+  const preparing = page !== 'workspace' && state.preparedPage !== undefined && state.preparedPage !== page;
+  const requestedPlugin = preparing ? undefined : page === 'training' ? state.vision?.selectedPluginId : page === 'gameAddon' ? activeGameAddon?.pluginId : undefined;
+  return <GamePluginProvider descriptors={state.gamePlugins} requested={requestedPlugin}><AnnouncementContext.Provider value={announcement}><div className="app-shell">
+    {traceHome && <TraceCommit />}
     <LiveAnnouncements />
     <aside className="sidebar" aria-label="Main navigation">
       <div className="brand"><img src="./brand.png" alt="" /><div className="brand-name">AccessRelay<span>Studio</span></div></div>
@@ -112,6 +185,11 @@ export function App() {
           <Icon name="chevronRight" size={15} /><strong>{currentLabel}</strong></div>
         <div className="topbar-actions">
           <Badge>Beta</Badge>
+          {page === 'workspace' && state.settings?.nativeHome && <Button onClick={() => {
+            void appCommand('nativeHome').catch(() => {});
+          }}>Player Home</Button>}
+          <Button variant="danger" aria-keyshortcuts="F9" title="Stop All (F9)" onClick={stopAll}>Stop All</Button>
+          <span className="sr-only" role="status">{stopMessage}</span>
           <Button className="theme-toggle" onClick={() => { const next = theme === 'light' ? 'dark' : 'light'; saveTheme(next); setTheme(next); }}
             aria-label={theme === 'light' ? 'Switch to dark mode' : 'Switch to light mode'}>
             <Icon name={theme === 'light' ? 'moon' : 'sun'} size={18} />{theme === 'light' ? 'Dark mode' : 'Light mode'}
@@ -119,6 +197,9 @@ export function App() {
         </div>
       </header>
       <main className="app-main" id="main-content"><div className="content-width">
+        {preparing ? openingError ? <Notice tone="danger">{openingError}
+          <Button onClick={() => retryOpening(value => value + 1)}>Try again</Button>
+        </Notice> : <p role="status">Opening {currentLabel}…</p> : <>
         {page === 'workspace' && <WorkspacePage state={state} status={{ controller: controllerStatus, voice: voiceStatus, vision: visionStatus, system: status.system || state.system }}
           command={invoke} navigate={navigate} />}
         {page === 'controller' && <ControllerPage state={{ ...state.controller, directXbox: (status.vision?.xbox ?? state.vision?.xbox)?.direct }} status={controllerStatus} command={controllerCommand} />}
@@ -145,6 +226,7 @@ export function App() {
           }} />}
         {page === 'settings' && <SettingsPage state={{ ...state.settings, version: state.version, controller: state.controller }}
           status={controllerStatus} command={appCommand} openSwitchNavigation={() => setNavigationRequest(value => value + 1)} />}
+        </>}
       </div></main>
     </div>
     <SwitchNavigation controller={state.controller || {}} status={controllerStatus} command={controllerCommand}

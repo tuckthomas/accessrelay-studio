@@ -13,6 +13,54 @@ function fixture() {
 }
 
 describe('dashboard controls and resource use', () => {
+  it('only samples when the enabled panel is visible or its keyboard control has focus', async () => {
+    const props = fixture();
+    const disconnect = vi.fn();
+    let intersect!: (ratio: number) => void;
+    vi.stubGlobal('chrome', { webview: {} });
+    vi.stubGlobal('IntersectionObserver', class {
+      constructor(callback: (entries: Partial<IntersectionObserverEntry>[]) => void) {
+        intersect = ratio => callback([{ isIntersecting: ratio > 0, intersectionRatio: ratio }]);
+      }
+      observe() {}
+      disconnect = disconnect;
+    });
+    try {
+      const view = render(<WorkspacePage {...props} />);
+      intersect(0);
+      expect(props.command).not.toHaveBeenCalled();
+      const toggle = screen.getByRole('button', { name: 'Resource monitoring' });
+      toggle.focus();
+      expect(props.command).toHaveBeenLastCalledWith('app.resourceVisibility', { visible: true });
+      intersect(.25);
+      toggle.blur();
+      await Promise.resolve();
+      expect(props.command).toHaveBeenCalledTimes(1);
+      intersect(0);
+      expect(props.command).toHaveBeenLastCalledWith('app.resourceVisibility', { visible: false });
+      intersect(.5);
+      expect(props.command).toHaveBeenCalledTimes(3);
+      props.state.settings.resourceMonitoringEnabled = false;
+      view.rerender(<WorkspacePage {...props} />);
+      expect(disconnect).toHaveBeenCalledTimes(1);
+      expect(props.command).toHaveBeenLastCalledWith('app.resourceVisibility', { visible: false });
+      intersect(1);
+      expect(props.command).toHaveBeenCalledTimes(4);
+      expect(props.command).not.toHaveBeenCalledWith('app.resourceMonitoringSet', expect.anything());
+      view.unmount();
+    } finally { vi.unstubAllGlobals(); }
+  });
+  it('keeps visible resource sampling available on an older desktop runtime', () => {
+    const props = fixture();
+    vi.stubGlobal('chrome', { webview: {} });
+    vi.stubGlobal('IntersectionObserver', undefined);
+    try {
+      const view = render(<WorkspacePage {...props} />);
+      expect(props.command).toHaveBeenCalledWith('app.resourceVisibility', { visible: true });
+      view.unmount();
+      expect(props.command).toHaveBeenLastCalledWith('app.resourceVisibility', { visible: false });
+    } finally { vi.unstubAllGlobals(); }
+  });
   it('opens without starting features and removes the requested filler', () => {
     const props = fixture(); render(<WorkspacePage {...props} />);
     expect(props.command).not.toHaveBeenCalled();

@@ -7,14 +7,15 @@
             <Image Source="ms-appx:///Assets/AccessRelayStudio.png" Width="23" Height="23" Margin="0,0,10,0" />
             <TextBlock x:Name="DesktopBrand" Grid.Column="1" Text="AccessRelay Studio" Foreground="{ThemeResource TextFillColorPrimaryBrush}" FontSize="14" VerticalAlignment="Center" />
         </Grid>
-        <WebView2 x:Name="DesktopWeb" Grid.Row="1" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" />
+        <Grid x:Name="DesktopContent" Grid.Row="1" />
         <Border x:Name="DesktopLoading" Grid.Row="1" Background="#FFFFFF" Padding="40">
             <StackPanel Spacing="18" MaxWidth="580" VerticalAlignment="Center" HorizontalAlignment="Center">
                 <Image Source="ms-appx:///Assets/AccessRelayStudio.png" Width="72" Height="72" HorizontalAlignment="Left" />
                 <TextBlock Text="AccessRelay Studio" FontSize="30" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
-                <TextBlock x:Name="DesktopLoadingText" Text="Opening your workspace…" FontSize="16" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+                <TextBlock x:Name="DesktopLoadingText" AutomationProperties.LiveSetting="Polite" Text="Opening your workspace…" FontSize="16" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
                 <Button x:Name="DesktopRetry" Content="Try opening the interface again" FontSize="14" Visibility="Collapsed" />
                 <Button x:Name="DesktopEmergencyStop" Content="Stop all processing" FontSize="14" Visibility="Collapsed" />
+                <Button x:Name="DesktopReport" Content="Review diagnostic report" FontSize="14" Visibility="Collapsed" />
             </StackPanel>
         </Border>
     </Grid>

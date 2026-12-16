@@ -1,0 +1,36 @@
+import { expect, test } from '@playwright/test';
+
+test('diagnostic preview is keyboard accessible and consent is reset on Escape', async ({ page }) => {
+  await page.setViewportSize({ width: 800, height: 600 });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  const keep = page.getByRole('checkbox', { name: 'Keep recent reports on this PC' });
+  await expect(keep).not.toBeChecked();
+  const opener = page.getByRole('button', { name: 'Review current report' });
+  await opener.focus();
+  await page.keyboard.press('Enter');
+  const dialog = page.getByRole('dialog', { name: 'Review diagnostic report' });
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByText('1.74 s')).toBeVisible();
+  await page.keyboard.press('Tab');
+  const details = dialog.getByText('View exact report (JSON)');
+  await expect(details).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(dialog.getByLabel('Report contents')).toBeVisible();
+  await expect(dialog.getByLabel('Report contents')).toContainText('"schema": 1');
+  await expect(dialog.getByRole('button', { name: 'Open email draft' })).toBeDisabled();
+  const consent = dialog.getByRole('checkbox', { name: 'Include this report in an email' });
+  await expect(consent).not.toBeChecked();
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Tab');
+  await expect(consent).toBeFocused();
+  await page.keyboard.press('Space');
+  await expect(consent).toBeChecked();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  await expect(opener).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(consent).not.toBeChecked();
+  await page.keyboard.press('Escape');
+  await expect(keep).not.toBeChecked();
+});

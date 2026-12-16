@@ -1,11 +1,12 @@
 using System.Runtime.InteropServices;
+using EliteScriptStudio.Core;
 using Windows.Gaming.Input;
 
 namespace EliteScriptStudio.Input;
 
 /// <summary>Reads a uniquely matched gamepad through the Windows GameInput runtime.</summary>
-/// <remarks>Bind and read on the input polling thread. Dispose after polling has stopped.</remarks>
-internal sealed class GameInputBackground : IDisposable
+/// <remarks>Create, bind, read and dispose on the same polling thread after the last read.</remarks>
+internal sealed class GameInputBackground : IGameInputReader
 {
     private const uint GamepadKind = 0x00040000;
     private const uint Connected = 1;
@@ -32,6 +33,8 @@ internal sealed class GameInputBackground : IDisposable
 
     private GameInputBackground(nint input, RedistDevices? redistDevices = null)
     {
+        if (BenchmarkTrace.Enabled)
+            BenchmarkTrace.Record("gameinput.create", new { backend = redistDevices == null ? "inbox" : "redist", version = RuntimeVersion(redistDevices != null) });
         _input = input;
         _read = Method<CurrentReading>(input, 4);
         _redistDevices = redistDevices;
@@ -47,7 +50,14 @@ internal sealed class GameInputBackground : IDisposable
 
     public static GameInputBackground? TryCreate() => TryCreateRedist() ?? TryCreateInbox();
 
-    private static GameInputBackground? TryCreateRedist()
+    internal static string? RuntimeVersion(bool redist)
+    {
+        string path = Path.Combine(Environment.SystemDirectory, redist ? "GameInputRedist.dll" : "GameInput.dll");
+        try { return System.Diagnostics.FileVersionInfo.GetVersionInfo(path).FileVersion; }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception) { return null; }
+    }
+
+    internal static GameInputBackground? TryCreateRedist()
     {
         nint input = 0;
         RedistDevices? devices = null;
@@ -75,7 +85,7 @@ internal sealed class GameInputBackground : IDisposable
         }
     }
 
-    private static GameInputBackground? TryCreateInbox()
+    internal static GameInputBackground? TryCreateInbox()
     {
         nint created = 0;
         nint input = 0;
@@ -174,13 +184,15 @@ internal sealed class GameInputBackground : IDisposable
 
     public void Dispose()
     {
-        Bind(null);
+        using var timing = BenchmarkTrace.Measure("gameinput.dispose");
+        using (BenchmarkTrace.Measure("gameinput.unbind")) Bind(null);
         if (_input == 0)
             return;
         _redistDevices?.Dispose();
         if (_stoppedCallback is not null)
-            _unregister!(_input, _stoppedToken, CallbackWaitUs);
-        Release(_input);
+            using (BenchmarkTrace.Measure("gameinput.inbox.unregister")) _unregister!(_input, _stoppedToken, CallbackWaitUs);
+        BenchmarkTrace.Record("gameinput.release.begin");
+        using (BenchmarkTrace.Measure("gameinput.release")) Release(_input);
         _input = 0;
         GC.KeepAlive(_stoppedCallback);
         _stoppedCallback = null;
@@ -280,11 +292,12 @@ internal sealed class GameInputBackground : IDisposable
             lock (_gate)
                 _disposed = true;
             if (_token != 0)
-                Method<RedistUnregisterCallback>(_input, 9)(_input, _token);
+                using (BenchmarkTrace.Measure("gameinput.redist.unregister"))
+                    Method<RedistUnregisterCallback>(_input, 9)(_input, _token);
             lock (_gate)
             {
                 foreach (nint device in _devices.Keys)
-                    Release(device);
+                    using (BenchmarkTrace.Measure("gameinput.redist.device")) Release(device);
                 _devices.Clear();
             }
             GC.KeepAlive(_callback);

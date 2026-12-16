@@ -1,6 +1,6 @@
 import { CaptureSourceControls } from '../components/CaptureSourceControls';
 import { useState } from 'react';
-import { useGameVisionWorkspace, useGamePluginError } from '../game-plugins/registry';
+import { useGamePluginRetry, useGameVisionWorkspace, useGamePluginError } from '../game-plugins/registry';
 import { GameplayPreview, type GameplayWindowControls } from '../components/GameplayPreview';
 import { Select, SelectOption, Button, Card, DiscardDialog, Field, Icon, Notice, SectionHeader, hasUnsavedChanges, type PageProps } from '../ui';
 
@@ -16,7 +16,7 @@ export function VisionPage({ state = {}, status, command, mode = 'live', capture
   const pluginId = mode === 'training' ? (state.selectedPluginId ?? '') : '';
   const installed = mode === 'training' && plugins.some((plugin: any) => plugin.id === pluginId);
   const Workspace = useGameVisionWorkspace(pluginId), Plugin = installed ? Workspace : undefined;
-  const pluginError = useGamePluginError(pluginId);
+  const pluginError = useGamePluginError(pluginId), retryPlugin = useGamePluginRetry(pluginId);
   const saving = (!!live.training?.hasTake && !live.training?.isFinalized)
     || (!!live.diagnosticRecording && !live.diagnosticRecording.isFinalized);
   const locked = !!session.running || !!live.stopping || saving, working = !!busy || !!live.busy || live.trainingJob?.state === 'running';
@@ -39,7 +39,7 @@ export function VisionPage({ state = {}, status, command, mode = 'live', capture
       refresh={() => { if (!locked && !working) command('sourceRefresh').catch(e => setError(e instanceof Error ? e.message : String(e))); }} />{mode === 'training' && <div className="form-grid training-folder-settings">{[['dataset', 'Training data folder', state.trainingSetup?.datasetRoot], ['workspace', 'Model output folder', state.trainingSetup?.workspaceRoot]].map(([kind, label, path]) => <Field key={kind} label={label}><Button disabled={locked || working} onClick={() => void run('trainingConfigure', { kind })}>{path ? 'Change…' : kind === 'python' ? 'Choose interpreter…' : 'Choose folder…'}</Button>{path && <span className="subtle training-folder-path" title={path}>{path}</span>}</Field>)}</div>}{mode === 'training' && <details className="training-folder-settings"><summary>Training environment</summary><Field label="Python interpreter"><Button disabled={locked || working} onClick={() => void run('trainingConfigure', { kind: 'python' })}>{state.trainingSetup?.python ? 'Change interpreter…' : 'Choose interpreter…'}</Button>{state.trainingSetup?.python && <span className="subtle training-folder-path" title={state.trainingSetup.python}>{state.trainingSetup.python}</span>}</Field></details>}</Card>
     {mode === 'training' ? (
       Plugin ? <Plugin key={pluginId + mode + draftEpoch} state={state} status={status} command={command} mode={mode} captureWindow={captureWindow} />
-        : installed ? <Card>{pluginError ? <Notice tone="danger">{pluginError}</Notice> : <p>Loading plugin…</p>}</Card>
+        : installed ? <Card>{pluginError ? <Notice tone="danger">{pluginError} <Button onClick={retryPlugin}>Try loading the add-on again</Button></Notice> : <p role="status">Loading plugin…</p>}</Card>
         : <Card title={plugins.length ? 'Choose a training plugin' : 'No training plugins installed'}><p className="subtle">{plugins.length ? 'Select an installed plugin above.' : 'Install a game add-on from Add-Ons.'}</p>
           {openMarketplace && <Button onClick={openMarketplace}><Icon name="store" size={17} />Browse Add-Ons</Button>}</Card>
     ) : (

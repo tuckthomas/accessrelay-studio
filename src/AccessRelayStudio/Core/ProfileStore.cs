@@ -127,14 +127,18 @@ public sealed class ProfileStore
             stream => JsonSerializer.Serialize(stream, new[] { settings.LeftPercent, settings.RightPercent }));
     }
 
-    public IReadOnlyList<StudioProfile> LoadAll()
+    public IReadOnlyList<StudioProfile> LoadAll() => LoadAll(CancellationToken.None);
+
+    internal IReadOnlyList<StudioProfile> LoadAll(CancellationToken cancellation)
     {
+        cancellation.ThrowIfCancellationRequested();
         if (!Directory.Exists(DirectoryPath))
             return [];
 
         var profiles = new List<StudioProfile>();
         foreach (string file in Directory.EnumerateFiles(DirectoryPath, "*.json"))
         {
+            cancellation.ThrowIfCancellationRequested();
             if (Guid.TryParseExact(Path.GetFileNameWithoutExtension(file), "N", out Guid id))
             {
                 try { profiles.Add(Load(id)); }
@@ -154,13 +158,20 @@ public sealed class ProfileStore
 
     public void Save(StudioProfile profile) => Write(profile, FileFor(profile.Id));
 
-    public IReadOnlyList<StudioProfile> MigrateLuaProfiles(string? backupDirectory = null)
+    public IReadOnlyList<StudioProfile> MigrateLuaProfiles(string? backupDirectory = null) =>
+        MigrateLoadedProfiles(LoadAll(), backupDirectory);
+
+    // The desktop can validate saved profiles while its window opens. Conversion,
+    // backup and the optimistic concurrency check still run at the original commit point.
+    internal IReadOnlyList<StudioProfile> MigrateLoadedProfiles(IReadOnlyList<StudioProfile> originals, string? backupDirectory = null)
     {
-        var originals = LoadAll();
         // Convert and compile every profile before replacing any active files.
         var changes = originals.Select(profile => (Original: profile, Updated: LuaProfileMigration.Convert(profile)))
             .Where(pair => !ReferenceEquals(pair.Original, pair.Updated)).ToArray();
         if (changes.Length == 0) return originals;
+        // A different window can save while a prefetched profile waits for the UI.
+        // Check before taking the backup and again at the actual write.
+        foreach (var pair in changes) RequireUnchanged(pair.Original);
         string backup = Path.Combine(backupDirectory ?? Path.Combine(DirectoryPath, "Backups"), "Lua-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(backup);
         foreach (var pair in changes) File.Copy(FileFor(pair.Original.Id), Path.Combine(backup, pair.Original.Id.ToString("N") + ".json"));
@@ -176,11 +187,17 @@ public sealed class ProfileStore
         return LoadAll();
     }
 
-    internal void SaveRecordingEdit(StudioProfile original, StudioProfile updated)
+    private void RequireUnchanged(StudioProfile original)
     {
-        if (original.Id != updated.Id || !string.Equals(JsonSerializer.Serialize(Load(original.Id), Format),
+        if (!string.Equals(JsonSerializer.Serialize(Load(original.Id), Format),
             JsonSerializer.Serialize(original, Format), StringComparison.Ordinal))
             throw new InvalidOperationException("This profile changed in another window. Reopen AccessRelay before saving the edit.");
+    }
+
+    internal void SaveRecordingEdit(StudioProfile original, StudioProfile updated)
+    {
+        if (original.Id != updated.Id) throw new InvalidOperationException("The updated profile ID must match the original.");
+        RequireUnchanged(original);
         Save(updated);
     }
 

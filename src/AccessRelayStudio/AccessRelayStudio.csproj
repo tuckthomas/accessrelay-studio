@@ -27,11 +27,20 @@
     <_VirtualMicSourceDirectory>$(MSBuildProjectDirectory)\Audio\VirtualMicHost\</_VirtualMicSourceDirectory>
     <RequireVirtualMicrophone Condition="'$(RequireVirtualMicrophone)' == '' And Exists('$(_VirtualMicSourceDirectory)$(_VirtualMicIdentityFile)')">true</RequireVirtualMicrophone>
   </PropertyGroup>
+  <PropertyGroup Condition="'$(StudioPlaybackFixture)' == 'true'">
+    <DefineConstants>$(DefineConstants);STUDIO_PLAYBACK_FIXTURE</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(StudioPlaybackFixture)' == 'true'">
+    <Compile Include="WindowsVerification/PlaybackFixture.cs;WindowsVerification/LocalPlaybackSender.cs;WindowsVerification/LocalPlaybackMedia.cs" />
+    <Content Include="WindowsVerification/Fixtures/bars-320x180.h264" TargetPath="Fixtures/bars-320x180.h264"
+             CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../AccessRelayStudio.Engine/AccessRelayStudio.Engine.csproj" />
     <ProjectReference Include="../AccessRelayStudio.Application/AccessRelayStudio.Application.csproj" />
     <ProjectReference Include="../AccessRelayStudio.Runtime/AccessRelayStudio.Runtime.csproj" />
     <Compile Include="App.xaml.cs;DesktopWindow.xaml.cs;BuildInfo.cs;Desktop/*.cs;Diagnostics/*.cs" />
+    <None Update="diagnostics-contact.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="DesktopUi\dist\**\*" TargetPath="DesktopUi\%(RecursiveDir)%(Filename)%(Extension)"
              CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="DesktopUi/src/tokens.css" TargetPath="Scene/Viewer/theme-tokens.css"
@@ -97,7 +106,7 @@
            Text="WinUI requires a trailing slash on a custom build output path. Add a trailing slash or use dotnet publish for the runnable folder." />
   </Target>
   <Target Name="ValidateDesktopInterface" BeforeTargets="PrepareForBuild">
-    <Error Condition="!Exists('$(MSBuildProjectDirectory)/DesktopUi/dist/index.html')"
+    <Error Condition="!Exists('$(MSBuildProjectDirectory)/DesktopUi/dist/index.html') Or !Exists('$(MSBuildProjectDirectory)/DesktopUi/dist/preferences.html')"
            Text="Build the bundled desktop interface with scripts/Build-DesktopUi.ps1 before building the Windows app." />
   </Target>
   <Target Name="ValidateVirtualMicrophoneInputs" BeforeTargets="PrepareForBuild;PrepareForPublish" Condition="'$(RequireVirtualMicrophone)' == 'true'">

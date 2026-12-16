@@ -22,8 +22,15 @@ namespace EliteScriptStudio;
 /// <summary>Thin local desktop host. Web content never owns input polling, DSP, inference or release deadlines.</summary>
 public sealed partial class DesktopWindow : Window
 {
-    private const string AppOrigin = "https://studio.local";
+    private const string AppOrigin = DesktopOrigin.Origin;
+    private readonly CancellationTokenSource _lifetime = new();
+    private TaskCompletionSource<bool>? _startup;
+    private Task? _preferenceMigration;
+    private Task<DesktopControllerService.StartupProfiles>? _profileRead;
+    private string? _browserCache;
+    private bool _existingProfile;
     private const string AppUrl = AppOrigin + "/index.html";
+    private readonly SharedPreviewWriter _previewWriter = new();
     private const string MediaOrigin = "https://media.accessrelay.test";
     private StudioRuntime? _runtime;
     private DesktopControllerService? _controller;
@@ -33,24 +40,36 @@ public sealed partial class DesktopWindow : Window
     private DesktopMarketplaceService? _marketplace;
     private InstalledGamePlugins? _gamePlugins;
     private DesktopGameplayWindow? _gameplayWindow;
-    private readonly SystemPerformanceMonitor _performance = new();
-    private readonly DesktopPreferenceStore _preferences = new(DesktopEnvironment.DataDirectory("Preferences"));
-    private bool _resourceMonitoringEnabled;
+    private readonly SystemPerformanceMonitor _performance;
+    private readonly DesktopPreferenceStore _preferences;
+    private bool _resourceMonitoringEnabled, _resourcePanelVisible;
     private readonly DispatcherQueueTimer _statusTimer;
     private readonly HashSet<string> _requests = new(StringComparer.Ordinal);
     private CoreWebView2? _web;
-    private WebView2 _browser;
+    private WebView2? _browser;
+    private NativeRemoteHome? _nativeHome;
+    private int _homeVisit, _mediaRequests;
+    private Action? _detachBrowserEvents;
     private bool _replaceBrowser;
     private bool _started, _initializing, _ready, _closing, _allowClose, _clientVisible = true;
     private bool _hasUnsavedChanges, _discardClose;
     private string _page = "workspace", _startupError = "", _theme = "light";
     private long _snapshotAt;
+    private string? _lastHomeStatus;
+    private string _preparedPage = "workspace";
+    private int _pageRequest;
+    private bool _marketplaceScheduled;
+    private CancellationTokenSource? _marketplaceDelay;
 
     public DesktopWindow()
     {
-        InitializeComponent();
+        _session = new(() => _web?.Environment.GetProcessInfos().Select(info => (int)info.ProcessId).ToArray() ?? []);
+        // Read only. Never migrate files or create an input/device owner on the worker.
+        _profileRead = DesktopControllerService.ReadProfilesAsync(_lifetime.Token);
+        using (BenchmarkTrace.Measure("service.performance")) _performance = new();
+        using (BenchmarkTrace.Measure("service.preferences")) _preferences = new(DesktopEnvironment.DataDirectory("Preferences"));
+        using (BenchmarkTrace.Measure("desktop.xaml")) InitializeComponent();
         _resourceMonitoringEnabled = _preferences.LoadResourceMonitoring();
-        _browser = DesktopWeb;
         Title = BuildInfo.WindowTitle;
         if (DesktopEnvironment.IsVerification)
         { Title += " · Verification"; DesktopBrand.Text = "AccessRelay Studio · Verification — isolated test data"; }
@@ -64,65 +83,211 @@ public sealed partial class DesktopWindow : Window
         ApplyTheme("light");
         _statusTimer = DispatcherQueue.CreateTimer(); _statusTimer.Interval = TimeSpan.FromMilliseconds(250);
         _statusTimer.Tick += (_, _) => PublishStatus();
-        DesktopRoot.Loaded += async (_, _) => await InitializeAsync();
-        DesktopRetry.Click += async (_, _) => await InitializeAsync();
-        DesktopEmergencyStop.Click += async (_, _) => { try { await StopAllAsync(); DesktopLoadingText.Text = "All processing stopped."; } catch (Exception error) { DesktopLoadingText.Text = error.Message; } };
+        DesktopRoot.Loaded += async (_, _) =>
+        {
+            if (Environment.GetCommandLineArgs().Contains("--native-home", StringComparer.Ordinal)) await OpenNativeHomeAsync();
+            else await InitializeAsync();
+        };
+        DesktopReport.Click += async (_, _) => await ReviewFailureAsync();
+        DesktopRetry.Click += async (_, _) => await OpenStudioAsync();
+        DesktopEmergencyStop.Click += async (_, _) =>
+        {
+            try { await StopAllAsync(); DesktopAnnouncement.Update(DesktopLoadingText, DesktopLoading, "All processing stopped."); }
+            catch (Exception error) { DesktopAnnouncement.Update(DesktopLoadingText, DesktopLoading, error.Message); }
+        };
+        Activated += (_, args) =>
+        {
+            if (args.WindowActivationState != WindowActivationState.Deactivated && _nativeHome?.Visible == true)
+                DispatcherQueue.TryEnqueue(RestoreHomeFocus);
+        };
         AppWindow.Changed += (_, _) => UpdatePresentation();
         AppWindow.Closing += ClosingAsync;
-        Closed += (_, _) => { _statusTimer.Stop(); _gameplayWindow?.Close(); _browser.Close(); };
+        Closed += (_, _) =>
+        {
+            _statusTimer.Stop(); _gameplayWindow?.Close();
+            _lifetime.Dispose();
+            _nativeHome?.Hide();
+            using (BenchmarkTrace.Measure("webview.close")) _browser?.Close();
+        };
+    }
+
+    private async Task PrepareControllerAsync()
+    {
+        using (BenchmarkTrace.Measure("service.plugins"))
+            _gamePlugins ??= new InstalledGamePlugins(DesktopEnvironment.GamePackDirectory, DesktopEnvironment.DataDirectory);
+        var gamePlugins = _gamePlugins;
+        if (_controller is null)
+        {
+            var profiles = await (_profileRead ??= DesktopControllerService.ReadProfilesAsync(_lifetime.Token));
+            _profileRead = null;
+            if (_closing) return;
+            using var controllerTiming = BenchmarkTrace.Measure("service.controller");
+            _controller = new DesktopControllerService(AppWindow.Id, profiles, new([], []), () => _runtime, StopAllAsync,
+                path => _vision?.ImportGamePackModelAsync(path) ?? throw new InvalidOperationException("Vision is unavailable."),
+                () => gamePlugins.ControllerAdapters);
+        }
+    }
+
+    private async Task DiscardProfileReadAsync()
+    {
+        if (_profileRead is not { } pending) return;
+        _profileRead = null;
+        try { await pending; }
+        catch (OperationCanceledException) when (_closing) { }
+        catch (Exception error) { Trace.TraceError("Discarded profile read failed: {0}", error.GetType().Name); }
+    }
+
+    private static bool VerifyGameInput => DesktopEnvironment.IsVerification && BenchmarkTrace.Enabled &&
+        Environment.GetCommandLineArgs().Contains("--verify-gameinput", StringComparer.Ordinal);
+
+    private void PrepareInput()
+    {
+        try
+        {
+            if (_runtime is null)
+            {
+                using var inputTiming = BenchmarkTrace.Measure("service.input");
+                nint hwnd = WindowNative.GetWindowHandle(this);
+                var input = new CoPilotInputMonitor(new EliteInputMonitor(hwnd, true, null, VerifyGameInput),
+                    background => new EliteInputMonitor(hwnd, false, background));
+                var feedback = new FeedbackDispatcher(new WindowsFeedbackOutput(input));
+                try
+                {
+                    feedback.Configure(_controller!.FeedbackSettings);
+                    using (BenchmarkTrace.Measure("service.runtime"))
+                        _runtime = new StudioRuntime(input, _controller!.ActiveProfile, _controller.Deadzone, feedback);
+                }
+                catch { feedback.Dispose(); input.Dispose(); throw; }
+                _runtime.SetScriptsEnabled(false);
+            }
+        }
+        catch (Exception error) { _startupError = "Controller monitoring is unavailable: " + error.Message; }
+    }
+
+    private void PrepareVision()
+    {
+        var gamePlugins = _gamePlugins!;
+        using (BenchmarkTrace.Measure("service.vision"))
+            _vision ??= new DesktopVisionService(AppWindow.Id, () => _runtime, () => _controller!.ActiveProfile, () => _controller!.StartOutputAsync(),
+                () => gamePlugins.Plugins, gamePlugins, _controller) { XboxCpuConversion = _preferences.LoadXboxCpuConversion(), StopAllFromPlayer = StopAllAsync };
+    }
+
+    private void RestoreHomeFocus()
+    {
+        if (!_closing && _nativeHome?.Visible == true)
+            _nativeHome.RestoreKeyboardFocus(WindowNative.GetWindowHandle(this));
+    }
+
+    private async Task OpenNativeHomeAsync()
+    {
+        CancelMarketplaceRefresh();
+        try
+        {
+            await PrepareControllerAsync();
+            if (_closing) return;
+            if (VerifyGameInput) PrepareInput();
+            PrepareVision();
+            if (_nativeHome is null)
+            {
+                _nativeHome = new NativeRemoteHome(_vision!, OpenStudioAsync, PrepareInput, StopAllAsync, _preferences.SaveXboxCpuConversion);
+                DesktopContent.Children.Add(_nativeHome.View);
+            }
+            if (_browser is not null) _browser.Visibility = Visibility.Collapsed;
+            DesktopLoading.Visibility = Visibility.Collapsed;
+            int visit = ++_homeVisit;
+            await _nativeHome.ShowAsync();
+            UpdatePresentation();
+            BenchmarkTrace.Record("native.ready");
+            if (_browser != null) _ = ReleaseHiddenEditorAsync(visit);
+        }
+        catch (Exception error) { if (!_closing) ShowError(error.Message); }
+    }
+
+    private async Task ReleaseHiddenEditorAsync(int visit)
+    {
+        try
+        {
+            // Keep quick switches instant. Only the optional player-first path can unload
+            // an editor. A viewer shares the WebView environment and must retain it.
+            await Task.Delay(TimeSpan.FromSeconds(5), _lifetime.Token);
+            if (_closing || _initializing || visit != _homeVisit || _nativeHome?.Visible != true ||
+                _browser is not { } browser || _web is not { } core || !_ready || _page != "workspace" ||
+                _hasUnsavedChanges || _gameplayWindow != null || _requests.Count != 0 || _mediaRequests != 0 ||
+                _preferenceMigration is { IsCompleted: false } || _vision?.AssistantBusy == true ||
+                _controller?.AssistantStarting == true || _vision?.HasActiveTrainingRecording == true ||
+                _runtime?.Recording is { IsRecording: true } or { Pending: not null }) return;
+            using var timing = BenchmarkTrace.Measure("webview.retire");
+            _ready = false;
+            _statusTimer.Stop();
+            _detachBrowserEvents?.Invoke();
+            _detachBrowserEvents = null;
+            _web = null;
+            _browser = null;
+            try { browser.Close(); }
+            finally { DesktopContent.Children.Remove(browser); }
+            RestoreHomeFocus();
+        }
+        catch (OperationCanceledException) when (_closing) { }
+        catch (Exception error) { Trace.TraceError("Editor release failed: {0}", error.Message); }
+    }
+
+    private async Task OpenStudioAsync()
+    {
+        if (_closing || _initializing) return;
+        _session.BeginEditorAttempt();
+        _homeVisit++;
+        _clientVisible = true;
+        _nativeHome?.Hide();
+        if (_browser is not null) _browser.Visibility = Visibility.Visible;
+        if (_ready)
+        {
+            UpdatePresentation(); PublishSnapshot(); PublishStatus();
+        }
+        else
+        {
+            DesktopLoading.Visibility = Visibility.Visible;
+            await InitializeAsync();
+        }
     }
 
     private async Task InitializeAsync()
     {
         if (_initializing || _closing) return;
+        using var timing = BenchmarkTrace.Measure("desktop.initialize");
         _initializing = true;
-        DesktopRetry.Visibility = Visibility.Collapsed;
+        DesktopRetry.Visibility = DesktopReport.Visibility = Visibility.Collapsed;
+        DesktopEmergencyStop.Visibility = Visibility.Visible;
         DesktopLoadingText.Text = "Opening your workspace…";
+        var startup = _startup = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var attempt = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
+        var token = attempt.Token;
+        Task<GamePackInventory>? scan = null;
+        string failureCategory = "startup";
         try
         {
+            // Validation does file I/O only. Extension factories and all HWND-bound objects stay on the UI thread.
             if (!_started)
             {
-                var gamePlugins = _gamePlugins = new InstalledGamePlugins(DesktopEnvironment.GamePackDirectory, DesktopEnvironment.DataDirectory);
-                gamePlugins.Reload();
-                _controller ??= new DesktopControllerService(AppWindow.Id, () => _runtime, StopAllAsync,
-                    path => _vision?.ImportGamePackModelAsync(path) ?? throw new InvalidOperationException("Vision is unavailable."),
-                    () => gamePlugins.ControllerAdapters);
-                try
-                {
-                    if (_runtime is null)
-                    {
-                        nint hwnd = WindowNative.GetWindowHandle(this);
-                        var input = new CoPilotInputMonitor(new EliteInputMonitor(hwnd), () => new EliteInputMonitor(hwnd, monitorPaddles: false));
-                        var feedback = new FeedbackDispatcher(new WindowsFeedbackOutput(input));
-                        try
-                        {
-                            feedback.Configure(_controller.FeedbackSettings);
-                            _runtime = new StudioRuntime(input, _controller.ActiveProfile, _controller.Deadzone, feedback);
-                        }
-                        catch { feedback.Dispose(); input.Dispose(); throw; }
-                        _runtime.SetScriptsEnabled(false);
-                    }
-                }
-                catch (Exception error) { _startupError = "Controller monitoring is unavailable: " + error.Message; }
-                _voice ??= new DesktopVoiceService(AppWindow.Id, () => _runtime);
-                _marketplace ??= new DesktopMarketplaceService(_controller, gamePlugins, () => _vision?.RequirePluginIdle());
-                _vision ??= new DesktopVisionService(AppWindow.Id, () => _runtime, () => _controller.ActiveProfile, () => _controller.StartOutputAsync(),
-                    () => gamePlugins.Plugins, gamePlugins, _controller) { XboxCpuConversion = _preferences.LoadXboxCpuConversion() };
-                _assistant ??= new DesktopAssistantService(AppWindow.Id, DispatcherQueue, _controller, _vision, _voice,
-                    () => _runtime, () => _hasUnsavedChanges);
-                _started = true;
+                var library = new GamePackLibrary(DesktopEnvironment.GamePackDirectory);
+                scan = Task.Run(() => library.ScanPreferred(token), token);
             }
             string assets = Path.Combine(AppContext.BaseDirectory, "DesktopUi");
             if (!File.Exists(Path.Combine(assets, "index.html")))
                 throw new FileNotFoundException("The installed interface files are missing. Open AccessRelay from its complete release folder.");
             if (_web is null)
             {
-                if (_replaceBrowser)
+                string cache = DesktopEnvironment.DataDirectory("WebCache") ?? Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AccessRelayStudio", "DesktopCache");
+                // Fail through our own accessible recovery screen before WebView2 opens a blocking dialog.
+                failureCategory = "cache";
+                Directory.CreateDirectory(Path.Combine(cache, "EBWebView"));
+                failureCategory = "startup";
+                if (_replaceBrowser || _browser is null)
                 {
-                    int index = DesktopRoot.Children.IndexOf(_browser);
-                    _browser.Close(); DesktopRoot.Children.Remove(_browser);
-                    _browser = new WebView2(); Grid.SetRow(_browser, 1);
-                    DesktopRoot.Children.Insert(index, _browser); _replaceBrowser = false;
+                    if (_browser is not null) { _browser.Close(); DesktopContent.Children.Remove(_browser); }
+                    _browser = new WebView2();
+                    DesktopContent.Children.Add(_browser);
+                    _replaceBrowser = false;
                 }
                 var options = new CoreWebView2EnvironmentOptions();
                 if (DesktopEnvironment.IsVerification)
@@ -132,47 +297,128 @@ public sealed partial class DesktopWindow : Window
                     if (index >= 0 && index + 1 < args.Length && int.TryParse(args[index + 1], out int port) && port is >= 1024 and <= 65535)
                         options.AdditionalBrowserArguments = $"--remote-debugging-port={port}";
                 }
-                string cache = DesktopEnvironment.DataDirectory("WebCache") ?? Path.Combine(
-                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AccessRelayStudio", "DesktopCache");
-                var environment = await CoreWebView2Environment.CreateWithOptionsAsync(null, cache, options);
-                await _browser.EnsureCoreWebView2Async(environment);
+                bool existing = Directory.Exists(Path.Combine(cache, "EBWebView", "Default", "Local Storage"));
+                CoreWebView2Environment environment;
+                failureCategory = "runtime";
+                using (BenchmarkTrace.Measure("webview.environment"))
+                    environment = await CoreWebView2Environment.CreateWithOptionsAsync(null, cache, options);
                 if (_closing) return;
-                var core = _web = _browser.CoreWebView2;
+                using (BenchmarkTrace.Measure("webview.initialize"))
+                    await _browser.EnsureCoreWebView2Async(environment);
+                if (_closing) return;
+                failureCategory = "startup";
+                var core = _browser.CoreWebView2 ?? throw new InvalidOperationException(
+                    "WebView2 could not open the interface. Try again or repair the WebView2 runtime.");
                 core.Settings.AreDevToolsEnabled = DesktopEnvironment.IsVerification;
                 core.Settings.AreDefaultContextMenusEnabled = false;
                 core.Settings.AreBrowserAcceleratorKeysEnabled = false;
                 core.Settings.IsStatusBarEnabled = false;
                 core.Settings.AreHostObjectsAllowed = false;
                 core.Settings.AreDefaultScriptDialogsEnabled = false;
-                core.SetVirtualHostNameToFolderMapping("studio.local", assets, CoreWebView2HostResourceAccessKind.DenyCors);
+                core.SetVirtualHostNameToFolderMapping(DesktopOrigin.Host, assets, CoreWebView2HostResourceAccessKind.DenyCors);
                 string scene = Path.Combine(AppContext.BaseDirectory, "Scene");
                 if (Directory.Exists(scene)) core.SetVirtualHostNameToFolderMapping("scene.accessrelay.test", scene, CoreWebView2HostResourceAccessKind.DenyCors);
-                core.NavigationStarting += (_, args) => args.Cancel = !TrustedPage(args.Uri);
+                core.Settings.AreDefaultContextMenusEnabled = false;
                 core.NewWindowRequested += (_, args) => args.Handled = true;
                 core.DownloadStarting += (_, args) => args.Cancel = true;
                 core.PermissionRequested += (_, args) => args.State = CoreWebView2PermissionState.Deny;
-                core.WebMessageReceived += MessageReceivedAsync;
+                _browserCache = cache;
+                _existingProfile = existing;
+                _web = core;
+                core.NavigationStarting += (_, args) => args.Cancel = !TrustedPage(args.Uri);
+                // The event sender can be a different managed projection. Capture this
+                // exact generation for the identity guard, including after a later reopen.
+                void Receive(CoreWebView2 _, CoreWebView2WebMessageReceivedEventArgs args) => MessageReceivedAsync(core, args);
+                void Request(CoreWebView2 _, CoreWebView2WebResourceRequestedEventArgs args) => MediaRequestedAsync(core, args);
+                void Failed(CoreWebView2 _, CoreWebView2ProcessFailedEventArgs args) => InterfaceProcessFailed(core, args);
+                core.WebMessageReceived += Receive;
                 core.AddWebResourceRequestedFilter(MediaOrigin + "/*", CoreWebView2WebResourceContext.All);
                 core.AddWebResourceRequestedFilter("https://plugins.accessrelay.test/plugins/*", CoreWebView2WebResourceContext.All);
-                core.WebResourceRequested += MediaRequestedAsync;
-                core.ProcessFailed += InterfaceProcessFailed;
+                core.WebResourceRequested += Request;
+                core.ProcessFailed += Failed;
+                _detachBrowserEvents = () =>
+                {
+                    core.ProcessFailed -= Failed;
+                    core.WebMessageReceived -= Receive;
+                    core.WebResourceRequested -= Request;
+                };
                 core.NavigationCompleted += (_, args) =>
                 {
-                    if (!args.IsSuccess) ShowError("The local interface could not open: " + args.WebErrorStatus);
+                    if (_closing || core != _web) return;
+                    BenchmarkTrace.Record("webview.navigated");
+                    if (!args.IsSuccess) ShowError("The local interface could not open: " + args.WebErrorStatus, "navigation");
                 };
             }
+            BenchmarkTrace.Record("webview.navigate");
+            _resourcePanelVisible = false;
             _ready = false; _web.Navigate(AppUrl); _statusTimer.Start();
+            if (!_started)
+            {
+                await PrepareControllerAsync();
+                if (_closing) return;
+                var gamePlugins = _gamePlugins!;
+                var validated = await scan!;
+                if (_closing) return;
+                if (_controller!.ActiveProfile.GamePack is { } pin && !validated.Deferred.IsEmpty)
+                {
+                    var discovered = validated;
+                    validated = await Task.Run(() => discovered.Resolve(token, pin), token);
+                    if (_closing) return;
+                }
+                _controller.ApplyInventory(gamePlugins.Activate(validated));
+                PrepareInput();
+                using (BenchmarkTrace.Measure("service.voice"))
+                    _voice ??= new DesktopVoiceService(AppWindow.Id, () => _runtime);
+                using (BenchmarkTrace.Measure("service.marketplace"))
+                    _marketplace ??= new DesktopMarketplaceService(_controller, gamePlugins, RequireMarketplaceIdle);
+                PrepareVision();
+                using (BenchmarkTrace.Measure("service.assistant"))
+                    _assistant ??= new DesktopAssistantService(AppWindow.Id, DispatcherQueue, _controller, _vision!, _voice,
+                        () => _runtime, () => _hasUnsavedChanges);
+                _started = true;
+            }
+            startup.TrySetResult(true);
         }
-        catch (Exception error) { ShowError(error.Message); }
-        finally { _initializing = false; }
+        catch (Exception error)
+        {
+            attempt.Cancel();
+            await DiscardProfileReadAsync();
+            if (scan != null && !scan.IsCompletedSuccessfully)
+            {
+                try { await scan; } catch (Exception) { /* The first startup error is reported below. */ }
+            }
+            if (!_closing)
+            {
+                if (_web == null && _browser != null) _replaceBrowser = true;
+                string message = failureCategory switch
+                {
+                    "cache" => "Studio could not open its WebView2 data folder. Check that the cache is a writable folder and try again.",
+                    "runtime" when error.HResult is unchecked((int)0x80070002) or unchecked((int)0x80070003) =>
+                        "Studio could not find the Microsoft Edge WebView2 Runtime. Install or repair the Evergreen Runtime, then restart Studio.",
+                    "runtime" => "Studio could not start WebView2. Try again or repair the Microsoft Edge WebView2 Runtime and restart Studio.",
+                    _ => error.Message
+                };
+                ShowError(message, failureCategory);
+            }
+        }
+        finally { startup.TrySetResult(false); _initializing = false; }
     }
 
     private static bool TrustedPage(string source) => Uri.TryCreate(source, UriKind.Absolute, out var uri)
-        && uri.Scheme == "https" && uri.Host == "studio.local" && uri.IsDefaultPort
+        && uri.Scheme == "https" && uri.Host == DesktopOrigin.Host && uri.IsDefaultPort
         && uri.AbsolutePath is "/index.html" or "/";
 
     private void InterfaceProcessFailed(CoreWebView2 sender, CoreWebView2ProcessFailedEventArgs args)
     {
+        if (_closing || sender != _web) return;
+        RecordFailure(args.ProcessFailedKind switch
+        {
+            CoreWebView2ProcessFailedKind.BrowserProcessExited => "browser",
+            CoreWebView2ProcessFailedKind.RenderProcessExited or CoreWebView2ProcessFailedKind.FrameRenderProcessExited => "renderer",
+            CoreWebView2ProcessFailedKind.RenderProcessUnresponsive => "unresponsive",
+            CoreWebView2ProcessFailedKind.GpuProcessExited => "gpu",
+            _ => "other"
+        });
         string diagnostic = $"{DateTimeOffset.Now:O} {args.ProcessFailedKind}: {args.Reason}, exit {args.ExitCode}, {args.ProcessDescription}";
         Trace.TraceError("Desktop interface: {0}", diagnostic);
         if (DesktopEnvironment.DataDirectory("Diagnostics") is { } folder)
@@ -186,12 +432,15 @@ public sealed partial class DesktopWindow : Window
         { _replaceBrowser = true; _web = null; }
         else if (args.ProcessFailedKind is not (CoreWebView2ProcessFailedKind.RenderProcessExited
             or CoreWebView2ProcessFailedKind.RenderProcessUnresponsive or CoreWebView2ProcessFailedKind.FrameRenderProcessExited)) return;
-        ShowError("The interface stopped. Choose Try opening the interface again to recover, or Stop all processing.");
+        ShowError("The interface stopped. Choose Try opening the interface again to recover, or Stop all processing.", null);
     }
 
     private async void MessageReceivedAsync(CoreWebView2 sender, CoreWebView2WebMessageReceivedEventArgs args)
     {
         if (_closing || !TrustedPage(args.Source)) return;
+        // Navigation may finish before the inventory. Do not expose a partially constructed service graph.
+        if (_startup is { } startup && !await startup.Task) return;
+        if (_closing || sender != _web) return;
         string? id = null;
         bool registered = false;
         try
@@ -200,24 +449,43 @@ public sealed partial class DesktopWindow : Window
             if (json.Length > 2 * 1024 * 1024) throw new InvalidDataException("The interface request is too large.");
             using var document = JsonDocument.Parse(json, new JsonDocumentOptions { MaxDepth = 32 });
             var request = document.RootElement;
-            if (request.Number("protocol") != 1) throw new InvalidDataException("The interface protocol is not supported.");
             id = request.Text("id");
             if (id.Length is < 1 or > 128 || id.Any(char.IsControl) || _requests.Count >= 32 || !_requests.Add(id))
                 throw new InvalidDataException("The request ID is invalid or already pending.");
             registered = true;
+            // Return an incompatible-client error to the original request instead of
+            // leaving it waiting for an acknowledgement with a missing identifier.
+            if (request.Number("protocol") != 1) throw new InvalidDataException("The interface protocol is not supported.");
             string method = request.Text("method");
+            if (method == "app.previewFrame")
+            {
+                bool Current() => !_closing && _ready && sender == _web && TrustedPage(sender.Source);
+                await _previewWriter.SendAsync(sender, id, _vision?.ReadMedia("preview"), Current);
+                return;
+            }
+            using var bootstrap = method == "app.bootstrap" ? BenchmarkTrace.Measure("bridge.bootstrap") : null;
             var parameters = request.TryGetProperty("params", out var supplied) && supplied.ValueKind == JsonValueKind.Object
                 ? supplied.Clone() : JsonSerializer.SerializeToElement(new { });
             object? result;
             if ((method.StartsWith("controller.", StringComparison.Ordinal) || method.StartsWith("vision.", StringComparison.Ordinal) || method.StartsWith("voice.", StringComparison.Ordinal))
                 && method.Split('.')[1] is not ("state" or "recordGet" or "luaGet" or "trajectory"))
                 _assistant?.ForegroundCommand();
+            if (method is "controller.profileSelect" or "controller.profileCreate" or "controller.profileDuplicate"
+                or "controller.profileDelete" or "controller.profileImport" or "controller.packImport"
+                or "controller.packCreateSetup" or "controller.outputStart" or "controller.scriptsSet"
+                or "vision.xboxConnect" or "vision.start" or "vision.recordStart" or "vision.trainingStart"
+                or "vision.profileSelect" or "vision.profileDuplicate" or "vision.profileDelete" or "app.stopAll")
+                CancelMarketplaceRefresh();
             if (method.StartsWith("controller.", StringComparison.Ordinal)) result = await _controller!.InvokeAsync(method[11..], parameters);
             else if (method.StartsWith("vision.", StringComparison.Ordinal)) result = await _vision!.InvokeAsync(method[7..], parameters);
             else if (method.StartsWith("voice.", StringComparison.Ordinal)) result = await _voice!.InvokeAsync(method[6..], parameters);
             else result = await AppCommandAsync(method, parameters);
-            Post(new { type = "response", id, ok = true, result });
-            if (method is not ("app.page" or "app.bootstrap" or "app.draftState" or "app.themeSet")) PublishSnapshot();
+            bool initial = method == "app.bootstrap";
+            bool sent = Post(new { type = "response", id, ok = true, result }, initial ? "bridge.initial" : "bridge.response");
+            // Bootstrap already contains a full snapshot. Start the periodic interval on successful delivery.
+            if (initial && sent) _snapshotAt = Stopwatch.GetTimestamp();
+            if (!method.StartsWith("app.diagnostics.", StringComparison.Ordinal)
+                && method is not ("app.firstFrame" or "app.page" or "app.bootstrap" or "app.draftState" or "app.themeSet" or "app.benchmark" or "app.resourceVisibility")) PublishSnapshot();
         }
         catch (Exception error)
         {
@@ -229,20 +497,80 @@ public sealed partial class DesktopWindow : Window
 
     private async Task<object?> AppCommandAsync(string method, JsonElement args)
     {
+        if (method.StartsWith("app.diagnostics.", StringComparison.Ordinal))
+            return await DiagnosticsCommandAsync(method, args);
         if (method.StartsWith("app.marketplace.", StringComparison.Ordinal))
-            return await (_marketplace ?? throw new InvalidOperationException("Marketplace is unavailable.")).InvokeAsync(method[16..], args);
+        {
+            try { return await (_marketplace ?? throw new InvalidOperationException("Marketplace is unavailable.")).InvokeAsync(method[16..], args); }
+            finally { await RestoreVisiblePackHistoryAsync(); }
+        }
         if (method.StartsWith("app.assistant", StringComparison.Ordinal))
             return await (_assistant ?? throw new InvalidOperationException("The assistant adapter is unavailable.")).InvokeAsync(method[4..], args);
         switch (method)
         {
+            case "app.firstFrame":
+                InterfaceReady();
+                if (_ready && _web != null && _browserCache != null)
+                    _preferenceMigration ??= DesktopOrigin.MigrateAsync(_web, DesktopContent, _browserCache, _existingProfile, _lifetime.Token);
+                return null;
             case "app.bootstrap":
+                // Existing full-state clients (including diagnostics) can still request the complete inventory.
+                bool home = args.Flag("home");
+                if (home) _page = _preparedPage = "workspace";
+                else
+                {
+                    _voice!.Prepare(); _vision!.Prepare();
+                    await _controller!.EnsureHistoryAsync(_lifetime.Token);
+                }
                 _ready = true; DesktopLoading.Visibility = Visibility.Collapsed; UpdatePresentation();
-                if (!DesktopEnvironment.IsVerification) _ = RefreshMarketplaceOnLaunchAsync();
-                return Snapshot();
+                if (!_marketplaceScheduled && !DesktopEnvironment.IsVerification)
+                {
+                    _marketplaceScheduled = true;
+                    _ = RefreshMarketplaceOnLaunchAsync();
+                }
+                return Snapshot(full: !home);
+            case "app.benchmark" when DesktopEnvironment.IsVerification && BenchmarkTrace.Enabled:
+                // Never accept arbitrary trace messages, key values or UI content.
+                switch (args.Text("stage"))
+                {
+                    case "commit": BenchmarkTrace.Record("home.commit"); break;
+                    case "frame": BenchmarkTrace.Record("home.frame"); break;
+                    case "input": BenchmarkTrace.Record("home.input"); break;
+                }
+                return null;
+            case "app.nativeHome" when _nativeHome is not null:
+                if (_page != "workspace" || _hasUnsavedChanges || _vision!.AssistantBusy)
+                    throw new InvalidOperationException("Finish the current action and return to Workspace first.");
+                if (!_vision.Player.Direct)
+                {
+                    _vision.RequirePluginIdle();
+                    if (_runtime?.HasOutput == true)
+                        throw new InvalidOperationException("Stop controller output before switching to Xbox Remote Play.");
+                }
+                await OpenNativeHomeAsync(); return null;
             case "app.page":
                 string page = args.Text("page", "workspace");
                 if (page is not ("workspace" or "controller" or "vision" or "training" or "voice" or "marketplace" or "gameAddon" or "settings")) throw new InvalidDataException("Choose an available workspace.");
-                _page = page; _clientVisible = args.Flag("visible", true); UpdatePresentation(); return null;
+                bool resuming = !_clientVisible || page != _page;
+                _page = page; _clientVisible = args.Flag("visible", true); UpdatePresentation();
+                int request = ++_pageRequest;
+                if (!_clientVisible) return null;
+                if (page == _preparedPage)
+                {
+                    // Reconcile a missed snapshot on return, without duplicating the initial bootstrap.
+                    if (resuming && _ready) PublishSnapshot();
+                    return null;
+                }
+                if (page == "voice") _voice!.Prepare();
+                if (page is "vision" or "training" or "gameAddon") _vision!.Prepare();
+                if (page is "controller" or "training" or "gameAddon" or "marketplace")
+                    await _controller!.EnsureHistoryAsync(_lifetime.Token);
+                if (!_closing && request == _pageRequest)
+                {
+                    _preparedPage = page;
+                    PublishSnapshot();
+                }
+                return null;
             case "app.gameplayDetach": await DetachGameplayAsync(); return null;
             case "app.gameplayAttach": DispatcherQueue.TryEnqueue(AttachGameplay); return null;
             case "app.draftState": _hasUnsavedChanges = args.Flag("dirty"); return null;
@@ -255,6 +583,9 @@ public sealed partial class DesktopWindow : Window
                 _preferences.SaveXboxCpuConversion(forceCpu);
                 _vision!.XboxCpuConversion = forceCpu;
                 return null;
+            case "app.resourceVisibility":
+                _resourcePanelVisible = args.GetProperty("visible").GetBoolean();
+                UpdatePresentation(); return null;
             case "app.resourceMonitoringSet":
                 bool monitorEnabled = args.GetProperty("enabled").GetBoolean();
                 _preferences.SaveResourceMonitoring(monitorEnabled);
@@ -263,7 +594,7 @@ public sealed partial class DesktopWindow : Window
                 if (!args.Flag("discard")) throw new InvalidOperationException("Confirm whether to keep editing before closing.");
                 // Explicit close requests must run the same cleanup as the native close gesture.
                 _discardClose = true; DispatcherQueue.TryEnqueue(async () => await CloseAsync()); return null;
-            case "app.stopAll": await StopAllAsync(); return new { message = "Capture, voice, scripts and controller output stopped." };
+            case "app.stopAll": await StopAllAsync(); return new { message = "Playback, capture, voice, scripts and controller output stopped." };
             case "app.installDriver":
                 await VirtualMicDriver.InstallAsync(); return new { message = "The virtual device driver is ready." };
             case "app.probeOutput": return new { message = await Task.Run(VirtualOutput.ProbeStatus) };
@@ -298,33 +629,77 @@ public sealed partial class DesktopWindow : Window
             ? ColorHelper.FromArgb(255, 179, 190, 200) : ColorHelper.FromArgb(255, 80, 97, 106);
     }
 
-    private object Snapshot() => new
+    private object Snapshot(bool full = false)
     {
-        version = BuildInfo.Version, controller = _controller!.GetState(), vision = _vision!.GetState(), voice = _voice!.GetState(), marketplace = _marketplace!.GetState(), gamePlugins = _gamePlugins!.Presentations,
-        settings = new { xboxCpuConversion = _vision!.XboxCpuConversion, driverAvailable = VirtualMicDriver.IsAvailable, buildFolder = AppContext.BaseDirectory, appDirectory = AppContext.BaseDirectory,
-            profileDirectory = _controller!.ProfileDirectory,
-            engine = "C# / .NET", interfaceTechnology = "React / WebView2 · local bundled files", platform = "Windows x64",
-            startupError = _startupError, isVerification = DesktopEnvironment.IsVerification, assistant = _assistant?.UiState(),
-            resourceMonitoringEnabled = _resourceMonitoringEnabled },
-        system = _performance.Latest, gameplayWindow = new { detached = _gameplayWindow is not null }
-    };
+        if (!full && _preparedPage == "workspace") return new
+        {
+            version = BuildInfo.Version, preparedPage = "workspace",
+            controller = _controller!.HomeState(), voice = _voice!.GetState(), vision = _vision!.HomeState(),
+            settings = new { nativeHome = _nativeHome is not null, startupError = _startupError, resourceMonitoringEnabled = _resourceMonitoringEnabled,
+                benchmarkTrace = DesktopEnvironment.IsVerification && BenchmarkTrace.Enabled },
+            system = _performance.Latest, gameplayWindow = new { detached = _gameplayWindow is not null }
+        };
+        return new
+        {
+            version = BuildInfo.Version, preparedPage = _preparedPage,
+            controller = _controller!.GetState(), vision = _vision!.GetState(), voice = _voice!.GetState(), marketplace = _marketplace!.GetState(), gamePlugins = _gamePlugins!.Presentations,
+            settings = new { xboxCpuConversion = _vision!.XboxCpuConversion, driverAvailable = VirtualMicDriver.IsAvailable, buildFolder = AppContext.BaseDirectory, appDirectory = AppContext.BaseDirectory,
+                profileDirectory = _controller!.ProfileDirectory,
+                engine = "C# / .NET", interfaceTechnology = "React / WebView2 · local bundled files", platform = "Windows x64",
+                startupError = _startupError, isVerification = DesktopEnvironment.IsVerification, assistant = _assistant?.UiState(),
+                benchmarkTrace = DesktopEnvironment.IsVerification && BenchmarkTrace.Enabled,
+                resourceMonitoringEnabled = _resourceMonitoringEnabled },
+            system = _performance.Latest, gameplayWindow = new { detached = _gameplayWindow is not null }
+        };
+    }
 
     private void PublishSnapshot()
     {
         if (!_ready || _closing) return;
-        try { Post(new { type = "snapshot", state = Snapshot() }); _snapshotAt = Stopwatch.GetTimestamp(); }
+        try
+        {
+            if (Post(new { type = "snapshot", state = Snapshot() }, "bridge.snapshot"))
+                _snapshotAt = Stopwatch.GetTimestamp();
+        }
         catch (Exception error) { Trace.TraceError("Desktop snapshot: {0}", error.Message); }
     }
+
+    private void CancelMarketplaceRefresh()
+    {
+        _marketplaceDelay?.Cancel();
+        _marketplace?.CancelRefresh();
+    }
+
+    private void RequireMarketplaceIdle()
+    {
+        if (_closing || _runtime?.HasOutput == true || _vision?.Player.Connected == true)
+            throw new InvalidOperationException("Stop playback and controller output before updating add-ons.");
+        _vision?.RequirePluginIdle();
+    }
+
+    private Task RestoreVisiblePackHistoryAsync() =>
+        !_closing && _preparedPage is "controller" or "training" or "gameAddon"
+            ? _controller!.EnsureHistoryAsync(_lifetime.Token) : Task.CompletedTask;
 
     private async Task RefreshMarketplaceOnLaunchAsync()
     {
         if (_closing || _marketplace is null || DesktopEnvironment.IsVerification) return;
+        using var delay = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
+        _marketplaceDelay = delay;
         try
         {
+            await Task.Delay(TimeSpan.FromSeconds(5), delay.Token);
+            if (_closing || !_ready || _vision?.AssistantBusy == true || _runtime?.HasOutput == true) return;
+            RequireMarketplaceIdle();
             if (await _marketplace.RefreshAndUpdateInstalledAsync() && !_closing && _ready)
-                PublishSnapshot();
+            {
+                await RestoreVisiblePackHistoryAsync();
+                if (!_closing) PublishSnapshot();
+            }
         }
+        catch (OperationCanceledException) when (delay.IsCancellationRequested) { }
         catch (Exception error) { Trace.TraceInformation("Marketplace background check: {0}", error.Message); }
+        finally { if (_marketplaceDelay == delay) _marketplaceDelay = null; }
     }
 
     private void PublishStatus()
@@ -332,19 +707,20 @@ public sealed partial class DesktopWindow : Window
         if (!_ready || _closing || !IsPresenting()) return;
         try
         {
-            Post(new { type = "status", status = new { controller = _controller!.GetStatus(), vision = _vision!.GetStatus(),
-                voice = _voice!.GetStatus(), system = _performance.Latest, gameplayWindow = new { detached = _gameplayWindow is not null } } });
+            Post(new { type = "status", status = new { controller = _controller!.GetStatus(workspace: _page == "workspace"), vision = _vision!.GetStatus(),
+                voice = _voice!.GetStatus(), system = _performance.Latest, gameplayWindow = new { detached = _gameplayWindow is not null } } }, "bridge.status");
             if (_snapshotAt == 0 || Stopwatch.GetElapsedTime(_snapshotAt).TotalSeconds >= 5) PublishSnapshot();
         }
         catch (Exception error) { Trace.TraceError("Desktop status: {0}", error.Message); }
     }
 
-    private bool IsPresenting() => _clientVisible && AppWindow.IsVisible &&
+    private bool IsPresenting() => _nativeHome?.Visible != true && _clientVisible && AppWindow.IsVisible &&
         (AppWindow.Presenter is not OverlappedPresenter presenter || presenter.State != OverlappedPresenterState.Minimized);
     private void UpdatePresentation()
     {
+        _lastHomeStatus = null;
         bool visible = !_closing && _ready && IsPresenting();
-        _performance.Enabled = _resourceMonitoringEnabled && visible && _page == "workspace";
+        _performance.Enabled = _resourceMonitoringEnabled && _resourcePanelVisible && visible && _page == "workspace";
         _vision?.SetVisible((_gameplayWindow is null && visible && _page is "vision" or "training" or "gameAddon") || _gameplayWindow?.IsPresenting == true);
         _voice?.SetVisible(visible && _page == "voice");
     }
@@ -380,18 +756,34 @@ public sealed partial class DesktopWindow : Window
         }
     }
 
-    private void Post(object value)
+    private bool Post(object value, string stage = "bridge.response")
     {
-        if (_web is null || _closing) return;
-        try { _web.PostWebMessageAsJson(JsonSerializer.Serialize(value, DesktopJson.Options)); }
-        catch (Exception error) { Trace.TraceError("Desktop bridge: {0}", error.Message); }
+        if (_web is null || _closing) return false;
+        try
+        {
+            long before = BenchmarkTrace.Enabled ? GC.GetAllocatedBytesForCurrentThread() : 0;
+            string json = JsonSerializer.Serialize(value, DesktopJson.Options);
+            bool home = stage == "bridge.status" && _page == "workspace";
+            if (home && json == _lastHomeStatus) return true;
+            _web.PostWebMessageAsJson(json);
+            if (home) _lastHomeStatus = json;
+            if (BenchmarkTrace.Enabled)
+                BenchmarkTrace.Record(stage, new { bytes = Encoding.UTF8.GetByteCount(json),
+                    allocated = GC.GetAllocatedBytesForCurrentThread() - before });
+            return true;
+        }
+        catch (Exception error) { Trace.TraceError("Desktop bridge: {0}", error.Message); return false; }
     }
 
     private async void MediaRequestedAsync(CoreWebView2 sender, CoreWebView2WebResourceRequestedEventArgs args)
     {
-        await DesktopMediaResponse.SendAsync(sender, args, uri =>
+        _mediaRequests++;
+        try { await DesktopMediaResponse.SendAsync(sender, args, Read); }
+        finally { _mediaRequests--; }
+
+        DesktopMedia? Read(Uri uri)
         {
-            if (_closing) return null;
+            if (_closing || sender != _web) return null;
             if (uri.Host == "plugins.accessrelay.test")
             {
                 if (_gamePlugins?.ReadUi(uri) is { } module) return new(module, "text/javascript; charset=utf-8");
@@ -402,24 +794,30 @@ public sealed partial class DesktopWindow : Window
             if (uri.AbsolutePath.StartsWith("/vision/", StringComparison.Ordinal)) return _vision?.ReadMedia(uri.AbsolutePath[8..]);
             if (uri.AbsolutePath.StartsWith("/voice/", StringComparison.Ordinal)) return _voice?.ReadMedia(uri.AbsolutePath[7..]);
             return null;
-        });
+        }
     }
 
     private async Task StopAllAsync()
     {
-        _assistant?.Stop();
         var failures = new List<Exception>();
+        try { _assistant?.Stop(); } catch (Exception error) { failures.Add(error); }
         try { _controller?.StopOutput(); } catch (Exception error) { failures.Add(error); }
         try { if (_vision is not null) await _vision.InvokeAsync("stop", JsonSerializer.SerializeToElement(new { })); } catch (Exception error) { failures.Add(error); }
         try { if (_voice is not null) await _voice.InvokeAsync("stop", JsonSerializer.SerializeToElement(new { })); } catch (Exception error) { failures.Add(error); }
         try { _runtime?.SetScriptsEnabled(false); } catch (Exception error) { failures.Add(error); }
+        try { if (_vision is not null) await _vision.StopPlayerAsync(); } catch (Exception error) { failures.Add(error); }
         if (failures.Count != 0) throw new AggregateException("Processing stop reported an error.", failures);
     }
 
-    private void ShowError(string message)
+    private void ShowError(string message, string? category = "startup")
     {
+        CancelMarketplaceRefresh();
+        _marketplaceScheduled = false;
+        if (category != null) RecordFailure(category);
+        _resourcePanelVisible = false;
         _ready = false; DesktopLoading.Visibility = Visibility.Visible;
-        DesktopLoadingText.Text = message; DesktopRetry.Visibility = DesktopEmergencyStop.Visibility = Visibility.Visible; UpdatePresentation();
+        DesktopAnnouncement.Update(DesktopLoadingText, DesktopLoading, message);
+        DesktopRetry.Visibility = DesktopEmergencyStop.Visibility = DesktopReport.Visibility = Visibility.Visible; UpdatePresentation();
     }
 
     private async void ClosingAsync(AppWindow sender, AppWindowClosingEventArgs args)
@@ -435,21 +833,48 @@ public sealed partial class DesktopWindow : Window
         bool unfinishedRecording = _runtime?.Recording is { } recording && (recording.IsRecording || recording.Pending is not null);
         if (_ready && (_hasUnsavedChanges || unfinishedRecording || _vision?.HasActiveTrainingRecording == true) && !_discardClose)
         { Post(new { type = "closeRequested" }); return; }
-        _closing = true; _statusTimer.Stop(); _gameplayWindow?.Close();
+        using var timing = BenchmarkTrace.Measure("desktop.close");
+        BenchmarkTrace.Record("desktop.close.accepted");
+        _closing = true; _lifetime.Cancel(); _statusTimer.Stop(); _gameplayWindow?.Close();
         _assistant?.BeginClosing();
         try
         {
-            _assistant?.Stop();
-            _marketplace?.Dispose();
-            Cleanup(() => _controller?.StopOutput()); Cleanup(() => _controller?.Dispose());
-            Cleanup(() => _vision?.Dispose()); Cleanup(() => _voice?.Dispose());
-            if (_vision is not null) await _vision.XboxShutdown;
-            if (_assistant is not null) await _assistant.DisposeAsync();
-            try { if (_controller is not null) await _controller.WaitForOutputAsync(); } catch (Exception) { }
+            using (BenchmarkTrace.Measure("close.assistant.stop")) _assistant?.Stop();
+            using (BenchmarkTrace.Measure("close.marketplace")) _marketplace?.Dispose();
+            using (BenchmarkTrace.Measure("close.output.stop")) Cleanup(() => _controller?.StopOutput());
+            using (BenchmarkTrace.Measure("close.controller")) Cleanup(() => _controller?.Dispose());
+            using (BenchmarkTrace.Measure("close.vision")) Cleanup(() => _vision?.Dispose());
+            using (BenchmarkTrace.Measure("close.voice")) Cleanup(() => _voice?.Dispose());
+            await DiscardProfileReadAsync();
+            if (_preferenceMigration != null) await _preferenceMigration;
+            if (_vision is not null) using (BenchmarkTrace.Measure("close.xbox")) await _vision.XboxShutdown;
+            if (_assistant is not null) using (BenchmarkTrace.Measure("close.assistant")) await _assistant.DisposeAsync();
+            try { if (_controller is not null) using (BenchmarkTrace.Measure("close.output.wait")) await _controller.WaitForOutputAsync(); } catch (Exception) { }
         }
         finally
         {
-            Cleanup(() => _runtime?.Dispose()); _runtime = null; Cleanup(() => _performance.Dispose());
+            if (_runtime is { } runtime)
+            {
+                try
+                {
+                    var pending = runtime.DisposeAsync().AsTask();
+                    if (!pending.IsCompleted && await Task.WhenAny(pending, Task.Delay(300)) != pending)
+                    {
+                        Cleanup(() =>
+                        {
+                            DesktopAnnouncement.Update(DesktopLoadingText, DesktopLoading, "Closing Studio… Waiting for controller input to finish.");
+                            DesktopRetry.Visibility = DesktopEmergencyStop.Visibility = DesktopReport.Visibility = Visibility.Collapsed;
+                            DesktopContent.Visibility = Visibility.Collapsed;
+                            DesktopLoading.Visibility = Visibility.Visible;
+                            BenchmarkTrace.Record("desktop.close.waitingForInput");
+                        });
+                    }
+                    await pending;
+                }
+                catch (Exception error) { Trace.TraceError("Controller shutdown failed: {0}", error.Message); }
+                _runtime = null;
+            }
+            using (BenchmarkTrace.Measure("close.performance")) Cleanup(() => _performance.Dispose());
             _allowClose = true; Close();
         }
     }

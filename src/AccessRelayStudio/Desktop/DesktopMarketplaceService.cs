@@ -15,6 +15,12 @@ internal sealed class DesktopMarketplaceService(DesktopControllerService control
     private MarketplaceCatalog? _catalog;
     private string? _statusMessage;
     private Task<bool>? _refreshTask;
+    private CancellationTokenSource? _refreshCancellation;
+
+    internal void CancelRefresh()
+    {
+        lock (_taskGate) _refreshCancellation?.Cancel();
+    }
     private bool _installing;
 
     internal object GetState() => new { repositoryUrl = MarketplaceClient.RepositoryUrl, loaded = _catalog is not null, statusMessage = _statusMessage,
@@ -57,7 +63,7 @@ internal sealed class DesktopMarketplaceService(DesktopControllerService control
                 ? existing
                 : (_refreshTask = RunRefreshTaskAsync());
         }
-        try { return await task.ConfigureAwait(false); }
+        try { return await task; }
         catch { return false; }
     }
 
@@ -78,9 +84,9 @@ internal sealed class DesktopMarketplaceService(DesktopControllerService control
                 if (_installing) throw new InvalidOperationException("A marketplace operation is already running.");
                 task = _refreshTask is { IsCompleted: false } existing
                     ? existing
-                    : (_refreshTask = RunRefreshTaskAsync());
+                    : (_refreshTask = RunRefreshTaskAsync(checkInstalled: true));
             }
-            await task.ConfigureAwait(false);
+            await task;
             return GetState();
         }
         if (action != "install") throw new InvalidDataException("Unknown marketplace action.");
@@ -93,7 +99,7 @@ internal sealed class DesktopMarketplaceService(DesktopControllerService control
         }
         if (pendingRefresh is not null)
         {
-            try { await pendingRefresh.ConfigureAwait(false); } catch { /* explicit install proceeds cleanly */ }
+            try { await pendingRefresh; } catch { /* explicit install proceeds cleanly */ }
         }
 
         lock (_taskGate)
@@ -109,9 +115,14 @@ internal sealed class DesktopMarketplaceService(DesktopControllerService control
             var entry = _catalog?.Entries.FirstOrDefault(item => item.Id == id && item.Version == version)
                 ?? throw new InvalidOperationException("Refresh the marketplace and choose a listed package.");
             if (controller.HasMarketplacePack(entry.Id, entry.Version, entry.ManifestSha256))
-                return GetState();
+            {
+                requirePluginIdle?.Invoke();
+                await controller.RefreshInstalledPacksAsync(visionPlugins, requirePluginIdle, _stop.Token, (entry.Id, entry.Version));
+                if (controller.HasMarketplacePack(entry.Id, entry.Version, entry.ManifestSha256))
+                    return GetState();
+            }
             _statusMessage = null;
-            await InstallEntryAsync(client, entry);
+            await InstallEntryAsync(client, entry, _stop.Token);
             return GetState();
         }
         finally
@@ -120,33 +131,43 @@ internal sealed class DesktopMarketplaceService(DesktopControllerService control
         }
     }
 
-    private async Task<bool> RunRefreshTaskAsync()
+    private async Task<bool> RunRefreshTaskAsync(bool checkInstalled = false)
     {
+        using var refresh = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
+        _refreshCancellation = refresh;
         try
         {
-            var client = new MarketplaceClient(_http);
-            return await RefreshCoreAsync(client).ConfigureAwait(false);
+            if (checkInstalled)
+                await controller.RefreshInstalledPacksAsync(visionPlugins, requirePluginIdle, refresh.Token);
+            refresh.Token.ThrowIfCancellationRequested();
+            if (DesktopEnvironment.IsVerification && Environment.GetCommandLineArgs().Contains("--ui-offline", StringComparer.Ordinal))
+                throw new HttpRequestException("The marketplace is offline. Check your connection and try refreshing again.");
+            return await RefreshCoreAsync(new MarketplaceClient(_http), refresh.Token);
         }
         finally
         {
-            lock (_taskGate) _refreshTask = null;
+            lock (_taskGate) { _refreshTask = null; _refreshCancellation = null; }
         }
     }
 
-    private async Task<bool> RefreshCoreAsync(MarketplaceClient client)
+    private async Task<bool> RefreshCoreAsync(MarketplaceClient client, CancellationToken cancellation)
     {
-        _catalog = await client.ReadAsync(_stop.Token);
-        await CacheCoversAsync(client, _catalog);
+        var catalog = await client.ReadAsync(cancellation);
+        cancellation.ThrowIfCancellationRequested();
+        await CacheCoversAsync(client, catalog, cancellation);
+        cancellation.ThrowIfCancellationRequested();
+        _catalog = catalog;
         var updated = new List<string>();
-        foreach (var entry in _catalog.Entries)
+        foreach (var entry in catalog.Entries)
         {
+            cancellation.ThrowIfCancellationRequested();
             var installedPack = controller.InstalledMarketplacePack(entry.Id);
             if (installedPack is null) continue;
             if (controller.HasMarketplacePack(entry.Id, entry.Version, entry.ManifestSha256)) continue;
             if (GamePackVersions.Order.Compare(entry.Version, installedPack.Manifest.Version) < 0) continue;
             try
             {
-                await InstallEntryAsync(client, entry);
+                await InstallEntryAsync(client, entry, cancellation);
                 updated.Add($"{entry.Name} ({entry.Version})");
             }
             catch (OperationCanceledException) { break; }
@@ -156,20 +177,17 @@ internal sealed class DesktopMarketplaceService(DesktopControllerService control
         return updated.Count != 0;
     }
 
-    private async Task InstallEntryAsync(MarketplaceClient client, MarketplaceEntry entry)
+    private async Task InstallEntryAsync(MarketplaceClient client, MarketplaceEntry entry, CancellationToken cancellation)
     {
-        if (entry.NativeCode) requirePluginIdle?.Invoke();
+        requirePluginIdle?.Invoke();
         string cache = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "MarketplaceCache"));
         string staging = Path.GetFullPath(Path.Combine(cache, Guid.NewGuid().ToString("N")));
         try
         {
-            var path = await client.DownloadPackAsync(entry, staging, _stop.Token);
-            if (entry.NativeCode) requirePluginIdle?.Invoke();
-            var pack = GamePackDefinition.Read(path);
-            if (entry.Kind == "training-plugin" && !InstalledGamePlugins.Supports(pack.Manifest))
-                throw new InvalidOperationException("This package has no compatible game implementation. Choose an updated implementation plugin.");
-            await controller.ImportMarketplacePackAsync(path, _stop.Token);
-            visionPlugins.Reload();
+            var path = await client.DownloadPackAsync(entry, staging, cancellation);
+            cancellation.ThrowIfCancellationRequested();
+            requirePluginIdle?.Invoke();
+            await controller.ImportMarketplacePackAsync(path, entry, visionPlugins, requirePluginIdle, cancellation);
             if (visionPlugins.Errors.Length != 0) throw new InvalidOperationException(string.Join("\n", visionPlugins.Errors));
         }
         finally
@@ -183,11 +201,12 @@ internal sealed class DesktopMarketplaceService(DesktopControllerService control
     }
 
     public void Dispose() { _stop.Cancel(); _http.Dispose(); }
-    private async Task CacheCoversAsync(MarketplaceClient client, MarketplaceCatalog catalog)
+    private async Task CacheCoversAsync(MarketplaceClient client, MarketplaceCatalog catalog, CancellationToken cancellation)
     {
         string coverDirectory = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "MarketplaceCache", "covers"));
         foreach (var entry in catalog.Entries)
         {
+            cancellation.ThrowIfCancellationRequested();
             if (string.IsNullOrEmpty(entry.CoverPath) || string.IsNullOrEmpty(entry.CoverSha256)) continue;
             if (_covers.ContainsKey(entry.CoverSha256)) continue;
             try
@@ -197,15 +216,15 @@ internal sealed class DesktopMarketplaceService(DesktopControllerService control
                 byte[]? bytes = null;
                 if (File.Exists(diskPath))
                 {
-                    byte[] existing = await File.ReadAllBytesAsync(diskPath, _stop.Token);
+                    byte[] existing = await File.ReadAllBytesAsync(diskPath, cancellation);
                     if (Convert.ToHexStringLower(SHA256.HashData(existing)).Equals(entry.CoverSha256, StringComparison.OrdinalIgnoreCase))
                         bytes = existing;
                 }
                 if (bytes is null)
                 {
-                    bytes = await client.DownloadCoverAsync(entry, _stop.Token);
+                    bytes = await client.DownloadCoverAsync(entry, cancellation);
                     Directory.CreateDirectory(coverDirectory);
-                    await File.WriteAllBytesAsync(diskPath, bytes, _stop.Token);
+                    await File.WriteAllBytesAsync(diskPath, bytes, cancellation);
                 }
                 _covers[entry.CoverSha256] = (bytes, InstalledGamePlugins.ContentTypeForImage(entry.CoverPath));
             }

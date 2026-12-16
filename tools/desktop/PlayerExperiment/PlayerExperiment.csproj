@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <Studio>../../../src/AccessRelayStudio</Studio>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>true</SelfContained>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>AccessRelay.PlayerExperiment</AssemblyName>
+    <JsonSerializerIsReflectionEnabledByDefault>false</JsonSerializerIsReflectionEnabledByDefault>
+    <TrimmerSingleWarn>false</TrimmerSingleWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- Compile the identical set of production sources for both modes. No account or dynamic add-ons. -->
+    <Compile Include="$(Studio)/Core/ControllerState.cs;$(Studio)/Core/DirectStreamMetrics.cs" Link="Core/%(Filename)%(Extension)" />
+    <Compile Include="$(Studio)/Output/IControllerOutput.cs;$(Studio)/Output/XboxStreamControllerOutput.cs" Link="Output/%(Filename)%(Extension)" />
+    <Compile Include="$(Studio)/Vision/IDecodedVideoTrack.cs" Link="Vision/IDecodedVideoTrack.cs" />
+    <Compile Include="$(Studio)/RemotePlay/GStreamer*.cs;$(Studio)/RemotePlay/XboxIce.cs;$(Studio)/RemotePlay/XboxObservationConversion.cs;$(Studio)/RemotePlay/XboxTransportStats.cs"
+             Link="RemotePlay/%(Filename)%(Extension)" />
+    <Compile Include="../../../src/AccessRelayStudio/WindowsVerification/LocalPlaybackMedia.cs" Link="LocalPlaybackMedia.cs" />
+    <Compile Include="../../../src/AccessRelayStudio/WindowsVerification/LocalPlaybackSender.cs" Link="LocalPlaybackSender.cs" />
+    <Compile Include="../../../src/AccessRelayStudio/WindowsVerification/LocalAudioCues.cs" Link="LocalAudioCues.cs" />
+    <Content Include="../../../src/AccessRelayStudio/WindowsVerification/Fixtures/bars-320x180.h264" Link="Fixtures/bars-320x180.h264"
+             CopyToPublishDirectory="PreserveNewest" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

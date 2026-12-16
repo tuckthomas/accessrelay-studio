@@ -21,13 +21,16 @@ internal static class GamePackVerification
             var library = new GamePackLibrary(Path.Combine(directory, "library"));
             var installed = library.Import(Path.Combine(demo.DirectoryPath, "pack.json"), CancellationToken.None);
             Equal(demo.ManifestSha256, installed.ManifestSha256);
-            Equal(1, library.LoadAll(out var errors).Count); Equal(0, errors.Length);
+            var inventory = library.Scan();
+            Equal(1, inventory.Packs.Length); Equal(0, inventory.Errors.Length);
+            Equal(installed.ManifestSha256, inventory.Packs.Single().ManifestSha256);
             Equal(installed.DirectoryPath, library.Import(Path.Combine(demo.DirectoryPath, "pack.json"), CancellationToken.None).DirectoryPath);
             var setup = installed.CreateProfile(new Dictionary<string, double> { ["press-ms"] = 40 });
             Equal(false, setup.ScriptsEnabled); Equal(1, setup.Bindings.Count); Equal("switch-demo", setup.GamePack!.Id);
             var store = new ProfileStore(Path.Combine(directory, "profiles")); store.Save(setup);
             Equal(6, JsonDocument.Parse(File.ReadAllBytes(Path.Combine(store.DirectoryPath, setup.Id.ToString("N") + ".json"))).RootElement.GetProperty("version").GetInt32());
             var restored = store.Load(setup.Id); Equal(40d, restored.GamePack!.Tuning["press-ms"]);
+            VerifyInventoryRefresh(directory, demo, restored);
             var engine = new MacroEngine(); engine.Apply(restored); engine.SetEnabled(true); engine.Tick(default, PaddleButtons.None, true, 0);
             var pressed = default(ControllerState) with { Buttons = (ushort)ControlId.RightBumper };
             Equal((ushort)ControlId.A, engine.Tick(pressed, PaddleButtons.None, true, 10).Buttons);
@@ -83,6 +86,80 @@ internal static class GamePackVerification
         }
         finally { Directory.Delete(directory, true); }
     }
+    private static void VerifyInventoryRefresh(string directory, GamePackDefinition original, StudioProfile pinned)
+    {
+        string root = Path.Combine(directory, "history");
+        var library = new GamePackLibrary(root);
+        Equal(true, library.Scan().Packs.IsEmpty);
+        var old = library.Import(Path.Combine(original.DirectoryPath, "pack.json"), CancellationToken.None);
+        for (int version = 1; version < 15; version++)
+        {
+            string folder = Path.Combine(root, "v" + version);
+            Directory.CreateDirectory(folder);
+            original.CopyTo(folder, CancellationToken.None);
+            File.WriteAllBytes(Path.Combine(folder, "pack.json"), JsonSerializer.SerializeToUtf8Bytes(
+                original.Manifest with { Version = "9.0." + version }, GamePackDefinition.Json));
+        }
+        Directory.CreateDirectory(Path.Combine(root, ".import-interrupted"));
+        var first = library.Scan();
+        Equal(15, first.Packs.Length); Equal(0, first.Errors.Length);
+        var preferred = library.ScanPreferred();
+        Equal("9.0.14", preferred.Packs.Single().Manifest.Version); Equal(14, preferred.Deferred.Length);
+        var withPin = preferred.Resolve(default, pinned.GamePack);
+        Equal(2, withPin.Packs.Length); Equal(13, withPin.Deferred.Length);
+        Equal(true, withPin.Packs.Any(p => p.ManifestSha256 == pinned.GamePack!.ManifestSha256));
+        Equal(15, withPin.Resolve(default).Packs.Length);
+        var changedVersion = (old.Manifest.Id, "9.0.4");
+        var targeted = library.Refresh(pinned.GamePack, changedVersion);
+        Equal(3, targeted.Packs.Length); Equal(12, targeted.Deferred.Length);
+        Equal(true, targeted.Packs.Any(p => p.Manifest.Version == "9.0.4"));
+        Equal(true, targeted.Packs.Any(p => p.ManifestSha256 == old.ManifestSha256));
+        Equal(true, targeted.Packs.Any(p => p.Manifest.Version == "9.0.14"));
+        Equal(15, targeted.Resolve(default).Packs.Length);
+        Expect<OperationCanceledException>(() => library.Refresh(pinned.GamePack, changedVersion, new CancellationToken(true)));
+        Expect<OperationCanceledException>(() => preferred.Resolve(new CancellationToken(true)));
+        Expect<OperationCanceledException>(() => library.ScanPreferred(new CancellationToken(true)));
+        Expect<OperationCanceledException>(() => library.Scan(new CancellationToken(true)));
+        Expect<OperationCanceledException>(() => library.Import(original, new CancellationToken(true)));
+        var exact = first.Packs.Single(p => p.ManifestSha256 == pinned.GamePack!.ManifestSha256);
+        Equal(pinned.Id, exact.Retune(pinned, new Dictionary<string, double> { ["press-ms"] = 40 }).Id);
+        string resource = old.ResourcePath(old.Manifest.Assets.Single());
+        var timestamp = File.GetLastWriteTimeUtc(resource);
+        byte[] bytes = File.ReadAllBytes(resource); bytes[^1] ^= 1;
+        File.WriteAllBytes(resource, bytes); File.SetLastWriteTimeUtc(resource, timestamp);
+        // The reimport path must recheck installed bytes even with the original timestamp.
+        Expect<InvalidDataException>(() => library.Import(original, default));
+        var changedIdentity = (old.Manifest.Id, old.Manifest.Version);
+        var rejected = library.Refresh(null, changedIdentity);
+        Equal(1, rejected.Errors.Length);
+        Equal(false, rejected.Packs.Any(p => p.ManifestSha256 == old.ManifestSha256));
+        var badPin = library.Refresh(pinned.GamePack, changedVersion);
+        Equal(1, badPin.Errors.Length); Equal(2, badPin.Packs.Length);
+        var checkedHistory = preferred.Resolve(default);
+        Equal(14, checkedHistory.Packs.Length); Equal(1, checkedHistory.Errors.Length);
+        Equal(false, checkedHistory.Packs.Any(p => p.ManifestSha256 == old.ManifestSha256));
+        var refresh = Task.WhenAll(Task.Run(library.Scan), Task.Run(library.Scan)).GetAwaiter().GetResult();
+        foreach (var snapshot in refresh)
+        {
+            Equal(14, snapshot.Packs.Length); Equal(1, snapshot.Errors.Length);
+            Equal(false, snapshot.Packs.Any(p => p.ManifestSha256 == old.ManifestSha256));
+        }
+        Equal(15, first.Packs.Length); Equal(0, first.Errors.Length);
+        Expect<InvalidDataException>(() => exact.CreateProfile(ImmutableDictionary<string, double>.Empty));
+        File.Delete(resource);
+        Equal(1, library.Scan().Errors.Length);
+        var latest = preferred.Packs.Single();
+        File.Delete(latest.ResourcePath(latest.Manifest.Assets.Single()));
+        var fallback = library.ScanPreferred();
+        Equal("9.0.13", fallback.Packs.Single().Manifest.Version); Equal(1, fallback.Errors.Length);
+        Equal(2, fallback.Resolve(default).Errors.Length);
+        Directory.Move(latest.DirectoryPath, Path.Combine(root, ".removed"));
+        var removed = library.Refresh(null, (latest.Manifest.Id, latest.Manifest.Version));
+        Equal(0, removed.Errors.Length); Equal("9.0.13", removed.Packs.Single().Manifest.Version);
+        Equal(13, removed.Deferred.Length);
+        Equal(1, removed.Resolve(default).Errors.Length);
+    }
+
     private static void Equal<T>(T expected, T actual) { if (!EqualityComparer<T>.Default.Equals(expected, actual)) throw new Exception($"Expected {expected}; got {actual}."); }
     private static void Expect<T>(Action action) where T : Exception
     { try { action(); } catch (T) { return; } throw new Exception($"Expected {typeof(T).Name}."); }

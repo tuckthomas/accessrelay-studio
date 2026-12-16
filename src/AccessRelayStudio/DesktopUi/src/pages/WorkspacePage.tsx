@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState, type Ref } from 'react';
 import { Button, Card, Icon, Meter, Notice, SectionHeader } from '../ui';
 import type { SystemStatus } from '../api';
 
@@ -13,6 +13,39 @@ export function WorkspacePage({ state, status, command, navigate }: {
   const operations = useRef({ controller: 0, vision: 0, voice: 0 });
   const [monitorBusy, setMonitorBusy] = useState(false);
   const monitorEnabled = state.settings?.resourceMonitoringEnabled !== false;
+  const resources = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const panel = resources.current;
+    if (!panel || !monitorEnabled || !window.chrome?.webview) return;
+    // Viewing the counters is separate from the user's saved On/Off choice.
+    // A keyboard user can tab to the switch before the charts scroll into view.
+    const card = panel.closest('section');
+    let inView = typeof IntersectionObserver !== 'function';
+    let active = false, disposed = false;
+    const update = () => {
+      const visible = inView || !!card?.contains(document.activeElement);
+      if (disposed || visible === active) return;
+      active = visible;
+      void command('app.resourceVisibility', { visible }).catch(() => {});
+    };
+    const onBlur = () => queueMicrotask(update);
+    card?.addEventListener('focusin', update);
+    card?.addEventListener('focusout', onBlur);
+    const observer = inView ? null : new IntersectionObserver(entries => {
+      const last = entries[entries.length - 1];
+      inView = !!last?.isIntersecting && last.intersectionRatio > 0;
+      update();
+    }, { threshold: [0, 0.001] });
+    observer?.observe(panel);
+    update();
+    return () => {
+      disposed = true;
+      observer?.disconnect();
+      card?.removeEventListener('focusin', update);
+      card?.removeEventListener('focusout', onBlur);
+      if (active) void command('app.resourceVisibility', { visible: false }).catch(() => {});
+    };
+  }, [command, monitorEnabled]);
   const recording = vision.training?.isRecording || vision.recording?.isRecording;
   const visionRunning = vision.session?.running || vision.running || recording;
   const commandListening = voice.commands?.recognition?.running || voice.commands?.output?.enabled;
@@ -31,7 +64,7 @@ export function WorkspacePage({ state, status, command, navigate }: {
       : !controller.connected ? 'Connect a gamepad in Controller.' : xbox?.direct ? (xbox.connected ? '' : 'Connect your Xbox in Live Gameplay.') : !state.controller?.driverAvailable ? 'Install the output driver in Settings.' : '',
     vision: vision.stopping || savingClip ? 'Waiting for capture and clip saving to finish.' : vision.busy ? 'Live Gameplay setup is busy.'
       : !sourceId ? (xbox?.direct ? 'Connect your Xbox in Live Gameplay.' : 'Choose a gameplay window in Live Gameplay.') : '',
-    voice: voice.busy && !voice.isStarting ? 'Finish the current Voice operation.' : !microphoneReady ? 'Choose a microphone in Voice.'
+    voice: voice.busy && !voice.isStarting ? 'Finish the current Voice operation.' : state.voice?.prepared === false ? '' : !microphoneReady ? 'Choose a microphone in Voice.'
       : voiceModel?.isAvailable === false ? 'Choose an installed voice model in Voice.'
       : voiceModel?.usesReference && !state.voice?.selectedProfileId ? 'Choose a reference voice in Voice.'
       : state.voice?.destination === 'virtual' && state.voice?.virtualMicIssue ? state.voice.virtualMicIssue
@@ -63,10 +96,11 @@ export function WorkspacePage({ state, status, command, navigate }: {
     { id: 'vision', label: 'Live Gameplay', icon: 'camera', detail: recording ? 'Recording a training clip'
       : visionRunning ? 'Capture is running' : active.vision ? 'Starting capture…' : unavailable.vision || 'Capture is off' },
     { id: 'voice', label: 'Voice', icon: 'mic', detail: voice.isRunning ? (voice.destination === 'headphones' ? 'Headphone preview' : 'Virtual microphone')
-      : commandListening ? 'Voice commands are listening' : active.voice ? 'Starting voice…' : unavailable.voice || 'Voice processing is off' },
+      : commandListening ? 'Voice commands are listening' : active.voice ? 'Starting voice…' : unavailable.voice || (state.voice?.prepared === false ? 'Checks your microphone when you turn Voice on.' : 'Voice processing is off') },
   ];
   return <div className="page-stack">
     <SectionHeader eyebrow="A space for your setup" title="Your workspace" description="Your controller, your voice, your way to play." />
+    {state.settings?.startupError && <Notice tone="danger">{state.settings.startupError}</Notice>}
     <div className="workspace-grid">
       <section className="workspace-hero">
         <div className="hero-kicker"><Icon name="gamepad" size={20} />Controller workspace</div>
@@ -102,7 +136,7 @@ export function WorkspacePage({ state, status, command, navigate }: {
         <span className="tool-card-link">Open your voice workspace</span>
       </Button>
     </div>
-    <ResourceUse metrics={status.system || state.system || {}} enabled={monitorEnabled} busy={monitorBusy} onToggle={() => void toggleMonitor()} />
+    <ResourceUse panelRef={resources} metrics={status.system || state.system || {}} enabled={monitorEnabled} busy={monitorBusy} onToggle={() => void toggleMonitor()} />
   </div>;
 }
 
@@ -125,12 +159,12 @@ function UsageChart({ values, label }: { values: (number | null | undefined)[]; 
     <span className="subtle" aria-label={label + ' recent average and peak'}>Average {readings.length ? percent(readings.reduce((sum, value) => sum + value, 0) / readings.length) : '—'} · Peak {readings.length ? percent(Math.max(...readings)) : '—'}</span></>;
 }
 
-function ResourceUse({ metrics, enabled, busy, onToggle }: { metrics: SystemStatus; enabled: boolean; busy: boolean; onToggle: () => void }) {
+function ResourceUse({ panelRef, metrics, enabled, busy, onToggle }: { panelRef: Ref<HTMLDivElement>; metrics: SystemStatus; enabled: boolean; busy: boolean; onToggle: () => void }) {
   const history = metrics.history || [];
   const ramPercent = ratio(metrics.memoryUsedBytes, metrics.memoryTotalBytes), vramPercent = ratio(metrics.vramUsedBytes, metrics.vramTotalBytes);
   return <Card className="workspace-resources" title="Resource use" actions={<Button active={enabled}
     aria-label="Resource monitoring" aria-pressed={enabled} busy={busy} onClick={onToggle}><Icon name="power" size={16} />{enabled ? 'On' : 'Off'}</Button>}>
-    {!enabled ? <p className="subtle">Monitoring is off. Resource polling and GPU counters are stopped.</p> : <>
+    {!enabled ? <p className="subtle">Monitoring is off. Resource polling and GPU counters are stopped.</p> : <div ref={panelRef}>
       <div className="resource-status"><span>Whole PC</span><span className="subtle">{metrics.sampledAtUtc
         ? 'Updated ' + new Date(metrics.sampledAtUtc).toLocaleTimeString() + ' · 1-second sampling · ' + history.length + '/60 recent samples'
         : metrics.error ? 'Counters unavailable' : 'Waiting for the first sample…'}</span></div>
@@ -155,6 +189,6 @@ function ResourceUse({ metrics, enabled, busy, onToggle }: { metrics: SystemStat
         <dl className="resource-host-values"><div><dt>CPU · share of PC</dt><dd>{percent(metrics.appCpuPercent)}</dd></div>
           <div><dt>RAM in use</dt><dd>{bytes(metrics.appMemoryBytes)}</dd></div><div><dt>App memory allocated</dt><dd>{bytes(metrics.appPrivateBytes)}</dd></div>
           <div><dt>Threads</dt><dd>{metrics.appThreadCount ?? '—'}</dd></div></dl></div>
-    </>}
+    </div>}
   </Card>;
 }

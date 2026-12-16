@@ -16,7 +16,7 @@ internal readonly record struct RecorderState(bool Connected, bool IsRecording, 
 internal sealed record LuaCalibrationAction(long Id, string RunId, string Key, Guid ProfileId, ControlId Control,
     Guid ScriptId, string SourceSha256, long StartedAtMs, long CompletedAtMs);
 
-internal sealed class StudioRuntime : IDisposable
+internal sealed class StudioRuntime : IDisposable, IAsyncDisposable
 {
     private readonly IControllerInput _input;
     private bool _configuringInput, _inputNeedsNeutral;
@@ -34,6 +34,10 @@ internal sealed class StudioRuntime : IDisposable
     private readonly object _sync = new();
     private readonly CancellationTokenSource _stop = new();
     private readonly Thread _worker;
+    private readonly TaskCompletionSource _pollingEnded = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly object _shutdown = new();
+    private Exception? _shutdownFailure;
+    private bool _finalized;
     private readonly Stopwatch _clock = Stopwatch.StartNew();
     private readonly ControllerOutputArbiter _vision = new(Stopwatch.Frequency);
     private readonly ReleaseScheduler _releaseScheduler;
@@ -463,7 +467,7 @@ internal sealed class StudioRuntime : IDisposable
         _sticky.Configure(initial.StickyControls);
         _smoother.Configure(initial.Smoothing);
         _releaseScheduler = new ReleaseScheduler(GetReleaseDeadline, AdvanceReleaseDeadline, HighResolutionReleaseTimer.TryCreate());
-        _worker = new Thread(Poll) { IsBackground = true, Name = "Gamepad Studio input" };
+        _worker = new Thread(RunPoller) { IsBackground = true, Name = "Gamepad Studio input" };
         _worker.Start();
     }
 
@@ -582,6 +586,11 @@ internal sealed class StudioRuntime : IDisposable
     {
         lock (_sync)
         {
+            if (_stop.IsCancellationRequested)
+            {
+                output.Dispose();
+                throw new ObjectDisposedException(nameof(StudioRuntime));
+            }
             DisconnectOutput();
             _engine.Tick(default, PaddleButtons.None, false, 0);
             _outputStatus = output.Status;
@@ -639,10 +648,58 @@ internal sealed class StudioRuntime : IDisposable
         }
     }
 
+    private sealed class PollWait(WaitHandle stop, WaitHandle? changed) : IDisposable
+    {
+        private readonly WaitHandle[]? _disconnected = changed is null ? null : [stop, changed];
+        private PrecisionTimer? _timer;
+        private WaitHandle[]? _active;
+
+        public bool Wait(bool idle)
+        {
+            if (idle && _disconnected is not null)
+            {
+                Suspend();
+                // WGI wakes us immediately on attach. Bound recovery if Windows misses the event.
+                return WaitHandle.WaitAny(_disconnected, 100) != 0;
+            }
+            if (_active is null)
+            {
+                _timer = PrecisionTimer.TryStart(4);
+                _active = _timer is null ? [stop] : [stop, _timer];
+            }
+            return _timer is null ? !stop.WaitOne(4) : WaitHandle.WaitAny(_active) != 0;
+        }
+
+        public void Dispose() => Suspend();
+
+        private void Suspend()
+        {
+            _timer?.Dispose();
+            _timer = null;
+            _active = null;
+        }
+    }
+
+    private void RunPoller()
+    {
+        try { Poll(); }
+        finally
+        {
+            // No further reads or output after cancellation. Native calls can wait on a
+            // driver, so keep their whole lifetime on this thread, outside the UI lock.
+            try
+            {
+                try { StopOutput(stopScripts: true); }
+                finally { using (BenchmarkTrace.Measure("runtime.endPolling")) _input.EndPolling(); }
+            }
+            catch (Exception error) { _shutdownFailure = error; }
+            finally { _pollingEnded.TrySetResult(); }
+        }
+    }
+
     private void Poll()
     {
-        using var timer = PrecisionTimer.TryStart(4);
-        WaitHandle[]? wake = timer is null ? null : [_stop.Token.WaitHandle, timer];
+        using var wait = new PollWait(_stop.Token.WaitHandle, _input.DeviceChanged);
         long connection = -1;
         double last = 0;
         double nextStats = 0;
@@ -653,6 +710,7 @@ internal sealed class StudioRuntime : IDisposable
         var lastPaddles = PaddleButtons.None;
         while (!_stop.IsCancellationRequested)
         {
+            bool idle = false;
             try
             {
                 int selection = Volatile.Read(ref _selectionVersion);
@@ -755,6 +813,11 @@ internal sealed class StudioRuntime : IDisposable
                     PublishReleaseFeedbackLocked();
                     Volatile.Write(ref _latest, new(input, state, _output is not null, _outputStatus,
                         _engine.Status, mean, p95, p99, paddlePulse, lastPaddles, visible));
+                    idle = !input.IsConnected && input.Devices is { Count: 0 } && _input.DeviceChanged is not null
+                        && !input.NavigationConnected && !_input.CoPilotSettings.Enabled && !_configuringInput
+                        && _output is null && _recorder is null && !_visionTrainingRecording && !_vision.Status.Armed
+                        && !_engine.Status.IsActive && !_voiceCommands.Enabled && !_navigation.Enabled
+                        && !_luaCalibrationRunning && _luaCalibrationPickupAt == 0;
                 }
             }
             catch (Exception error)
@@ -778,23 +841,57 @@ internal sealed class StudioRuntime : IDisposable
                         });
                 }
             }
-            if (wake is null)
-                _stop.Token.WaitHandle.WaitOne(4);
-            else if (WaitHandle.WaitAny(wake) == 0)
-                break;
+            if (idle)
+            {
+                // The disconnected interval is not a sample of active controller latency.
+                last = mean = p95 = p99 = 0;
+                intervals.Clear();
+            }
+            if (!wait.Wait(idle)) break;
         }
+    }
+
+    private void RequestShutdown()
+    {
+        lock (_shutdown)
+            if (!_finalized && !_stop.IsCancellationRequested) _stop.Cancel();
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        using var timing = BenchmarkTrace.Measure("runtime.disposeAsync");
+        RequestShutdown();
+        // Return to the HWND synchronization context before releasing window subscriptions.
+        await _pollingEnded.Task;
+        FinishShutdown();
     }
 
     public void Dispose()
     {
-        _stop.Cancel();
-        _worker.Join();
-        _releaseScheduler.Dispose();
-        try { StopOutput(stopScripts: true); }
-        finally
+        RequestShutdown();
+        FinishShutdown();
+    }
+
+    private void FinishShutdown()
+    {
+        lock (_shutdown)
         {
-            try { _feedback?.Dispose(); } finally { _input.Dispose(); }
-            _stop.Dispose();
+            if (_finalized) return;
+            using var timing = BenchmarkTrace.Measure("runtime.dispose");
+            using (BenchmarkTrace.Measure("runtime.join")) _worker.Join();
+            _finalized = true;
+            try { using (BenchmarkTrace.Measure("runtime.scheduler")) _releaseScheduler.Dispose(); }
+            finally
+            {
+                try { using (BenchmarkTrace.Measure("runtime.feedback")) _feedback?.Dispose(); }
+                finally
+                {
+                    try { using (BenchmarkTrace.Measure("runtime.input")) _input.Dispose(); }
+                    finally { _stop.Dispose(); }
+                }
+            }
+            if (_shutdownFailure is not null)
+                throw new InvalidOperationException("Controller shutdown failed.", _shutdownFailure);
         }
     }
 

@@ -1,10 +1,68 @@
 using System.Runtime.InteropServices;
+using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using EliteScriptStudio.Core;
 using EliteScriptStudio.Input;
 using Windows.Gaming.Input;
+
+if (args.Length >= 2 && args[0] == "--lifecycle-json")
+{
+    string lifecyclePath = args[1];
+    bool worker = false, specifiedHold = false;
+    int hold = 250;
+    for (int i = 2; i < args.Length; i++)
+    {
+        if (args[i] == "--worker" && !worker) worker = true;
+        else if (args[i] == "--hold-ms" && !specifiedHold && ++i < args.Length &&
+            int.TryParse(args[i], out hold) && hold is >= 0 and <= 120_000) specifiedHold = true;
+        else throw new ArgumentException("Expected --lifecycle-json new-report.json [--hold-ms 0..120000] [--worker].");
+    }
+    // No HWND, output, rumble or account/device identifiers. Exercise both APIs even with no pad.
+    var controllers = RawGameController.RawGameControllers.Where(c => Gamepad.FromGameController(c) != null).ToArray();
+    HardwareId? hardware = controllers.Length == 1 ? new(controllers[0].HardwareVendorId, controllers[0].HardwareProductId) : null;
+    var timings = new List<object>();
+    void Measure(bool redist)
+    {
+        var watch = Stopwatch.StartNew();
+        var input = redist ? GameInputBackground.TryCreateRedist() : GameInputBackground.TryCreateInbox();
+        double create = watch.Elapsed.TotalMilliseconds;
+        string backend = redist ? "redist" : "inbox";
+        if (input is null) { timings.Add(new { backend, available = false, create }); return; }
+        double bind = 0, poll = 0, unbind = 0;
+        int reads = 0;
+        bool bound = false;
+        try
+        {
+            watch.Restart(); input.Bind(hardware); bind = watch.Elapsed.TotalMilliseconds;
+            Thread.Sleep(hold);
+            if (hardware is not null && !input.IsBound) input.Bind(hardware);
+            bound = input.IsBound;
+            watch.Restart();
+            for (int i = 0; i < 100; i++) if (input.TryRead(out _)) reads++;
+            poll = watch.Elapsed.TotalMilliseconds;
+            watch.Restart(); input.Bind(null); unbind = watch.Elapsed.TotalMilliseconds;
+        }
+        finally { watch.Restart(); input.Dispose(); }
+        double dispose = watch.Elapsed.TotalMilliseconds;
+        timings.Add(new { backend, available = true, version = GameInputBackground.RuntimeVersion(redist),
+            create, bind, bound, poll, reads, unbind, dispose, thread = Environment.CurrentManagedThreadId });
+    }
+    foreach (bool redist in new[] { true, false })
+    {
+        if (!worker) { Measure(redist); continue; }
+        Exception? failure = null;
+        var owner = new Thread(() => { try { Measure(redist); } catch (Exception error) { failure = error; } });
+        owner.Start();
+        owner.Join();
+        if (failure != null) throw new InvalidOperationException("Worker lifecycle failed.", failure);
+    }
+    using var file = new FileStream(lifecyclePath, FileMode.CreateNew);
+    JsonSerializer.Serialize(file, new { utc = DateTime.UtcNow, units = "ms", pads = controllers.Length, worker, hold, timings },
+        new JsonSerializerOptions { WriteIndented = true });
+    return;
+}
 
 const int MessageOnlyWindow = -3;
 var hwnd = CreateWindowExW(0, "STATIC", "Elite Script Studio input probe", 0, 0, 0, 0, 0,
@@ -17,20 +75,26 @@ try
     ControllerSample sample;
     using (var monitor = new EliteInputMonitor(hwnd))
     {
-        _ = Task.Run(monitor.Poll).GetAwaiter().GetResult();
-        Thread.Sleep(1000);
-        sample = Task.Run(monitor.Poll).GetAwaiter().GetResult();
+        sample = Task.Run(() =>
+        {
+            try
+            {
+                _ = monitor.Poll();
+                Thread.Sleep(1000);
+                return monitor.Poll();
+            }
+            finally { monitor.EndPolling(); }
+        }).GetAwaiter().GetResult();
     }
     if (args is ["--background-backends-json", var backendsPath])
     {
         var device = sample.Device ?? throw new InvalidOperationException("No verified physical gamepad is available.");
         var results = new List<object>();
-        foreach (string factoryName in new[] { "TryCreateInbox", "TryCreateRedist" })
+        foreach (string factoryName in new[] { nameof(GameInputBackground.TryCreateInbox), nameof(GameInputBackground.TryCreateRedist) })
         {
             var began = System.Diagnostics.Stopwatch.StartNew();
-            var factory = typeof(GameInputBackground).GetMethod(factoryName,
-                System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)!;
-            using var backend = (GameInputBackground?)factory.Invoke(null, null);
+            using var backend = factoryName == nameof(GameInputBackground.TryCreateInbox)
+                ? GameInputBackground.TryCreateInbox() : GameInputBackground.TryCreateRedist();
             var readings = new List<object>();
             for (int i = 0; i < 200; i++)
             {
@@ -70,7 +134,7 @@ try
         using var output = new FileStream(destination, FileMode.CreateNew, FileAccess.Write);
         JsonSerializer.Serialize(output, exportReport, new JsonSerializerOptions { WriteIndented = true, PropertyNamingPolicy = JsonNamingPolicy.CamelCase });
     }
-    else if (args.Length != 0) throw new ArgumentException("Usage: EliteInputProbe [--inventory-json|--background-backends-json new-report.json]");
+    else if (args.Length != 0) throw new ArgumentException("Usage: EliteInputProbe [--inventory-json|--background-backends-json|--lifecycle-json new-report.json]");
     Console.WriteLine($"Physical gamepad selected: {sample.IsConnected} · {sample.Source}");
     Console.WriteLine($"Verified selectable gamepads: {sample.Devices.Count}");
     Console.WriteLine($"Controller keyboard found: {sample.IsPaddleInterfacePresent} · {sample.PaddleSource}");

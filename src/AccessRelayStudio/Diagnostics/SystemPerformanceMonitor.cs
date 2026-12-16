@@ -132,12 +132,17 @@ internal sealed class SystemPerformanceMonitor : IDisposable
 
         public SystemPerformanceSnapshot Read()
         {
+            bool trace = Core.BenchmarkTrace.Enabled;
+            long started = trace ? Stopwatch.GetTimestamp() : 0;
+            long allocationStart = trace ? GC.GetAllocatedBytesForCurrentThread() : 0;
             CpuTimes? current = GetSystemTimes(out var idle, out var kernel, out var user) ? new(idle, kernel, user) : null;
             double? cpu = current is { } after && _cpu is { } before ? BusyPercent(before, after) : null;
             _cpu = current;
             var memory = new MemoryStatus { Length = (uint)Marshal.SizeOf<MemoryStatus>() };
             bool hasMemory = GlobalMemoryStatusEx(ref memory) && memory.TotalPhysical >= memory.AvailablePhysical;
+            long counters = trace ? Stopwatch.GetTimestamp() : 0;
             var (usage, vram) = _gpu?.Read(_hasSample) ?? (null, null);
+            long process = trace ? Stopwatch.GetTimestamp() : 0;
             _hasSample = true;
             _process.Refresh();
             var appCpu = _process.TotalProcessorTime;
@@ -145,10 +150,22 @@ internal sealed class SystemPerformanceMonitor : IDisposable
             double? appUsage = _appCpu is { } previousCpu
                 ? ProcessPercent(previousCpu, appCpu, Stopwatch.GetElapsedTime(_at, now), Environment.ProcessorCount) : null;
             _appCpu = appCpu; _at = now;
-            return new(cpu, hasMemory ? memory.TotalPhysical - memory.AvailablePhysical : null,
+            var reading = new SystemPerformanceSnapshot(cpu, hasMemory ? memory.TotalPhysical - memory.AvailablePhysical : null,
                 hasMemory ? memory.TotalPhysical : null, usage, vram,
                 _adapter?.DedicatedBytes is > 0 ? _adapter.DedicatedBytes : null, _adapter?.Name,
                 appUsage, _process.WorkingSet64, _process.PrivateMemorySize64, _process.Threads.Count, Environment.ProcessorCount);
+            if (trace)
+            {
+                long end = Stopwatch.GetTimestamp();
+                Core.BenchmarkTrace.Record("resource.sample", new
+                {
+                    elapsedMs = Stopwatch.GetElapsedTime(started, end).TotalMilliseconds,
+                    gpuMs = Stopwatch.GetElapsedTime(counters, process).TotalMilliseconds,
+                    processMs = Stopwatch.GetElapsedTime(process, end).TotalMilliseconds,
+                    allocated = GC.GetAllocatedBytesForCurrentThread() - allocationStart
+                });
+            }
+            return reading;
         }
 
         public void Dispose() { try { _gpu?.Dispose(); } finally { _process.Dispose(); } }

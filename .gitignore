@@ -39,6 +39,7 @@ __pycache__/
 *.mp4
 *.zip
 AccessRelay.VirtualMicUsbId.txt
+/src/AccessRelayStudio/diagnostics-contact.txt
 
 # Pinned upstream signed USB/IP payload. See the accompanying provenance and notices.
 !/src/AccessRelayStudio/Audio/VirtualMicDriver/Package/devnode.exe

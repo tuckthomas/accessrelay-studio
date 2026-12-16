@@ -7,8 +7,31 @@ using EliteScriptStudio.Output;
 
 internal static class RuntimeAccessibilityChecks
 {
+    internal static void CheckIdleWake()
+    {
+        using var input = new FakeControllerInput();
+        input.SetConnection(false, 1);
+        using var runtime = new StudioRuntime(input, StudioProfile.CreateDefault() with { ScriptsEnabled = false }, new(0, 0));
+        for (int i = 0; i < 3; i++)
+        {
+            Wait(() => runtime.Latest?.Input.IsConnected == false, "Disconnect was missed.");
+            int before = input.Polls;
+            Thread.Sleep(320);
+            if (input.Polls - before > 8) throw new InvalidOperationException("Disconnected reader still polls at active cadence.");
+            input.SetConnection(true, 2 + 2 * i);
+            Wait(() => runtime.Latest?.Input.IsConnected == true, "Attach did not wake the reader.");
+            before = input.Polls;
+            Thread.Sleep(160);
+            if (input.Polls - before < 10) throw new InvalidOperationException("Active reader failed to resume frequent polling.");
+            input.SetConnection(false, 3 + 2 * i);
+        }
+        Wait(() => runtime.Latest?.Input.IsConnected == false, "Final detach was missed.");
+        Console.WriteLine("PASS disconnected polling, wake, active sampling and repeated reconnect");
+    }
+
     internal static void Run()
     {
+        CheckIdleWake();
         using var input = new FakeControllerInput();
         var profile = StudioProfile.CreateDefault() with { StickyControls = ImmutableHashSet.Create(ControlId.A) };
         using var runtime = new StudioRuntime(input, profile, new StickDeadzone(0, 0));

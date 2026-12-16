@@ -66,7 +66,16 @@ internal sealed partial class DesktopVisionService : IDesktopModule
         _owner = owner; _runtime = runtime; _activeProfile = activeProfile; _connectOutput = connectOutput; _plugins = plugins; _installedPlugins = installedPlugins; _luaController = controller;
         if (controller is not null) controller.DirectOutput = () => !_direct ? null : (_xbox?.Peer?.AttachController()
             ?? throw new InvalidOperationException("Connect to your Xbox before enabling direct controller output."));
-        LoadSettings(); RefreshSources();
+        LoadSettings();
+    }
+
+    private bool _discoveryStarted;
+    internal void Prepare()
+    {
+        if (_discoveryStarted || _disposed) return;
+        using var timing = BenchmarkTrace.Measure("vision.discover");
+        RefreshSources();
+        _discoveryStarted = true;
         var context = _settings;
         _ = Task.Run(() => _library.Discover(context)).ContinueWith(task =>
         {
@@ -77,6 +86,12 @@ internal sealed partial class DesktopVisionService : IDesktopModule
             _modelScanComplete = true;
         }, TaskScheduler.Default);
     }
+
+    internal object HomeState() => new
+    {
+        status = GetStatus(), selectedSourceId = _selectedSourceId,
+        selectedModelId = _models.FirstOrDefault(m => m.ManifestPath == _settings.ModelManifestPath) is { } selected ? ModelId(selected) : ""
+    };
 
     public object GetState()
     {
@@ -172,6 +187,7 @@ internal sealed partial class DesktopVisionService : IDesktopModule
         }
         if (action is "stop" or "recordStop")
         {
+            if (action == "stop") _playback.ForgetController();
             CancelOperation();
             if (action == "recordStop") { _session?.StopTraining(); _notice = "Saving your clip. Keep the window open until it is saved."; }
             else { _feedbackOcr?.Stop(); _session?.StopTraining(); _session?.Stop(); _runtime()?.SetVisionArmed(false); _runtime()?.PauseLuaCalibrationTrial(); _notice = "Live view stopped. Saved clip status is shown below."; }
@@ -249,7 +265,7 @@ internal sealed partial class DesktopVisionService : IDesktopModule
                         if (_direct)
                         {
                             await DisconnectXboxAsync();
-                            _resumeControllerConsole = null;
+                            _playback.ForgetController();
                             _direct = false;
                             _notice = "";
                         }
@@ -1132,6 +1148,7 @@ internal sealed partial class DesktopVisionService : IDesktopModule
     {
         if (_disposed) return; _disposed = true; CancelOperation();
         if (_luaController is not null) _luaController.DirectOutput = null;
+        _playback.ForgetController();
         _xbox?.Cancel();
         _feedbackOcr?.Dispose();
         _trainingJob.Dispose();

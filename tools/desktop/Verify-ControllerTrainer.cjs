@@ -16,7 +16,7 @@ assert(['127.0.0.1', 'localhost'].includes(new URL(endpoint).hostname));
   let page;
   const startupDeadline = Date.now() + 20000;
   while (!page && Date.now() < startupDeadline) {
-    page = browser.contexts().flatMap(context => context.pages()).find(item => item.url() === 'https://studio.local/index.html');
+    page = browser.contexts().flatMap(context => context.pages()).find(item => item.url() === 'https://studio.accessrelay.test/index.html');
     if (!page) await new Promise(resolve => setTimeout(resolve, 100));
   }
   if (!page) { await browser.close(); throw new Error('The verification desktop did not open.'); }

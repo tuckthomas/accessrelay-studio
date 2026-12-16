@@ -32,6 +32,12 @@ export function SwitchNavigation({ controller, status, command, showLauncher = t
   const anchor = useRef({ native: 0, browser: 0 });
   useEffect(() => { if (openRequest > 0) setOpen(true); }, [openRequest]);
   const settingsRef = useRef(settings); settingsRef.current = settings;
+  useEffect(() => {
+    // A late import must never rebind a running scanner or replace an open settings draft.
+    const imported = () => { if (!open && !active && !busy) setSettings(load()); };
+    window.addEventListener('accessrelay-switch-navigation-v1-imported', imported);
+    return () => window.removeEventListener('accessrelay-switch-navigation-v1-imported', imported);
+  }, [open, active, busy]);
   const args = (enabled: boolean) => ({ enabled, step: settingsRef.current.step, activate: settingsRef.current.activate, debounceMs: settingsRef.current.debounceMs });
   const stop = useCallback((reason = 'Switch navigation stopped.') => {
     setActive(false); setEditing(null); setMessage(reason);

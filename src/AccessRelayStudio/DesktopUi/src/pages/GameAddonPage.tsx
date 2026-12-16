@@ -1,7 +1,7 @@
 import { CaptureSourceControls } from '../components/CaptureSourceControls';
 import { useState } from 'react';
 import { getGameMeta } from '../games';
-import { useGamePluginError, useGameVisionWorkspace } from '../game-plugins/registry';
+import { useGamePluginRetry, useGamePluginError, useGameVisionWorkspace } from '../game-plugins/registry';
 import type { GameControllerHost } from '../game-plugins/api';
 import type { GameplayWindowControls } from '../components/GameplayPreview';
 import { Badge, Button, Card, DiscardDialog, Field, Icon, Notice, Select, SelectOption, hasUnsavedChanges } from '../ui';
@@ -41,7 +41,7 @@ export function GameAddonPage({
   const plugins = state.plugins ?? [];
   const pluginId = addon.pluginId, installed = plugins.some((plugin: any) => plugin.id === pluginId);
   const Workspace = useGameVisionWorkspace(pluginId), Plugin = installed ? Workspace : undefined;
-  const pluginError = useGamePluginError(pluginId);
+  const pluginError = useGamePluginError(pluginId), retryPlugin = useGamePluginRetry(pluginId);
   const meta = getGameMeta(addon.gameId || pluginId, addon.title);
   const title = meta.title;
   const coverUrl = addon.coverUrl || gameDescriptors.find(d => d.id === pluginId)?.coverUrl || null;
@@ -93,7 +93,7 @@ export function GameAddonPage({
     {Plugin
       ? <Plugin key={pluginId + draftEpoch} state={state} status={status} command={command} controller={controller} mode="live" captureWindow={captureWindow} />
       : installed
-        ? <Card>{pluginError ? <Notice tone="danger">{pluginError}</Notice> : <p>Loading {title} add-on…</p>}</Card>
+        ? <Card>{pluginError ? <Notice tone="danger">{pluginError} <Button onClick={retryPlugin}>Try loading the add-on again</Button></Notice> : <p role="status">Loading {title} add-on…</p>}</Card>
         : <Card title={`${title} is not installed`}>
           <p className="subtle">Install this game add-on from Add-Ons before opening its workspace.</p>
           <Button variant="primary" onClick={onBack}><Icon name="store" size={17} />Go to Add-Ons</Button>

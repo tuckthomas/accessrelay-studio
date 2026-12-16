@@ -25,6 +25,12 @@ if (args.Length is 1 or 2 && args[0] == "--lua-conversion")
     return;
 }
 
+if (args is ["--verify-pack-refresh", var packRoot])
+{
+    InstalledPluginVerification.VerifyRefresh(packRoot);
+    return;
+}
+
 if (args.Length is 3 or 4 && args[0] == "--installed-plugin")
 {
     InstalledPluginVerification.Run(args[1], args[2], args.Length == 4 ? args[3] : null);

@@ -18,6 +18,7 @@ type Entry = {
   coverUrl?: string | null;
   trainingPluginId?: string;
   nativeCode?: boolean;
+  localOnly?: boolean;
 };
 
 const kinds: Record<Entry['kind'], string> = {
@@ -44,7 +45,7 @@ export function MarketplacePage({
 }: {
   state: any;
   installedPlugins?: { id: string; name?: string }[];
-  gameDescriptors?: { id: string; packageId?: string; coverUrl?: string | null }[];
+  gameDescriptors?: { id: string; packageId?: string; version?: string; coverUrl?: string | null }[];
   command: (action: string, args?: any) => Promise<any>;
   openGameAddon?: (addon: { gameId: string; pluginId: string; title: string; coverUrl?: string | null }) => Promise<any>;
   openTraining?: (pluginId: string) => Promise<any>;
@@ -119,7 +120,18 @@ export function MarketplacePage({
     }
   }, []);
 
-  const allEntries: Entry[] = catalog?.entries ?? [];
+  // The host only exposes descriptors from validated, active implementations.
+  // A pending, unavailable or incomplete remote listing must not hide those games.
+  const allEntries: Entry[] = [...(catalog?.entries ?? [])];
+  for (const descriptor of gameDescriptors) {
+    const plugin = installedPlugins.find(item => item.id === descriptor.id);
+    if (!plugin || !descriptor.packageId || !descriptor.version
+      || allEntries.some(entry => entry.id === descriptor.packageId)) continue;
+    allEntries.push({ id: descriptor.packageId, gameId: plugin.id, trainingPluginId: plugin.id,
+      name: plugin.name || getGameMeta(plugin.id).title, kind: 'training-plugin', version: descriptor.version,
+      installed: true, installedVersion: descriptor.version, localOnly: true, coverUrl: descriptor.coverUrl,
+      description: 'Installed on this PC', tags: [], author: '', license: '' });
+  }
   const entries = allEntries.filter(entry =>
     (kind === 'all' || entry.kind === kind)
     && (game === 'all' || entry.gameId === game)
@@ -189,7 +201,7 @@ export function MarketplacePage({
     {error && <Notice tone="danger">{error}</Notice>}
     {(message || catalog?.statusMessage) && <Notice tone="success">{message || catalog?.statusMessage}</Notice>}
 
-    {busy === 'refresh' && !catalog?.loaded ? (
+    {busy === 'refresh' && !catalog?.loaded && !allEntries.length ? (
       <Card><p>Loading add-ons…</p></Card>
     ) : entries.length ? (
       <div className="page-stack">
@@ -199,7 +211,9 @@ export function MarketplacePage({
               {gameGroups.map(group => {
                 const primaryEntry = group.entries.find(e => e.kind === 'training-plugin' || e.kind === 'plugin') || group.entries[0];
                 const single = group.entries.length === 1;
-                const meta = getGameMeta(group.gameId, undefined, single ? `${primaryEntry.author} · ${primaryEntry.version}` : primaryEntry?.description);
+                const subtitle = single && !primaryEntry.localOnly
+                  ? `${primaryEntry.author} · ${primaryEntry.version}` : primaryEntry.description;
+                const meta = getGameMeta(group.gameId, undefined, subtitle);
                 const descriptor = gameDescriptors.find(d => d.id === group.gameId || d.packageId === primaryEntry?.id);
                 const coverUrl = group.entries.find(e => e.coverUrl)?.coverUrl || descriptor?.coverUrl || null;
                 const installedCount = group.entries.filter(e => e.installed).length;
@@ -253,13 +267,13 @@ export function MarketplacePage({
                                   <Icon name="download" size={16} />{entry.updateAvailable ? `Update to ${entry.version}` : 'Install'}
                                 </Button>
                               )}
-                              <Button variant="ghost" onClick={() => openSource(entry)}>
+                              {!entry.localOnly && <Button variant="ghost" onClick={() => openSource(entry)}>
                                 Source<Icon name="arrowUpRight" size={15} />
-                              </Button>
+                              </Button>}
                             </div>
                           </div>
                           <p className="subtle game-addon-package-desc">{entry.description}</p>
-                          <p className="subtle game-addon-package-meta">{entry.author} · {entry.version} · {entry.license}</p>
+                          {!entry.localOnly && <p className="subtle game-addon-package-meta">{entry.author} · {entry.version} · {entry.license}</p>}
                           {entry.nativeCode && (
                             <details className="game-addon-runtime">
                               <summary>Plugin runtime</summary>
@@ -275,7 +289,7 @@ export function MarketplacePage({
                         {canOpen && (
                           <Button
                             variant="primary"
-                            disabled={!!busy}
+                            disabled={!!busy && busy !== 'refresh'}
                             busy={busy === `open:${group.gameId}`}
                             onClick={() => void launchGame(group.gameId, interactivePluginId!, meta.title, coverUrl)}
                           >

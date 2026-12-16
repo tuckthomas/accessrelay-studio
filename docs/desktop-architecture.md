@@ -3,7 +3,95 @@
 React renders the application screens. WinUI supplies the native window, WebView2,
 title bar, loading/recovery controls and emergency stop. The app starts DesktopWindow;
 the legacy MainWindow and its native application panels/editors have been removed.
-The existing 3D controller viewer is still bundled and used by the React controller page.
+The default path opens the full Studio workspace. The experimental `--native-home`
+path uses WinUI controls in that same window. See [Remote Play](xbox-remote-play.md)
+for the launch options and account boundary.
+
+## Opening Home
+
+The desktop host starts local manifest discovery on a worker while WebView2
+initializes on its owning thread. Only a checked pack may reach the extension
+factory. Startup validates the preferred implementation per game, falls back
+after an invalid resource, and checks any older pack pinned by the active
+controller setup. A deferred entry contains only the location and identity.
+The full library is checked on demand for Controller, Training, Add-Ons and
+game workspaces. An import or update invalidates pending results. Reopening a
+deferred pack checks its manifest digest and resources even if timestamps match.
+
+The desktop starts a read-only profile load while it constructs the window.
+A canceled load never creates a setup. Lua conversion runs only when the
+controller service is prepared. A profile that needs conversion is compared
+with the file on disk before backup and again before writing. A concurrent
+edit stops conversion. The legacy WebView preference import described below
+is a separate operation.
+
+The shell uses `app.bootstrap` with `home: true` to request the active setup,
+controls, service status and monitoring preference. A caller omitting this
+flag can request a complete snapshot. A page change publishes the prepared
+state before mounting an editor. The host ignores an older page completion
+after a second request. Stop All stays outside the lazy editors. The voice
+service enumerates devices on first use. Capture source and model discovery
+start with the corresponding workspace. Automatic Marketplace updates wait
+five seconds and skip the check during controller output, vision processing
+or Xbox playback. Profile changes, a new capture or connection, Stop All,
+interface failure and shutdown cancel pending background checks. The
+worker validates imported files and refreshes the affected packages. The dispatcher
+checks the active profile revision and playback state before activating
+the result. If an import completed on disk before cancellation, the next
+scan can find the package without switching an active session.
+Verification mode suppresses automatic updates. The Add-Ons page also
+uses descriptors from successfully activated local implementations, so an
+installed workspace remains available while the catalog is loading or offline.
+
+The main and detached WebViews trust the exact mapped origin
+`https://studio.accessrelay.test`. Existing profiles migrate theme and switch
+navigation preferences once. After the first frame a collapsed, non-focusable
+WebView reads only these two keys from the inert old-origin document. It has
+no command bridge, closes on cancellation, and shares the same profile. A
+single script on the trusted workspace inserts only absent settings and
+notifies the UI. It leaves an open switch editor or running scanner untouched.
+A theme may change shortly after the first frame on this one launch. Failed
+and interrupted imports keep the old data and retry on a later launch.
+Never broaden the media CORS origin or the scene message source.
+The previous storage remains available to older builds. The viewer runs only
+inside Controller, requests animation frames for changed poses and releases
+graphics resources on page exit.
+
+Visible status still samples every 250 ms. Home suppresses unchanged payloads
+and omits poll jitter and the disabled switch clock. Enabled switch events,
+connection changes, session state and errors still propagate. Full refreshes
+for the current view continue at five seconds. The WebView reports when
+the resource meters enter or leave the viewport and when the card receives
+keyboard focus. The host checks that Workspace is visible and monitoring
+is enabled before collecting readings. Scrolling away leaves the saved
+preference intact. Each visible reading is displayed without interpolation.
+
+The disconnected input worker
+releases its 4 ms timer only when there are no devices or active operations.
+A device-change notification wakes it immediately, with a 100 ms fallback.
+Attached devices, output, recording, navigation and co-pilot retain active
+sampling. The polling thread creates the GameInput fallback only when the
+selected pad lacks usable raw input. A newly opened HID device gets 250 ms
+to supply a first report. A report or device change clears the binding.
+A registered runtime stays with its polling owner through cleanup. Normal
+shutdown awaits the polling thread without blocking the window dispatcher.
+A stalled native release can still delay final process exit. Validate hot-plug
+and GameInput release on hardware before rollout.
+
+On the optional native Home path, a return to Home starts a five-second
+grace period. A new editor visit cancels that retirement. If the editor is
+idle after five seconds, the host detaches the browser events and closes
+the control. Active media requests, an auxiliary viewer, drafts, training
+and migration are among the reasons to retain it. The ongoing player and
+input belong to the desktop host throughout.
+
+A Live Gameplay preview can receive a read-only WebView2 shared buffer.
+The canvas releases each mapping after drawing. A pending delivery can
+still release its buffer when the view unmounts. The main and detached views have separate delivery state.
+If the feature is unavailable or the canvas context is lost, the view uses
+the existing image route. The preview does not own the decoder or recorder.
+
+## Project boundaries
 
 The compiler enforces this dependency direction:
 
@@ -66,3 +154,65 @@ CI also checks that published native ONNX providers, managed audio/speech librar
 React assets, the 3D viewer and built-in packs exist. Optional virtual-device helpers
 are hash-checked against their staged sources when present; CI does not manufacture
 missing helper binaries or claim physical output acceptance.
+
+## Diagnostic reports
+
+In **Settings → Diagnostic reports**, choose **Review current report** for a
+one-time sample. Expand **View exact report (JSON)** to inspect the data.
+**Save JSON** exports a copy to a location you choose. To send one report,
+check the recipient and enable **Include this report in an email**. Select
+**Open email draft** and press **Send** in your mail app. Your email address
+and any signature your mail app adds will be visible to the recipient.
+Closing the preview resets consent. Studio has no automatic upload queue.
+If Settings cannot open, choose **Review diagnostic report** on the native
+recovery screen. Opening a draft there also requires an explicit action.
+
+**Keep recent reports on this PC** defaults to off. Enabling it saves the
+latest performance sample and latest detected interface failure in
+`%LOCALAPPDATA%\AccessRelayStudio\Diagnostics\diagnostic-reports.json`.
+Turning it off cancels pending collection and deletes that file. Exports and
+drafts you already created remain under your control. A hard process exit
+can prevent collection. The app never attaches crash dumps, logs, paths,
+account identifiers, controller events, recordings or free-form error text.
+
+- First interface frame starts during desktop window construction and ends
+  at a paint opportunity after the React shell loads. When entering from
+  Player Home or retrying before a successful frame, it starts at that
+  editor attempt. Later visits preserve the first successful reading.
+  This excludes Windows activation and can precede keyboard readiness.
+  Use an external observer for a launch-to-interaction measurement.
+- Manual sampling spans about 1.5 seconds. With local storage enabled,
+  Studio waits 20 seconds after startup or opt-in, then takes a ten-second
+  sample once. A failure report uses a single observation without CPU.
+- Scope identifies the host plus available WebView2 processes or just the
+  host. CPU is normalized across logical processors and omitted when the
+  process set changes. Private commit uses MiB. Activity during the sample
+  affects these numbers. Use the benchmark harness for matched idle comparisons.
+
+For local distribution, place one plain support email address in the ignored
+`src/AccessRelayStudio/diagnostics-contact.txt` before publishing. The build
+copies it beside the executable. Anyone with that build can read the address.
+Remove or update the packaged copy when changing recipients. Missing or invalid
+configuration leaves JSON export available. Verification profiles disable email.
+
+## Investigating a WebView2 exit
+
+If the interface stops, the native recovery controls remain available. Use
+**Stop all processing** if needed. After a browser exit, **Try opening the
+interface again** creates a new WebView2 control. For repeated failures, check
+the exception context in the local WebView2 Crashpad report. In verification
+mode, also check `Diagnostics/interface.log` in the fixture directory. Dumps can
+contain private data. Keep them local.
+
+The [December 16 investigation](../.agents/reports/2026-12-16-studio-xbox-pilot.md)
+identified four access violations in the RivaTuner Statistics Server (RTSS)
+window hook. For a matching `RTSSHooks64.dll` fault in `msedgewebview2.exe`,
+set **Application detection level** to **None** on the WebView2 executable's
+profile in RTSS. Leave Global and the game profiles unchanged. This applies to
+all apps using that executable. Record the old setting first so it can be
+restored. Reopen Studio after saving any work and check for new crashes.
+Studio never edits RTSS preferences itself.
+
+The [desktop benchmark](../tools/desktop/Benchmarks/README.md) checks the
+browser's exit code independently of the host. Use isolated test data for
+repeat launches and keep instrumented runs separate from external timings.

@@ -28,6 +28,20 @@ describe('native desktop bridge', () => {
     receive({ type: 'response', id: sent[0].id, ok: true, result: { saved: true } });
     await expect(first).resolves.toEqual({ saved: true }); await expect(second).resolves.toBe('stopped');
   });
+  it('ignores duplicate acknowledgement and late error after a command completes', async () => {
+    const listener = vi.fn();
+    bridge.subscribe(listener);
+    const first = bridge.command('app.stopAll');
+    const reply = { type: 'response', id: sent[0].id, ok: true, result: 'stopped' };
+    receive(reply);
+    const next = bridge.command('app.page', { page: 'workspace', visible: true });
+    receive(reply);
+    receive({ ...reply, ok: false, error: 'late failure' });
+    receive({ type: 'response', id: sent[1].id, ok: true, result: 'ready' });
+    await expect(first).resolves.toBe('stopped');
+    await expect(next).resolves.toBe('ready');
+    expect(listener).not.toHaveBeenCalled();
+  });
   it('surfaces the native error and ignores unknown response ids', async () => {
     const pending = bridge.command('controller.profileDelete', { id: 'one' });
     const rejection = expect(pending).rejects.toThrow('Keep at least one setup');

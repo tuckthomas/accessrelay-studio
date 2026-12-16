@@ -24,8 +24,91 @@ internal static class XboxHomeServiceChecks
         if (!condition) throw new InvalidOperationException(message);
     }
 
+    private sealed class TestPlayback : IXboxPlayback
+    {
+        private readonly TaskCompletionSource _ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource _completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public bool Stopping => Completion.IsCompleted;
+        public bool ControllerAttached { get; set; }
+        public Task Ready => _ready.Task;
+        public Task Completion => _completion.Task;
+        internal void Present() => _ready.TrySetResult();
+        public void Cancel() { _ready.TrySetCanceled(); _completion.TrySetResult(); }
+    }
+
+    private static async Task CheckPlaybackOwnerAsync()
+    {
+        var owner = new XboxPlaybackOwner<TestPlayback>();
+        int created = 0, released = 0, stopped = 0;
+        Task<bool> Open(string id = "one", bool waiting = false, CancellationToken ct = default) =>
+            owner.ConnectAsync(id, () => { created++; return new TestPlayback(); },
+                playback => { if (!waiting) playback.Present(); }, _ => released++, () => stopped++, ct);
+        Check(!await Open(), "An initial connection enabled output.");
+        var first = owner.Current!;
+        first.ControllerAttached = true;
+        try { await Open(); throw new Exception("A second surface opened a second stream."); }
+        catch (InvalidOperationException) { }
+        Check(created == 1, "A duplicate connection allocated a player.");
+        await owner.DisconnectAsync("one");
+        Check(await Open(), "The same console lost a deliberate reconnect request.");
+        var second = owner.Current!;
+        owner.Stop(first, "one");
+        Check(owner.Current == second && !second.Stopping, "A stale window closed a newer session.");
+        second.ControllerAttached = true;
+        second.Cancel(); // The transport disappeared while controller output was active.
+        await owner.Shutdown;
+        Check(!await Open(), "Transport loss re-enabled output.");
+        owner.Current!.ControllerAttached = true;
+        await owner.DisconnectAsync("one");
+        Check(!await Open("two"), "Output moved to another console.");
+        owner.Current!.ControllerAttached = true;
+        await owner.DisconnectAsync("two");
+        var pending = Open("two", waiting: true);
+        owner.ForgetController();
+        owner.Current!.Present();
+        Check(!await pending, "Stop All left an output request pending.");
+        await owner.DisconnectAsync();
+        using var cancel = new CancellationTokenSource();
+        var interrupted = Open(waiting: true, ct: cancel.Token);
+        cancel.Cancel();
+        try { await interrupted; throw new Exception("Cancelled playback reached ready."); }
+        catch (OperationCanceledException) { }
+        Check(owner.Current == null && owner.Shutdown.IsCompleted && created == 6 && stopped == created && released == created,
+            "A connection was lost or released more than once.");
+        Console.WriteLine("PASS single player ownership, deliberate reconnect, stale close, loss, Stop All and cancellation.");
+    }
+
+    private static void CheckMediaProgress()
+    {
+        var progress = new XboxMediaProgress();
+        static XboxTransportStats Frame(long second, ulong? audio = 1, ulong? video = 1, double? fps = 0) =>
+            new(second * System.Diagnostics.Stopwatch.Frequency, null, null, null, fps, 1920, 1080, null, null, null, null, null)
+            { DecodedAudioBuffers = audio, RenderedFrames = video };
+        for (int i = 0; i < 10; i++)
+            Check(!progress.Stalled(Frame(i, 0, 0)), "Startup counted as stalled playback.");
+        for (int i = 10; i < 20; i++)
+            Check(!progress.Stalled(Frame(i, fps: 60)), "A minimized player stopped while decoding.");
+        for (int i = 20; i < 30; i++)
+            Check(!progress.Stalled(Frame(i, (ulong)i)), "Audio was still arriving.");
+        for (int i = 30; i < 40; i++)
+            Check(!progress.Stalled(Frame(i, video: (ulong)i)), "Video was still presenting.");
+        foreach (var unknown in new[] { Frame(40, null), Frame(41, video: null), Frame(42, fps: null) })
+            Check(!progress.Stalled(unknown), "Missing evidence counted as a media outage.");
+        for (int i = 43; i < 51; i++)
+            Check(!progress.Stalled(Frame(i)), "Disconnected on a transient interruption.");
+        Check(!progress.Stalled(Frame(51, fps: 1)), "Failed to reset after a late frame.");
+        for (int i = 52; i < 59; i++)
+            Check(!progress.Stalled(Frame(i)), "Outage timer was not reset.");
+        for (int i = 100; i < 108; i++)
+            Check(!progress.Stalled(Frame(i)), "Sleep or a gap counted toward an outage.");
+        Check(progress.Stalled(Frame(108)), "Lost audio and video did not release a dead peer.");
+        Console.WriteLine("PASS media outage, minimized rendering, transient recovery and sample gaps.");
+    }
+
     internal static async Task Run()
     {
+        CheckMediaProgress();
+        await CheckPlaybackOwnerAsync();
         CheckIceRoutes();
         var store = new Store();
         int polls = 0, lists = 0, states = 0, tickets = 0, offers = 0, icePosts = 0, releases = 0, keepalives = 0;

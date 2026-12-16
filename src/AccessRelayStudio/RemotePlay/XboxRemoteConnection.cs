@@ -1,8 +1,36 @@
 using System.Diagnostics;
+using EliteScriptStudio.Core;
 
 namespace EliteScriptStudio.RemotePlay;
 
-internal sealed class XboxRemoteConnection
+// A sender can stop both media tracks while signaling and the ICE connection
+// still look healthy. Only count continuous samples after both tracks started.
+// A minimized or occluded player can stop presenting while decoding continues.
+internal sealed class XboxMediaProgress
+{
+    private XboxTransportStats? _previous;
+    private long? _stalledSince;
+
+    internal bool Stalled(XboxTransportStats sample)
+    {
+        var previous = _previous;
+        _previous = sample;
+        if (previous is not { DecodedAudioBuffers: > 0, RenderedFrames: > 0, DecodedFps: not null } ||
+            sample.DecodedAudioBuffers != previous.DecodedAudioBuffers ||
+            sample.RenderedFrames != previous.RenderedFrames ||
+            sample.DecodedFps is not 0 ||
+            sample.Timestamp <= previous.Timestamp ||
+            Stopwatch.GetElapsedTime(previous.Timestamp, sample.Timestamp).TotalSeconds > 3)
+        {
+            _stalledSince = null;
+            return false;
+        }
+        _stalledSince ??= previous.Timestamp;
+        return Stopwatch.GetElapsedTime(_stalledSince.Value, sample.Timestamp).TotalSeconds >= 8;
+    }
+}
+
+internal sealed class XboxRemoteConnection : IXboxPlayback
 {
     private readonly CancellationTokenSource _stop = new();
     private readonly TaskCompletionSource<GStreamerPeer> _ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -16,10 +44,10 @@ internal sealed class XboxRemoteConnection
     private GStreamerPeer? _livePeer;
     internal GStreamerPeer? Peer => Volatile.Read(ref _livePeer);
     internal bool Ended => _worker.IsCompleted;
-    internal bool Stopping => _stop.IsCancellationRequested || Ended;
-    internal Task Completion => _worker;
-    internal bool HadControllerAtEnd { get; private set; }
-    internal Task<GStreamerPeer> Ready => _ready.Task;
+    public bool Stopping => _stop.IsCancellationRequested || Ended;
+    public Task Completion => _worker;
+    public bool ControllerAttached => Peer?.HasControllerOutput == true;
+    public Task Ready => _ready.Task;
 
     internal XboxRemoteConnection(XboxHomeService service, string console, nint playbackWindow, bool forceCpu)
     {
@@ -63,30 +91,46 @@ internal sealed class XboxRemoteConnection
 
     private async Task RunAsync(XboxHomeService service, string console, nint playbackWindow, bool forceCpu, CancellationToken ct)
     {
-        using var peer = new GStreamerPeer(true, message => Trace(message), playbackWindow, forceCpu);
+        var timing = BenchmarkTrace.Enabled ? new GStreamerTiming() : null;
+        using var peer = new GStreamerPeer(true, message => Trace(message), playbackWindow, forceCpu, timing);
+        timing?.Mark("receiver");
         await using var session = await service.OpenAsync(console, ct);
+        timing?.Mark("provisioned");
         Trace("Home session provisioned.");
         Volatile.Write(ref _status, "Negotiating Xbox audio, video and input…");
         string offer = peer.CreateOffer(ct);
+        timing?.Mark("offer");
         string answer = await session.ExchangeSdpAsync(offer, ct);
         Trace($"SDP answer: audio {AnswerMedia(answer, "audio")}, video {AnswerMedia(answer, "video")}, data {AnswerMedia(answer, "application")}.");
         peer.AcceptAnswer(answer, ct);
+        timing?.Mark("answer");
         var local = await peer.LocalIceAsync(ct);
         peer.AddRemoteIce(await session.ExchangeIceAsync(local, ct, message => Trace(message)));
+        timing?.Mark("candidates");
         using var connecting = CancellationTokenSource.CreateLinkedTokenSource(ct);
         connecting.CancelAfter(TimeSpan.FromSeconds(25));
-        try { while (!peer.AdvanceHandshake()) await Task.Delay(30, connecting.Token); }
+        try
+        {
+            while (!peer.AdvanceHandshake())
+            {
+                timing?.CheckFirstRender(peer);
+                await Task.Delay(30, connecting.Token);
+            }
+        }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
             string status = $"The Xbox channel handshake timed out. {peer.TransportDescription()}";
             Trace(status);
             throw new TimeoutException(status);
         }
+        timing?.Mark("authorized");
         Trace("Xbox data channels connected and authorized.");
         Volatile.Write(ref _status, "Xbox Remote Play connected.");
         Volatile.Write(ref _livePeer, peer);
         _ready.TrySetResult(peer);
         long sample = Stopwatch.GetTimestamp(), keepAlive = sample, lastReport = sample;
+        var media = new XboxMediaProgress();
+        using var keepAliveStop = CancellationTokenSource.CreateLinkedTokenSource(ct);
         Task? ping = null;
         bool videoStarted = false, audioStarted = false;
         try
@@ -96,10 +140,14 @@ internal sealed class XboxRemoteConnection
                 ct.ThrowIfCancellationRequested();
                 peer.CheckTransport();
                 peer.PullFrame();
+                timing?.CheckFirstRender(peer);
                 if (Stopwatch.GetElapsedTime(sample).TotalSeconds >= 1)
                 {
                     var stats = peer.ReadStats(ct);
+                    if (timing != null) BenchmarkTrace.Record("xbox.cadence", timing.Sample());
                     Volatile.Write(ref _stats, stats); sample = Stopwatch.GetTimestamp();
+                    if (media.Stalled(stats))
+                        throw new IOException("Xbox audio and video stopped arriving. Check your connection and choose Connect again.");
                     if (!videoStarted && stats.Width > 0 && stats.Height > 0)
                     { Trace($"Received video: {stats.Width}x{stats.Height}, decoder {stats.VideoDecoder}, {stats.VideoMemory} memory."); videoStarted = true; }
                     if (!audioStarted && stats.DecodedAudioBuffers > 0) { Trace("Received decoded Xbox audio."); audioStarted = true; }
@@ -117,17 +165,22 @@ internal sealed class XboxRemoteConnection
                 }
                 if (ping?.IsCompleted == true) { await ping; ping = null; }
                 if (ping is null && Stopwatch.GetElapsedTime(keepAlive).TotalSeconds >= 20)
-                { ping = session.KeepAliveAsync(ct); keepAlive = Stopwatch.GetTimestamp(); }
+                { ping = session.KeepAliveAsync(keepAliveStop.Token); keepAlive = Stopwatch.GetTimestamp(); }
             }
         }
         finally
         {
-            HadControllerAtEnd = peer.HasControllerOutput;
             Volatile.Write(ref _livePeer, null);
             peer.Dispose();
-            if (ping is not null) try { await ping; } catch (HttpRequestException) { }
+            if (ping != null)
+            {
+                // Avoid waiting on the HTTP timeout after the media transport has ended.
+                keepAliveStop.Cancel();
+                try { await ping; }
+                catch (Exception e) when (e is OperationCanceledException or HttpRequestException) { }
+            }
         }
     }
 
-    internal void Cancel() { lock (_cancelGate) { if (!_finished) _stop.Cancel(); } }
+    public void Cancel() { lock (_cancelGate) { if (!_finished) _stop.Cancel(); } }
 }

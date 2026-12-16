@@ -38,7 +38,9 @@ public sealed class EliteInputMonitor : IControllerInput
     private const ushort EliteSeries2Usb = 0x0B00;
     private const ushort VirtualXbox360 = 0x028E;
     private readonly RawPaddleInput? _paddles;
-    private readonly GameInputBackground? _background;
+    private readonly GameInputFallback _background;
+    private readonly bool _ownsBackground;
+    private bool _probeGameInput;
     private readonly RawHidGamepadInput _rawHid = new();
     private Gamepad? _gamepad;
     private ControllerDevice? _device;
@@ -51,14 +53,20 @@ public sealed class EliteInputMonitor : IControllerInput
     private long _nextBackgroundBind;
     private long _connectionVersion;
     private long _paddleVersion;
+    private readonly AutoResetEvent _deviceChanged = new(false);
+    WaitHandle IControllerInput.DeviceChanged => _deviceChanged;
     private int _scanRequested = 1;
     private int _disposed;
     private int _outputActive;
 
-    public EliteInputMonitor(nint hwnd, bool monitorPaddles = true)
+    public EliteInputMonitor(nint hwnd, bool monitorPaddles = true) : this(hwnd, monitorPaddles, null) { }
+
+    internal EliteInputMonitor(nint hwnd, bool monitorPaddles, GameInputFallback? background, bool probeGameInput = false)
     {
         _paddles = monitorPaddles ? new RawPaddleInput(hwnd) : null;
-        _background = GameInputBackground.TryCreate();
+        _ownsBackground = background is null;
+        _background = background ?? new();
+        _probeGameInput = probeGameInput;
         RawGameController.RawGameControllerAdded += OnControllerChanged;
         RawGameController.RawGameControllerRemoved += OnControllerChanged;
     }
@@ -66,7 +74,7 @@ public sealed class EliteInputMonitor : IControllerInput
     public void SelectDevice(string? id)
     {
         Volatile.Write(ref _selectedId, string.IsNullOrWhiteSpace(id) ? null : id);
-        Interlocked.Exchange(ref _scanRequested, 1);
+        RequestScan();
     }
 
     public Action<double>? CreateVibrationSink(long connectionVersion)
@@ -81,7 +89,7 @@ public sealed class EliteInputMonitor : IControllerInput
     public void SetVirtualOutputActive(bool active)
     {
         if (Interlocked.Exchange(ref _outputActive, active ? 1 : 0) != (active ? 1 : 0))
-            Interlocked.Exchange(ref _scanRequested, 1);
+            RequestScan();
     }
 
     public ControllerSample Poll()
@@ -89,6 +97,11 @@ public sealed class EliteInputMonitor : IControllerInput
         if (Volatile.Read(ref _disposed) != 0)
             throw new ObjectDisposedException(nameof(EliteInputMonitor));
 
+        if (_probeGameInput)
+        {
+            _probeGameInput = false;
+            _background.EnsureCreated();
+        }
         long now = Stopwatch.GetTimestamp();
         long previousVersion = _connectionVersion;
         bool scanRequested = Interlocked.Exchange(ref _scanRequested, 0) != 0;
@@ -104,13 +117,13 @@ public sealed class EliteInputMonitor : IControllerInput
             try
             {
                 state = _rawHid.TryRead(out var hidState) ? hidState
-                    : ConvertReading(_background is not null && _background.TryRead(out var reading)
+                    : ConvertReading(_background.TryRead(out var reading)
                         ? reading : _gamepad.GetCurrentReading());
             }
             catch (COMException)
             {
                 SetController(null, null, "Physical controller disconnected");
-                Interlocked.Exchange(ref _scanRequested, 1);
+                RequestScan();
             }
         }
 
@@ -144,12 +157,20 @@ public sealed class EliteInputMonitor : IControllerInput
             Device = _device,
             Devices = _devices,
             PrimaryConnected = connected, NavigationState = state, NavigationConnected = connected,
-            SupportsBackgroundInput = _background?.IsBound == true || _rawHid.IsBound
+            SupportsBackgroundInput = _background.IsBound || _rawHid.IsBound
         };
     }
 
     private void OnControllerChanged(object? sender, RawGameController controller) =>
+        RequestScan();
+
+    private void RequestScan()
+    {
         Interlocked.Exchange(ref _scanRequested, 1);
+        // A WGI callback already queued before unsubscription can outlive the reader.
+        lock (_deviceChanged)
+            if (_disposed == 0) _deviceChanged.Set();
+    }
 
     private void ScanControllers(bool refreshTopology)
     {
@@ -163,7 +184,7 @@ public sealed class EliteInputMonitor : IControllerInput
             {
                 _lastIds = ids;
                 var requested = windowsGamepads.Select(device => device.Hardware).ToHashSet();
-                if (_device is { } current && (_background?.IsBound == true || _rawHid.IsBound))
+                if (_device is { } current && (_background.IsBound || _rawHid.IsBound))
                     requested.Add(new(current.VendorId, current.ProductId));
                 _inventory = PhysicalGamepadInventory.Find(requested);
             }
@@ -192,7 +213,7 @@ public sealed class EliteInputMonitor : IControllerInput
             // Windows.Gaming.Input can omit the physical pad when this window loses focus.
             // Keep the same already verified device while its background handle still reads.
             string? selectedId = Volatile.Read(ref _selectedId);
-            if (_device is { } bound && _gamepad is { } previous && (_background?.IsBound == true || _rawHid.IsBound) &&
+            if (_device is { } bound && _gamepad is { } previous && (_background.IsBound || _rawHid.IsBound) &&
                 (selectedId is null || selectedId == bound.Id))
             {
                 var identity = new HardwareId(bound.VendorId, bound.ProductId);
@@ -201,7 +222,7 @@ public sealed class EliteInputMonitor : IControllerInput
                     var physical = _inventory.Physical.Where(device => device.Hardware == identity).ToArray();
                     if (physical.Select(device => device.Container).Distinct().Count() == 1 &&
                         CanSelectIdentity(identity, 1, physical, _inventory.Virtual, Volatile.Read(ref _outputActive) != 0) &&
-                        (_rawHid.IsBound || _background?.TryRead(out _) == true))
+                        (_rawHid.IsBound || _background.TryRead(out _)))
                         verified.Add((bound, previous, true));
                 }
             }
@@ -241,20 +262,24 @@ public sealed class EliteInputMonitor : IControllerInput
     {
         if (!uniqueIdentity)
         {
-            _background?.Bind(null);
+            _background.Reset();
             _rawHid.Bind(null);
+            _nextBackgroundBind = 0;
             return;
         }
 
         long now = Stopwatch.GetTimestamp();
-        if (refreshTopology || ((_background is not null && !_background.IsBound || !_rawHid.IsBound) && now >= _nextBackgroundBind))
+        if (refreshTopology || now >= _nextBackgroundBind)
         {
-            _nextBackgroundBind = now + Stopwatch.Frequency;
             var hardware = new HardwareId(device.VendorId, device.ProductId);
-            _background?.Bind(hardware);
-            var container = _inventory.Physical.Where(p => p.Hardware == hardware).Select(p => p.Container).Distinct().FirstOrDefault();
-            if (container != Guid.Empty)
+            if (refreshTopology || !_rawHid.IsBound)
+            {
+                var container = _inventory.Physical.Where(p => p.Hardware == hardware).Select(p => p.Container).Distinct().FirstOrDefault();
                 _rawHid.Bind(container);
+            }
+            if (refreshTopology || !_background.IsBound || _rawHid.IsBound)
+                _background.Refresh(hardware, _rawHid.IsBound, _rawHid.TryRead(out _), now);
+            _nextBackgroundBind = now + (_background.WaitingForReport ? Stopwatch.Frequency / 4 : Stopwatch.Frequency);
         }
     }
 
@@ -285,7 +310,7 @@ public sealed class EliteInputMonitor : IControllerInput
         if (device != _device)
         {
             _connectionVersion++;
-            _background?.Bind(null);
+            _background.Reset();
             _rawHid.Bind(null);
             _nextBackgroundBind = 0;
         }
@@ -331,6 +356,13 @@ public sealed class EliteInputMonitor : IControllerInput
     private static short Axis(double value) =>
         (short)Math.Round(Math.Clamp(value, -1, 1) * (value < 0 ? 32768 : 32767));
 
+    internal void EndPolling()
+    {
+        if (_ownsBackground) _background.Dispose();
+    }
+
+    void IControllerInput.EndPolling() => EndPolling();
+
     public void Dispose()
     {
         if (Interlocked.Exchange(ref _disposed, 1) != 0)
@@ -338,7 +370,8 @@ public sealed class EliteInputMonitor : IControllerInput
 
         RawGameController.RawGameControllerAdded -= OnControllerChanged;
         RawGameController.RawGameControllerRemoved -= OnControllerChanged;
-        _background?.Dispose();
+        lock (_deviceChanged) _deviceChanged.Dispose();
+        EndPolling();
         _rawHid.Dispose();
         _paddles?.Dispose();
     }

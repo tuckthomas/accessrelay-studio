@@ -8,7 +8,8 @@
   <ItemGroup>
     <Compile Include="../../../src/AccessRelayStudio/Desktop/DesktopProtocol.cs" Link="DesktopProtocol.cs" />
     <Compile Include="../../../src/AccessRelayStudio/Desktop/DesktopPreferenceStore.cs" Link="DesktopPreferenceStore.cs" />
-    <Compile Include="../../../src/AccessRelayStudio/Diagnostics/SystemPerformanceMonitor.cs" Link="SystemPerformanceMonitor.cs" />
+    <Compile Include="../../../src/AccessRelayStudio/BuildInfo.cs" Link="BuildInfo.cs" />
+    <Compile Include="../../../src/AccessRelayStudio/Diagnostics/*.cs" Link="Diagnostics/%(Filename)%(Extension)" />
     <Compile Include="../../../src/AccessRelayStudio/Desktop/DesktopVisionDataset.cs" Link="DesktopVisionDataset.cs" />
     <ProjectReference Include="../../../src/AccessRelayStudio.Engine/AccessRelayStudio.Engine.csproj" />
   </ItemGroup>

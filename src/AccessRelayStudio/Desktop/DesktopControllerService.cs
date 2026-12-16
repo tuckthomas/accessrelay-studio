@@ -28,8 +28,10 @@ internal sealed class DesktopControllerService : IDesktopModule
     private int _revision;
     private readonly GamePackLibrary _packLibrary = new(DesktopEnvironment.GamePackDirectory);
     private readonly Func<string, Task>? _importPackModel;
-    private IReadOnlyList<GamePackDefinition> _packs = [];
-    private string[] _packErrors = [];
+    private ImmutableArray<GamePackDefinition> _packs = [];
+    private ImmutableArray<string> _packErrors = [];
+    private ImmutableArray<DeferredGamePack> _history = [];
+    private Task<GamePackInventory>? _historyLoad;
     private CancellationTokenSource? _packOperation;
     private sealed record TrainerRecording(string Key, Guid ProfileId, string ShotId, string ShotInput);
     private TrainerRecording? _trainerRecording;
@@ -59,42 +61,120 @@ internal sealed class DesktopControllerService : IDesktopModule
         .Where(pack => pack.Manifest.Id == id)
         .OrderByDescending(pack => pack.Manifest.Version, GamePackVersions.Order)
         .FirstOrDefault();
-    internal async Task ImportMarketplacePackAsync(string path, CancellationToken cancellation)
+    internal async Task ImportMarketplacePackAsync(string path, MarketplaceEntry entry, InstalledGamePlugins plugins,
+        Action? requireIdle, CancellationToken cancellation)
     {
         RequireEditable();
         if (_packOperation is not null) throw new InvalidOperationException("A game plugin is already being imported.");
-        using var operation = CancellationTokenSource.CreateLinkedTokenSource(cancellation); _packOperation = operation;
+        using var operation = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+        _packOperation = operation;
         int revision = _revision;
+        var pin = _active.GamePack;
         try
         {
-            var pack = await Task.Run(() =>
+            var inventory = await Task.Run(() =>
             {
-                var checkedPack = GamePackDefinition.Read(path);
-                foreach (var asset in checkedPack.Manifest.Assets.Where(asset => asset.Kind == GamePackAssetKind.VisionManifest))
-                    _ = EliteScriptStudio.Vision.VisionModelManifest.Read(checkedPack.ResourcePath(asset));
-                return _packLibrary.Import(path, operation.Token);
+                var pack = GamePackDefinition.Read(path);
+                if (pack.Manifest.Id != entry.Id || pack.Manifest.Version != entry.Version ||
+                    !pack.ManifestSha256.Equals(entry.ManifestSha256, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidDataException("The downloaded package changed before import.");
+                if (entry.Kind == "training-plugin" && !InstalledGamePlugins.Supports(pack.Manifest))
+                    throw new InvalidOperationException("This package has no compatible game implementation. Choose an updated implementation plugin.");
+                foreach (var asset in pack.Manifest.Assets.Where(asset => asset.Kind == GamePackAssetKind.VisionManifest))
+                    _ = EliteScriptStudio.Vision.VisionModelManifest.Read(pack.ResourcePath(asset));
+                _packLibrary.Import(pack, operation.Token);
+                return _packLibrary.Refresh(pin, (entry.Id, entry.Version), operation.Token);
             }, operation.Token);
-            CheckRevision(revision); operation.Token.ThrowIfCancellationRequested();
-            _packs = [.. _packs.Where(item => item.Manifest.Id != pack.Manifest.Id || item.Manifest.Version != pack.Manifest.Version), pack];
-            _notice = "Installed " + pack.Manifest.Name + ".";
+            operation.Token.ThrowIfCancellationRequested();
+            CheckRevision(revision);
+            requireIdle?.Invoke();
+            if (!inventory.Packs.Any(pack => pack.Manifest.Id == entry.Id && pack.Manifest.Version == entry.Version
+                && pack.ManifestSha256.Equals(entry.ManifestSha256, StringComparison.OrdinalIgnoreCase)))
+                throw new InvalidDataException("The package changed before activation. Refresh the library.");
+            // The current player keeps its implementation until the new inventory is safe to activate.
+            ApplyInventory(plugins.Activate(inventory));
+            _notice = "Installed " + entry.Name + ".";
         }
         finally { _packOperation = null; }
     }
 
-    internal DesktopControllerService(WindowId owner, Func<StudioRuntime?> runtime, Func<Task> stopAll, Func<string, Task>? importPackModel = null, Func<IReadOnlyList<IGameControllerPlugin>>? gamePlugins = null)
+    // An explicit Marketplace refresh also reconciles removed or replaced versions.
+    // The catalog can still be read during playback, but active implementations may
+    // only be swapped while idle. Validate again at commit after the asynchronous scan.
+    internal async Task RefreshInstalledPacksAsync(InstalledGamePlugins plugins, Action? requireIdle,
+        CancellationToken cancellation, (string Id, string Version)? changed = null)
+    {
+        if (_disposed || _packOperation is not null) return;
+        try { RequireEditable(); requireIdle?.Invoke(); }
+        catch (InvalidOperationException) { return; }
+        using var operation = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+        _packOperation = operation;
+        int revision = _revision;
+        var pin = _active.GamePack;
+        try
+        {
+            var inventory = await Task.Run(() => _packLibrary.Refresh(pin, changed, operation.Token), operation.Token);
+            operation.Token.ThrowIfCancellationRequested();
+            if (_disposed || revision != _revision) return;
+            try { RequireEditable(); requireIdle?.Invoke(); }
+            catch (InvalidOperationException) { return; }
+            ApplyInventory(plugins.Activate(inventory));
+        }
+        finally { _packOperation = null; }
+    }
+
+    internal void ApplyInventory(GamePackInventory inventory)
+    {
+        _packs = inventory.Packs;
+        _packErrors = inventory.Errors;
+        _history = inventory.Deferred;
+        _historyLoad = null;
+    }
+
+    internal async Task EnsureHistoryAsync(CancellationToken cancellation)
+    {
+        while (!_history.IsEmpty && !_disposed)
+        {
+            var previous = new GamePackInventory(_packs, _packErrors) { Deferred = _history };
+            var load = _historyLoad ??= Task.Run(() => previous.Resolve(cancellation), cancellation);
+            try
+            {
+                var complete = await load;
+                cancellation.ThrowIfCancellationRequested();
+                // An import or update may have replaced the inventory while the hashes were being checked.
+                if (!_disposed && _historyLoad == load && previous.Packs == _packs) ApplyInventory(complete);
+            }
+            finally { if (_historyLoad == load) _historyLoad = null; }
+        }
+    }
+
+    internal sealed record StartupProfiles(ProfileStore Store, IReadOnlyList<StudioProfile> Profiles, string? Error);
+
+    internal static Task<StartupProfiles> ReadProfilesAsync(CancellationToken cancellation) => Task.Run(() =>
+    {
+        using var timing = BenchmarkTrace.Measure("profiles.read");
+        var store = new ProfileStore(DesktopEnvironment.DataDirectory("ControllerProfiles"));
+        try { return new StartupProfiles(store, store.LoadAll(cancellation), null); }
+        catch (Exception error) when (error is not OperationCanceledException)
+        { return new StartupProfiles(store, [], error.Message); }
+    }, cancellation);
+
+    internal DesktopControllerService(WindowId owner, StartupProfiles startup, GamePackInventory inventory, Func<StudioRuntime?> runtime, Func<Task> stopAll, Func<string, Task>? importPackModel = null, Func<IReadOnlyList<IGameControllerPlugin>>? gamePlugins = null)
     {
         _owner = owner; _runtime = runtime; _stopAll = stopAll; _importPackModel = importPackModel; _gamePlugins = gamePlugins ?? (() => []);
-        _store = new ProfileStore(DesktopEnvironment.DataDirectory("ControllerProfiles"));
+        _store = startup.Store;
         _deadzone = _store.LoadStickDeadzone();
         _feedbackSettings = _store.LoadFeedbackSettings();
         _coPilotSettings = _store.LoadCoPilotSettings();
-        try { _packs = _packLibrary.LoadAll(out _packErrors); }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException) { _packErrors = [error.Message]; }
+        ApplyInventory(inventory);
         try
         {
-            _profiles = _store.MigrateLuaProfiles();
+            using var timing = BenchmarkTrace.Measure("profiles.migrate");
+            if (startup.Error != null) throw new InvalidDataException(startup.Error);
+            _profiles = _store.MigrateLoadedProfiles(startup.Profiles);
             if (_profiles.Count == 0) { _store.Save(_active); _profiles = [_active]; }
-            _persisted = _profiles.FirstOrDefault(profile => profile.Id == _store.LoadSelectedId()) ?? _profiles[0];
+            var selected = _store.LoadSelectedId();
+            _persisted = _profiles.FirstOrDefault(profile => profile.Id == selected) ?? _profiles[0];
             _active = _persisted with { ScriptsEnabled = false };
         }
         catch (Exception error)
@@ -103,6 +183,14 @@ internal sealed class DesktopControllerService : IDesktopModule
             _notice = "Some saved setups could not be read. Existing files were kept: " + error.Message;
         }
     }
+
+    internal object HomeState() => new
+    {
+        activeProfile = new { _active.Id, _active.Name },
+        controls = ControlMap.All.Select(control => new { id = EnumName(control), label = ControlLabel(control), mask = (uint)control }),
+        driverAvailable = VirtualMicDriver.IsAvailable,
+        status = GetStatus(workspace: true)
+    };
 
     public object GetState() => new
     {
@@ -139,9 +227,14 @@ internal sealed class DesktopControllerService : IDesktopModule
             maximumLuaScripts = LuaControllerScript.MaxScripts, maximumSourceLength = LuaControllerScript.MaxSourceLength }
     };
 
-    public object GetStatus()
+    public object GetStatus() => GetStatus(workspace: false);
+
+    internal object GetStatus(bool workspace)
     {
         var runtime = _runtime();
+        var navigation = runtime?.NavigationStatus;
+        // The clock is used to time switch presses only while controller scanning is enabled.
+        if (workspace && navigation is { Enabled: false }) navigation = navigation with { NowMs = 0 };
         var sample = runtime?.Latest;
         var recording = runtime?.Recording;
         return new
@@ -151,13 +244,14 @@ internal sealed class DesktopControllerService : IDesktopModule
             input = sample?.Input.State ?? default, output = sample?.Output ?? default,
             outputActive = runtime?.HasOutput == true, scriptsEnabled = runtime?.ScriptsEnabled == true,
             isStarting = _outputTask is { IsCompleted: false }, outputStatus = sample?.OutputStatus ?? "Controller output is off.",
-            macro = sample?.Macro, meanPollMs = sample?.MeanPollMs, p95PollMs = sample?.P95PollMs, p99PollMs = sample?.P99PollMs,
+            macro = sample?.Macro, meanPollMs = workspace ? null : sample?.MeanPollMs,
+            p95PollMs = workspace ? null : sample?.P95PollMs, p99PollMs = workspace ? null : sample?.P99PollMs,
             paddles = sample?.Input.HeldPaddles ?? PaddleButtons.None, paddlePulse = sample?.PaddlePulse ?? 0,
             lastPaddles = sample?.LastPaddles ?? PaddleButtons.None, supportsEliteKeypad = sample?.Input.IsPaddleInterfacePresent == true,
             visibleControls = sample?.VisibleControls ?? 0,
             supportsBackgroundInput = sample?.Input.SupportsBackgroundInput == true,
             training = runtime?.IsVisionTrainingRecording == true,
-            navigation = runtime?.NavigationStatus,
+            navigation,
             feedback = runtime?.FeedbackStatus,
             coPilot = new { enabled = runtime?.CoPilotSettings.Enabled == true,
                 primaryConnected = sample?.Input.PrimaryConnected == true,
@@ -233,14 +327,23 @@ internal sealed class DesktopControllerService : IDesktopModule
                         if (installed is not null)
                         {
                             if (installed.ManifestSha256 != validated.ManifestSha256) throw new InvalidDataException("This pack/version already exists with another hash. Use a new version.");
-                            return installed;
+                            // The installed bytes may have changed without changing the manifest or timestamp.
+                            var current = GamePackDefinition.Read(Path.Combine(installed.DirectoryPath, "pack.json"));
+                            if (current.ManifestSha256 != validated.ManifestSha256)
+                                throw new InvalidDataException("The installed manifest changed. Refresh the library.");
+                            return current;
                         }
                         foreach (var asset in validated.Manifest.Assets.Where(asset => asset.Kind == GamePackAssetKind.VisionManifest))
                             _ = EliteScriptStudio.Vision.VisionModelManifest.Read(validated.ResourcePath(asset));
-                        return _packLibrary.Import(chosen.Path, packCancellation.Token);
+                        return _packLibrary.Import(validated, packCancellation.Token);
                     }, packCancellation.Token);
                     CheckRevision(packRevision); packCancellation.Token.ThrowIfCancellationRequested();
-                    _packs = [.. _packs.Where(pack => pack.Manifest.Id != importedPack.Manifest.Id || pack.Manifest.Version != importedPack.Manifest.Version), importedPack];
+                    // Invalidate any in-flight history check, including an older entry
+                    // with the same identity, before exposing the newly verified bytes.
+                    var imported = importedPack.Manifest;
+                    _historyLoad = null;
+                    _history = [.. _history.Where(p => p.Id != imported.Id || p.Version != imported.Version)];
+                    _packs = [.. _packs.Where(pack => pack.Manifest.Id != imported.Id || pack.Manifest.Version != imported.Version), importedPack];
                     _notice = "Game pack imported. Review its resources and tuning before creating a setup. Nothing was activated.";
                 }
                 finally { _packOperation = null; }
@@ -602,6 +705,7 @@ internal sealed class DesktopControllerService : IDesktopModule
         RequireEditable(); var migrated = LuaProfileMigration.Convert(profile); if (!ReferenceEquals(migrated, profile)) _store.Save(migrated); profile = migrated; profile.Validate();
         _persisted = profile;
         _active = profile with { ScriptsEnabled = _runtime()?.ScriptsEnabled == true };
+        _packOperation?.Cancel();
         _runtime()?.Apply(_active); _store.SaveSelectedId(profile.Id); _revision++;
         RefreshProfiles(); _notice = "Using " + profile.Name + ".";
     }

@@ -32,8 +32,29 @@ jobs:
         run: ./scripts/Build-DesktopUi.ps1
       - name: Publish the base app
         run: dotnet publish ./src/AccessRelayStudio/AccessRelayStudio.csproj -c Release -o ./artifacts/Run
+      - name: Build the experimental chooser outside the release
+        run: dotnet publish ./tools/desktop/LaunchChooser/LaunchChooser.csproj -c Release -o ./artifacts/LaunchChooser
+      - name: Build the desktop measurement tools outside the release
+        shell: pwsh
+        run: |
+          dotnet build ./tools/desktop/Benchmarks/DesktopBenchmarks.csproj -c Release
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          dotnet build ./tools/desktop/PlayerExperiment/PlayerExperiment.csproj -c Release
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          foreach ($tool in Get-ChildItem ./tools/desktop,./tools/desktop/Benchmarks -Filter '*.ps1' -File) {
+            $tokens = $errors = $null
+            $null = [Management.Automation.Language.Parser]::ParseFile($tool.FullName, [ref]$tokens, [ref]$errors)
+            if ($errors) { throw "$($tool.Name) $($errors.Message)" }
+          }
+          foreach ($tool in Get-ChildItem ./tools/desktop,./tools/desktop/Benchmarks -Filter '*.cjs' -File) {
+            node --check $tool.FullName
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+      - name: Check desktop upgrade assets and chooser packaging
+        shell: pwsh
+        run: ./tools/desktop/Benchmarks/Test-Release.ps1 -Directory ./artifacts/Run -ChooserDirectory ./artifacts/LaunchChooser
       - name: Check compiled engine, runtime and desktop boundaries
-        run: dotnet run --project ./tools/architecture/Verification/ProjectBoundaryVerification.csproj -c Release -- ./artifacts/Run/AccessRelayStudio.Engine.dll ./artifacts/Run/AccessRelayStudio.Runtime.dll ./artifacts/Run/AccessRelayStudio.dll ./artifacts/Run/AccessRelayStudio.Application.dll
+        run: dotnet run --project ./tools/architecture/Verification/ProjectBoundaryVerification.csproj -c Release -- ./artifacts/Run/AccessRelayStudio.Engine.dll ./artifacts/Run/AccessRelayStudio.Runtime.dll ./artifacts/Run/AccessRelayStudio.dll ./artifacts/Run/AccessRelayStudio.Application.dll ./artifacts/LaunchChooser/AccessRelayChooser.dll
       - name: Check published desktop and worker assets
         shell: pwsh
         run: |
@@ -62,6 +83,12 @@ jobs:
           }
       - name: Check controller logic and profiles
         run: dotnet run --project ./src/AccessRelayStudio/Verification/Verification.csproj -c Release
+      - name: Check input lifetime, neutral shutdown and device wake
+        shell: pwsh
+        run: |
+          dotnet run --project ./src/AccessRelayStudio/WindowsVerification/WindowsVerification.csproj -c Release -- --input-lifetime
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          dotnet run --project ./src/AccessRelayStudio/WindowsVerification/WindowsVerification.csproj -c Release --no-build -- --idle-wake
       - name: Check direct Xbox frame and input paths
         run: dotnet run --project ./src/AccessRelayStudio/WindowsVerification/WindowsVerification.csproj -c Release -- --direct-stream
       - name: Check actual D3D11 RGB shader parity and GPU frame ownership

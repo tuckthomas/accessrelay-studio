@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text.Json;
+using System.Text.Json.Serialization.Metadata;
 using EliteScriptStudio.Core;
 using EliteScriptStudio.Output;
 using EliteScriptStudio.Vision;
@@ -8,7 +9,7 @@ using static EliteScriptStudio.RemotePlay.GStreamerNative;
 
 namespace EliteScriptStudio.RemotePlay;
 
-internal sealed class GStreamerPeer : IDecodedVideoTrack, IXboxInputChannel
+internal sealed partial class GStreamerPeer : IDecodedVideoTrack, IXboxInputChannel
 {
     private readonly object _gate = new();
     private readonly MessageHandler _messageHandler;
@@ -23,6 +24,8 @@ internal sealed class GStreamerPeer : IDecodedVideoTrack, IXboxInputChannel
     private nint _before, _after, _decodedPad, _observationValve, _decodedAudio;
     private readonly XboxStatsCollector _stats = new();
     private readonly MessageHandler _beforeDecode, _afterDecode;
+    private readonly MessageHandler? _audioTiming;
+    private nuint _audioHandler;
     private int _ack;
     private long _acceptedWrites, _rejectedWrites;
     private readonly double[] _writeMs = new double[256];
@@ -41,23 +44,30 @@ internal sealed class GStreamerPeer : IDecodedVideoTrack, IXboxInputChannel
 
     // decodebin chooses the installed decoder. These bounded queues keep presentation
     // and CPU analysis independent; local console audio uses the default audio sink.
+    // No implementations are compiled into the shipping runtime.
+    static partial void ConfigureTestAudio(ref string decoder, ref string sink);
+    static partial void CheckTestAudio(nint buffer);
+
     private static string PlaybackPipeline(bool present, string conversion)
     {
         string screen = present ? "autovideosink" : "fakesink", audio = present ? "autoaudiosink" : "fakesink";
+        string opus = "opusdec";
+        ConfigureTestAudio(ref opus, ref audio);
         return "webrtcbin name=peer bundle-policy=max-bundle latency=25 " +
             "rtph264depay name=videoInput ! h264parse ! video/x-h264,alignment=au ! identity name=beforedecode ! decodebin ! identity name=afterdecode ! tee name=video " +
             "video. ! queue leaky=downstream max-size-buffers=1 ! valve name=observation drop=true drop-mode=forward-sticky-events ! " +
             conversion + " ! video/x-raw,format=BGRA ! appsink name=frames max-buffers=1 drop=true sync=false async=false " +
             $"video. ! queue leaky=downstream max-size-buffers=1 ! videoconvert ! {screen} sync=false " +
-            $"rtpopusdepay name=audioInput ! opusdec ! identity name=decodedAudio signal-handoffs=false ! audioconvert ! audioresample ! {audio} name=speakers sync=false";
+            $"rtpopusdepay name=audioInput ! {opus} ! identity name=decodedAudio signal-handoffs=false ! audioconvert ! audioresample ! {audio} name=speakers sync=false";
     }
 
     internal GStreamerPeer(bool present = true, Action<string>? trace = null) : this(present, trace, 0) { }
 
-    internal GStreamerPeer(bool present, Action<string>? trace, nint playbackWindow, bool forceCpu = false)
+    internal GStreamerPeer(bool present, Action<string>? trace, nint playbackWindow, bool forceCpu = false, GStreamerTiming? timing = null)
     {
         _trace = trace;
         Initialize();
+        timing?.Mark("initialized");
         _padAdded = (_, pad, _) =>
         {
             if (gst_pad_get_direction(pad) != 1) return;
@@ -93,7 +103,7 @@ internal sealed class GStreamerPeer : IDecodedVideoTrack, IXboxInputChannel
             finally { g_free(name); }
         };
         _beforeDecode = (_, buffer, _) => _stats.Frame(buffer, false);
-        _afterDecode = (_, buffer, _) => _stats.Frame(buffer, true);
+        _afterDecode = (_, buffer, _) => { _stats.Frame(buffer, true); timing?.Video(buffer); };
         _messageHandler = (_, text, _) =>
         {
             try
@@ -108,7 +118,10 @@ internal sealed class GStreamerPeer : IDecodedVideoTrack, IXboxInputChannel
         };
         try
         {
-            _pipeline = gst_parse_launch(PlaybackPipeline(present, XboxObservationConversion.Select(forceCpu, trace, out _gpuColorRoute)), out var error);
+            string conversion = XboxObservationConversion.Select(forceCpu, trace, out _gpuColorRoute);
+            timing?.Mark("conversion");
+            _pipeline = gst_parse_launch(PlaybackPipeline(present, conversion), out var error);
+            timing?.Mark("parsed");
             if (error != 0 || _pipeline == 0) throw Error(error, "GStreamer requires WebRTC, NICE, H.264, Opus, playback and app plugins. Install its complete x64 runtime.");
             _elementHandler = ConnectElement(_pipeline, "deep-element-added", _elementAdded, 0, 0, 0);
             _peer = gst_bin_get_by_name(_pipeline, "peer"); _sink = gst_bin_get_by_name(_pipeline, "frames"); _bus = gst_element_get_bus(_pipeline);
@@ -131,9 +144,16 @@ internal sealed class GStreamerPeer : IDecodedVideoTrack, IXboxInputChannel
             _decodedPad = gst_element_get_static_pad(_after, "src"); _observationValve = gst_bin_get_by_name(_pipeline, "observation");
             _colorRoutes = gst_bin_get_by_name(_pipeline, "colorRoutes");
             _decodedAudio = gst_bin_get_by_name(_pipeline, "decodedAudio");
+            if (timing != null)
+            {
+                _audioTiming = (_, buffer, _) => { timing.Audio(buffer); CheckTestAudio(buffer); };
+                _audioHandler = g_signal_connect_data(_decodedAudio, "handoff", _audioTiming, 0, 0, 0);
+                gst_util_set_object_arg(_decodedAudio, "signal-handoffs", "true");
+            }
             _beforeHandler = g_signal_connect_data(_before, "handoff", _beforeDecode, 0, 0, 0);
             _afterHandler = g_signal_connect_data(_after, "handoff", _afterDecode, 0, 0, 0);
             if (gst_element_set_state(_pipeline, 2) == 0) throw new InvalidOperationException("GStreamer could not initialize its media devices.");
+            timing?.Mark("devices");
             // WebRTC Opus uses a two-channel RTP mapping even when the source plays mono (RFC 7587).
             AddTrack("application/x-rtp,media=audio,encoding-name=OPUS,clock-rate=48000,encoding-params=(string)2,payload=111");
             AddTrack("application/x-rtp,media=video,encoding-name=H264,clock-rate=90000,payload=96,packetization-mode=(string)1,profile-level-id=(string)42e02a,level-asymmetry-allowed=(string)1");
@@ -267,9 +287,9 @@ internal sealed class GStreamerPeer : IDecodedVideoTrack, IXboxInputChannel
         Get(channel, "ready-state", out int state, 0); return state == 2;
     }
 
-    private static void Send(nint channel, object message)
+    private static void Send<T>(nint channel, T message, JsonTypeInfo<T> type)
     {
-        if (!Open(channel) || gst_webrtc_data_channel_send_string_full(channel, JsonSerializer.Serialize(message), 0) == 0)
+        if (!Open(channel) || gst_webrtc_data_channel_send_string_full(channel, JsonSerializer.Serialize(message, type), 0) == 0)
             throw new IOException("The Xbox control channel could not accept a message.");
     }
 
@@ -278,29 +298,32 @@ internal sealed class GStreamerPeer : IDecodedVideoTrack, IXboxInputChannel
         if (!CheckTransport()) return false;
         if (!_handshakeSent && Open(_message))
         {
-            Send(_message, new { type = "Handshake", version = "messageV1", id = Guid.NewGuid().ToString(), cv = "0" });
+            Send(_message, new Handshake("Handshake", "messageV1", Guid.NewGuid().ToString(), "0"), GStreamerMessages.Default.Handshake);
             _handshakeSent = true;
             _trace?.Invoke("Xbox message handshake sent.");
         }
         if (!_authorized && Volatile.Read(ref _ack) != 0 && Open(_control) && Open(_input))
         {
-            Send(_control, new { message = "authorizationRequest", accessKey = "4BDB3609-C1F1-4195-9B37-FEFF45DA8B8E" });
+            Send(_control, new Authorization("authorizationRequest", "4BDB3609-C1F1-4195-9B37-FEFF45DA8B8E"), GStreamerMessages.Default.Authorization);
             SendGamepad(false);
-            Config("/streaming/systemUi/configuration", new { version = new[] { 0, 2, 0 }, systemUis = Array.Empty<int>() });
-            Config("/streaming/characteristics/orientationchanged", new { orientation = 0 });
-            Config("/streaming/characteristics/touchinputenabledchanged", new { touchInputEnabled = false });
-            Config("/streaming/characteristics/clientdevicecapabilities", new { });
-            Config("/streaming/characteristics/dimensionschanged", new { horizontal = 1920, vertical = 1080, preferredWidth = 1920, preferredHeight = 1080,
-                safeAreaLeft = 0, safeAreaTop = 0, safeAreaRight = 1920, safeAreaBottom = 1080, supportsCustomResolution = true });
+            var json = GStreamerMessages.Default;
+            Config("/streaming/systemUi/configuration", JsonSerializer.Serialize(new SystemUiConfig([0, 2, 0], []), json.SystemUiConfig));
+            Config("/streaming/characteristics/orientationchanged", JsonSerializer.Serialize(new OrientationConfig(0), json.OrientationConfig));
+            Config("/streaming/characteristics/touchinputenabledchanged", JsonSerializer.Serialize(new TouchConfig(false), json.TouchConfig));
+            Config("/streaming/characteristics/clientdevicecapabilities", "{}");
+            Config("/streaming/characteristics/dimensionschanged", JsonSerializer.Serialize(
+                new DimensionsConfig(1920, 1080, 1920, 1080, 0, 0, 1920, 1080, true), json.DimensionsConfig));
             _writer = new XboxStreamControllerOutput(this);
             if (!_writer.IsAvailable) throw new IOException("The Xbox input channel rejected setup.");
-            Send(_control, new { message = "videoKeyframeRequested", ifrRequested = true });
+            Send(_control, new Keyframe("videoKeyframeRequested", true), json.Keyframe);
             _authorized = true;
         }
         return _authorized;
     }
-    private void Config(string target, object value) => Send(_message, new { type = "Message", target, id = Guid.NewGuid().ToString(), cv = "", content = JsonSerializer.Serialize(value) });
-    private void SendGamepad(bool added) => Send(_control, new { message = "gamepadChanged", gamepadIndex = 0, wasAdded = added });
+    private void Config(string target, string content) => Send(_message,
+        new StreamConfig("Message", target, Guid.NewGuid().ToString(), "", content), GStreamerMessages.Default.StreamConfig);
+    private void SendGamepad(bool added) => Send(_control,
+        new GamepadChange("gamepadChanged", 0, added), GStreamerMessages.Default.GamepadChange);
 
     internal bool CheckTransport()
     {
@@ -450,21 +473,8 @@ internal sealed class GStreamerPeer : IDecodedVideoTrack, IXboxInputChannel
         }
         var stats = WithPromise("get-stats", 0, _stats.Sample, ct) with { VideoDecoder = Volatile.Read(ref _decoderName), VideoMemory = videoMemory, ColorConversion = conversion,
             ControllerStateChanges = _writer?.StateChanges ?? 0 };
-        nint renderer = Volatile.Read(ref _renderer);
-        if (renderer != 0)
-        {
-            GetPointer(renderer, "stats", out var presentation, 0);
-            if (presentation != 0)
-            {
-                try
-                {
-                    if (gst_structure_get_uint64(presentation, "rendered", out var rendered) != 0 &&
-                        gst_structure_get_uint64(presentation, "dropped", out var dropped) != 0)
-                        stats = stats with { RenderedFrames = rendered, RenderDroppedFrames = dropped };
-                }
-                finally { gst_structure_free(presentation); }
-            }
-        }
+        var (rendered, dropped) = Presentation();
+        if (rendered.HasValue) stats = stats with { RenderedFrames = rendered, RenderDroppedFrames = dropped };
         GetPointer(_decodedAudio, "stats", out nint audio, 0);
         if (audio != 0)
         {
@@ -486,6 +496,21 @@ internal sealed class GStreamerPeer : IDecodedVideoTrack, IXboxInputChannel
         }
         Volatile.Write(ref _latest, stats.Reading);
         return stats;
+    }
+
+    internal (ulong? Rendered, ulong? Dropped) Presentation()
+    {
+        nint renderer = Volatile.Read(ref _renderer);
+        if (renderer == 0) return default;
+        GetPointer(renderer, "stats", out var presentation, 0);
+        if (presentation == 0) return default;
+        try
+        {
+            if (gst_structure_get_uint64(presentation, "rendered", out var rendered) != 0 &&
+                gst_structure_get_uint64(presentation, "dropped", out var dropped) != 0) return (rendered, dropped);
+            return default;
+        }
+        finally { gst_structure_free(presentation); }
     }
 
     internal void PullFrame()
@@ -573,6 +598,7 @@ internal sealed class GStreamerPeer : IDecodedVideoTrack, IXboxInputChannel
         if (_padHandler != 0) g_signal_handler_disconnect(_peer, _padHandler);
         if (_beforeHandler != 0) g_signal_handler_disconnect(_before, _beforeHandler);
         if (_afterHandler != 0) g_signal_handler_disconnect(_after, _afterHandler);
+        if (_audioHandler != 0) g_signal_handler_disconnect(_decodedAudio, _audioHandler);
         if (_handler != 0) g_signal_handler_disconnect(_message, _handler);
         foreach (var obj in new[] { _renderer, _colorRoutes, _videoPad, _audioPad, _before, _after, _decodedPad, _observationValve, _decodedAudio, _bus, _control, _input, _message, _sink, _peer, _pipeline })
             if (obj != 0) gst_object_unref(obj);
