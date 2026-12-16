@@ -34,6 +34,7 @@ internal static partial class WindowsObserver
     [DllImport("user32")] internal static extern bool IsWindowVisible(nint window);
     [DllImport("user32")] internal static extern bool IsIconic(nint window);
     [DllImport("user32")] private static extern nint GetForegroundWindow();
+    internal static bool IsForeground(nint window) => window != 0 && GetForegroundWindow() == window;
     [DllImport("user32")] private static extern int GetWindowThreadProcessId(nint window, out int pid);
     [DllImport("user32")] private static extern bool PostMessageW(nint window, int message, nint key, nint data);
     [DllImport("user32")] private static extern bool GetGUIThreadInfo(int thread, ref GuiInfo info);

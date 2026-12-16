@@ -192,11 +192,70 @@ tray setting when measuring close with minimize-to-tray off.
 The tool polls for children and pins their handles. Processes born and gone
 between snapshots can be missed. Inspect unexpected processes, exit codes and
 any ambiguous or unreadable PIDs. Window visibility does not prove lack of
-occlusion. First visible, visible content, focus and exit are separate observations.
-Close starts at WM_CLOSE, with a 30 second host timeout. Verification has no
+occlusion. The idle CSV records whether the measured window itself held
+foreground at baseline and at each one-second endpoint. The run summary
+counts foreground endpoints out of 120. Blank means unavailable on an
+earlier observer. This records no details of other windows. Inspect the
+counts before comparing runs. No focus is requested by the sampler.
+First visible, visible content, focus and exit are separate observations.
+Close starts at WM_CLOSE, with a 30 second host timeout. An early host
+exit is a failed launch. The observer reads its pinned process handles and
+checks for survivors for five more seconds. The close fields stay blank.
+`HostExitMs` starts at launch. `HostExitedAfterMs` starts at the close request.
+`RecheckedAfterHostExit` identifies runs with a five-second recheck.
+Older early failures lack this evidence. Verification has no
 unsaved-work prompts in the idle scenario. The initial pilot did not measure
 GPU resources or streaming. Use the separate checks below. The harness never
 requests a reboot, interacts with a tray menu or changes a channel.
+
+## Matched installed Xbox Insiders and Studio
+
+Use this series only after **Insiders Build** has been independently
+confirmed on this PC. Check the package version again in the app.
+Record the current tray preference. A fresh-host series requires
+minimize-to-tray off and both hosts closed through their normal controls.
+Restore the original preference and window state afterwards. The scripts
+do not change these settings, sign in, enroll or update either app.
+
+```powershell
+$tools = './tools/desktop/Benchmarks'
+$trial = @{InsidersVersion=$confirmedVersion; Candidate=$candidateExe; Control=$shippingExe}
+& "$tools/Measure-InsidersComparison.ps1" @trial -Scenario warm -Blocks 30 -Batch direct
+& "$tools/Measure-InsidersComparison.ps1" @trial -Scenario idle -Blocks 5 -Batch visible
+```
+
+Use the same initial activation for both products. For each launch, bring
+only that product's unique new window to the front once. A warm block
+alternates one new Xbox host and full Studio. The Xbox profile is the
+returning Home account. Studio uses the isolated 15-pack profile and the
+foreground check below. Idle blocks rotate Xbox before or after one
+three-build Studio block. Each program gets the same 60 s to settle
+and 120 s of observation. A pre-existing Xbox tray or background helper
+can remain only if already present at launch. Any missing foreground
+action, ownership issue or unexpected exit stops the series for review.
+
+For a series without interruptions use the following reports. After an
+interruption retain all attempts. Investigate each one, and for a lost
+activation before a key, repeat the entire block with a new batch name
+and `-FirstBlock`. Never filter out product failures.
+
+```powershell
+$raw = 'artifacts/benchmarks/runs'
+$dest = 'artifacts/benchmarks'
+& "$tools/Summarize.ps1" -Directory "$raw/direct" -Csv "$dest/direct.csv"
+& "$tools/Verify-Cycles.ps1" -Directory "$raw/direct" -Scenario warm -Label full -Expected 30 -RequireKeyboard
+& "$tools/Compare-Insiders.ps1" -Scenario warm -Blocks 30 -InsidersVersion $confirmedVersion -XboxCsv "$dest/direct.csv" -StudioCsv "$dest/direct.csv"
+& "$tools/Summarize.ps1" -Directory "$raw/visible" -Csv "$dest/insiders.csv" -IdleCsv "$dest/insiders-seconds.csv"
+$trios = 1..5 | ForEach-Object { "$raw/visible-studio-$_" }
+& "$tools/Export-StudioMatrix.ps1" -Directory $trios -Prefix "$dest/studio" -Blocks 5
+& "$tools/Compare-Insiders.ps1" -Scenario idle -Blocks 5 -InsidersVersion $confirmedVersion -XboxCsv "$dest/insiders.csv" -StudioCsv "$dest/studio-runs.csv"
+```
+
+A positive difference means Studio used less of the measured resource
+or took less time. Use percentage points for CPU and bytes for memory.
+`LastNewExitAfterMs` is relative to the close request and excludes
+pre-existing processes. The separate `ShutdownMs` field stays empty
+when the complete package has not exited.
 
 ## Matched Studio releases and profiles
 
@@ -260,6 +319,11 @@ $dirs = @('artifacts/benchmarks/runs/warm30', 'artifacts/benchmarks/runs/warmRet
 
 The attempts file links each ID to its batch, block and selection. Only a
 guarded interruption before sending a key can be excluded automatically.
+For a confirmed early crash, review the local event and build identity.
+Include every batch and pass the exact failed ID to `-ReviewedEarlyExit`.
+This permits a complete replacement block for timing only. It never
+changes the observed outcome. Report product failure rates over all
+attempts as well as the distributions for complete blocks.
 The audit checks the rotation, build labels, exits and five-second
 residual recheck. It writes the selected runs, per-build summaries,
 exit totals, paired estimates and, for idle runs, the interval data.
@@ -527,12 +591,20 @@ $check = './tools/desktop/Benchmarks/Verify-ConcurrentStartup.ps1'
 & $check -Studio $candidateExe -Pairs 10
 & $check -Studio $candidateExe -Single -ReuseProfile -Pairs 6
 & $check -Studio $candidateExe -SharedProfile -Pairs 2
+$ages = @(0,800,1200,1600,800,1600,0,1200,1200,0,1600,800,1600,1200,800,0)
+& $check -Studio $candidateExe -Single -Pairs $ages.Count -FrameAgeMs $ages
 ```
 
 The first case opens independent windows together. The second reuses
 one profile across launches. The third waits until the first window has
 a usable editor, opens another on the same cache, then checks that closing
 the first leaves the other responsive. Shared helpers count against the
-last client. For an older verification build without the startup dispatch
+last client. The fourth series varies the earliest close request relative to
+`desktop.firstFrame` in fresh profiles. Zero requests close once the harness
+has identified the browser. Record the actual age from `desktop.close.accepted`
+minus `desktop.firstFrame` on the monotonic clock. All delays inside Studio
+count toward shutdown, including any time before the controller closes.
+
+For an older verification build without the startup dispatch
 and release markers use `-Prior`. The five-second check still applies.
 An additional wait captures actual late exits without clearing failures.

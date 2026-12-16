@@ -12,7 +12,11 @@ internal sealed record Lifetime(int Pid, int Parent, string Name, DateTime Creat
 }
 
 internal record Sample(double Ms, string Phase, long? PrivateWs, long? PrivateCommit, long CpuTicks, int Count,
-    long? HostWs, bool Visible, long? ResidentWs);
+    long? HostWs, bool Visible, long? ResidentWs)
+{
+    // A visible non-minimized window may still be covered. Only track our own foreground state.
+    public bool? Foreground { get; set; }
+}
 internal sealed class ProcessTree(Run run, List<Row> before) : IDisposable
 {
     private readonly HashSet<int> _existing = before.Select(p => p.Pid).ToHashSet();

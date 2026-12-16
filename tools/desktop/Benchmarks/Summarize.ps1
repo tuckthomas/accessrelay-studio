@@ -59,6 +59,7 @@ $rows = foreach ($file in Get-ChildItem -LiteralPath $Directory -Filter '*.json'
     # Initial calibration did not capture browser exit codes. Exclude an early browser loss even on a clean host exit.
     $browser = $r.Processes | Where-Object Pid -eq $r.Browser
     $launched = @($r.Processes | Where-Object Owner -ne 'resident')
+    $rechecked = $null -ne $r.HostExitMs -and $r.Samples.Count -gt 0 -and $r.Samples[-1].Ms -ge ($r.HostExitMs + 5000)
     $outcome = $r.Outcome
     if ($outcome -in 'success','resident','close-timeout' -and $browser -and $null -ne $browser.ExitMs -and
         ($browser.ExitMs -lt $r.CloseMs -or ($null -ne $browser.ExitCode -and $browser.ExitCode -ne 0) -or
@@ -147,6 +148,7 @@ $rows = foreach ($file in Get-ChildItem -LiteralPath $Directory -Filter '*.json'
             $idleRows.Add([pscustomobject]@{
                 Id = $r.Id
                 ElapsedMs = Get-RoundedValue ($point.Ms - $start.Ms)
+                Foreground = $point.Foreground
                 CpuTicks = $point.CpuTicks - $start.CpuTicks
                 LogicalCpus = $r.LogicalCpus
                 Count = $point.Count
@@ -183,6 +185,8 @@ $rows = foreach ($file in Get-ChildItem -LiteralPath $Directory -Filter '*.json'
         InteractiveMs = Get-RoundedValue $r.InteractiveMs
         LaunchPeakBytes = if ($usable) { ($startup | Measure-Object PrivateWs -Maximum).Maximum }
         IdleSamples = $idle.Count
+        IdleForegroundSamples = if ($fullIdle -and $null -ne $start.Foreground -and
+            !($idle | Where-Object { $null -eq $_.Foreground })) { @($idle | Where-Object Foreground).Count }
         ProbePrivateWsBytes = if ($shortProbe) { Get-Median $idle.PrivateWs }
         ProbeCpuPct = if ($shortProbe) {
             Get-RoundedValue (100 * ($idle[-1].CpuTicks - $start.CpuTicks) / 10000 / ($idle[-1].Ms - $start.Ms) / $r.LogicalCpus)
@@ -194,8 +198,10 @@ $rows = foreach ($file in Get-ChildItem -LiteralPath $Directory -Filter '*.json'
         IdleCpuPct = if ($fullIdle) {
             Get-RoundedValue (100 * ($idle[-1].CpuTicks - $start.CpuTicks) / 10000 / ($idle[-1].Ms - $start.Ms) / $r.LogicalCpus)
         }
-        WindowGoneAfterMs = if ($null -ne $r.WindowGoneMs) { Get-RoundedValue ($r.WindowGoneMs - $r.CloseMs) }
-        HostExitedAfterMs = if ($null -ne $r.HostExitMs) { Get-RoundedValue ($r.HostExitMs - $r.CloseMs) }
+        HostExitMs = Get-RoundedValue $r.HostExitMs
+        RecheckedAfterHostExit = $rechecked
+        WindowGoneAfterMs = if ($null -ne $r.CloseMs -and $null -ne $r.WindowGoneMs) { Get-RoundedValue ($r.WindowGoneMs - $r.CloseMs) }
+        HostExitedAfterMs = if ($null -ne $r.CloseMs -and $null -ne $r.HostExitMs) { Get-RoundedValue ($r.HostExitMs - $r.CloseMs) }
         LastNewExitAfterMs = if ($null -ne $r.CloseMs -and $null -ne $r.HostExitMs -and $launched.Count -and
             !($launched | Where-Object { $null -eq $_.ExitMs -or $_.ExitCode -ne 0 })) {
             Get-RoundedValue (($launched | Measure-Object ExitMs -Maximum).Maximum - $r.CloseMs)
@@ -203,7 +209,7 @@ $rows = foreach ($file in Get-ChildItem -LiteralPath $Directory -Filter '*.json'
         ShutdownMs = Get-RoundedValue $r.ShutdownMs
         Processes = $r.Processes.Count
         NonzeroExits = @($r.Processes | Where-Object { $null -ne $_.ExitCode -and $_.ExitCode -ne 0 }).Count
-        Residual = $r.Residual.Count
+        Residual = if ($null -ne $r.CloseMs -or $rechecked) { $r.Residual.Count }
         PreExistingResidual = @($r.Processes | Where-Object { $_.Owner -eq 'resident' -and $null -eq $_.ExitMs }).Count
         Unreadable = $r.Unreadable.Count
         Ambiguous = $r.Ambiguous.Count
@@ -220,7 +226,7 @@ if ($StartupCsv -and $startupRows.Count) { $startupRows | Export-Csv -NoTypeInfo
 if ($PagesCsv -and $pageRows.Count) { $pageRows | Export-Csv -NoTypeInformation -LiteralPath $PagesCsv }
 foreach ($group in $rows | Group-Object Build, Label, Profile, Scenario, Trace) {
     $success = @($group.Group | Where-Object Outcome -eq success)
-    foreach ($metric in 'VisibleMs','ContentMs','ForegroundWaitMs','InteractiveMs','LaunchPeakBytes','IdlePrivateWsBytes','IdleCpuPct','WindowGoneAfterMs','HostExitedAfterMs','LastNewExitAfterMs','ShutdownMs','Residual') {
+    foreach ($metric in 'VisibleMs','ContentMs','ForegroundWaitMs','InteractiveMs','LaunchPeakBytes','IdlePrivateWsBytes','IdleCommitBytes','IdleCpuPct','WindowGoneAfterMs','HostExitedAfterMs','LastNewExitAfterMs','ShutdownMs','Residual') {
         $valid = if ($metric -eq 'Residual') { $group.Group }
             elseif ($metric -eq 'ShutdownMs') { $success }
             else { $group.Group | Where-Object { $_.Outcome -eq 'success' -or $_.InteractiveVerified -or $_.IdleVerified } }

@@ -173,6 +173,7 @@ Sample Take(string phase)
     bool scan = Now() >= nextScan || phase is "idle" or "idle-start";
     if (scan) nextScan = Now() + 120;
     var sample = tree.Read(scan ? Snapshot() : [], Now(), phase, Visible());
+    if (phase is "idle-start" or "idle") sample.Foreground = IsForeground(window);
     gpu?.Observe(run, sample);
     return sample;
 }
@@ -339,6 +340,21 @@ finally
             if (run.ExitCode == null) run.Failure ??= "missing-host-exit";
             else if (run.ExitCode != 0) run.Failure = "nonzero-exit";
         }
+    }
+    else if (host != null && host.HasExited)
+    {
+        // WER can finish after our last launch sample. Retain the failed
+        // launch, exit code and residual check without inventing a close.
+        run.Failure ??= "early-exit";
+        var observed = Now();
+        do
+        {
+            var sample = Take("early-exit");
+            if (sample.Ms >= (run.HostExitMs ?? observed) + 5000) break;
+            Thread.Sleep(100);
+        } while (true);
+        run.ExitCode = run.Processes.FirstOrDefault(p => p.Pid == run.Host)?.ExitCode;
+        run.Residual = run.Processes.Where(p => p.ExitMs == null).Select(p => p.Pid).ToArray();
     }
     else run.Failure ??= "lost-host-before-close";
     if (run.Unreadable.Count != 0 || run.Ambiguous.Count != 0) run.Failure ??= "ownership-review";

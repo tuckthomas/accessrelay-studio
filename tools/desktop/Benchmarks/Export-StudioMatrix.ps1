@@ -4,7 +4,8 @@
 param(
     [Parameter(Mandatory)][string[]]$Directory,
     [Parameter(Mandatory)][string]$Prefix,
-    [Parameter(Mandatory)][ValidateRange(1,100)][int]$Blocks
+    [Parameter(Mandatory)][ValidateRange(1,100)][int]$Blocks,
+    [string[]]$ReviewedEarlyExit = @()
 )
 $ErrorActionPreference = 'Stop'
 $files = @(Get-ChildItem -LiteralPath $Directory -Filter '*.json' -File | Sort-Object Name)
@@ -42,6 +43,9 @@ foreach ($r in $rows) {
     $r | Add-Member -NotePropertyName Batch -NotePropertyValue $batchIds[$paths[$r.Id].DirectoryName]
     $r | Add-Member -NotePropertyName Selected -NotePropertyValue $false
 }
+if (@($rows | Where-Object { $_.Id -in $ReviewedEarlyExit -and $_.Outcome -eq 'early-exit' }).Count -ne $ReviewedEarlyExit.Count) {
+    throw 'Every reviewed early exit must match one failed attempt by ID.'
+}
 $expected = 1
 foreach ($group in $rows | Group-Object Batch,Block) {
     $trials = @($group.Group | Sort-Object { [int]$_.Order })
@@ -49,11 +53,18 @@ foreach ($group in $rows | Group-Object Batch,Block) {
     if ($last.Block -ne $expected -or $trials.Count -gt 3) { throw "Check the sequence near block $expected." }
     for ($j = 0; $j -lt $trials.Count; $j++) {
         $run = $trials[$j]
-        if ([int]$run.Order -ne (3 * ($expected - 1) + $j + 1) -or [int]$run.Unreadable -or [int]$run.Ambiguous -or
+        if ([int]$run.Order -ne (3 * ($expected - 1) + $j + 1)) { throw "Review order at block $expected." }
+        if ($j -eq $trials.Count - 1 -and $run.Outcome -eq 'early-exit' -and $run.Id -in $ReviewedEarlyExit -and
+            $run.KeyCount -eq '0' -and !$run.InteractiveMs -and !$run.ShutdownMs) { continue }
+        if ([int]$run.Unreadable -or [int]$run.Ambiguous -or
             [int]$run.NonzeroExits -or [int]$run.Residual -or $run.ExitCode -ne '0' -or
             ($run.Outcome -ne 'success' -and $j -ne $trials.Count - 1)) {
             throw "Review order, exit or ownership at block $expected."
         }
+    }
+    if ($last.Outcome -eq 'early-exit' -and $last.Id -in $ReviewedEarlyExit) {
+        Write-Warning "Counted a reviewed launch failure in block $expected, batch $($last.Batch). Repeat this entire block for timings."
+        continue
     }
     if ($scenario -eq 'warm' -and $last.Outcome -in 'interrupted','key-rejected' -and $last.KeyCount -eq '0' -and
         $last.InputGuard -ne 'dispatch') {

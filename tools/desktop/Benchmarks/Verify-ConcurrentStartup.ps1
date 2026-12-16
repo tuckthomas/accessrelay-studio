@@ -8,10 +8,15 @@ param(
     [switch]$Single,
     [switch]$ReuseProfile,
     [switch]$SharedProfile,
+    [ValidateRange(0,10000)][int[]]$FrameAgeMs,
     [string]$EvidenceRoot = (Join-Path $env:TEMP 'AccessRelay-StartupChecks')
 )
 $ErrorActionPreference = 'Stop'
 if ($Single -and $SharedProfile) { throw 'A shared profile requires two windows.' }
+$useFrameAge = $PSBoundParameters.ContainsKey('FrameAgeMs')
+if ($useFrameAge -and (!$Single -or $FrameAgeMs.Count -ne $Pairs)) {
+    throw 'Supply one first-frame age per single-window trial.'
+}
 $exe = (Resolve-Path -LiteralPath $Studio).Path
 $bin = Split-Path -Parent $exe
 if ([IO.Path]::GetFileName($exe) -ine 'AccessRelayStudio.exe' -or
@@ -99,6 +104,16 @@ for ($pair = 1; $pair -le $Pairs; $pair++) {
                 $item.Error = 'no-browser'
             }
         }
+        if ($useFrameAge -and $apps[0].Frame) {
+            # This is an experiment about the request time. It does not change
+            # the clock from accepted close to the final process exit.
+            $entry = Get-Content -LiteralPath $apps[0].Trace | ConvertFrom-Json |
+                Where-Object stage -eq 'desktop.firstFrame' | Select-Object -First 1
+            if (!$entry.ticks) { throw 'Missing first-frame timestamp.' }
+            $elapsed = [Diagnostics.Stopwatch]::GetElapsedTime([long]$entry.ticks).TotalMilliseconds
+            $left = $FrameAgeMs[$pair - 1] - $elapsed
+            if ($left -gt 0) { Start-Sleep -Milliseconds ([math]::Ceiling($left)) }
+        }
     } catch { $failure = $_ }
     finally {
         foreach ($item in $apps) {
@@ -162,6 +177,7 @@ for ($pair = 1; $pair -le $Pairs; $pair++) {
             }
             [pscustomobject]@{ Pair=$pair; Slot=$item.Slot; HostHash=$version; Queued=$item.Queued; Frame=$item.Frame
                 CloseRequested=$item.Requested; HostExit=$item.App.ExitCode; Error=$item.Error
+                RequestedFrameAgeMs=if ($useFrameAge) { $FrameAgeMs[$pair - 1] }
                 PairHelpers=$helpers.Count; NonzeroHelpers=$bad; ExitCodes=$exitCodes; ResidualAfter5s=$residual
                 LastBrowserAfterHostMs=$lag; Remaining=$remaining; Helpers=$owned.Count; OwnResidual=$ownResidual
                 ProfileReleased=$profileEvents -contains 'webview.released'; Shared=$profileEvents -contains 'webview.shared'
