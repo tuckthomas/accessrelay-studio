@@ -127,6 +127,8 @@ describe('dashboard controls and resource use', () => {
     expect(screen.getByRole('meter', { name: 'System RAM used' }).getAttribute('aria-valuenow')).toBe('50');
     expect(screen.getByText('Average 11.3% · Peak 12.5%')).toBeTruthy();
     expect(screen.getByText('8 logical processors')).toBeTruthy();
+    expect(screen.getByText('Threads (every 10 s)')).toBeTruthy();
+    expect(screen.getByText('24')).toBeTruthy();
     expect(screen.queryByRole('meter', { name: 'Video memory used' })).toBeNull();
   });
 });

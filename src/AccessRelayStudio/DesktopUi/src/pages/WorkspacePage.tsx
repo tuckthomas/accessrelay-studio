@@ -188,7 +188,7 @@ function ResourceUse({ panelRef, metrics, enabled, busy, onToggle }: { panelRef:
       <div className="resource-host"><div className="resource-status"><strong>Studio host process</strong></div>
         <dl className="resource-host-values"><div><dt>CPU · share of PC</dt><dd>{percent(metrics.appCpuPercent)}</dd></div>
           <div><dt>RAM in use</dt><dd>{bytes(metrics.appMemoryBytes)}</dd></div><div><dt>App memory allocated</dt><dd>{bytes(metrics.appPrivateBytes)}</dd></div>
-          <div><dt>Threads</dt><dd>{metrics.appThreadCount ?? '—'}</dd></div></dl></div>
+          <div><dt>Threads (every 10 s)</dt><dd>{metrics.appThreadCount ?? '—'}</dd></div></dl></div>
     </div>}
   </Card>;
 }

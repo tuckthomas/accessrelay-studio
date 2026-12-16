@@ -52,8 +52,6 @@ assert(['127.0.0.1', 'localhost'].includes(new URL(endpoint).hostname), 'Only a 
   try {
     const initial = await snapshot();
     assert(initial.settings.isVerification === true, 'Refusing to mutate a normal user-data session.');
-    await assert.rejects(command('vision.captureMode', { id: 'xbox' }), /does not access Xbox accounts/);
-    await assert.rejects(command('app.bootstrap', {}, 999), /protocol is not supported/);
     const relative = path.relative(dataRoot, path.resolve(initial.controller.profileDirectory));
     assert(relative && !relative.startsWith('..') && !path.isAbsolute(relative), 'The native data folder is outside the supplied isolated root.');
     safeSession = true;
@@ -101,6 +99,10 @@ assert(['127.0.0.1', 'localhost'].includes(new URL(endpoint).hostname), 'Only a 
       group('NBA 2.1.16, selected shot, correction, controller profile, deadzones, unbound Lua and inactive output.');
       return;
     }
+    // An older release can accept commands the new host refuses. Keep the
+    // rollback driver offline and exercise both guards on the new host here.
+    await assert.rejects(command('vision.captureMode', { id: 'xbox' }), /does not access Xbox accounts/);
+    await assert.rejects(command('app.bootstrap', {}, 999), /protocol is not supported/);
     const home = await command('app.bootstrap', { home: true });
     assert.equal(home.preparedPage, 'workspace');
     assert.equal(home.controller.activeProfile.id, initial.controller.activeProfile.id);

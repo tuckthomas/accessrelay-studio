@@ -121,6 +121,8 @@ internal sealed class SystemPerformanceMonitor : IDisposable
         private TimeSpan? _appCpu;
         private long _at;
         private bool _hasSample;
+        private long _threadsAt;
+        private int _threadCount;
 
         public WindowsProbe()
         {
@@ -143,17 +145,28 @@ internal sealed class SystemPerformanceMonitor : IDisposable
             long counters = trace ? Stopwatch.GetTimestamp() : 0;
             var (usage, vram) = _gpu?.Read(_hasSample) ?? (null, null);
             long process = trace ? Stopwatch.GetTimestamp() : 0;
-            _hasSample = true;
             _process.Refresh();
             var appCpu = _process.TotalProcessorTime;
             long now = Stopwatch.GetTimestamp();
             double? appUsage = _appCpu is { } previousCpu
                 ? ProcessPercent(previousCpu, appCpu, Stopwatch.GetElapsedTime(_at, now), Environment.ProcessorCount) : null;
             _appCpu = appCpu; _at = now;
+            // Process.Threads takes a system snapshot. Keep the 1 s memory and CPU
+            // history current without enumerating every thread on every tick.
+            bool sampleThreads = !_hasSample || Stopwatch.GetElapsedTime(_threadsAt, now) >= TimeSpan.FromSeconds(10);
+            if (sampleThreads)
+            {
+                _threadCount = _process.Threads.Count;
+                _threadsAt = now;
+            }
+            _hasSample = true;
+            bool hasAppMemory = K32GetProcessMemoryInfo(_process.SafeHandle, out var appMemory, (uint)Marshal.SizeOf<ProcessMemory>());
             var reading = new SystemPerformanceSnapshot(cpu, hasMemory ? memory.TotalPhysical - memory.AvailablePhysical : null,
                 hasMemory ? memory.TotalPhysical : null, usage, vram,
                 _adapter?.DedicatedBytes is > 0 ? _adapter.DedicatedBytes : null, _adapter?.Name,
-                appUsage, _process.WorkingSet64, _process.PrivateMemorySize64, _process.Threads.Count, Environment.ProcessorCount);
+                appUsage, hasAppMemory ? (long)appMemory.WorkingSet : _process.WorkingSet64,
+                hasAppMemory ? (long)appMemory.PrivateUsage : _process.PrivateMemorySize64,
+                _threadCount, Environment.ProcessorCount);
             if (trace)
             {
                 long end = Stopwatch.GetTimestamp();
@@ -162,6 +175,7 @@ internal sealed class SystemPerformanceMonitor : IDisposable
                     elapsedMs = Stopwatch.GetElapsedTime(started, end).TotalMilliseconds,
                     gpuMs = Stopwatch.GetElapsedTime(counters, process).TotalMilliseconds,
                     processMs = Stopwatch.GetElapsedTime(process, end).TotalMilliseconds,
+                    sampleThreads, hasAppMemory, gpuAvailable = usage.HasValue, vramAvailable = vram.HasValue,
                     allocated = GC.GetAllocatedBytesForCurrentThread() - allocationStart
                 });
             }
@@ -186,20 +200,43 @@ internal sealed class SystemPerformanceMonitor : IDisposable
         return total > 0 ? Math.Clamp(100 * (1 - (after.Idle - before.Idle) / total), 0, 100) : null;
     }
 
-    internal static double? BusiestEngine(IEnumerable<(string Instance, double Value)> counters, string adapterKey)
+    // PDH returns an array followed by its UTF-16 instance names in the same
+    // caller-owned buffer. Never dereference an unverified native name pointer.
+    internal static double? SumGpuCounters(ReadOnlySpan<byte> data, nint start, uint count, string adapterKey, bool usage)
     {
-        var engines = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
-        foreach (var (instance, value) in counters)
+        var items = MemoryMarshal.Cast<byte, CounterItem>(data);
+        if (count == 0 || count > items.Length) return null;
+        int firstName = (int)count * Marshal.SizeOf<CounterItem>();
+        double? memory = null;
+        var engines = usage ? new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase) : null;
+        foreach (ref readonly var item in items[..(int)count])
         {
-            int adapter = instance.IndexOf(adapterKey, StringComparison.OrdinalIgnoreCase);
-            int engine = adapter < 0 ? -1 : instance.IndexOf("_eng_", adapter, StringComparison.OrdinalIgnoreCase);
-            if (engine < 0 || !double.IsFinite(value) || value < 0)
+            if (item.Status is not (0 or 1) || !double.IsFinite(item.Value) || item.Value < 0) continue;
+            long offset = item.Name - start;
+            if (offset < firstName || offset >= data.Length || (offset & 1) != 0) continue;
+            var name = MemoryMarshal.Cast<byte, char>(data[(int)offset..]);
+            int length = name.IndexOf('\0');
+            if (length < 0) continue;
+            name = name[..length];
+            if (engines is null)
+            {
+                if (name.StartsWith(adapterKey, StringComparison.OrdinalIgnoreCase))
+                    memory = (memory ?? 0) + item.Value;
                 continue;
-
-            int end = instance.IndexOf('_', engine + "_eng_".Length);
-            string key = end < 0 ? instance[adapter..] : instance[adapter..end];
-            engines[key] = engines.GetValueOrDefault(key) + value;
+            }
+            int adapter = name.IndexOf(adapterKey, StringComparison.OrdinalIgnoreCase);
+            if (adapter < 0) continue;
+            var key = name[adapter..];
+            int engine = key.IndexOf("_eng_", StringComparison.OrdinalIgnoreCase);
+            if (engine < 0) continue;
+            int suffix = engine + "_eng_".Length;
+            int end = key[suffix..].IndexOf('_');
+            if (end >= 0) key = key[..(suffix + end)];
+            var lookup = engines.GetAlternateLookup<ReadOnlySpan<char>>();
+            lookup.TryGetValue(key, out double previous);
+            lookup[key] = previous + item.Value;
         }
+        if (engines is null) return memory;
         return engines.Count == 0 ? null : Math.Clamp(engines.Values.Max(), 0, 100);
     }
 
@@ -271,39 +308,33 @@ internal sealed class SystemPerformanceMonitor : IDisposable
             if (_adapter is not { } adapter || _query == IntPtr.Zero || PdhCollectQueryData(_query) != 0)
                 return (null, null);
 
-            double? usage = hasBaseline ? BusiestEngine(ReadCounter(_engines, FormatDouble), adapter.CounterKey) : null;
-            double? memory = null;
-            foreach (var (instance, value) in ReadCounter(_memory, FormatDouble | NoScale))
-            {
-                if (instance.StartsWith(adapter.CounterKey, StringComparison.OrdinalIgnoreCase) && value >= 0)
-                    memory = (memory ?? 0) + value;
-            }
+            double? usage = hasBaseline ? ReadCounter(_engines, FormatDouble, adapter.CounterKey, true) : null;
+            double? memory = ReadCounter(_memory, FormatDouble | NoScale, adapter.CounterKey, false);
             return (usage, memory is >= 0 and < ulong.MaxValue ? (ulong)memory.Value : null);
         }
 
-        private static IEnumerable<(string Instance, double Value)> ReadCounter(IntPtr counter, uint format)
+        private byte[] _buffer = [];
+
+        private double? ReadCounter(IntPtr counter, uint format, string adapterKey, bool usage)
         {
             uint bytes = 0;
             if (counter == IntPtr.Zero || PdhGetFormattedCounterArray(counter, format, ref bytes, out _, IntPtr.Zero) != MoreData
                 || bytes == 0 || bytes > 4 * 1024 * 1024)
-                yield break;
+                return null;
 
-            var buffer = Marshal.AllocHGlobal((int)bytes);
+            // Share one bounded buffer between both queries and materialize only
+            // distinct engine keys, never one managed string per process instance.
+            if (bytes > _buffer.Length) _buffer = new byte[(bytes + 4095) & ~4095u];
+            var handle = GCHandle.Alloc(_buffer, GCHandleType.Pinned);
             try
             {
-                if (PdhGetFormattedCounterArray(counter, format, ref bytes, out uint count, buffer) != 0)
-                    yield break;
-
-                int size = Marshal.SizeOf<CounterItem>();
-                for (int index = 0; index < count; index++)
-                {
-                    var item = Marshal.PtrToStructure<CounterItem>(buffer + index * size);
-                    if (item.Status is 0 or 1 && double.IsFinite(item.Value)
-                        && Marshal.PtrToStringUni(item.Name) is { } name)
-                        yield return (name, item.Value);
-                }
+                bytes = (uint)_buffer.Length;
+                nint address = handle.AddrOfPinnedObject();
+                if (PdhGetFormattedCounterArray(counter, format, ref bytes, out uint count, address) != 0 ||
+                    bytes > _buffer.Length) return null;
+                return SumGpuCounters(_buffer.AsSpan(0, (int)bytes), address, count, adapterKey, usage);
             }
-            finally { Marshal.FreeHGlobal(buffer); }
+            finally { handle.Free(); }
         }
 
         public void Dispose()
@@ -312,6 +343,19 @@ internal sealed class SystemPerformanceMonitor : IDisposable
                 PdhCloseQuery(_query);
         }
     }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct ProcessMemory
+    {
+        public uint Size, PageFaults;
+        public nuint PeakWorkingSet, WorkingSet, PeakPaged, Paged, PeakNonPaged, NonPaged,
+            PageFileUsage, PeakPageFileUsage, PrivateUsage;
+    }
+
+    [DllImport("kernel32.dll", ExactSpelling = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool K32GetProcessMemoryInfo(Microsoft.Win32.SafeHandles.SafeProcessHandle process,
+        out ProcessMemory counters, uint size);
 
     [StructLayout(LayoutKind.Sequential)]
     private struct MemoryStatus
