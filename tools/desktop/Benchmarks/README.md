@@ -464,7 +464,12 @@ speaker sync remain unmeasured.
 Use two normal Release builds with the same supported add-on ABI and an
 untouched synthetic recording fixture created by the HD driver. The rollback
 driver visits the previous build, candidate, previous build and candidate
-against one new verification profile. Keep all original recordings local.
+against one new verification profile. Use trusted local builds. Before each
+visit a separate verifier compares the account storage labels in the two
+desktop assemblies. It loads the selected runtime with the same synthetic
+account record in memory. The test uses an HTTP handler that rejects all
+requests and never instantiates the Windows credential store. Keep all
+original recordings local.
 
 ```powershell
 $recording = Join-Path $env:TEMP 'AccessRelay-HdPlayback/hdexample/1-auto'

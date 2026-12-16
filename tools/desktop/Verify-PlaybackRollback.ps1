@@ -33,7 +33,10 @@ if ((Get-FileHash -LiteralPath (Join-Path (Split-Path -Parent $old) 'AccessRelay
 }
 $root = (New-Item -ItemType Directory -Path (Join-Path $EvidenceRoot ([guid]::NewGuid().ToString('N')))).FullName
 $fixture = (New-Item -ItemType Directory -Path (Join-Path $root 'fixture')).FullName
-$null = New-Item -ItemType File -Path "$fixture/fixture-rollback"
+[IO.File]::WriteAllText("$fixture/fixture-rollback", "synthetic-account-v1")
+$verifier = Join-Path $PSScriptRoot 'Verification/DesktopEvidenceVerification.csproj'
+dotnet build $verifier -c Release -v:q | Out-Host
+if ($LASTEXITCODE) { throw 'Account verifier build failed.' }
 $areas = 'ControllerProfiles','Preferences','Plugins','Vision','VisionDiagnostics','GamePacks'
 foreach ($area in $areas) {
     $from = Get-Item -LiteralPath (Join-Path $seed $area)
@@ -62,6 +65,8 @@ function Invoke-ProfileVisit([string]$Name, [string]$Target) {
     while (Get-NetTCPConnection -State Listen -LocalPort $port -ErrorAction SilentlyContinue)
     $env:ACCESSRELAY_BENCHMARK_TRACE = Join-Path $root "$Name.jsonl"
     $dir = Split-Path -Parent $Target
+    dotnet run --project $verifier -c Release --no-build -- --rollback-account (Split-Path -Parent $old) $dir $fixture | Out-Host
+    if ($LASTEXITCODE) { throw "Account compatibility failed on $Name." }
     $start = [Diagnostics.Stopwatch]::StartNew()
     $app = Start-Process -FilePath $Target -WorkingDirectory $dir -PassThru -WindowStyle Hidden -ArgumentList @(
         '--ui-verification-data', ('"' + $fixture + '"'), '--ui-offline', '--ui-debug-port', $port)

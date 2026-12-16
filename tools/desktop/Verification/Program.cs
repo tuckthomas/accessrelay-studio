@@ -3,6 +3,17 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using EliteScriptStudio.Desktop;
 
+if (args is ["--rollback-account", var previousFolder, var currentFolder, var rollbackFixture])
+{
+    try { AccountCompatibility.Verify(previousFolder, currentFolder, rollbackFixture); }
+    catch (Exception error)
+    {
+        Console.Error.WriteLine($"Account compatibility check failed. {error.Message}");
+        Environment.ExitCode = 1;
+    }
+    return;
+}
+
 if (args is ["--read-calibration-clip", var calibrationDirectory])
 {
     using var dataset = new DesktopVisionDataset(calibrationDirectory);

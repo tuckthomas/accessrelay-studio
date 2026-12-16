@@ -15,6 +15,9 @@
     <WindowsPackageType>None</WindowsPackageType>
     <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
     <SelfContained>true</SelfContained>
+    <!-- Use the supported self-contained .NET publish path. Keep test builds
+         independent and allow an explicit -p:PublishReadyToRun=false control. -->
+    <PublishReadyToRun Condition="'$(Configuration)' == 'Release' and '$(RuntimeIdentifier)' == 'win-x64' and '$(StudioPlaybackFixture)' != 'true' and '$(PublishReadyToRun)' == ''">true</PublishReadyToRun>
     <EnableMsixTooling>true</EnableMsixTooling>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>

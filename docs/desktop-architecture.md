@@ -64,7 +64,13 @@ for the current view continue at five seconds. The WebView reports when
 the resource meters enter or leave the viewport and when the card receives
 keyboard focus. The host checks that Workspace is visible and monitoring
 is enabled before collecting readings. Scrolling away leaves the saved
-preference intact. Each visible reading is displayed without interpolation.
+preference intact. CPU, memory and GPU charts sample once per second.
+The host reads its own working set and private commit through
+[GetProcessMemoryInfo](https://learn.microsoft.com/en-us/windows/win32/api/psapi/nf-psapi-getprocessmemoryinfo).
+The thread count needs a process snapshot and refreshes every ten seconds.
+One bounded array holds the GPU results for each query. Only distinct
+engine labels need dictionary entries. Each visible reading is displayed
+without interpolation.
 
 The disconnected input worker
 releases its 4 ms timer only when there are no devices or active operations.
@@ -142,6 +148,14 @@ named fake devices, rather than recompiling workers against duplicate contracts.
 Portable CPU-only vision/evidence tools link the relevant platform-independent
 sources and reference the engine, allowing those checks to run without WinUI or
 Windows hardware.
+
+The self-contained win-x64 desktop Release publish enables
+[ReadyToRun](https://learn.microsoft.com/en-us/dotnet/core/deploying/ready-to-run).
+It includes precompiled code alongside IL and keeps the normal runtime,
+WinUI and WebView2. Publish with `-p:PublishReadyToRun=false` and a separate
+output folder to obtain the conventional control. Debug, the synthetic
+playback fixture and the separate assistant helper keep their existing
+defaults. Run the packaging and boundary checks on each new publication.
 
 Windows CI inspects the published assemblies with ProjectBoundaryVerification:
 engine references are limited to the BCL/Lua interpreter; runtime references cannot
