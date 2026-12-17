@@ -1,0 +1,3 @@
+"Enabled","Seconds","Samples","ClientStatus","ClientSnapshot","ClientReply","Renders","HostMessages","SerializedBytes","SerializationAllocated","BytesPerMinute","RendersPerMinute"
+"True","15.005","15","15","2","0","17","17","131779","351928","526940","67.98"
+"False","15.015","0","0","2","0","2","2","18970","54320","75804","7.99"

@@ -1,0 +1,6 @@
+"Batch","Id","Utc","Label","Scenario","Order","Outcome","VisibleMs","ContentMs","ShutdownMs","Processes","NonzeroExits","Residual","Unreadable","Ambiguous"
+"web-recovery19","20261216T202828389Z-runtime-01-71064a52f97f40b08450d64db83d58ac","2026-12-16T20:28:28.4354197Z","runtime","missing-runtime","1","success","896.8131","","169.4049","1","0","0","0","0"
+"web-recovery19","20261216T202835418Z-restored-02-feec0724ca2a4d88b95b7c58923e00d0","2026-12-16T20:28:35.4645627Z","restored","repaired-runtime","2","ownership-review","915.6886","2390.7151","624.5232","7","0","0","0","6"
+"web-recovery20","20261216T202907359Z-runtime-01-ec1ad42d989f4a74876c8bd3ff55aa03","2026-12-16T20:29:07.4259582Z","runtime","missing-runtime","1","success","922.7015","","172.9278","1","0","0","0","0"
+"web-recovery20","20261216T202914370Z-restored-02-0e8f0f9dbcba4d6996756f28c668f484","2026-12-16T20:29:14.4255623Z","restored","repaired-runtime","2","success","763.2729","2038.0173","560.4031","7","0","0","0","0"
+"web-recovery20","20261216T202923189Z-cache-03-c599ba3da9434495a1b1687c1655b8c6","2026-12-16T20:29:23.2415715Z","cache","blocked-cache","3","success","696.0566","1946.92","532.8765","7","0","0","0","0"

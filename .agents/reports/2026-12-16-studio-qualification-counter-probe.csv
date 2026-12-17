@@ -1,0 +1,4 @@
+"Operation","N","MedianMs","P95Ms","MedianAllocated"
+"Process","30","13.4998","17.0696","6976"
+"Toolhelp","30","25.216900000000003","27.3059","26400"
+"MemoryAndCpu","30","0.0412","0.0857","0"

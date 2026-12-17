@@ -1,0 +1,4 @@
+"Trial","Id","Route","ProgressCheck","ReleaseMs","ReconnectReportMs","FirstRendered","FirstAudio","NextRendered","NextAudio","NextCapture","Created","Deleted","StopAll","ShutdownMs","Exit","Processes","Residual"
+"7","20261216T185947993Z-auto-07-3bc07770005c4ccbbcf51e4185b76752","auto","False","26687","2113.696","82","48",,,,"2","2","True","549.9106999999931","0","8","0"
+"8","20261216T200559891Z-auto-08-72db7b64e07040cf9234a2d2f303d524","auto","True","10559.821","2156.323","77","46","147","96","65","2","2","True","562.5342000000019","0","8","0"
+"9","20261216T200704994Z-cpu-09-d4e4f7a692fa4901a4bfcf66da59a48b","cpu","True","10408.578","2126.647","78","49","152","100","69","2","2","True","603.3860999999961","0","8","0"

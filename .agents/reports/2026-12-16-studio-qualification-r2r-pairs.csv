@@ -1,0 +1,5 @@
+"Scenario","Profile","Control","Candidate","Metric","Pairs","Unit","Saved","SavedPct","Low95","High95","SavedMs","Low95Ms","High95Ms"
+"content","all15","managed","r2r","VisibleMs","6","ms","115.5946","13.19","-132.9312","189.4126","115.59","-132.93","189.41"
+"content","all15","managed","r2r","ContentMs","6","ms","247.9148","12.25","-93.4509","298.7438","247.91","-93.45","298.74"
+"content","all15","managed","r2r","ShutdownMs","6","ms","24.9488","4.23","0.8194","40.6722","24.95","0.82","40.67"
+"content","all15","managed","r2r","LaunchPeakBytes","6","bytes","1845248","1.4","1085440","5294080","","",""

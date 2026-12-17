@@ -1,0 +1,6 @@
+"Order","App","Label","Profile","Scenario","Outcome","Trace","WebViewInitializeMs","PreferenceMigrationMs","MigrationOutcome","SettingsCopied","InAppFirstFrameMs","LaunchToFrameSignalMs","LaunchToContentMs","LaunchToKeyboardFocusMs"
+"1","Studio","final","oldsettings","upgrade","interrupted","True","431.1521","164.1755","cancelled",,"1476","1850.1557","1911.1758",""
+"3","Studio","final","oldsettings","upgrade","interrupted","True","374.0611","219.3463","cancelled",,"1364","1735.885","1891.9046",""
+"5","Studio","final","oldsettings","upgrade","interrupted","True","364.5504","","",,"","","1767.9803",""
+"7","Studio","final","oldsettings","upgrade","interrupted","True","370.0373","215.3811","cancelled",,"1304","1705.1739","1857.9855",""
+"9","Studio","final","oldsettings","upgrade","interrupted","True","495.7575","116.0387","cancelled",,"1525","1882.0849","1874.6781",""

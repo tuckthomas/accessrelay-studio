@@ -1,0 +1,7 @@
+"Order","Scenario","CloseAccepted","Before","Browser","Processes","Exit","Residual","FirstFrame","Grace"
+"1","first-window","1","desktop.xaml","False","1","0","0","False","False"
+"2","first-browser","1","webview.environment","True","6","0","0","False","False"
+"3","first-window","1","desktop.xaml","False","1","0","0","False","False"
+"4","first-browser","1","webview.environment","True","6","0","0","False","False"
+"5","first-window","1","desktop.xaml","False","1","0","0","False","False"
+"6","first-browser","1","webview.environment","True","6","0","0","False","False"
