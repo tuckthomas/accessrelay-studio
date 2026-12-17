@@ -61,10 +61,16 @@ if (args is ["--xbox-webrtc-schedule", "auto" or "cpu", var schedule])
 
 if (args is ["--xbox-webrtc-loopback"] or ["--xbox-webrtc-loopback", "--cpu-color"])
 {
-    GStreamerLoopbackChecks.Run(forceCpu: args.Length == 2).GetAwaiter().GetResult();
+    try { GStreamerLoopbackChecks.Run(forceCpu: args.Length == 2).GetAwaiter().GetResult(); }
+    catch (Exception error) { Console.Error.WriteLine(error); Environment.ExitCode = 1; }
     return;
 }
-if (args is ["--xbox-player-reconnect"]) { GStreamerLoopbackChecks.CheckPlayerReconnect(); return; }
+if (args is ["--xbox-player-reconnect"] or ["--xbox-player-reconnect", "--rapid"])
+{
+    try { GStreamerLoopbackChecks.CheckPlayerReconnect(rapid: args.Length == 2); }
+    catch (Exception error) { Console.Error.WriteLine(error); Environment.ExitCode = 1; }
+    return;
+}
 if (args is ["--xbox-color-benchmark"]) { XboxColorConversionBenchmark.Run(); return; }
 
 if (args is ["--direct-stream"]) { DirectStreamChecks.Run(); XboxHomeServiceChecks.Run().GetAwaiter().GetResult(); return; }

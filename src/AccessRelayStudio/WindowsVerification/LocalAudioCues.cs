@@ -14,6 +14,8 @@ internal sealed partial class GStreamerPeer
     internal static void ArmLocalCues() => _armed = true;
     internal static bool LocalCuesMuted => _muted;
 
+    static partial void ConfigureTestIce(nint peer) => BindLoopback(peer);
+
     static partial void ConfigureTestAudio(ref string decoder, ref string sink)
     {
         if (!_armed) return;

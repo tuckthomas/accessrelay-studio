@@ -173,7 +173,12 @@ internal sealed partial class DesktopVisionService : IDesktopModule
     public async Task<object?> InvokeAsync(string action, JsonElement args)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        if (action == "xboxCancel") { CancelOperation(); return null; }
+        if (action == "xboxCancel")
+        {
+            if (_consoleCheck != null) _consoleCheck.Cancel();
+            else CancelOperation();
+            return null;
+        }
         if (action.StartsWith("luaCalibration", StringComparison.Ordinal)) return InvokeLuaCalibration(action, args);
         if (action == "trainingCancel") { _trainingJob.Cancel(); return null; }
         // Stop never waits behind model import, native pickers or startup waits.
@@ -264,6 +269,7 @@ internal sealed partial class DesktopVisionService : IDesktopModule
                     {
                         if (_direct)
                         {
+                            await CancelDiscoveryAsync();
                             await DisconnectXboxAsync();
                             _playback.ForgetController();
                             _direct = false;

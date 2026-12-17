@@ -11,7 +11,7 @@ if ((Test-Path -LiteralPath (Join-Path $root 'Fixtures/bars-320x180.h264')) -or
     [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes((Join-Path $root 'AccessRelayStudio.dll'))) -match 'PlaybackFixture|LocalPlaybackSender') {
     throw 'A local playback fixture must not be distributed as Studio.'
 }
-if ([Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes((Join-Path $root 'AccessRelayStudio.Runtime.dll'))) -match 'ArmLocalCues|CheckTestAudio|ConfigureTestAudio') {
+if ([Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes((Join-Path $root 'AccessRelayStudio.Runtime.dll'))) -match 'ArmLocalCues|CheckTestAudio|ConfigureTestAudio|ConfigureTestIce') {
     throw 'A local playback fixture runtime must not be distributed as Studio.'
 }
 $required = @(

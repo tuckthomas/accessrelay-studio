@@ -4,6 +4,18 @@ namespace EliteScriptStudio.RemotePlay;
 // Keep geometry, encoder and packetization identical across conversion routes.
 internal static class LocalPlaybackMedia
 {
+    internal static XboxIce[] RequireLoopback(XboxIce[] candidates)
+    {
+        if (candidates.Length == 0) throw new InvalidDataException("No test ICE candidates.");
+        foreach (var item in candidates)
+        {
+            var parts = item.Candidate.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length < 8 || parts[4] != "127.0.0.1" || parts[6] != "typ" || parts[7] != "host")
+                throw new InvalidDataException("Refusing a non-loopback test candidate.");
+        }
+        return candidates;
+    }
+
     internal static string Pipeline(bool highDefinition, bool response = false)
     {
         var bars = Path.Combine(AppContext.BaseDirectory, "Fixtures", "bars-320x180.h264").Replace('\\', '/');

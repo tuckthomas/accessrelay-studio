@@ -116,6 +116,12 @@ internal sealed class XboxStatsCollector
     }
     internal void Dimensions(int w, int h) { _width = w; _height = h; }
 
+    // The codec report comes from the pad caps. The inbound kind can describe
+    // the other transceiver on a bundled transport, just as during pad linking.
+    internal static bool IsVideo(string mime, string kind) =>
+        mime.StartsWith("video/", StringComparison.OrdinalIgnoreCase) ||
+        (!mime.StartsWith("audio/", StringComparison.OrdinalIgnoreCase) && kind == "video");
+
     internal XboxTransportStats Sample(nint reply)
     {
         var reports = new Dictionary<string,nint>(StringComparer.Ordinal);
@@ -146,7 +152,10 @@ internal sealed class XboxStatsCollector
                         peer = LanAddress(Text(gst_structure_get_string(candidate, "address")));
                 }
             }
-            if (type != "inbound-rtp" || Text(gst_structure_get_string(report, "kind")) != "video") continue;
+            if (type != "inbound-rtp") continue;
+            string codecId = Text(gst_structure_get_string(report, "codec-id"));
+            string mime = reports.TryGetValue(codecId, out var codec) ? Text(gst_structure_get_string(codec, "mime-type")) : "";
+            if (!IsVideo(mime, Text(gst_structure_get_string(report, "kind")))) continue;
             jitter = Number(report, "jitter") * 1000;
             lost = (long?)Number(report, "packets-lost"); dropped = (long?)Number(report, "frames-dropped");
             var seconds = Number(report, "jitter-buffer-delay"); var count = Number(report, "jitter-buffer-emitted-count");

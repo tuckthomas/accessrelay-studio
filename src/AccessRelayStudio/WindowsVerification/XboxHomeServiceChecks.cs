@@ -80,6 +80,18 @@ internal static class XboxHomeServiceChecks
 
     private static void CheckMediaProgress()
     {
+        Check(GStreamerPeer.TrackKind("video", 1) == 2 && GStreamerPeer.TrackKind("audio", 2) == 1 &&
+            GStreamerPeer.TrackKind(null, 1) == 1 && GStreamerPeer.TrackKind("unexpected", 2) == 0,
+            "Bundled WebRTC media was routed to the wrong decoder.");
+        Check(XboxStatsCollector.IsVideo("video/H264", "audio") && !XboxStatsCollector.IsVideo("audio/OPUS", "video")
+            && XboxStatsCollector.IsVideo("", "video") && !XboxStatsCollector.IsVideo("", "audio"),
+            "Bundled audio statistics were confused with video.");
+        try
+        {
+            LocalPlaybackMedia.RequireLoopback([new XboxIce("candidate:1 1 UDP 100 192.0.2.5 9002 typ host", 0, null)]);
+            throw new Exception("Non-local ICE passed verification.");
+        }
+        catch (InvalidDataException) { }
         var progress = new XboxMediaProgress();
         static XboxTransportStats Frame(long second, ulong? audio = 1, ulong? video = 1, double? fps = 0) =>
             new(second * System.Diagnostics.Stopwatch.Frequency, null, null, null, fps, 1920, 1080, null, null, null, null, null)
@@ -105,8 +117,58 @@ internal static class XboxHomeServiceChecks
         Console.WriteLine("PASS media outage, minimized rendering, transient recovery and sample gaps.");
     }
 
+    private static void CheckConsoleSelection()
+    {
+        string directory = Path.Combine(Path.GetTempPath(), "AccessRelay-XboxSelection-" + Guid.NewGuid().ToString("N"));
+        var first = new XboxConsole("fixture-one", "Shared name", "On");
+        var second = new XboxConsole("fixture-two", "Shared name", "Off");
+        var selection = new XboxConsoleSelection(directory);
+        selection.Update([]);
+        Check(selection.Selected == null, "An empty account must have no selected console.");
+        selection.Update([first, second]);
+        Check(selection.Selected == null, "Multiple consoles need an initial choice.");
+        selection.Select(second.Id);
+        Check(!Directory.Exists(directory), "Discovery or selection persisted an untested console.");
+        selection.RememberConnected();
+        string file = Directory.GetFiles(directory).Single();
+        try
+        {
+            string saved = File.ReadAllText(file);
+            Check(saved.Length == 64 && saved.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f'), "Expected an opaque selection digest.");
+            selection.Select(first.Id);
+            var renamed = second with { Name = "Updated name", PowerState = "On" };
+            selection.Update([renamed, first]);
+            Check(selection.Selected == first, "A refresh overwrote an explicit choice.");
+            selection = new(directory);
+            Check(selection.Items.Count == 0 && selection.Selected == null, "Cached identity appeared before discovery.");
+            selection.Update([first, renamed]);
+            Check(selection.Selected == renamed, "Restart did not use the last successful connection and a fresh name.");
+            selection.Update([first]);
+            Check(selection.Selected == null, "Silently redirected playback to a replacement console.");
+            selection.Update([]);
+            selection.Update([renamed]);
+            Check(selection.Selected == renamed, "Temporary unavailability lost a remembered console.");
+            selection.Clear();
+            Check(!File.Exists(file) && selection.Selected == null && selection.Items.Count == 0, "Sign-out retained a console.");
+            selection = new(directory);
+            selection.Update([first]);
+            Check(selection.Selected == first, "A single available console was not selected automatically.");
+            File.WriteAllText(file, "invalid");
+            selection = new(directory);
+            selection.Update([first, second]);
+            Check(selection.Selected == null, "A damaged preference selected a console.");
+            var blocked = new XboxConsoleSelection(file);
+            blocked.Update([second]);
+            blocked.RememberConnected();
+            Check(blocked.Selected == second, "Unwritable preference interrupted playback.");
+            Console.WriteLine("PASS console recall, changing lists, shared names, account reset and unavailable storage.");
+        }
+        finally { File.Delete(file); Directory.Delete(directory); }
+    }
+
     internal static async Task Run()
     {
+        CheckConsoleSelection();
         CheckMediaProgress();
         await CheckPlaybackOwnerAsync();
         CheckIceRoutes();

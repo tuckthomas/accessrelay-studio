@@ -1,3 +1,4 @@
+using System.Net.Sockets;
 using System.Reflection;
 using System.Runtime.InteropServices;
 
@@ -158,6 +159,26 @@ internal static class GStreamerNative
     [DllImport(Obj, EntryPoint = "g_signal_emit_by_name")] internal static extern void Transceiver(nint obj, string name, int direction, nint caps, out nint result);
     [DllImport(Obj, EntryPoint = "g_signal_emit_by_name")] internal static extern void Channel(nint obj, string name, string label, nint config, out nint result);
     [DllImport(Obj, EntryPoint = "g_signal_emit_by_name")] internal static extern void Candidate(nint obj, string name, uint index, string candidate);
+    [DllImport(Obj, EntryPoint = "g_signal_emit_by_name")] private static extern void SignalAddress(nint obj, string name, string address, out int accepted);
+
+    // Called by local verification peers only, before either description starts
+    // candidate gathering. The action has one string parameter and a gboolean result.
+    internal static void BindLoopback(nint peer)
+    {
+        if (peer == 0) throw new InvalidOperationException("Missing local WebRTC peer.");
+        // libnice parses the numeric address with getaddrinfo before its first
+        // socket. Initialize Winsock without binding a port or sending traffic.
+        using var winsock = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
+        GetPointer(peer, "ice-agent", out var agent, 0);
+        if (agent == 0) throw new InvalidOperationException("Missing local ICE agent.");
+        try
+        {
+            gst_util_set_object_arg(agent, "ice-tcp", "false");
+            SignalAddress(agent, "add-local-ip-address", "127.0.0.1", out int accepted);
+            if (accepted == 0) throw new InvalidOperationException("Cannot restrict the test peer to loopback.");
+        }
+        finally { gst_object_unref(agent); }
+    }
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)] internal delegate void MessageHandler(nint channel, nint message, nint state);
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)] internal delegate void ElementHandler(nint bin, nint subBin, nint element, nint data);
     [DllImport(Obj, EntryPoint = "g_signal_connect_data")] internal static extern nuint ConnectElement(nint obj, string signal, ElementHandler callback, nint data, nint destroy, int flags);

@@ -87,12 +87,8 @@ function Measure-ResponseTrial([string]$Mode, [int]$Trial, [int]$Pair) {
             }
         } else {
             if ($Mode -eq 'native') {
-                $null = Wait-NativeButton 'Refresh consoles'
-                $t = [Diagnostics.Stopwatch]::StartNew()
-                Invoke-NativeButton 'Refresh consoles'
                 $null = Wait-NativeButton 'Connect'
-                $list = $t.Elapsed.TotalMilliseconds
-                $t.Restart()
+                $t = [Diagnostics.Stopwatch]::StartNew()
                 Invoke-NativeButton 'Connect'
                 $null = Wait-NativeButton 'Disconnect'
                 $connect = $t.Elapsed.TotalMilliseconds
@@ -149,10 +145,11 @@ function Measure-ResponseTrial([string]$Mode, [int]$Trial, [int]$Pair) {
             $discovery = @($trace | Where-Object stage -eq 'xbox.refresh')
             $available = @($trace | Where-Object stage -eq 'xbox.listReady')
             $attempt = @($trace | Where-Object stage -eq 'xbox.connect')
-            if (!$homeTime.ticks -or !$discovery.Count -or $available.Count -ne $discovery.Count -or $attempt.Count -ne 1 -or
+            if (!$homeTime.ticks -or $discovery.Count -ne 1 -or $available.Count -ne $discovery.Count -or $attempt.Count -ne 1 -or
                 $homeTime.ticks -lt $start -or $available[0].ticks -lt $discovery[0].ticks -or
                 $attempt[0].ticks -lt $available[-1].ticks -or $d.originTicks -lt $attempt[0].ticks) { throw 'Inconsistent connection trace.' }
             $ms = 1000 / [Diagnostics.Stopwatch]::Frequency
+            if ($Mode -eq 'native') { $list = ($available[0].ticks - $discovery[0].ticks) * $ms }
             $toStart = ($d.originTicks - $start) * $ms
             $setup = ($d.originTicks - $attempt[0].ticks) * $ms
             [pscustomobject]@{

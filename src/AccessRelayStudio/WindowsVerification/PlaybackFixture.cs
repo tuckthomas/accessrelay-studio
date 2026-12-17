@@ -94,6 +94,8 @@ internal sealed class PlaybackFixture : HttpMessageHandler
         ct.ThrowIfCancellationRequested();
         var uri = request.RequestUri!;
         var path = uri.AbsolutePath;
+        if (path.EndsWith("/token") && Requested("hold"))
+            while (Requested("hold")) await Task.Delay(50, ct);
         if (path.EndsWith("/token") && Requested("expired"))
             return Reply(new { error = "invalid_grant" }, HttpStatusCode.BadRequest);
         if (path.EndsWith("/token"))
@@ -106,14 +108,21 @@ internal sealed class PlaybackFixture : HttpMessageHandler
         if (uri.Host != "test.xboxlive.com") throw new HttpRequestException("Unknown fixture endpoint.");
         if (path == "/v6/servers/home")
         {
+            BenchmarkTrace.Record("fixture.list");
             if (Requested("delay")) await Task.Delay(15000, ct);
             if (Requested("unavailable")) throw new HttpRequestException("The simulated network is unavailable.");
             if (Requested("empty")) return Reply(new { results = Array.Empty<object>() });
-            return Reply(new { results = new[] { new { serverId = "fixture", deviceName = "Local verification player", powerState = "On" } } });
+            var first = new { serverId = "fixture", deviceName = "Local verification player", powerState = "On" };
+            var second = new { serverId = "alternative", deviceName = "Second verification player", powerState = "On" };
+            return Reply(new { results = Requested("reversed") ? new[] { second, first }
+                : Requested("multiple") ? new[] { first, second } : new[] { first } });
         }
         if (path.EndsWith("/play"))
         {
             if (_sender != null || Requested("conflict")) return Reply(null, HttpStatusCode.Conflict);
+            var body = await request.Content!.ReadFromJsonAsync<JsonElement>(ct);
+            if (body.GetProperty("serverId").GetString() != (Requested("multiple") || Requested("reversed") ? "alternative" : "fixture"))
+                throw new InvalidOperationException("Playback targeted the wrong test console.");
             _sender = new LocalPlaybackSender(Requested("hd"), ResponseDirectory);
             if (Requested("watch-cut")) _ = CutSenderAsync(_sender);
             _answer = _ice = null;
@@ -124,6 +133,9 @@ internal sealed class PlaybackFixture : HttpMessageHandler
             throw new InvalidDataException("Unexpected playback owner.");
         if (request.Method == HttpMethod.Delete)
         {
+            // Keep the old session alive for multiple Home refreshes so that a
+            // stopped media worker cannot masquerade as a completed disconnect.
+            if (Requested("slow-close")) await Task.Delay(2000, ct);
             Interlocked.Exchange(ref _sender, null)?.Dispose();
             BenchmarkTrace.Record("fixture.delete", new { session = _session });
             return Reply();

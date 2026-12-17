@@ -58,7 +58,13 @@ internal sealed class XboxRemoteConnection : IXboxPlayback
             catch (OperationCanceledException) when (_stop.IsCancellationRequested)
             { Trace("Session cancelled."); Volatile.Write(ref _status, "Xbox Remote Play disconnected."); _ready.TrySetCanceled(); }
             catch (Exception e)
-            { Trace("Session ended with " + e.GetType().Name + "."); Volatile.Write(ref _status, e.Message); _ready.TrySetException(e); }
+            {
+                Trace("Session ended with " + e.GetType().Name + ".");
+                Volatile.Write(ref _status, _ready.Task.IsCompletedSuccessfully
+                    ? "Xbox Remote Play ended. Choose Connect to start a new session."
+                    : e.Message);
+                _ready.TrySetException(e);
+            }
             finally { lock (_cancelGate) { _finished = true; _stop.Dispose(); } }
         });
     }

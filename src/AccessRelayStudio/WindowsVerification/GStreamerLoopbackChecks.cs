@@ -11,10 +11,10 @@ using static EliteScriptStudio.RemotePlay.GStreamerNative;
 internal static class GStreamerLoopbackChecks
 {
     // Two independent ICE/DTLS/SRTP peers. The sender generates H.264 video and Opus audio.
-    internal static void CheckPlayerReconnect()
+    internal static void CheckPlayerReconnect(bool rapid = false)
     {
         // Pump real Windows messages for the D3D renderer. The fixture stays off-screen and silent.
-        for (int attempt = 1; attempt <= 2; attempt++)
+        for (int attempt = 1; attempt <= (rapid ? 10 : 2); attempt++)
         {
             nint window = Native.CreateWindowEx(0x08000080, "STATIC", "Xbox player test", 0x02CF0000,
                 -20000, -20000, 640, 400, 0, 0, Native.GetModuleHandle(null), 0);
@@ -22,7 +22,7 @@ internal static class GStreamerLoopbackChecks
             try
             {
                 Native.ShowWindow(window, 4); // SW_SHOWNOACTIVATE
-                var run = Task.Run(() => Run(window, attempt == 2 ? 65 : 1));
+                var run = Task.Run(() => Run(window, !rapid && attempt == 2 ? 65 : 1));
                 while (!run.IsCompleted)
                 {
                     while (Native.PeekMessage(out var message, 0, 0, 0, 1))
@@ -33,7 +33,8 @@ internal static class GStreamerLoopbackChecks
             }
             finally { Native.DestroyWindow(window); }
         }
-        Console.WriteLine("PASS closed the first player and rendered a fresh session to the second Windows player for over a minute.");
+        Console.WriteLine(rapid ? "PASS ten fresh player connections and closes." :
+            "PASS closed the first player and rendered a fresh session to the second Windows player for over a minute.");
     }
 
     // Submit a fixed 100 ms forecast on the next real decoded frame. The fake
@@ -125,6 +126,7 @@ internal static class GStreamerLoopbackChecks
     internal static async Task Run(nint window = 0, int renderSeconds = 1, bool forceCpu = false, string? schedule = null)
     {
         using var client = new GStreamerPeer(window != 0, null, window, forceCpu);
+        client.UseLoopbackOnly();
         (int width, int height) = schedule == null ? (320, 180) : (1920, 1080);
         var server = gst_parse_launch(LocalPlaybackMedia.Pipeline(schedule != null), out var error);
         if (server == 0 || error != 0) throw Error(error, "Install the full GStreamer fixture encoder and audio plugins.");
@@ -153,6 +155,7 @@ internal static class GStreamerLoopbackChecks
             // A clean Windows installation scans all codec DLLs on first use, before negotiation.
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(45 + renderSeconds));
             var ct = timeout.Token;
+            BindLoopback(remote);
             gst_element_set_state(server, 4);
             string offer = client.CreateOffer(ct);
             if (!offer.Contains("a=rtpmap:111 OPUS/48000/2\r\n", StringComparison.OrdinalIgnoreCase))
@@ -162,9 +165,11 @@ internal static class GStreamerLoopbackChecks
                 GStreamerPeer.DescriptionText(g_value_get_boxed(gst_structure_get_value(reply, "answer"))), ct);
             GStreamerPeer.SetDescription(remote, "set-local-description", 3, answer, ct);
             client.AcceptAnswer(answer, ct);
-            foreach (var candidate in await client.LocalIceAsync(ct))
+            var localIce = LocalPlaybackMedia.RequireLoopback(await client.LocalIceAsync(ct));
+            foreach (var candidate in localIce)
                 Candidate(remote, "add-ice-candidate", (uint)candidate.SdpMLineIndex, candidate.Candidate);
-            var remoteIce = await GStreamerPeer.LocalIceAsync(remote, ct);
+            var remoteIce = LocalPlaybackMedia.RequireLoopback(await GStreamerPeer.LocalIceAsync(remote, ct));
+            Console.WriteLine($"PASS loopback only on both peers ({localIce.Length} and {remoteIce.Length} candidates).");
             var xboxIce = remoteIce.Select(c => c with { Candidate = "a=" + c.Candidate })
                 .Append(remoteIce[0] with { Candidate = "a=end-of-candidates" });
             client.AddRemoteIce(XboxIceCandidates.ForPeer(xboxIce, []));

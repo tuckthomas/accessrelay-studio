@@ -9,12 +9,9 @@ In **Settings → Direct Xbox Remote Play → Capture color conversion**, Automa
 Launch `AccessRelayStudio.exe --native-home` to try this option.
 The usual launch still opens Studio. Native Home starts with standard WinUI
 buttons, a console selector and the color-conversion setting. Open Studio is
-the first keyboard stop, followed by Stop All. Sign in or refresh the list,
-choose a console and select Connect. The selection is checked against a fresh
-console list before connecting. The last successful check time is shown
-with the list. During a refresh you can still choose from the current
-account's list. Names stay in memory and clear when sign-in expires or
-you sign out. Connect the controller separately.
+the first keyboard stop, followed by Stop All. Once signed in, let the
+console list load, check the selection and choose **Connect**. Connect the
+controller separately.
 
 Open Studio starts the editor in the same process. Use **Player Home** on
 Workspace to return. The session and player still belong to the same desktop
@@ -22,21 +19,41 @@ service. Return within five seconds to reuse the editor. After that, Studio
 can release the hidden WebView and recreate it on the next visit. An unsaved
 draft, detached viewer, training recording, pending request or unfinished
 preference import can keep it open. Playback continues during this switch.
-If a connection fails, check the account and network, refresh the console list
-and retry. Use Stop All before changing controller routes. An active window
+If a connection fails, check the account and network and retry. Use Stop All
+before changing controller routes. An active window
 capture must stop before switching to direct Xbox playback.
 
-This preview has only been exercised with isolated settings and synthetic
-streams. Verification mode does not sign in from native Home. Account,
-console, controller and playback handoff still require hardware validation.
-Keep the previous build available for regular play.
+Verification mode does not sign in from native Home. Keep the previous
+build available for rollback while trying the preview.
+
+## How Studio remembers your console
+
+Player Home and **Direct Xbox Remote Play** in Live Gameplay share a
+selection. When you open either signed-in view, Studio checks the current
+account's consoles automatically. It reuses a successful check for up to
+30 seconds. After that, Connect rechecks availability. Opening the regular
+Workspace alone does not contact Xbox for a console list.
+
+The first time, Studio selects a single available console for you. With
+several consoles, choose one. After you connect successfully, Studio
+saves a local fingerprint of its ID. Next time it selects that same
+console even if its name or list position changed. The preference contains
+no names, power states or credentials. Signing out or an expired sign-in
+clears it. A missing console leaves the selection blank so you can choose
+a different one. Selecting a console or failing to connect leaves the
+last successful preference intact.
+
+You still choose **Connect** or **Connect Xbox** to start each session.
+**Refresh consoles** checks again immediately, for example after adding
+a console or restoring your network. The list shows the last successful
+check time. **Cancel** stops a pending check.
 
 ## Connect on Windows
 
 1. Enable remote features on the Xbox and use its Microsoft account. For the first run, put the Windows PC and Xbox on the same LAN and end any existing Remote Play session on the console.
 2. Get the **AccessRelayStudio-win-x64** artifact from the Studio PR’s Windows build and extract the complete folder. For the updated 2K27 add-on, extract **nba2k27-package** from the paired Marketplace PR. In Studio choose **Controller → Plugins → Import package** and open its `pack.json`.
 3. For direct playback, run the included `RemotePlay/Install-XboxRemotePlay.ps1` from an administrator PowerShell. It installs the complete official GStreamer 1.26.10 MSVC x64 runtime after checking the publisher’s SHA-256 digest. The same script is in `scripts/` in a source checkout. Restart Studio after installation.
-4. Open **Live Gameplay → Capture source → Direct Xbox Remote Play**. Choose **Sign in to Xbox** and enter the displayed code on the Microsoft page opened by Studio. Choose the home console and **Connect Xbox**. Studio opens its **Xbox Remote Play** window and plays audio on the default Windows device. **Show Xbox player** brings the window back while connected. Closing the player ends the session. Choose **Connect Xbox** to reopen it.
+4. Open **Live Gameplay → Capture source → Direct Xbox Remote Play**. If asked, choose **Sign in to Xbox** and enter the displayed code on the Microsoft page opened by Studio. The console list loads automatically. Check the selected console and choose **Connect Xbox**. Studio opens its **Xbox Remote Play** window and plays audio on the default Windows device. **Show Xbox player** brings the window back while connected. Closing the player ends the session. Choose **Connect Xbox** to reopen it.
 5. Choose **Start capture** for preview, recording or live analysis. Select the physical controller in Studio and choose **Connect controller** in Live Gameplay to send its inputs to the console. If you deliberately disconnect or close the player and reconnect to the same console, Studio can restore the controller output you enabled. After a lost session, Stop All, sign-out or a change of console, choose **Connect controller** again. To use the 2K27 meter, enable the shot meter in the game, then open **Add-Ons → NBA 2K27 → Shot meter** in Studio. Select **P4 · Large right paddle**, confirm the PC Profile Numpad mapping in Xbox Accessories and run practice calibration for this source. Keep the physical right stick centered and hold P4 through the stroke. Studio sends full-down, the timed transition to full-up and neutral. Release P4 between attempts.
 6. Stop capture and finish any recording before changing source. **Disconnect Xbox** ends the native session. **Sign out** also removes the account’s refresh credential from Windows Credential Locker. To resume window capture, select the window title under **Capture source**.
 

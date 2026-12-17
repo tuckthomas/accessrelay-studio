@@ -17,7 +17,7 @@ internal sealed partial class GStreamerPeer : IDecodedVideoTrack, IXboxInputChan
     private nuint _handler, _beforeHandler, _afterHandler, _padHandler;
     private nint _videoPad, _audioPad;
     private readonly MessageHandler _padAdded;
-    private int _linkFailed;
+    private string? _linkFailure;
     private readonly ElementHandler _elementAdded;
     private nuint _elementHandler;
     private string? _decoderName;
@@ -47,6 +47,8 @@ internal sealed partial class GStreamerPeer : IDecodedVideoTrack, IXboxInputChan
     // No implementations are compiled into the shipping runtime.
     static partial void ConfigureTestAudio(ref string decoder, ref string sink);
     static partial void CheckTestAudio(nint buffer);
+    static partial void ConfigureTestIce(nint peer);
+    internal void UseLoopbackOnly() => BindLoopback(_peer);
 
     private static string PlaybackPipeline(bool present, string conversion)
     {
@@ -63,6 +65,35 @@ internal sealed partial class GStreamerPeer : IDecodedVideoTrack, IXboxInputChan
 
     internal GStreamerPeer(bool present = true, Action<string>? trace = null) : this(present, trace, 0) { }
 
+    // On a bundled transport a newly exposed video pad can report the audio
+    // transceiver. The negotiated pad's own RTP caps describe its actual data.
+    internal static int TrackKind(string? media, int fallback) =>
+        media switch { "audio" => 1, "video" => 2, null or "" => fallback, _ => 0 };
+
+    private static int IncomingKind(nint pad)
+    {
+        string? media = null;
+        var caps = gst_pad_get_current_caps(pad);
+        if (caps != 0)
+        {
+            try
+            {
+                var info = gst_caps_get_structure(caps, 0);
+                if (info != 0) media = Text(gst_structure_get_string(info, "media"));
+            }
+            finally { gst_mini_object_unref(caps); }
+        }
+        int fallback = 0;
+        if (string.IsNullOrEmpty(media))
+        {
+            GetPointer(pad, "transceiver", out var transceiver, 0);
+            if (transceiver != 0)
+                try { Get(transceiver, "kind", out fallback, 0); }
+                finally { gst_object_unref(transceiver); }
+        }
+        return TrackKind(media, fallback);
+    }
+
     internal GStreamerPeer(bool present, Action<string>? trace, nint playbackWindow, bool forceCpu = false, GStreamerTiming? timing = null)
     {
         _trace = trace;
@@ -71,15 +102,11 @@ internal sealed partial class GStreamerPeer : IDecodedVideoTrack, IXboxInputChan
         _padAdded = (_, pad, _) =>
         {
             if (gst_pad_get_direction(pad) != 1) return;
-            GetPointer(pad, "transceiver", out var transceiver, 0);
-            if (transceiver == 0) return;
-            try
-            {
-                Get(transceiver, "kind", out int kind, 0);
-                nint sink = kind == 1 ? _audioPad : kind == 2 ? _videoPad : 0;
-                if (sink == 0 || gst_pad_link(pad, sink) != 0) Volatile.Write(ref _linkFailed, 1);
-            }
-            finally { gst_object_unref(transceiver); }
+            int kind = IncomingKind(pad);
+            nint sink = kind == 1 ? _audioPad : kind == 2 ? _videoPad : 0;
+            int result = sink == 0 ? 1 : gst_pad_link(pad, sink);
+            if (result != 0)
+                Interlocked.CompareExchange(ref _linkFailure, $"kind {kind}, result {result}", null);
         };
         _elementAdded = (_, _, element, _) =>
         {
@@ -125,6 +152,7 @@ internal sealed partial class GStreamerPeer : IDecodedVideoTrack, IXboxInputChan
             if (error != 0 || _pipeline == 0) throw Error(error, "GStreamer requires WebRTC, NICE, H.264, Opus, playback and app plugins. Install its complete x64 runtime.");
             _elementHandler = ConnectElement(_pipeline, "deep-element-added", _elementAdded, 0, 0, 0);
             _peer = gst_bin_get_by_name(_pipeline, "peer"); _sink = gst_bin_get_by_name(_pipeline, "frames"); _bus = gst_element_get_bus(_pipeline);
+            ConfigureTestIce(_peer);
             if (playbackWindow != 0)
             {
                 _windowHandler = (_, message, _) =>
@@ -327,7 +355,7 @@ internal sealed partial class GStreamerPeer : IDecodedVideoTrack, IXboxInputChan
 
     internal bool CheckTransport()
     {
-        if (Volatile.Read(ref _linkFailed) != 0) throw new IOException("Could not route the negotiated Xbox media track.");
+        if (Volatile.Read(ref _linkFailure) is { } failure) throw new IOException($"Could not route the negotiated Xbox media track ({failure}).");
         var error = gst_bus_timed_pop_filtered(_bus, 0, 3); // EOS or ERROR
         if (error != 0)
         {
@@ -348,7 +376,20 @@ internal sealed partial class GStreamerPeer : IDecodedVideoTrack, IXboxInputChan
                     if (factory != 0)
                     {
                         nint name = gst_object_get_name(factory);
-                        try { _trace?.Invoke($"Media error from {Text(name)}."); }
+                        try
+                        {
+                            string element = Text(name);
+                            _trace?.Invoke($"Media error from {element}.");
+                            if (element == "sctpenc")
+                            {
+                                // Never copy the native debug field. It can contain addresses.
+                                string debug = Text(gst_structure_get_string(details, "debug"));
+                                string category = debug.Contains("SCTP association went into error state", StringComparison.Ordinal)
+                                    ? "association failed" : debug.Contains("Failed to send data", StringComparison.Ordinal)
+                                    ? "send failed" : "transport error";
+                                _trace?.Invoke($"Xbox data channel {category}. {TransportDescription()}");
+                            }
+                        }
                         finally { g_free(name); }
                     }
                 }

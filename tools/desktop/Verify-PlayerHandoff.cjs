@@ -38,6 +38,111 @@ const until = async predicate => {
       assert(!s.controller.status.outputActive && !s.vision.xbox.controllerConnected);
       return s.vision.xbox;
     };
+    if (mode === 'picker' || mode === 'choose') {
+      assert(!home.vision.xbox.direct && !home.vision.xbox.connected && !home.settings.startupError);
+      const button = name => page.getByRole('button', { name, exact: true });
+      const select = async (name, value) => {
+        await page.getByRole('combobox', { name, exact: true }).click();
+        await page.getByRole('option', { name: value }).click();
+      };
+      await button('Live Gameplay').click();
+      if (mode === 'picker') {
+        const flag = (name, enabled) => {
+          const file = path.join(root, 'fixture-' + name);
+          if (enabled) fs.writeFileSync(file, '', { flag: 'wx' });
+          else fs.unlinkSync(file);
+        };
+        const check = async predicate => until(async () => {
+          const x = await state();
+          return !x.discovering && predicate(x) && x;
+        });
+        const refresh = () => button('Refresh consoles').click();
+        const connect = () => button('Connect Xbox').click();
+        flag('delay', true);
+        await select('Capture source', 'Direct Xbox Remote Play');
+        await page.getByText('Checking consoles…', { exact: true }).first().waitFor();
+        await button('Cancel').click();
+        await check(x => x.message === 'The operation was cancelled.' && !x.consoleId);
+        flag('delay', false);
+        flag('unavailable', true);
+        await refresh();
+        await page.getByText(/simulated network is unavailable|Xbox could not be reached/).first().waitFor();
+        flag('unavailable', false);
+        flag('empty', true);
+        await refresh();
+        await check(x => !x.consoleId && !x.consoles.length && x.message.includes('No home consoles'));
+        flag('empty', false);
+        flag('multiple', true);
+        await refresh();
+        await check(x => x.consoles.length === 2 && !x.consoleId);
+        await select('Xbox console', 'Second verification player');
+        await check(x => x.consoleId === 'alternative' && x.message === 'Console selected. Ready to connect.');
+        flag('multiple', false);
+        flag('reversed', true);
+        await refresh();
+        await check(x => x.consoleId === 'alternative' && x.consoles[0].id === 'alternative');
+        // Exercise the production monotonic freshness window. No poll should
+        // replace the selected row or start playback during this interval.
+        flag('reversed', false);
+        await wait(31000);
+        const previous = await state();
+        assert(previous.consoleId === 'alternative' && !previous.connected && !previous.discovering);
+        await connect();
+        await check(x => x.consoles.length === 1 && !x.consoleId && !x.connected);
+        const saved = path.join(root, 'Preferences', 'last-xbox-console.sha256');
+        assert(!fs.existsSync(saved));
+        flag('reversed', true);
+        flag('watch-cut', true);
+        flag('slow-close', true);
+        await refresh();
+        await check(x => x.consoleId === 'alternative');
+        await connect();
+        await check(x => x.connected && x.statistics?.renderedFrames > 0 && x.statistics.decodedAudioBuffers > 0);
+        assert.match(fs.readFileSync(saved, 'utf8'), /^[0-9a-f]{64}$/);
+        flag('cut', true);
+        await check(x => x.closing && !x.connected && !x.statistics && x.message === 'Closing Xbox Remote Play…');
+        await check(x => !x.closing && !x.connected && !x.statistics && x.message === 'Xbox Remote Play ended. Choose Connect to start a new session.');
+        await page.getByText('Xbox Remote Play ended. Choose Connect to start a new session.', { exact: true }).first().waitFor();
+        flag('cut', false);
+        flag('watch-cut', false);
+        flag('slow-close', false);
+        flag('reversed', false);
+        await refresh();
+        await check(x => x.consoles.length === 1 && !x.consoleId);
+        await button('Sign out').click();
+        await check(x => !x.signedIn && !x.consoleId && !x.consoles.length);
+        assert(!fs.existsSync(saved));
+        return;
+      }
+      await select('Capture source', 'Direct Xbox Remote Play');
+      const initial = await until(async () => {
+        const x = await state();
+        return !x.discovering && x.consoles.length === 2 && x;
+      });
+      assert(initial.signedIn && !initial.consoleId && !initial.connected);
+      await select('Xbox console', 'Second verification player');
+      const saved = path.join(root, 'Preferences', 'last-xbox-console.sha256');
+      assert(!fs.existsSync(saved));
+      await button('Connect Xbox').click();
+      await until(async () => {
+        const x = await state();
+        return x.connected && x.consoleId === 'alternative' && x.statistics?.renderedFrames > 0 && x.statistics.decodedAudioBuffers > 0;
+      });
+      await button('Disconnect Xbox').click();
+      await until(async () => !(await state()).connected);
+      const digest = fs.readFileSync(saved, 'utf8');
+      assert.match(digest, /^[0-9a-f]{64}$/);
+      await select('Xbox console', 'Local verification player');
+      const conflict = path.join(root, 'fixture-conflict');
+      fs.writeFileSync(conflict, '', { flag: 'wx' });
+      try {
+        await button('Connect Xbox').click();
+        await page.getByText(/Xbox reports another Remote Play session is active/).first().waitFor();
+        assert.equal(fs.readFileSync(saved, 'utf8'), digest);
+        assert(!(await state()).connected);
+      } finally { fs.unlinkSync(conflict); }
+      return;
+    }
     if (mode === 'connect') {
       assert(!home.vision.xbox.connected && !home.settings.startupError);
       const began = performance.now();
@@ -45,8 +150,10 @@ const until = async predicate => {
       await page.getByRole('button', { name: 'Detach', exact: true }).waitFor();
       const opened = performance.now();
       await invoke('vision.captureMode', { id: 'xbox' });
-      await invoke('vision.xboxRefresh');
-      const { consoles } = await state();
+      const { consoles } = await until(async () => {
+        const x = await state();
+        return !x.discovering && x.consoleId && x;
+      });
       const listed = performance.now();
       assert.equal(consoles.length, 1);
       assert.equal(consoles[0].name, 'Local verification player');

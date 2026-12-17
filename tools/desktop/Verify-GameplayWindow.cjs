@@ -157,8 +157,10 @@ async function closeActiveSession(main, viewer) {
       assert.equal(path.basename(sourceHelper).toLowerCase(), 'windowsverification.exe');
       if (localPlayer) {
         await command(main, 'vision.captureMode', { id: 'xbox' });
-        await command(main, 'vision.xboxRefresh');
-        const xbox = (await command(main, 'app.bootstrap')).vision.xbox;
+        const xbox = await until(async () => {
+          const live = (await command(main, 'app.bootstrap')).vision.xbox;
+          return !live.discovering && live.consoleId && live;
+        });
         assert.equal(xbox.consoles.length, 1);
         assert.equal(xbox.consoles[0].name, 'Local verification player');
         await command(main, 'vision.xboxConnect');

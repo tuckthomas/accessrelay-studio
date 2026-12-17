@@ -17,12 +17,11 @@ internal sealed class NativeRemoteHome
     private readonly DispatcherQueueTimer _timer;
     private readonly TextBlock _account = new() { FontSize = 16 };
     private readonly TextBlock _status = new() { TextWrapping = TextWrapping.Wrap, FontSize = 16 };
-    private readonly ComboBox _consoles = new() { Header = "Home console", MinWidth = 360, PlaceholderText = "Refresh to find your consoles" };
+    private readonly ComboBox _consoles = new() { Header = "Home console", MinWidth = 360, PlaceholderText = "Choose a console" };
     private readonly CheckBox _cpu = new() { Content = "Use CPU color conversion on the next connection" };
     private readonly Button _open, _stopAll, _sign, _refresh, _connect, _controller, _cancel, _player;
     private IReadOnlyList<XboxConsole> _items = [];
-    private bool _busy, _stopping, _refreshing;
-    private int _generation;
+    private bool _busy, _stopping, _refreshing, _updatingList;
     private string _error = "";
     internal ScrollViewer View { get; }
     internal bool Visible => View.Visibility == Visibility.Visible;
@@ -60,6 +59,14 @@ internal sealed class NativeRemoteHome
         _sign = Add(account, "Sign in", () => vision.PlayerCommandAsync(vision.Player.SignedIn ? "xboxSignOut" : "xboxSignIn"));
         _refresh = Add(account, "Refresh consoles", RefreshAsync);
         AutomationProperties.SetName(_consoles, "Home console");
+        _consoles.SelectionChanged += (_, _) =>
+        {
+            int index = _consoles.SelectedIndex;
+            if (_updatingList || !_consoles.IsEnabled || index < 0 || index >= _items.Count) return;
+            try { _vision.SelectXboxConsole(_items[index].Id); _error = ""; }
+            catch (InvalidOperationException error) { _error = error.Message; }
+            Update();
+        };
         body.Children.Add(_consoles);
         var playback = Row();
         _connect = Add(playback, "Connect", ConnectAsync);
@@ -82,6 +89,7 @@ internal sealed class NativeRemoteHome
         _error = "";
         if (!DesktopEnvironment.XboxUnavailable && !_vision.Player.Direct)
             await RunAsync(() => _vision.PlayerCommandAsync("captureMode", "xbox"));
+        else _vision.DiscoverXboxIfNeeded();
         Update();
         _open.Focus(FocusState.Keyboard);
     }
@@ -104,7 +112,7 @@ internal sealed class NativeRemoteHome
     private async Task RunAsync(Func<Task> command, bool emergency = false)
     {
         if (_stopping || (_busy && !emergency)) return;
-        if (emergency) { _generation++; _stopping = true; } else _busy = true;
+        if (emergency) _stopping = true; else _busy = true;
         _error = "";
         try { Update(); await command(); }
         catch (OperationCanceledException) { _error = "The operation was cancelled."; }
@@ -135,51 +143,42 @@ internal sealed class NativeRemoteHome
         finally { _refreshing = false; }
     }
 
-    private async Task ConnectAsync()
-    {
-        if (_vision.Player.Connected) { await _vision.PlayerCommandAsync("xboxDisconnect"); return; }
-        if (_consoles.SelectedIndex < 0 || _consoles.SelectedIndex >= _items.Count)
-            throw new InvalidOperationException("Refresh and choose a home console.");
-        int generation = _generation;
-        string selected = _items[_consoles.SelectedIndex].Id;
-        await _vision.PlayerCommandAsync("xboxRefresh");
-        if (generation != _generation || !Visible) return;
-        if (!_vision.Player.Consoles.Any(item => item.Id == selected))
-            throw new InvalidOperationException("That console is no longer available. Choose another console.");
-        await _vision.PlayerCommandAsync("xboxConsole", selected);
-        if (generation == _generation && Visible) await _vision.PlayerCommandAsync("xboxConnect");
-    }
+    private Task ConnectAsync() => _vision.PlayerCommandAsync(_vision.Player.Connected ? "xboxDisconnect" : "xboxConnect");
 
     private void Update()
     {
         var state = _vision.Player;
         bool isolated = DesktopEnvironment.XboxUnavailable;
         bool enabled = !_busy && !_stopping;
-        bool available = enabled && !isolated && state.Direct;
+        bool available = enabled && !isolated && state.Direct && !state.Closing;
         _account.Text = isolated ? "Isolated verification · Xbox account access is off"
             : !state.SignedIn ? "Sign in to find your home consoles."
             : state.LastDiscovery is { } checkedAt ? $"Signed in to Xbox. Consoles last checked {checkedAt:g}."
-            : "Signed in to Xbox. Refresh consoles to find your home consoles.";
+            : "Signed in to Xbox.";
         _open.IsEnabled = enabled;
         _sign.Content = state.SignedIn ? "Sign out" : "Sign in";
         _sign.IsEnabled = available && !state.Connected;
-        _refresh.IsEnabled = available && state.SignedIn && !state.Connected;
-        _cancel.Visibility = _busy && !isolated ? Visibility.Visible : Visibility.Collapsed;
-        if (!ReferenceEquals(state.Consoles, _items))
+        _refresh.IsEnabled = available && state.SignedIn && !state.Connected && !state.Discovering;
+        _cancel.Visibility = (_busy || state.Discovering) && !isolated ? Visibility.Visible : Visibility.Collapsed;
+        _updatingList = true;
+        try
         {
-            int previous = _consoles.SelectedIndex;
-            string? requested = previous >= 0 && previous < _items.Count ? _items[previous].Id : state.Selected;
-            _items = state.Consoles;
-            _consoles.Items.Clear();
-            foreach (var console in _items) _consoles.Items.Add(console.Name + " · " + console.PowerState);
-            if (_items.Count != 0)
-                _consoles.SelectedIndex = Math.Max(0, _items.ToList().FindIndex(item => item.Id == requested));
+            if (!ReferenceEquals(state.Consoles, _items))
+            {
+                _items = state.Consoles;
+                _consoles.Items.Clear();
+                foreach (var console in _items) _consoles.Items.Add(console.Name + " · " + console.PowerState);
+            }
+            int current = _consoles.SelectedIndex;
+            if ((current >= 0 && current < _items.Count ? _items[current].Id : null) != state.Selected)
+                _consoles.SelectedIndex = _items.ToList().FindIndex(item => item.Id == state.Selected);
         }
+        finally { _updatingList = false; }
         // Keep the last list selectable during discovery. Lock it while connecting
         // so changing the selected row cannot redirect a connection in progress.
-        _consoles.IsEnabled = state.SignedIn && !state.Connected && _items.Count > 0 && (enabled || _refreshing && !_stopping);
+        _consoles.IsEnabled = state.SignedIn && !state.Connected && !state.Closing && _items.Count > 0 && (enabled || _refreshing && !_stopping);
         _connect.Content = state.Connected ? "Disconnect" : "Connect";
-        _connect.IsEnabled = available && (state.Connected || state.SignedIn && _items.Count > 0);
+        _connect.IsEnabled = available && (state.Connected || state.SignedIn && state.Selected != null && !state.Discovering);
         _controller.Content = state.Controller ? "Disconnect controller" : "Connect controller";
         _controller.IsEnabled = _player.IsEnabled = available && state.Connected;
         _cpu.IsChecked = _vision.XboxCpuConversion;
@@ -187,12 +186,12 @@ internal sealed class NativeRemoteHome
         string message = _error.Length > 0 ? _error
             : state.Prompt is { } prompt ? "Enter " + prompt.Code + " on the Microsoft sign-in page."
             : _stopping ? "Stopping playback and input…"
-            : _refreshing ? "Checking consoles. You can select a console while the list refreshes."
+            : _refreshing || state.Discovering ? _items.Count == 0 ? "Checking consoles…" : "Checking consoles. You can select a console while the list refreshes."
             : _busy ? "Working…"
             : isolated ? "Open Studio to use the editor with isolated settings."
             : state.Message;
         DesktopAnnouncement.Update(_status, View, message);
-        if (_busy || state.Connected) { if (!_timer.IsRunning) _timer.Start(); }
+        if (_busy || state.Connected || state.Discovering || state.Closing) { if (!_timer.IsRunning) _timer.Start(); }
         else _timer.Stop();
     }
 }

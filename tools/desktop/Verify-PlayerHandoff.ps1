@@ -4,7 +4,7 @@
 param(
     [Parameter(Mandatory)][string]$Studio,
     [Parameter(Mandatory)][string]$GStreamerRoot,
-    [ValidateSet('expired','missing','handoff','loss','shortcuts','focused','owner')][string[]]$Cases = @('expired','missing','loss','shortcuts','handoff'),
+    [ValidateSet('expired','missing','handoff','loss','shortcuts','focused','owner','remember','picker')][string[]]$Cases = @('expired','missing','remember','picker','loss','shortcuts','handoff'),
     [string]$EvidenceRoot = (Join-Path $env:TEMP 'AccessRelay-HandoffChecks')
 )
 $ErrorActionPreference = 'Stop'
@@ -62,20 +62,21 @@ public sealed class PlayerStatusListener : IDisposable
     $window = [System.Windows.Automation.AutomationElement]::FromHandle($hwnd)
     $listener = [PlayerStatusListener]::new($window, $studioProcess.Id, $Expected)
     try {
-        Invoke-NativeButton $Label
+        if ($Label -eq 'expired') { Set-PlayerScenario hold $false }
+        else { Invoke-NativeButton $Label }
         Wait-NativeText $Expected
         $null = Wait-PlayerCondition 'announced recovery message' { $listener.Heard } 5
         Write-Output 'PASS the native recovery message reached a Windows UI Automation live region listener.'
     } finally { $listener.Dispose() }
 }
 function Set-PlayerScenario([string]$Name, [bool]$Enabled) {
-    if ($Name -notin 'expired','empty','unavailable','delay','conflict','interrupt','exit-armed','exit-now') { throw 'Invalid scenario' }
+    if ($Name -notin 'expired','empty','unavailable','delay','conflict','interrupt','exit-armed','exit-now','hold','multiple','reversed','slow-close') { throw 'Invalid scenario' }
     $flag = Join-Path $fixture "fixture-$Name"
     if ($Enabled) { $null = New-Item -Path $flag -ItemType File }
     else { Remove-Item -LiteralPath $flag }
 }
 function Test-SharedEditor([string]$Mode) {
-    Invoke-NativeButton 'Open Studio'
+    if ($Mode -notin 'choose','picker') { Invoke-NativeButton 'Open Studio' }
     $listener = Wait-PlayerCondition 'isolated editor' { Get-NetTCPConnection -State Listen -LocalPort $port -ErrorAction SilentlyContinue }
     $children = @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($studioProcess.Id) AND Name='msedgewebview2.exe'")
     if (@($listener | Where-Object { $_.LocalAddress -notin '127.0.0.1','::1' -or $_.OwningProcess -notin $children.ProcessId }).Count) {
@@ -83,38 +84,96 @@ function Test-SharedEditor([string]$Mode) {
     }
     node (Join-Path $PSScriptRoot 'Verify-PlayerHandoff.cjs') "http://127.0.0.1:$port" $fixture $Mode
     if ($LASTEXITCODE) { throw 'Editor handoff failed.' }
-    if ($Mode -ne 'recovered') { $null = Wait-NativeButton 'Open Studio' }
+    if ($Mode -notin 'recovered','choose','picker') { $null = Wait-NativeButton 'Open Studio' }
 }
 $oldRuntime = $env:GSTREAMER_1_0_ROOT_MSVC_X86_64
 $oldTrace = $env:ACCESSRELAY_BENCHMARK_TRACE
 try {
-    $scenarios = foreach ($scenario in $Cases) { $scenario; if ($scenario -eq 'loss') { 'restart' } }
+    $scenarios = foreach ($scenario in $Cases) {
+        $scenario
+        if ($scenario -eq 'loss') { 'restart' }
+        if ($scenario -eq 'remember') { 'recall' }
+    }
     foreach ($testCase in $scenarios) {
         if ($testCase -eq 'restart') {
             Set-PlayerScenario exit-armed $false
             Set-PlayerScenario exit-now $false
+        } elseif ($testCase -eq 'recall') {
+            Set-PlayerScenario multiple $false
+            Set-PlayerScenario reversed $true
+            Set-PlayerScenario hold $true
         } else {
             $fixture = (New-Item -ItemType Directory -Path (Join-Path $root $testCase)).FullName
         }
         if ($testCase -eq 'loss') { Set-PlayerScenario exit-armed $true }
         $env:ACCESSRELAY_BENCHMARK_TRACE = Join-Path $root "$testCase.jsonl"
         $env:GSTREAMER_1_0_ROOT_MSVC_X86_64 = if ($testCase -ne 'missing') { (Resolve-Path -LiteralPath $GStreamerRoot).Path } else { '' }
-        if ($testCase -eq 'expired') { Set-PlayerScenario expired $true }
+        if ($testCase -eq 'expired') { Set-PlayerScenario expired $true; Set-PlayerScenario hold $true }
+        if ($testCase -eq 'remember') { Set-PlayerScenario multiple $true }
         $port = Get-Random -Minimum 18000 -Maximum 35000
         if (Get-NetTCPConnection -State Listen -LocalPort $port -ErrorAction SilentlyContinue) { throw 'Port occupied.' }
-        $studioProcess = Start-Process -WindowStyle Hidden -PassThru -FilePath $file -WorkingDirectory $bin -ArgumentList @(
-            '--ui-verification-data', ('"' + $fixture + '"'), '--ui-offline', '--ui-debug-port', $port, '--verify-local-player', '--native-home')
+        $flags = @('--ui-verification-data', ('"' + $fixture + '"'), '--ui-offline', '--ui-debug-port', $port, '--verify-local-player')
+        if ($testCase -notin 'remember','picker') { $flags += '--native-home' }
+        $studioProcess = Start-Process -WindowStyle Hidden -PassThru -FilePath $file -WorkingDirectory $bin -ArgumentList $flags
         $null = $studioProcess.Handle
         try {
             $hwnd = Wait-PlayerCondition 'verification Home' {
                 $studioProcess.Refresh()
                 if ($studioProcess.MainWindowTitle -like '*Verification*') { $studioProcess.MainWindowHandle }
             }
+            if ($testCase -eq 'picker') {
+                Test-SharedEditor picker
+                $trace = Get-Content -LiteralPath $env:ACCESSRELAY_BENCHMARK_TRACE | ConvertFrom-Json
+                if (@($trace | Where-Object stage -eq 'fixture.list').Count -ne 8 -or
+                    @($trace | Where-Object stage -eq 'fixture.create').Count -ne 1 -or
+                    @($trace | Where-Object stage -eq 'fixture.delete').Count -ne 1) { throw 'Review editor discovery and recovery counts.' }
+                Write-Output 'PASS editor cancel, offline, empty, reorder, expiry, delayed release and sign-out.'
+                continue
+            }
+            if ($testCase -eq 'remember') {
+                Test-SharedEditor choose
+                $saved = Join-Path $fixture 'Preferences/last-xbox-console.sha256'
+                if (!(Test-Path -LiteralPath $saved) -or (Get-Item -LiteralPath $saved).Length -ne 64) { throw 'Missing selection digest.' }
+                $trace = Get-Content -LiteralPath $env:ACCESSRELAY_BENCHMARK_TRACE | ConvertFrom-Json
+                if (@($trace | Where-Object stage -eq 'fixture.list').Count -ne 1 -or
+                    @($trace | Where-Object stage -eq 'fixture.create').Count -ne 1 -or
+                    @($trace | Where-Object stage -eq 'fixture.delete').Count -ne 1) { throw 'Duplicate discovery or playback.' }
+                Write-Output 'PASS editor connection used one automatic request and saved only a successful selection.'
+                continue
+            }
+            if ($testCase -in 'expired','recall') {
+                Wait-NativeText 'Checking consoles…'
+                foreach ($button in 'Open Studio','Cancel','Stop All') { $null = Wait-NativeButton $button }
+                if ($testCase -eq 'expired') {
+                    Test-NativeAnnouncement 'expired' 'Your Microsoft sign-in expired. Sign in again.'
+                    $null = Wait-NativeButton 'Sign in'
+                    continue
+                }
+                Set-PlayerScenario hold $false
+                $null = Wait-NativeButton 'Connect'
+                $trace = Get-Content -LiteralPath $env:ACCESSRELAY_BENCHMARK_TRACE | ConvertFrom-Json
+                if (@($trace | Where-Object stage -eq 'fixture.list').Count -ne 1 -or
+                    ($trace.stage -contains 'xbox.connect') -or ($trace.stage -contains 'webview.initialize')) { throw 'Unexpected launch activity.' }
+                Invoke-NativeButton 'Connect'
+                $null = Wait-NativeButton 'Disconnect'
+                $null = Wait-OnePlayer
+                Test-SharedEditor active
+                Invoke-NativeButton 'Disconnect'
+                Wait-PlayerRetirement
+                Set-PlayerScenario reversed $false
+                Invoke-NativeButton 'Refresh consoles'
+                Wait-NativeText 'Choose a console to connect.'
+                if ((Get-NativeElement 'Connect').Current.IsEnabled) { throw 'Missing remembered console was silently replaced.' }
+                Invoke-NativeButton 'Sign out'
+                $null = Wait-NativeButton 'Sign in'
+                if (Test-Path -LiteralPath $saved) { throw 'Sign-out did not forget the console.' }
+                Write-Output 'PASS fresh native Home recalled the second console after reordering, checked removal and cleared on sign-out.'
+                continue
+            }
             $null = Wait-NativeButton 'Refresh consoles'
             Write-Output "PASS $testCase opened with accessible native controls"
             if ($testCase -in 'focused','owner') {
                 # Separate attended checks. Only a real foreground transition qualifies.
-                Invoke-NativeButton 'Refresh consoles'
                 Invoke-NativeButton 'Connect'
                 $null = Wait-NativeButton 'Disconnect'
                 $playerId = Wait-OnePlayer
@@ -157,7 +216,6 @@ try {
                 continue
             }
             if ($testCase -eq 'shortcuts') {
-                Invoke-NativeButton 'Refresh consoles'
                 foreach ($mode in 'key','menu','editor','editorKey') {
                     Invoke-NativeButton 'Connect'
                     $null = Wait-NativeButton 'Disconnect'
@@ -228,7 +286,6 @@ try {
             if ($testCase -eq 'restart') {
                 if ((Get-PlayerWindows) -or (Select-String -LiteralPath $env:ACCESSRELAY_BENCHMARK_TRACE -Pattern 'fixture.create' -Quiet)) { throw 'Automatic player restart.' }
                 Test-SharedEditor restart
-                Invoke-NativeButton 'Refresh consoles'
                 Invoke-NativeButton 'Connect'
                 $null = Wait-NativeButton 'Disconnect'
                 $null = Wait-OnePlayer
@@ -238,13 +295,7 @@ try {
                 Write-Output 'PASS clean restart, inactive output, manual reconnect and Stop All'
                 continue
             }
-            if ($testCase -eq 'expired') {
-                Test-NativeAnnouncement 'Refresh consoles' 'Your Microsoft sign-in expired. Sign in again.'
-                $null = Wait-NativeButton 'Sign in'
-                continue
-            }
             if ($testCase -eq 'missing') {
-                Invoke-NativeButton 'Refresh consoles'
                 Test-NativeAnnouncement 'Connect' 'Install the complete GStreamer MSVC x86_64 runtime and restart Studio to use direct Xbox capture.'
                 $null = Wait-NativeButton 'Open Studio'
                 $null = Wait-NativeButton 'Stop All'
@@ -300,8 +351,13 @@ try {
             Invoke-NativeButton 'Connect'
             $null = Wait-NativeButton 'Disconnect'
             $null = Wait-OnePlayer
+            Set-PlayerScenario slow-close $true
             Set-PlayerScenario interrupt $true
+            Wait-NativeText 'Closing Xbox Remote Play…'
+            if ((Get-NativeElement 'Connect').Current.IsEnabled) { throw 'Reconnect available before player release.' }
             Wait-PlayerRetirement
+            Wait-NativeText 'Xbox Remote Play ended. Choose Connect to start a new session.'
+            Set-PlayerScenario slow-close $false
             Set-PlayerScenario interrupt $false
             if (!(Select-String -LiteralPath $env:ACCESSRELAY_BENCHMARK_TRACE -Pattern 'fixture.interrupted' -Quiet)) { throw 'Missing transport failure.' }
             Write-Output 'PASS keepalive interruption released the player'

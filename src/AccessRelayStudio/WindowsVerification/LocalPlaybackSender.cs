@@ -61,6 +61,13 @@ internal sealed class LocalPlaybackSender : IDisposable
             throw Error(error, "Unavailable local playback codecs.");
         }
         _remote = gst_bin_get_by_name(_pipeline, "remote");
+        try { BindLoopback(_remote); }
+        catch
+        {
+            if (_remote != 0) gst_object_unref(_remote);
+            gst_object_unref(_pipeline);
+            throw;
+        }
         if (responseFolder != null)
         {
             _marker = gst_bin_get_by_name(_pipeline, "choice");
@@ -149,16 +156,16 @@ internal sealed class LocalPlaybackSender : IDisposable
         return answer;
     }
 
-    internal Task<XboxIce[]> ExchangeAsync(IEnumerable<XboxIce> candidates, CancellationToken ct)
+    internal async Task<XboxIce[]> ExchangeAsync(IEnumerable<XboxIce> candidates, CancellationToken ct)
     {
-        foreach (var item in candidates)
+        foreach (var item in LocalPlaybackMedia.RequireLoopback(candidates.ToArray()))
         {
             string candidate = item.Candidate;
             if (candidate.StartsWith("a=", StringComparison.Ordinal)) candidate = candidate[2..];
             if (candidate.StartsWith("candidate:", StringComparison.Ordinal) && item.SdpMLineIndex is >= 0 and < 32)
                 Candidate(_remote, "add-ice-candidate", (uint)item.SdpMLineIndex, candidate);
         }
-        return GStreamerPeer.LocalIceAsync(_remote, ct);
+        return LocalPlaybackMedia.RequireLoopback(await GStreamerPeer.LocalIceAsync(_remote, ct));
     }
 
     public void Dispose()

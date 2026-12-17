@@ -37,6 +37,55 @@ it('chooses Xbox or an open window with the same capture source picker', async (
   await waitFor(() => expect(command).toHaveBeenCalledWith('sourceSelect', { id: 'game-window' }));
 });
 
+it('shows automatic discovery once, accepts cancellation, and uses the host selection without reconnecting', async () => {
+  const command = vi.fn().mockResolvedValue(null);
+  const xbox = { direct: true, signedIn: true, discovering: true, consoles: [] };
+  const view = render(<VisionPage state={state} status={{ xbox }} command={command} />);
+  const button = (name: string) => screen.getByRole('button', { name }) as HTMLButtonElement;
+  expect(screen.getByText('Checking consoles…')).toBeTruthy();
+  expect(button('Refresh consoles').disabled).toBe(true);
+  expect(button('Connect Xbox').disabled).toBe(true);
+  expect(command).not.toHaveBeenCalled();
+  fireEvent.click(button('Cancel'));
+  await waitFor(() => expect(command).toHaveBeenCalledWith('xboxCancel', undefined));
+  const consoles = [{ id: 'one', name: 'Office', powerState: 'Off' }, { id: 'two', name: 'Den', powerState: 'On' }];
+  const ready = { ...xbox, discovering: false, consoles, consoleId: 'two', lastDiscovery: '9:00 AM' };
+  view.rerender(<VisionPage state={state} status={{ xbox: ready }} command={command} />);
+  const picker = screen.getByRole('combobox', { name: 'Xbox console' }) as HTMLButtonElement;
+  expect(picker.textContent).toContain('Den · On');
+  expect(screen.getByText('Consoles last checked 9:00 AM.')).toBeTruthy();
+  await waitFor(() => expect(button('Connect Xbox').disabled).toBe(false));
+  expect(command).toHaveBeenCalledTimes(1);
+  view.rerender(<VisionPage state={state} status={{ xbox: { ...ready, discovering: true } }} command={command} />);
+  expect(picker.disabled).toBe(false);
+  expect(button('Connect Xbox').disabled).toBe(true);
+  selectValue(picker, 'one');
+  await waitFor(() => expect(command).toHaveBeenCalledWith('xboxConsole', { id: 'one' }));
+  view.rerender(<VisionPage state={state} status={{ xbox: { ...ready, consoleId: null } }} command={command} />);
+  expect(button('Connect Xbox').disabled).toBe(true);
+  await waitFor(() => expect(button('Refresh consoles').disabled).toBe(false));
+  fireEvent.click(button('Refresh consoles'));
+  await waitFor(() => expect(command).toHaveBeenLastCalledWith('xboxRefresh', undefined));
+});
+
+it('keeps a selected console while the old player closes, then allows an explicit reconnect', async () => {
+  const command = vi.fn().mockResolvedValue(null);
+  const xbox = { direct: true, signedIn: true, consoleId: 'one', consoles: [{ id: 'one', name: 'Den', powerState: 'On' }] };
+  const closing = { ...xbox, closing: true, message: 'Closing Xbox Remote Play…' };
+  const view = render(<VisionPage state={state} status={{ xbox: closing }} command={command} />);
+  const button = (name: string) => screen.getByRole('button', { name }) as HTMLButtonElement;
+  expect(screen.getByText(closing.message)).toBeTruthy();
+  for (const name of ['Connect Xbox', 'Sign out', 'Refresh consoles']) expect(button(name).disabled).toBe(true);
+  expect((screen.getByRole('combobox', { name: 'Xbox console' }) as HTMLButtonElement).disabled).toBe(true);
+  const ended = { ...xbox, closing: false, message: 'Xbox Remote Play ended. Choose Connect to start a new session.' };
+  view.rerender(<VisionPage state={state} status={{ xbox: ended }} command={command} />);
+  expect(screen.getByText(ended.message)).toBeTruthy();
+  expect(screen.getByRole('combobox', { name: 'Xbox console' }).textContent).toContain('Den');
+  expect(command).not.toHaveBeenCalled();
+  fireEvent.click(button('Connect Xbox'));
+  await waitFor(() => expect(command).toHaveBeenCalledWith('xboxConnect', undefined));
+});
+
 it('locks capture source selection during live capture', () => {
   const command = vi.fn();
   render(<VisionPage state={{ ...state, plugins: [] }} status={{ session: { running: true } }} command={command} />);

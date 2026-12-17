@@ -72,8 +72,10 @@ const invoke = (page, method, params = {}) => page.evaluate(({ method, params })
     await button('Detach').waitFor();
     log('live-gameplay', { elapsedMs: performance.now() - opened });
     await command('vision.captureMode', { id: 'xbox' });
-    await command('vision.xboxRefresh');
-    const list = (await snapshot()).vision.xbox.consoles;
+    const list = await until('automatic console discovery', async () => {
+      const xbox = (await snapshot()).vision.xbox;
+      return !xbox.discovering && xbox.consoleId && xbox.consoles;
+    });
     assert.equal(list.length, 1); assert.equal(list[0].name, 'Local verification player');
     log('console', { elapsedMs: performance.now() - opened });
     const connect = async () => {
