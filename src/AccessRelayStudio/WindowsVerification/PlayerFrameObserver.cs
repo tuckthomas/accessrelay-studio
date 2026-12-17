@@ -23,7 +23,7 @@ internal static class PlayerFrameObserver
             File.ReadAllBytes(Path.Combine(Path.GetDirectoryName(host.MainModule!.FileName)!, "AccessRelayStudio.dll"))
                 .AsSpan().IndexOf("PlaybackFixture"u8) >= 0 &&
             windows.Any(w => w.Title.StartsWith("AccessRelay Studio", StringComparison.Ordinal) &&
-                w.Title.EndsWith("· Verification", StringComparison.Ordinal));
+                FocusFrameObserver.IsIsolatedHost(w.Hwnd, processId));
         bool minimal = host.ProcessName == "AccessRelay.PlayerExperiment" && title.ToString() == "AccessRelay response verification";
         if (!studio && !minimal) throw new InvalidOperationException("A verification player is required.");
         if (preview)

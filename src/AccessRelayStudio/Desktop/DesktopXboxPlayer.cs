@@ -103,7 +103,7 @@ public sealed partial class DesktopXboxPlayer : Window
     internal void Show()
     {
         if (AppWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Minimized } presenter) presenter.Restore();
-        Activate();
+        DesktopEnvironment.Present(this);
         LayoutPlayer();
     }
 
@@ -158,7 +158,8 @@ public sealed partial class DesktopXboxPlayer : Window
             var point = new Windows.Foundation.Point((int)key / scale, (int)data / scale);
             var hit = Microsoft.UI.Xaml.Media.VisualTreeHelper.FindElementsInHostCoordinates(point, PlayerRoot, false)
                 .OfType<Microsoft.UI.Xaml.Controls.Button>().FirstOrDefault();
-            return hit == Grip ? 1 : hit == Guide ? 2 : hit == More ? 3 : hit == Disconnect ? 4 : 0;
+            return hit == Grip ? 1 : hit == Guide ? 2 : hit == More ? 3 : hit == Disconnect ? 4 :
+                hit == WindowMinimize ? 5 : hit == WindowFullScreen ? 6 : hit == WindowClose ? 7 : 0;
         }
         if (message == 0x8031 && PlaybackFixture.TestPad is { } pad)
         {

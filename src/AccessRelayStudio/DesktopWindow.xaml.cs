@@ -73,8 +73,7 @@ public sealed partial class DesktopWindow : Window
         using (BenchmarkTrace.Measure("desktop.xaml")) InitializeComponent();
         _resourceMonitoringEnabled = _preferences.LoadResourceMonitoring();
         Title = BuildInfo.WindowTitle;
-        if (DesktopEnvironment.IsVerification)
-        { Title += " · Verification"; DesktopBrand.Text = "AccessRelay Studio · Verification — isolated test data"; }
+        DesktopEnvironment.MarkVerificationHost(this);
         ExtendsContentIntoTitleBar = true; SetTitleBar(DesktopTitleBar);
         string icon = Path.Combine(AppContext.BaseDirectory, "Assets", "AccessRelayStudio.ico");
         if (File.Exists(icon)) AppWindow.SetIcon(icon);
@@ -768,7 +767,7 @@ public sealed partial class DesktopWindow : Window
 
     private async Task DetachGameplayAsync()
     {
-        if (_gameplayWindow is not null) { _gameplayWindow.Activate(); return; }
+        if (_gameplayWindow is not null) { DesktopEnvironment.Present(_gameplayWindow); return; }
         if (_web is null || _vision is null) throw new InvalidOperationException("The gameplay session is unavailable.");
         var window = new DesktopGameplayWindow(() => _vision.GetStatus(), async () =>
         {
@@ -793,7 +792,7 @@ public sealed partial class DesktopWindow : Window
         if (!_closing)
         {
             if (AppWindow.Presenter is OverlappedPresenter presenter && presenter.State == OverlappedPresenterState.Minimized) presenter.Restore();
-            Activate();
+            DesktopEnvironment.Present(this);
         }
     }
 

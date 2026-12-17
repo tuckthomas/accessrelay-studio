@@ -90,7 +90,7 @@ function Set-PlayerScenario([string]$Name, [bool]$Enabled) {
     else { Remove-Item -LiteralPath $flag }
 }
 function Test-SharedEditor([string]$Mode) {
-    if ($Mode -notin 'choose','picker','addon','models') { Invoke-NativeButton 'Open Studio' }
+    if ($Mode -notin 'choose','picker','addon','models','restoreEditor') { Invoke-NativeButton 'Open Studio' }
     $listener = Wait-PlayerCondition 'isolated editor' { Get-NetTCPConnection -State Listen -LocalPort $port -ErrorAction SilentlyContinue }
     $children = @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($studioProcess.Id) AND Name='msedgewebview2.exe'")
     if (@($listener | Where-Object { $_.LocalAddress -notin '127.0.0.1','::1' -or $_.OwningProcess -notin $children.ProcessId }).Count) {
@@ -98,7 +98,7 @@ function Test-SharedEditor([string]$Mode) {
     }
     node (Join-Path $PSScriptRoot 'Verify-PlayerHandoff.cjs') "http://127.0.0.1:$port" $fixture $Mode
     if ($LASTEXITCODE) { throw 'Editor handoff failed.' }
-    if ($Mode -notin 'recovered','choose','picker','addon','models') { $null = Wait-NativeButton 'Open Studio' }
+    if ($Mode -notin 'recovered','choose','picker','addon','models','restoreEditor') { $null = Wait-NativeButton 'Open Studio' }
 }
 $oldRuntime = $env:GSTREAMER_1_0_ROOT_MSVC_X86_64
 $oldTrace = $env:ACCESSRELAY_BENCHMARK_TRACE
@@ -106,15 +106,16 @@ try {
     $scenarios = foreach ($scenario in $Cases) {
         $scenario
         if ($scenario -eq 'loss') { 'restart' }
-        if ($scenario -eq 'remember') { 'recall' }
+        if ($scenario -eq 'remember') { 'restoreEditor'; 'recall' }
     }
     foreach ($testCase in $scenarios) {
         if ($testCase -eq 'restart') {
             Set-PlayerScenario exit-armed $false
             Set-PlayerScenario exit-now $false
-        } elseif ($testCase -eq 'recall') {
+        } elseif ($testCase -eq 'restoreEditor') {
             Set-PlayerScenario multiple $false
             Set-PlayerScenario reversed $true
+        } elseif ($testCase -eq 'recall') {
             Set-PlayerScenario hold $true
         } else {
             $fixture = (New-Item -ItemType Directory -Path (Join-Path $root $testCase)).FullName
@@ -133,13 +134,14 @@ try {
         $port = Get-Random -Minimum 18000 -Maximum 35000
         if (Get-NetTCPConnection -State Listen -LocalPort $port -ErrorAction SilentlyContinue) { throw 'Port occupied.' }
         $flags = @('--ui-verification-data', ('"' + $fixture + '"'), '--ui-offline', '--ui-debug-port', $port, '--verify-local-player')
-        if ($testCase -notin 'remember','picker','addon','models') { $flags += '--native-home' }
+        if ($testCase -notin 'remember','picker','addon','models','restoreEditor') { $flags += '--native-home' }
+        if ($testCase -in 'focused','owner') { $flags += '--ui-interactive' }
         $studioProcess = Start-Process -WindowStyle Hidden -PassThru -FilePath $file -WorkingDirectory $bin -ArgumentList $flags
         $null = $studioProcess.Handle
         try {
             $hwnd = Wait-PlayerCondition 'verification Home' {
                 $studioProcess.Refresh()
-                if ($studioProcess.MainWindowTitle -like '*Verification*') { $studioProcess.MainWindowHandle }
+                if (Test-StudioVerificationHost $studioProcess) { $studioProcess.MainWindowHandle }
             }
             if ($testCase -eq 'models') {
                 Test-SharedEditor models
@@ -170,6 +172,11 @@ try {
                 Write-Output 'PASS editor cancel, offline, empty, reorder, expiry, delayed release and sign-out.'
                 continue
             }
+            if ($testCase -eq 'restoreEditor') {
+                Test-SharedEditor restoreEditor
+                Write-Output 'PASS both editor pickers restored on launch with Connect Xbox enabled and no automatic stream.'
+                continue
+            }
             if ($testCase -eq 'remember') {
                 Test-SharedEditor choose
                 $saved = Join-Path $fixture 'Preferences/last-xbox-console.sha256'
@@ -178,7 +185,7 @@ try {
                 if (@($trace | Where-Object stage -eq 'fixture.list').Count -ne 1 -or
                     @($trace | Where-Object stage -eq 'fixture.create').Count -ne 1 -or
                     @($trace | Where-Object stage -eq 'fixture.delete').Count -ne 1) { throw 'Duplicate discovery or playback.' }
-                Write-Output 'PASS editor connection used one automatic request and saved only a successful selection.'
+                Write-Output 'PASS editor remembered the last explicit console choice without another connection.'
                 continue
             }
             if ($testCase -in 'expired','recall') {
@@ -202,7 +209,7 @@ try {
                 Wait-PlayerRetirement
                 Set-PlayerScenario reversed $false
                 Invoke-NativeButton 'Refresh consoles'
-                Wait-NativeText 'Choose a console to connect.'
+                Wait-NativeText 'Your saved Xbox is unavailable. Refresh consoles or choose another Xbox.'
                 if ((Get-NativeElement 'Connect').Current.IsEnabled) { throw 'Missing remembered console was silently replaced.' }
                 Invoke-NativeButton 'Sign out'
                 $null = Wait-NativeButton 'Sign in'
@@ -245,10 +252,11 @@ try {
                             $box = $button.Current.BoundingRectangle
                             $x = [int]($box.X + $box.Width/2)
                             $y = [int]($box.Y + $box.Height/2)
-                            $id = @{'Show streaming controls'=1; 'Xbox Guide'=2; 'Streaming options'=3; 'Disconnect'=4}[$Label]
+                            $id = @{'Show streaming controls'=1; 'Xbox Guide'=2; 'Streaming options'=3; 'Disconnect'=4
+                                'Minimize player'=5; 'Enter full screen'=6; 'Restore player window'=6; 'Close player'=7}[$Label]
                             [PlayerWindowProbe]::PlayerHit($playerId, $studioProcess.Id, $x, $y, $id)
                         } 4
-                        Write-Output "PASS clickable $Label is in the player and outside the native video region"
+                        Write-Output "PASS video clipping and XAML hit target for $Label"
                     }
                     if (!$CheckOnly) { $button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke() }
                     Write-Output "PASS player control $Label"
@@ -281,7 +289,7 @@ try {
                     Invoke-PlayerControl 'Streaming options' -CheckOnly
                     Send-FixturePad 0x2000
                     Invoke-PlayerControl 'Show streaming controls' -CheckOnly
-                    Invoke-NativeButton 'Disconnect'
+                    Invoke-PlayerControl 'Close player' -Click
                     Wait-PlayerRetirement
                     Write-Output 'PASS controller chord, D-pad, left stick, A, B, mute and Guide through the real player'
                     continue
@@ -299,6 +307,13 @@ try {
                 }
                 Invoke-PlayerControl 'Show streaming controls' -CheckOnly
                 Save-PlayerPreview 'grip'
+                Invoke-PlayerControl 'Close player' -CheckOnly -Click
+                Invoke-PlayerControl 'Enter full screen' -Click
+                Invoke-PlayerControl 'Restore player window' -Click
+                Invoke-PlayerControl 'Minimize player' -Click
+                $null = Wait-PlayerCondition 'minimized player' { [PlayerWindowProbe]::IsIconic($playerId) }
+                Invoke-NativeButton 'Show player'
+                $null = Wait-PlayerCondition 'restored player' { ![PlayerWindowProbe]::IsIconic($playerId) }
                 Invoke-PlayerControl 'Show streaming controls' -Click
                 Invoke-PlayerControl 'Streaming options' -CheckOnly
                 Save-PlayerPreview 'rail'
@@ -330,6 +345,7 @@ try {
                 Invoke-PlayerControl 'Streaming options'
                 if (![PlayerWindowProbe]::Compact($playerId, $studioProcess.Id)) { throw 'Cannot resize player.' }
                 Save-PlayerPreview 'compact'
+                Invoke-PlayerControl 'Close player' -CheckOnly
                 Invoke-PlayerControl 'Close streaming options'
                 Invoke-PlayerControl 'Show streaming controls'
                 Invoke-PlayerControl 'Streaming options'

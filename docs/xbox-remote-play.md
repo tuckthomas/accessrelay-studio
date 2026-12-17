@@ -6,6 +6,10 @@ In **Settings → Direct Xbox Remote Play → Capture color conversion**, Automa
 
 ## Player controls
 
+Move the pointer to the upper-right corner to minimize the player, toggle
+full screen, or close the player. The buttons hide when the pointer leaves
+the corner. Closing the player disconnects the stream and leaves Studio open.
+
 Press the dotted grip at the upper left of the picture. Choose **…** for
 streaming options or **Xbox Guide** to press and release the Xbox button
 on the remote console. Press the grip again or click the video to hide

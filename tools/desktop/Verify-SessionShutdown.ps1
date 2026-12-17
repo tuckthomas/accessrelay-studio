@@ -31,6 +31,7 @@ public static class StudioCloseRequest {
 "@
 }
 . (Join-Path $PSScriptRoot 'Benchmarks/Assert-DiagnosticFrames.ps1')
+. (Join-Path $PSScriptRoot 'Benchmarks/VerificationWindow.ps1')
 $originalTrace = $env:ACCESSRELAY_BENCHMARK_TRACE
 try {
     foreach ($attempt in 1, 2) {
@@ -59,7 +60,7 @@ try {
                 if ($studioProcess.HasExited) { throw "Isolated Studio exited during initialization with code $($studioProcess.ExitCode)." }
                 if ([datetime]::UtcNow -gt $deadline) { throw 'Timed out waiting for the isolated Studio window and listener.' }
                 $listener = Get-NetTCPConnection -State Listen -LocalPort $port -ErrorAction SilentlyContinue
-            } until ($listener -and $studioProcess.MainWindowHandle -and $studioProcess.MainWindowTitle -like '*Verification*')
+            } until ($listener -and (Test-StudioVerificationHost $studioProcess))
             $hwnd = $studioProcess.MainWindowHandle
             $children = @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($studioProcess.Id) AND Name='msedgewebview2.exe'")
             if (@($listener | Where-Object { $_.LocalAddress -notin '127.0.0.1','::1' -or $_.OwningProcess -notin $children.ProcessId }).Count) {

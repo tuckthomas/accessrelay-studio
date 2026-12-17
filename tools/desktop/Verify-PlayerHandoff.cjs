@@ -54,6 +54,19 @@ const until = async predicate => {
       } finally { await invoke('app.stopAll'); }
       return;
     }
+    if (mode === 'restoreEditor') {
+      assert(home.vision.xbox.direct && !home.vision.xbox.connected && !home.settings.startupError);
+      await page.getByRole('button', { name: 'Live Gameplay', exact: true }).click();
+      await until(async () => {
+        const x = await state();
+        return x.direct && x.signedIn && !x.discovering && x.consoleId === 'alternative' && !x.connected;
+      });
+      const picker = name => page.getByRole('combobox', { name, exact: true }).textContent();
+      await until(async () => (await picker('Capture source')).includes('Direct Xbox Remote Play') &&
+        (await picker('Xbox console')).includes('Second verification player') &&
+        page.getByRole('button', { name: 'Connect Xbox', exact: true }).isEnabled());
+      return;
+    }
     if (mode === 'picker' || mode === 'choose' || mode === 'addon') {
       assert(!home.vision.xbox.direct && !home.vision.xbox.connected && !home.settings.startupError);
       const button = name => page.getByRole('button', { name, exact: true });
@@ -102,7 +115,7 @@ const until = async predicate => {
         await refresh();
         await check(x => x.consoles.length === 2 && !x.consoleId);
         await select('Xbox console', 'Second verification player');
-        await check(x => x.consoleId === 'alternative' && x.message === 'Console selected. Ready to connect.');
+        await check(x => x.consoleId === 'alternative' && !x.message);
         flag('multiple', false);
         flag('reversed', true);
         await refresh();
@@ -116,7 +129,7 @@ const until = async predicate => {
         await connect();
         await check(x => x.consoles.length === 1 && !x.consoleId && !x.connected);
         const saved = path.join(root, 'Preferences', 'last-xbox-console.sha256');
-        assert(!fs.existsSync(saved));
+        assert.match(fs.readFileSync(saved, 'utf8'), /^[0-9a-f]{64}$/);
         flag('reversed', true);
         flag('watch-cut', true);
         flag('slow-close', true);
@@ -164,7 +177,8 @@ const until = async predicate => {
       assert(initial.signedIn && !initial.consoleId && !initial.connected);
       await select('Xbox console', 'Second verification player');
       const saved = path.join(root, 'Preferences', 'last-xbox-console.sha256');
-      assert(!fs.existsSync(saved));
+      await until(async () => (await state()).consoleId === 'alternative');
+      assert.match(fs.readFileSync(saved, 'utf8'), /^[0-9a-f]{64}$/);
       await button('Connect Xbox').click();
       await until(async () => {
         const x = await state();
@@ -180,9 +194,12 @@ const until = async predicate => {
       try {
         await button('Connect Xbox').click();
         await page.getByText(/Xbox reports another Remote Play session is active/).first().waitFor();
-        assert.equal(fs.readFileSync(saved, 'utf8'), digest);
+        assert.notEqual(fs.readFileSync(saved, 'utf8'), digest);
         assert(!(await state()).connected);
       } finally { fs.unlinkSync(conflict); }
+      await select('Xbox console', 'Second verification player');
+      await until(async () => (await state()).consoleId === 'alternative');
+      assert.equal(fs.readFileSync(saved, 'utf8'), digest);
       return;
     }
     if (mode === 'connect') {

@@ -10,6 +10,11 @@ internal static class FocusFrameObserver
     [DllImport("dwmapi")]
     private static extern int DwmGetWindowAttribute(nint hwnd, uint attribute, out Rect bounds, int size);
 
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    private static extern nint GetPropW(nint hwnd, string name);
+    internal static bool IsIsolatedHost(nint hwnd, uint processId) =>
+        GetPropW(hwnd, "AccessRelayStudio.IsolatedHost") == (nint)processId;
+
     // Never store a screenshot. Inspect only the small focus-ring strip inside an
     // identified verification window and retain the match count per presented frame.
     internal static void Run(nint hwnd, uint processId, int x, int y, string csv)
@@ -17,7 +22,7 @@ internal static class FocusFrameObserver
         var target = RemotePlayCapture.EnumerateWindows().Single(w => w.Hwnd == hwnd && w.ProcessId == processId);
         using var host = Process.GetProcessById((int)processId);
         if (host.ProcessName != "AccessRelayStudio" || !target.Title.StartsWith("AccessRelay Studio", StringComparison.Ordinal) ||
-            !target.Title.EndsWith("· Verification", StringComparison.Ordinal))
+            !IsIsolatedHost(hwnd, processId))
             throw new InvalidOperationException("Only isolated Studio is supported.");
         if (File.Exists(csv + ".ready") || File.Exists(csv + ".end")) throw new IOException("Use a fresh sample name.");
         using var output = new StreamWriter(new FileStream(csv, FileMode.CreateNew, FileAccess.Write, FileShare.Read));

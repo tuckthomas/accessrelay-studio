@@ -10,6 +10,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'Benchmarks/Assert-DiagnosticFrames.ps1')
+. (Join-Path $PSScriptRoot 'Benchmarks/VerificationWindow.ps1')
 $helper = (Resolve-Path -LiteralPath $SourceHelper).Path
 if ([IO.Path]::GetFileName($helper) -ine 'WindowsVerification.exe') { throw 'Use the Windows verification helper.' }
 $seed = (Resolve-Path -LiteralPath $RecordingFixture).Path
@@ -77,7 +78,7 @@ function Invoke-ProfileVisit([string]$Name, [string]$Target) {
             $app.Refresh()
             if ($app.HasExited -or $start.Elapsed.TotalSeconds -gt 45) { throw "Failed to reach the isolated host in $Name." }
             $listener = @(Get-NetTCPConnection -State Listen -LocalPort $port -ErrorAction SilentlyContinue)
-        } until ($listener.Count -and $app.MainWindowHandle -and $app.MainWindowTitle -like '*Verification*')
+        } until ($listener.Count -and (Test-StudioVerificationHost $app))
         $browserIds = @($listener.OwningProcess | Sort-Object -Unique)
         $children = @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($app.Id) AND Name='msedgewebview2.exe'")
         if ($browserIds.Count -ne 1 -or $browserIds[0] -notin $children.ProcessId -or

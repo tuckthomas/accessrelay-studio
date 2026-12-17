@@ -52,7 +52,7 @@ internal sealed class DesktopGameplayWindow : Window
 
     internal async Task OpenAsync(CoreWebView2Environment environment, string theme)
     {
-        SetTheme(theme); Activate();
+        SetTheme(theme); DesktopEnvironment.Present(this);
         await _browser.EnsureCoreWebView2Async(environment);
         if (_closed) return;
         var core = _web = _browser.CoreWebView2;

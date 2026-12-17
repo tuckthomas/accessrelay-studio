@@ -52,10 +52,13 @@ public sealed partial class DesktopXboxPlayer
         _refresh.Interval = TimeSpan.FromSeconds(1);
         _refresh.Tick += (_, _) => { if (!_closing && _panel == Panel.Settings) RefreshStats(); };
         foreach (var button in new[] { Grip, More, Guide, Dismiss, Sound, Expand, Settings, Feedback, Disconnect,
-            Return, Quieter, Louder, Controller, Minimize, Stop, Draft, Save })
+            Return, Quieter, Louder, Controller, Minimize, Stop, Draft, Save, WindowMinimize, WindowFullScreen, WindowClose })
             button.Click += (_, _) => OnButton(button, button.FocusState == FocusState.Keyboard);
-        foreach (var element in new FrameworkElement[] { Rail, Options, Details, StatusPanel })
+        foreach (var element in new FrameworkElement[] { Rail, Options, Details, StatusPanel, WindowControls })
             element.SizeChanged += (_, _) => QueueClip();
+        WindowControlHotspot.PointerEntered += (_, _) => ShowWindowControls(true);
+        WindowControlHotspot.PointerMoved += (_, _) => ShowWindowControls(true);
+        WindowControlHotspot.PointerExited += (_, _) => ShowWindowControls(false);
         PlayerRoot.PreviewKeyDown += (_, e) =>
         {
             // Gamepad edges come from the selected physical device. Do not
@@ -65,12 +68,20 @@ public sealed partial class DesktopXboxPlayer
         };
     }
 
+    private void ShowWindowControls(bool show)
+    {
+        if (_closing || WindowControls.Visibility == VisibilityFor(show)) return;
+        WindowControls.Visibility = VisibilityFor(show);
+        QueueClip();
+    }
+
     private void PlayerActivated(object sender, WindowActivatedEventArgs args)
         => SetPlayerFocus(args.WindowActivationState != WindowActivationState.Deactivated);
 
     private void SetPlayerFocus(bool focused)
     {
         _focused = focused;
+        if (!focused) ShowWindowControls(false);
         _navigation?.SetView(_focused, _panel != Panel.Grip);
         if (_focused) LayoutPlayer();
     }
@@ -175,10 +186,10 @@ public sealed partial class DesktopXboxPlayer
                 finally { if (!_closing) Guide.IsEnabled = true; }
             }
             else if (button == Sound) SetVolume(_volume == 0 ? 10 : _volume, !_muted);
-            else if (button == Expand) ToggleFullScreen();
+            else if (button == Expand || button == WindowFullScreen) ToggleFullScreen();
             else if (button == Settings) ShowPanel(Panel.Settings, keyboard);
             else if (button == Feedback) ShowPanel(Panel.Feedback, keyboard);
-            else if (button == Disconnect) CloseRequested?.Invoke();
+            else if (button == Disconnect || button == WindowClose) CloseRequested?.Invoke();
             else if (button == Return) Back(keyboard);
             else if (button == Quieter || button == Louder)
             {
@@ -190,8 +201,9 @@ public sealed partial class DesktopXboxPlayer
                 await _changeController();
                 if (!_closing) RefreshStats();
             }
-            else if (button == Minimize)
+            else if (button == Minimize || button == WindowMinimize)
             {
+                ShowWindowControls(false);
                 if (FullScreen) ToggleFullScreen();
                 ShowPanel(Panel.Grip);
                 _windowed.Minimize();
@@ -213,7 +225,11 @@ public sealed partial class DesktopXboxPlayer
 
     private void UpdateFullScreen()
     {
-        ExpandIcon.Glyph = FullScreen ? "\uE73F" : "\uE740";
+        ExpandIcon.Visibility = WindowExpandIcon.Visibility = VisibilityFor(!FullScreen);
+        RestoreIcon.Visibility = WindowRestoreIcon.Visibility = VisibilityFor(FullScreen);
+        string action = FullScreen ? "Restore player window" : "Enter full screen";
+        AutomationProperties.SetName(WindowFullScreen, action);
+        ToolTipService.SetToolTip(WindowFullScreen, action + " (F11)");
         ExpandText.Text = FullScreen ? "Exit full screen" : "Full screen";
         AutomationProperties.SetName(Expand, ExpandText.Text);
         ToolTipService.SetToolTip(Expand, ExpandText.Text + " (F11)");
@@ -226,7 +242,8 @@ public sealed partial class DesktopXboxPlayer
         _volume = volume;
         _muted = muted;
         VolumeLabel.Text = $"Game volume   {volume}%" + (muted ? "  ·  Muted" : "");
-        SoundIcon.Glyph = muted ? "\uE74F" : "\uE767";
+        SoundIcon.Visibility = VisibilityFor(!muted);
+        MutedIcon.Visibility = VisibilityFor(muted);
         SoundText.Text = muted ? "Unmute game audio" : "Mute game audio";
         AutomationProperties.SetName(Sound, SoundText.Text);
         ToolTipService.SetToolTip(Sound, SoundText.Text);

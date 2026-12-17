@@ -76,7 +76,8 @@ function Measure-ResponseTrial([string]$Mode, [int]$Trial, [int]$Pair) {
     try {
         $hwnd = Wait-PlayerCondition 'test process window' {
             $studioProcess.Refresh()
-            if ($studioProcess.MainWindowTitle -like '*Verification*') { $studioProcess.MainWindowHandle }
+            if (($minimal -and $studioProcess.MainWindowTitle -ceq 'AccessRelay response verification') -or
+                (!$minimal -and (Test-StudioVerificationHost $studioProcess))) { $studioProcess.MainWindowHandle }
         }
         if ($minimal) {
             if ($studioProcess.MainWindowTitle -cne 'AccessRelay response verification') { throw 'Unexpected experiment window.' }

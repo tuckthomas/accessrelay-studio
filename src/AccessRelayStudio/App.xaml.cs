@@ -11,6 +11,6 @@ public partial class App : Microsoft.UI.Xaml.Application
     protected override void OnLaunched(LaunchActivatedEventArgs args)
     {
         _window = new DesktopWindow();
-        _window.Activate();
+        Desktop.DesktopEnvironment.Present(_window);
     }
 }

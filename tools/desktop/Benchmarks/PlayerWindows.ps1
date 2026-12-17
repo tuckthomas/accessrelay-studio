@@ -1,4 +1,5 @@
 # Isolated Studio only. The driver supplies $studioProcess and its verified $hwnd.
+. (Join-Path $PSScriptRoot 'VerificationWindow.ps1')
 function Wait-PlayerCondition([string]$Description, [scriptblock]$Test, [int]$Seconds = 15) {
     $until = [datetime]::UtcNow.AddSeconds($Seconds)
     while ([datetime]::UtcNow -lt $until) {
@@ -67,6 +68,7 @@ public static class PlayerWindowProbe {
     [DllImport("user32")] static extern IntPtr GetAncestor(IntPtr w, uint kind);
     [StructLayout(LayoutKind.Sequential)] struct Point { public int X,Y; }
     [DllImport("user32")] static extern IntPtr ChildWindowFromPointEx(IntPtr parent, Point p, uint flags);
+    [DllImport("user32")] static extern bool GetLayeredWindowAttributes(IntPtr window, out uint key, out byte alpha, out uint flags);
     [DllImport("user32")] static extern bool ScreenToClient(IntPtr w, ref Point p);
     [DllImport("user32",CharSet=CharSet.Unicode)] static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string cls, string text);
     [DllImport("user32")] static extern int GetWindowRgn(IntPtr w, IntPtr rgn);
@@ -85,16 +87,22 @@ public static class PlayerWindowProbe {
         } finally { DeleteObject(clip); }
         pos = new Point{X=x,Y=y};
         if (!ScreenToClient(w,ref pos)) return false;
-        var hit = ChildWindowFromPointEx(w,pos,7);
-        return hit != IntPtr.Zero && hit != video && GetAncestor(hit,2) == w
-            && GetWindowThreadProcessId(hit,out int pid) != 0 && pid == host
-            && SendMessageTimeoutW(w,0x8032,(IntPtr)pos.X,(IntPtr)pos.Y,2,1000,out var button) != IntPtr.Zero
+        // The hidden fixture intentionally rejects OS pointer input. Verify its
+        // actual video region and WinUI hit target. Also check HWND routing
+        // when running the interactive fixture with a visible window.
+        bool hidden = GetLayeredWindowAttributes(w,out _,out byte alpha,out uint flags) && (flags & 2) != 0 && alpha == 0;
+        if (!hidden) {
+            var hit = ChildWindowFromPointEx(w,pos,7);
+            if (hit == IntPtr.Zero || hit == video || GetAncestor(hit,2) != w ||
+                GetWindowThreadProcessId(hit,out int pid) == 0 || pid != host) return false;
+        }
+        return SendMessageTimeoutW(w,0x8032,(IntPtr)pos.X,(IntPtr)pos.Y,2,1000,out var button) != IntPtr.Zero
             && button.ToInt64() == expected && expected != 0;
     }
+    [DllImport("user32",CharSet=CharSet.Unicode,ExactSpelling=true)] static extern IntPtr GetPropW(IntPtr w, string name);
     static bool VerificationHome(IntPtr w, int host) {
         if (GetWindowThreadProcessId(w, out int pid) == 0 || pid != host || !IsWindowVisible(w)) return false;
-        var title = new StringBuilder(128);
-        return GetWindowText(w, title, title.Capacity) != 0 && title.ToString().EndsWith("· Verification",StringComparison.Ordinal);
+        return GetPropW(w, "AccessRelayStudio.IsolatedHost").ToInt64() == host;
     }
     public static string StopFocused(IntPtr player, int host, bool home = false) {
         // Deliver only to the current focus recipient inside this verification window.

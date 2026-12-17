@@ -13,6 +13,7 @@ param(
     [string]$EvidenceRoot = (Join-Path $env:TEMP 'AccessRelay-StartupChecks')
 )
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'VerificationWindow.ps1')
 if ($Single -and $SharedProfile) { throw 'A shared profile requires two windows.' }
 if ($BrowserFallback -and $Prior) { throw 'The fallback check requires the updated browser observer.' }
 $useFrameAge = $PSBoundParameters.ContainsKey('FrameAgeMs')
@@ -61,7 +62,7 @@ for ($pair = 1; $pair -le $Pairs; $pair++) {
             $app = $item.App
             while (!$app.HasExited -and $watch.Elapsed.TotalSeconds -lt 30) {
                 $app.Refresh()
-                if ($app.MainWindowTitle -like '*Verification*' -and (Test-Path -LiteralPath $item.Trace) -and
+                if ((Test-StudioVerificationHost $app) -and (Test-Path -LiteralPath $item.Trace) -and
                     (Select-String -LiteralPath $item.Trace -SimpleMatch 'desktop.firstFrame' -Quiet)) {
                     $item.Frame = $true
                     $item.Queued = Select-String -LiteralPath $item.Trace -SimpleMatch 'desktop.queued' -Quiet
@@ -122,7 +123,7 @@ for ($pair = 1; $pair -le $Pairs; $pair++) {
         foreach ($item in $apps) {
             $p = $item.App
             $p.Refresh()
-            if (!$p.HasExited -and $p.MainWindowTitle -like '*Verification*' -and $p.Path -eq $exe) {
+            if (!$p.HasExited -and (Test-StudioVerificationHost $p) -and $p.Path -eq $exe) {
                 $item | Add-Member -NotePropertyName RequestedAt -NotePropertyValue ([datetime]::UtcNow)
                 $item.Requested = $p.CloseMainWindow()
                 if ($SharedProfile -and $item.Slot -eq 1 -and $apps.Count -eq 2 -and $apps[1].Frame) {
