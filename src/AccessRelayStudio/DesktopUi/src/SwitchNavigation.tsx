@@ -7,17 +7,45 @@ type Settings = { mode: 'automatic' | 'step'; source: 'keyboard' | 'controller';
   stepKey: string; activateKey: string; step: string; activate: string };
 const defaults: Settings = { mode: 'automatic', source: 'keyboard', intervalMs: 1500, debounceMs: 150,
   stepKey: 'Enter', activateKey: 'Space', step: 'dPadRight', activate: 'a' };
-const keys = ['Space', 'Enter', 'F13', 'F14', 'F15'];
+const keys = ['Space', 'Enter', 'NumpadEnter', 'Tab', ...Array.from({ length: 12 }, (_, i) => 'F' + (13 + i))];
+const keyName = (code: string) => code === 'NumpadEnter' ? 'Number pad Enter' : code;
 function load(): Settings {
   try {
     const value = JSON.parse(localStorage.getItem('accessrelay-switch-navigation-v1') || 'null');
     if (value && ['automatic', 'step'].includes(value.mode) && ['keyboard', 'controller'].includes(value.source)
-      && keys.includes(value.stepKey) && keys.includes(value.activateKey) && value.stepKey !== value.activateKey
+      && keys.includes(value.stepKey) && keys.includes(value.activateKey)
+      && (value.source !== 'keyboard' || value.mode === 'automatic' || value.stepKey !== value.activateKey)
       && typeof value.intervalMs === 'number' && value.intervalMs >= 300 && value.intervalMs <= 5000
       && Number.isInteger(value.debounceMs) && value.debounceMs >= 50 && value.debounceMs <= 1000
       && typeof value.step === 'string' && typeof value.activate === 'string') return value;
   } catch { /* Storage may be unavailable; defaults remain usable. */ }
   return defaults;
+}
+
+// While editing, focus stays on the adjustment buttons. Read back the actual
+// value after React applies the change, including units or a choice's label.
+function ScanValue({ field }: { field: ScanEditable }) {
+  const [description, setDescription] = useState('');
+  useEffect(() => {
+    const read = () => {
+      const name = field.getAttribute('aria-label') || field.labels?.[0]?.textContent?.trim() || 'Selected control';
+      const value = field.getAttribute('aria-valuetext') || (field instanceof HTMLButtonElement
+        ? field.textContent?.trim() : field instanceof HTMLSelectElement ? field.selectedOptions[0]?.text : field.value);
+      setDescription([name, value].filter(Boolean).join(', '));
+    };
+    const observer = new MutationObserver(read);
+    observer.observe(field, { childList: true, subtree: true, characterData: true, attributes: true,
+      attributeFilter: ['value', 'aria-valuetext', 'aria-label', 'selected'] });
+    field.addEventListener('input', read);
+    field.addEventListener('change', read);
+    read();
+    return () => {
+      observer.disconnect();
+      field.removeEventListener('input', read);
+      field.removeEventListener('change', read);
+    };
+  }, [field]);
+  return <span role="status" aria-atomic="true">{description}</span>;
 }
 
 export function SwitchNavigation({ controller, status, command, showLauncher = true, openRequest = 0 }: {
@@ -38,7 +66,8 @@ export function SwitchNavigation({ controller, status, command, showLauncher = t
     window.addEventListener('accessrelay-switch-navigation-v1-imported', imported);
     return () => window.removeEventListener('accessrelay-switch-navigation-v1-imported', imported);
   }, [open, active, busy]);
-  const args = (enabled: boolean) => ({ enabled, step: settingsRef.current.step, activate: settingsRef.current.activate, debounceMs: settingsRef.current.debounceMs });
+  const args = (enabled: boolean) => ({ enabled, automatic: settingsRef.current.mode === 'automatic',
+    step: settingsRef.current.step, activate: settingsRef.current.activate, debounceMs: settingsRef.current.debounceMs });
   const stop = useCallback((reason = 'Switch navigation stopped.') => {
     setActive(false); setEditing(null); setMessage(reason);
     if (nativeActive.current) {
@@ -52,7 +81,9 @@ export function SwitchNavigation({ controller, status, command, showLauncher = t
     cursor.current = { generation: -1, sequence: 0 };
     try {
       const config = settingsRef.current;
-      if (config.stepKey === config.activateKey || config.step === config.activate) throw new Error('Choose different step and select switches.');
+      if (config.mode === 'step' && (config.source === 'controller' ? config.step === config.activate
+          : config.stepKey === config.activateKey))
+        throw new Error('Choose different step and select switches.');
       if (config.source === 'controller') {
         const snapshot = await command('navigationSet', args(true)) as NavigationSnapshot;
         nativeActive.current = true;
@@ -81,21 +112,30 @@ export function SwitchNavigation({ controller, status, command, showLauncher = t
       const menu = document.querySelector('[role="menu"][data-state="open"]');
       return menu && (!modal || modal.contains(menu)) ? menu : modal || document.querySelector('.app-shell') || document.body;
     };
-    const current = new SwitchScanner(scope, setEditing); scanner.current = current;
-    const destination = () => activeModal() || document.querySelector('.app-shell') || document.body;
+    // A selection near the end of the interval must still leave time to hear
+    // the next control. Start a full interval after activation or focus changes.
+    let timer: number | undefined;
+    const schedule = () => {
+      if (settings.mode !== 'automatic') return;
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        if (document.hasFocus() && !document.hidden) current.step();
+        schedule();
+      }, settings.intervalMs);
+    };
+    const current = new SwitchScanner(scope, setEditing, schedule); scanner.current = current;
+    schedule();
+    const destination = () => activeModal() || document.querySelector('.app-content') || document.body;
     setContainer(destination());
     const observer = new MutationObserver(() => setContainer(destination()));
     observer.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['open'] });
-    const timer = settings.mode === 'automatic' ? window.setInterval(() => {
-      if (document.hasFocus() && !document.hidden) current.step();
-    }, settings.intervalMs) : undefined;
     const blur = () => stop('Switch navigation stopped because Studio lost focus.');
     const stopAll = () => stop();
     const visibility = () => { if (document.hidden) blur(); };
     window.addEventListener('blur', blur); document.addEventListener('visibilitychange', visibility);
     window.addEventListener('accessrelay-stop-all', stopAll);
     return () => {
-      window.clearInterval(timer); observer.disconnect(); current.dispose(); scanner.current = null;
+      window.clearTimeout(timer); observer.disconnect(); current.dispose(); scanner.current = null;
       window.removeEventListener('blur', blur); document.removeEventListener('visibilitychange', visibility);
       window.removeEventListener('accessrelay-stop-all', stopAll);
     };
@@ -103,14 +143,16 @@ export function SwitchNavigation({ controller, status, command, showLauncher = t
   useEffect(() => {
     const last = new Map<string, number>();
     const keydown = (event: KeyboardEvent) => {
-      if (event.code === 'F8' && !event.repeat) { event.preventDefault(); event.stopImmediatePropagation(); if (active) stop(); else void start(); return; }
+      if (event.defaultPrevented || event.isComposing || event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) return;
+      const code = event.code && event.code !== 'Unidentified' ? event.code : event.key === ' ' ? 'Space' : event.key;
+      if (code === 'F8' && !event.repeat) { event.preventDefault(); event.stopImmediatePropagation(); if (active) stop(); else void start(); return; }
       if (!active) return;
-      if (event.code === 'Escape') { event.preventDefault(); event.stopImmediatePropagation(); stop(); return; }
-      if (settings.source !== 'keyboard' || ![settings.activateKey, settings.stepKey].includes(event.code)) return;
+      if (code === 'Escape') { event.preventDefault(); event.stopImmediatePropagation(); stop(); return; }
+      if (settings.source !== 'keyboard' || (code !== settings.activateKey && (settings.mode !== 'step' || code !== settings.stepKey))) return;
       event.preventDefault(); event.stopImmediatePropagation();
-      if (event.repeat || performance.now() - (last.get(event.code) ?? -Infinity) < settings.debounceMs) return;
-      last.set(event.code, performance.now());
-      if (event.code === settings.activateKey) scanner.current?.activate();
+      if (event.repeat || performance.now() - (last.get(code) ?? -Infinity) < settings.debounceMs) return;
+      last.set(code, performance.now());
+      if (code === settings.activateKey) scanner.current?.activate();
       else if (settings.mode === 'step') scanner.current?.step();
     };
     window.addEventListener('keydown', keydown, true);
@@ -123,7 +165,7 @@ export function SwitchNavigation({ controller, status, command, showLauncher = t
     // snapshots from before activation, including their old disabled/connection state.
     if (snapshot.generation < cursor.current.generation) return;
     if (!snapshot.enabled) { nativeActive.current = false; stop('Controller navigation ended.'); return; }
-    if (snapshot.sourceConnected === false || status.connected === false) { stop('Controller disconnected. Switch navigation stopped.'); return; }
+    if ((snapshot.sourceConnected ?? status.connected) === false) { stop('Controller disconnected. Switch navigation stopped.'); return; }
     try {
       const now = anchor.current.native + performance.now() - anchor.current.browser;
       const actions = navigationEvents(snapshot, cursor.current, now);
@@ -132,12 +174,11 @@ export function SwitchNavigation({ controller, status, command, showLauncher = t
       }
     } catch (e) { stop(); setError(String(e instanceof Error ? e.message : e)); }
   }, [active, settings.source, settings.mode, status.navigation, status.connected, stop]);
-  const label = editing?.getAttribute('aria-label') || (editing?.id ? document.querySelector(`label[for="${CSS.escape(editing.id)}"]`)?.textContent : '') || 'Selected control';
-  const toolbar = active && <div className="scan-toolbar" aria-label="Switch navigation controls">
-    {editing ? <div data-scan-editor="" className="row"><span>{label}</span><Button onClick={() => scanner.current?.adjust(-1)}>Decrease / previous</Button>
+  const toolbar = active && <div className="scan-toolbar" role="group" aria-label="Switch navigation controls">
+    {editing ? <div data-scan-editor="" className="row"><ScanValue field={editing} /><Button onClick={() => scanner.current?.adjust(-1)}>Decrease / previous</Button>
       <Button onClick={() => scanner.current?.adjust(1)}>Increase / next</Button><Button onClick={() => scanner.current?.finishEditing()}>Finish editing</Button>
       <Button active={true} onClick={() => stop()}>Stop scanning</Button></div>
-      : <><span>{settings.mode === 'automatic' ? 'Automatic scanning' : 'Step scanning'} · {settings.source === 'keyboard' ? `${settings.activateKey} selects` : 'Controller switches select'}</span>
+      : <><span>{settings.mode === 'automatic' ? 'Automatic scanning' : 'Step scanning'} · {settings.source === 'keyboard' ? `${keyName(settings.activateKey)} selects` : 'Controller switches select'}</span>
         <Button active={true} onClick={() => stop()}>Stop scanning</Button></>}
   </div>;
   return <>
@@ -149,11 +190,13 @@ export function SwitchNavigation({ controller, status, command, showLauncher = t
       <Field label="Switch source"><Select disabled={active || busy} value={settings.source} onValueChange={selectionValue => setSettings(value => ({ ...value, source: selectionValue as Settings['source'] }))}>
         <SelectOption value="keyboard">Keyboard switches</SelectOption><SelectOption value="controller">Primary physical controller</SelectOption></Select></Field>
       {settings.source === 'controller' ? <><Notice>Controller navigation pauses gameplay output and sequences. Release controls before returning to the game. Scanning stops when Studio loses focus.</Notice>
-        {(['step', 'activate'] as const).map(key => <Field key={key} label={key === 'step' ? 'Controller step switch' : 'Controller select switch'}><Select disabled={active || busy} value={settings[key]} onValueChange={selectionValue => setSettings(value => ({ ...value, [key]: selectionValue }))}>
+        {(['step', 'activate'] as const).map(key => (key !== 'step' || settings.mode === 'step') &&
+          <Field key={key} label={key === 'step' ? 'Controller step switch' : 'Controller select switch'}><Select disabled={active || busy} value={settings[key]} onValueChange={selectionValue => setSettings(value => ({ ...value, [key]: selectionValue }))}>
           {(controller.controls || []).map((control: any) => <SelectOption key={control.id} value={control.id}>{control.label}</SelectOption>)}</Select></Field>)}</>
-        : (['stepKey', 'activateKey'] as const).map(key => <Field key={key} label={key === 'stepKey' ? 'Step key' : 'Select key'}><Select disabled={active || busy} value={settings[key]} onValueChange={selectionValue => setSettings(value => ({ ...value, [key]: selectionValue }))}>
-          {keys.map(code => <SelectOption key={code} value={code}>{code}</SelectOption>)}</Select></Field>)}
-      <Field label="Scan interval (ms)"><Input type="number" min={300} max={5000} step={100} disabled={active || busy} value={settings.intervalMs} onChange={event => setSettings(value => ({ ...value, intervalMs: Math.max(300, Math.min(5000, Number(event.target.value) || 300)) }))} /></Field>
+        : (['stepKey', 'activateKey'] as const).map(key => (key !== 'stepKey' || settings.mode === 'step') &&
+          <Field key={key} label={key === 'stepKey' ? 'Step key' : 'Select key'}><Select disabled={active || busy} value={settings[key]} onValueChange={selectionValue => setSettings(value => ({ ...value, [key]: selectionValue }))}>
+          {keys.map(code => <SelectOption key={code} value={code}>{keyName(code)}</SelectOption>)}</Select></Field>)}
+      {settings.mode === 'automatic' && <Field label="Scan interval (ms)"><Input type="number" min={300} max={5000} step={100} disabled={active || busy} value={settings.intervalMs} onChange={event => setSettings(value => ({ ...value, intervalMs: Math.max(300, Math.min(5000, Number(event.target.value) || 300)) }))} /></Field>}
       <Field label="Switch debounce (ms)"><Input type="number" min={50} max={1000} step={10} disabled={active || busy} value={settings.debounceMs} onChange={event => setSettings(value => ({ ...value, debounceMs: Math.max(50, Math.min(1000, Number(event.target.value) || 50)) }))} /></Field>
       <p className="subtle">For sliders and choices, select the field, scan to decrease/previous or increase/next, then choose Finish editing. Text fields still need a text-entry device or the Windows on-screen keyboard.</p>
       {message && <Notice>{message}</Notice>}{error && <Notice tone="danger">{error}</Notice>}

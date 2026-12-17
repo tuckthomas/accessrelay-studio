@@ -45,6 +45,14 @@ internal static class SwitchNavigationVerification
         bool rejected = false;
         try { input.Configure(new(true, ControlId.A, ControlId.A)); } catch (InvalidDataException) { rejected = true; }
         Check(rejected, "Conflicting navigation bindings were accepted.");
+        input.Configure(new(true, ControlId.LargeRight, ControlId.LargeRight, 50, Automatic: true));
+        input.Sample(default, PaddleButtons.LargeRight, true, 4600);
+        input.Sample(default, PaddleButtons.None, true, 4601);
+        input.Sample(default, PaddleButtons.LargeRight, true, 4700);
+        input.Sample(default, PaddleButtons.LargeRight, true, 4800);
+        Check(input.Snapshot(4800).Events.Single().Action == SwitchNavigationAction.Activate,
+            "One-switch scanning must ignore an unused step binding and require a fresh press.");
+        input.Stop();
     }
     private static void Check(bool condition, string message) { if (!condition) throw new InvalidOperationException(message); }
 }

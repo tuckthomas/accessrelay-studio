@@ -1,11 +1,11 @@
 namespace EliteScriptStudio.Core;
 
 internal sealed record SwitchNavigationSettings(bool Enabled = false, ControlId Step = ControlId.DPadRight,
-    ControlId Activate = ControlId.A, int DebounceMs = 150)
+    ControlId Activate = ControlId.A, int DebounceMs = 150, bool Automatic = false)
 {
     internal void Validate()
     {
-        if (!Enum.IsDefined(Step) || !Enum.IsDefined(Activate) || Step == Activate || DebounceMs is < 50 or > 1000)
+        if (!Enum.IsDefined(Step) || !Enum.IsDefined(Activate) || (!Automatic && Step == Activate) || DebounceMs is < 50 or > 1000)
             throw new InvalidDataException("Choose different navigation controls and a debounce of 50–1000 ms.");
     }
 }
@@ -41,7 +41,8 @@ internal sealed class SwitchNavigationInput
         _needsRelease &= pressed;
         uint rising = pressed & ~_previous & ~_needsRelease;
         _previous = pressed;
-        bool step = (rising & (uint)_settings.Step) != 0, activate = (rising & (uint)_settings.Activate) != 0;
+        bool step = !_settings.Automatic && (rising & (uint)_settings.Step) != 0;
+        bool activate = (rising & (uint)_settings.Activate) != 0;
         // Ambiguous simultaneous presses never select an unintended item.
         if (step && activate) return;
         if (step) Publish(SwitchNavigationAction.Step, nowMs, ref _lastStep);

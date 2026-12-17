@@ -15,9 +15,9 @@ internal sealed class NativeRemoteHome
     private readonly Func<Task> _stop;
     private readonly Action _prepareInput;
     private readonly DispatcherQueueTimer _timer;
-    private readonly TextBlock _account = new() { FontSize = 16 };
+    private readonly TextBlock _account = new() { TextWrapping = TextWrapping.Wrap, FontSize = 16 };
     private readonly TextBlock _status = new() { TextWrapping = TextWrapping.Wrap, FontSize = 16 };
-    private readonly ComboBox _consoles = new() { Header = "Home console", MinWidth = 360, PlaceholderText = "Choose a console" };
+    private readonly ComboBox _consoles = new() { Header = "Home console", HorizontalAlignment = HorizontalAlignment.Stretch, PlaceholderText = "Choose a console" };
     private readonly CheckBox _cpu = new() { Content = "Use CPU color conversion on the next connection" };
     private readonly Button _open, _stopAll, _sign, _refresh, _connect, _controller, _cancel, _player;
     private IReadOnlyList<XboxConsole> _items = [];
@@ -35,11 +35,13 @@ internal sealed class NativeRemoteHome
         var body = new StackPanel { Spacing = 18, Padding = new Thickness(36), MaxWidth = 780,
             HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
         View = new ScrollViewer { Content = body, Visibility = Visibility.Collapsed, IsTabStop = false };
-        body.Children.Add(new TextBlock { Text = "Xbox Remote Play", FontSize = 32 });
+        body.Children.Add(new TextBlock { Text = "Xbox Remote Play", TextWrapping = TextWrapping.Wrap, FontSize = 32 });
         body.Children.Add(_account);
+        var rows = new List<StackPanel>();
         StackPanel Row()
         {
             var group = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12 };
+            rows.Add(group);
             body.Children.Add(group);
             return group;
         }
@@ -81,6 +83,11 @@ internal sealed class NativeRemoteHome
         body.Children.Add(_cpu);
         AutomationProperties.SetLiveSetting(_status, AutomationLiveSetting.Polite);
         body.Children.Add(_status);
+        View.SizeChanged += (_, args) =>
+        {
+            var orientation = args.NewSize.Width < 620 ? Orientation.Vertical : Orientation.Horizontal;
+            foreach (var row in rows) row.Orientation = orientation;
+        };
     }
 
     internal async Task ShowAsync()

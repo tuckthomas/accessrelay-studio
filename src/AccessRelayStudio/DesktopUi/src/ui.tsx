@@ -72,14 +72,23 @@ export function Button({ variant = 'secondary', busy = false, active, children, 
 }
 export function ActionMenu({ label, children }: { label: string; children: ReactNode }) {
   const trigger = useRef<HTMLButtonElement>(null);
+  const [open, setOpen] = useState(false);
+  const [container, setContainer] = useState<HTMLDialogElement | undefined>();
   const [boundary, setBoundary] = useState<Element | null>(null);
-  return <DropdownMenu.Root modal={false} onOpenChange={open => {
-    if (open) setBoundary(trigger.current?.closest('.modal, .app-main') ?? null);
-  }}>
-    <DropdownMenu.Trigger ref={trigger} className="button button-ghost icon-button action-menu-trigger" aria-label={label}>
+  const changeOpen = (next: boolean) => {
+    if (next) {
+      setContainer(trigger.current?.closest('dialog') ?? undefined);
+      setBoundary(trigger.current?.closest('.modal, .app-main') ?? null);
+    }
+    setOpen(next);
+  };
+  return <DropdownMenu.Root modal={false} open={open} onOpenChange={changeOpen}>
+    <DropdownMenu.Trigger ref={trigger} className="button button-ghost icon-button action-menu-trigger" aria-label={label}
+      // A switch or accessibility Invoke can supply a click without a preceding pointer or key event.
+      onClick={event => { if (event.detail === 0 && !open) changeOpen(true); }}>
       <Icon name="more" />
     </DropdownMenu.Trigger>
-    <DropdownMenu.Portal><DropdownMenu.Content className="action-menu-content" aria-label={label}
+    <DropdownMenu.Portal container={container}><DropdownMenu.Content className="action-menu-content" aria-label={label}
       align="end" sideOffset={6} collisionPadding={10} collisionBoundary={boundary} avoidCollisions hideWhenDetached loop
       onCloseAutoFocus={event => {
         // An action may open a dialog. Let that dialog own focus instead of returning
@@ -91,8 +100,10 @@ export function ActionMenu({ label, children }: { label: string; children: React
           event.preventDefault();
         }
       }}>
-      {children}
-    </DropdownMenu.Content></DropdownMenu.Portal>
+        {children}
+        {open && document.querySelector('.scan-toolbar') &&
+          <DropdownMenu.Item className="action-menu-item" onSelect={() => changeOpen(false)}>Close menu</DropdownMenu.Item>}
+      </DropdownMenu.Content></DropdownMenu.Portal>
   </DropdownMenu.Root>;
 }
 export function ActionMenuItem({ children, disabled, onSelect }: { children: ReactNode; disabled?: boolean; onSelect: () => void }) {
@@ -137,7 +148,8 @@ export function Field({ label, hint, info, children, className = '' }: { label: 
   return <div className={'field ' + className} ref={wrapper}>
     {info ? <div className="field-label-row"><label id={id + '-label'} htmlFor={inputId}>{label}</label><InfoTip info={info} title={typeof label === 'string' ? label : undefined} /></div>
       : <label id={id + '-label'} htmlFor={inputId}>{label}</label>}
-    {direct ? cloneElement(children as any, { id: inputId, 'aria-describedby': hint ? id + '-hint' : undefined })
+    {direct ? cloneElement(children as any, { id: inputId, 'aria-describedby':
+      [(children.props as any)['aria-describedby'], hint && id + '-hint'].filter(Boolean).join(' ') || undefined })
       : <div aria-labelledby={id + '-label'}>{children}</div>}
     {hint && <p id={id + '-hint'} className="field-hint">{hint}</p>}</div>;
 }

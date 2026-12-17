@@ -53,7 +53,7 @@ public sealed partial class DesktopXboxPlayer
         _refresh.Tick += (_, _) => { if (!_closing && _panel == Panel.Settings) RefreshStats(); };
         foreach (var button in new[] { Grip, More, Guide, Dismiss, Sound, Expand, Settings, Feedback, Disconnect,
             Return, Quieter, Louder, Controller, Minimize, Stop, Draft, Save, WindowMinimize, WindowFullScreen, WindowClose })
-            button.Click += (_, _) => OnButton(button, button.FocusState == FocusState.Keyboard);
+            button.Click += (_, _) => OnButton(button, _focused && button.FocusState != FocusState.Pointer);
         foreach (var element in new FrameworkElement[] { Rail, Options, Details, StatusPanel, WindowControls })
             element.SizeChanged += (_, _) => QueueClip();
         WindowControlHotspot.PointerEntered += (_, _) => ShowWindowControls(true);
@@ -241,7 +241,8 @@ public sealed partial class DesktopXboxPlayer
         { ShowNotice("Wait for game audio to connect."); return; }
         _volume = volume;
         _muted = muted;
-        VolumeLabel.Text = $"Game volume   {volume}%" + (muted ? "  ·  Muted" : "");
+        DesktopAnnouncement.Update(VolumeLabel, ContentScroller,
+            $"Game volume   {volume}%" + (muted ? "  ·  Muted" : ""));
         SoundIcon.Visibility = VisibilityFor(!muted);
         MutedIcon.Visibility = VisibilityFor(muted);
         SoundText.Text = muted ? "Unmute game audio" : "Mute game audio";
@@ -254,9 +255,11 @@ public sealed partial class DesktopXboxPlayer
     {
         bool attached = _connection?.ControllerAttached == true;
         var input = _runtime?.Latest?.Input;
-        Controller.Content = attached ? "Disconnect controller" : "Connect controller";
+        var action = attached ? "Disconnect controller" : "Connect controller";
+        if (!Equals(Controller.Content, action)) Controller.Content = action;
         Controller.IsEnabled = attached || (input?.NavigationConnected == true && _connection?.Peer != null);
-        ControllerState.Text = input?.NavigationConnected == true ? input?.Device?.Transport ?? "Ready" : "No gamepad";
+        DesktopAnnouncement.Update(ControllerState, ContentScroller,
+            input?.NavigationConnected == true ? input?.Device?.Transport ?? "Ready" : "No gamepad");
         var data = _connection?.Stats;
         var values = new List<string>();
         if (data is { Width: > 0, Height: > 0 }) values.Add($"{data.Width} × {data.Height}");
@@ -269,29 +272,30 @@ public sealed partial class DesktopXboxPlayer
     {
         Draft.Visibility = Visibility.Collapsed;
         Save.IsEnabled = false;
-        Consent.Text = "Preparing a preview…";
-        if (_feedback is null) { Consent.Text = "Feedback is unavailable."; return; }
+        DesktopAnnouncement.Update(Consent, FeedbackPanel, "Preparing a preview…");
+        if (_feedback is null) { DesktopAnnouncement.Update(Consent, FeedbackPanel, "Feedback is unavailable."); return; }
         try
         {
             var report = await _feedback.Review();
             if (_closing || id != _reviewId) return;
             _report = report;
-            Consent.Text = report.Recipient is { } recipient
+            DesktopAnnouncement.Update(Consent, FeedbackPanel, report.Recipient is { } recipient
                 ? $"Review the report, then add your feedback in a draft to {recipient}. You choose whether to send it. Your email address will be visible to the recipient."
-                : "You can save a copy for support. Nothing is sent automatically.";
+                : "You can save a copy for support. Nothing is sent automatically.");
             Report.Text = report.Json.Replace("\n", "\r\n");
             Draft.Visibility = VisibilityFor(report.Recipient != null);
             Save.IsEnabled = true;
         }
-        catch (Exception) { if (!_closing && id == _reviewId) Consent.Text = "The report could not be prepared. Try again."; }
+        catch (Exception) { if (!_closing && id == _reviewId) DesktopAnnouncement.Update(Consent, FeedbackPanel, "The report could not be prepared. Try again."); }
     }
 
     private async void ShowNotice(string text)
     {
         if (_closing) return;
         var id = ++_notice;
-        StatusText.Text = text;
+        bool wasHidden = StatusPanel.Visibility != Visibility.Visible;
         StatusPanel.Visibility = Visibility.Visible;
+        DesktopAnnouncement.Update(StatusText, StatusPanel, text, repeat: wasHidden);
         QueueClip();
         await Task.Delay(3200);
         if (_closing || id != _notice) return;

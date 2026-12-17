@@ -27,7 +27,10 @@ export function navigationEvents(snapshot: NavigationSnapshot, cursor: Navigatio
 
 const selector = 'button,a[href],input:not([type="hidden"]),select,textarea,summary,[role="menuitem"],[tabindex]';
 function available(element: HTMLElement) {
-  return !element.matches(':disabled,[aria-disabled="true"]') && !element.closest('[inert],[aria-hidden="true"]')
+  // Include inactive tabs and menu items with roving tabindex, but skip focus
+  // guards, dialog containers and the hidden controls behind custom pickers.
+  return (element.tabIndex >= 0 || element.matches('[role="tab"],[role="menuitem"]'))
+    && !element.matches(':disabled,[data-disabled]') && !element.closest('[inert],[hidden],[aria-hidden="true"],[aria-disabled="true"]')
     && element.getClientRects().length > 0 && getComputedStyle(element).visibility !== 'hidden';
 }
 
@@ -38,27 +41,38 @@ export class SwitchScanner {
   private target: HTMLElement | null = null;
   private editing: ScanEditable | null = null;
   private observer: MutationObserver;
-  constructor(private scope: () => Element, private onEdit: (field: ScanEditable | null) => void) {
+  private followFocus = (event: FocusEvent) => {
+    const target = event.target;
+    if (target instanceof HTMLElement && target !== this.target && target.matches(selector)
+      && this.targets().includes(target)) this.focus(target);
+  };
+  constructor(private scope: () => Element, private onEdit: (field: ScanEditable | null) => void,
+    private resetInterval: () => void = () => {}) {
     this.observer = new MutationObserver(() => this.refresh());
     this.observer.observe(document.body, { childList: true, subtree: true, attributes: true,
-      attributeFilter: ['disabled', 'hidden', 'open', 'inert', 'aria-hidden', 'aria-disabled', 'class', 'style'] });
-    this.refresh();
+      attributeFilter: ['disabled', 'hidden', 'open', 'inert', 'aria-hidden', 'aria-disabled', 'tabindex', 'class', 'style'] });
+    document.addEventListener('focusin', this.followFocus);
+    this.focus(this.targets()[0] ?? null);
   }
   private targets() {
     const base = this.scope();
     if (this.editing && (!base.contains(this.editing) || !available(this.editing))) this.finishEditing();
-    const scope = this.editing ? document.querySelector('[data-scan-editor]') || base : base;
+    const scope = this.editing ? base.querySelector('[data-scan-editor]') : base;
+    if (!scope) return [];
     return [...scope.querySelectorAll<HTMLElement>(selector)].filter(available);
   }
   private focus(target: HTMLElement | null) {
-    if (this.target === target && document.activeElement === target) { target?.classList.add('scan-target'); return; }
+    if (this.target === target && document.activeElement === target) return;
     this.target?.classList.remove('scan-target'); this.target = target;
     target?.classList.add('scan-target');
-    target?.focus({ preventScroll: true }); target?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    if (target && document.activeElement !== target) target.focus({ preventScroll: true });
+    target?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    this.resetInterval();
   }
   refresh() {
     const targets = this.targets();
-    if (!this.target || !targets.includes(this.target)) this.focus(targets[0] || null);
+    if (!this.target || !targets.includes(this.target))
+      this.focus(targets.find(target => target === document.activeElement) ?? targets[0] ?? null);
     else if (!this.target.classList.contains('scan-target')) this.target.classList.add('scan-target');
   }
   step() {
@@ -66,9 +80,16 @@ export class SwitchScanner {
     this.focus(targets.length ? targets[(index + 1) % targets.length] : null);
   }
   activate() {
+    this.resetInterval();
     const targets = this.targets();
     if (!this.target || !targets.includes(this.target)) { this.refresh(); return; }
     const target = this.target;
+    // A portal, device change or screen reader can move focus between steps.
+    // Never click the previous control after focus has left it.
+    if (document.activeElement !== target) {
+      this.focus(targets.find(item => item === document.activeElement) ?? target);
+      return;
+    }
     if (target instanceof HTMLSelectElement || target.matches('[data-scan-choice]') || (target instanceof HTMLInputElement && ['range', 'number'].includes(target.type))) {
       this.editing = target as ScanEditable; this.onEdit(this.editing); return;
     }
@@ -98,5 +119,10 @@ export class SwitchScanner {
     const field = this.editing; this.editing = null; this.onEdit(null);
     if (field && available(field) && this.scope().contains(field)) this.focus(field);
   }
-  dispose() { this.observer.disconnect(); this.target?.classList.remove('scan-target'); this.editing = null; }
+  dispose() {
+    document.removeEventListener('focusin', this.followFocus);
+    this.observer.disconnect();
+    this.target?.classList.remove('scan-target');
+    this.editing = null;
+  }
 }

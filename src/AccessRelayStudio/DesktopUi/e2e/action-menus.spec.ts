@@ -24,6 +24,28 @@ async function expectInside(menu: Locator, boundary: Locator) {
   }).toBe(true);
 }
 
+test('an assistive invoke opens the menu and a single switch can leave without executing an action', async ({ page }) => {
+  await page.clock.install();
+  await page.addInitScript(() => localStorage.setItem('accessrelay-switch-navigation-v1', JSON.stringify({
+    mode: 'automatic', source: 'keyboard', intervalMs: 5000, debounceMs: 100,
+    stepKey: 'Enter', activateKey: 'Space', step: 'dPadRight', activate: 'a'
+  })));
+  await openLibrary(page);
+  await page.keyboard.press('F8');
+  await expect(page.getByRole('button', { name: 'Stop scanning' })).toBeVisible();
+  const trigger = page.getByRole('button', { name: 'More actions for Voice 1', exact: true });
+  await trigger.focus();
+  await page.keyboard.press('Space');
+  const close = page.getByRole('menuitem', { name: 'Close menu' });
+  await expect(close).toBeVisible();
+  await close.focus();
+  await expect(close).toHaveClass(/scan-target/);
+  await page.clock.fastForward(120);
+  await page.keyboard.press('Space');
+  await expect(page.getByRole('menu')).toHaveCount(0);
+  await expect(trigger).toBeFocused();
+});
+
 test('voice actions flip above the bottom row without extending or clipping the scroll area', async ({ page }) => {
   await openLibrary(page);
   const main = page.locator('.app-main');

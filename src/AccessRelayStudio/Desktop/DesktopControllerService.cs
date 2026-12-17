@@ -271,7 +271,7 @@ internal sealed class DesktopControllerService : IDesktopModule
             case "deviceRefresh": return GetState();
             case "navigationSet":
                 Runtime.ConfigureNavigation(new(args.Flag("enabled"), args.EnumValue<ControlId>("step"),
-                    args.EnumValue<ControlId>("activate"), args.GetProperty("debounceMs").GetInt32()));
+                    args.EnumValue<ControlId>("activate"), args.GetProperty("debounceMs").GetInt32(), args.Flag("automatic")));
                 _notice = args.Flag("enabled") ? "Controller input is navigating Studio; gameplay output is neutral." : "Controller navigation is off. Release controls before returning to the game.";
                 return Runtime.NavigationStatus;
             case "feedbackSave":

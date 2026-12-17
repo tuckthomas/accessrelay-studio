@@ -9,9 +9,9 @@ internal static class DesktopAnnouncement
 {
     // LiveSetting defines priority. Raise the change after focus has settled on the next
     // control, skipping messages superseded by a completion or a return to the editor.
-    internal static void Update(TextBlock target, UIElement surface, string message)
+    internal static void Update(TextBlock target, UIElement surface, string message, bool repeat = false)
     {
-        if (target.Text == message) return;
+        if (!repeat && target.Text == message) return;
         target.Text = message;
         if (string.IsNullOrWhiteSpace(message) || !AutomationPeer.ListenerExists(AutomationEvents.LiveRegionChanged)) return;
         target.DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () =>

@@ -124,7 +124,7 @@
                 </StackPanel>
             </local:PlayerOverlayButton>
             <local:PlayerOverlayButton x:Name="Expand" Style="{StaticResource OptionButton}"
-                    AutomationProperties.Name="Full screen" ToolTipService.ToolTip="Full screen (F11)">
+                    AutomationProperties.Name="Full screen" AutomationProperties.AcceleratorKey="F11" ToolTipService.ToolTip="Full screen (F11)">
                 <StackPanel Orientation="Horizontal" Spacing="8">
                     <Path x:Name="ExpandIcon" Style="{StaticResource OverlayStroke}"
                           Data="M2,14 L14,2 M8.5,2 H14 V7.5 M7.5,14 H2 V8.5"/>
@@ -185,7 +185,7 @@
                         <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
                             <local:PlayerOverlayButton x:Name="Controller" Style="{StaticResource OptionButton}" Content="Connect controller"/>
                             <TextBlock x:Name="ControllerState" Grid.Column="1" VerticalAlignment="Center" TextWrapping="Wrap"
-                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                                       AutomationProperties.LiveSetting="Polite" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
                         </Grid>
                         <StackPanel Orientation="Horizontal" Spacing="8">
                             <local:PlayerOverlayButton x:Name="Minimize" Style="{StaticResource OptionButton}" Content="Minimize"/>
@@ -198,7 +198,7 @@
                 </ScrollViewer>
                 <ScrollViewer x:Name="FeedbackPanel" Visibility="Collapsed" Grid.Row="1" HorizontalScrollMode="Disabled" IsTabStop="False">
                     <StackPanel Spacing="10">
-                        <TextBlock x:Name="Consent" TextWrapping="Wrap"/>
+                        <TextBlock x:Name="Consent" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
                         <TextBox x:Name="Report" IsReadOnly="True" AcceptsReturn="True"
                                  TextWrapping="Wrap" AutomationProperties.Name="Diagnostic report"
                                  MaxHeight="238" FontSize="14"/>
@@ -225,7 +225,7 @@
                         <Path Style="{StaticResource OverlayStroke}" Data="M2,8 H14"/>
                     </local:PlayerOverlayButton>
                     <local:PlayerOverlayButton x:Name="WindowFullScreen" Width="42" Style="{StaticResource ControlButton}"
-                            AutomationProperties.Name="Enter full screen" ToolTipService.ToolTip="Enter full screen (F11)">
+                            AutomationProperties.Name="Enter full screen" AutomationProperties.AcceleratorKey="F11" ToolTipService.ToolTip="Enter full screen (F11)">
                         <Grid>
                             <Path x:Name="WindowExpandIcon" Style="{StaticResource OverlayStroke}" Data="M2,2 H14 V14 H2 Z"/>
                             <Path x:Name="WindowRestoreIcon" Style="{StaticResource OverlayStroke}" Visibility="Collapsed"

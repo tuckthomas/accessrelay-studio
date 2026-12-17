@@ -12,7 +12,6 @@ using Microsoft.UI.Dispatching;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Media;
 using Microsoft.Web.WebView2.Core;
 using Windows.Graphics;
 using WinRT.Interop;
@@ -86,6 +85,14 @@ public sealed partial class DesktopWindow : Window
         _statusTimer.Tick += (_, _) => PublishStatus();
         DesktopRoot.Loaded += DesktopLoaded;
         DesktopReport.Click += async (_, _) => await ReviewFailureAsync();
+        DesktopWebViewHelp.Click += async (_, _) =>
+        {
+            const string address = "https://developer.microsoft.com/microsoft-edge/webview2/#download";
+            try { if (await Windows.System.Launcher.LaunchUriAsync(new Uri(address))) return; }
+            catch (Exception error) { Trace.TraceWarning("Could not open WebView2 download: {0}", error.GetType().Name); }
+            if (!_closing) DesktopAnnouncement.Update(DesktopLoadingText, DesktopLoading,
+                "Open " + address + " in your browser to install the Evergreen Runtime.");
+        };
         DesktopRetry.Click += async (_, _) => await OpenStudioAsync();
         DesktopEmergencyStop.Click += async (_, _) =>
         {
@@ -288,7 +295,8 @@ public sealed partial class DesktopWindow : Window
         if (_initializing || _closing) return;
         using var timing = BenchmarkTrace.Measure("desktop.initialize");
         _initializing = true;
-        DesktopRetry.Visibility = DesktopReport.Visibility = Visibility.Collapsed;
+        DesktopContent.Visibility = Visibility.Visible;
+        DesktopWebViewHelp.Visibility = DesktopRetry.Visibility = DesktopReport.Visibility = Visibility.Collapsed;
         DesktopEmergencyStop.Visibility = Visibility.Visible;
         DesktopLoadingText.Text = "Opening your workspace…";
         var startup = _startup = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -655,8 +663,6 @@ public sealed partial class DesktopWindow : Window
         _theme = theme; _gameplayWindow?.SetTheme(theme);
         bool dark = theme == "dark";
         DesktopRoot.RequestedTheme = dark ? ElementTheme.Dark : ElementTheme.Light;
-        var background = dark ? ColorHelper.FromArgb(255, 17, 23, 29) : Colors.White;
-        DesktopRoot.Background = DesktopTitleBar.Background = DesktopLoading.Background = new SolidColorBrush(background);
         var title = AppWindow.TitleBar;
         title.ButtonBackgroundColor = title.ButtonInactiveBackgroundColor = Colors.Transparent;
         title.ButtonForegroundColor = title.ForegroundColor = dark
@@ -855,9 +861,14 @@ public sealed partial class DesktopWindow : Window
         _marketplaceScheduled = false;
         if (category != null) RecordFailure(category);
         _resourcePanelVisible = false;
-        _ready = false; DesktopLoading.Visibility = Visibility.Visible;
+        _ready = false;
+        DesktopContent.Visibility = Visibility.Collapsed;
+        DesktopLoading.Visibility = Visibility.Visible;
+        DesktopWebViewHelp.Visibility = category == "runtime" && !DesktopEnvironment.IsVerification
+            ? Visibility.Visible : Visibility.Collapsed;
         DesktopAnnouncement.Update(DesktopLoadingText, DesktopLoading, message);
         DesktopRetry.Visibility = DesktopEmergencyStop.Visibility = DesktopReport.Visibility = Visibility.Visible; UpdatePresentation();
+        (DesktopWebViewHelp.Visibility == Visibility.Visible ? DesktopWebViewHelp : DesktopRetry).Focus(FocusState.Keyboard);
     }
 
     private async void ClosingAsync(AppWindow sender, AppWindowClosingEventArgs args)
@@ -954,7 +965,7 @@ public sealed partial class DesktopWindow : Window
     private void ShowClosing(string message)
     {
         DesktopAnnouncement.Update(DesktopLoadingText, DesktopLoading, message);
-        DesktopRetry.Visibility = DesktopEmergencyStop.Visibility = DesktopReport.Visibility = Visibility.Collapsed;
+        DesktopWebViewHelp.Visibility = DesktopRetry.Visibility = DesktopEmergencyStop.Visibility = DesktopReport.Visibility = Visibility.Collapsed;
         DesktopContent.Visibility = Visibility.Collapsed;
         DesktopLoading.Visibility = Visibility.Visible;
     }

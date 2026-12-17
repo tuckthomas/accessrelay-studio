@@ -180,7 +180,7 @@ export function App() {
     <LiveAnnouncements />
     <aside className="sidebar" aria-label="Main navigation">
       <div className="brand"><img src="./brand.png" alt="" /><div className="brand-name">AccessRelay<span>Studio</span></div></div>
-      <nav className="primary-nav">{navigation.map(item => {
+      <nav className="primary-nav" aria-label="Studio pages">{navigation.map(item => {
         const isActive = page === item.id || (item.id === 'marketplace' && page === 'gameAddon');
         return <Button variant="unstyled" type="button" key={item.id}
           className={'nav-item' + (isActive ? ' active' : '')} onClick={() => navigate(item.id)}
@@ -198,7 +198,7 @@ export function App() {
       <header className="app-topbar">
         <div className="topbar-breadcrumb"><span>Studio</span>
           {page === 'gameAddon' && <><Icon name="chevronRight" size={15} /><span>Add-Ons</span></>}
-          <Icon name="chevronRight" size={15} /><strong>{currentLabel}</strong></div>
+          <Icon name="chevronRight" size={15} /><strong aria-live="polite" aria-atomic="true">{currentLabel}</strong></div>
         <div className="topbar-actions">
           {page === 'workspace' && state.settings?.nativeHome && <Button onClick={() => {
             void appCommand('nativeHome').catch(() => {});
@@ -211,7 +211,7 @@ export function App() {
           </Button>
         </div>
       </header>
-      <main className="app-main" id="main-content"><div className="content-width">
+      <main className="app-main" id="main-content" aria-label={currentLabel} aria-busy={preparing && !openingError}><div className="content-width">
         {preparing ? openingError ? <Notice tone="danger">{openingError}
           <Button onClick={() => retryOpening(value => value + 1)}>Try again</Button>
         </Notice> : <p role="status">Opening {currentLabel}…</p> : <>

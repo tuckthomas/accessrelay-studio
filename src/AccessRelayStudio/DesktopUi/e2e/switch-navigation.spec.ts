@@ -96,6 +96,33 @@ test('dynamic disabled controls are skipped and keyboard repeat cannot advance r
   await expect(page.locator('.scan-target')).toHaveCount(0);
 });
 
+test('scanner follows assistive focus and leaves modified key commands alone', async ({ page }) => {
+  await configure(page);
+  await press(page, 'F8');
+  const voice = page.getByRole('button', { name: 'Voice', exact: true });
+  await voice.focus();
+  await expect(voice).toHaveClass(/scan-target/);
+  const allowed = await page.evaluate(() => window.dispatchEvent(
+    new KeyboardEvent('keydown', { code: 'Enter', ctrlKey: true, cancelable: true })));
+  expect(allowed).toBe(true);
+  await expect(voice).toBeFocused();
+  await press(page, 'Space');
+  await expect(voice).toHaveAttribute('aria-current', 'page');
+});
+
+test('automatic scanning gives changed focus an entire interval', async ({ page }) => {
+  await configure(page, 'automatic');
+  await page.clock.pauseAt(new Date(Date.now() + 3000));
+  await press(page, 'F8');
+  await page.clock.fastForward(240);
+  const controller = page.getByRole('button', { name: 'Controller', exact: true });
+  await controller.focus();
+  await page.clock.fastForward(260);
+  await expect(controller).toBeFocused();
+  await page.clock.fastForward(60);
+  await expect(controller).not.toBeFocused();
+});
+
 test('controller bridge preserves event order, ignores pre-activation snapshots and stops on lost history', async ({ page }) => {
   await configure(page);
   // Synthetic bridge only: the Windows suite separately exercises the actual
