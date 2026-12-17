@@ -185,6 +185,18 @@ reduced motion and 2× scale. The Windows desktop settings stay unchanged.
 ./tools/desktop/Verify-WorkspaceRecovery.ps1 -Publication ./AccessRelayStudio-Beta
 ```
 
+For an offline report upgrade, pass the directories of two trusted
+Studio builds using the same native Windows App Runtime. The verifier
+uses their storage code and a synthetic
+profile in its own temporary directory. It saves a performance sample
+and an interface failure, compares the encoded reports after upgrade,
+simulates a playback failure and verifies that opt-out deletes both
+reports even if a late sample arrives. The test never opens a mail app.
+
+```powershell
+dotnet run --project tools/desktop/Verification -c Release -- --report-upgrade $previous $current
+```
+
 ## Xbox and limitations
 
 Before activation, run `& $bench --check-xbox 2701.1001.45.0` with the

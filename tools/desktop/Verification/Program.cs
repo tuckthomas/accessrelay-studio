@@ -39,6 +39,16 @@ string directory = Path.Combine(root, "AccessRelayDesktopEvidence-" + Guid.NewGu
 Directory.CreateDirectory(directory);
 try
 {
+    if (args is ["--report-upgrade", var previousBuild, var currentBuild])
+    {
+        try { await ReportUpgrade.VerifyAsync(previousBuild, currentBuild, Path.Combine(directory, "diagnostics")); }
+        catch (Exception error)
+        {
+            Console.Error.WriteLine($"Report upgrade check failed. {error.GetBaseException().Message}");
+            Environment.ExitCode = 1;
+        }
+        return;
+    }
     await DiagnosticReportChecks.RunAsync(Path.Combine(directory, "diagnostics"));
     await ResourceMonitorChecks.RunAsync(Path.Combine(directory, "preferences"));
     var source = new byte[3 * 2 * 4 + 8];
