@@ -1,6 +1,15 @@
 # Faster Studio startup, native Remote Play and Xbox Labs benchmarks
 
-**In progress · December 15–16, 2026 · Windows x64**
+**In progress · December 15–17, 2026 · Windows x64**
+
+**December 17.** The [accessibility and performance report](../../reports/2026-12-17-studio-access-and-performance.md)
+records the current changes, package contents and outstanding evidence.
+Studio `81aff41` adds [assistive input changes](../../../docs/assistive-input.md)
+and [offline Windows setup](../../../docs/windows-setup.md). The [measurement kit](../../../tools/desktop/Benchmarks/MeasurementKit.md)
+collects passive first launches and paired Xbox Labs results. There are no
+eligible cold launches or Labs results yet. Physical input, spoken Narrator
+and a separate clean Windows installation remain open. Earlier measurements
+below belong to the builds identified with them.
 
 **Installed December 16 at 20:32 Eastern.** The desktop shortcut and Run
 junction use [Studio q16](../../reports/2026-12-16-studio-qualification.md#installed-remote-play-reporting-update)
@@ -30,11 +39,11 @@ full Studio reached keyboard focus in 1.97 s median and Xbox Insiders
 in 4.20 s. Xbox showed its first window sooner.
 [Five matched idle blocks](../../reports/2026-12-16-studio-qualification.md#five-matched-idle-blocks)
 measured 0.0684% CPU and 143.20 MB for full Studio, compared with
-0.5160% and 335.28 MB for Xbox. Leave Labs deferred.
+0.5160% and 335.28 MB for Xbox Insiders.
 
 | Remaining work | What is needed |
 | --- | --- |
-| Sections 1–3 | Cold and tray timing work is paused while the focus is functionality. Cold trials need separate Windows restarts. The Xbox tray menu was inaccessible. Labs and channel changes remain deferred. |
+| Sections 1–3 | Cold trials require fresh Windows starts. Labs trials require an independently confirmed preview installation. The Xbox tray menu was inaccessible. |
 | Sections 4–6 | Physical wired, wireless and paired controllers, including removal during initialization |
 | Sections 7–8 | Live reconnect, second account session, physical input, speakers and a separate SDK-free Windows installation. Automatic discovery passed on the installed native player. |
 | Section 9 | Packaged switch controls and recovery passed with emulation. Physical assistive technology, spoken Narrator and system display settings remain open. Channel rollback depends on a future Labs change. |
@@ -319,6 +328,11 @@ prototype and first-time setup in separate rows throughout the comparison.
 
 ### 2.2 Enroll and confirm the competitor build
 
+- [x] Add a [passive paired recorder](../../../tools/desktop/Benchmarks/Measure-LabsComparison.ps1)
+  and [paired report](../../../tools/desktop/Benchmarks/Compare-Labs.ps1). Keep the
+  package, in-app revision, registered executable, observed image, helper
+  residency, Studio fingerprint and measurement method separate across batches.
+
 - [ ] Follow [Microsoft's Xbox Labs instructions](https://labs.xbox.com/xbox-pc-app/).
   Install Xbox Insider Hub from Microsoft Store and use the test account.
   Complete the Insider terms and account prompts with the account owner.
@@ -441,6 +455,9 @@ prototype and first-time setup in separate rows throughout the comparison.
   and relaunch. [Check every process again at five seconds](../../reports/2026-12-16-studio-qualification-warm-exit.csv).
   Measure [resuming a resident Xbox app](../../reports/2026-12-16-studio-xbox-pilot.md)
   separately. A new Xbox host with a pre-existing helper is a third case.
+- [x] Link each first-launch attempt to a unique boot receipt. Report
+  missing and failed trials in the [first-launch summary](../../../tools/desktop/Benchmarks/Summarize-Cold.ps1).
+  The accessible-control timestamp is separate from verified keyboard input.
 - [ ] Use one candidate per fresh Windows restart for each cold trial. Keep
   normal disk caches and user data.
   The [cold launch guard](../../../tools/desktop/Benchmarks/Measure-Cold.ps1)
@@ -758,6 +775,8 @@ prototype and first-time setup in separate rows throughout the comparison.
   a busy-console response all passed with simulated account and remote
   events. [Normal signed-in discovery](../../reports/2026-12-16-studio-qualification.md#actual-account-access-across-versions)
   also passed with the real account across rollback and reinstall.
+- [x] Build the offline Windows x64 setup and share GStreamer discovery
+  between setup and Studio. The build did not exercise a clean OS.
 - [ ] Exercise those recovery states on the native screen with the real account,
   a console and a second signed-in session. Check a missing media runtime
   on the clean installation.
@@ -1062,6 +1081,8 @@ dotnet run --project ./src/AccessRelayStudio/WindowsVerification -c Release -- -
   Both step and automatic scanning worked in WebView2 with emulated
   forced colors, reduced motion and 2× scale. Native Stop All remained
   available and Retry opened Voice after the module was restored.
+- [x] Update screen reader announcements, switch-only menu dismissal,
+  controller one-switch routing, focus tracking, contrast and small-screen reflow.
 - [ ] Test Narrator, controller navigation, switch scanning, focus, high
   contrast, reduced motion and 200% Windows scaling on hardware.
 - [x] Replace the gray Remote Play caption with a collapsible upper-left

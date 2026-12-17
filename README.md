@@ -17,6 +17,10 @@ The interface is organized around **Workspace**, **Controller**, **Remote Play**
 - **Workspace** gives a concise view of active processing and entry points to each task. Controller setups and voice profiles are selected within their own workspaces; **Stop everything** remains available throughout the app.
 - **Assistant access (MCP)** is opt-in under Settings. Compatible clients can inspect redacted status, propose reviewed controller changes, rehearse the actual Lua engine and run bounded local dataset/experiment jobs. [Setup, permissions and limits](docs/mcp-assistant.md)
 
+## Install on Windows
+
+Use the [offline Windows x64 setup](docs/windows-setup.md) to install the desktop app without developer tools. [Switch access and Narrator](docs/assistive-input.md) describes how to move through Studio and recover focus.
+
 ## Build on Windows
 
 Use Windows 11 x64 with the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0), Node.js 24 or newer supported by Vite, and pnpm 11. From the repository root in PowerShell, build the local interface, publish the app and open its complete output folder. These frontend development tools are not installed as application runtime dependencies.
@@ -27,7 +31,9 @@ dotnet publish .\src\AccessRelayStudio\AccessRelayStudio.csproj -c Release -o .\
 .\artifacts\Run\AccessRelayStudio.exe
 ```
 
-For an installed beta with an explicit version label and optional desktop shortcut, use [Publish-Beta.ps1](scripts/Publish-Beta.ps1). It preserves installed voice assets and their links, can retain the old Run folder as a stable backup, and can point the usual Run path at the new installation. An existing Run junction is retained as a `Run-Previous-*` rollback link when switching to a versioned installation; the old target and any process using it are untouched. Updating files in a running installation is refused. `-DeferRunActivation` installs and creates the shortcut while leaving the old path untouched; a later `-ActivateOnly` switches the checked path without rebuilding. Optional NVIDIA DLLs can be placed in the installation's `CudaRuntime` folder for process-local lookup; CPU inference needs no CUDA initialization. Model weights and runtime dependency binaries remain outside Git.
+To build an offline installer from a fresh Release folder, see [packaging for Windows](docs/windows-setup.md#build-the-offline-package). The [separate measurement kit](tools/desktop/Benchmarks/MeasurementKit.md) records startup and Xbox Labs comparisons when explicitly launched.
+
+For an installed beta with an explicit version label and optional desktop shortcut, use [Publish-Beta.ps1](scripts/Publish-Beta.ps1). It preserves installed voice assets and their links, can retain the old Run folder as a stable backup, and can point the usual Run path at the new installation. An existing Run junction is retained as a `Run-Previous-*` rollback link when switching to a versioned installation. The old target and any process using it are untouched. Updating files in a running installation is refused. `-DeferRunActivation` installs and creates the shortcut while leaving the old path untouched. A later `-ActivateOnly` switches the checked path without rebuilding. Optional NVIDIA DLLs can be placed in the installation's `CudaRuntime` folder for process-local lookup. CPU inference needs no CUDA initialization. Model weights and runtime dependency binaries remain outside Git.
 
 The publisher defaults to `AccessRelayStudio-Beta/` inside the source project, with build output in `artifacts/BetaBuild/`. Both directories are Git-ignored. Installation and build paths can be overridden explicitly; neither default uses the system drive's AppData or temporary directories.
 
