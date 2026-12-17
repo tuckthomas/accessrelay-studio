@@ -102,7 +102,7 @@ async function previewCommand(method: string, args: any): Promise<any> {
   }
   if (method === 'app.diagnostics.preview') return {
     id: 'preview', recipient: 'support@example.invalid',
-    json: JSON.stringify({ schema: 1, kind: 'manual', studioVersion: 'local', firstFrameMs: 1740, interfaceFailures: 0 }, null, 2)
+    json: JSON.stringify({ schema: 2, kind: 'manual', studioVersion: 'local', firstFrameMs: 1740, interfaceFailures: 0 }, null, 2)
   };
   if (method === 'app.draftState') return null;
   if (method === 'app.themeSet') return null;

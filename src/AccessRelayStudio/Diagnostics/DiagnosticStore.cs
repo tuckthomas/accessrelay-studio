@@ -17,9 +17,11 @@ internal sealed class DiagnosticStore(string directory)
         {
             if (!File.Exists(_path) || new FileInfo(_path).Length > 8192) return Off;
             var value = JsonSerializer.Deserialize<Saved>(File.ReadAllText(_path), DiagnosticReport.Json);
-            if (value is not { Enabled: true, Schema: DiagnosticReport.CurrentSchema }
-                || value.Performance is { } performance && (performance.Kind != "performance" || !performance.Valid())
-                || value.Failure is { } failure && (failure.Kind != "failure" || !failure.Valid())) return Off;
+            // Keep the original opt-in and previously reviewed v1 snapshots.
+            // An older envelope must never admit fields from a newer report.
+            if (value is not { Enabled: true, Schema: 1 or DiagnosticReport.CurrentSchema }
+                || value.Performance is { } performance && (performance.Schema > value.Schema || performance.Kind != "performance" || !performance.Valid())
+                || value.Failure is { } failure && (failure.Schema > value.Schema || failure.Kind != "failure" || !failure.Valid())) return Off;
             return value;
         }
         catch (Exception e) when (e is JsonException or IOException or UnauthorizedAccessException) { return Off; }
@@ -35,8 +37,8 @@ internal sealed class DiagnosticStore(string directory)
     {
         var saved = Read();
         if (!saved.Enabled || !report.Valid()) return;
-        if (report.Kind == "performance") Write(saved with { Performance = report });
-        if (report.Kind == "failure") Write(saved with { Failure = report });
+        if (report.Kind == "performance") Write(saved with { Schema = DiagnosticReport.CurrentSchema, Performance = report });
+        if (report.Kind == "failure") Write(saved with { Schema = DiagnosticReport.CurrentSchema, Failure = report });
     }
 
     private void Write(Saved value, bool creating = false)

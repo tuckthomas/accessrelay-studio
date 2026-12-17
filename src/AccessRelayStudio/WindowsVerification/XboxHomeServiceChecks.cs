@@ -80,6 +80,13 @@ internal static class XboxHomeServiceChecks
 
     private static void CheckMediaProgress()
     {
+        var channel = new XboxPlaybackFault(XboxPlaybackFault.ChannelCategory("Failed to send data (private)"), "private");
+        Check(XboxPlaybackFault.Interruption(channel, true, false) == "channelSend"
+            && XboxPlaybackFault.ChannelCategory("SCTP association went into error state (private)") == "channelAssociation"
+            && XboxPlaybackFault.ChannelCategory("private") == "channelTransport"
+            && XboxPlaybackFault.Interruption(new IOException("private"), true, false) == "playback"
+            && XboxPlaybackFault.Interruption(channel, true, true) == null
+            && XboxPlaybackFault.Interruption(channel, false, false) == null, "Unexpected playback failure category.");
         Check(GStreamerPeer.TrackKind("video", 1) == 2 && GStreamerPeer.TrackKind("audio", 2) == 1 &&
             GStreamerPeer.TrackKind(null, 1) == 1 && GStreamerPeer.TrackKind("unexpected", 2) == 0,
             "Bundled WebRTC media was routed to the wrong decoder.");

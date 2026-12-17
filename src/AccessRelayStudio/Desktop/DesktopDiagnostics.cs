@@ -61,6 +61,13 @@ public sealed partial class DesktopWindow
         if (_reports.Read().Enabled) _ = KeepReportAsync("failure");
     }
 
+    private void RecordPlaybackInterruption(string category)
+    {
+        if (_closing) return;
+        _session.PlaybackInterrupted(category);
+        if (_reports.Read().Enabled) _ = KeepReportAsync("failure");
+    }
+
     private async Task KeepReportAsync(string kind, CancellationTokenSource? timer = null)
     {
         try

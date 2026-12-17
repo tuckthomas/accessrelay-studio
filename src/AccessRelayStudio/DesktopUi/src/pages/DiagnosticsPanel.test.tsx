@@ -6,11 +6,11 @@ afterEach(cleanup);
 const contact = 'reports@example.invalid';
 const sample = { id: 'reviewed', json: JSON.stringify({ schema: 1, kind: 'manual', firstFrameMs: 3680,
   resources: { scope: 'studioAndWebView', processes: 7, intervalMs: 1500, cpuPercent: .2, privateCommitMiB: 450 } }), recipient: contact };
-function setup(options: { recipient?: string | null; saved?: boolean; fail?: boolean } = {}) {
+function setup(options: { recipient?: string | null; saved?: boolean; fail?: boolean; json?: string } = {}) {
   const command = vi.fn(async (action: string, args?: any) => {
     switch (action) {
       case 'diagnostics.state': return { enabled: !!options.saved, failure: !!options.saved, performance: !!options.saved };
-      case 'diagnostics.preview': return { ...sample, ...('recipient' in options ? { recipient: options.recipient } : {}) };
+      case 'diagnostics.preview': return { ...sample, json: options.json ?? sample.json, ...('recipient' in options ? { recipient: options.recipient } : {}) };
       case 'diagnostics.retention': return { enabled: args.enabled };
       case 'diagnostics.save': return 'Report saved.';
       case 'diagnostics.email':
@@ -31,6 +31,19 @@ async function open() {
 }
 
 describe('diagnostic reporting', () => {
+  it('separates a playback interruption from interface failures and requires a fresh email opt-in', async () => {
+    const json = JSON.stringify({ schema: 2, kind: 'failure', interfaceFailures: 0,
+      playback: { interruptions: 2, lastInterruption: 'channelSend' } });
+    setup({ saved: true, json });
+    fireEvent.click(await screen.findByRole('button', { name: 'Review last failure' }));
+    await screen.findByRole('dialog', { name: 'Review diagnostic report' });
+    expect(screen.getByText('Interface failures').parentElement?.textContent).toBe('Interface failures0');
+    expect(screen.getByText('Remote Play interruptions').parentElement?.textContent).toBe('Remote Play interruptions2');
+    expect(screen.getByText('The Xbox data channel could not send data')).toBeTruthy();
+    expect(screen.getByLabelText('Report contents').textContent).toBe(json);
+    expect(draft().disabled).toBe(true);
+  });
+
   it('requires a separate decision for each reviewed report, even when retention is enabled', async () => {
     const command = setup({ saved: true });
     await screen.findByRole('button', { name: 'Review saved performance' });

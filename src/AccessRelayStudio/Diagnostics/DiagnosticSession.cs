@@ -9,6 +9,7 @@ internal sealed class DiagnosticSession(Func<int[]> webViewProcesses)
     private long? _frameMs;
     private string? _webViewVersion, _lastFailure;
     private int _failures;
+    private PlaybackSummary? _playback;
 
     // Opening the editor later from Player Home (or choosing Retry) must
     // exclude time the user spent on another screen. Keep a delivered result.
@@ -30,6 +31,12 @@ internal sealed class DiagnosticSession(Func<int[]> webViewProcesses)
         _failures++;
     }
 
+    internal void PlaybackInterrupted(string category)
+    {
+        var next = new PlaybackSummary((_playback?.Interruptions ?? 0) + 1, category);
+        if (next.Valid()) _playback = next;
+    }
+
     internal async Task<DiagnosticReport> CollectAsync(string kind, CancellationToken cancellation)
     {
         Reading? first = null;
@@ -43,7 +50,7 @@ internal sealed class DiagnosticSession(Func<int[]> webViewProcesses)
         return new(DiagnosticReport.CurrentSchema, kind,
             DiagnosticReport.VersionNumber(BuildInfo.Version, true) ?? "local", Environment.OSVersion.Version.Build,
             DiagnosticReport.VersionNumber(_webViewVersion), Environment.ProcessorCount,
-            _frameMs is <= 86400000 ? _frameMs : null, _failures, _lastFailure, last?.Sample(first));
+            _frameMs is <= 86400000 ? _frameMs : null, _failures, _lastFailure, last?.Sample(first), _playback);
     }
 
     private Reading? Read()

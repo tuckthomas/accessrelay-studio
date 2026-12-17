@@ -360,6 +360,7 @@ internal sealed partial class GStreamerPeer : IDecodedVideoTrack, IXboxInputChan
         if (error != 0)
         {
             string reason = "Xbox audio/video playback ended.";
+            string category = "media";
             try
             {
                 var details = gst_message_get_structure(error);
@@ -384,9 +385,7 @@ internal sealed partial class GStreamerPeer : IDecodedVideoTrack, IXboxInputChan
                             {
                                 // Never copy the native debug field. It can contain addresses.
                                 string debug = Text(gst_structure_get_string(details, "debug"));
-                                string category = debug.Contains("SCTP association went into error state", StringComparison.Ordinal)
-                                    ? "association failed" : debug.Contains("Failed to send data", StringComparison.Ordinal)
-                                    ? "send failed" : "transport error";
+                                category = XboxPlaybackFault.ChannelCategory(debug);
                                 _trace?.Invoke($"Xbox data channel {category}. {TransportDescription()}");
                             }
                         }
@@ -396,7 +395,7 @@ internal sealed partial class GStreamerPeer : IDecodedVideoTrack, IXboxInputChan
             }
             finally { gst_mini_object_unref(error); }
             _trace?.Invoke(reason);
-            throw new IOException(reason);
+            throw new XboxPlaybackFault(category, reason);
         }
         Get(_peer, "connection-state", out int state, 0);
         if (state != _lastPeerState)
@@ -407,7 +406,8 @@ internal sealed partial class GStreamerPeer : IDecodedVideoTrack, IXboxInputChan
         // While opening a session, ICE can still find a working pair after a provisional disconnect.
         // Once input is authorized, end a lost transport promptly so Studio disarms and releases it.
         if (state == 3 && !_authorized) return false;
-        if (state >= 3) throw new IOException($"Xbox {(_authorized ? "Remote Play stopped" : "could not start Remote Play")}. {TransportDescription()}");
+        if (state >= 3) throw new XboxPlaybackFault("connectionLost",
+            $"Xbox {(_authorized ? "Remote Play stopped" : "could not start Remote Play")}. {TransportDescription()}");
         return true;
     }
 

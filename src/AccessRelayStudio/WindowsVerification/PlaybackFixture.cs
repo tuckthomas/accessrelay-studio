@@ -152,6 +152,11 @@ internal sealed class PlaybackFixture : HttpMessageHandler
             if (Requested("slow-close")) await Task.Delay(2000, ct);
             Interlocked.Exchange(ref _sender, null)?.Dispose();
             BenchmarkTrace.Record("fixture.delete", new { session = _session });
+            if (Requested("release-error"))
+            {
+                BenchmarkTrace.Record("fixture.releaseError");
+                return Reply(null, HttpStatusCode.ServiceUnavailable);
+            }
             return Reply();
         }
         if (path.EndsWith("/state")) return Reply(new { state = "Provisioned" });

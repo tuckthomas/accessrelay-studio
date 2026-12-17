@@ -3,6 +3,20 @@ using EliteScriptStudio.Core;
 
 namespace EliteScriptStudio.RemotePlay;
 
+// Only this fixed category crosses the player boundary into a report.
+// Exception messages and native transport details stay out of the report.
+internal sealed class XboxPlaybackFault(string category, string message) : IOException(message)
+{
+    internal string Category { get; } = category;
+
+    internal static string ChannelCategory(string debug) =>
+        debug.Contains("SCTP association went into error state", StringComparison.Ordinal) ? "channelAssociation" :
+        debug.Contains("Failed to send data", StringComparison.Ordinal) ? "channelSend" : "channelTransport";
+
+    internal static string? Interruption(Exception error, bool connected, bool stopping, string? original = null) =>
+        connected && !stopping ? original ?? (error as XboxPlaybackFault)?.Category ?? "playback" : null;
+}
+
 // A sender can stop both media tracks while signaling and the ICE connection
 // still look healthy. Only count continuous samples after both tracks started.
 // A minimized or occluded player can stop presenting while decoding continues.
@@ -38,8 +52,11 @@ internal sealed class XboxRemoteConnection : IXboxPlayback
     private readonly object _cancelGate = new();
     private bool _finished;
     private string _status = "Opening Xbox Remote Play…";
+    private string? _playbackFault;
     private XboxTransportStats? _stats;
     internal string Status => Volatile.Read(ref _status);
+    // The owner reads this once, after awaiting Completion.
+    internal string? Interruption { get; private set; }
     internal XboxTransportStats? Stats => Volatile.Read(ref _stats);
     private GStreamerPeer? _livePeer;
     internal GStreamerPeer? Peer => Volatile.Read(ref _livePeer);
@@ -60,9 +77,18 @@ internal sealed class XboxRemoteConnection : IXboxPlayback
             catch (Exception e)
             {
                 Trace("Session ended with " + e.GetType().Name + ".");
-                Volatile.Write(ref _status, _ready.Task.IsCompletedSuccessfully
-                    ? "Xbox Remote Play ended. Choose Connect to start a new session."
-                    : e.Message);
+                bool connected = _ready.Task.IsCompletedSuccessfully;
+                Interruption = XboxPlaybackFault.Interruption(e, connected, _stop.IsCancellationRequested, _playbackFault);
+                Volatile.Write(ref _status, !connected ? e.Message : Interruption switch
+                {
+                    null => "Xbox Remote Play disconnected.",
+                    "mediaStalled" => "Xbox audio and video stopped arriving. Check your connection and choose Connect again.",
+                    "sessionCheck" => "Studio could not confirm the Xbox session. Choose Connect to start a new session.",
+                    "connectionLost" => "The Xbox connection was lost. Choose Connect to start a new session.",
+                    "channelAssociation" or "channelSend" or "channelTransport" =>
+                        "The Xbox data channel closed. Choose Connect to start a new session.",
+                    _ => "Xbox Remote Play ended. Choose Connect to start a new session."
+                });
                 _ready.TrySetException(e);
             }
             finally { lock (_cancelGate) { _finished = true; _stop.Dispose(); } }
@@ -153,7 +179,7 @@ internal sealed class XboxRemoteConnection : IXboxPlayback
                     if (timing != null) BenchmarkTrace.Record("xbox.cadence", timing.Sample());
                     Volatile.Write(ref _stats, stats); sample = Stopwatch.GetTimestamp();
                     if (media.Stalled(stats))
-                        throw new IOException("Xbox audio and video stopped arriving. Check your connection and choose Connect again.");
+                        throw new XboxPlaybackFault("mediaStalled", "Xbox audio and video stopped arriving.");
                     if (!videoStarted && stats.Width > 0 && stats.Height > 0)
                     { Trace($"Received video: {stats.Width}x{stats.Height}, decoder {stats.VideoDecoder}, {stats.VideoMemory} memory."); videoStarted = true; }
                     if (!audioStarted && stats.DecodedAudioBuffers > 0) { Trace("Received decoded Xbox audio."); audioStarted = true; }
@@ -169,10 +195,25 @@ internal sealed class XboxRemoteConnection : IXboxPlayback
                         lastReport = sample;
                     }
                 }
-                if (ping?.IsCompleted == true) { await ping; ping = null; }
+                if (ping?.IsCompleted == true)
+                {
+                    var completed = ping;
+                    ping = null;
+                    try { await completed; }
+                    catch (Exception e) when (!ct.IsCancellationRequested &&
+                        e is HttpRequestException or OperationCanceledException or IOException or System.Text.Json.JsonException)
+                    { throw new XboxPlaybackFault("sessionCheck", "The Xbox session check failed."); }
+                }
                 if (ping is null && Stopwatch.GetElapsedTime(keepAlive).TotalSeconds >= 20)
                 { ping = session.KeepAliveAsync(keepAliveStop.Token); keepAlive = Stopwatch.GetTimestamp(); }
             }
+        }
+        catch (XboxPlaybackFault fault)
+        {
+            // A failed request to release the session may replace the transport
+            // exception during disposal. Report the original interruption.
+            _playbackFault = fault.Category;
+            throw;
         }
         finally
         {

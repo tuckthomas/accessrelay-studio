@@ -193,13 +193,22 @@ If Settings cannot open, choose **Review diagnostic report** on the native
 recovery screen. Opening a draft there also requires an explicit action.
 
 **Keep recent reports on this PC** defaults to off. Enabling it saves the
-latest performance sample and latest detected interface failure in
+latest performance sample and most recent interface failure or unexpected
+Remote Play interruption in
 `%LOCALAPPDATA%\AccessRelayStudio\Diagnostics\diagnostic-reports.json`.
 Turning it off cancels pending collection and deletes that file. Exports and
 drafts you already created remain under your control. A hard process exit
 can prevent collection. The app never attaches crash dumps, logs, paths,
 account identifiers, controller events, recordings or free-form error text.
 
+- Version 2 adds an optional `playback` object with the number of unexpected
+  interruptions and the most recent category. It distinguishes audio and
+  video stalls, playback errors, lost connections, failed session checks
+  and data-channel failures. It never includes console names, addresses
+  or native transport messages. A rejected connection, a deliberate
+  disconnect and Stop All do not count as interruptions. With local
+  retention off, a manual preview can still show this session's counts.
+  Version 1 reports stay readable and keep their original fields.
 - First interface frame starts during desktop window construction and ends
   at a paint opportunity after the React shell loads. When entering from
   Player Home or retrying before a successful frame, it starts at that

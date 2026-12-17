@@ -29,6 +29,7 @@ internal sealed partial class DesktopVisionService
     private DesktopXboxPlayer? _xboxPlayer;
     internal Task XboxShutdown => _playback.Shutdown;
     internal Func<Task>? StopAllFromPlayer { private get; init; }
+    internal Action<string>? PlaybackInterrupted { private get; init; }
 
     internal Task StopPlayerAsync()
     {
@@ -146,6 +147,7 @@ internal sealed partial class DesktopVisionService
             finally
             {
                 if (!_disposed && _direct && _selectedSourceId.Length != 0) InvalidateSource("");
+                if (!_disposed && connection.Interruption is { } category) PlaybackInterrupted?.Invoke(category);
             }
         }
         return _playback.ConnectAsync(console, Create, Present, Release,

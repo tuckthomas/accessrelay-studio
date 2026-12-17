@@ -560,7 +560,12 @@ the add-on console picker, shot profiles, capture, diagnostic recording
 and Stop during profile changes. Pass a trusted local installation to
 `-GamePacks`. The test copies all NBA versions to a disposable directory,
 loads native add-on code and verifies the active manifest and UI. The
-offline peer supplies synthetic sound and video. Controller output stays off.
+offline peer supplies synthetic sound and video. Drop its feed during a
+second recording, check for a finalized clip and an unarmed reconnect,
+then verify the reviewed report survives Stop All and clears on opt-out.
+The picker case also fails the final release request with retention off.
+It checks that a manual preview still identifies the original media error.
+Controller output stays off.
 
 Use `-Cases remember,picker,handoff` to focus on saved selection and
 recovery. The first case connects the second synthetic console in the

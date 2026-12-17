@@ -147,11 +147,13 @@ try {
             if ($testCase -eq 'addon') {
                 Test-SharedEditor addon
                 $trace = Get-Content -LiteralPath $env:ACCESSRELAY_BENCHMARK_TRACE | ConvertFrom-Json
-                if (@($trace | Where-Object stage -eq 'xbox.refresh').Count -ne 2 -or
-                    @($trace | Where-Object stage -eq 'fixture.list').Count -ne 4 -or
-                    @($trace | Where-Object stage -eq 'fixture.create').Count -ne 1 -or
-                    @($trace | Where-Object stage -eq 'fixture.delete').Count -ne 1) { throw 'Review add-on discovery and playback counts.' }
-                Write-Output 'PASS NBA add-on recovery, profiles, capture, diagnostic recording and neutral output.'
+                $refreshes = @($trace | Where-Object stage -eq 'xbox.refresh').Count
+                # An explicit reconnect may recheck a list older than 30 seconds.
+                if ($refreshes -notin 2,3 -or @($trace | Where-Object stage -eq 'fixture.list').Count -ne ($refreshes + 2) -or
+                    @($trace | Where-Object stage -eq 'fixture.cut').Count -ne 1 -or
+                    @($trace | Where-Object stage -eq 'fixture.create').Count -ne 2 -or
+                    @($trace | Where-Object stage -eq 'fixture.delete').Count -ne 2) { throw 'Review add-on discovery and playback counts.' }
+                Write-Output 'PASS NBA add-on recovery, profiles, recording, media loss, reporting, reconnect and neutral output.'
                 continue
             }
             if ($testCase -eq 'picker') {
@@ -160,6 +162,7 @@ try {
                 # The failed GET retries twice inside a single discovery operation.
                 if (@($trace | Where-Object stage -eq 'xbox.refresh').Count -ne 8 -or
                     @($trace | Where-Object stage -eq 'fixture.list').Count -ne 10 -or
+                    @($trace | Where-Object stage -eq 'fixture.releaseError').Count -ne 1 -or
                     @($trace | Where-Object stage -eq 'fixture.create').Count -ne 1 -or
                     @($trace | Where-Object stage -eq 'fixture.delete').Count -ne 1) { throw 'Review editor discovery and recovery counts.' }
                 Write-Output 'PASS editor cancel, offline, empty, reorder, expiry, delayed release and sign-out.'
@@ -392,7 +395,7 @@ try {
             $null = Wait-PlayerCondition 'interrupted playback entering cleanup' { Get-NativeElement 'Closing Xbox Remote Play…' } 30
             if ((Get-NativeElement 'Connect').Current.IsEnabled) { throw 'Reconnect available before player release.' }
             Wait-PlayerRetirement
-            Wait-NativeText 'Xbox Remote Play ended. Choose Connect to start a new session.'
+            Wait-NativeText 'Studio could not confirm the Xbox session. Choose Connect to start a new session.'
             Set-PlayerScenario slow-close $false
             Set-PlayerScenario interrupt $false
             if (!(Select-String -LiteralPath $env:ACCESSRELAY_BENCHMARK_TRACE -Pattern 'fixture.interrupted' -Quiet)) { throw 'Missing transport failure.' }

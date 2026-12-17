@@ -12,6 +12,17 @@ interface ReportState {
 }
 interface Preview { id: string; json: string; recipient: string | null }
 
+const playbackReasons: Record<string, string> = {
+  mediaStalled: 'Audio and video stopped arriving',
+  media: 'Media playback ended',
+  channelAssociation: 'The Xbox data channel lost its connection',
+  channelSend: 'The Xbox data channel could not send data',
+  channelTransport: 'The Xbox data channel failed',
+  connectionLost: 'The connection to the console was lost',
+  sessionCheck: 'Studio could not confirm the Xbox session',
+  playback: 'Playback ended unexpectedly'
+};
+
 function ReportContents({ json }: { json: string }) {
   const data = JSON.parse(json);
   const usage = data.resources;
@@ -25,6 +36,10 @@ function ReportContents({ json }: { json: string }) {
         <div className="detail-line"><span>Private committed memory</span><strong>{usage.privateCommitMiB} MiB</strong></div>
       </>}
       <div className="detail-line"><span>Interface failures</span><strong>{data.interfaceFailures ?? 0}{data.lastFailure && ' · ' + data.lastFailure}</strong></div>
+      {data.playback && <>
+        <div className="detail-line"><span>Remote Play interruptions</span><strong>{data.playback.interruptions}</strong></div>
+        <div className="detail-line"><span>Last interruption</span><strong>{playbackReasons[data.playback.lastInterruption] ?? playbackReasons.playback}</strong></div>
+      </>}
     </div>
     {data.firstFrameMs != null && <p className="subtle">This timer starts inside Studio and stops when Workspace first renders. Windows launch time and the wait for controls to respond can differ.</p>}
     <details className="details-section"><summary>View exact report (JSON)</summary>
@@ -84,11 +99,11 @@ export function DiagnosticsPanel({ command }: Pick<PageProps, 'command'>) {
   }
 
   const status = error ? <Notice tone="danger">{error}</Notice> : message ? <Notice>{message}</Notice> : null;
-  return <Card title="Diagnostic reports" description="Help troubleshoot slow starts, high CPU use and interface failures. Nothing is sent automatically.">
+  return <Card title="Diagnostic reports" description="Help troubleshoot Remote Play, interface failures and performance. Nothing is sent automatically.">
     <div className="stack">
-      <p className="subtle">Reports include software versions, startup time, a short resource sample and interface failure counts. They exclude account details, file paths, logs, controller input, audio and video.</p>
+      <p className="subtle">Reports include software versions, startup time, a resource sample and interface failure counts. If Remote Play stops unexpectedly, they include the interruption count and last failure category. They exclude account details, console names, addresses, file paths, logs, controller input, audio and video.</p>
       {state && <Toggle label="Keep recent reports on this PC" checked={state.enabled} disabled={!!busy}
-        description="Keep the latest performance sample and interface failure. Turning this off deletes both local copies. Files you export are separate."
+        description="Keep the latest performance sample and the most recent interface or Remote Play failure. Turning this off deletes both local copies. Files you export are separate."
         onChange={enabled => void run('retention', { enabled })} />}
       {state?.storageFailed && <Notice tone="warning">Studio could not save the latest report on this PC.</Notice>}
       {state?.enabled && !state.storageFailed && !state.performance && <p className="subtle">A performance sample takes about 30 seconds. You can keep using Studio.</p>}

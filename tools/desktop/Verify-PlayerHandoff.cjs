@@ -126,9 +126,25 @@ const until = async predicate => {
         await check(x => x.connected && x.statistics?.renderedFrames > 0 && x.statistics.decodedAudioBuffers > 0);
         assert.match(fs.readFileSync(saved, 'utf8'), /^[0-9a-f]{64}$/);
         flag('cut', true);
+        flag('release-error', true);
         await check(x => x.closing && !x.connected && !x.statistics && x.message === 'Closing Xbox Remote Play…');
-        await check(x => !x.closing && !x.connected && !x.statistics && x.message === 'Xbox Remote Play ended. Choose Connect to start a new session.');
-        await page.getByText('Xbox Remote Play ended. Choose Connect to start a new session.', { exact: true }).first().waitFor();
+        const interrupted = await check(x => !x.closing && !x.connected && !x.statistics && /choose connect/i.test(x.message));
+        await page.getByText(interrupted.message, { exact: true }).first().waitFor();
+        const optOut = await invoke('app.diagnostics.state');
+        assert(!optOut.enabled && !optOut.failure && !optOut.performance);
+        const manual = await invoke('app.diagnostics.preview', { kind: 'manual' });
+        const data = JSON.parse(manual.json);
+        assert.equal(data.playback.interruptions, 1);
+        assert.equal(data.interfaceFailures, 0);
+        // The failed release request must not replace the original media failure.
+        assert(['mediaStalled', 'connectionLost', 'media', 'channelAssociation', 'channelSend', 'channelTransport']
+          .includes(data.playback.lastInterruption));
+        if (data.playback.lastInterruption === 'mediaStalled')
+          assert.match(interrupted.message, /audio and video stopped arriving/i);
+        await invoke('app.diagnostics.dismiss', { id: manual.id });
+        assert(!fs.existsSync(path.join(root, 'Diagnostics', 'diagnostic-reports.json')));
+        console.log('PASS retained the original interruption in a manual preview with nothing saved.');
+        flag('release-error', false);
         flag('cut', false);
         flag('watch-cut', false);
         flag('slow-close', false);

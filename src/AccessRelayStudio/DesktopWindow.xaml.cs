@@ -183,7 +183,12 @@ public sealed partial class DesktopWindow : Window
         var gamePlugins = _gamePlugins!;
         using (BenchmarkTrace.Measure("service.vision"))
             _vision ??= new DesktopVisionService(AppWindow.Id, () => _runtime, () => _controller!.ActiveProfile, () => _controller!.StartOutputAsync(),
-                () => gamePlugins.Plugins, gamePlugins, _controller) { XboxCpuConversion = _preferences.LoadXboxCpuConversion(), StopAllFromPlayer = StopAllAsync };
+                () => gamePlugins.Plugins, gamePlugins, _controller)
+            {
+                XboxCpuConversion = _preferences.LoadXboxCpuConversion(),
+                StopAllFromPlayer = StopAllAsync,
+                PlaybackInterrupted = RecordPlaybackInterruption
+            };
     }
 
     private void RestoreHomeFocus()

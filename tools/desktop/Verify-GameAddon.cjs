@@ -56,7 +56,10 @@ module.exports = async ({ root, home, page, button, select, flag, check, snapsho
   assert.equal(edited.selectedProfile.release2Percent, 49);
   assert.equal(edited.profiles.length, 1);
   console.log('Created a shot profile, edited its blend and saved the original ID.');
+  flag('watch-cut', true);
   await connect();
+  await check(x => x.connected);
+  flag('watch-cut', false);
   await check(x => x.connected && x.statistics?.renderedFrames > 0 && x.statistics.decodedAudioBuffers > 0);
   await button('Start preview').click();
   const capturing = v => v.status.session?.running && v.status.session.frames > 2 && !v.status.busy;
@@ -121,6 +124,68 @@ module.exports = async ({ root, home, page, button, select, flag, check, snapsho
     assert.equal(afterStop.selectedProfile.name, action === 'profileSelect' ? 'Second practice' : 'Saved before Stop');
     console.log('Stop cancelled the pending ' + action + ' preview restart without disconnecting the player.');
   }
+  // Drop the media sender during a real recording while the local service
+  // still answers. No retries or clicks until playback has actually ended.
+  const reports = await invoke('app.diagnostics.state');
+  assert(reports.verification && !reports.enabled && !reports.failure);
+  await invoke('app.diagnostics.retention', { enabled: true });
+  await button('Start preview').click();
+  await vision(capturing);
+  await invoke('vision.diagnosticStart');
+  const beforeLoss = await vision(v => v.status.diagnosticRecording?.isRecording &&
+    v.status.diagnosticRecording.storedFrames > 1);
+  assert.notEqual(beforeLoss.status.diagnosticRecording.directoryPath, recording.directoryPath);
+  flag('cut', true);
+  try {
+    const stopped = await vision(v => !v.xbox.connected && !v.xbox.closing && !v.xbox.statistics &&
+      !v.status.session?.running && !v.status.stopping && v.status.diagnosticRecording?.isFinalized);
+    const saved = stopped.status.diagnosticRecording;
+    assert.equal(stopped.xbox.consoleId, current.consoleId);
+    assert.equal(stopped.selectedProfile.id, beforeLoss.selectedProfile.id);
+    assert.equal(saved.directoryPath, beforeLoss.status.diagnosticRecording.directoryPath);
+    assert(!saved.failed && saved.storedFrames >= beforeLoss.status.diagnosticRecording.storedFrames);
+    assert.match(stopped.xbox.message, /choose connect/i);
+    console.log('Sender loss finalized the current recording, stopped capture and kept profile and console.');
+  } finally { flag('cut', false); }
+  const retained = await invoke('app.diagnostics.state');
+  assert.equal(retained.failure, true, 'Unexpected playback loss did not produce the opted-in failure report.');
+  const readFailure = async () => {
+    const report = await invoke('app.diagnostics.preview', { kind: 'failure' });
+    assert.equal(report.recipient, null);
+    const data = JSON.parse(report.json);
+    assert.equal(data.schema, 2);
+    assert.equal(data.kind, 'failure');
+    assert.equal(data.interfaceFailures, 0);
+    assert.equal(data.lastFailure, null);
+    assert.equal(data.playback.interruptions, 1);
+    assert(['mediaStalled', 'connectionLost', 'channelAssociation', 'channelSend', 'channelTransport', 'media']
+      .includes(data.playback.lastInterruption));
+    assert.deepEqual(Object.keys(data.playback).sort(), ['interruptions', 'lastInterruption']);
+    assert(!report.json.includes('practice') && !report.json.includes('fixture'));
+    await invoke('app.diagnostics.dismiss', { id: report.id });
+    return report.json;
+  };
+  const original = await readFailure();
+  console.log('Reviewed the local playback report:', JSON.parse(original).playback.lastInterruption);
+  await connect();
+  await check(x => x.connected && x.statistics?.renderedFrames > 0 && x.statistics.decodedAudioBuffers > 0);
+  const resumed = (await snapshot()).vision;
+  assert(!resumed.status.session?.running && !resumed.status.diagnosticRecording?.isRecording);
+  assert.equal(resumed.selectedProfile.id, beforeLoss.selectedProfile.id);
+  await button('Start preview').click();
+  await vision(capturing);
   await button('Stop All').click();
   await vision(v => !v.xbox.closing && !v.xbox.connected && !v.xbox.statistics && !v.status.session?.running);
+  assert.equal(await readFailure(), original, 'Stop All replaced the last failure.');
+  await button('Settings').click();
+  await button('Review last failure').click();
+  const dialog = page.getByRole('dialog', { name: 'Review diagnostic report' });
+  await dialog.getByText('Remote Play interruptions', { exact: true }).waitFor();
+  assert.equal(await dialog.getByLabel('Report contents').textContent(), original);
+  assert.equal(await button('Open email draft').count(), 0);
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await invoke('app.diagnostics.retention', { enabled: false });
+  const cleared = await invoke('app.diagnostics.state');
+  assert(!cleared.enabled && !cleared.failure && !cleared.performance);
+  console.log('Reconnected without rearming, stopped, reviewed the unchanged report in Settings and cleared it.');
 };
