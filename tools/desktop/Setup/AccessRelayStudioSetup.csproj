@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <!-- Windows 10 2004 and Windows 11 include this runtime. The installed
+         application carries its own Windows App SDK and .NET 10 binaries. -->
+    <TargetFramework>net48</TargetFramework>
+    <OutputType>WinExe</OutputType>
+    <PlatformTarget>x64</PlatformTarget>
+    <Prefer32Bit>false</Prefer32Bit>
+    <UseWindowsForms>true</UseWindowsForms>
+    <LangVersion>latest</LangVersion>
+    <ApplicationIcon>../../../src/AccessRelayStudio/Assets/AccessRelayStudio.ico</ApplicationIcon>
+    <ApplicationManifest>setup.manifest</ApplicationManifest>
+    <Product>AccessRelay Studio Setup</Product>
+    <AssemblyName>AccessRelayStudioSetup</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../../src/AccessRelayStudio/RemotePlay/WindowsMediaRuntime.cs" Link="WindowsMediaRuntime.cs" />
+    <Reference Include="Microsoft.CSharp" />
+    <Reference Include="System.IO.Compression" />
+    <Reference Include="System.IO.Compression.FileSystem" />
+    <AssemblyMetadata Include="Studio.zip" Value="$(StudioHash)" />
+    <AssemblyMetadata Include="MicrosoftEdgeWebView2RuntimeInstallerX64.exe" Value="$(WebViewHash)" />
+    <AssemblyMetadata Include="vc_redist.x64.exe" Value="$(VisualCppHash)" />
+    <AssemblyMetadata Include="gstreamer-1.0-msvc-x86_64-1.26.10.msi" Value="$(GStreamerHash)" />
+  </ItemGroup>
+</Project>

@@ -14,12 +14,8 @@ internal static class GStreamerNative
     {
         if (OperatingSystem.IsWindows())
         {
-            string? configured = Environment.GetEnvironmentVariable("GSTREAMER_1_0_ROOT_MSVC_X86_64");
-            string[] roots = [configured ?? "", Path.Combine(AppContext.BaseDirectory, "RemotePlay", "GStreamer"),
-                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "gstreamer", "1.0", "msvc_x86_64"),
-                Path.Combine(Path.GetPathRoot(Environment.SystemDirectory)!, "gstreamer", "1.0", "msvc_x86_64")];
-            _windowsBin = roots.Where(Path.IsPathFullyQualified).Select(root => Path.Combine(root, "bin"))
-                .FirstOrDefault(bin => File.Exists(Path.Combine(bin, "gstreamer-1.0-0.dll"))) ?? throw new DllNotFoundException();
+            _windowsBin = WindowsMediaRuntime.FindBin(Path.Combine(AppContext.BaseDirectory, "RemotePlay", "GStreamer"))
+                ?? throw new DllNotFoundException();
             // The out-of-process plugin scanner and dynamically loaded codecs also resolve transitive DLLs here.
             Environment.SetEnvironmentVariable("PATH", _windowsBin + Path.PathSeparator + Environment.GetEnvironmentVariable("PATH"));
         }
