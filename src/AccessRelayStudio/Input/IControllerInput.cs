@@ -9,6 +9,9 @@ internal interface IControllerInput : IDisposable
     ControllerSample Poll();
     // Called once by the polling thread after its last read and before HWND cleanup.
     void EndPolling() { }
+    // On process exit only, a reader may separate its final native Release from
+    // device and callback cleanup. Both phases still run on the polling thread.
+    void EndPollingForExit(List<Action> releases) => EndPolling();
     void SelectDevice(string? id);
     void SetVirtualOutputActive(bool active);
     CoPilotSettings CoPilotSettings => new();

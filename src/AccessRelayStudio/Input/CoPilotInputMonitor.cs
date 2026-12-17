@@ -104,7 +104,9 @@ internal sealed class CoPilotInputMonitor(EliteInputMonitor primary, Func<GameIn
     }
     public Action<double>? CreateVibrationSink(long connectionVersion) =>
         Volatile.Read(ref _version) == connectionVersion ? primary.CreateVibrationSink(Volatile.Read(ref _primaryVersion)) : null;
-    public void EndPolling()
+    public void EndPolling() => EndPollingForExit(null);
+
+    public void EndPollingForExit(List<Action>? releases)
     {
         lock (_gate)
         {
@@ -112,8 +114,8 @@ internal sealed class CoPilotInputMonitor(EliteInputMonitor primary, Func<GameIn
             _ended = true;
         }
         // Never hold the configuration lock across native callback drain or final Release.
-        try { _companionBackground.Dispose(); }
-        finally { primary.EndPolling(); }
+        try { _companionBackground.EndPolling(releases); }
+        finally { primary.EndPolling(releases); }
     }
 
     public void Dispose()

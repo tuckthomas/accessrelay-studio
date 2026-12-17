@@ -1008,22 +1008,14 @@ public sealed partial class DesktopWindow : Window
                 BenchmarkTrace.Record("webview.shared");
                 return;
             }
-            if (await Task.WhenAny(exited.Task, Task.Delay(750)) != exited.Task)
-            {
-                if (OtherEditorOpen())
-                {
-                    BenchmarkTrace.Record("webview.shared");
-                    return;
-                }
-                if (!exited.Task.IsCompleted)
-                {
-                    ShowClosing("Closing Studio… Finishing the browser session.");
-                    await exited.Task.WaitAsync(TimeSpan.FromSeconds(8));
-                }
-            }
-            BenchmarkTrace.Record(await exited.Task);
+            // The controller is closed and we have no pending profile operations.
+            // Observe a normal exit, but do not hold Studio open for a late helper.
+            BenchmarkTrace.Record(await exited.Task.WaitAsync(TimeSpan.FromMilliseconds(750)));
         }
-        catch (TimeoutException) { BenchmarkTrace.Record("webview.release.timeout"); }
+        catch (TimeoutException)
+        {
+            BenchmarkTrace.Record(OtherEditorOpen() ? "webview.shared" : "webview.release.timeout");
+        }
         catch (Exception error)
         {
             BenchmarkTrace.Record("webview.release.failed", new { type = error.GetType().Name });
@@ -1050,9 +1042,12 @@ public sealed partial class DesktopWindow : Window
         Task browserClosed = Task.CompletedTask;
         try
         {
+            using (BenchmarkTrace.Measure("close.output.stop")) Cleanup(() => _controller?.StopOutput());
+            // Start draining input while the other services stop. Keep window
+            // subscriptions alive until the output and session tasks have finished.
+            _runtime?.BeginApplicationExit();
             using (BenchmarkTrace.Measure("close.assistant.stop")) _assistant?.Stop();
             using (BenchmarkTrace.Measure("close.marketplace")) _marketplace?.Dispose();
-            using (BenchmarkTrace.Measure("close.output.stop")) Cleanup(() => _controller?.StopOutput());
             using (BenchmarkTrace.Measure("close.controller")) Cleanup(() => _controller?.Dispose());
             using (BenchmarkTrace.Measure("close.vision")) Cleanup(() => _vision?.Dispose());
             using (BenchmarkTrace.Measure("close.voice")) Cleanup(() => _voice?.Dispose());
@@ -1069,16 +1064,7 @@ public sealed partial class DesktopWindow : Window
             {
                 try
                 {
-                    var pending = runtime.DisposeAsync().AsTask();
-                    if (!pending.IsCompleted && await Task.WhenAny(pending, Task.Delay(300)) != pending)
-                    {
-                        Cleanup(() =>
-                        {
-                            ShowClosing("Closing Studio… Waiting for controller input to finish.");
-                            BenchmarkTrace.Record("desktop.close.waitingForInput");
-                        });
-                    }
-                    await pending;
+                    await runtime.DisposeAsync();
                 }
                 catch (Exception error) { Trace.TraceError("Controller shutdown failed: {0}", error.Message); }
                 _runtime = null;

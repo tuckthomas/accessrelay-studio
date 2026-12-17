@@ -356,12 +356,13 @@ public sealed class EliteInputMonitor : IControllerInput
     private static short Axis(double value) =>
         (short)Math.Round(Math.Clamp(value, -1, 1) * (value < 0 ? 32768 : 32767));
 
-    internal void EndPolling()
+    internal void EndPolling(List<Action>? releases = null)
     {
-        if (_ownsBackground) _background.Dispose();
+        if (_ownsBackground) _background.EndPolling(releases);
     }
 
     void IControllerInput.EndPolling() => EndPolling();
+    void IControllerInput.EndPollingForExit(List<Action> releases) => EndPolling(releases);
 
     public void Dispose()
     {

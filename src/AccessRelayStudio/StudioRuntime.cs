@@ -43,6 +43,7 @@ internal sealed class StudioRuntime : IDisposable, IAsyncDisposable
     private readonly CancellationTokenSource _stop = new();
     private readonly Thread _worker;
     private readonly TaskCompletionSource _pollingEnded = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private volatile bool _applicationExiting;
     private readonly object _shutdown = new();
     private Exception? _shutdownFailure;
     private bool _finalized;
@@ -693,15 +694,30 @@ internal sealed class StudioRuntime : IDisposable, IAsyncDisposable
         try { Poll(); }
         finally
         {
+            List<Action>? releases = _applicationExiting ? [] : null;
             // No further reads or output after cancellation. Native calls can wait on a
             // driver, so keep their whole lifetime on this thread, outside the UI lock.
             try
             {
                 try { StopOutput(stopScripts: true); }
-                finally { using (BenchmarkTrace.Measure("runtime.endPolling")) _input.EndPolling(); }
+                finally
+                {
+                    using var timing = BenchmarkTrace.Measure("runtime.endPolling");
+                    if (releases is null) _input.EndPolling();
+                    else _input.EndPollingForExit(releases);
+                }
             }
             catch (Exception error) { _shutdownFailure = error; }
             finally { _pollingEnded.TrySetResult(); }
+
+            // Both readers are detached. From this point the poller owns only
+            // detached native references and must not touch the runtime or HWND.
+            if (releases is not null)
+                foreach (var release in releases)
+                {
+                    try { release(); }
+                    catch (Exception error) { Trace.TraceError("GameInput release failed: {0}", error.Message); }
+                }
         }
     }
 
@@ -876,13 +892,19 @@ internal sealed class StudioRuntime : IDisposable, IAsyncDisposable
             if (!_finalized && !_stop.IsCancellationRequested) _stop.Cancel();
     }
 
+    internal void BeginApplicationExit()
+    {
+        _applicationExiting = true;
+        RequestShutdown();
+    }
+
     public async ValueTask DisposeAsync()
     {
         using var timing = BenchmarkTrace.Measure("runtime.disposeAsync");
         RequestShutdown();
         // Return to the HWND synchronization context before releasing window subscriptions.
         await _pollingEnded.Task;
-        FinishShutdown();
+        FinishShutdown(waitForRelease: !_applicationExiting);
     }
 
     public void Dispose()
@@ -891,13 +913,13 @@ internal sealed class StudioRuntime : IDisposable, IAsyncDisposable
         FinishShutdown();
     }
 
-    private void FinishShutdown()
+    private void FinishShutdown(bool waitForRelease = true)
     {
         lock (_shutdown)
         {
             if (_finalized) return;
             using var timing = BenchmarkTrace.Measure("runtime.dispose");
-            using (BenchmarkTrace.Measure("runtime.join")) _worker.Join();
+            if (waitForRelease) using (BenchmarkTrace.Measure("runtime.join")) _worker.Join();
             _finalized = true;
             try { using (BenchmarkTrace.Measure("runtime.scheduler")) _releaseScheduler.Dispose(); }
             finally

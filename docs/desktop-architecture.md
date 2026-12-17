@@ -90,10 +90,15 @@ Attached devices, output, recording, navigation and co-pilot retain active
 sampling. The polling thread creates the GameInput fallback only when the
 selected pad lacks usable raw input. A newly opened HID device gets 250 ms
 to supply a first report. A report or device change clears the binding.
-A registered runtime stays with its polling owner through cleanup. Normal
-shutdown awaits the polling thread without blocking the window dispatcher.
-A stalled native release can still delay final process exit. Validate hot-plug
-and GameInput release on hardware before rollout.
+A registered runtime stays with its polling owner through cleanup. After the
+user accepts a close, Studio stops controller output and cancels polling while
+the other services shut down. The window stays visible until Studio calls
+`Close()`. The poller unbinds both readers and unregisters callbacks before
+the window thread removes its subscriptions. On application exit, the poller
+records `gameinput.detached` for each detached reference and performs final
+Release on that same background thread. Studio can exit during that native
+call. A callback that still needs draining keeps Release synchronous.
+Ordinary runtime disposal still joins the polling thread.
 
 On the optional native Home path, a return to Home starts a five-second
 grace period. A new editor visit cancels that retirement. If the editor is
@@ -262,11 +267,13 @@ output and media cleanup proceed in parallel. The guard never delays
 startup, existing profiles, or a cancellation before the first frame.
 The optional trace records this time as `webview.newProfile`.
 
-If the browser still runs 750 ms after controller close, Studio shows
-a closing message and allows eight more seconds for the runtime to finish. A timeout is recorded in the optional benchmark trace.
-No other window or browser is terminated. If a close is slow, compare
-`webview.release` and `runtime.disposeAsync` in the trace and check
-whether a recording, controller or second editor was active.
+After closing its browser controller, the last editor observes browser exit
+for up to 750 ms while the remaining services stop. A late exit records
+`webview.release.timeout` and the browser may finish after Studio exits.
+Studio never terminates a shared browser. The grace period applies only to
+browser observation. Studio still waits for recording writes, output cleanup
+and service shutdown. Use host exit and last helper exit to measure close
+time separately from the window disappearing.
 
 ## Investigating a WebView2 exit
 

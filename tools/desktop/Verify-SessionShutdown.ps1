@@ -99,8 +99,16 @@ try {
             if (@($trace | Where-Object stage -eq 'desktop.close.accepted').Count -ne 1) { throw 'Incorrect accepted close count.' }
             if ($LocalPlayer -and (@($trace | Where-Object stage -eq 'fixture.create').Count -ne 1 -or
                 @($trace | Where-Object stage -eq 'fixture.delete').Count -ne 1)) { throw 'Unbalanced local sessions.' }
-            if ($ExerciseGameInput -and (@($trace | Where-Object stage -eq 'gameinput.create').Count -ne 1 -or
-                @($trace | Where-Object stage -eq 'gameinput.release').Count -ne 1)) { throw 'Unbalanced real input lifetime.' }
+            if ($ExerciseGameInput) {
+                $created = @($trace | Where-Object stage -eq 'gameinput.create')
+                $released = @($trace | Where-Object stage -eq 'gameinput.release.begin')
+                $detached = @($trace | Where-Object stage -eq 'gameinput.detached')
+                $finished = @($trace | Where-Object stage -eq 'gameinput.release')
+                if ($created.Count -ne 1 -or $released.Count -ne 1 -or $created[0].thread -ne $released[0].thread -or
+                    $detached.Count -gt 1 -or $finished.Count -gt 1 -or (!$detached.Count -and !$finished.Count) -or
+                    ($detached.Count -and ($detached[0].thread -ne $created[0].thread -or
+                        $detached[0].ticks -gt $released[0].ticks))) { throw 'Unbalanced real input lifetime.' }
+            }
             Write-Output "PASS trial $attempt. Host exited by $($exitTime.ElapsedMilliseconds) ms after the third WM_CLOSE including prompt and driver work."
         } finally {
             if (!$studioProcess.HasExited) {

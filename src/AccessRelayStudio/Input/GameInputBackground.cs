@@ -182,20 +182,38 @@ internal sealed class GameInputBackground : IGameInputReader
         finally { Release(sample); }
     }
 
-    public void Dispose()
+    public void Dispose() => DisposeForExit(null);
+
+    public void DisposeForExit(List<Action>? releases)
     {
         using var timing = BenchmarkTrace.Measure("gameinput.dispose");
         using (BenchmarkTrace.Measure("gameinput.unbind")) Bind(null);
         if (_input == 0)
             return;
         _redistDevices?.Dispose();
-        if (_stoppedCallback is not null)
-            using (BenchmarkTrace.Measure("gameinput.inbox.unregister")) _unregister!(_input, _stoppedToken, CallbackWaitUs);
-        BenchmarkTrace.Record("gameinput.release.begin");
-        using (BenchmarkTrace.Measure("gameinput.release")) Release(_input);
+        bool drained = _stoppedCallback is null;
+        if (!drained)
+            using (BenchmarkTrace.Measure("gameinput.inbox.unregister"))
+                drained = _unregister!(_input, _stoppedToken, CallbackWaitUs);
+        nint input = _input;
         _input = 0;
+        // Only a detached runtime reference may outlive the window. If the
+        // callback still hasn't drained, keep its delegate alive through Release.
+        if (releases is not null && drained)
+        {
+            releases.Add(() => ReleaseRuntime(input));
+            BenchmarkTrace.Record("gameinput.detached");
+        }
+        else
+            ReleaseRuntime(input);
         GC.KeepAlive(_stoppedCallback);
         _stoppedCallback = null;
+    }
+
+    private static void ReleaseRuntime(nint input)
+    {
+        BenchmarkTrace.Record("gameinput.release.begin");
+        using (BenchmarkTrace.Measure("gameinput.release")) Release(input);
     }
 
     // v4 reports connected devices asynchronously when registering and on topology changes.

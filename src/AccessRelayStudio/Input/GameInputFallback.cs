@@ -8,6 +8,7 @@ internal interface IGameInputReader : IDisposable
     bool IsBound { get; }
     void Bind(HardwareId? hardware);
     bool TryRead(out GamepadReading reading);
+    void DisposeForExit(List<Action> releases) => Dispose();
 }
 
 /// <summary>Owned by a single polling thread. No native registration until a verified
@@ -61,11 +62,15 @@ internal sealed class GameInputFallback(Func<IGameInputReader?>? create = null) 
         return _reader?.TryRead(out reading) == true;
     }
 
-    public void Dispose()
+    public void Dispose() => EndPolling(null);
+
+    internal void EndPolling(List<Action>? releases)
     {
         if (_disposed) return;
         _disposed = true;
         _waitingSince = null;
-        Interlocked.Exchange(ref _reader, null)?.Dispose();
+        var reader = Interlocked.Exchange(ref _reader, null);
+        if (releases is null) reader?.Dispose();
+        else reader?.DisposeForExit(releases);
     }
 }
