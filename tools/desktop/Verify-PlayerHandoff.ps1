@@ -4,8 +4,9 @@
 param(
     [Parameter(Mandatory)][string]$Studio,
     [Parameter(Mandatory)][string]$GStreamerRoot,
-    [ValidateSet('expired','missing','handoff','loss','shortcuts','focused','owner','remember','picker','addon','models')][string[]]$Cases = @('expired','missing','remember','picker','loss','shortcuts','handoff'),
+    [ValidateSet('expired','missing','handoff','loss','shortcuts','focused','owner','remember','picker','addon','models','overlay','controller','buttons')][string[]]$Cases = @('expired','missing','remember','picker','loss','shortcuts','handoff'),
     [string]$GamePacks,
+    [string]$FrameObserver,
     [string]$EvidenceRoot = (Join-Path $env:TEMP 'AccessRelay-HandoffChecks')
 )
 $ErrorActionPreference = 'Stop'
@@ -83,7 +84,7 @@ public sealed class PlayerStatusListener : IDisposable
     } finally { $listener.Dispose() }
 }
 function Set-PlayerScenario([string]$Name, [bool]$Enabled) {
-    if ($Name -notin 'expired','empty','unavailable','delay','conflict','interrupt','exit-armed','exit-now','hold','multiple','reversed','slow-close','hold-scan') { throw 'Invalid scenario' }
+    if ($Name -notin 'expired','empty','unavailable','delay','conflict','interrupt','exit-armed','exit-now','hold','multiple','reversed','slow-close','hold-scan','controller','buttons') { throw 'Invalid scenario' }
     $flag = Join-Path $fixture "fixture-$Name"
     if ($Enabled) { $null = New-Item -Path $flag -ItemType File }
     else { Remove-Item -LiteralPath $flag }
@@ -124,6 +125,7 @@ try {
         if ($testCase -eq 'expired') { Set-PlayerScenario expired $true; Set-PlayerScenario hold $true }
         if ($testCase -eq 'remember') { Set-PlayerScenario multiple $true }
         if ($testCase -eq 'models') { Set-PlayerScenario hold-scan $true }
+        if ($testCase -in 'controller','buttons') { Set-PlayerScenario $testCase $true }
         if ($testCase -eq 'addon') {
             $packRoot = (New-Item -ItemType Directory -Path (Join-Path $fixture 'GamePacks')).FullName
             foreach ($pack in $packs) { Copy-Item -LiteralPath $pack.FullName -Destination $packRoot -Recurse }
@@ -210,6 +212,119 @@ try {
             }
             $null = Wait-NativeButton 'Refresh consoles'
             Write-Output "PASS $testCase opened with accessible native controls"
+            if ($testCase -in 'overlay','controller','buttons') {
+                Invoke-NativeButton 'Connect'
+                $null = Wait-NativeButton 'Disconnect'
+                $playerId = Wait-OnePlayer
+                function Save-PlayerPreview([string]$Name) {
+                    if (!$FrameObserver) { return }
+                    if ((Wait-OnePlayer) -ne $playerId) { throw 'The player changed.' }
+                    $path = Join-Path $fixture "$Name.bmp"
+                    & $FrameObserver --player-preview $studioProcess.Id $playerId.ToInt64() $path
+                    if ($LASTEXITCODE -or !(Test-Path -LiteralPath $path)) { throw "Could not observe $Name." }
+                    Write-Output "PASS captured $Name"
+                }
+                function Invoke-PlayerControl([string]$Label, [switch]$CheckOnly, [switch]$Click) {
+                    $hwnd = $playerId
+                    $button = Wait-NativeButton $Label
+                    if ($Click) {
+                        $null = Wait-PlayerCondition "clickable point on $Label" {
+                            $box = $button.Current.BoundingRectangle
+                            $x = [int]($box.X + $box.Width/2)
+                            $y = [int]($box.Y + $box.Height/2)
+                            $id = @{'Show streaming controls'=1; 'Xbox Guide'=2; 'Streaming options'=3; 'Disconnect'=4}[$Label]
+                            [PlayerWindowProbe]::PlayerHit($playerId, $studioProcess.Id, $x, $y, $id)
+                        } 4
+                        Write-Output "PASS clickable $Label is in the player and outside the native video region"
+                    }
+                    if (!$CheckOnly) { $button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke() }
+                    Write-Output "PASS player control $Label"
+                }
+                if ($testCase -eq 'buttons') {
+                    function Send-FixturePad([int]$Keys, [int]$Stick = 0) {
+                        if (![PlayerWindowProbe]::SamplePad($playerId, $studioProcess.Id, $Keys, $Stick)) { throw 'No fixture gamepad.' }
+                        Start-Sleep -Milliseconds 75
+                        if (![PlayerWindowProbe]::SamplePad($playerId, $studioProcess.Id, 0, 0)) { throw 'No fixture release.' }
+                        Start-Sleep -Milliseconds 75
+                    }
+                    Invoke-PlayerControl 'Show streaming controls' -CheckOnly
+                    Send-FixturePad 0x20000
+                    Send-FixturePad 0x30
+                    Invoke-PlayerControl 'Show streaming controls' -CheckOnly
+                    Send-FixturePad 0x10000
+                    Send-FixturePad 0x30
+                    Invoke-PlayerControl 'Streaming options' -CheckOnly
+                    Send-FixturePad 0x1000
+                    Invoke-PlayerControl 'Mute game audio' -CheckOnly
+                    Send-FixturePad 8
+                    Send-FixturePad 0x1000
+                    Invoke-PlayerControl 'Unmute game audio' -CheckOnly
+                    Send-FixturePad 0x2000
+                    Invoke-PlayerControl 'Xbox Guide' -CheckOnly
+                    Send-FixturePad 0 24000
+                    Send-FixturePad 0x1000
+                    Invoke-PlayerControl 'Show streaming controls' -CheckOnly
+                    Send-FixturePad 0x30
+                    Invoke-PlayerControl 'Streaming options' -CheckOnly
+                    Send-FixturePad 0x2000
+                    Invoke-PlayerControl 'Show streaming controls' -CheckOnly
+                    Invoke-NativeButton 'Disconnect'
+                    Wait-PlayerRetirement
+                    Write-Output 'PASS controller chord, D-pad, left stick, A, B, mute and Guide through the real player'
+                    continue
+                }
+                if ($testCase -eq 'controller') {
+                    Invoke-PlayerControl 'Show streaming controls'
+                    Invoke-PlayerControl 'Streaming options'
+                    Invoke-PlayerControl 'Settings'
+                    Invoke-PlayerControl 'Connect controller' -CheckOnly
+                    Save-PlayerPreview 'input'
+                    Invoke-PlayerControl 'Stop All'
+                    Wait-PlayerRetirement
+                    Write-Output 'PASS detected a physical controller without attaching game output'
+                    continue
+                }
+                Invoke-PlayerControl 'Show streaming controls' -CheckOnly
+                Save-PlayerPreview 'grip'
+                Invoke-PlayerControl 'Show streaming controls' -Click
+                Invoke-PlayerControl 'Streaming options' -CheckOnly
+                Save-PlayerPreview 'rail'
+                Invoke-PlayerControl 'Xbox Guide' -Click
+                Invoke-PlayerControl 'Show streaming controls'
+                Invoke-PlayerControl 'Streaming options' -Click
+                Invoke-PlayerControl 'Mute game audio' -CheckOnly
+                Save-PlayerPreview 'options'
+                Invoke-PlayerControl 'Mute game audio'
+                Invoke-PlayerControl 'Unmute game audio'
+                Invoke-PlayerControl 'Settings'
+                Invoke-PlayerControl 'Lower game volume'
+                Save-PlayerPreview 'settings'
+                Invoke-PlayerControl 'Raise game volume'
+                Invoke-PlayerControl 'Back to streaming options'
+                Invoke-PlayerControl 'Feedback'
+                Invoke-PlayerControl 'Save report' -CheckOnly
+                Invoke-PlayerControl 'Back to streaming options'
+                Invoke-PlayerControl 'Full screen'
+                Invoke-PlayerControl 'Show streaming controls'
+                Invoke-PlayerControl 'Streaming options'
+                Invoke-PlayerControl 'Exit full screen' -CheckOnly
+                Save-PlayerPreview 'full'
+                Invoke-PlayerControl 'Exit full screen'
+                if (![PlayerWindowProbe]::OverlayKey($playerId, $studioProcess.Id, 0x79)) { throw 'Cannot deliver F10.' }
+                Invoke-PlayerControl 'Streaming options' -CheckOnly
+                if (![PlayerWindowProbe]::OverlayKey($playerId, $studioProcess.Id, 0x1B)) { throw 'Cannot deliver Escape.' }
+                Invoke-PlayerControl 'Show streaming controls'
+                Invoke-PlayerControl 'Streaming options'
+                if (![PlayerWindowProbe]::Compact($playerId, $studioProcess.Id)) { throw 'Cannot resize player.' }
+                Save-PlayerPreview 'compact'
+                Invoke-PlayerControl 'Close streaming options'
+                Invoke-PlayerControl 'Show streaming controls'
+                Invoke-PlayerControl 'Streaming options'
+                Invoke-PlayerControl 'Disconnect' -Click
+                Wait-PlayerRetirement
+                Write-Output 'PASS streaming controls and clean disconnect on the same player'
+                continue
+            }
             if ($testCase -in 'focused','owner') {
                 # Separate attended checks. Only a real foreground transition qualifies.
                 Invoke-NativeButton 'Connect'

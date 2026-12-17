@@ -6,6 +6,7 @@ using EliteScriptStudio;
 using EliteScriptStudio.Core;
 using EliteScriptStudio.Input;
 using EliteScriptStudio.Output;
+using EliteScriptStudio.RemotePlay;
 using EliteScriptStudio.Vision;
 
 internal static class DirectStreamChecks
@@ -15,6 +16,7 @@ internal static class DirectStreamChecks
         CheckCapture();
         CheckVisionSession();
         CheckWriter();
+        CheckOverlay();
         CheckRuntimeOutput(tap: false);
         CheckRuntimeOutput(tap: true);
         Console.WriteLine("PASS direct Xbox capture leases, vision preview, upstream gamepad reports and runtime output routing");
@@ -195,6 +197,60 @@ internal static class DirectStreamChecks
         var unavailable = new TestChannel { Reject = true };
         using var failed = new XboxStreamControllerOutput(unavailable);
         Check(!failed.IsAvailable && !failed.TryWrite(default), "A rejected handshake enabled controller output.");
+    }
+
+    private static void CheckOverlay()
+    {
+        using var input = new FakeControllerInput();
+        var commands = new System.Collections.Concurrent.ConcurrentQueue<PlayerCommand>();
+        var menu = new XboxOverlayNavigation(commands.Enqueue);
+        ControllerState Sample(ControlId key, long now, short x = 0)
+        {
+            input.SetState(new ControllerState { Buttons = (ushort)key, LeftX = x });
+            var sample = input.Poll();
+            return menu.Sample(ref sample, now) ? default : sample.State;
+        }
+        const ControlId chord = ControlId.View | ControlId.Menu;
+        Check(Sample(chord, 0).Buttons == (ushort)chord && commands.IsEmpty, "Inactive player intercepted input.");
+        menu.SetView(true, false);
+        Check(Sample(ControlId.View, 10) == default && Sample(0, 55).Buttons == (ushort)ControlId.View
+            && Sample(0, 56) == default, "Single View tap lost.");
+        Check(Sample(ControlId.Menu, 100) == default && Sample(ControlId.Menu, 201).Buttons == (ushort)ControlId.Menu
+            && Sample(0, 220) == default, "Single Menu hold lost.");
+        Check(Sample(ControlId.View, 300) == default && Sample(chord, 340) == default, "Staggered chord leaked.");
+        Sample(0, 400); Sample(ControlId.DPadRight, 410); Sample(ControlId.DPadRight, 420); Sample(0, 435);
+        Sample(0, 500, -21000); Sample(0, 510); Sample(ControlId.A, 600); Sample(ControlId.A, 620); Sample(ControlId.B, 680);
+        Check(commands.SequenceEqual(new[] { PlayerCommand.Open, PlayerCommand.Next, PlayerCommand.Previous, PlayerCommand.Select, PlayerCommand.Back }),
+            "D-pad, stick, activation or back did not yield one command per press.");
+        menu.SetView(false, false);
+        Check(Sample(ControlId.B, 700) == default && Sample(0, 705) == default, "Dismissal reached the game.");
+        commands.Clear();
+        using var runtime = new StudioRuntime(input, StudioProfile.CreateDefault() with { ScriptsEnabled = false }, new(0, 0));
+        var channel = new TestChannel();
+        runtime.Attach(new XboxStreamControllerOutput(channel));
+        menu.SetView(true, false);
+        runtime.SetPlayerNavigation(menu);
+        Wait(() => runtime.Latest?.OutputActive == true, "No output to exercise.");
+        void Hold(ControlId key)
+        {
+            input.SetState(new ControllerState { Buttons = (ushort)key });
+            int initial = input.Polls;
+            Wait(() => input.Polls > initial + 5, "No controller samples.");
+        }
+        Hold(chord); Hold(0); Hold(ControlId.DPadDown); Hold(0); Hold(ControlId.A);
+        menu.SetView(true, false);
+        Hold(ControlId.A); Hold(0);
+        Check(commands.SequenceEqual(new[] { PlayerCommand.Open, PlayerCommand.Next, PlayerCommand.Select }) &&
+            channel.Snapshot().Where(p => p.Length == 38).All(IsNeutral), "Overlay navigation leaked into the stream.");
+        Hold(ControlId.X);
+        Check(channel.Snapshot().Any(p => p.Length == 38 && p[16] == 64), "Gamepad did not resume after neutral.");
+        menu.SetView(true, true);
+        Hold(0);
+        int first = channel.Snapshot().Length;
+        Hold(ControlId.B);
+        Check(channel.Snapshot().Skip(first).All(IsNeutral), "Mouse-opened controls sent B to the game.");
+        runtime.SetPlayerNavigation(null);
+        Console.WriteLine("PASS isolated player chord, tap/hold, menu actions, neutral gate and resumed gameplay");
     }
 
     private static void CheckRuntimeOutput(bool tap)

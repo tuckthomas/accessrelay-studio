@@ -3,6 +3,7 @@ using System.Buffers;
 using EliteScriptStudio.Core;
 using EliteScriptStudio.Input;
 using EliteScriptStudio.Output;
+using EliteScriptStudio.RemotePlay;
 
 namespace EliteScriptStudio;
 
@@ -24,6 +25,13 @@ internal sealed class StudioRuntime : IDisposable, IAsyncDisposable
     private readonly StickyButtons _sticky = new();
     private readonly StickSmoother _smoother = new();
     private readonly SwitchNavigationInput _navigation = new();
+    private XboxOverlayNavigation? _playerNavigation;
+    private bool _inPlayerMenu;
+
+    internal void SetPlayerNavigation(XboxOverlayNavigation? navigation)
+    {
+        lock (_sync) _playerNavigation = navigation;
+    }
     private readonly VoiceCommandArbiter _voiceCommands = new(Stopwatch.Frequency);
     private readonly RuntimeLockMeasurements _lockMeasurements = new();
     private long _lockMeasurementToken;
@@ -753,9 +761,20 @@ internal sealed class StudioRuntime : IDisposable, IAsyncDisposable
                         _engine.Tick(default, PaddleButtons.None, false, now);
                         InvalidateVisionLocked("Physical controller connection changed. Vision release is disarmed.");
                     }
+                    bool inPlayerMenu = _playerNavigation?.Sample(ref input, now) == true;
+                    if (inPlayerMenu && !_inPlayerMenu)
+                    {
+                        CancelLuaCalibrationLocked("Player controls opened.");
+                        _sticky.Reset(); _smoother.Reset(); _navigation.ResetInput();
+                        _engine.Tick(default, PaddleButtons.None, false, now);
+                        _feedback?.Stop();
+                        _output?.Neutralize();
+                    }
+                    _inPlayerMenu = inPlayerMenu;
                     ControllerState state;
-                    bool pickingUp = SampleLuaCalibrationPickupLocked(input, now, out var pickupState);
-                    if (!_configuringInput) _navigation.Sample(input.NavigationState, input.HeldPaddles | input.PressedPaddles, input.NavigationConnected, now);
+                    ControllerState pickupState = default;
+                    bool pickingUp = !inPlayerMenu && SampleLuaCalibrationPickupLocked(input, now, out pickupState);
+                    if (!_configuringInput && !inPlayerMenu) _navigation.Sample(input.NavigationState, input.HeldPaddles | input.PressedPaddles, input.NavigationConnected, now);
                     if (!_configuringInput && _inputNeedsNeutral && input.IsConnected
                         && ControlMap.PressedMask(input.State, input.HeldPaddles | input.PressedPaddles) == 0
                         && _stickDeadzone.Apply(input.State) is { LeftX: 0, LeftY: 0, RightX: 0, RightY: 0 })
@@ -765,7 +784,7 @@ internal sealed class StudioRuntime : IDisposable, IAsyncDisposable
                         && _stickDeadzone.Apply(input.State) is { LeftX: 0, LeftY: 0, RightX: 0, RightY: 0 })
                         _navigationNeedsNeutral = false;
                     var assigned = _vision.Status.Armed && _vision.Action.HasAssignedTrigger ? _vision.Action : null;
-                    if (_navigation.Enabled || _navigationNeedsNeutral || _configuringInput || _inputNeedsNeutral)
+                    if (inPlayerMenu || _navigation.Enabled || _navigationNeedsNeutral || _configuringInput || _inputNeedsNeutral)
                         state = default;
                     else if (_recorder is not null)
                     {
@@ -897,7 +916,7 @@ internal sealed class StudioRuntime : IDisposable, IAsyncDisposable
 
     private bool VisionMacroConflict()
     {
-        if (_navigation.Enabled || _navigationNeedsNeutral || _configuringInput || _inputNeedsNeutral || _voiceCommands.Enabled) return true;
+        if (_inPlayerMenu || _navigation.Enabled || _navigationNeedsNeutral || _configuringInput || _inputNeedsNeutral || _voiceCommands.Enabled) return true;
         // Right-axis input does not activate an idle digital-button binding. Any
         // running sequence still suspends the vision owner before output composition.
         if (_vision.Action.Kind == VisionActionKind.RightStickStroke) return _engine.Status.IsActive;

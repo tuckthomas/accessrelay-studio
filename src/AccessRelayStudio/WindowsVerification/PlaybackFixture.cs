@@ -43,6 +43,8 @@ internal sealed class PlaybackFixture : HttpMessageHandler
         return new(new HttpClient(new PlaybackFixture()), new MemoryStore());
     }
 
+    internal static bool MonitorController => Enabled && (Requested("controller") || Requested("buttons"));
+    internal static Input.FakeControllerInput? TestPad { get; } = Enabled && Requested("buttons") ? new() : null;
     private static string? ResponseDirectory => Enabled && Requested("response")
         ? DesktopEnvironment.DataDirectory("Response") : null;
 

@@ -37,6 +37,11 @@ if (args is ["--rollback-calibration", var fixtureRoot, var operation])
     return;
 }
 
+if (args is ["--player-preview", var previewPid, var previewHandle, var previewPath])
+{
+    PlayerFrameObserver.Run(uint.Parse(previewPid), (nint)long.Parse(previewHandle), previewPath, preview: true);
+    return;
+}
 if (args is ["--player-frames", var playerPid, var playerHandle, var responseRoot])
 {
     PlayerFrameObserver.Run(uint.Parse(playerPid), (nint)long.Parse(playerHandle), responseRoot);

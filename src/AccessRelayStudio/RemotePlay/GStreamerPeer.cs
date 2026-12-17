@@ -21,7 +21,7 @@ internal sealed partial class GStreamerPeer : IDecodedVideoTrack, IXboxInputChan
     private readonly ElementHandler _elementAdded;
     private nuint _elementHandler;
     private string? _decoderName;
-    private nint _before, _after, _decodedPad, _observationValve, _decodedAudio;
+    private nint _before, _after, _decodedPad, _observationValve, _decodedAudio, _volume;
     private readonly XboxStatsCollector _stats = new();
     private readonly MessageHandler _beforeDecode, _afterDecode;
     private readonly MessageHandler? _audioTiming;
@@ -34,6 +34,7 @@ internal sealed partial class GStreamerPeer : IDecodedVideoTrack, IXboxInputChan
     private Action? _ended;
     private XboxStreamControllerOutput? _writer;
     private OutputLease? _output;
+    private bool _guideDown;
     private bool _handshakeSent, _authorized;
     private readonly Action<string>? _trace;
     private readonly BusSyncHandler? _windowHandler;
@@ -60,7 +61,7 @@ internal sealed partial class GStreamerPeer : IDecodedVideoTrack, IXboxInputChan
             "video. ! queue leaky=downstream max-size-buffers=1 ! valve name=observation drop=true drop-mode=forward-sticky-events ! " +
             conversion + " ! video/x-raw,format=BGRA ! appsink name=frames max-buffers=1 drop=true sync=false async=false " +
             $"video. ! queue leaky=downstream max-size-buffers=1 ! videoconvert ! {screen} sync=false " +
-            $"rtpopusdepay name=audioInput ! {opus} ! identity name=decodedAudio signal-handoffs=false ! audioconvert ! audioresample ! {audio} name=speakers sync=false";
+            $"rtpopusdepay name=audioInput ! {opus} ! identity name=decodedAudio signal-handoffs=false ! audioconvert ! audioresample ! volume name=playerVolume ! {audio} name=speakers sync=false";
     }
 
     internal GStreamerPeer(bool present = true, Action<string>? trace = null) : this(present, trace, 0) { }
@@ -172,6 +173,7 @@ internal sealed partial class GStreamerPeer : IDecodedVideoTrack, IXboxInputChan
             _decodedPad = gst_element_get_static_pad(_after, "src"); _observationValve = gst_bin_get_by_name(_pipeline, "observation");
             _colorRoutes = gst_bin_get_by_name(_pipeline, "colorRoutes");
             _decodedAudio = gst_bin_get_by_name(_pipeline, "decodedAudio");
+            _volume = gst_bin_get_by_name(_pipeline, "playerVolume");
             if (timing != null)
             {
                 _audioTiming = (_, buffer, _) => { timing.Audio(buffer); CheckTestAudio(buffer); };
@@ -433,12 +435,61 @@ internal sealed partial class GStreamerPeer : IDecodedVideoTrack, IXboxInputChan
         return $"WebRTC {peerState}, ICE {iceState}, DTLS {dtlsState}.";
     }
 
+    internal bool SetPlaybackVolume(int percent, bool muted)
+    {
+        lock (_gate)
+        {
+            if (_disposed || _volume == 0 || percent is < 0 or > 100) return false;
+            gst_util_set_object_arg(_volume, "volume", (percent / 100d).ToString(System.Globalization.CultureInfo.InvariantCulture));
+            gst_util_set_object_arg(_volume, "mute", muted ? "true" : "false");
+            Get(_volume, "mute", out int value, 0);
+            return (value != 0) == muted;
+        }
+    }
+
+    // The on-screen Guide shares the negotiated writer and packet counter.
+    // Never leave a controller attached after a mouse-only press. Keep the
+    // physical lease neutral while the button is held, including on shutdown.
+    internal async Task<bool> PressGuideAsync()
+    {
+        lock (_gate)
+        {
+            if (_disposed || _guideDown || !_authorized || _writer == null) return false;
+            if (_output == null ? !_writer.PrepareAttachment() : !_writer.IsAvailable) return false;
+            if (_output is null) SendGamepad(true);
+            _guideDown = true;
+            bool pressed = false;
+            try
+            {
+                pressed = _writer.TryWrite(new ControllerState { Buttons = 0x0400 });
+                if (!pressed) return false;
+            }
+            finally { if (!pressed) ReleaseGuide(); }
+        }
+        await Task.Delay(100).ConfigureAwait(false);
+        lock (_gate)
+        {
+            if (_disposed) return false;
+            ReleaseGuide();
+            return _writer.IsAvailable;
+        }
+    }
+
+    private void ReleaseGuide()
+    {
+        if (!_guideDown) return;
+        _guideDown = false;
+        _writer?.Neutralize();
+        if (_output == null && Open(_control))
+            try { SendGamepad(false); } catch (IOException) { }
+    }
+
     internal IControllerOutput AttachController()
     {
         lock (_gate)
         {
             if (_disposed || !_authorized || _output is not null || _writer?.PrepareAttachment() != true) throw new InvalidOperationException("The Xbox controller channel is unavailable.");
-            SendGamepad(true);
+            if (!_guideDown) SendGamepad(true);
             return _output = new OutputLease(this);
         }
     }
@@ -448,7 +499,7 @@ internal sealed partial class GStreamerPeer : IDecodedVideoTrack, IXboxInputChan
         public bool UsesVirtualDevice => false;
         public string Status => IsAvailable ? "Direct Xbox controller connected." : "Direct Xbox controller disconnected.";
         public bool IsAvailable { get { lock (owner._gate) return owner._output == this && owner._writer?.IsAvailable == true; } }
-        public bool TryWrite(ControllerState state) { lock (owner._gate) return owner._output == this && owner._writer!.TryWrite(state); }
+        public bool TryWrite(ControllerState state) { lock (owner._gate) return owner._output == this && (owner._guideDown || owner._writer!.TryWrite(state)); }
         public void Neutralize() { lock (owner._gate) { if (owner._output == this) owner._writer?.Neutralize(); } }
         public void Dispose()
         {
@@ -456,6 +507,7 @@ internal sealed partial class GStreamerPeer : IDecodedVideoTrack, IXboxInputChan
             {
                 if (owner._output != this) return;
                 owner._output = null;
+                if (owner._guideDown) return;
                 owner._writer?.Neutralize();
                 if (!owner._disposed && Open(owner._control))
                     try { owner.SendGamepad(false); } catch (IOException) { }
@@ -629,6 +681,7 @@ internal sealed partial class GStreamerPeer : IDecodedVideoTrack, IXboxInputChan
         lock (_gate)
         {
             if (_disposed) return;
+            ReleaseGuide();
             _output?.Dispose(); _disposed = true;
             ended = _ended; _frame = null; _ended = null;
         }
@@ -641,7 +694,7 @@ internal sealed partial class GStreamerPeer : IDecodedVideoTrack, IXboxInputChan
         if (_afterHandler != 0) g_signal_handler_disconnect(_after, _afterHandler);
         if (_audioHandler != 0) g_signal_handler_disconnect(_decodedAudio, _audioHandler);
         if (_handler != 0) g_signal_handler_disconnect(_message, _handler);
-        foreach (var obj in new[] { _renderer, _colorRoutes, _videoPad, _audioPad, _before, _after, _decodedPad, _observationValve, _decodedAudio, _bus, _control, _input, _message, _sink, _peer, _pipeline })
+        foreach (var obj in new[] { _renderer, _colorRoutes, _videoPad, _audioPad, _before, _after, _decodedPad, _observationValve, _decodedAudio, _volume, _bus, _control, _input, _message, _sink, _peer, _pipeline })
             if (obj != 0) gst_object_unref(obj);
     }
 }

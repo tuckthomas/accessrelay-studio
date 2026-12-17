@@ -29,6 +29,8 @@ internal sealed partial class DesktopVisionService
     private DesktopXboxPlayer? _xboxPlayer;
     internal Task XboxShutdown => _playback.Shutdown;
     internal Func<Task>? StopAllFromPlayer { private get; init; }
+    internal Action? PreparePlayerInput { private get; init; }
+    internal PlayerFeedbackActions? PlayerFeedback { private get; init; }
     internal Action<string>? PlaybackInterrupted { private get; init; }
 
     internal Task StopPlayerAsync()
@@ -126,7 +128,7 @@ internal sealed partial class DesktopVisionService
         XboxRemoteConnection Create()
         {
             window = new DesktopXboxPlayer(_owner);
-            try { return new XboxRemoteConnection(service, console, window.Handle, XboxCpuConversion); }
+            try { return new XboxRemoteConnection(service, console, window.VideoHandle, XboxCpuConversion); }
             catch { window.Destroy(); throw; }
         }
         void Present(XboxRemoteConnection connection)
@@ -134,6 +136,15 @@ internal sealed partial class DesktopVisionService
             _xboxPlayer = window!;
             window!.CloseRequested += () => _playback.Stop(connection, console);
             window.StopRequested += () => StopFromPlayer(connection);
+#if STUDIO_PLAYBACK_FIXTURE
+            if (PlaybackFixture.MonitorController)
+#endif
+                PreparePlayerInput?.Invoke();
+            window.Bind(connection, _runtime(), PlayerFeedback, async () =>
+            {
+                if (_disposed || !_direct || _xbox != connection || connection.Stopping || connection.Peer == null) return;
+                await PlayerCommandAsync(connection.ControllerAttached ? "xboxControllerDisconnect" : "connectOutput");
+            });
 #if STUDIO_PLAYBACK_FIXTURE
             PlaybackFixture.ObserveConnection(connection);
 #endif

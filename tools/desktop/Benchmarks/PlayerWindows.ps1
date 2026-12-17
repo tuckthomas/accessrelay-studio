@@ -45,6 +45,7 @@ public static class PlayerWindowProbe {
     [DllImport("user32")] static extern bool IsWindowVisible(IntPtr w);
     [DllImport("user32")] static extern bool ShowWindowAsync(IntPtr w, int command);
     [DllImport("user32")] static extern bool PostMessageW(IntPtr w, uint msg, IntPtr key, IntPtr data);
+    [DllImport("user32")] static extern bool SetWindowPos(IntPtr w, IntPtr after, int x, int y, int width, int height, uint flags);
     [DllImport("user32")] public static extern bool IsIconic(IntPtr w);
     static bool Player(IntPtr w, int host) {
         int pid;
@@ -64,6 +65,32 @@ public static class PlayerWindowProbe {
     }
     [DllImport("user32")] static extern bool GetGUIThreadInfo(int id, ref GuiInfo info);
     [DllImport("user32")] static extern IntPtr GetAncestor(IntPtr w, uint kind);
+    [StructLayout(LayoutKind.Sequential)] struct Point { public int X,Y; }
+    [DllImport("user32")] static extern IntPtr ChildWindowFromPointEx(IntPtr parent, Point p, uint flags);
+    [DllImport("user32")] static extern bool ScreenToClient(IntPtr w, ref Point p);
+    [DllImport("user32",CharSet=CharSet.Unicode)] static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string cls, string text);
+    [DllImport("user32")] static extern int GetWindowRgn(IntPtr w, IntPtr rgn);
+    [DllImport("gdi32")] static extern IntPtr CreateRectRgn(int left,int top,int right,int bottom);
+    [DllImport("gdi32")] static extern bool PtInRegion(IntPtr rgn,int x,int y);
+    [DllImport("gdi32")] static extern bool DeleteObject(IntPtr obj);
+    [DllImport("user32")] static extern IntPtr SendMessageTimeoutW(IntPtr w,uint message,IntPtr key,IntPtr data,uint flags,uint ms,out IntPtr result);
+    public static bool PlayerHit(IntPtr w, int host, int x, int y, int expected) {
+        if (!Player(w,host)) return false;
+        var video = FindWindowEx(w, IntPtr.Zero, "Static", null);
+        var pos = new Point{X=x,Y=y};
+        if (video == IntPtr.Zero || !ScreenToClient(video,ref pos)) return false;
+        var clip = CreateRectRgn(0,0,0,0);
+        try {
+            if (GetWindowRgn(video,clip) <= 1 || PtInRegion(clip,pos.X,pos.Y)) return false;
+        } finally { DeleteObject(clip); }
+        pos = new Point{X=x,Y=y};
+        if (!ScreenToClient(w,ref pos)) return false;
+        var hit = ChildWindowFromPointEx(w,pos,7);
+        return hit != IntPtr.Zero && hit != video && GetAncestor(hit,2) == w
+            && GetWindowThreadProcessId(hit,out int pid) != 0 && pid == host
+            && SendMessageTimeoutW(w,0x8032,(IntPtr)pos.X,(IntPtr)pos.Y,2,1000,out var button) != IntPtr.Zero
+            && button.ToInt64() == expected && expected != 0;
+    }
     static bool VerificationHome(IntPtr w, int host) {
         if (GetWindowThreadProcessId(w, out int pid) == 0 || pid != host || !IsWindowVisible(w)) return false;
         var title = new StringBuilder(128);
@@ -93,6 +120,11 @@ public static class PlayerWindowProbe {
         return result.ToArray();
     }
     public static bool Minimize(IntPtr w, int host) => Player(w,host) && ShowWindowAsync(w,6);
+    public static bool Compact(IntPtr w, int host) => Player(w,host) && SetWindowPos(w,IntPtr.Zero,0,0,450,300,0x16);
+    public static bool SamplePad(IntPtr w, int host, int buttons, int x) =>
+        Player(w,host) && PostMessageW(w,0x8031,(IntPtr)buttons,(IntPtr)x);
+    public static bool OverlayKey(IntPtr w, int host, int key) =>
+        (key == 0x79 || key == 0x1B || key == 0x7A) && Player(w,host) && PostMessageW(w,0x100,(IntPtr)key,IntPtr.Zero);
     public static bool Close(IntPtr w, int host) => Player(w,host) && PostMessageW(w,16,IntPtr.Zero,IntPtr.Zero);
 }
 "@

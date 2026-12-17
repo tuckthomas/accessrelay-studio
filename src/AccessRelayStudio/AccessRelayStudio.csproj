@@ -34,7 +34,7 @@
     <DefineConstants>$(DefineConstants);STUDIO_PLAYBACK_FIXTURE</DefineConstants>
   </PropertyGroup>
   <ItemGroup Condition="'$(StudioPlaybackFixture)' == 'true'">
-    <Compile Include="WindowsVerification/PlaybackFixture.cs;WindowsVerification/LocalPlaybackSender.cs;WindowsVerification/LocalPlaybackMedia.cs" />
+    <Compile Include="WindowsVerification/PlaybackFixture.cs;WindowsVerification/LocalPlaybackSender.cs;WindowsVerification/LocalPlaybackMedia.cs;WindowsVerification/RuntimeTestDevices.cs" />
     <Content Include="WindowsVerification/Fixtures/bars-320x180.h264" TargetPath="Fixtures/bars-320x180.h264"
              CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>

@@ -132,6 +132,7 @@ internal static class GStreamerLoopbackChecks
         if (server == 0 || error != 0) throw Error(error, "Install the full GStreamer fixture encoder and audio plugins.");
         var remote = gst_bin_get_by_name(server, "remote");
         ConcurrentQueue<short> received = new();
+        ConcurrentQueue<short> buttons = new();
         MessageHandler ack = (channel, payload, _) =>
         {
             if (Text(payload).Contains("\"Handshake\"", StringComparison.Ordinal))
@@ -140,7 +141,11 @@ internal static class GStreamerLoopbackChecks
         MessageHandler input = (_, payload, _) =>
         {
             var bytes = g_bytes_get_data(payload, out nuint length);
-            if (length == 38) received.Enqueue(Marshal.ReadInt16(bytes, 24));
+            if (length == 38)
+            {
+                received.Enqueue(Marshal.ReadInt16(bytes, 24));
+                if (schedule == null) buttons.Enqueue(Marshal.ReadInt16(bytes, 16));
+            }
         };
         MessageHandler onChannel = (_, channel, _) =>
         {
@@ -219,10 +224,29 @@ internal static class GStreamerLoopbackChecks
                 do { ct.ThrowIfCancellationRequested(); client.PullFrame(); } while (resumed.Status.Width == 0);
                 if (resumed.Status.Width != width) throw new Exception("Restarting observation lost the running Xbox picture.");
             }
+            async Task CheckGuideAsync(bool attached)
+            {
+                buttons.Clear();
+                var click = client.PressGuideAsync();
+                if (await client.PressGuideAsync() || !await click || client.HasControllerOutput != attached)
+                    throw new Exception("Guide duplicated or changed the output lease.");
+                while (!buttons.Contains((short)2) || buttons.LastOrDefault() != 0) await Task.Delay(5, ct);
+                var keys = buttons.SkipWhile(b => b == 0).ToArray();
+                if (keys.Length < 2 || keys[0] != 2 || keys.Skip(1).Any(b => b != 0))
+                    throw new Exception("Expected one Guide report followed by neutral.");
+                Console.WriteLine($"PASS Guide press and release received, controller attached = {attached}");
+            }
+            if (schedule == null)
+            {
+                if (!client.SetPlaybackVolume(50, true) || client.SetPlaybackVolume(101, false) || !client.SetPlaybackVolume(100, false))
+                    throw new Exception("Game audio controls failed.");
+                await CheckGuideAsync(false);
+            }
             using var device = new FakeControllerInput();
             using var runtime = new StudioRuntime(device, StudioProfile.CreateDefault() with { ScriptsEnabled = false }, new(0, 0));
             runtime.Attach(client.AttachController());
             while (runtime.Latest is not { Input.IsConnected: true, OutputActive: true } || received.IsEmpty) await Task.Delay(5, ct);
+            if (schedule == null) await CheckGuideAsync(true);
             runtime.ConfigureVision(VisionSettings.Default with { MaximumFrameAgeMs = 1000, MaximumLatenessMs = 100 },
                 new() { Kind = VisionActionKind.RightStickStroke, TriggerPaddle = PaddleButtons.LargeRight, HoldQualificationMs = 70, StrokeDurationMs = 56, AnchorFraction = .85 });
             runtime.BeginVisionSession();

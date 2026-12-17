@@ -10,7 +10,7 @@ internal static class PlayerFrameObserver
 
     // No saved images and no desktop-wide capture. Read a small patch at the
     // center of one fixture-owned window and retain only the test state and QPC.
-    internal static void Run(uint processId, nint hwnd, string output)
+    internal static void Run(uint processId, nint hwnd, string output, bool preview = false)
     {
         using var host = Process.GetProcessById(checked((int)processId));
         var windows = RemotePlayCapture.EnumerateWindows().Where(w => w.ProcessId == processId).ToArray();
@@ -26,6 +26,13 @@ internal static class PlayerFrameObserver
                 w.Title.EndsWith("· Verification", StringComparison.Ordinal));
         bool minimal = host.ProcessName == "AccessRelay.PlayerExperiment" && title.ToString() == "AccessRelay response verification";
         if (!studio && !minimal) throw new InvalidOperationException("A verification player is required.");
+        if (preview)
+        {
+            if (!studio || !Path.GetExtension(output).Equals(".bmp", StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("Preview requires the local Studio fixture and a new bitmap path.");
+            Preview(processId, hwnd, output);
+            return;
+        }
         if (!File.Exists(Path.Combine(output, "observe-local")) || File.Exists(Path.Combine(output, "dispatch.done")))
             throw new IOException("Use a new response fixture.");
         using var log = new StreamWriter(new FileStream(Path.Combine(output, "frames.csv"), FileMode.CreateNew, FileAccess.Write, FileShare.Read));
@@ -66,5 +73,31 @@ internal static class PlayerFrameObserver
             }
         }
         throw new TimeoutException($"Observed {changes} of 30 response changes in the verification player.");
+    }
+
+    // Opt-in image of the synthetic stream and its controls, never the desktop.
+    private static void Preview(uint processId, nint hwnd, string output)
+    {
+        using var capture = RemotePlayCapture.Open(hwnd, false);
+        var elapsed = Stopwatch.StartNew();
+        while (elapsed.Elapsed.TotalSeconds < 8)
+        {
+            if (!capture.FrameReady.WaitOne(100) || !capture.TryAcquireLatest(out var frame) || frame == null) continue;
+            using (frame)
+            {
+                if (elapsed.ElapsedMilliseconds < 230) continue;
+                if (GetWindowThreadProcessId(hwnd, out var owner) == 0 || owner != processId)
+                    throw new InvalidOperationException("The verification window has closed.");
+                using var bitmap = new BinaryWriter(new FileStream(output, FileMode.CreateNew, FileAccess.Write));
+                int width = frame.Width, height = frame.Height, bytes = checked(width * height * 4);
+                bitmap.Write((ushort)0x4D42); bitmap.Write(54 + bytes); bitmap.Write(0); bitmap.Write(54);
+                bitmap.Write(40); bitmap.Write(width); bitmap.Write(-height); // top-down DIB
+                bitmap.Write((ushort)1); bitmap.Write((ushort)32); bitmap.Write(0); bitmap.Write(bytes);
+                bitmap.Write(0); bitmap.Write(0); bitmap.Write(0); bitmap.Write(0);
+                for (int y = 0; y < height; y++) bitmap.Write(frame.Buffer, y * frame.Stride, width * 4);
+                return;
+            }
+        }
+        throw new TimeoutException("The local player did not present a preview.");
     }
 }

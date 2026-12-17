@@ -4,6 +4,37 @@ In **Live Gameplay → Capture source**, select an open window by title or choos
 
 In **Settings → Direct Xbox Remote Play → Capture color conversion**, Automatic uses D3D12 for supported NV12 decoder surfaces after a local conversion check. Select **CPU** to convert after download. The setting takes effect on the next Xbox connection. Live Gameplay shows the conversion path selected for capture.
 
+## Player controls
+
+Press the dotted grip at the upper left of the picture. Choose **…** for
+streaming options or **Xbox Guide** to press and release the Xbox button
+on the remote console. Press the grip again or click the video to hide
+the controls.
+
+| Input | Open controls | Move | Select | Go back |
+| --- | --- | --- | --- | --- |
+| Controller | View + Menu together | D-pad or left stick | A | B |
+| Keyboard | F10 | Arrows or Tab | Enter or Space | Esc |
+
+Keep the player focused. You can use the selected controller to operate
+the menu before enabling game input. While the menu is open, Studio
+holds game output neutral. Release the menu buttons and center the left
+stick to resume. To distinguish the shortcut from a single button,
+Studio can hold View or Menu for up to 90 ms. Other buttons have no
+chord delay.
+
+Under **…**, mute game audio, toggle full screen, open **Settings**,
+review **Feedback** or **Disconnect**. Settings lets you adjust volume,
+check stream statistics, connect or disconnect controller output,
+minimize the window and choose **Stop All**. Mute affects only game
+audio. The player does not capture your microphone. Feedback shows what
+would go in the report. You can save it locally or open a draft and add
+a note. You choose whether to send it from your email app.
+
+Drag the picture to move the window. Double-click it or press **F11** to
+toggle full screen. Press **Esc** with the controls hidden to exit full
+screen. **F9** stops processing and disconnects.
+
 ## Optional native Home preview
 
 Launch `AccessRelayStudio.exe --native-home` to try this option.

@@ -161,6 +161,13 @@ public sealed partial class DesktopWindow : Window
             if (_runtime is null)
             {
                 using var inputTiming = BenchmarkTrace.Measure("service.input");
+#if STUDIO_PLAYBACK_FIXTURE
+                if (PlaybackFixture.TestPad is { } pad)
+                {
+                    _runtime = new StudioRuntime(pad, StudioProfile.CreateDefault() with { ScriptsEnabled = false }, new(0, 0));
+                    return;
+                }
+#endif
                 nint hwnd = WindowNative.GetWindowHandle(this);
                 var input = new CoPilotInputMonitor(new EliteInputMonitor(hwnd, true, null, VerifyGameInput),
                     background => new EliteInputMonitor(hwnd, false, background));
@@ -187,6 +194,9 @@ public sealed partial class DesktopWindow : Window
             {
                 XboxCpuConversion = _preferences.LoadXboxCpuConversion(),
                 StopAllFromPlayer = StopAllAsync,
+                PreparePlayerInput = PrepareInput,
+                PlayerFeedback = new(async () => DiagnosticPreview.Create(
+                    await _session.CollectAsync("manual", _lifetime.Token), ReportContact()), OpenDraft, SaveReportAsync),
                 PlaybackInterrupted = RecordPlaybackInterruption
             };
     }
