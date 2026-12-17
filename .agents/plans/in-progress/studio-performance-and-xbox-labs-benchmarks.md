@@ -1095,6 +1095,8 @@ dotnet run --project ./src/AccessRelayStudio/WindowsVerification -c Release -- -
   and compare the q15 and installed q16 report stores with synthetic data.
   Retain the earlier performance sample on playback loss and verify
   opt-out. Both release paths matched. The 452 package files were unchanged.
+  At 20:36 Eastern the regular desktop shortcut opened the installed
+  release without switches, with a responsive window and a WebView2 child.
 - [x] Use the owner-provided support inbox until a service exists. Show the
   recipient, ask separately for each draft, and leave Send to the user.
   Optional local storage defaults to off. Turning it off clears both saved

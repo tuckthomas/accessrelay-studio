@@ -2265,3 +2265,9 @@ The local test utilities are recorded under
 `1dd6a2aa78e88e28cd0312f342859d75cb2ee816` for recovery and
 `5f6077cf0d66ecab838898bf21e9aa8b850d909d` for the two-build report test.
 These tool-only changes do not identify the installed executable.
+
+At 20:36 Eastern the ordinary desktop shortcut opened q16 with no
+command-line arguments. The single installed process had a responsive
+window and an embedded browser. Its executable reported the expected
+revision. Studio remained open. Windows.Gaming.Input still reported zero
+gamepads and zero raw controllers.
