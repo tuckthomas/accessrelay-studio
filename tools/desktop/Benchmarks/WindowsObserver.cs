@@ -349,6 +349,19 @@ internal static partial class WindowsObserver
                 if (Find(root, content) != null)
                 {
                     run.ContentMs ??= timer.Elapsed.TotalMilliseconds;
+                    if (run.AccessibleHome)
+                    {
+                        // Measure the providers, without moving focus or synthesizing any input.
+                        // A keyboard response and actual screen-reader speech are separate outcomes.
+                        if (Find(root, from, true)?.Current.IsEnabled == true &&
+                            Find(root, to, true)?.Current.IsEnabled == true)
+                        {
+                            run.AccessibleReadyMs = timer.Elapsed.TotalMilliseconds;
+                            return;
+                        }
+                        Thread.Sleep(25);
+                        continue;
+                    }
                     if (run.Passive) return;
                     var first = Find(root, from, true);
                     var next = Find(root, to, true);

@@ -7,6 +7,13 @@ using Windows.Management.Deployment;
 using static WindowsObserver;
 
 // Run from the repository root, once per measured launch. See README.md.
+#if PASSIVE_MEASUREMENTS
+if (args.Contains("--observe-installed") || (!args.Contains("--check-xbox") && !args.Contains("--accessible-home")))
+{
+    Console.Error.WriteLine("This kit only observes accessible Home through the supplied measurement scripts.");
+    return 2;
+}
+#endif
 if (args.Contains("--observe-installed"))
 {
     try { return IdleObservation.ObserveInstalled(args); }
@@ -18,10 +25,11 @@ if (args.Contains("--observe-installed"))
 }
 if (args.Contains("--check-xbox"))
 {
-    if (args is not ["--check-xbox", var version]) return 2;
+    if (args is not ["--check-xbox", _] and not ["--check-xbox", _, "labs"]) return 2;
+    string version = args[1];
     try
     {
-        var registration = XboxRegistration.Read(version, labs: false);
+        var registration = XboxRegistration.Read(version, labs: args.Length == 3);
         Console.WriteLine($"Microsoft.GamingApp {version} starts {registration.Executable}. Verify the group and in-app build separately.");
         return 0;
     }
@@ -68,7 +76,18 @@ if (Option("workload-seconds") is string seconds)
         throw new ArgumentException("Use a traced full Studio verification workload.");
     playback = new(int.Parse(seconds), int.Parse(Required("player-port")), args.Contains("--cpu-color"), args.Contains("--outage"));
 }
-bool passive = playback != null || exerciseInput || idle || presentation || recover || early || args.Contains("--content-only");
+bool accessibleHome = args.Contains("--accessible-home");
+bool passive = accessibleHome || playback != null || exerciseInput || idle || presentation || recover || early || args.Contains("--content-only");
+string? bootId = Option("boot-id"), attempt = Option("attempt"), labsRevision = Option("labs-revision");
+if (scenario == "cold" && (!accessibleHome || !long.TryParse(bootId, out var ticks) || ticks <= 0 || !Guid.TryParseExact(attempt, "N", out _)))
+    throw new ArgumentException("Cold launches require a boot and attempt from Measure-Cold.ps1.");
+if (scenario != "cold" && (bootId != null || attempt != null))
+    throw new ArgumentException("Only cold trials carry a boot receipt.");
+if (Option("channel") == "labs" && (!xbox || !accessibleHome || !Regex.IsMatch(labsRevision ?? "", @"^[a-zA-Z0-9._-]{1,64}\z")))
+    throw new ArgumentException("Use the group-confirmed Labs comparison with the in-app build identifier.");
+if (accessibleHome && (noUia || probe || playback != null || exerciseInput || presentation || recover || early ||
+    args.Any(arg => arg is "--trace" or "--resume" or "--pages" or "--verify-upgrade" or "--chooser" or "--frame-observer")))
+    throw new ArgumentException("Accessible Home observation must be a passive, fresh-host launch.");
 bool pages = args.Contains("--pages");
 bool waitForForeground = args.Contains("--wait-for-foreground");
 if (waitForForeground && (xbox || scenario != "warm" || passive || noUia || pages || args.Contains("--chooser") ||
@@ -90,6 +109,9 @@ if (noUia && (idle || xbox)) throw new ArgumentException("Unobserved close tests
 string from = xbox ? Required("from") : nativeHome || chooser ? "Open Studio" : "Workspace";
 string to = xbox ? Required("to") : chooser ? "Xbox Remote Play" : nativeHome ? "Stop All" : "Controller";
 string content = xbox ? Required("content") : chooser ? "Choose a workspace" : nativeHome ? "Xbox Remote Play" : "Your workspace";
+if (accessibleHome && (new[] { from, to, content }.Any(string.IsNullOrWhiteSpace) ||
+    from.Equals(to, StringComparison.OrdinalIgnoreCase)))
+    throw new ArgumentException("Specify populated Home content and two distinct navigation controls.");
 string directory = Path.GetFullPath("artifacts/benchmarks/runs");
 if (Option("batch") is string batch)
 {
@@ -99,6 +121,7 @@ if (Option("batch") is string batch)
 Directory.CreateDirectory(directory);
 var start = new ProcessStartInfo { UseShellExecute = true };
 string build;
+string? registeredPath = null;
 string id = $"{DateTime.UtcNow:yyyyMMddTHHmmssfffZ}-{label}-{order:D2}-{Guid.NewGuid():N}";
 RecoveryFixture? recovery = null;
 string? frames = Option("frame-observer");
@@ -111,12 +134,15 @@ if (frames != null && (xbox || nativeHome || passive || chooser || noUia || page
 if (xbox)
 {
     build = Required("xbox");
-    start.FileName = XboxRegistration.Read(build, Option("channel") == "labs").LaunchTarget;
+    var registration = XboxRegistration.Read(build, Option("channel") == "labs");
+    start.FileName = registration.LaunchTarget;
+    registeredPath = registration.Path;
 }
 else
 {
     start.FileName = Path.GetFullPath(Required("studio"));
-    build = FileVersionInfo.GetVersionInfo(start.FileName).ProductVersion ?? throw new InvalidDataException("Missing product version.");
+    // Reading PE version resources can prime a cold executable. Defer until after the timed run.
+    build = accessibleHome ? "pending" : FileVersionInfo.GetVersionInfo(start.FileName).ProductVersion ?? throw new InvalidDataException("Missing product version.");
     start.WorkingDirectory = Path.GetDirectoryName(start.FileName)!;
     string fixture = Path.GetFullPath(Required("fixture"));
     if (!Directory.Exists(fixture)) throw new DirectoryNotFoundException("Create the verification fixture first.");
@@ -132,6 +158,9 @@ else
     }
     start.ArgumentList.Add("--ui-verification-data");
     start.ArgumentList.Add(fixture);
+    // Explicit manual measurements need a visible accessibility tree. Do not change
+    // the hidden default for automated fixtures or enable keyboard/pointer control.
+    if (accessibleHome) start.ArgumentList.Add("--ui-interactive");
     playback?.Configure(start, fixture);
     if (scopedPort.HasValue)
     {
@@ -150,6 +179,10 @@ else
 }
 
 var before = Snapshot();
+if (accessibleHome && before.Any(row => ProcessTree.XboxPackage(row) &&
+    (scenario == "cold" || row.Name is not ("XboxPcAppFT.exe" or "XboxPcTray.exe")) ||
+    row.Name.StartsWith("AccessRelay", StringComparison.OrdinalIgnoreCase)))
+    throw new InvalidOperationException("A Studio or Xbox process is already resident. A fresh host is required.");
 if (xbox && Option("channel") != "labs" && before.Any(r => XboxRegistration.PreviewHost(r.Name)))
     throw new InvalidOperationException("Unexpected Xbox host running. Recheck the current group and executable.");
 bool resume = args.Contains("--resume");
@@ -164,6 +197,8 @@ if (resume)
 var run = new Run
 {
     WaitForForeground = waitForForeground,
+    AccessibleHome = accessibleHome, BootId = bootId, Attempt = attempt,
+    RegisteredHost = Path.GetFileName(registeredPath), LabsRevision = labsRevision,
     ScopedPort = scopedPort,
     ScopedRoot = scopedPort == null ? null : Path.GetFullPath(Required("fixture")),
     FrameHelper = frames == null ? null : Path.GetFullPath(frames),
@@ -179,7 +214,8 @@ var run = new Run
     Action = playback != null ? "Local HD verification with output disabled" : missingRuntime ? "Missing WebView2 / native Stop and retry" :
         scopedPort != null ? "Calibration only / isolated browser Tab / WGC" : duringWebView ? "Two close requests at first browser observation" :
         early ? "Two close requests at first visible window" : recover ? "Native Stop and retry / damaged profile / Home" :
-        noUia ? "Browser + 10 s / no UIA" : passive ? $"{content} / passive" : $"{content} / {from} + Tab -> {to}",
+        noUia ? "Browser + 10 s / no UIA" : accessibleHome ? $"{content} / {from} and {to} / passive" :
+        passive ? $"{content} / passive" : $"{content} / {from} + Tab -> {to}",
     PreExisting = before.Where(ProcessTree.Relevant).ToList()
 };
 if (args.Contains("--gpu-samples") && (!passive || recover || exerciseInput || early))
@@ -216,7 +252,20 @@ try
             // A second, short-lived activation proxy can hand off to the resident host.
             if (existingHost.Pid != 0) candidates.RemoveAll(c => c.Pid != existingHost.Pid);
             if (candidates.Count > 1) { Thread.Sleep(20); continue; }
-            if (candidates.Count == 1) { host = Process.GetProcessById(candidates[0].Pid); break; }
+            if (candidates.Count == 1)
+            {
+                var candidate = Process.GetProcessById(candidates[0].Pid);
+                try
+                {
+                    // Never attach the close path to an unrelated process with the same file name.
+                    if (!string.Equals(candidate.MainModule?.FileName, registeredPath, StringComparison.OrdinalIgnoreCase))
+                        throw new InvalidOperationException("The running Xbox host differs from the registered executable.");
+                    run.HostImage = Path.GetFileName(registeredPath);
+                    host = candidate;
+                    break;
+                }
+                finally { if (host == null) candidate.Dispose(); }
+            }
             Thread.Sleep(20);
         }
     }
@@ -256,7 +305,7 @@ try
         Thread.Sleep(25);
     }
     bool missing = missingRuntime ? run.RecoveryMs == null : early ? window == 0 || (duringWebView && run.Browser == 0)
-        : noUia ? run.Browser == 0 : passive ? run.ContentMs == null :
+        : noUia ? run.Browser == 0 : accessibleHome ? run.AccessibleReadyMs == null : passive ? run.ContentMs == null :
         run.ScopedKeyboard ? run.ScopedCalibration.Count != 30 : run.InteractiveMs == null;
     if (missing)
         run.Failure ??= host.HasExited ? "early-exit" : "launch-timeout";
@@ -366,10 +415,20 @@ finally
     else run.Failure ??= "lost-host-before-close";
     if (run.Unreadable.Count != 0 || run.Ambiguous.Count != 0) run.Failure ??= "ownership-review";
     host?.Dispose();
+    if (accessibleHome && !xbox)
+    {
+        try
+        {
+            run.Build = FileVersionInfo.GetVersionInfo(start.FileName).ProductVersion ?? throw new InvalidDataException();
+            run.StudioFingerprint = LaunchIdentity.Studio(start.FileName, nativeHome);
+        }
+        catch (Exception) { run.Failure ??= "studio-identity"; }
+    }
     if (recovery != null && !recovery.OriginalsIntact()) run.Failure ??= "fixture-changed";
     using var output = new FileStream(Path.Combine(directory, id + ".json"), FileMode.CreateNew);
     JsonSerializer.Serialize(output, run, new JsonSerializerOptions { WriteIndented = true });
-    Console.WriteLine($"{id} {run.Failure ?? "SUCCESS"} visible={run.VisibleMs:F0} content={run.ContentMs:F0} interactive={run.InteractiveMs:F0} close={run.ShutdownMs:F0} processes={run.Processes.Count}");
+    var ready = accessibleHome ? $"accessible={run.AccessibleReadyMs:F0}" : $"interactive={run.InteractiveMs:F0}";
+    Console.WriteLine($"{id} {run.Failure ?? "SUCCESS"} visible={run.VisibleMs:F0} content={run.ContentMs:F0} {ready} close={run.ShutdownMs:F0} processes={run.Processes.Count}");
 }
 return run.Failure == null ? 0 : 1;
 
@@ -382,7 +441,7 @@ internal static class XboxRegistration
 
     // A package version is insufficient to identify a flight. Check the registered target before
     // activation and leave PC Gaming group and in-app revision verification to the operator.
-    internal static (string LaunchTarget, string Executable) Read(string expected, bool labs)
+    internal static (string LaunchTarget, string Executable, string Path) Read(string expected, bool labs)
     {
         var package = new PackageManager().FindPackagesForUser("", "Microsoft.GamingApp_8wekyb3d8bbwe").Single();
         var v = package.Id.Version;
@@ -393,10 +452,15 @@ internal static class XboxRegistration
         var ns = root.Name.Namespace;
         var app = root.Elements(ns + "Applications").Elements(ns + "Application")
             .Single(element => (string?)element.Attribute("Id") == Application);
-        var host = Path.GetFileName((string?)app.Attribute("Executable") ?? "");
+        string executable = (string?)app.Attribute("Executable") ?? "";
+        var host = Path.GetFileName(executable);
         if (labs ? !PreviewHost(host) : !OrdinaryHost(host))
             throw new InvalidOperationException("Unexpected Xbox executable. Check the activated app and group before testing.");
-        return (@"shell:AppsFolder\" + package.Id.FamilyName + "!" + Application, host);
+        string image = Path.GetFullPath(executable, package.InstalledPath);
+        if (!image.StartsWith(Path.TrimEndingDirectorySeparator(package.InstalledPath) + Path.DirectorySeparatorChar,
+            StringComparison.OrdinalIgnoreCase) || !File.Exists(image))
+            throw new InvalidOperationException("The registered Xbox image is missing from the package.");
+        return (@"shell:AppsFolder\" + package.Id.FamilyName + "!" + Application, host, image);
     }
 }
 
@@ -406,7 +470,15 @@ internal sealed class Run
     public required string Id { get; init; }
     public required string Label { get; init; }
     public required string App { get; init; }
-    public required string Build { get; init; }
+    public required string Build { get; set; }
+    public string? StudioFingerprint { get; set; }
+    public string? RegisteredHost { get; init; }
+    public string? HostImage { get; set; }
+    public string? LabsRevision { get; init; }
+    public string? BootId { get; init; }
+    public string? Attempt { get; init; }
+    public bool AccessibleHome { get; init; }
+    public double? AccessibleReadyMs { get; set; }
     public required string Channel { get; init; }
     public required string Profile { get; init; }
     public required string Scenario { get; init; }

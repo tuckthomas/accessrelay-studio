@@ -25,7 +25,7 @@ internal sealed class ProcessTree(Run run, List<Row> before) : IDisposable
     internal static bool Shared(Row row) => row.Name.StartsWith("GamingServices", StringComparison.OrdinalIgnoreCase)
         || row.Name.StartsWith("GameInput", StringComparison.OrdinalIgnoreCase) || row.Name.Equals("XboxService.exe", StringComparison.OrdinalIgnoreCase);
     internal static bool XboxHost(Row row) => XboxRegistration.OrdinaryHost(row.Name) || XboxRegistration.PreviewHost(row.Name);
-    private static bool XboxPackage(Row row) => XboxHost(row)
+    internal static bool XboxPackage(Row row) => XboxHost(row)
         || row.Name.Equals("XboxPcAppFT.exe", StringComparison.OrdinalIgnoreCase)
         || row.Name.Equals("XboxPcTray.exe", StringComparison.OrdinalIgnoreCase)
         || row.Name.Equals("XboxPartyChatHost.exe", StringComparison.OrdinalIgnoreCase);

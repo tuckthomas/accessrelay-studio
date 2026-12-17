@@ -1,4 +1,4 @@
-#Requires -Version 7.5
+#Requires -Version 5.1
 # Run from the repository root. Never copy fixture data, file paths, device names or process IDs to a report.
 [CmdletBinding()]
 param(
@@ -10,6 +10,7 @@ param(
     [string]$PresentationCsv
 )
 $ErrorActionPreference = 'Stop'
+. "$PSScriptRoot/BenchmarkPaths.ps1"
 function Get-Median([double[]]$Numbers) {
     if ($Numbers.Count) {
         [Array]::Sort($Numbers)
@@ -24,7 +25,7 @@ $pageRows = [Collections.Generic.List[object]]::new()
 $startupRows = [Collections.Generic.List[object]]::new()
 $presentationRows = [Collections.Generic.List[object]]::new()
 $rows = foreach ($file in Get-ChildItem -LiteralPath $Directory -Filter '*.json' -File | Sort-Object Name) {
-    $r = Get-Content -Raw -LiteralPath $file.FullName | ConvertFrom-Json -DateKind String
+    $r = ConvertFrom-BenchmarkJson (Get-Content -Raw -Encoding UTF8 -LiteralPath $file.FullName)
     if ($r.Id -ne $file.BaseName) { throw "Unexpected run file $($file.Name)" }
     if ($PagesCsv -and $r.Pages.Count) {
         $points = @($r.Samples | Where-Object Phase -eq 'pages')
@@ -96,7 +97,7 @@ $rows = foreach ($file in Get-ChildItem -LiteralPath $Directory -Filter '*.json'
         $events = @{}
         if ($r.Trace -and (Test-Path -LiteralPath $tracePath -PathType Leaf)) {
             foreach ($line in [IO.File]::ReadLines($tracePath)) {
-                $phaseEvent = $line | ConvertFrom-Json -DateKind String
+                $phaseEvent = ConvertFrom-BenchmarkJson $line
                 $stage = $phaseEvent.stage
                 if ($stage -in 'webview.initialize','webview.preferences','webview.preferences.started',
                     'webview.preferences.applied','webview.preferences.deferred','webview.preferences.cancelled',
@@ -173,6 +174,19 @@ $rows = foreach ($file in Get-ChildItem -LiteralPath $Directory -Filter '*.json'
         App = $r.App
         Resume = [bool]$r.Resume
         Build = $r.Build
+        StudioFingerprint = $r.StudioFingerprint
+        RegisteredHost = $r.RegisteredHost
+        HostImage = $r.HostImage
+        Observer = if ($r.AccessibleHome) { Get-ObserverDigest $r.Action }
+        XboxHelpers = if ($r.AccessibleHome) {
+            (@($r.PreExisting | Where-Object Name -in 'XboxPcAppFT.exe','XboxPcTray.exe' | Sort-Object Name |
+                ForEach-Object { $_.Name }) -join '+')
+        }
+        LabsRevision = $r.LabsRevision
+        BootId = $r.BootId
+        Attempt = $r.Attempt
+        Passive = [bool]$r.Passive
+        AccessibleHome = [bool]$r.AccessibleHome
         Channel = $r.Channel
         Profile = $r.Profile
         Scenario = $r.Scenario
@@ -184,14 +198,17 @@ $rows = foreach ($file in Get-ChildItem -LiteralPath $Directory -Filter '*.json'
         ProcessStartMs = Get-RoundedValue $r.ProcessStartMs
         VisibleMs = Get-RoundedValue $r.VisibleMs
         ContentMs = Get-RoundedValue $r.ContentMs
+        AccessibleReadyMs = Get-RoundedValue $r.AccessibleReadyMs
         WaitForForeground = [bool]$r.WaitForForeground
         ForegroundWaitMs = Get-RoundedValue $r.ForegroundWaitMs
         InputGuard = $r.InputGuard
-        KeyMs = Get-RoundedValue ($r.KeyMs ?? $r.TabMs)
+        KeyMs = if ($null -ne $r.KeyMs) { Get-RoundedValue $r.KeyMs } else { Get-RoundedValue $r.TabMs }
         KeyCount = $r.KeyCount
         InteractiveMs = Get-RoundedValue $r.InteractiveMs
         LaunchPeakBytes = if ($usable) { ($startup | Measure-Object PrivateWs -Maximum).Maximum }
         IdleSamples = $idle.Count
+        IdleStartForeground = if ($fullIdle) { $start.Foreground }
+        IdleDurationMs = if ($fullIdle) { Get-RoundedValue ($idle[-1].Ms - $start.Ms) }
         IdleForegroundSamples = if ($fullIdle -and $null -ne $start.Foreground -and
             !($idle | Where-Object { $null -eq $_.Foreground })) { @($idle | Where-Object Foreground).Count }
         ProbePrivateWsBytes = if ($shortProbe) { Get-Median $idle.PrivateWs }
@@ -231,9 +248,9 @@ if ($idleRows.Count) { $idleRows | Export-Csv -NoTypeInformation -LiteralPath $I
 if ($PresentationCsv -and $presentationRows.Count) { $presentationRows | Export-Csv -NoTypeInformation -LiteralPath $PresentationCsv }
 if ($StartupCsv -and $startupRows.Count) { $startupRows | Export-Csv -NoTypeInformation -LiteralPath $StartupCsv }
 if ($PagesCsv -and $pageRows.Count) { $pageRows | Export-Csv -NoTypeInformation -LiteralPath $PagesCsv }
-foreach ($group in $rows | Group-Object Build, Label, Profile, Scenario, Trace) {
+foreach ($group in $rows | Group-Object Build, Label, Profile, Scenario, Trace, AccessibleHome, StudioFingerprint, LabsRevision) {
     $success = @($group.Group | Where-Object Outcome -eq success)
-    foreach ($metric in 'VisibleMs','ContentMs','ForegroundWaitMs','InteractiveMs','LaunchPeakBytes','IdlePrivateWsBytes','IdleCommitBytes','IdleCpuPct','WindowGoneAfterMs','HostExitedAfterMs','LastNewExitAfterMs','ShutdownMs','Residual') {
+    foreach ($metric in 'VisibleMs','ContentMs','AccessibleReadyMs','ForegroundWaitMs','InteractiveMs','LaunchPeakBytes','IdlePrivateWsBytes','IdleCommitBytes','IdleCpuPct','WindowGoneAfterMs','HostExitedAfterMs','LastNewExitAfterMs','ShutdownMs','Residual') {
         $valid = if ($metric -eq 'Residual') { $group.Group }
             elseif ($metric -eq 'ShutdownMs') { $success }
             else { $group.Group | Where-Object { $_.Outcome -eq 'success' -or $_.InteractiveVerified -or $_.IdleVerified } }
@@ -242,6 +259,10 @@ foreach ($group in $rows | Group-Object Build, Label, Profile, Scenario, Trace) 
         [pscustomobject]@{
             Label = $group.Group[0].Label
             Profile = $group.Group[0].Profile
+            Build = $group.Group[0].Build
+            StudioFingerprint = $group.Group[0].StudioFingerprint
+            LabsRevision = $group.Group[0].LabsRevision
+            AccessibleHome = $group.Group[0].AccessibleHome
             Scenario = $group.Group[0].Scenario
             Metric = $metric
             N = $values.Count

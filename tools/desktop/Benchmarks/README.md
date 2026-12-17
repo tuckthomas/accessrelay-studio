@@ -1,5 +1,9 @@
 # Windows desktop pilot
 
+For first launches or Xbox Labs, use the [manual measurement kit](MeasurementKit.md).
+Its passive-only build has no keyboard or pointer test mode. The older developer
+workloads below include input and require a dedicated test desktop.
+
 Run from the repo root in an interactive Windows x64 session with .NET 10 and
 PowerShell 7.5 or newer. Keep the foreground clear. The Studio observer clicks
 the verified Workspace button, restores the pointer if it has not moved, sends
@@ -456,13 +460,17 @@ No timers, scheduled launches or changes to user settings are required.
 
 ```powershell
 # One invocation per restart. Rotate builds in balanced blocks. Supply a unique order.
-./tools/desktop/Benchmarks/Measure-Cold.ps1 -Studio "$release/AccessRelayStudio.exe" -Fixture $fixture -Profile all15 -Label full -Order 1
+./tools/desktop/Benchmarks/Measure-Cold.ps1 -Studio "$release/AccessRelayStudio.exe" -Fixture $fixture -Profile all15 -Label full -Order 1 -FirstLaunch
+./tools/desktop/Benchmarks/Summarize-Cold.ps1 -Batch cold
 ```
 
 For the native launch, supply `-NativeHome`. For a previously confirmed Xbox
 channel supply `-Xbox` with its exact version, `-Channel`, `-Content`, `-From`
 and `-To` instead of a Studio executable and fixture. Investigate a version
-change before resuming. The wrapper does not verify or switch channels.
+change before resuming. Labs requires `-ConfirmedLabsGroup` and `-LabsRevision`.
+The package and actual executable must match. No script enrolls or switches channels.
+These measurements record visible Home and enabled controls through UI Automation.
+Keep them separate from the historical keyboard trials.
 
 ## Optimized Studio and optional player Home
 
