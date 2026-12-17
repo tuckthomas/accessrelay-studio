@@ -53,7 +53,7 @@ it('shows automatic discovery once, accepts cancellation, and uses the host sele
   view.rerender(<VisionPage state={state} status={{ xbox: ready }} command={command} />);
   const picker = screen.getByRole('combobox', { name: 'Xbox console' }) as HTMLButtonElement;
   expect(picker.textContent).toContain('Den · On');
-  expect(screen.getByText('Consoles last checked 9:00 AM.')).toBeTruthy();
+  expect(button('Refresh consoles').title).toBe('Consoles last checked 9:00 AM.');
   await waitFor(() => expect(button('Connect Xbox').disabled).toBe(false));
   expect(command).toHaveBeenCalledTimes(1);
   view.rerender(<VisionPage state={state} status={{ xbox: { ...ready, discovering: true } }} command={command} />);

@@ -134,24 +134,33 @@ internal static class XboxHomeServiceChecks
         Check(selection.Selected == null, "An empty account must have no selected console.");
         selection.Update([first, second]);
         Check(selection.Selected == null, "Multiple consoles need an initial choice.");
+        Check(!selection.RestoreDirect() && !Directory.Exists(directory), "Discovery must not choose a capture source.");
         selection.Select(second.Id);
-        Check(!Directory.Exists(directory), "Discovery or selection persisted an untested console.");
-        selection.RememberConnected();
         string file = Directory.GetFiles(directory).Single();
+        string source = Path.Combine(directory, "capture-source.txt");
         try
         {
             string saved = File.ReadAllText(file);
             Check(saved.Length == 64 && saved.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f'), "Expected an opaque selection digest.");
+            Check(new XboxConsoleSelection(directory).RestoreDirect(), "An existing Xbox choice did not restore direct capture.");
+            selection.RememberSource(false);
+            Check(!new XboxConsoleSelection(directory).RestoreDirect(), "Window capture did not override the earlier Xbox choice.");
+            selection.RememberSource(true);
             selection.Select(first.Id);
             var renamed = second with { Name = "Updated name", PowerState = "On" };
             selection.Update([renamed, first]);
             Check(selection.Selected == first, "A refresh overwrote an explicit choice.");
             selection = new(directory);
+            Check(selection.RestoreDirect(), "Direct capture was lost on restart.");
             Check(selection.Items.Count == 0 && selection.Selected == null, "Cached identity appeared before discovery.");
+            selection.Update([renamed, first]);
+            Check(selection.Selected == first, "Restart lost an explicit selection made without connecting.");
+            selection.Select(renamed.Id);
+            selection = new(directory);
             selection.Update([first, renamed]);
-            Check(selection.Selected == renamed, "Restart did not use the last successful connection and a fresh name.");
+            Check(selection.Selected == renamed, "Restart did not use the latest selection and a fresh name.");
             selection.Update([first]);
-            Check(selection.Selected == null, "Silently redirected playback to a replacement console.");
+            Check(selection.Selected == null && selection.MissingChoice, "Silently redirected playback to a replacement console.");
             selection.Update([]);
             selection.Update([renamed]);
             Check(selection.Selected == renamed, "Temporary unavailability lost a remembered console.");
@@ -166,11 +175,12 @@ internal static class XboxHomeServiceChecks
             Check(selection.Selected == null, "A damaged preference selected a console.");
             var blocked = new XboxConsoleSelection(file);
             blocked.Update([second]);
-            blocked.RememberConnected();
+            blocked.RememberSource(true);
+            blocked.RememberChoice();
             Check(blocked.Selected == second, "Unwritable preference interrupted playback.");
             Console.WriteLine("PASS console recall, changing lists, shared names, account reset and unavailable storage.");
         }
-        finally { File.Delete(file); Directory.Delete(directory); }
+        finally { File.Delete(file); File.Delete(source); Directory.Delete(directory); }
     }
 
     internal static async Task Run()

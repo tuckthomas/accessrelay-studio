@@ -67,6 +67,11 @@ internal sealed partial class DesktopVisionService : IDesktopModule
         if (controller is not null) controller.DirectOutput = () => !_direct ? null : (_xbox?.Peer?.AttachController()
             ?? throw new InvalidOperationException("Connect to your Xbox before enabling direct controller output."));
         LoadSettings();
+        if (!DesktopEnvironment.XboxUnavailable && _selection.RestoreDirect())
+        {
+            _direct = true;
+            _signedIn = _xboxAccount.HasAccount;
+        }
     }
 
     private bool _discoveryStarted;
@@ -266,6 +271,7 @@ internal sealed partial class DesktopVisionService : IDesktopModule
                             await DisconnectXboxAsync();
                             _playback.ForgetController();
                             _direct = false;
+                            _selection.RememberSource(false);
                             _notice = "";
                         }
                         InvalidateSource(sourceId); SaveSettings();

@@ -3,37 +3,54 @@ using System.Text;
 
 namespace EliteScriptStudio.RemotePlay;
 
-// One preference for the current Windows user's single Xbox sign-in. Never use
-// this file as a source of consoles or an instruction to start playback.
+// Preferences restore the picker only. A fresh console list and an explicit
+// Connect are always required for playback.
 internal sealed class XboxConsoleSelection(string? directory = null)
 {
-    private readonly string _file = Path.Combine(directory ?? Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AccessRelayStudio", "Preferences"),
-        "last-xbox-console.sha256");
+    private readonly string _directory = directory ?? Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AccessRelayStudio", "Preferences");
+    private string ConsoleFile => Path.Combine(_directory, "last-xbox-console.sha256");
+    private string SourceFile => Path.Combine(_directory, "capture-source.txt");
     private string? _preferred, _requested;
     private bool _loaded;
     internal IReadOnlyList<XboxConsole> Items { get; private set; } = [];
     internal XboxConsole? Selected { get; private set; }
+    internal bool MissingChoice => Selected is null && (_preferred != null || _requested != null);
 
     private static string Key(string id) => Convert.ToHexStringLower(
         SHA256.HashData(Encoding.UTF8.GetBytes("AccessRelayStudio.XboxHome.selection.v1\n" + id)));
 
+    private static string? Read(string path)
+    {
+        try { return File.Exists(path) && new FileInfo(path).Length <= 64 ? File.ReadAllText(path) : null; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
+    }
+
+    private void LoadChoice()
+    {
+        if (_loaded) return;
+        _loaded = true;
+        if (Read(ConsoleFile) is { Length: 64 } value && value.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f'))
+            _preferred = value;
+    }
+
+    internal bool RestoreDirect()
+    {
+        LoadChoice();
+        return Read(SourceFile) switch
+        {
+            "xbox" => true,
+            null => _preferred != null, // Upgrade an existing saved Xbox choice.
+            _ => false
+        };
+    }
+
+    internal void RememberSource(bool direct) => Write(SourceFile, direct ? "xbox" : "window");
+
     internal void Update(IReadOnlyList<XboxConsole> items)
     {
         Items = items;
-        if (!_loaded)
-        {
-            _loaded = true;
-            try
-            {
-                if (File.Exists(_file) && new FileInfo(_file).Length == 64)
-                {
-                    var value = File.ReadAllText(_file);
-                    if (value.Length == 64 && value.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f')) _preferred = value;
-                }
-            }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
-        }
+        LoadChoice();
         // Preserve a choice made during discovery, including when the server
         // changes the order or name. Never redirect a missing choice to row 0.
         Selected = _requested is not null ? items.FirstOrDefault(x => x.Id == _requested)
@@ -47,29 +64,34 @@ internal sealed class XboxConsoleSelection(string? directory = null)
         Selected = Items.FirstOrDefault(x => x.Id == id)
             ?? throw new InvalidOperationException("That console is no longer available. Choose another console.");
         _requested = id;
+        RememberChoice();
     }
 
-    internal void RememberConnected()
+    internal void RememberChoice()
     {
         if (Selected is not { } console) return;
         string key = Key(console.Id);
-        if (_preferred == key) return;
-        _preferred = key;
-        string temporary = _file + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        if (_preferred != key && Write(ConsoleFile, key)) _preferred = key;
+    }
+
+    private bool Write(string path, string value)
+    {
+        string temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(_file)!);
+            Directory.CreateDirectory(_directory);
             try
             {
-                File.WriteAllText(temporary, key);
-                File.Move(temporary, _file, overwrite: true);
+                File.WriteAllText(temporary, value);
+                File.Move(temporary, path, overwrite: true);
+                return true;
             }
             finally { if (File.Exists(temporary)) File.Delete(temporary); }
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
             // A read-only settings folder must not tear down a working player.
-            _preferred = null;
+            return false;
         }
     }
 
@@ -79,7 +101,7 @@ internal sealed class XboxConsoleSelection(string? directory = null)
         Selected = null;
         _loaded = true;
         _preferred = _requested = null;
-        try { File.Delete(_file); }
+        try { File.Delete(ConsoleFile); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
     }
 }

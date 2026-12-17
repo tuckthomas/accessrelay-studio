@@ -229,8 +229,9 @@ internal sealed partial class DesktopVisionService
             _lastDiscovery = DateTimeOffset.Now;
             _checkedAt = Stopwatch.GetTimestamp();
             Core.BenchmarkTrace.Record("xbox.listReady", new { count = consoles.Count, selected = _console != null });
-            _consoleMessage = _notice = consoles.Count == 0 ? "No home consoles were found for this account."
-                : _console is null ? "Choose a console to connect." : "Console selected. Ready to connect.";
+            _consoleMessage = _notice = _selection.MissingChoice ? "Your saved Xbox is unavailable. Refresh consoles or choose another Xbox."
+                : consoles.Count == 0 ? "No home consoles were found for this account."
+                : _console is null ? "Choose a console to connect." : "";
         }
         finally
         {
@@ -250,7 +251,7 @@ internal sealed partial class DesktopVisionService
             throw new InvalidOperationException("Disconnect before changing consoles.");
         if (_console?.Id != id) _playback.ForgetController();
         _selection.Select(id);
-        _consoleMessage = _notice = "Console selected. Ready to connect.";
+        _consoleMessage = _notice = "";
     }
 
     private async Task<XboxHomeService> XboxServiceAsync(CancellationToken ct)
@@ -300,6 +301,7 @@ internal sealed partial class DesktopVisionService
             }
             else { await CancelDiscoveryAsync(); await DisconnectXboxAsync(); _playback.ForgetController(); }
             _direct = direct; InvalidateSource(direct ? "" : _windowSelection);
+            _selection.RememberSource(direct);
             if (!direct) RefreshSources();
             _notice = direct ? "Choose your Xbox console." : "Choose a gameplay window.";
             if (direct) DiscoverXboxIfNeeded();
@@ -338,7 +340,7 @@ internal sealed partial class DesktopVisionService
                 var client = await XboxServiceAsync(ct);
                 ct.ThrowIfCancellationRequested();
                 bool resumeController = await OpenXboxPlayerAsync(client, selected, ct);
-                _selection.RememberConnected();
+                _selection.RememberChoice();
                 InvalidateSource(DirectSourceId); _notice = "Xbox connected. Start capture to observe the stream.";
                 if (resumeController) await _connectOutput();
                 break;

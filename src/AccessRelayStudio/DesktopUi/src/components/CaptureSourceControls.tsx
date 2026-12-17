@@ -24,7 +24,8 @@ export function CaptureSourceControls({ xbox = {}, sources, sourceId, locked, wo
           <SelectOption value="" disabled>Choose a console</SelectOption>{(xbox.consoles ?? []).map((s: any) =>
             <SelectOption key={s.id} value={s.id}>{s.name} · {s.powerState}</SelectOption>)}
         </Select></Field>
-        <Button disabled={changing || xbox.connected || xbox.discovering} onClick={() => void run('xboxRefresh')}>Refresh consoles</Button>
+        <Button disabled={changing || xbox.connected || xbox.discovering} onClick={() => void run('xboxRefresh')}
+          title={xbox.lastDiscovery ? `Consoles last checked ${xbox.lastDiscovery}.` : undefined}>Refresh consoles</Button>
         <Button active={!!xbox.connected} disabled={changing || !xbox.connected && (xbox.discovering || !xbox.consoleId)}
           onClick={() => void run(xbox.connected ? 'xboxDisconnect' : 'xboxConnect')}>{xbox.connected ? 'Disconnect Xbox' : 'Connect Xbox'}</Button>
         <Button disabled={changing} onClick={() => void run('xboxSignOut')}>Sign out</Button>
@@ -37,11 +38,10 @@ export function CaptureSourceControls({ xbox = {}, sources, sourceId, locked, wo
         onClick={() => void run(xbox.controllerConnected ? 'xboxControllerDisconnect' : 'connectOutput')}>
         {xbox.controllerConnected ? 'Disconnect controller' : 'Connect controller'}
       </Button>
-      <span role="status">Xbox controller output is {xbox.controllerConnected ? 'on' : 'off'}.</span>
+      <span className="sr-only" role="status">Xbox controller output is {xbox.controllerConnected ? 'on' : 'off'}.</span>
     </div>}
     {xbox.direct && xbox.signInCode && <Notice>Enter <strong>{xbox.signInCode}</strong> at {xbox.verificationPage} in your browser.</Notice>}
     {xbox.direct && (xbox.discovering || xbox.message) && <p role="status">{xbox.discovering ? 'Checking consoles…' : xbox.message}</p>}
-    {xbox.direct && xbox.signedIn && !xbox.connected && xbox.lastDiscovery && <p>Consoles last checked {xbox.lastDiscovery}.</p>}
     {xbox.direct && xbox.connected && stats && <p>{stats.width} × {stats.height} · {value(stats.decodedFps, ' FPS')} · {stats.rttSource === 'ICMP to selected LAN peer' ? 'LAN ping' : 'ICE RTT'} {value(stats.rttMs, ' ms')} · Jitter {value(stats.jitterMs, ' ms')} · Decode {value(stats.decodeMs, ' ms')} · Packet loss {value(stats.packetLossPercent, '%')}{stats.colorConversion && ` · ${stats.colorConversion} color conversion`}</p>}
   </div>;
 }
