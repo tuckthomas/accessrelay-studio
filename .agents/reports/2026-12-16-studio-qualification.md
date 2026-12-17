@@ -2271,3 +2271,108 @@ command-line arguments. The single installed process had a responsive
 window and an embedded browser. Its executable reported the expected
 revision. Studio remained open. Windows.Gaming.Input still reported zero
 gamepads and zero raw controllers.
+
+### Player overlay
+
+The window now devotes the client area to playback. The dotted handle
+expands to **…** and **Xbox Guide**. The full row opens only on request.
+The player uses a single owned WinUI window with a native child for the
+GStreamer renderer. The child region excludes each visible control.
+There is no screen copy on the game or vision path. [Player
+controls](../../docs/xbox-remote-play.md#player-controls) describes the
+shortcuts and what the audio control affects. Studio receives game audio
+and does not request microphone capture for the player.
+
+In the December 16 evening run, Windows.Gaming.Input enumerated one wired
+Xbox Elite Series 2. The offline player identified USB, offered **Connect
+controller** without starting output and accepted **Stop All**. The
+fixture deleted the local session before GameInput's worker released its
+handle. Native release took 8.01 seconds while the separate UI thread
+continued processing. No service, firewall, Bluetooth or driver settings
+were changed. This check did not exercise unplugging the controller, a
+second pad, wireless use or physical button presses.
+
+The direct stream checks exercise a short View tap, a held Menu press,
+a staggered shortcut, the D-pad, left stick, A and B, neutral output
+during navigation and gameplay after release. The local WebRTC receiver
+observed one Guide press followed by neutral with and without an attached
+output lease. Neither path changed the attachment state. An isolated
+player with a simulated pad also ran those controls through the ordinary
+input loop and WinUI buttons. It ignored the chord while inactive and
+accepted it after simulated activation. The tests do not change the
+desktop's focus to deliver a gamepad sequence.
+
+The local UI test checked the center of the grip, ellipsis, Guide and
+Disconnect against the native window region and the WinUI visual tree.
+It then invoked those buttons through Windows UI Automation.
+The options row worked in the initial 16:9 client area, full screen
+and a narrow window. Volume,
+mute, feedback preview, compact options, F10, Escape and Disconnect
+passed. Early synthetic mouse messages were insufficient to operate a
+background WinUI window. These results verify hit testing and actions,
+not manual mouse clicks. The controller test drives an in-memory
+controller through the input loop and tests activation without sending
+system-wide keystrokes or gamepad input.
+
+One intermediate test timed out after opening the grip. During its
+repeat a captured frame already showed the expanded panel before the
+driver requested it, and the options row was open when the test expected
+a collapsed handle. The driver now reports the visible controls and can
+capture the isolated panel on failure. A new run against the installed
+source manifest passed. The RGB bars in the window captures are the
+local video fixture. No real gameplay or desktop screenshots were saved.
+
+### Installed overlay
+
+The overlay is recorded by source commit
+`793ecce58a18767574e8927b3c0bf2475624a724`. The installed build also
+includes parallel NBA 2.1.18 controller, editor and vector icon changes.
+The commit alone does not reproduce that local combination. The
+concurrent 22:41 deployment is identified by its source manifest
+`artifacts/installed-backups/20261216-2240-overlay/source.csv`
+(SHA-256 `7AA2F4CF4BC5EBF03C646D66596BDCE7BDC5A666B5E8F3CF12C2F02354A232A0`).
+All 387 recorded inputs matched the isolated build, with 18 installed
+editor files checked separately. The installed host DLL SHA-256 is
+`A883A65EDD034D414FAF35D8CA23C9CE69090A6D0D7513D08BDCFB6D3AE3B63D`.
+
+The running app used the Run junction with no arguments. The desktop
+shortcut points to the same beta. The installed layout passed, and
+77 program files matched through both launch paths. The 482 files in
+17 installed add-on versions retained their previous hashes. In a
+separate directory, applying the 17 replacements, restoring the
+backup and applying them again each passed the release and manifest
+checks. This verification did not replace the concurrently installed
+icons or edit any installed add-on.
+
+The final fixture checked playback, controller navigation and real USB
+detection separately. NBA 2.1.18 then opened the direct stream, saved,
+duplicated and switched shot profiles, kept the preview active and
+recorded synthetic frames. Stopping cancelled pending preview restarts.
+A sender outage finalized the recording and left output off. The test
+reviewed the original interruption, reconnected without rearming and
+cleared the isolated diagnostic record. No email was sent.
+
+### Watching without controller output
+
+The 22:39:19 Eastern session on the preceding 22:28 build reached a live
+2560 × 1440 picture and decoded audio. There were 3,013 frames, no
+reported player drops and no active controller measurements at the last
+sample. At 22:40:23, about 58 seconds after authorization, the SCTP encoder
+reported `channelAssociation`. ICE still reported completed and DTLS
+reported closed. This distinguishes the event from a failed gamepad
+write. The log does not establish who closed the connection. The earlier
+[53-second interruption](#first-live-playback-on-q13) predates the overlay.
+
+The `--xbox-webrtc-loopback --watch-only` check in
+`73f423e2a868005dc723167464a4758a717470e6` passed 75 seconds
+of decoding with the observation path off and no controller reports.
+The receiver then accepted Guide followed by release before and after
+attaching output. The simulated shot completed with down, up and neutral.
+The failure did not reproduce between the local peers. A home-console
+run would still be needed to isolate a console policy or a transport
+difference. The [reference player's control channel](https://github.com/unknownskl/xbox-xcloud-player/blob/a6511a645736f4988f77323284c6f0f36bf93aef/src/channel/control.ts)
+has an optional periodic keyframe request. Its
+[video renderer](https://github.com/unknownskl/xbox-xcloud-player/blob/a6511a645736f4988f77323284c6f0f36bf93aef/src/render/video.ts)
+also queues frame timing data. Neither difference establishes a cause.
+No unsolicited controller presses, forced reconnects or speculative
+changes to the live transport were added.

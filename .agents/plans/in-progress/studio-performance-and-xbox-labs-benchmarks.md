@@ -101,8 +101,9 @@ Keep onboarding, pilot and full idle observations separate.
   and installed builds. Both repeats passed. December 16 dump analysis
   found the same RTSS window hook on the failing thread of all four dumps.
 - [ ] Validate first connection after launch, removal, queued initialization
-  during shutdown, reconnect and co-pilot on hardware. A physical
-  gamepad is still required for the connection matrix.
+  during shutdown, reconnect and co-pilot on hardware. The player detected
+  a real USB controller during playback at 22:29 Eastern. Physical removal,
+  a second controller and the wireless path remain open.
 - [x] Diagnose the slow final release when GameInput actually has to run.
   The [dedicated-thread probe](../../reports/2026-12-16-studio-qualification.md#native-ownership-experiment)
   isolated the wait to native final Release, even after a 15 s hold.
@@ -507,8 +508,10 @@ prototype and first-time setup in separate rows throughout the comparison.
   and a co-pilot pair. Include both immediate and sustained use.
   Rechecks at 17:52 and [20:16 Eastern](../../reports/2026-12-16-studio-qualification.md#installed-gameplay-recovery-and-physical-input)
   enumerated zero Windows.Gaming.Input gamepads
-  and zero raw controllers. GameInputSvc was running and
-  GameInputRedistService remained in Stop Pending. No service changes.
+  and zero raw controllers. At 22:29 the isolated player detected a USB
+  Elite Series 2 before controller output was enabled and stopped cleanly.
+  GameInputSvc was running and GameInputRedistService remained in
+  Stop Pending. No service changes.
 
 ### 4.2 Correct ownership and verify termination
 
@@ -847,6 +850,9 @@ prototype and first-time setup in separate rows throughout the comparison.
 - [ ] Match console, wired or wireless route, game scene, resolution, refresh
   rate, controller, audio output, player size and power state. Separate
   console wake-up from reconnecting to an already awake console.
+  Two home sessions ended after roughly a minute. The new
+  [watch-only WebRTC test](../../reports/2026-12-16-studio-qualification.md#watching-without-controller-output)
+  passed 75 seconds locally. The live disconnect remains unresolved.
 - [x] Restrict the synthetic WebRTC test peers to loopback before gathering
   addresses. Check the actual candidates and Windows Firewall events, keeping
   production Remote Play networking and Windows rules unchanged.
@@ -1058,6 +1064,16 @@ dotnet run --project ./src/AccessRelayStudio/WindowsVerification -c Release -- -
   available and Retry opened Voice after the module was restored.
 - [ ] Test Narrator, controller navigation, switch scanning, focus, high
   contrast, reduced motion and 200% Windows scaling on hardware.
+- [x] Replace the gray Remote Play caption with a collapsible upper-left
+  grip over the video. Expand it to streaming options and Xbox Guide.
+- [x] Check pointer targets, keyboard and simulated controller navigation,
+  and prevent menu inputs from reaching the game. Preserve Stop All and
+  window control. [Verification and physical limits](../../reports/2026-12-16-studio-qualification.md#player-overlay)
+  distinguish hit tests and automated button activation from manual input.
+- [x] Check the rendered overlay in windowed and full-screen playback,
+  install it and verify the normal Studio shortcut. Both launch paths
+  use the [verified overlay installation](../../reports/2026-12-16-studio-qualification.md#installed-overlay),
+  with all 17 installed add-on versions intact.
 - [x] Verify Stop All with the real player in focus during an active local
   playback and capture workload. Keep the physical console check in 8.1.
   The player window now has [F9 and a system-menu Stop All command](../../reports/2026-12-16-studio-qualification.md#player-emergency-controls). The
