@@ -72,6 +72,20 @@ internal sealed class PlaybackFixture : HttpMessageHandler
         new(code) { Content = JsonContent.Create(value ?? new { }) };
 
     private static bool Requested(string scenario) => File.Exists(DesktopEnvironment.DataDirectory("fixture-" + scenario));
+
+    // Hold the worker at a deterministic point to exercise Stop while a
+    // profile switch is waiting on model files. Only the offline build has this.
+    internal static void WaitForModelScan()
+    {
+        if (!Enabled || !Requested("hold-scan")) return;
+        string started = DesktopEnvironment.DataDirectory("fixture-scanning")!;
+        File.WriteAllText(started, "");
+        try
+        {
+            for (int i = 0; i < 480 && Requested("hold-scan"); i++) Thread.Sleep(25);
+        }
+        finally { File.Delete(started); }
+    }
     // Keep the signaling service reachable while the media peer disappears.
     // Only the fixture may remove the in-process sender. Deletion still owns cleanup.
     private async Task CutSenderAsync(LocalPlaybackSender sender)

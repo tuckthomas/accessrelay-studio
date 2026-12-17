@@ -30,20 +30,33 @@ internal static class MeterSchedulingChecks
         short center = short.MaxValue, endpoint = 0;
         for (long t = 172; t <= 388; t += 2)
         {
-            a.Sample(Down, Down, true, true, false, t);
-            if (t % 16 == 0) Predict(a, t, 330 - t);
+            var report = a.Sample(Down, Down, true, true, false, t);
+            a.RecordOutputSubmitted(report, t);
+            if (t % 16 == 0)
+            {
+                if (t < 300) Predict(a, t, 330 - t);
+                else
+                {
+                    // Match the live predictor: after the anchor, refresh the
+                    // committed stroke without forecasting a negative interval.
+                    var s = a.Status;
+                    Check(a.Submit(new(s.SessionGeneration, s.ShotToken, t, t, t, 0, .99, 1, true)
+                        { ContinueCommittedAction = true }, t), "Fresh post-anchor continuation failed.");
+                }
+            }
             if (t == 300) center = a.Output.RightY;
             if (t == 340) endpoint = a.Output.RightY;
         }
         Check(Math.Abs((int)center) <= 1 && endpoint == short.MaxValue, "The ramp missed its neutral anchor or up endpoint.");
-        Check(a.Output.RightY == 0 && a.Status.AutomatedReleases == 1 && a.LastAction?.AnchorTimestamp == 300,
+        Check(a.Output.RightY == 0 && a.Status.AutomatedReleases == 1 &&
+            a.LastAction is { AnchorTimestamp: 300, ActualAnchorTimestamp: 300, EligibleForFeedback: true },
             "The completed stroke did not return neutral with one receipt.");
         for (long t = 390; t < 500; t += 2) a.Sample(Down, Down, true, true, false, t);
         Check(a.Status.ShotToken == 0 && a.Output.RightY == 0, "Holding down retriggered the completed stroke.");
         a.Sample(default, default, true, true, false, 500); a.Sample(Down, Down, true, true, false, 510);
         a.Sample(Down, Down, true, true, false, 580); Check(a.Status.ShotToken != 0, "Neutral did not permit a fresh physical hold.");
 
-        foreach (string cause in new[] { "manual", "stale", "source", "disconnect", "conflict" })
+        foreach (string cause in new[] { "manual", "stale", "source", "disconnect", "conflict", "negative", "early continuation" })
         {
             var b = Ready(); b.Sample(Down, Down, true, true, false, 100); b.Sample(Down, Down, true, true, false, 170); Predict(b, 170, 80);
             b.Sample(Down, Down, true, true, false, 180); // anchor220, start180
@@ -52,6 +65,12 @@ internal static class MeterSchedulingChecks
             if (cause == "source") b.Invalidate("source lost", sourceLost: true, disarm: true);
             if (cause == "disconnect") b.Sample(default, default, false, false, false, 182);
             if (cause == "conflict") b.Sample(Down, Down, true, true, true, 182);
+            if (cause is "negative" or "early continuation")
+            {
+                var s = b.Status;
+                Check(!b.Submit(new(s.SessionGeneration, s.ShotToken, 182, 182, 182, cause == "negative" ? -1 : 0, .99, 1, true)
+                    { ContinueCommittedAction = cause == "early continuation" }, 182), "Invalid forecast was accepted.");
+            }
             Check(b.DeadlineTimestamp is null && b.Output.RightY == 0 && b.LastAction is null, cause + " did not cancel and neutralize the stroke.");
         }
         var c = Ready(new() { Kind = VisionActionKind.RightStickStroke, HoldQualificationMs = 70, StrokeDurationMs = 100,

@@ -8,9 +8,6 @@ export interface StudioStatus { controller?: any; vision?: any; voice?: any; sys
 type HostMessage = { type: 'snapshot'; state: StudioState } | { type: 'status'; status: StudioStatus }
   | { type: 'closeRequested' } | { type: 'diagnosticsChanged' }
   | { type: 'response'; id: string; ok: boolean; result?: any; error?: string };
-type WebView = { releaseBuffer?: (buffer: ArrayBuffer) => void; postMessage: (value: any) => void; addEventListener: (name: string, handler: (event: MessageEvent) => void) => void;
-  removeEventListener: (name: string, handler: (event: MessageEvent) => void) => void };
-declare global { interface Window { chrome?: { webview?: WebView } } }
 const getWebView = () => window.chrome?.webview;
 export const isDesignPreview = !getWebView() && import.meta.env.DEV;
 

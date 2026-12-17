@@ -4,7 +4,8 @@
 param(
     [Parameter(Mandatory)][string]$Studio,
     [Parameter(Mandatory)][string]$GStreamerRoot,
-    [ValidateSet('expired','missing','handoff','loss','shortcuts','focused','owner','remember','picker')][string[]]$Cases = @('expired','missing','remember','picker','loss','shortcuts','handoff'),
+    [ValidateSet('expired','missing','handoff','loss','shortcuts','focused','owner','remember','picker','addon','models')][string[]]$Cases = @('expired','missing','remember','picker','loss','shortcuts','handoff'),
+    [string]$GamePacks,
     [string]$EvidenceRoot = (Join-Path $env:TEMP 'AccessRelay-HandoffChecks')
 )
 $ErrorActionPreference = 'Stop'
@@ -18,6 +19,18 @@ if ([IO.Path]::GetFileName($file) -ine 'AccessRelayStudio.exe' -or
 }
 $root = [IO.Path]::GetFullPath((Join-Path $EvidenceRoot ([guid]::NewGuid().ToString('N'))))
 $null = New-Item -ItemType Directory -Path $root
+if ($Cases -contains 'addon') {
+    if (!$GamePacks) { throw 'Pass -GamePacks pointing to a trusted local installation. Add-ons execute native code.' }
+    $packs = @(Get-ChildItem -LiteralPath $GamePacks -Directory -Filter 'nba2k27@*')
+    if (!$packs.Count) { throw 'No installed NBA add-on to verify.' }
+    foreach ($pack in $packs) {
+        if ($pack.Name -notmatch '^nba2k27@\d+\.\d+\.\d+$' -or $pack.LinkType -or
+            !(Test-Path -LiteralPath (Join-Path $pack.FullName 'pack.json') -PathType Leaf) -or
+            @(Get-ChildItem -LiteralPath $pack.FullName -Force -Recurse -Attributes ReparsePoint).Count) {
+            throw 'Expected a regular, complete installed NBA package.'
+        }
+    }
+}
 . (Join-Path $PSScriptRoot 'Benchmarks/Measure-PlayerMemory.ps1')
 $memory = Join-Path $root 'memory.csv'
 . (Join-Path $PSScriptRoot 'Benchmarks/PlayerWindows.ps1')
@@ -70,13 +83,13 @@ public sealed class PlayerStatusListener : IDisposable
     } finally { $listener.Dispose() }
 }
 function Set-PlayerScenario([string]$Name, [bool]$Enabled) {
-    if ($Name -notin 'expired','empty','unavailable','delay','conflict','interrupt','exit-armed','exit-now','hold','multiple','reversed','slow-close') { throw 'Invalid scenario' }
+    if ($Name -notin 'expired','empty','unavailable','delay','conflict','interrupt','exit-armed','exit-now','hold','multiple','reversed','slow-close','hold-scan') { throw 'Invalid scenario' }
     $flag = Join-Path $fixture "fixture-$Name"
     if ($Enabled) { $null = New-Item -Path $flag -ItemType File }
     else { Remove-Item -LiteralPath $flag }
 }
 function Test-SharedEditor([string]$Mode) {
-    if ($Mode -notin 'choose','picker') { Invoke-NativeButton 'Open Studio' }
+    if ($Mode -notin 'choose','picker','addon','models') { Invoke-NativeButton 'Open Studio' }
     $listener = Wait-PlayerCondition 'isolated editor' { Get-NetTCPConnection -State Listen -LocalPort $port -ErrorAction SilentlyContinue }
     $children = @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($studioProcess.Id) AND Name='msedgewebview2.exe'")
     if (@($listener | Where-Object { $_.LocalAddress -notin '127.0.0.1','::1' -or $_.OwningProcess -notin $children.ProcessId }).Count) {
@@ -84,7 +97,7 @@ function Test-SharedEditor([string]$Mode) {
     }
     node (Join-Path $PSScriptRoot 'Verify-PlayerHandoff.cjs') "http://127.0.0.1:$port" $fixture $Mode
     if ($LASTEXITCODE) { throw 'Editor handoff failed.' }
-    if ($Mode -notin 'recovered','choose','picker') { $null = Wait-NativeButton 'Open Studio' }
+    if ($Mode -notin 'recovered','choose','picker','addon','models') { $null = Wait-NativeButton 'Open Studio' }
 }
 $oldRuntime = $env:GSTREAMER_1_0_ROOT_MSVC_X86_64
 $oldTrace = $env:ACCESSRELAY_BENCHMARK_TRACE
@@ -110,10 +123,15 @@ try {
         $env:GSTREAMER_1_0_ROOT_MSVC_X86_64 = if ($testCase -ne 'missing') { (Resolve-Path -LiteralPath $GStreamerRoot).Path } else { '' }
         if ($testCase -eq 'expired') { Set-PlayerScenario expired $true; Set-PlayerScenario hold $true }
         if ($testCase -eq 'remember') { Set-PlayerScenario multiple $true }
+        if ($testCase -eq 'models') { Set-PlayerScenario hold-scan $true }
+        if ($testCase -eq 'addon') {
+            $packRoot = (New-Item -ItemType Directory -Path (Join-Path $fixture 'GamePacks')).FullName
+            foreach ($pack in $packs) { Copy-Item -LiteralPath $pack.FullName -Destination $packRoot -Recurse }
+        }
         $port = Get-Random -Minimum 18000 -Maximum 35000
         if (Get-NetTCPConnection -State Listen -LocalPort $port -ErrorAction SilentlyContinue) { throw 'Port occupied.' }
         $flags = @('--ui-verification-data', ('"' + $fixture + '"'), '--ui-offline', '--ui-debug-port', $port, '--verify-local-player')
-        if ($testCase -notin 'remember','picker') { $flags += '--native-home' }
+        if ($testCase -notin 'remember','picker','addon','models') { $flags += '--native-home' }
         $studioProcess = Start-Process -WindowStyle Hidden -PassThru -FilePath $file -WorkingDirectory $bin -ArgumentList $flags
         $null = $studioProcess.Handle
         try {
@@ -121,10 +139,27 @@ try {
                 $studioProcess.Refresh()
                 if ($studioProcess.MainWindowTitle -like '*Verification*') { $studioProcess.MainWindowHandle }
             }
+            if ($testCase -eq 'models') {
+                Test-SharedEditor models
+                Write-Output 'PASS initial model discovery completed despite a simultaneous source change.'
+                continue
+            }
+            if ($testCase -eq 'addon') {
+                Test-SharedEditor addon
+                $trace = Get-Content -LiteralPath $env:ACCESSRELAY_BENCHMARK_TRACE | ConvertFrom-Json
+                if (@($trace | Where-Object stage -eq 'xbox.refresh').Count -ne 2 -or
+                    @($trace | Where-Object stage -eq 'fixture.list').Count -ne 4 -or
+                    @($trace | Where-Object stage -eq 'fixture.create').Count -ne 1 -or
+                    @($trace | Where-Object stage -eq 'fixture.delete').Count -ne 1) { throw 'Review add-on discovery and playback counts.' }
+                Write-Output 'PASS NBA add-on recovery, profiles, capture, diagnostic recording and neutral output.'
+                continue
+            }
             if ($testCase -eq 'picker') {
                 Test-SharedEditor picker
                 $trace = Get-Content -LiteralPath $env:ACCESSRELAY_BENCHMARK_TRACE | ConvertFrom-Json
-                if (@($trace | Where-Object stage -eq 'fixture.list').Count -ne 8 -or
+                # The failed GET retries twice inside a single discovery operation.
+                if (@($trace | Where-Object stage -eq 'xbox.refresh').Count -ne 8 -or
+                    @($trace | Where-Object stage -eq 'fixture.list').Count -ne 10 -or
                     @($trace | Where-Object stage -eq 'fixture.create').Count -ne 1 -or
                     @($trace | Where-Object stage -eq 'fixture.delete').Count -ne 1) { throw 'Review editor discovery and recovery counts.' }
                 Write-Output 'PASS editor cancel, offline, empty, reorder, expiry, delayed release and sign-out.'
@@ -353,7 +388,8 @@ try {
             $null = Wait-OnePlayer
             Set-PlayerScenario slow-close $true
             Set-PlayerScenario interrupt $true
-            Wait-NativeText 'Closing Xbox Remote Play…'
+            # The first keepalive is due 20 seconds after authorization.
+            $null = Wait-PlayerCondition 'interrupted playback entering cleanup' { Get-NativeElement 'Closing Xbox Remote Play…' } 30
             if ((Get-NativeElement 'Connect').Current.IsEnabled) { throw 'Reconnect available before player release.' }
             Wait-PlayerRetirement
             Wait-NativeText 'Xbox Remote Play ended. Choose Connect to start a new session.'

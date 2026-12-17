@@ -38,7 +38,23 @@ const until = async predicate => {
       assert(!s.controller.status.outputActive && !s.vision.xbox.controllerConnected);
       return s.vision.xbox;
     };
-    if (mode === 'picker' || mode === 'choose') {
+    if (mode === 'models') {
+      await until(() => fs.existsSync(path.join(root, 'fixture-scanning')));
+      assert.equal(home.vision.modelScanComplete, false);
+      try {
+        await invoke('vision.captureMode', { id: 'xbox' });
+        await until(async () => (await state()).consoleId);
+        await invoke('vision.xboxConnect');
+        const live = (await snapshot()).vision;
+        assert.notEqual(live.settings.captureSourceKey, home.vision.settings.captureSourceKey);
+        assert.equal(live.modelScanComplete, false);
+        fs.unlinkSync(path.join(root, 'fixture-hold-scan'));
+        await until(async () => (await snapshot()).vision.modelScanComplete);
+        assert((await state()).connected);
+      } finally { await invoke('app.stopAll'); }
+      return;
+    }
+    if (mode === 'picker' || mode === 'choose' || mode === 'addon') {
       assert(!home.vision.xbox.direct && !home.vision.xbox.connected && !home.settings.startupError);
       const button = name => page.getByRole('button', { name, exact: true });
       const select = async (name, value) => {
@@ -46,7 +62,7 @@ const until = async predicate => {
         await page.getByRole('option', { name: value }).click();
       };
       await button('Live Gameplay').click();
-      if (mode === 'picker') {
+      if (mode === 'picker' || mode === 'addon') {
         const flag = (name, enabled) => {
           const file = path.join(root, 'fixture-' + name);
           if (enabled) fs.writeFileSync(file, '', { flag: 'wx' });
@@ -58,6 +74,16 @@ const until = async predicate => {
         });
         const refresh = () => button('Refresh consoles').click();
         const connect = () => button('Connect Xbox').click();
+        if (mode === 'addon') {
+          try {
+            await require('./Verify-GameAddon.cjs')({ root, home, page, button, select, flag, check, snapshot, until, connect, invoke });
+          } catch (error) {
+            await invoke('vision.diagnosticStop').catch(() => {});
+            await invoke('app.stopAll').catch(() => {});
+            throw error;
+          }
+          return;
+        }
         flag('delay', true);
         await select('Capture source', 'Direct Xbox Remote Play');
         await page.getByText('Checking consoles…', { exact: true }).first().waitFor();

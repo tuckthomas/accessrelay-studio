@@ -579,7 +579,7 @@ public sealed partial class DesktopWindow : Window
                 _page = page; _clientVisible = args.Flag("visible", true); UpdatePresentation();
                 int request = ++_pageRequest;
                 if (!_clientVisible) return null;
-                if (resuming && page is ("vision" or "training") && !_vision!.AssistantBusy)
+                if (resuming && page is ("vision" or "training" or "gameAddon") && !_vision!.AssistantBusy)
                     _vision.DiscoverXboxIfNeeded();
                 if (page == _preparedPage)
                 {

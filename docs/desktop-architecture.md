@@ -43,6 +43,17 @@ Verification mode suppresses automatic updates. The Add-Ons page also
 uses descriptors from successfully activated local implementations, so an
 installed workspace remains available while the catalog is loading or offline.
 
+Live Gameplay, Model Training and a game add-on share one console selection.
+Opening any of them can retry a failed lookup in direct Xbox mode. Only the
+Connect action starts playback. The add-on uses the same lazy React host as
+its integration tests. It loads the training and preview controls on demand.
+
+Model discovery runs on a worker. Studio accepts only the latest scan,
+retains it when the source changes and repeats it if the validation criteria
+have changed. A live profile switch or copy checks the requested profile
+before interrupting capture. It rechecks cancellation after reading the
+model library so Stop takes precedence over resuming the preview.
+
 The main and detached WebViews trust the exact mapped origin
 `https://studio.accessrelay.test`. Existing profiles migrate theme and switch
 navigation preferences once. After the first frame a collapsed, non-focusable

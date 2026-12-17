@@ -11,6 +11,7 @@ internal static class ModelLibraryVerification
         Directory.CreateDirectory(directory);
         try
         {
+            DiscoveryCriteria();
             ManagedImport(directory);
             EvidenceAndContext(directory);
             InvalidPackages(directory);
@@ -29,6 +30,24 @@ internal static class ModelLibraryVerification
     }
 
     private static VisionSettings Settings => VisionSettings.Default with { AnimationProfile = "verification-shot", CameraView = "2K" };
+
+    private static void DiscoveryCriteria()
+    {
+        var current = Settings;
+        Require(VisionModelLibrary.SameCriteria(current, current with { CaptureSourceKey = "direct", CorrectionMs = -4 }),
+            "Changing the capture source or live timing should not discard a valid library scan.");
+        foreach (var next in new[]
+        {
+            current with { AnimationProfile = "other" }, current with { CameraView = "2K Low" },
+            current with { TrainingCapture = current.TrainingCapture with { EvidenceMode = VisionEvidenceMode.Automatic } },
+            current with { Crop = new(.1, .1, .8, .8) },
+            current with { ExecutionProvider = VisionExecutionProvider.Cpu },
+            current with { PreprocessingBackend = VisionPreprocessingBackend.D3D11Cuda },
+            current with { MinimumConfidence = current.MinimumConfidence - .01 },
+            current with { MaximumUncertaintyMs = current.MaximumUncertaintyMs + 1 },
+            current with { MaximumFrameAgeMs = current.MaximumFrameAgeMs + 1 }
+        }) Require(!VisionModelLibrary.SameCriteria(current, next), "A change to validation criteria must invalidate a pending scan.");
+    }
 
     private static (VisionModelManifest Manifest, string Path) Package(string directory)
     {

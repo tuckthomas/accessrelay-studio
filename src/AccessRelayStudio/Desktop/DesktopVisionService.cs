@@ -70,21 +70,14 @@ internal sealed partial class DesktopVisionService : IDesktopModule
     }
 
     private bool _discoveryStarted;
+    private int _modelScanRequest;
     internal void Prepare()
     {
         if (_discoveryStarted || _disposed) return;
         using var timing = BenchmarkTrace.Measure("vision.discover");
         RefreshSources();
         _discoveryStarted = true;
-        var context = _settings;
-        _ = Task.Run(() => _library.Discover(context)).ContinueWith(task =>
-        {
-            if (_disposed || context != _settings) return;
-            if (task.IsCompletedSuccessfully)
-            { _models = task.Result.Models.ToArray(); _modelErrors = task.Result.Errors.ToArray(); }
-            else _modelErrors = ["The model library could not be read. Use Refresh models to try again."];
-            _modelScanComplete = true;
-        }, TaskScheduler.Default);
+        _ = RefreshModelsAsync(background: true);
     }
 
     internal object HomeState() => new
@@ -280,10 +273,11 @@ internal sealed partial class DesktopVisionService : IDesktopModule
                     return null;
                 case "profileSelect":
                 {
+                    var target = RequireSavedProfile(args.Id());
                     var (resume, resumeModel) = await PrepareRestartIfRunningAsync(
                         version, args.Flag("restart"), "Finish the recording before switching shot profiles.", cancellation);
-                    RequireStopped(); SelectProfile(args.Id()); await RefreshModelsAsync();
-                    if (resume) Start(loadModel: CanResumeWithModel(resumeModel));
+                    RequireStopped();
+                    await SelectAndResumeAsync(target, resume, resumeModel, cancellation);
                     return null;
                 }
                 case "profileSave":
@@ -295,15 +289,16 @@ internal sealed partial class DesktopVisionService : IDesktopModule
                 }
                 case "profileDuplicate":
                 {
+                    var duplicateSourceId = RequireSavedProfile(args.Id());
+                    string name = args.Text("name").Trim();
+                    if (name.Length == 0) throw new InvalidDataException("Enter a name for the new shot profile.");
                     var (resume, resumeModel) = await PrepareRestartIfRunningAsync(
                         version, args.Flag("restart"), "Finish the recording before duplicating a shot profile.", cancellation);
                     RequireStopped();
-                    var duplicateSourceId = args.Id();
-                    var copy = RequirePlugin().DuplicateProfile(duplicateSourceId, args.Text("name"));
+                    var copy = RequirePlugin().DuplicateProfile(duplicateSourceId, name);
                     var sourceSettings = duplicateSourceId == _settingsProfile ? _settings : _settingsStore.Load(duplicateSourceId);
                     _settingsStore.Save(copy.Id, sourceSettings);
-                    SelectProfile(copy.Id); await RefreshModelsAsync();
-                    if (resume) Start(loadModel: CanResumeWithModel(resumeModel));
+                    await SelectAndResumeAsync(copy.Id, resume, resumeModel, cancellation);
                     _notice = "Shot profile duplicated with its calibrated timing."; return copy.ExportProfile();
                 }
                 case "profileDelete":
@@ -460,8 +455,20 @@ internal sealed partial class DesktopVisionService : IDesktopModule
     private IVisionGamePlugin RequirePlugin() => _plugin ?? throw new InvalidOperationException("Choose a game plugin for this action.");
     internal string OfflineWorkflow(string role) => _installedPlugins?.WorkflowPath(RequirePlugin().Id, role)
         ?? throw new InvalidOperationException("Choose an installed training plugin.");
-    private bool CanResumeWithModel(bool resumeModel) =>
-        resumeModel && (_profile?.CreateLivePredictor(_settings) is not null || _settings.ModelManifestPath.Length != 0);
+    private Guid RequireSavedProfile(Guid id) => RequirePlugin().Profiles.Any(profile => profile.Id == id)
+        ? id : throw new InvalidOperationException("That shot profile is no longer available. Choose a saved profile.");
+
+    private async Task SelectAndResumeAsync(Guid id, bool resume, bool resumeModel, CancellationToken cancellation)
+    {
+        SelectProfile(id);
+        int selectedVersion = _version;
+        await RefreshModelsAsync();
+        if (!resume) return;
+        // Stop can run while model files are being read. Never start a new
+        // capture on behalf of a request the user already stopped.
+        CheckOperation(selectedVersion, cancellation);
+        Start(loadModel: resumeModel, resumingProfile: true);
+    }
 
     private async Task<(bool Resume, bool ResumeModel)> PrepareRestartIfRunningAsync(int version, bool restartRequested,
         string activeRecordingError, CancellationToken cancellation)
@@ -511,12 +518,36 @@ internal sealed partial class DesktopVisionService : IDesktopModule
         _settings = loaded;
     }
     private void SaveSettings() { _settings.Validate(); _settingsStore.Save(_settingsProfile, _settings); _runtime()?.ConfigureVision(_settings); }
-    private async Task RefreshModelsAsync()
+    private Task<VisionModelLibrarySnapshot> DiscoverModelsAsync(VisionSettings context) => Task.Run(() =>
     {
-        var context = _settings;
-        var found = await Task.Run(() => _library.Discover(context));
-        if (_disposed || context != _settings) return;
-        _models = found.Models.ToArray(); _modelErrors = found.Errors.ToArray(); _modelScanComplete = true;
+#if STUDIO_PLAYBACK_FIXTURE
+        PlaybackFixture.WaitForModelScan();
+#endif
+        return _library.Discover(context);
+    });
+    private async Task RefreshModelsAsync(bool background = false)
+    {
+        int request = ++_modelScanRequest;
+        try
+        {
+            while (!_disposed && request == _modelScanRequest)
+            {
+                var context = _settings;
+                var found = await DiscoverModelsAsync(context);
+                if (_disposed || request != _modelScanRequest) return;
+                // Source identity and live timing corrections do not change model
+                // compatibility. Only repeat validation if its actual inputs changed.
+                if (found.Models.Count != 0 && !VisionModelLibrary.SameCriteria(context, _settings)) continue;
+                _models = found.Models.ToArray(); _modelErrors = found.Errors.ToArray(); _modelScanComplete = true;
+                return;
+            }
+        }
+        catch (Exception) when (background)
+        {
+            if (_disposed || request != _modelScanRequest) return;
+            _modelErrors = ["The model library could not be read. Use Refresh models to try again."];
+            _modelScanComplete = true;
+        }
     }
     private static string SourceId(CaptureSource source) => source.Hwnd.ToInt64().ToString("x") + "-" + source.ProcessId;
     private static string ModelId(VisionModelLibraryEntry model) => Path.GetFileName(Path.GetDirectoryName(model.ManifestPath))!;
@@ -574,7 +605,7 @@ internal sealed partial class DesktopVisionService : IDesktopModule
         _notice = "Live assistance is on.";
     }
 
-    private void Start(bool loadModel)
+    private void Start(bool loadModel, bool resumingProfile = false)
     {
         if (_trainingJob.Running) throw new InvalidOperationException("Stop the offline training job before starting gameplay capture.");
         RequireStopped(); RefreshSources();
@@ -582,6 +613,9 @@ internal sealed partial class DesktopVisionService : IDesktopModule
         var source = _direct ? null : SelectedSource();
         _settings = _settings with { CaptureSourceKey = _direct ? DirectSourceId : WindowSourceKey(_selectedSourceId) };
         var predictor = _profile?.CreateLivePredictor(_settings);
+        // Probe once and transfer that predictor to the session. An untrained
+        // profile may still resume the preview without enabling analysis.
+        if (resumingProfile && predictor is null && _settings.ModelManifestPath.Length == 0) loadModel = false;
         if (loadModel && predictor is null)
         {
             var plugin = RequirePlugin();

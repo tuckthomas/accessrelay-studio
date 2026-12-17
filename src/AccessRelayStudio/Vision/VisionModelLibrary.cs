@@ -21,6 +21,15 @@ internal sealed class VisionModelLibrary
     internal VisionModelLibrary(string? directory = null) => DirectoryPath = Path.GetFullPath(directory ?? Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AccessRelayStudio", "Vision", "Models"));
 
+    // These are the criteria used by ReadInstalled and CheckArmingEvidence.
+    // Discovery describes compatibility. Loading a model still verifies its files.
+    internal static bool SameCriteria(VisionSettings first, VisionSettings second) =>
+        first.AnimationProfile == second.AnimationProfile && first.CameraView == second.CameraView &&
+        first.TrainingCapture.EvidenceMode == second.TrainingCapture.EvidenceMode && first.Crop == second.Crop &&
+        first.PreprocessingBackend == second.PreprocessingBackend && first.ExecutionProvider == second.ExecutionProvider &&
+        first.MinimumConfidence == second.MinimumConfidence && first.MaximumUncertaintyMs == second.MaximumUncertaintyMs &&
+        first.MaximumFrameAgeMs == second.MaximumFrameAgeMs;
+
     // Hashing potentially large weights belongs on a worker, at import/manual refresh, never a UI status poll.
     internal VisionModelLibrarySnapshot Discover(VisionSettings settings)
     {

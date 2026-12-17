@@ -5,6 +5,16 @@ import type { GameUiDescriptor, GameUiHost, GameUiModule } from './api';
 type Entry = { module?: GameUiModule; error?: string; retry?: () => void };
 const Context = React.createContext<Record<string, Entry>>({});
 const cache = new Map<string, Promise<GameUiModule>>();
+
+// Studio and add-on integration tests bind the same controls and React instance.
+// Loading the registry alone must not open the trainer or preview bundles.
+export async function loadGameUiHost(): Promise<GameUiHost> {
+  const [{ GameplayPreview }, { ControllerTrainer }] = await Promise.all([
+    import('../components/GameplayPreview'), import('../ControllerTrainer'),
+  ]);
+  return { apiVersion: 1, React, ui, GameplayPreview, ControllerTrainer };
+}
+
 function load(descriptor: GameUiDescriptor) {
   let pending = cache.get(descriptor.uiModule);
   if (!pending) {
@@ -12,10 +22,9 @@ function load(descriptor: GameUiDescriptor) {
       const url = new URL(descriptor.uiModule);
       if (url.origin !== 'https://plugins.accessrelay.test' || !url.pathname.startsWith('/plugins/') || url.search || url.hash)
         throw new Error('The plugin interface must be a checked, installed Studio resource.');
-      const [entry, { GameplayPreview }, { ControllerTrainer }] = await Promise.all([
-        import(/* @vite-ignore */ url.href), import('../components/GameplayPreview'), import('../ControllerTrainer'),
+      const [entry, gameUiHost] = await Promise.all([
+        import(/* @vite-ignore */ url.href), loadGameUiHost(),
       ]);
-      const gameUiHost: GameUiHost = { apiVersion: 1, React, ui, GameplayPreview, ControllerTrainer };
       if (typeof entry.createPlugin !== 'function') throw new Error('The plugin has no compatible interface entry point.');
       const module = entry.createPlugin(gameUiHost) as GameUiModule;
       if (!module || typeof module.VisionWorkspace !== 'function') throw new Error('The plugin has no compatible training workspace.');
