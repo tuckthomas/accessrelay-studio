@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { desktop, isDesignPreview } from './api';
 import type { StudioState, StudioStatus } from './api';
-import { Badge, Button, DiscardDialog, Icon, Modal, Notice, hasUnsavedChanges, subscribeUnsavedChanges } from './ui';
+import { Button, DiscardDialog, Icon, Modal, Notice, hasUnsavedChanges, subscribeUnsavedChanges } from './ui';
 import { WorkspacePage } from './pages/WorkspacePage';
 import type { GameAddonDescriptor } from './pages/GameAddonPage';
 import { AnnouncementContext, LiveAnnouncements, useStatusAnnouncements } from './announcements';
@@ -35,6 +35,16 @@ function TraceCommit() {
 
 export function App() {
   const [navigationRequest, setNavigationRequest] = useState(0);
+  const [collapsedNav, setCollapsedNav] = useState(() =>
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(max-width: 1080px)').matches);
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const media = window.matchMedia('(max-width: 1080px)');
+    const update = () => setCollapsedNav(media.matches);
+    update();
+    media.addEventListener('change', update);
+    return () => media.removeEventListener('change', update);
+  }, []);
   const [theme, setTheme] = useState<Theme>(currentTheme);
   useEffect(() => {
     const imported = () => { initializeTheme(); setTheme(currentTheme()); };
@@ -127,7 +137,8 @@ export function App() {
   }, []);
   const controllerCommand = useCallback((action: string, args?: any) => invoke('controller.' + action, args), [invoke]);
   const visionCommand = useCallback((action: string, args?: any) => invoke('vision.' + action, args), [invoke]);
-  const voiceCommand = useCallback((action: string, args?: any) => invoke('voice.' + action, args), [invoke]);
+  // The voice page reports command errors inline, including live setting changes.
+  const voiceCommand = useCallback((action: string, args?: any) => desktop.command('voice.' + action, args), []);
   const appCommand = useCallback((action: string, args?: any) => invoke('app.' + action, args), [invoke]);
   const stopAll = useCallback(async () => {
     setStopMessage('');
@@ -173,13 +184,13 @@ export function App() {
         const isActive = page === item.id || (item.id === 'marketplace' && page === 'gameAddon');
         return <Button variant="unstyled" type="button" key={item.id}
           className={'nav-item' + (isActive ? ' active' : '')} onClick={() => navigate(item.id)}
-          aria-label={item.label} aria-current={isActive ? 'page' : undefined} title={item.label}>
+          aria-label={item.label} aria-current={isActive ? 'page' : undefined} title={collapsedNav ? item.label : undefined}>
           <Icon name={item.icon} size={21} /><span>{item.label}</span>{isActive && <span className="nav-active-mark" />}
         </Button>;
       })}</nav>
       <div className="sidebar-bottom">
         <Button variant="unstyled" type="button" className={'nav-item' + (page === 'settings' ? ' active' : '')} onClick={() => navigate('settings')}
-          aria-current={page === 'settings' ? 'page' : undefined} aria-label="Settings" title="Settings"><Icon name="settings" size={21} /><span>Settings</span></Button>
+          aria-current={page === 'settings' ? 'page' : undefined} aria-label="Settings" title={collapsedNav ? 'Settings' : undefined}><Icon name="settings" size={21} /><span>Settings</span></Button>
       </div>
     </aside>
     <div className="app-content">
@@ -189,7 +200,6 @@ export function App() {
           {page === 'gameAddon' && <><Icon name="chevronRight" size={15} /><span>Add-Ons</span></>}
           <Icon name="chevronRight" size={15} /><strong>{currentLabel}</strong></div>
         <div className="topbar-actions">
-          <Badge>Beta</Badge>
           {page === 'workspace' && state.settings?.nativeHome && <Button onClick={() => {
             void appCommand('nativeHome').catch(() => {});
           }}>Player Home</Button>}
@@ -237,7 +247,7 @@ export function App() {
     <SwitchNavigation controller={state.controller || {}} status={controllerStatus} command={controllerCommand}
       showLauncher={false} openRequest={navigationRequest} />
     {error && <div className="toast"><Notice tone="danger" announce={false}><div className="row"><span>{error}</span>
-      <Button variant="ghost" className="icon-button" aria-label="Dismiss message" onClick={() => setError('')}><Icon name="x" size={16} /></Button></div></Notice></div>}
+      <Button variant="dismiss" className="icon-button" aria-label="Dismiss message" onClick={() => setError('')}><Icon name="x" size={16} /></Button></div></Notice></div>}
     <DiscardDialog open={pendingPage !== null} onKeep={() => setPendingPage(null)} onDiscard={() => { if (pendingPage) setPage(pendingPage); setPendingPage(null); }} />
     <Modal open={closeRequested} onClose={() => { if (!closing) setCloseRequested(false); }} title="Close Studio and discard unsaved work?"
       description="There are edits or controller recordings that have not been saved. Keep editing to save them before you close."

@@ -159,13 +159,17 @@ internal sealed class DesktopVoiceService : IDesktopModule
                     _message = "Voice route saved. Nothing is recording or transmitting until you start it.";
                     return null;
                 case "modelSelect":
+                    var newModel = FindModel(args.Text("id"));
+                    StopPreviewForVoiceChange();
                     RequireStopped();
-                    _selectedModelId = FindModel(args.Text("id")).SelectionKey ?? "builtin";
+                    _selectedModelId = newModel.SelectionKey ?? "builtin";
                     if (SelectedProfile is { } profile && (profile.Effects is null) != SelectedModel.UsesReference)
                         _selectedProfileId = null;
                     SaveSelection(); return null;
                 case "profileSelect": await SelectProfileAsync(args.Id()); return null;
-                case "profileClear": RequireStopped(); _selectedProfileId = null; _selectedModelId = "builtin"; SaveSelection(); return null;
+                case "profileClear":
+                    StopPreviewForVoiceChange();
+                    RequireStopped(); _selectedProfileId = null; _selectedModelId = "builtin"; SaveSelection(); return null;
                 case "start": await StartAsync(); return null;
                 case "commandsSave":
                 {
@@ -240,10 +244,13 @@ internal sealed class DesktopVoiceService : IDesktopModule
                     ReloadProfiles(); _message = "Voice settings saved."; return null;
                 case "profileSaveEffects":
                     RequireIdle();
-                    if (_session.Status.IsRunning && SelectedModel.UsesReference)
-                        throw new InvalidOperationException("Stop the reference voice before switching to built-in effects.");
                     var effects = args.TryGetProperty("settings", out var value) ? ReadSettings(value) : _settings;
                     string name = ValidName(args.Text("name"));
+                    if (_session.Status.IsRunning && SelectedModel.UsesReference)
+                    {
+                        StopPreviewForVoiceChange();
+                        RequireStopped();
+                    }
                     if (Guid.TryParse(args.Text("id"), out Guid effectsId))
                     {
                         if (FindProfile(effectsId).Effects is null) throw new InvalidDataException("Choose a built-in effects profile to update.");
@@ -376,6 +383,16 @@ internal sealed class DesktopVoiceService : IDesktopModule
         _message = _session.Status.Message;
     }
 
+    private bool StopPreviewForVoiceChange()
+    {
+        RequireIdle();
+        if (_destination != "headphones" || !_session.Status.IsRunning) return false;
+        // Only stop local monitoring. Voice commands and a virtual mic can be in use independently.
+        _session.Stop();
+        _message = "Preview stopped.";
+        return true;
+    }
+
     private async Task SelectProfileAsync(Guid id)
     {
         RequireIdle();
@@ -384,13 +401,13 @@ internal sealed class DesktopVoiceService : IDesktopModule
             : _models.FirstOrDefault(item => item.UsesReference && ModelId(item) == _selectedModelId)
                 ?? _models.FirstOrDefault(item => item.UsesReference);
         if (model is null) throw new InvalidOperationException("No installed reference-voice model is available. The saved profile is retained.");
+        bool stoppedPreview = StopPreviewForVoiceChange();
         if (_session.Status.IsRunning)
         {
             if (SelectedModel.UsesReference != model.UsesReference)
                 throw new InvalidOperationException("Stop voice before switching between built-in effects and a reference model.");
             if (model.UsesReference)
             {
-                if (_destination == "headphones") throw new InvalidOperationException("Stop the live preview before changing its voice.");
                 await RunAsync("switch", $"Loading {profile.Name}…", token => _session.SwitchVirtualProfileAsync(model, profile, token));
             }
         }
@@ -398,7 +415,7 @@ internal sealed class DesktopVoiceService : IDesktopModule
         var profileSettings = profile.Effects ?? profile.Processing ?? new VoiceSettings(VoicePreset.Clean, 0, 0, false);
         _settings = profileSettings with { Muted = _settings.Muted };
         _session.SetSettings(EffectiveSettings()); SaveSelection();
-        _message = "Voice profile selected.";
+        if (!stoppedPreview) _message = _session.Status.Message;
     }
 
     private async Task LoadClipAsync(string path, string? displayName = null)

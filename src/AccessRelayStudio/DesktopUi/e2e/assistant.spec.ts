@@ -13,7 +13,7 @@ test('assistant access is explicit and drafts require review before inactive app
   });
   await page.getByRole('checkbox', { name: 'Allow configuration drafts', exact: true }).check();
   await page.getByRole('button', { name: 'Enable assistant access', exact: true }).click();
-  await expect(page.getByText('Access enabled', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Revoke assistant access', exact: true })).toBeEnabled();
   await page.evaluate(async () => {
     const api = await import('/src/api.ts' as string);
     api.previewState.settings.assistant.drafts = [{ id: 'fixture-draft', profileName: 'Everyday setup',
@@ -33,6 +33,6 @@ test('assistant access is explicit and drafts require review before inactive app
   await page.getByRole('button', { name: 'Undo last assistant change', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Undo last assistant change', exact: true })).toBeDisabled();
   await page.getByRole('button', { name: 'Revoke assistant access', exact: true }).click();
-  await expect(page.getByText('Access off', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Revoke assistant access', exact: true })).toBeDisabled();
   expect(await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth)).toBe(false);
 });

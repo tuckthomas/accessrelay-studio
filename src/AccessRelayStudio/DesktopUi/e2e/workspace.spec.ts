@@ -99,3 +99,22 @@ test('nested workspace resource tiles stay visually distinct from their parent c
   const darkTileBg = await tile.evaluate(el => getComputedStyle(el).backgroundColor);
   expect(darkTileBg).not.toBe(darkParentBg);
 });
+test('sidebar nav suppresses duplicate title tooltips when expanded and keeps focus halo clear of sibling pills', async ({ page }) => {
+  await page.setViewportSize({ width: 1200, height: 900 });
+  await page.goto('/');
+  const workspace = page.getByRole('complementary', { name: 'Main navigation' }).getByRole('button', { name: 'Workspace', exact: true });
+  const controller = page.getByRole('complementary', { name: 'Main navigation' }).getByRole('button', { name: 'Controller', exact: true });
+  await expect(controller).not.toHaveAttribute('title');
+  await workspace.focus();
+  await page.keyboard.press('Tab');
+  await expect(controller).toBeFocused();
+  const [wsBox, ctrlBox, sidebarBox] = await Promise.all([
+    workspace.boundingBox(),
+    controller.boundingBox(),
+    page.locator('.sidebar').boundingBox()
+  ]);
+  expect(ctrlBox!.y - (wsBox!.y + wsBox!.height)).toBeGreaterThanOrEqual(10);
+  expect((sidebarBox!.x + sidebarBox!.width) - (ctrlBox!.x + ctrlBox!.width)).toBeGreaterThanOrEqual(15);
+  await page.setViewportSize({ width: 960, height: 760 });
+  await expect(controller).toHaveAttribute('title', 'Controller');
+});

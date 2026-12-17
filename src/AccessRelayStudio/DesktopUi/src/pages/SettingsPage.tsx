@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Badge, Button, Card, Field, Icon, Notice, SectionHeader, Select, SelectOption, type PageProps } from '../ui';
+import { Button, Card, Field, Icon, Notice, SectionHeader, Select, SelectOption, type PageProps } from '../ui';
 import { DiagnosticsPanel } from './DiagnosticsPanel';
 import { AssistantPanel } from './AssistantPanel';
 
@@ -8,9 +8,9 @@ export function SettingsPage({ state, command, openSwitchNavigation }: PageProps
   const run = async (action: string) => { setBusy(action); setResult(''); try { const value = await command(action); setResult(typeof value === 'string' ? value : value?.message || 'Done.'); } catch {} finally { setBusy(''); } };
   const driver = state.driverAvailable ?? state.controller?.driverAvailable;
   return <div className="page-stack">
-    <SectionHeader eyebrow="Keep things in order" title="Studio settings" description="Manage the local pieces that keep your workspace running." />
+    <SectionHeader title="Studio settings" />
     <div className="split-grid">
-      <Card title="Virtual devices" description="Connect your controller and microphone to other Windows applications." actions={<Badge tone={driver ? 'success' : 'warning'}>{driver ? 'Driver ready' : 'Setup needed'}</Badge>}>
+      <Card title="Virtual devices" description="Connect your controller and microphone to other Windows applications.">
         <div className="stack"><p className="subtle">{driver ? 'The virtual device driver is installed. Controller and voice output can start from their workspaces.' : 'Install the bundled driver once to enable virtual controller and microphone output. Windows will show its administrator approval prompt.'}</p>
           <div className="row">{!driver && <Button variant="primary" busy={busy === 'installDriver'} onClick={() => void run('installDriver')}><Icon name="download" size={17} />Install device driver</Button>}
             <Button busy={busy === 'probeOutput'} onClick={() => void run('probeOutput')}><Icon name="refresh" size={17} />Check controller output</Button></div>

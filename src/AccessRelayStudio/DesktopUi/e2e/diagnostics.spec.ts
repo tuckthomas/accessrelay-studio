@@ -17,7 +17,7 @@ test('diagnostic preview is keyboard accessible and consent is reset on Escape',
   await expect(details).toBeFocused();
   await page.keyboard.press('Enter');
   await expect(dialog.getByLabel('Report contents')).toBeVisible();
-  await expect(dialog.getByLabel('Report contents')).toContainText('"schema": 1');
+  await expect(dialog.getByLabel('Report contents')).toContainText('"schema": 2');
   await expect(dialog.getByRole('button', { name: 'Open email draft' })).toBeDisabled();
   const consent = dialog.getByRole('checkbox', { name: 'Include this report in an email' });
   await expect(consent).not.toBeChecked();

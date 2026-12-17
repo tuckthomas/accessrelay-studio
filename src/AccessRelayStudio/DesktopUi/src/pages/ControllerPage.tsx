@@ -44,7 +44,8 @@ export function ControllerPage({ state, status, command }: PageProps) {
       <Select value={live.selectedDeviceId ?? state.selectedDeviceId ?? ''} disabled={!!live.coPilot?.enabled} aria-label="Input controller" onValueChange={selectionValue => perform('deviceSelect', { id: selectionValue })}>
         <SelectOption value="">Choose a controller</SelectOption>{live.coPilot?.enabled && !devices.some((device: any) => device.id === live.selectedDeviceId) && <SelectOption value={live.selectedDeviceId}>Primary controller unavailable</SelectOption>}{devices.map((device: any) => <SelectOption key={device.id} value={device.id}>{device.name}</SelectOption>)}</Select>
       <Button variant="ghost" className="icon-button" busy={busy === 'deviceRefresh'} title="Refresh controllers" aria-label="Refresh controllers" onClick={() => perform('deviceRefresh')}><Icon name="refresh" size={18} /></Button></div>
-      <Badge tone={live.connected ? 'success' : 'neutral'}>{live.connected ? 'Input connected' : 'No input'}</Badge><div className="split-divider" />
+      {!live.connected && (live.selectedDeviceId || state.selectedDeviceId) && <span role="status">Controller disconnected</span>}
+      <div className="split-divider" />
       {live.outputActive && <Toggle label="Run scripts" checked={!!live.scriptsEnabled} disabled={!!busy || !live.connected || !!live.training || !!live.recording?.isRecording} onChange={enabled => perform('scriptsSet', { enabled })} />}
       <Button active={!!live.outputActive} aria-busy={connectingOutput || undefined} disabled={!live.outputActive && !connectingOutput && (!!busy || !live.connected || !!live.training || !!live.recording?.isRecording)}
         onClick={() => live.outputActive || connectingOutput ? perform('outputStop') : perform('scriptsSet', { enabled: true })}><Icon name="power" size={17} />{live.outputActive ? 'Stop controller' : connectingOutput ? 'Cancel connection' : 'Start controller'}</Button>
@@ -81,14 +82,27 @@ function StickyInput({ state, status, command }: PageProps) {
     if (!dirty) { setSelected(JSON.parse(saved)); setBaseline(saved); }
   }, [saved]);
   const locked = busy || status.training || status.recording?.isRecording || !!status.recording?.pending;
-  return <Card title="Sticky buttons" description="Press once to hold a control, then press again to release it. These choices are saved with this controller profile.">
+  const controls = (state.controls ?? []).filter((control: { id: string }) => !/^(small|large)/.test(control.id)) as { id: string; label: string }[];
+  const groups = [
+    { name: 'D-pad', controls: controls.filter(c => /^dpad/i.test(c.id)) },
+    { name: 'Face buttons', controls: controls.filter(c => /^[abxy]$/.test(c.id)) },
+    { name: 'Bumpers and triggers', controls: controls.filter(c => /Bumper$|Trigger$/.test(c.id)) },
+    { name: 'Sticks and menus', controls: controls.filter(c => /Stick$|^menu$|^view$/.test(c.id)) },
+  ];
+  return <Card title="Sticky buttons" description="Press once to hold a control. Press again to release it.">
     <div className="stack">
-      <p className="subtle">Choose buttons or triggers below. Selected triggers switch between fully pressed and released. Paddles keep their usual mappings.</p>
-      <p className="subtle">Stop everything, a disconnection, or changing profiles clears held controls. Release a control before pressing it again. Sequences can override sticky output; recordings capture unmodified physical input. A sticky shoot button prevents arming vision assistance.</p>
-      <div className="field-grid">{(state.controls || []).filter((control: any) => !/^(small|large)/.test(control.id)).map((control: any) =>
-        <Toggle key={control.id} label={control.label} checked={selected.includes(control.id)} disabled={locked} onChange={checked => {
-          setSelected(value => checked ? [...value, control.id] : value.filter(id => id !== control.id)); setMessage('');
-        }} />)}</div>
+      <div className="sticky-controls">{groups.map(group => group.controls.length > 0 &&
+        <fieldset key={group.name}><legend>{group.name}</legend>
+          {group.controls.map(control => <Toggle key={control.id} label={control.label} checked={selected.includes(control.id)} disabled={locked} onChange={checked => {
+            setSelected(value => checked ? [...value, control.id] : value.filter(id => id !== control.id)); setMessage('');
+          }} />)}
+        </fieldset>)}</div>
+      <details className="sticky-help">
+        <summary>How sticky controls work</summary>
+        <p>These settings apply to this profile. Triggers switch between fully pressed and released. Paddles keep their usual mappings.</p>
+        <p>Stop everything, disconnecting, or changing profiles releases held controls. Release a control before pressing it again.</p>
+        <p>Sequences can override sticky output. Recordings capture physical input. A sticky shoot button prevents arming vision assistance.</p>
+      </details>
       {error && <Notice tone="danger">{error}</Notice>}{message && <Notice tone="success">{message}</Notice>}
       <div className="row"><Button variant="primary" busy={busy} disabled={!dirty || locked} onClick={async () => {
         const controls = [...selected].sort(); setBusy(true); setError('');
@@ -110,7 +124,7 @@ function SmoothingInput({ state, status, command }: PageProps) {
   const locked = busy || status.training || status.recording?.isRecording || !!status.recording?.pending;
   return <Card title="Tremor smoothing" description="Soften small changes in manual stick movement. Both sticks are unfiltered by default.">
     <div className="stack"><p className="subtle">Higher values smooth more and add response delay. At the selected time constant, output covers about 63% of a sudden movement; allow about three times that value to reach 95%. Returning to the deadzone is immediate. Script output is not smoothed.</p>
-      <div className="field-grid">{(['left', 'right'] as const).map(side => <Field key={side} label={side === 'left' ? 'Left stick smoothing' : 'Right stick smoothing'}
+      <div className="form-grid">{(['left', 'right'] as const).map(side => <Field key={side} label={side === 'left' ? 'Left stick smoothing' : 'Right stick smoothing'}
         hint={settings[side + 'TimeConstantMs'] === 0 ? 'Off' : settings[side + 'TimeConstantMs'] + ' ms time constant'}>
         <Slider type="range" min={0} max={100} step={1} value={settings[side + 'TimeConstantMs']} disabled={locked}
           onChange={event => { setSettings((value: any) => ({ ...value, [side + 'TimeConstantMs']: Number(event.target.value) })); setMessage(''); }} />
@@ -177,7 +191,7 @@ function MappingEditor({ state, status, command, openScript }: PageProps & { ope
       return <Button variant="unstyled" type="button" key={control} className={'binding-item' + (selected === control ? ' selected' : '')} aria-label={item.label + ': ' + (item.enabled ? scriptName(item) : 'Disabled')} aria-pressed={selected === control} onClick={() => chooseControl(control)}>
         <span className="control-glyph">{controlGlyph(control)}</span><span className="binding-copy"><strong>{item.label}</strong><small>{item.enabled ? scriptName(item) : 'Disabled'}</small></span></Button>;
     })}</div></div>)}</div></Card></div>
-    <Card className="mapping-editor"><div className="editor-heading"><span className="control-glyph">{controlGlyph(selected)}</span><div><p className="eyebrow">Edit this control</p><h2>{binding.label}</h2></div></div><div className="stack">
+    <Card className="mapping-editor"><div className="editor-heading"><span className="control-glyph">{controlGlyph(selected)}</span><h2>{binding.label}</h2></div><div className="stack">
       <Field label="What should it do?" hint={draft.script === 'passthrough' ? "Keep this control's usual behavior." : 'Run this script when the control is pressed.'}><Select value={selectedScript} disabled={status.training} onValueChange={selectionValue => { const [script, id] = selectionValue.split(':'); setDraft({ ...draft, script, recordingId: null, luaScriptId: script === 'lua' ? id : null }); setMessage(''); }}>
         {(state.scripts || []).filter((item: any) => item.id === 'passthrough').map((item: any) => <SelectOption key={item.id} value={item.id}>{item.label}</SelectOption>)}
         {!!profile.luaScripts?.length && <optgroup label="Your Lua scripts">{profile.luaScripts.map((item: any) => <SelectOption key={item.id} value={'lua:' + item.id}>{item.name}</SelectOption>)}</optgroup>}</Select></Field>

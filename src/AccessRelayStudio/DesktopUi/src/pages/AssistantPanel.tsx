@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Select, SelectOption, Textarea, Badge, Button, Card, Field, Modal, Notice, Toggle } from '../ui';
+import { Select, SelectOption, Textarea, Button, Card, Field, Modal, Notice, Toggle } from '../ui';
 import { isDesignPreview } from '../api';
 
 export function AssistantPanel({ initial, command }: { initial: any; command: (action: string, args?: any) => Promise<any> }) {
@@ -23,8 +23,7 @@ export function AssistantPanel({ initial, command }: { initial: any; command: (a
     finally { setBusy(''); }
   };
   const access = panel?.access;
-  return <Card className="assistant-panel" title="Assistant access" description="Let an MCP assistant inspect Studio, suggest reversible changes and help review local training work."
-    actions={<Badge tone={access?.enabled ? 'success' : 'neutral'}>{access?.enabled ? 'Access enabled' : 'Access off'}</Badge>}>
+  return <Card className="assistant-panel" title="Assistant access" description="Let an MCP assistant inspect Studio, suggest reversible changes and help review local training work.">
     <div className="stack">
       {isDesignPreview && <Notice>Design preview: assistant controls and drafts are sample interface data. No MCP bridge is running.</Notice>}
       <p className="subtle">Access starts off each time Studio opens. Your assistant client can share returned information with its own AI provider. This connection exposes no raw audio or screenshots and cannot activate controllers, capture, speech or models.</p>

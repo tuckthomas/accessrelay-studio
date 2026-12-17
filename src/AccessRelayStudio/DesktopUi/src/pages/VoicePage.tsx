@@ -3,7 +3,7 @@ import type { CSSProperties, KeyboardEvent, PointerEvent } from 'react';
 import { VoiceCommands } from '../VoiceCommands';
 import { VoiceEffectsPanel } from '../VoiceEffectsPanel';
 import { useLiveVoiceSettings } from '../useLiveVoiceSettings';
-import { Select, SelectOption, Input, Slider, ActionMenu, ActionMenuItem, Badge, Button, Card, ConfirmDialog, DiscardDialog, EmptyState, Field, Icon, Meter, Modal, Notice, SectionHeader, Tabs, Toggle, hasUnsavedChanges, useUnsavedChanges, type PageProps } from '../ui';
+import { Select, SelectOption, Input, Slider, ActionMenu, ActionMenuItem, Button, Card, ConfirmDialog, DiscardDialog, EmptyState, Field, Icon, Meter, Modal, Notice, SectionHeader, Tabs, Toggle, hasUnsavedChanges, useUnsavedChanges, type PageProps } from '../ui';
 
 const presets = [{ id: 'clean', label: 'Natural', detail: 'Uncolored and clear' }, { id: 'warm', label: 'Warm', detail: 'Soft and rounded' },
   { id: 'bright', label: 'Bright', detail: 'Crisp and present' }, { id: 'deep', label: 'Deep', detail: 'A fuller tone' }, { id: 'radio', label: 'Radio', detail: 'Focused and compact' }];
@@ -98,7 +98,7 @@ export function VoicePage({ state = {}, status: liveStatus, command }: PageProps
 
   return <div className="page-stack voice-page">
     <style>{voiceCss}</style>
-    <SectionHeader eyebrow="YOUR VOICE" title="Make yourself heard." description="A voice you choose. A route you control. Everything stays on your PC."
+    <SectionHeader title="Voice"
       actions={<Button onClick={() => void run('refreshDevices')} disabled={blocked}><Icon name="refresh" size={17} />Refresh devices</Button>} />
     <Tabs ariaLabel="Voice workspace" value={tab} onChange={changeTab} items={[{ id: 'live', label: 'Live voice' }, { id: 'library', label: 'Your voices', count: profiles.length }, { id: 'commands', label: 'Voice commands' }]} />
     {tab === 'commands' && <VoiceCommands state={state} status={status} command={command} />}
@@ -122,13 +122,12 @@ export function VoicePage({ state = {}, status: liveStatus, command }: PageProps
             <SelectOption value="">Custom built-in effects</SelectOption>{profiles.map(profile => <SelectOption key={profile.id} value={profile.id}>{profile.name}{profile.kind === 'reference' ? ' · Reference' : ''}</SelectOption>)}
           </Select></Field>
           <Button variant="ghost" onClick={() => changeTab('library')}><Icon name="audio" size={17} />Browse your voice library</Button>
-          {neural && <Field label="Reference model" hint={model.description}><Select aria-label="Reference voice model" value={state.selectedModelId || ''} disabled={routeLocked}
+          {neural && <Field label="Reference model" hint={model.description}><Select aria-label="Reference voice model" value={state.selectedModelId || ''} disabled={blocked || (isRunning && route.destination !== 'headphones')}
             onValueChange={selectionValue => { const id = selectionValue; transition(() => { void run('modelSelect', { id }); }, ['effects']); }}>{models.filter(item => item.usesReference).map(item => <SelectOption key={item.id} value={item.id}>{item.name}</SelectOption>)}</Select></Field>}
         </Card>
 
         <Card className="voice-output-card">
-          <div className="voice-output-heading"><span className="voice-large-icon"><Icon name={isRunning ? 'audio' : 'waves'} size={34} /></span>
-            {isRunning && <Badge tone="success">Voice is live</Badge>}</div>
+          <div className="voice-output-heading"><span className="voice-large-icon"><Icon name={isRunning ? 'audio' : 'waves'} size={34} /></span></div>
           <h2>{selected?.name || 'Your natural voice, refined.'}</h2>
           <p className="muted">{neural ? 'A local reference model shapes your speech using the voice you saved.' : 'Use a little warmth, clarity or character. You decide how much.'}</p>
           <div className="voice-meter-pair"><Meter label="Microphone input" value={level(status.inputPeak)} /><Meter label="Processed output" value={level(status.outputPeak)} /></div>
@@ -153,7 +152,7 @@ export function VoicePage({ state = {}, status: liveStatus, command }: PageProps
             <Button active={!settings.muted} disabled={blocked} onClick={() => live.update({ muted: !settings.muted })}>
               <Icon name="volume" size={18} />{settings.muted ? 'Unmute' : 'Mute'}</Button>
           </div>
-          <p className="voice-session-message" aria-live="polite">{status.message || 'Voice processing is off.'}{isRunning && status.bufferedMilliseconds > 0 ? ` · ${status.bufferedMilliseconds} ms audio queued` : ''}</p>
+          {(!error || status.message !== error) && <p className="voice-session-message" aria-live="polite">{status.message || 'Voice processing is off.'}{isRunning && status.bufferedMilliseconds > 0 ? ` · ${status.bufferedMilliseconds} ms audio queued` : ''}</p>}
         </Card>
       </div>
       <Card title="Voice effects"
@@ -161,14 +160,14 @@ export function VoicePage({ state = {}, status: liveStatus, command }: PageProps
         <VoiceEffectsPanel settings={settings} disabled={blocked} update={live.update} />
       </Card>
     </> : tab === 'library' ? <>
-      <Card className="voice-library-intro"><div><span className="eyebrow">VOICE LIBRARY</span><h2>A collection that sounds like you.</h2>
+      <Card className="voice-library-intro"><div><h2>Create a voice</h2>
         <p className="muted">Save a favorite effects mix, or create a reference voice from a short speech clip.</p></div>
         <div className="voice-library-actions"><Button variant="primary" onClick={importReference} disabled={blocked}><Icon name="plus" size={17} />Create reference voice</Button>
           <Button onClick={() => openEffects(false)} disabled={blocked}><Icon name="sliders" size={17} />Save an effects voice</Button></div></Card>
       {!models.some(item => item.usesReference) && <Notice title="Built-in effects are ready">No reference-voice model is installed in this build. You can prepare and save reference clips now; an installed compatible model is needed to use them.</Notice>}
       {profiles.length ? <div className="voice-library-grid">{profiles.map(profile => <Card key={profile.id} className="voice-library-card">
         <div className="voice-library-card-top"><span className={'voice-profile-avatar ' + (profile.kind === 'reference' ? 'reference' : '')}><Icon name={profile.kind === 'reference' ? 'audio' : 'sliders'} size={25} /></span>
-          {profile.id === state.selectedProfileId && <Badge tone="mint">Selected</Badge>}</div>
+          {profile.id === state.selectedProfileId && <span aria-label="Selected voice" role="img"><Icon name="check" size={18} /></span>}</div>
         <h3>{profile.name}</h3><p className="muted">{profile.kind === 'reference' ? `${seconds(profile.durationMs)} seconds of reference speech` : `${presets.find(preset => preset.id === profile.effects?.preset)?.label || profile.effects?.preset || 'Custom'} built-in effects`}</p>
         <div className="voice-library-card-actions"><Button onClick={() => transition(() => { void execute('profileSelect', async () => { await command('profileSelect', { id: profile.id }); setTab('live'); }); }, ['effects'])} disabled={blocked}>Use this voice<Icon name="arrowRight" size={16} /></Button>
           <ActionMenu label={'More actions for ' + profile.name}>

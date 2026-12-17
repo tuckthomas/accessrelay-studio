@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { getGameMeta } from '../games';
-import { Badge, Button, Card, EmptyState, Field, Icon, Input, Notice, SectionHeader, Select, SelectOption } from '../ui';
+import { Button, Card, EmptyState, Field, Icon, Input, Notice, SectionHeader, Select, SelectOption } from '../ui';
 
 type Entry = {
   id: string;
@@ -211,13 +211,9 @@ export function MarketplacePage({
               {gameGroups.map(group => {
                 const primaryEntry = group.entries.find(e => e.kind === 'training-plugin' || e.kind === 'plugin') || group.entries[0];
                 const single = group.entries.length === 1;
-                const subtitle = single && !primaryEntry.localOnly
-                  ? `${primaryEntry.author} · ${primaryEntry.version}` : primaryEntry.description;
-                const meta = getGameMeta(group.gameId, undefined, subtitle);
+                const meta = getGameMeta(group.gameId);
                 const descriptor = gameDescriptors.find(d => d.id === group.gameId || d.packageId === primaryEntry?.id);
                 const coverUrl = group.entries.find(e => e.coverUrl)?.coverUrl || descriptor?.coverUrl || null;
-                const installedCount = group.entries.filter(e => e.installed).length;
-                const updateEntry = group.entries.find(e => e.installed && e.updateAvailable);
                 const interactivePluginId = resolvePluginId(group.entries, group.gameId);
                 const trainingEntry = group.entries.find(e => e.installed && e.trainingPluginId);
                 const canOpen = Boolean(interactivePluginId && openGameAddon);
@@ -230,19 +226,9 @@ export function MarketplacePage({
                     >
                       {coverUrl
                         ? <img src={coverUrl} alt={`${meta.title} cover art`} />
-                        : <div className="game-cover-fallback" style={{ ['--game-accent' as any]: meta.accent }}><span>{meta.title}</span></div>}
+                        : <div className="game-cover-fallback" style={{ ['--game-accent' as any]: meta.accent }} />}
                       <div className="game-addon-card-overlay">
-                        <div className="game-addon-card-badges">
-                          <Badge tone={updateEntry ? 'warning' : installedCount > 0 ? 'mint' : 'neutral'}>
-                            {updateEntry
-                              ? `Update available · ${updateEntry.version}`
-                              : single
-                                ? (installedCount > 0 ? `Installed · ${primaryEntry.installedVersion || primaryEntry.version}` : 'Available')
-                                : (installedCount > 0 ? `${installedCount} of ${group.entries.length} installed` : `${group.entries.length} available`)}
-                          </Badge>
-                        </div>
                         <h2>{meta.title}</h2>
-                        <p>{meta.subtitle}</p>
                       </div>
                     </div>
 
@@ -255,9 +241,7 @@ export function MarketplacePage({
                               {(!single || entry.name !== meta.title) && <h3 title={entry.name}>{entry.name}</h3>}
                             </div>
                             <div className="game-addon-package-actions">
-                              {entry.installed && !entry.updateAvailable ? (
-                                !single && <Badge tone="mint"><Icon name="check" size={14} />Installed</Badge>
-                              ) : (
+                              {(!entry.installed || entry.updateAvailable) && (
                                 <Button
                                   variant={entry.updateAvailable ? 'secondary' : 'primary'}
                                   disabled={!!busy}
@@ -273,7 +257,11 @@ export function MarketplacePage({
                             </div>
                           </div>
                           <p className="subtle game-addon-package-desc">{entry.description}</p>
-                          {!entry.localOnly && <p className="subtle game-addon-package-meta">{entry.author} · {entry.version} · {entry.license}</p>}
+                          <p className="subtle game-addon-package-meta">{[
+                            !entry.localOnly && entry.author,
+                            entry.installed ? `Installed version ${entry.installedVersion || entry.version}` : entry.version,
+                            !entry.localOnly && entry.license,
+                          ].filter(Boolean).join(' · ')}</p>
                           {entry.nativeCode && (
                             <details className="game-addon-runtime">
                               <summary>Plugin runtime</summary>

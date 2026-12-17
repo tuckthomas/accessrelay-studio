@@ -35,15 +35,30 @@ describe('voice workflows', () => {
     expect(command.mock.calls[1]).toEqual(['start']);
   });
 
-  it('keeps a reference voice preview live until explicitly stopped', async () => {
+  it('keeps a reference voice preview live when no settings are changed', async () => {
     const command = vi.fn().mockResolvedValue(null);
     const state = fixture({ models: [{ id: 'builtin', name: 'Reference model', usesReference: true }] });
     render(<VoicePage state={state} status={{ ...state.status, isRunning: true, message: 'Voice processing is live' }} command={command} />);
-    expect(screen.getByText('Voice is live')).toBeTruthy();
+    expect(screen.getByText('Voice processing is live')).toBeTruthy();
     expect(screen.queryByText(/Reference preview records/)).toBeNull();
     expect(command).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'Stop voice' }));
     await waitFor(() => expect(command).toHaveBeenCalledExactlyOnceWith('stop'));
+  });
+
+  it('accepts one saved voice choice during preview and displays a rejected choice once', async () => {
+    const message = 'That voice profile is no longer available.';
+    const command = vi.fn().mockRejectedValue(new Error(message));
+    const state = fixture({
+      models: [{ id: 'reference-model', name: 'Reference model', usesReference: true }],
+      profiles: [{ id: 'old', name: 'First', kind: 'reference' }, { id: 'new', name: 'Second', kind: 'reference' }],
+      selectedModelId: 'reference-model', selectedProfileId: 'old',
+    });
+    render(<VoicePage state={state} status={{ ...state.status, isRunning: true, message }} command={command} />);
+    selectValue(screen.getByRole('combobox', { name: 'Saved voice profile' }), 'new');
+    await waitFor(() => expect(command).toHaveBeenCalledExactlyOnceWith('profileSelect', { id: 'new' }));
+    await waitFor(() => expect(screen.getAllByText(message)).toHaveLength(1));
+    expect(screen.getByRole('combobox', { name: 'Saved voice profile' }).textContent).toContain('First');
   });
 
   it('shows route errors and never starts output after a failed route save', async () => {

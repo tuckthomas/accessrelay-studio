@@ -4,7 +4,7 @@ import { getGameMeta } from '../games';
 import { useGamePluginRetry, useGamePluginError, useGameVisionWorkspace } from '../game-plugins/registry';
 import type { GameControllerHost } from '../game-plugins/api';
 import type { GameplayWindowControls } from '../components/GameplayPreview';
-import { Badge, Button, Card, DiscardDialog, Field, Icon, Notice, Select, SelectOption, hasUnsavedChanges } from '../ui';
+import { Button, Card, DiscardDialog, Icon, Notice, hasUnsavedChanges } from '../ui';
 
 export interface GameAddonDescriptor {
   gameId: string;
@@ -70,16 +70,12 @@ export function GameAddonPage({
       <div className="game-addon-cover">
         {coverUrl
           ? <img src={coverUrl} alt={`${title} cover art`} />
-          : <div className="game-cover-fallback" style={{ ['--game-accent' as any]: meta.accent }}><span>{title}</span></div>}
+          : <div className="game-cover-fallback" style={{ ['--game-accent' as any]: meta.accent }} />}
         <div className="game-addon-cover-scrim" />
       </div>
       <div className="game-addon-hero-body">
-        <div className="row" style={{ gap: '10px', alignItems: 'center' }}>
-          <Badge tone={installed ? 'mint' : 'neutral'}>{installed ? 'Add-on active' : 'Install required'}</Badge>
-          {session.running && <Badge tone="success">Capture live</Badge>}
-        </div>
         <h1>{title}</h1>
-        <p className="subtle">{meta.subtitle}</p>
+        {session.running && <p role="status">Capture live</p>}
       </div>
     </section>
 

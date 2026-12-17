@@ -99,13 +99,12 @@ export function WorkspacePage({ state, status, command, navigate }: {
       : commandListening ? 'Voice commands are listening' : active.voice ? 'Starting voice…' : unavailable.voice || (state.voice?.prepared === false ? 'Checks your microphone when you turn Voice on.' : 'Voice processing is off') },
   ];
   return <div className="page-stack">
-    <SectionHeader eyebrow="A space for your setup" title="Your workspace" description="Your controller, your voice, your way to play." />
+    <SectionHeader title="Your workspace" />
     {state.settings?.startupError && <Notice tone="danger">{state.settings.startupError}</Notice>}
     <div className="workspace-grid">
       <section className="workspace-hero">
-        <div className="hero-kicker"><Icon name="gamepad" size={20} />Controller workspace</div>
-        <div><h2 className="hero-title">{controller.connected ? 'Your controller. More possibilities.' : 'Start with your controller.'}</h2>
-          <p className="hero-text">{controller.connected ? 'Make a few thoughtful adjustments, or build a setup that does a little more for you.' : 'Connect a gamepad, choose a setup, and make the controls work the way you want.'}</p></div>
+        <div><h2 className="hero-title">{controller.connected ? 'Controller settings' : 'Set up your controller'}</h2>
+          <p className="hero-text">Choose a profile, remap buttons, or adjust stick sensitivity.</p></div>
         <div className="hero-actions"><Button variant="primary" onClick={() => navigate('controller')}><Icon name="gamepad" size={18} />{controller.connected ? 'Open controller' : 'Set up controller'}<Icon name="arrowRight" size={16} /></Button></div>
       </section>
       <Card title="Controls"><div className="session-list">{rows.map(row => <div className="session-item" key={row.id}>

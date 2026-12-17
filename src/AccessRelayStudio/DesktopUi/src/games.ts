@@ -1,11 +1,10 @@
 export type GameMeta = {
   id: string;
   title: string;
-  subtitle: string;
   accent: string;
 };
 
-export function getGameMeta(gameId: string, preferredTitle?: string, preferredSubtitle?: string): GameMeta {
+export function getGameMeta(gameId: string, preferredTitle?: string): GameMeta {
   const cleaned = (preferredTitle || '').trim();
   const label = cleaned || gameId
     .split(/[-_\s]+/)
@@ -19,7 +18,6 @@ export function getGameMeta(gameId: string, preferredTitle?: string, preferredSu
   return {
     id: gameId,
     title: label || 'Game Add-On',
-    subtitle: preferredSubtitle || 'Game-specific scripts, vision add-ons, and presets',
     accent: '#3b82f6',
   };
 }

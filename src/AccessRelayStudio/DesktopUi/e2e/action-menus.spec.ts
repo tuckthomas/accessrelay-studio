@@ -72,7 +72,7 @@ test('voice actions open below when space allows, dismiss outside and support ke
   await expect(menu.getByRole('menuitem', { name: 'Rename', exact: true })).toBeFocused();
   await menu.press('d');
   await expect(menu.getByRole('menuitem', { name: 'Duplicate', exact: true })).toBeFocused();
-  await page.getByRole('heading', { name: 'A collection that sounds like you.' }).click();
+  await page.getByRole('heading', { name: 'Create a voice' }).click();
   await expect(menu).not.toBeVisible();
   await trigger.press('ArrowDown');
   await page.getByRole('menuitem', { name: 'Rename', exact: true }).press('Enter');

@@ -66,7 +66,7 @@ export function Icon({ name, size = 20, className = '' }: { name: string; size?:
   return <Component size={size} strokeWidth={1.75} aria-hidden="true" className={className} />;
 }
 export function Button({ variant = 'secondary', busy = false, active, children, className = '', disabled, ...props }:
-  ButtonHTMLAttributes<HTMLButtonElement> & { variant?: 'primary' | 'secondary' | 'ghost' | 'danger' | 'unstyled'; busy?: boolean; active?: boolean }) {
+  ButtonHTMLAttributes<HTMLButtonElement> & { variant?: 'primary' | 'secondary' | 'ghost' | 'dismiss' | 'danger' | 'unstyled'; busy?: boolean; active?: boolean }) {
   return <button type="button" {...props} data-slot="button" data-state={active === undefined ? undefined : active ? 'on' : 'off'} aria-pressed={active ?? props['aria-pressed']} className={(variant === 'unstyled' ? '' : 'button button-' + variant + ' ') + className}
     disabled={disabled || busy} aria-busy={busy || undefined}>{busy && <Icon name="loader" size={17} className="spin" />}{children}</button>;
 }
@@ -238,7 +238,7 @@ export function Modal({ open, onClose, title, description, children, footer, wid
     <div className={'modal ' + (wide ? 'modal-wide' : '')}>
       <LiveAnnouncements />
       <div className="modal-heading"><div><h2 id={titleId}>{title}</h2>{description && <p id={descriptionId}>{description}</p>}</div>
-        <Button variant="ghost" className="icon-button" aria-label="Close dialog" onClick={onClose}><Icon name="x" /></Button></div>
+        <Button variant="dismiss" className="icon-button" aria-label="Close dialog" onClick={onClose}><Icon name="x" /></Button></div>
       <div className="modal-body">{children}</div>{footer && <div className="modal-footer">{footer}</div>}
     </div></dialog>;
 }
