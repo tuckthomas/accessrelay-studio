@@ -94,7 +94,12 @@ export function App() {
   }, []);
   useEffect(() => {
     const unsubscribe = desktop.subscribe(message => {
-      if (message.type === 'snapshot') setState(message.state);
+      if (message.type === 'snapshot') {
+        // A full snapshot already contains newer status for every workspace.
+        // Drop overrides from the previous tick until the next live update.
+        setStatus({});
+        setState(message.state);
+      }
       if (message.type === 'status') setStatus(message.status);
       if (message.type === 'closeRequested') { setPendingPage(null); setCloseRequested(true); }
     });

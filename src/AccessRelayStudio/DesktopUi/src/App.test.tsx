@@ -29,6 +29,22 @@ async function openMappingDraft() {
   selectValue(await screen.findByLabelText('What should it do?'), 'lua:' + draftScriptId);
 }
 describe('opening workspaces on demand', () => {
+  it('uses a new capture snapshot immediately even after receiving a live status', async () => {
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Live Gameplay', exact: true }));
+    const source = await screen.findByRole('combobox', { name: 'Capture source' }) as HTMLButtonElement;
+    const idle = { session: null, diagnosticRecording: null };
+    emit({ type: 'status', status: { vision: idle } });
+    expect(source.disabled).toBe(false);
+    const recording = { ...idle, diagnosticRecording: { isRecording: true, isFinalized: false } };
+    emit({ type: 'snapshot', state: { ...state, vision: { ...state.vision, status: recording } } });
+    expect(source.disabled).toBe(true);
+    emit({ type: 'status', status: { vision: idle } });
+    expect(source.disabled).toBe(false);
+    emit({ type: 'status', status: { vision: recording } });
+    emit({ type: 'snapshot', state: { ...state, vision: { ...state.vision, status: idle } } });
+    expect(source.disabled).toBe(false);
+  });
   it('handles unmodified F9 once in the editor and releases the shortcut on unmount', async () => {
     const view = render(<App />);
     const button = await screen.findByRole('button', { name: 'Stop All' });
