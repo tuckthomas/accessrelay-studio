@@ -5,7 +5,8 @@ param(
     [Parameter(Mandatory)][string[]]$Directory,
     [Parameter(Mandatory)][string]$Prefix,
     [Parameter(Mandatory)][ValidateRange(1,100)][int]$Blocks,
-    [string[]]$ReviewedEarlyExit = @()
+    [string[]]$ReviewedEarlyExit = @(),
+    [string[]]$ReviewedFocusFailure = @()
 )
 $ErrorActionPreference = 'Stop'
 $files = @(Get-ChildItem -LiteralPath $Directory -Filter '*.json' -File | Sort-Object Name)
@@ -35,7 +36,10 @@ foreach ($r in $rows) {
     $i = [int]$r.Order - 1
     $block = [int][math]::Floor($i / 3)
     $slot = [int]::Parse($orders[$block % 6][$i % 3].ToString())
-    if ($i -lt 0 -or $block -ge $Blocks -or $r.Label -ne $labels[$slot] -or
+    # A stopped series can include the beginning of the next block. Keep all
+    # of its attempts in the audit. The complete-block count below still
+    # rejects omitted or extra successes, even if they appear at the end.
+    if ($i -lt 0 -or $block -gt $Blocks -or $r.Label -ne $labels[$slot] -or
         $r.App -ne $(if ($slot -eq 2) { 'Native' } else { 'Studio' }) -or $r.Trace -ne 'False' -or $r.Resume -ne 'False') {
         throw "Unexpected run order, app or mode at attempt $($r.Order)."
     }
@@ -45,6 +49,9 @@ foreach ($r in $rows) {
 }
 if (@($rows | Where-Object { $_.Id -in $ReviewedEarlyExit -and $_.Outcome -eq 'early-exit' }).Count -ne $ReviewedEarlyExit.Count) {
     throw 'Every reviewed early exit must match one failed attempt by ID.'
+}
+if (@($rows | Where-Object { $_.Id -cin $ReviewedFocusFailure -and $_.Outcome -eq 'focus-unchanged' }).Count -ne $ReviewedFocusFailure.Count) {
+    throw 'Every reviewed focus failure must match one failed attempt by ID.'
 }
 $expected = 1
 foreach ($group in $rows | Group-Object Batch,Block) {
@@ -64,6 +71,20 @@ foreach ($group in $rows | Group-Object Batch,Block) {
     }
     if ($last.Outcome -eq 'early-exit' -and $last.Id -in $ReviewedEarlyExit) {
         Write-Warning "Counted a reviewed launch failure in block $expected, batch $($last.Batch). Repeat this entire block for timings."
+        continue
+    }
+    if ($last.Outcome -eq 'focus-unchanged' -and $last.Id -cin $ReviewedFocusFailure) {
+        $failed = Get-Content -Raw -LiteralPath $paths[$last.Id].FullName | ConvertFrom-Json -DateKind String
+        if ($scenario -ne 'warm' -or $failed.Outcome -ne 'focus-unchanged' -or $failed.InputGuard -or
+            $failed.KeyCount -ne 1 -or $failed.ContentMs -le 0 -or $failed.KeyMs -lt $failed.ContentMs -or
+            $null -ne $failed.InteractiveMs -or $failed.CloseMs -lt $failed.KeyMs -or
+            $failed.HostExitMs -lt $failed.CloseMs -or $failed.ShutdownMs -le 0 -or
+            $failed.Samples[-1].Count -ne 0 -or $failed.Samples[-1].Ms -lt ($failed.HostExitMs + 5000) -or
+            @($failed.Processes | Where-Object Pid -eq $failed.Host).Count -ne 1 -or
+            @($failed.Processes | Where-Object { $null -eq $_.ExitMs -or $_.ExitCode -ne 0 }).Count) {
+            throw "Incomplete focus failure evidence in block $expected."
+        }
+        Write-Warning "Counted a failed keyboard interaction in block $expected, batch $($last.Batch). Repeat this entire block for timings."
         continue
     }
     if ($scenario -eq 'warm' -and $last.Outcome -in 'interrupted','key-rejected' -and $last.KeyCount -eq '0' -and

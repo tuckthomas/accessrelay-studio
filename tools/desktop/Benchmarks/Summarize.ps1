@@ -136,7 +136,14 @@ $rows = foreach ($file in Get-ChildItem -LiteralPath $Directory -Filter '*.json'
         $null -ne $r.WindowGoneMs -and $r.Residual.Count -gt 0 -and !$r.Unreadable.Count -and !$r.Ambiguous.Count -and
         (!$browser -or $null -eq $browser.ExitCode -or $browser.ExitCode -eq 0) -and
         ($null -eq $r.ExitCode -or $r.ExitCode -eq 0))
-    $validPoints = $usable -and $idle.Count -gt 0 -and $null -ne $start -and $start.Visible -and
+    # A watch-only measurement observes a running editor. No startup, input or exit is scored.
+    $openIdle = $outcome -eq 'observed-open' -and $r.App -eq 'Studio' -and $r.Scenario -eq 'open-idle' -and
+        !$r.Probe -and !$r.Trace -and !$r.Resume -and $r.Passive -and $r.Idle -and !$r.KeyCount -and $null -eq $r.CloseMs -and $null -eq $r.HostExitMs -and
+        $null -eq $r.InteractiveMs -and $null -eq $r.ShutdownMs -and !$r.Unreadable.Count -and !$r.Ambiguous.Count -and
+        $null -eq $r.ContentMs -and $null -eq $r.VisibleMs -and $null -eq $r.Failure -and $null -eq $r.ExitCode -and
+        $browser -and $null -eq $browser.ExitMs -and ($r.Processes | Where-Object { $_.Pid -eq $r.Host -and $null -eq $_.ExitMs }) -and
+        !($r.Processes | Where-Object { $null -ne $_.ExitCode -and $_.ExitCode -ne 0 })
+    $validPoints = ($usable -or $openIdle) -and $idle.Count -gt 0 -and $null -ne $start -and $start.Visible -and
         $null -ne $start.PrivateWs -and $idle[-1].Ms -gt $start.Ms -and
         !($idle | Where-Object { !$_.Visible -or $null -eq $_.PrivateWs -or $null -eq $_.PrivateCommit })
     $fullIdle = $validPoints -and $idle.Count -eq 120 -and !$r.Probe

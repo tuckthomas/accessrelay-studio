@@ -9,6 +9,106 @@ assert.equal(new URL(endpoint).hostname, '127.0.0.1');
 assert(process.argv.includes('--data-root'));
 const root = path.resolve(argument('--data-root'));
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+const recovery = process.argv.includes('--recovery-accessibility');
+if (recovery) {
+  assert(process.argv.includes('--isolated-browser'));
+  require('./Benchmarks/VerifiedListener.cjs')(new URL(endpoint).port, argument('--isolated-browser'));
+}
+
+// Exercise the packaged renderer and the real Stop All acknowledgement. The preview
+// intentionally has no native commands. No system display preferences are changed.
+async function verifyRecovery(page, home, appDirectory) {
+  const fs = require('node:fs');
+  const moduleName = argument('--withheld-voice');
+  assert(/^VoicePage-[\w-]+\.js$/.test(moduleName), 'Supply the withheld module from a disposable publication.');
+  const candidate = path.join(root, 'Run');
+  assert.equal(path.resolve(appDirectory), candidate);
+  const source = path.join(root, moduleName);
+  const destination = path.join(candidate, 'DesktopUi', 'assets', moduleName);
+  assert.equal(fs.realpathSync(path.dirname(destination)), path.dirname(destination));
+  assert.equal(fs.realpathSync(source), source);
+  assert(!fs.existsSync(destination));
+  const client = await page.context().newCDPSession(page);
+  const key = 'accessrelay-switch-navigation-v1';
+  assert.equal(await page.evaluate(key => localStorage.getItem(key), key), null, 'Use a new verification profile.');
+  const target = page.locator('.scan-target');
+  const confirmation = page.getByText('Playback, capture, voice, scripts and controller output stopped.', { exact: true });
+  const select = async name => {
+    const button = page.getByRole('button', { name, exact: true });
+    for (let step = 0; step < 24; step++) {
+      if (await button.evaluate(el => el.classList.contains('scan-target'))) {
+        assert.equal(await target.count(), 1);
+        assert(await button.evaluate(el => {
+          const rect = el.getBoundingClientRect(), style = getComputedStyle(el);
+          const center = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+          return el === document.activeElement && !el.disabled && el.contains(center) &&
+            rect.left >= 0 && rect.top >= 0 && rect.right <= innerWidth && rect.bottom <= innerHeight &&
+            style.outlineStyle !== 'none' && parseFloat(style.outlineWidth) > 0;
+        }), 'The selected control must be focused, outlined and unobscured.');
+        await page.keyboard.press('Space');
+        return step;
+      }
+      await sleep(90); // Longer than the synthetic profile's 50 ms debounce.
+      await page.keyboard.press('Enter');
+    }
+    throw new Error('Scanner did not reach ' + name);
+  };
+  try {
+    await client.send('Emulation.setDeviceMetricsOverride', { width: 800, height: 600, deviceScaleFactor: 2, mobile: false });
+    await page.emulateMedia({ forcedColors: 'active', reducedMotion: 'reduce' });
+    await page.evaluate(key => localStorage.setItem(key, JSON.stringify({
+      mode: 'step', source: 'keyboard', intervalMs: 300, debounceMs: 50,
+      stepKey: 'Enter', activateKey: 'Space', step: 'dPadRight', activate: 'a'
+    })), key);
+    await page.reload();
+    await home.waitFor();
+    assert.deepEqual(await page.evaluate(() => [innerWidth, innerHeight, devicePixelRatio,
+      matchMedia('(forced-colors: active)').matches, matchMedia('(prefers-reduced-motion: reduce)').matches]),
+      [800, 600, 2, true, true]);
+    await page.getByRole('button', { name: 'Workspace', exact: true }).focus();
+    assert(await page.evaluate(() => document.hasFocus() && !document.hidden), 'Keep verification Studio in front.');
+    await page.keyboard.press('F8');
+    await target.waitFor();
+    const stepsToVoice = await select('Voice');
+    const retry = page.getByRole('button', { name: 'Try opening this workspace again' });
+    await retry.waitFor();
+    assert.equal(await page.getByText('Your microphone', { exact: true }).count(), 0);
+    const stepsToStop = await select('Stop All');
+    await confirmation.waitFor({ state: 'attached' });
+    await target.waitFor({ state: 'detached' });
+    console.log(JSON.stringify({ stepsToVoice, stepsToStop, acknowledged: true }));
+
+    // Restore the missing file in this disposable publication only. Exercise
+    // Retry in the same document, then use a fresh default scanning profile.
+    fs.writeFileSync(destination, fs.readFileSync(source), { flag: 'wx' });
+    await retry.click();
+    await page.getByText('Your microphone', { exact: true }).first().waitFor();
+    console.log('PASS Voice recovered in place after restoring the local file.');
+    await page.evaluate(key => localStorage.removeItem(key), key);
+    await page.reload();
+    await home.waitFor();
+    await page.getByRole('button', { name: 'Voice', exact: true }).click();
+    await page.getByText('Your microphone', { exact: true }).first().waitFor();
+    assert.equal(await confirmation.count(), 0);
+    await page.keyboard.press('F8');
+    await target.waitFor();
+    const first = await target.getAttribute('aria-label');
+    assert(first);
+    await page.waitForFunction(first => {
+      const current = document.querySelector('.scan-target');
+      return current && current === document.activeElement && current.getAttribute('aria-label') !== first;
+    }, first);
+    await page.keyboard.press('F9');
+    await confirmation.waitFor({ state: 'attached' });
+    await target.waitFor({ state: 'detached' });
+    console.log('SUCCESS Packaged two-switch recovery and automatic scanning stopped through the native bridge at 2x with forced colors and reduced motion.');
+  } finally {
+    await page.evaluate(key => localStorage.removeItem(key), key);
+    await page.emulateMedia({ forcedColors: null, reducedMotion: null });
+    await client.send('Emulation.clearDeviceMetricsOverride');
+    await client.detach();
+  }
+}
 
 (async () => {
   const browser = await chromium.connectOverCDP(endpoint);
@@ -23,7 +123,7 @@ const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
     page.setDefaultTimeout(10000);
     const home = page.getByRole('heading', { name: 'Your workspace' });
     await home.waitFor();
-    const { directory, trace } = await page.evaluate(() => new Promise((resolve, reject) => {
+    const { directory, trace, appDirectory } = await page.evaluate(() => new Promise((resolve, reject) => {
       const bridge = window.chrome.webview, id = crypto.randomUUID();
       const timer = setTimeout(() => reject(new Error('Bootstrap timeout')), 10000);
       function receive({ data }) {
@@ -32,6 +132,7 @@ const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
         bridge.removeEventListener('message', receive);
         resolve({
           directory: data.result?.settings?.isVerification ? data.result.controller.profileDirectory : null,
+          appDirectory: data.result?.settings?.appDirectory,
           trace: data.result?.settings?.benchmarkTrace
         });
       }
@@ -39,6 +140,10 @@ const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
       bridge.postMessage({ protocol: 1, id, method: 'app.bootstrap', params: {} });
     }));
     assert(directory && path.resolve(directory) === path.join(root, 'ControllerProfiles'));
+    if (recovery) {
+      await verifyRecovery(page, home, appDirectory);
+      return;
+    }
     if (process.argv.includes('--traffic'))
       assert(trace, 'Start the isolated host with ACCESSRELAY_BENCHMARK_TRACE before measuring render counts.');
     const client = await page.context().newCDPSession(page);

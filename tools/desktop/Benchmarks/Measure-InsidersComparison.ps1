@@ -41,7 +41,7 @@ for ($i = $FirstBlock; $i -le $last; $i++) {
     $order = 2 * ($i - 1)
     $sequence = if ($i % 2) { 'Xbox','Studio' } else { 'Studio','Xbox' }
     foreach ($product in $sequence) {
-        if (Get-Process -Name AccessRelayStudio,AccessRelayStudio.Mcp,XboxPcAppCE,XboxPcApp,DesktopBenchmarks -ErrorAction SilentlyContinue) {
+        if (Get-Process -Name AccessRelayStudio,AccessRelayStudio.Mcp,XboxPcAppCE,XboxPcApp,XboxPcAppFeO,DesktopBenchmarks -ErrorAction SilentlyContinue) {
             throw 'A host is already running. Check the desktop and process ownership.'
         }
         $order++

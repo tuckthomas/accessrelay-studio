@@ -60,6 +60,27 @@ checks. Review the fixture's Crashpad reports separately. Never publish those
 files. The [December 16 report](../../../.agents/reports/2026-12-16-studio-xbox-pilot.md)
 documents the local overlay conflict and the scope of its correction.
 
+### Observe an already open installation
+
+Leave full Studio visible on Workspace with one instance running. Use this
+separate command for a normal profile after first-run work settles.
+
+```powershell
+$live = (Resolve-Path '../AccessRelayStudio/Run/AccessRelayStudio.exe').Path
+$active = @(Get-Process -Name AccessRelayStudio)
+if ($active.Count -ne 1) { throw 'Check the open Studio window.' }
+$image = $active[0].Path
+if ((Get-FileHash -LiteralPath $image).Hash -ne (Get-FileHash -LiteralPath $live).Hash) { throw 'Unexpected build.' }
+& $bench --observe-installed ($active[0].Id) $image normalexample
+if ($LASTEXITCODE) { throw 'Review observation.' }
+```
+
+The observer verifies the PID, image, creation time and browser group,
+settles for 60 seconds and samples 120 one-second intervals. It never
+sends input or closes the app. Summarize this batch separately. A complete
+measurement has outcome `observed-open`. It has no launch or exit score.
+Check foreground coverage before comparing it to foreground trials.
+
 ## Matched pairs
 
 Use one scenario per experiment. Alternate AB, BA, AB with consecutive order
@@ -154,7 +175,26 @@ Close it, then run `restore` followed by `warm` on separate new-build launches.
 Repeat from a fresh seed with `edit` followed by `keep` to test user changes.
 The observer only checks the two synthetic values and an unrelated canary.
 
+To check keyboard switches and recovery, use an ordinary Release
+directory containing a single Voice module. The command makes a
+disposable program copy, withholds the module there, verifies native
+Stop All, then restores it for Retry. WebView2 emulates forced colors,
+reduced motion and 2× scale. The Windows desktop settings stay unchanged.
+
+```powershell
+./tools/desktop/Verify-WorkspaceRecovery.ps1 -Publication ./AccessRelayStudio-Beta
+```
+
 ## Xbox and limitations
+
+Before activation, run `& $bench --check-xbox 2701.1001.45.0` with the
+version you actually verified in Windows. This reads the registered
+application manifest without launching Xbox. Check the Insider group
+and in-app version separately. The ordinary path accepts the observed
+XboxPcApp and XboxPcAppCE hosts and stops on any other executable.
+The separate Labs path requires explicit selection, an independently
+verified group and a recognized preview host. Recheck new variants
+before updating these guards.
 
 Check the current PC Gaming selection in Insider Hub and the in-app About screen
 before supplying `--channel`. The recorded channel is operator supplied. The
@@ -346,6 +386,10 @@ The attempts file links each ID to its batch, block and selection. Only a
 guarded interruption before sending a key can be excluded automatically.
 For a confirmed early crash, review the local event and build identity.
 Include every batch and pass the exact failed ID to `-ReviewedEarlyExit`.
+For a dispatched key that did not produce the expected focus change,
+use `-ReviewedFocusFailure` with the exact reviewed attempt ID. The audit
+requires a populated window, one key, no successful interaction, clean
+exits and a five-second recheck. Keep this in the failure count.
 This permits a complete replacement block for timing only. It never
 changes the observed outcome. Report product failure rates over all
 attempts as well as the distributions for complete blocks.
@@ -505,10 +549,34 @@ $helper = (Resolve-Path "$w/bin/Release/net10.0-windows10.0.26100.0/WindowsVerif
 dotnet publish src/AccessRelayStudio/AccessRelayStudio.csproj -c Release -p:StudioPlaybackFixture=true -o "$local/Run"
 $hostFile = "$local/Run/AccessRelayStudio.exe"
 ./tools/desktop/Verify-PlayerHandoff.ps1 -Studio $hostFile -GStreamerRoot $gst
+./tools/desktop/Verify-PlayerHandoff.ps1 -Studio $hostFile -GStreamerRoot $gst -Cases models,addon -GamePacks "$release/InstalledPacks"
 & "$tools/Measure-Playback.ps1" -Studio $hostFile -GStreamerRoot $gst -Batch hdexample -Seconds 600 -Pairs 3
 & "$tools/Summarize-Playback.ps1" -Directory artifacts/benchmarks/runs/hdexample -Prefix "$local/hd" -Pairs 3
 & "$tools/Measure-Scheduling.ps1" -SourceHelper $helper -GStreamerRoot $gst -Directory "$local/schedule" -Prefix "$local/control" -Pairs 3
 ```
+
+Use `-Cases models,addon` to test a source change during a slow model scan,
+the add-on console picker, shot profiles, capture, diagnostic recording
+and Stop during profile changes. Pass a trusted local installation to
+`-GamePacks`. The test copies all NBA versions to a disposable directory,
+loads native add-on code and verifies the active manifest and UI. The
+offline peer supplies synthetic sound and video. Controller output stays off.
+
+Use `-Cases remember,picker,handoff` to focus on saved selection and
+recovery. The first case connects the second synthetic console in the
+editor, restarts into Player Home in a different order and tests removal.
+The second holds the list, cancels it, tests failure and an empty result,
+then waits out the 30-second freshness window before removing the selection.
+Both interfaces must keep Connect disabled during a delayed player release.
+The response trials expect exactly one automatic list lookup before
+Connect. For native Home, `ListMs` measures that request from the trace.
+
+Synthetic peers only gather loopback candidates. The checks reject
+non-loopback addresses before exchange. For a fast repeat-connection
+test, set `$env:GSTREAMER_1_0_ROOT_MSVC_X86_64` to the local runtime in
+the test process and run `& $helper --xbox-player-reconnect --rapid`.
+Omit `--rapid` to check a sustained second connection. The installed
+Remote Play client still uses the actual network to reach a console.
 
 For attended checks append `-Cases focused` or `-Cases owner` to
 `Verify-PlayerHandoff.ps1`. Activate the requested verification player or

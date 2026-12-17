@@ -2,10 +2,35 @@ using System.Diagnostics;
 using System.IO;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using System.Xml.Linq;
 using Windows.Management.Deployment;
 using static WindowsObserver;
 
 // Run from the repository root, once per measured launch. See README.md.
+if (args.Contains("--observe-installed"))
+{
+    try { return IdleObservation.ObserveInstalled(args); }
+    catch (Exception error)
+    {
+        Console.Error.WriteLine($"Observation failed ({error.GetType().Name}). Check the PID, full Studio path, batch and visible Home.");
+        return 2;
+    }
+}
+if (args.Contains("--check-xbox"))
+{
+    if (args is not ["--check-xbox", var version]) return 2;
+    try
+    {
+        var registration = XboxRegistration.Read(version, labs: false);
+        Console.WriteLine($"Microsoft.GamingApp {version} starts {registration.Executable}. Verify the group and in-app build separately.");
+        return 0;
+    }
+    catch (Exception error)
+    {
+        Console.Error.WriteLine($"Xbox registration check failed ({error.GetType().Name}). Verify the package version and host.");
+        return 1;
+    }
+}
 string? Option(string key) => Array.IndexOf(args, "--" + key) is var i && i >= 0 && i + 1 < args.Length ? args[i + 1] : null;
 string Required(string key) => Option(key) ?? throw new ArgumentException("Missing --" + key);
 bool xbox = Option("xbox") != null;
@@ -85,11 +110,8 @@ if (frames != null && (xbox || nativeHome || passive || chooser || noUia || page
     throw new ArgumentException("Focus calibration requires the WindowsVerification helper and an isolated Studio keyboard launch.");
 if (xbox)
 {
-    var package = new PackageManager().FindPackagesForUser("", "Microsoft.GamingApp_8wekyb3d8bbwe").Single();
-    var v = package.Id.Version;
-    build = $"{v.Major}.{v.Minor}.{v.Build}.{v.Revision}";
-    if (build != Required("xbox")) throw new InvalidOperationException("Xbox package changed. Verify the channel before testing.");
-    start.FileName = @"shell:AppsFolder\" + package.Id.FamilyName + "!Microsoft.Xbox.App";
+    build = Required("xbox");
+    start.FileName = XboxRegistration.Read(build, Option("channel") == "labs").LaunchTarget;
 }
 else
 {
@@ -128,6 +150,8 @@ else
 }
 
 var before = Snapshot();
+if (xbox && Option("channel") != "labs" && before.Any(r => XboxRegistration.PreviewHost(r.Name)))
+    throw new InvalidOperationException("Unexpected Xbox host running. Recheck the current group and executable.");
 bool resume = args.Contains("--resume");
 if (resume && !xbox) throw new ArgumentException("Only Xbox supports a resident launch.");
 var existingHost = xbox ? before.Where(ProcessTree.XboxHost).SingleOrDefault() : default;
@@ -241,24 +265,7 @@ try
     else if (presentation && run.Failure == null)
         CheckPresentation(window, run, Take);
     else if (idle && run.Failure == null)
-    {
-        double settle = Now() + (probe ? 10000 : 60000);
-        for (int i = 0; i <= (probe ? 30 : 120); i++)
-        {
-            double due = settle + i * 1000;
-            while (Now() + 250 < due && !host.HasExited && run.Failure == null) { Take("settle-or-between"); Thread.Sleep(200); }
-            if (run.Failure != null) break;
-            if (host.HasExited) { run.Failure = "early-exit"; break; }
-            Thread.Sleep(TimeSpan.FromMilliseconds(Math.Max(0, due - Now())));
-            var point = Take(i == 0 ? "idle-start" : "idle");
-            foreach (var item in run.Processes)
-            {
-                if (i == 0) item.IdleStartCpu = item.CpuTicks;
-                item.IdleCpuTicks = item.CpuTicks - item.IdleStartCpu;
-            }
-            if (!point.Visible || point.PrivateWs == null) run.Failure ??= "incomplete-idle";
-        }
-    }
+        IdleObservation.Measure(run, host, timer, Take);
     else if (verifyUpgrade && run.Failure == null && (passive ? run.ContentMs : run.InteractiveMs) is double observed)
     {
         // Wait after the selected milestone. Passive checks must not synthesize or score input.
@@ -366,6 +373,33 @@ finally
 }
 return run.Failure == null ? 0 : 1;
 
+internal static class XboxRegistration
+{
+    private const string Application = "Microsoft.Xbox.App";
+    internal static bool PreviewHost(string name) => name.Equals("XboxPcAppFeO.exe", StringComparison.OrdinalIgnoreCase);
+    internal static bool OrdinaryHost(string name) => name.Equals("XboxPcApp.exe", StringComparison.OrdinalIgnoreCase)
+        || name.Equals("XboxPcAppCE.exe", StringComparison.OrdinalIgnoreCase);
+
+    // A package version is insufficient to identify a flight. Check the registered target before
+    // activation and leave PC Gaming group and in-app revision verification to the operator.
+    internal static (string LaunchTarget, string Executable) Read(string expected, bool labs)
+    {
+        var package = new PackageManager().FindPackagesForUser("", "Microsoft.GamingApp_8wekyb3d8bbwe").Single();
+        var v = package.Id.Version;
+        if ($"{v.Major}.{v.Minor}.{v.Build}.{v.Revision}" != expected)
+            throw new InvalidOperationException("Xbox package changed. Verify the channel before testing.");
+        var root = XDocument.Load(Path.Combine(package.InstalledPath, "AppxManifest.xml")).Root
+            ?? throw new InvalidDataException("Missing package manifest root.");
+        var ns = root.Name.Namespace;
+        var app = root.Elements(ns + "Applications").Elements(ns + "Application")
+            .Single(element => (string?)element.Attribute("Id") == Application);
+        var host = Path.GetFileName((string?)app.Attribute("Executable") ?? "");
+        if (labs ? !PreviewHost(host) : !OrdinaryHost(host))
+            throw new InvalidOperationException("Unexpected Xbox executable. Check the activated app and group before testing.");
+        return (@"shell:AppsFolder\" + package.Id.FamilyName + "!" + Application, host);
+    }
+}
+
 internal sealed record PageVisit(string Page, double Ms, int HostHandles, int HostThreads, double ElapsedMs);
 internal sealed class Run
 {
@@ -385,6 +419,7 @@ internal sealed class Run
     public List<AdapterSample> AdapterSamples { get; } = [];
     public List<PageVisit> Pages { get; } = [];
     public bool Passive { get; init; }
+    internal bool ObserveInstalled { get; init; }
     public bool Resume { get; init; }
     public bool Trace { get; init; }
     public int LogicalCpus => Environment.ProcessorCount;
@@ -421,5 +456,5 @@ internal sealed class Run
     public List<Lifetime> Processes { get; } = [];
     public List<Sample> Samples { get; } = [];
     public string? Failure { get; set; }
-    public string Outcome => Failure ?? "success";
+    public string Outcome => Failure ?? (ObserveInstalled ? "observed-open" : "success");
 }

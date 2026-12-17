@@ -24,8 +24,7 @@ internal sealed class ProcessTree(Run run, List<Row> before) : IDisposable
     private static bool Browser(Row row) => row.Name.Equals("msedgewebview2.exe", StringComparison.OrdinalIgnoreCase);
     internal static bool Shared(Row row) => row.Name.StartsWith("GamingServices", StringComparison.OrdinalIgnoreCase)
         || row.Name.StartsWith("GameInput", StringComparison.OrdinalIgnoreCase) || row.Name.Equals("XboxService.exe", StringComparison.OrdinalIgnoreCase);
-    internal static bool XboxHost(Row row) => row.Name.Equals("XboxPcApp.exe", StringComparison.OrdinalIgnoreCase)
-        || row.Name.Equals("XboxPcAppCE.exe", StringComparison.OrdinalIgnoreCase);
+    internal static bool XboxHost(Row row) => XboxRegistration.OrdinaryHost(row.Name) || XboxRegistration.PreviewHost(row.Name);
     private static bool XboxPackage(Row row) => XboxHost(row)
         || row.Name.Equals("XboxPcAppFT.exe", StringComparison.OrdinalIgnoreCase)
         || row.Name.Equals("XboxPcTray.exe", StringComparison.OrdinalIgnoreCase)
@@ -47,7 +46,8 @@ internal sealed class ProcessTree(Run run, List<Row> before) : IDisposable
                 bool child = _tracked.TryGetValue(row.Parent, out var parent) && parent.ExitMs == null;
                 bool package = run.App == "Xbox" && XboxPackage(row);
                 bool resident = _existing.Contains(row.Pid);
-                if (resident && !package && !(run.Resume && child)) continue;
+                // An open-profile idle check starts after the actual host and browser group.
+                if (resident && !package && !(run.Resume && child) && !(run.ObserveInstalled && (host || child))) continue;
                 if (!host && !child && !package) continue;
 
                 var handle = OpenProcess(0x1000, false, row.Pid); // PROCESS_QUERY_LIMITED_INFORMATION

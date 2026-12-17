@@ -31,7 +31,7 @@ $lastStart = (Get-CimInstance -ClassName Win32_OperatingSystem).LastBootUpTime.T
 if ([math]::Abs(($boot - $lastStart).TotalSeconds) -gt 5) { throw 'Windows boot records disagree.' }
 $root = [IO.Path]::GetFullPath('artifacts/benchmarks')
 $receipt = Join-Path $root "boots/$($boot.Ticks).csv"
-$active = @(Get-Process -Name AccessRelayStudio,AccessRelayChooser,AccessRelay.PlayerExperiment,XboxPcApp,XboxPcAppCE -ErrorAction SilentlyContinue)
+$active = @(Get-Process -Name AccessRelayStudio,AccessRelayStudio.Mcp,AccessRelayChooser,AccessRelay.PlayerExperiment,XboxPcApp,XboxPcAppCE,XboxPcAppFeO -ErrorAction SilentlyContinue)
 $runs = Join-Path $root 'runs'
 $previous = if (Test-Path -LiteralPath $runs) {
     Get-ChildItem -LiteralPath $runs -Filter '*.json' -Recurse -File |
