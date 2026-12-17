@@ -123,7 +123,8 @@ internal static class GStreamerLoopbackChecks
         });
     }
 
-    internal static async Task Run(nint window = 0, int renderSeconds = 1, bool forceCpu = false, string? schedule = null)
+    internal static async Task Run(nint window = 0, int renderSeconds = 1, bool forceCpu = false,
+        string? schedule = null, int watchOnlySeconds = 0)
     {
         using var client = new GStreamerPeer(window != 0, null, window, forceCpu);
         client.UseLoopbackOnly();
@@ -158,7 +159,7 @@ internal static class GStreamerLoopbackChecks
         try
         {
             // A clean Windows installation scans all codec DLLs on first use, before negotiation.
-            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(45 + renderSeconds));
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(45 + renderSeconds + watchOnlySeconds));
             var ct = timeout.Token;
             BindLoopback(remote);
             gst_element_set_state(server, 4);
@@ -189,6 +190,26 @@ internal static class GStreamerLoopbackChecks
             if (playback.Width != width || playback.Height != height ||
                 playback.VideoDecoder?.StartsWith("d3d12h264dec", StringComparison.Ordinal) == true && playback.VideoMemory != "D3D12")
                 throw new Exception("Playback-only video lost its dimensions or Direct3D surface: " + playback);
+            if (watchOnlySeconds > 0)
+            {
+                // Two home sessions ended around the one-minute mark without
+                // controller output. Keep observation off until after that point.
+                long began = Stopwatch.GetTimestamp(), previous = began;
+                while (Stopwatch.GetElapsedTime(began).TotalSeconds < watchOnlySeconds)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    client.CheckTransport();
+                    client.PullFrame();
+                    if (Stopwatch.GetElapsedTime(previous).TotalSeconds < 2) continue;
+                    var current = client.ReadStats(ct);
+                    if (current.DecodedFps is not > 0 || !(current.DecodedAudioBuffers > playback.DecodedAudioBuffers) ||
+                        client.HasControllerOutput || !buttons.IsEmpty || current.ControllerStateChanges != 0)
+                        throw new Exception("Watch-only playback lost media or submitted controller input.");
+                    previous = Stopwatch.GetTimestamp();
+                    playback = current;
+                }
+                Console.WriteLine($"PASS {watchOnlySeconds} seconds of loopback playback with audio and video, no gamepad reports.");
+            }
             using var capture = new DecodedStreamCapture(client);
             do { ct.ThrowIfCancellationRequested(); client.PullFrame(); } while (capture.Status.Width == 0);
             if (!capture.TryAcquireLatest(out var first) || first is null) throw new Exception("Decoded H.264 frame missing.");

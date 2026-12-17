@@ -64,9 +64,13 @@ if (args is ["--xbox-webrtc-schedule", "auto" or "cpu", var schedule])
     return;
 }
 
-if (args is ["--xbox-webrtc-loopback"] or ["--xbox-webrtc-loopback", "--cpu-color"])
+if (args is ["--xbox-webrtc-loopback"] or ["--xbox-webrtc-loopback", "--cpu-color" or "--watch-only"])
 {
-    try { GStreamerLoopbackChecks.Run(forceCpu: args.Length == 2).GetAwaiter().GetResult(); }
+    try
+    {
+        GStreamerLoopbackChecks.Run(forceCpu: args.Contains("--cpu-color"),
+            watchOnlySeconds: args.Contains("--watch-only") ? 75 : 0).GetAwaiter().GetResult();
+    }
     catch (Exception error) { Console.Error.WriteLine(error); Environment.ExitCode = 1; }
     return;
 }

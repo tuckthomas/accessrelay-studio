@@ -567,6 +567,27 @@ $hostFile = "$local/Run/AccessRelayStudio.exe"
 & "$tools/Measure-Scheduling.ps1" -SourceHelper $helper -GStreamerRoot $gst -Directory "$local/schedule" -Prefix "$local/control" -Pairs 3
 ```
 
+For the player overlay, run the fixture from an isolated profile. Leave
+its windows alone during scripted input. The optional observer saves
+BMPs of the synthetic player only, including the narrow and full-screen
+states. Omit `-FrameObserver` to skip images. The buttons case simulates
+foreground and background states and supplies controller samples to the
+real runtime. The separate `controller` case needs a physical gamepad.
+It checks detection with controller output still off.
+
+```powershell
+./tools/desktop/Verify-PlayerHandoff.ps1 -Studio $hostFile -GStreamerRoot $gst -Cases overlay,buttons -FrameObserver $helper
+./tools/desktop/Verify-PlayerHandoff.ps1 -Studio $hostFile -GStreamerRoot $gst -Cases controller
+$env:GSTREAMER_1_0_ROOT_MSVC_X86_64 = $gst
+& $helper --direct-stream
+& $helper --xbox-webrtc-loopback --watch-only
+```
+
+The watch-only test spends 75 seconds receiving audio and video without
+attaching a controller or sending input. It then checks the Guide wire
+report with and without output attached, followed by normal shot routing.
+It uses local peers and does not test the home console's timeout policy.
+
 Use `-Cases models,addon` to test a source change during a slow model scan,
 the add-on console picker, shot profiles, capture, diagnostic recording
 and Stop during profile changes. Pass a trusted local installation to

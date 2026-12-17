@@ -226,7 +226,20 @@ try {
                 }
                 function Invoke-PlayerControl([string]$Label, [switch]$CheckOnly, [switch]$Click) {
                     $hwnd = $playerId
-                    $button = Wait-NativeButton $Label
+                    try { $button = Wait-NativeButton $Label }
+                    catch {
+                        if ((Wait-OnePlayer) -eq $playerId) {
+                            $current = [System.Windows.Automation.AutomationElement]::FromHandle($playerId)
+                            $buttons = [System.Windows.Automation.PropertyCondition]::new(
+                                [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+                                [System.Windows.Automation.ControlType]::Button)
+                            $current.FindAll([System.Windows.Automation.TreeScope]::Descendants,$buttons) | ForEach-Object {
+                                Write-Output "Player button $($_.Current.Name) offscreen $($_.Current.IsOffscreen), enabled $($_.Current.IsEnabled), focusable $($_.Current.IsKeyboardFocusable)"
+                            }
+                            if (![PlayerWindowProbe]::IsIconic($playerId)) { Save-PlayerPreview 'last-panel' }
+                        }
+                        throw
+                    }
                     if ($Click) {
                         $null = Wait-PlayerCondition "clickable point on $Label" {
                             $box = $button.Current.BoundingRectangle
