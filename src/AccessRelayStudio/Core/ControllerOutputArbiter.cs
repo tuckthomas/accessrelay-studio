@@ -21,7 +21,7 @@ internal sealed class ControllerOutputArbiter
     private bool _cancelledTriggerHold;
     private VisionControllerAction _action = new();
     private long _holdStarted, _strokeStart, _strokeAnchor, _upStarted, _receiptId;
-    private bool _strokeStarted, _ownsRightStick, _axisLatched, _physicalNeutral;
+    private bool _strokeStarted, _submittedMotion, _ownsRightStick, _axisLatched, _physicalNeutral;
     private short _rightY;
     private readonly string _runId = Guid.NewGuid().ToString("N");
     public VisionActionReceipt? LastAction { get; private set; }
@@ -258,6 +258,7 @@ internal sealed class ControllerOutputArbiter
             _shotStarted = tap || _action.HoldQualificationMs > 0 || _action.Kind == VisionActionKind.RightStickStroke ? _holdStarted : now;
             _deadline = null;
             _actualStrokeStart = _actualAnchor = 0;
+            _submittedMotion = false;
             _lastFrame = -1;
             _message = "Tracking the current physical shot.";
         }
@@ -291,18 +292,23 @@ internal sealed class ControllerOutputArbiter
             prediction = prediction with { UncertaintyMs = Math.Sqrt(prediction.UncertaintyMs * prediction.UncertaintyMs
             + telemetry.AdditionalUncertaintyMs * telemetry.AdditionalUncertaintyMs) };
         _uncertainty = prediction.UncertaintyMs;
-        // Explicit continuation cannot create or move a deadline, or excuse a tracking rejection.
+        // A frame captured before the first report can arrive after it. Only an
+        // explicit visual dropout may straddle that successful local handoff.
         if (prediction.ContinueCommittedAction)
         {
+            bool dropout = !prediction.PlayerTracked && _submittedMotion;
             if (_action.Kind == VisionActionKind.RightStickStroke && _strokeStarted
-                && prediction.CaptureTimestamp >= _strokeAnchor && prediction.CaptureTimestamp <= prediction.CompletedTimestamp
+                && !prediction.WithdrawPendingForecast && prediction.TrackingFailure is null && prediction.TimeToReleaseMs == 0
+                && (dropout || prediction.CaptureTimestamp >= _strokeAnchor)
+                && prediction.CaptureTimestamp >= _shotStarted && prediction.CaptureTimestamp <= prediction.CompletedTimestamp
+                && Milliseconds((double)now - _lastSampleAt) <= 50
                 && prediction.CompletedTimestamp <= now && age >= 0 && age <= _settings.MaximumFrameAgeMs)
             {
-                _lastCaptureAt = prediction.CaptureTimestamp; _accepted++;
-                _message = "Completing the anchored stick stroke; no new timing forecast.";
+                _accepted++;
+                _message = "Finishing the existing stick stroke without changing its timing.";
                 return true;
             }
-            _rejected++; CancelAttempt("Continuation rejected: no anchored stroke or fresh post-anchor frame.", now);
+            _rejected++; CancelAttempt("Continuation rejected: no committed stroke or fresh completion frame.", now);
             return false;
         }
         string? rejection = null;
@@ -340,6 +346,16 @@ internal sealed class ControllerOutputArbiter
         { _lastCaptureAt = prediction.CaptureTimestamp; _accepted++; return true; }
         double waitMs = prediction.TimeToReleaseMs - _settings.EstimatedVideoDelayMs
             - age - _settings.EstimatedInputDelayMs + _settings.CorrectionMs;
+        // The detector cannot budget the time spent waiting for the output lock.
+        // Withhold a first estimate that no longer fits. Never move the start to now.
+        if (_action.Kind == VisionActionKind.RightStickStroke && !_deadline.HasValue &&
+            (waitMs <= 0 || prediction.TimeToReleaseMs < MinimumStrokeLeadMs + age))
+        {
+            _rejected++;
+            _message = "Too little time for the full stick stroke. Waiting for a feasible forecast.";
+            _forecastLimit ??= _message;
+            return false;
+        }
         if (!double.IsFinite(waitMs) || waitMs < -_settings.MaximumLatenessMs)
         {
             _missed++;
@@ -404,6 +420,9 @@ internal sealed class ControllerOutputArbiter
         if (_strokeStarted && _ownsRightStick && submitted.RightY == _rightY)
         {
             if (_actualStrokeStart == 0) _actualStrokeStart = timestamp;
+            // The first report can land at phase zero and still be fully down.
+            // Preserve the receipt time, but require real travel for dropout protection.
+            if (submitted.RightY > short.MinValue) _submittedMotion = true;
             double travel = ((double)submitted.RightY - short.MinValue) / 65535;
             if (_actualAnchor == 0 && travel + 1d / 65535 >= _action.AnchorFraction) _actualAnchor = timestamp;
         }

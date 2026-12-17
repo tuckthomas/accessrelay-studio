@@ -127,7 +127,8 @@ public sealed record VisionSignalObservation(long Sequence, long CaptureTimestam
     double? TimeToTargetMs, double Confidence, double UncertaintyMs, string Message,
     int Samples = 0, double ProcessingMs = 0, int CaptureWidth = 0, int CaptureHeight = 0, bool InvalidateAttempt = false)
 {
-    // A fresh frame may finish an already anchored stroke; this is never a new timing forecast.
+    // A fresh visual dropout may finish an already-started stroke. A visible completion
+    // still requires a post-anchor frame. Neither supplies a timing forecast.
     public bool ContinueCommittedAction { get; init; }
     public bool WithdrawPendingForecast { get; init; }
     public string? ForecastLimit { get; init; }

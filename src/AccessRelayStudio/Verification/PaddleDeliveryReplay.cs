@@ -64,7 +64,8 @@ internal static class PaddleDeliveryReplay
                         !(s.HasDecision)) continue;
                     arbiter.Submit(new(before.SessionGeneration, before.ShotToken, s.Sequence, e.CaptureTicks, now, s.TimeToTargetMs ?? 0,
                         s.Confidence, s.UncertaintyMs, s.Acquired && !s.InvalidateAttempt)
-                        { WithdrawPendingForecast = s.WithdrawPendingForecast, ContinueCommittedAction = s.ContinueCommittedAction && !s.InvalidateAttempt, TrackingFailure = s.Message }, now);
+                        { WithdrawPendingForecast = s.WithdrawPendingForecast, ContinueCommittedAction = s.ContinueCommittedAction && !s.InvalidateAttempt,
+                            TrackingFailure = s.InvalidateAttempt ? s.Message : null }, now);
                 }
                 Poll(input[^1].CompletedTicks);
                 var r = arbiter.LastAttempt;

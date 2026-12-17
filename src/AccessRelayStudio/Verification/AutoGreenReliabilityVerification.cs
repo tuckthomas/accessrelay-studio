@@ -152,7 +152,12 @@ internal static class AutoGreenReliabilityVerification
     {
         var late = Paddle();
         Check(!late.Submit(Prediction(late, 1, 100, 20), 100), "Late forecast still clamped the full stroke to now.");
-        Check(late.LastAction is null && late.LastAttempt?.Outcome == VisionActionOutcome.Cancelled, "Rejected stroke masqueraded as completion.");
+        Check(late.LastAttempt is null && late.DeadlineTimestamp is null && late.Status.ShotToken != 0,
+            "An infeasible first estimate should leave the hold pending without scheduling.");
+        Check(!late.Submit(Prediction(late, 2, 100, 50) with { CompletedTimestamp = 112 }, 112)
+            && late.LastAttempt is null && late.DeadlineTimestamp is null, "Time spent processing the frame was ignored.");
+        Check(late.Submit(Prediction(late, 3, 114, 60), 114), "A new timely estimate could not recover the same press.");
+        DropoutDuringHandoff();
         var valid = Paddle();
         Check(valid.Submit(Prediction(valid, 1, 100, 48), 100), "A full feasible stroke was rejected.");
         for (int t = 100; t <= 206; t += 2) Poll(valid, t);
@@ -180,6 +185,53 @@ internal static class AutoGreenReliabilityVerification
         Check(withdrawn.Submit(Prediction(withdrawn, 3, 206, 68), 206), "The same physical shot could not qualify on new evidence.");
         for (int t = 208; t < 350; t += 2) Poll(withdrawn, t);
         Check(withdrawn.LastAction is { Id: 1, ActualAnchorTimestamp: > 0 }, "A replacement forecast did not produce exactly one stroke.");
+    }
+    private static void DropoutDuringHandoff()
+    {
+        foreach (string mode in new[] { "moving", "pending", "down", "stale", "invalid", "released", "disarmed", "disconnected" })
+        {
+            var a = Paddle();
+            Check(a.Submit(Prediction(a, 1, 100, 68), 100), "Failed to schedule the dropout fixture.");
+            // Capture at 114, initial local handoff at 121 and forecast completion at 128.
+            var loss = Prediction(a, 2, 114, 0) with { ContinueCommittedAction = true, PlayerTracked = false,
+                Confidence = 0, UncertaintyMs = 1000, CompletedTimestamp = 128 };
+            if (mode == "pending")
+            {
+                Check(!a.Submit(loss with { CompletedTimestamp = 116 }, 116) && a.DeadlineTimestamp is null,
+                    "Visual dropout kept an unstarted ramp alive.");
+                continue;
+            }
+            for (int t = 102; t <= 120; t += 2) Poll(a, t);
+            if (mode == "down")
+            {
+                Check(a.StrokeAnchorTimestamp == 168 && a.Output.RightY == short.MinValue &&
+                    !a.Submit(loss with { CompletedTimestamp = 121 }, 121) && a.DeadlineTimestamp is null,
+                    "A report still at full down qualified as upward motion.");
+                continue;
+            }
+            for (int t = 122; t <= 128; t += 2) Poll(a, t);
+            long? due = a.DeadlineTimestamp;
+            if (mode == "stale") loss = loss with { CaptureTimestamp = 1 };
+            if (mode == "invalid") loss = loss with { TrackingFailure = "Ambiguous meter." };
+            if (mode == "released") Poll(a, 129, false);
+            if (mode == "disarmed") a.SetArmed(false);
+            if (mode == "disconnected") a.Sample(default, default, false, false, false, 129);
+            if (mode != "moving")
+            {
+                Check(!a.Submit(loss, 129) && a.DeadlineTimestamp is null, $"Dropout bypassed {mode}.");
+                continue;
+            }
+            Check(a.Submit(loss, 129) && a.DeadlineTimestamp == due && a.StrokeAnchorTimestamp == 168,
+                "The dropout cancelled or retimed a stroke after a successful handoff.");
+            bool up = false;
+            for (int t = 130; t <= 240; t += 2)
+            {
+                Poll(a, t);
+                up |= a.Output.RightY == short.MaxValue;
+            }
+            Check(up && a.LastAction is { AnchorTimestamp: 168, ActualStartedTimestamp: 121 }
+                && a.Status.AutomatedReleases == 1 && a.Output.RightY == 0, "Did not finish exactly one stroke.");
+        }
     }
     private static void CancelledPaddleHold()
     {
