@@ -1,9 +1,9 @@
 # Installed game implementations
 
-Studio beta.28 loads game implementations from installed Marketplace packages.
+Studio loads game implementations from installed Marketplace packages.
 Studio owns the shared C# API, loader, capture/recording/review transport, inference
 services, controller ownership and shared UI. A game owns its profiles, camera,
-HUD/court/identity rules, tuning interface and offline training tools. No game
+HUD and identity rules, tuning interface and offline training tools. No game
 factory, UI import or game-source project reference is bundled into Studio.
 
 Schema/API 1 Lua/controller packages remain supported. Schema/API 2 adds a
@@ -36,12 +36,25 @@ installed plugin supplies the game's workspace. Training scripts resolve from it
 package and run offline; live capture remains native C#. Installation starts no
 recording, inference or controller output.
 
-The NBA implementation is maintained in
-[accessrelay-marketplace](https://github.com/tuckthomas/accessrelay-marketplace/tree/main/plugins/nba2k27).
-Migration preserves the existing per-user NBA profile store, IDs, configuration
-fingerprints, capture settings, original clips and labels. Earlier enabling-only
-manifests no longer expose a built-in implementation.
+[AccessRelay Marketplace](https://github.com/tuckthomas/accessrelay-marketplace) maintains package sources, tests and installation guides. Preserve existing per-user profile IDs, fingerprints, settings, clips, labels and manifest pins on upgrade. An enabling-only manifest cannot provide a runtime.
 
 Clip scrubbing updates while dragging, keeps one image request in flight and
 coalesces to the latest thumb position. Label buttons require the selected image to
 finish loading. This changes review behavior, not recorded evidence or capture FPS.
+
+## Extension responsibilities
+
+An implementation registers through `IGamePluginFactory`. Its `IVisionGamePlugin` exposes profiles and optional services. The UI uses Studio’s existing React instance and shared components. An add-on can provide recording instructions and an action name to `ControllerTrainer`. The host never needs an import from the game repository.
+
+- `CreateFeedbackSession` creates one `IVisionFeedbackSession` for an active predictor. The add-on chooses when to read, the search crop, how to interpret recognized text and whether to propose a correction. `UseSavedFeedback` controls whether a saved correction applies. No service means no feedback worker or adjustment.
+- `IReplayPractice` supplies compatibility checks, preparation, feedback interpretation and confirmation requirements. Studio requires a fresh receipt, matching binding, unchanged script and immutable original samples. A plugin cannot use an adjustment to replace custom source.
+- `IGameControllerPlugin` owns controller actions and any older client aliases. Studio routes them only to the active profile’s linked implementation.
+- The host owns capture and OCR execution, device permissions, cancellation, timing bounds, storage and the final output decision. A recognized result alone cannot arm a controller.
+
+These services are optional extensions to the shared SDK. Existing runtime contract versions 1–8 and UI API 1 remain readable. Update packages through **Add-Ons** for feedback and replay practice. Installation and refresh preserve the exact version needed for a linked controller profile. Existing Lua stays available offline.
+
+## Compatibility and enforcement
+
+Legacy controller format names, input timing fields and phase decoding in `Core/LegacyInputFormat.cs` exist to replay and convert pre-Lua saves offline. Omitted fields retain their old wire values. New profiles start empty. Saved clip keys, controller training messages and historical public SDK member names remain stable. They do not register a game or supply new presets.
+
+Run `python tools/architecture/check_game_ownership.py` before submitting changes. The Windows build runs the boundary tests and checks source, projects, documentation and published files. Game implementations, scripts, package resources, named game fixtures and gameplay instructions belong with their package. Use invented profiles in host contract tests. Historical engineering records are separate from the product documentation.

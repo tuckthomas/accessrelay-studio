@@ -123,7 +123,7 @@ internal sealed class VisionTrainingRecorder : IDisposable
             if (_settings.TrainingCapture.EvidenceMode == VisionEvidenceMode.Automatic &&
                 (tracking?.Identity is not { CaseSensitive: true } identity || identity.ExpectedTag != identity.ObservedTag || identity.VerifiedSequence > frame.Sequence
                     || tracking.Keypoints is not { Length: 17 } || tracking.Court.Length < 3))
-            { FinishLocked("Player identity, pose or court evidence was lost. Take is incomplete.", false); return; }
+            { FinishLocked("Player identity, pose or scene evidence was lost. Take is incomplete.", false); return; }
             if (Stopwatch.GetElapsedTime(_started) >= _durationLimit)
             { FinishLocked(AcquisitionOnly ? "Gameplay clip saved. Open it to prepare and review player/HUD regions." : "Training take complete. Review and label the recorded frames before training.", true); return; }
             if (_settings.TrainingCapture.Configured && (frame.Width != _settings.TrainingCapture.SourceWidth ||
@@ -261,7 +261,7 @@ internal sealed class VisionTrainingRecorder : IDisposable
                 writerQueueDrops = Interlocked.Read(ref _dropped),
                 scope = "Source deliveries, superseded frames, publication failures and pending-buffer losses are separate from writer-queue drops. Unreported OS/stream frames are not inferred.",
                 stageTimingScope = "Per-frame readback, preparation, writer wait and OS write completion. Physical disk durability and Xbox render time are not measured." },
-            labelsRequired = "Target release labels require reviewed practice experiments; physical release and ball departure are not automatically ground truth.",
+            labelsRequired = "Target release labels require reviewed practice experiments; physical release and visual motion are not automatically ground truth.",
             captureTimeBasis = _capturePipelineAtStart?.CaptureTimeBasis ?? CapturePipelineSnapshot.WindowReceipt,
             timingScope = "captureTicks marks local source receipt before image copies. Window frames may also have a WGC compositor timestamp that leads receipt.",
             captureEvidence = _settings.TrainingCapture.Configured ? new
@@ -277,7 +277,7 @@ internal sealed class VisionTrainingRecorder : IDisposable
                 controllerSamples = _controllerTrace?.StoredSamples ?? 0,
                 droppedControllerSamples = _controllerTrace?.DroppedSamples ?? 0,
                 maximumVisualBytes = _byteLimit,
-                labelStatus = "Raw synchronized evidence only. Meter, tempo, contest and feedback labels still require extraction and review. The trainer consumes reviewed, integrity-bound converted player crops; pose and HUD streams are retained for audit and future supervision.",
+                labelStatus = "Raw synchronized evidence only. Overlay, timing and feedback labels still require extraction and review. The trainer consumes reviewed, integrity-bound converted player crops; pose and HUD streams are retained for audit and future supervision.",
                 shotTokenScope = "Diagnostic arbiter token, normally zero while manual training disarms assistance; not a gameplay shot identifier."
             } : null
         };
@@ -286,7 +286,7 @@ internal sealed class VisionTrainingRecorder : IDisposable
             File.WriteAllText(Path.Combine(DirectoryPath, "labels.example.json"), JsonSerializer.Serialize(new
             {
                 schemaVersion = 1, sessionId = Path.GetFileName(DirectoryPath), labelTimeBasis = "captured-target-game-phase", split = "train", shots = Array.Empty<object>(),
-                instructions = "Copy to labels.json. Add reviewed shots with shotId, startTicks, endTicks, targetReleaseTicks, isTargetShot, playerIdentityConfirmed. See docs/vision-model-workflow.md."
+                instructions = "Copy to labels.json. Add reviewed attempts with shotId, startTicks, endTicks, targetReleaseTicks, isTargetShot, playerIdentityConfirmed. See docs/vision-model-workflow.md."
             }, JsonOptions));
     }
     private static readonly JsonSerializerOptions JsonOptions = new()

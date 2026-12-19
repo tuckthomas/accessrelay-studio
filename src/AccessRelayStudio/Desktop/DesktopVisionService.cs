@@ -47,8 +47,6 @@ internal sealed partial class DesktopVisionService : IDesktopModule
     private string? _feedbackActionKey;
     private readonly List<object> _ocrHistory = [];
     private static readonly string OcrHistoryPath = Path.Combine(DesktopEnvironment.DataDirectory("Vision") ?? AppContext.BaseDirectory, "ShotFeedbackHistory.jsonl");
-    private readonly ShotFeedbackLearningGate _feedbackLearning = new();
-    private int _consecutiveOcrDir, _consecutiveOcrTempoDir, _excellentOcrStreak;
     private readonly object _ocrGate = new();
     private string _notice = "Choose a capture source to preview gameplay.";
     private int _busy, _encodingPreview, _version;
@@ -150,8 +148,10 @@ internal sealed partial class DesktopVisionService : IDesktopModule
             streamTelemetry = _runtime()?.VisionStreamTelemetry,
             streamTelemetryReader = _session?.StreamTelemetryReaderStatus,
             ocrFeedback = Volatile.Read(ref _lastOcrFeedback),
-            ocrReaderStatus = _session?.Status.Running == true ? _feedbackOcr?.Status : null,
-            ocrEffectiveTimingMs = _settings.FeedbackCorrection(_feedbackActionKey),
+            ocrReaderStatus = _session?.Status.Running == true
+                ? _feedbackOcr?.Status ?? (_feedbackActionKey is null ? null : "This add-on has no feedback reader. Check Add-Ons for an update.")
+                : null,
+            ocrEffectiveTimingMs = EffectiveCorrection(),
             ocrHistory = SnapshotOcrHistory(),
             ocrHistoryPath = OcrHistoryPath,
             luaCalibration = LuaCalibrationSnapshot(),
@@ -216,7 +216,7 @@ internal sealed partial class DesktopVisionService : IDesktopModule
                 }
                 case "trainingStart":
                 {
-                    RequireStopped(); var plugin = RequirePlugin(); var profile = _profile ?? throw new InvalidOperationException("Choose the shot profile to train.");
+                    RequireStopped(); var plugin = RequirePlugin(); var profile = _profile ?? throw new InvalidOperationException("Choose the profile to train.");
                     int epochs = args.Number("epochs", 20); string device = args.Text("device", "cpu");
                     if (epochs is < 1 or > 200 || device is not ("cpu" or "cuda")) throw new InvalidDataException("Choose CPU/CUDA and 1–200 epochs.");
                     _trainingJob.Start(_installedPlugins?.WorkflowPath(plugin.Id) ?? throw new InvalidOperationException("This plugin has no installed training workflow."),
@@ -236,7 +236,7 @@ internal sealed partial class DesktopVisionService : IDesktopModule
                     if (_trainingJob.Running || !File.Exists(path)) throw new InvalidOperationException("Finish training before importing its candidate.");
                     var (manifest, _) = VisionModelManifest.Read(path);
                     var matching = RequirePlugin().Profiles.FirstOrDefault(profile => profile.AnimationProfile == manifest.AnimationProfile);
-                    if (matching is null) throw new InvalidOperationException("Save the matching meter-off shot profile before importing this candidate.");
+                    if (matching is null) throw new InvalidOperationException("Save the matching profile before importing this candidate.");
                     SelectProfile(matching.Id);
                     int importVersion = _version;
                     var candidate = await Task.Run(() => _library.Import(path, _settings, cancellation), cancellation);
@@ -281,7 +281,7 @@ internal sealed partial class DesktopVisionService : IDesktopModule
                 {
                     var target = RequireSavedProfile(args.Id());
                     var (resume, resumeModel) = await PrepareRestartIfRunningAsync(
-                        version, args.Flag("restart"), "Finish the recording before switching shot profiles.", cancellation);
+                        version, args.Flag("restart"), "Finish the recording before switching profiles.", cancellation);
                     RequireStopped();
                     await SelectAndResumeAsync(target, resume, resumeModel, cancellation);
                     return null;
@@ -297,15 +297,15 @@ internal sealed partial class DesktopVisionService : IDesktopModule
                 {
                     var duplicateSourceId = RequireSavedProfile(args.Id());
                     string name = args.Text("name").Trim();
-                    if (name.Length == 0) throw new InvalidDataException("Enter a name for the new shot profile.");
+                    if (name.Length == 0) throw new InvalidDataException("Enter a name for the new profile.");
                     var (resume, resumeModel) = await PrepareRestartIfRunningAsync(
-                        version, args.Flag("restart"), "Finish the recording before duplicating a shot profile.", cancellation);
+                        version, args.Flag("restart"), "Finish the recording before duplicating a profile.", cancellation);
                     RequireStopped();
                     var copy = RequirePlugin().DuplicateProfile(duplicateSourceId, name);
                     var sourceSettings = duplicateSourceId == _settingsProfile ? _settings : _settingsStore.Load(duplicateSourceId);
                     _settingsStore.Save(copy.Id, sourceSettings);
                     await SelectAndResumeAsync(copy.Id, resume, resumeModel, cancellation);
-                    _notice = "Shot profile duplicated with its calibrated timing."; return copy.ExportProfile();
+                    _notice = "Profile duplicated with its calibrated timing."; return copy.ExportProfile();
                 }
                 case "profileDelete":
                     RequireStopped();
@@ -359,7 +359,7 @@ internal sealed partial class DesktopVisionService : IDesktopModule
                         throw new InvalidOperationException("The latest attempt was cancelled or its output timing was not validated. Complete a new calibration action first.");
                     if ((args.TryGetProperty("receiptId", out var expectedId) && expectedId.GetInt64() != receipt.Id)
                         || (args.TryGetProperty("runId", out var expectedRun) && expectedRun.GetString() != receipt.RunId))
-                        throw new InvalidOperationException("A newer shot completed. Enter feedback for the latest shot.");
+                        throw new InvalidOperationException("A newer attempt completed. Enter feedback for the latest attempt.");
                     var signal = _session?.Signal ?? throw new InvalidOperationException("No capture observation is available.");
                     var configuration = (_profile ?? throw new InvalidOperationException("Choose a saved game profile first."))
                         .ApplyLiveCalibration(_settings, args.GetProperty("feedback"), receipt, signal);
@@ -462,7 +462,7 @@ internal sealed partial class DesktopVisionService : IDesktopModule
     internal string OfflineWorkflow(string role) => _installedPlugins?.WorkflowPath(RequirePlugin().Id, role)
         ?? throw new InvalidOperationException("Choose an installed training plugin.");
     private Guid RequireSavedProfile(Guid id) => RequirePlugin().Profiles.Any(profile => profile.Id == id)
-        ? id : throw new InvalidOperationException("That shot profile is no longer available. Choose a saved profile.");
+        ? id : throw new InvalidOperationException("That profile is no longer available. Choose a saved profile.");
 
     private async Task SelectAndResumeAsync(Guid id, bool resume, bool resumeModel, CancellationToken cancellation)
     {
@@ -502,7 +502,6 @@ internal sealed partial class DesktopVisionService : IDesktopModule
         string? previous = _profile?.ConfigurationFingerprint;
         RequirePlugin().SelectProfile(id); LoadSettings();
         Volatile.Write(ref _lastOcrFeedback, null);
-        lock (_ocrGate) _consecutiveOcrDir = 0;
         if (previous != _profile?.ConfigurationFingerprint) { ClearPreview(); _calibration = null; }
         _version++;
     }
@@ -640,10 +639,8 @@ internal sealed partial class DesktopVisionService : IDesktopModule
         }
         _feedbackOcr?.Dispose(); _feedbackOcr = null;
         _feedbackActionKey = predictor?.Action.ConfigurationKey;
-        var captureSettings = _settings with { CorrectionMs = _settings.FeedbackCorrection(_feedbackActionKey) };
-        _feedbackLearning.Reset();
+        var captureSettings = _settings with { CorrectionMs = EffectiveCorrection() };
         Volatile.Write(ref _lastOcrFeedback, null);
-        lock (_ocrGate) { _consecutiveOcrDir = 0; _consecutiveOcrTempoDir = 0; _excellentOcrStreak = 0; }
         var runtime = _runtime() ?? throw new InvalidOperationException("The controller engine is unavailable.");
         SaveSettings(); ClearPreview();
         _session ??= new VisionSession(runtime); _session.SetPreviewEnabled(_visible);
@@ -702,7 +699,7 @@ internal sealed partial class DesktopVisionService : IDesktopModule
     }
     private async Task<object> DetectAreasAsync(int version, CancellationToken cancellation)
     {
-        RequireStopped(); var profile = _profile ?? throw new InvalidOperationException("Choose a shot profile with your displayed gamertag.");
+        RequireStopped(); var profile = _profile ?? throw new InvalidOperationException("Select a saved profile before detecting capture regions.");
         if (!Path.IsPathFullyQualified(_trainingJob.Configuration.WorkspaceRoot)) throw new InvalidOperationException("Choose the model output folder before detecting capture areas.");
         if (!Path.IsPathFullyQualified(_trainingJob.Configuration.DatasetRoot)) throw new InvalidOperationException("Choose the training data folder before detecting capture areas.");
         var previous = _settings; bool proposed = false;
@@ -716,7 +713,7 @@ internal sealed partial class DesktopVisionService : IDesktopModule
         try
         {
             Start(loadModel: false); _session!.SetPreviewEnabled(true);
-            _notice = "Return to gameplay and take one manual shot. Its full gameplay clip is saved when controller input or a raised-hands pose triggers capture.";
+            _notice = _plugin?.AcquisitionInstructions ?? "Return to gameplay and perform one action to capture the calibration clip.";
             long began = Stopwatch.GetTimestamp(); PreviewImage? image, detected = null;
             while (true)
             {
@@ -725,7 +722,7 @@ internal sealed partial class DesktopVisionService : IDesktopModule
                 if (image is not null && image.Sequence != lastReferenceSequence
                     && (lastReferenceAt == 0 || Stopwatch.GetElapsedTime(lastReferenceAt).TotalMilliseconds >= 400))
                 {
-                    // Retain the entire setup interval even if the shot trigger or a region detector misses.
+                    // Retain the entire setup interval even if the input trigger or a region detector misses.
                     string reference = Path.Combine(diagnostics, "frames", (referenceCount++ % 300).ToString("D4"));
                     var retained = image;
                     await Task.Run(() => { Directory.CreateDirectory(Path.GetDirectoryName(reference)!);
@@ -744,7 +741,7 @@ internal sealed partial class DesktopVisionService : IDesktopModule
                         _session.StartTraining(_trainingJob.Configuration.DatasetRoot, profile, SelectedSourceTitle, calibration);
                         calibrationStarted = true;
                         shotStartedAt = Stopwatch.GetTimestamp();
-                        _notice = "Saving the full calibration clip, including the shot and feedback, while detecting capture areas.";
+                        _notice = "Saving the full calibration clip, including the attempt and feedback, while detecting capture areas.";
                     }
                 }
                 if (image?.Tracking is { } snapshot)
@@ -762,19 +759,19 @@ internal sealed partial class DesktopVisionService : IDesktopModule
                     && Stopwatch.GetElapsedTime(image.CapturedAt).TotalSeconds < 1) detected = image;
                 if (detected is not null && _session.TrainingSnapshot is not { IsRecording: true }) { image = detected; break; }
                 if (_session.Status.CaptureFailed) throw new InvalidOperationException(_session.Status.Message);
-                // Waiting for a person to shoot must not expire a successfully acquired player.
+                // Keep an acquired subject while waiting for the requested action.
                 // Stop/profile/source changes still cancel; references rotate in 300 slots.
                 if ((!playerAcquired && Stopwatch.GetElapsedTime(began).TotalSeconds >= 120
                     || calibrationStarted && Stopwatch.GetElapsedTime(shotStartedAt).TotalSeconds >= 30)
                     && _session.TrainingSnapshot is not { IsRecording: true })
-                    throw new InvalidOperationException("Capture areas were not all detected. " + (_session.Tracking?.Message ?? "Keep the game visible and the configured gamertag displayed."));
+                    throw new InvalidOperationException("Capture areas were not all detected. " + (_session.Tracking?.Message ?? "Keep the source visible and check the tracking settings."));
                 await Task.Delay(40, cancellation);
             }
             _session.StopTraining(); _session.Stop(); await WaitStoppedAsync(cancellation); CheckOperation(version, cancellation);
             var proposal = profile.CompleteAutomaticCapture(_settings, image.Tracking!, image.SourceWidth, image.SourceHeight);
             var frozen = new FrozenImage(Guid.NewGuid().ToString("N"), image, _selectedSourceId, profile.Id, profile.ConfigurationFingerprint, _settings, previous, proposal);
             lock (_mediaGate) _frozen = frozen;
-            proposed = true; _notice = "Review the detected player, meter, court and feedback areas.";
+            proposed = true; _notice = _plugin?.ReviewInstructions ?? "Review the detected capture regions.";
             return new { automatic = true, token = frozen.Token, url = "https://media.accessrelay.test/vision/frozen/" + frozen.Token,
                 sourceWidth = image.SourceWidth, sourceHeight = image.SourceHeight, sequence = image.Sequence,
                 player = proposal.Crop, layout = proposal.TrainingCapture, tracking = image.Tracking };
@@ -799,16 +796,16 @@ internal sealed partial class DesktopVisionService : IDesktopModule
         if (nextShot)
         {
             long waiting = Stopwatch.GetTimestamp(); bool neutral = false;
-            _notice = "Return to gameplay and take one manual shot. Waiting for fresh physical input to capture the meter reference.";
+            _notice = _plugin?.ReferenceInstructions ?? "Return to gameplay. Waiting for fresh physical input to save a reference frame.";
             while (true)
             {
                 CheckOperation(version, cancellation); _session.SetPreviewEnabled(true); UpdatePreview(force: true);
                 var input = _runtime()?.Latest?.Input;
-                if (input is not { IsConnected: true } connected) throw new InvalidOperationException("Connect the physical controller before capturing a shot reference.");
+                if (input is not { IsConnected: true } connected) throw new InvalidOperationException("Connect the physical controller before capturing an action reference.");
                 bool pressed = _profile.ReferenceTriggered(connected.State);
                 if (!pressed) neutral = true;
                 if (neutral && pressed) { minimumCapture = Stopwatch.GetTimestamp() + (long)(_profile.ReferenceDelayMs * Stopwatch.Frequency / 1000d); break; }
-                if (Stopwatch.GetElapsedTime(waiting).TotalSeconds > 20) throw new InvalidOperationException("No new shot input arrived. Try capture setup again when ready.");
+                if (Stopwatch.GetElapsedTime(waiting).TotalSeconds > 20) throw new InvalidOperationException("No new input arrived. Try capture setup again when ready.");
                 await Task.Delay(16, cancellation);
             }
         }
@@ -929,7 +926,7 @@ internal sealed partial class DesktopVisionService : IDesktopModule
         var dataset = await Task.Run(() => new DesktopVisionDataset(folder), cancellation);
         try { CheckOperation(version, cancellation); }
         catch { dataset.Dispose(); throw; }
-        var previous = _review; _review = dataset; previous?.Dispose(); _notice = preparationError ?? "Clip opened. Review each shot and its feedback on the shared timeline.";
+        var previous = _review; _review = dataset; previous?.Dispose(); _notice = preparationError ?? "Clip opened. Review each attempt and its feedback on the shared timeline.";
         return dataset.Snapshot();
     }
     private async Task<object?> SavePerformanceAsync(string label, int version, CancellationToken cancellation)
@@ -1081,8 +1078,9 @@ internal sealed partial class DesktopVisionService : IDesktopModule
     {
         var plugins = _installedPlugins;
         var id = _plugin?.Id;
-        _feedbackOcr = new(HandleOcrFeedback);
-        _feedbackOcr.Start(session, runtime, _settings, () =>
+        if (_plugin?.CreateFeedbackSession(_settings) is not { } policy) return;
+        _feedbackOcr = new(policy, HandleOcrFeedback);
+        _feedbackOcr.Start(session, runtime, () =>
         {
             if (plugins is null || id is null || plugins.FeedbackModels(id) is not { } set)
                 throw new InvalidDataException("The installed add-on does not declare its feedback model assets.");
@@ -1091,33 +1089,6 @@ internal sealed partial class DesktopVisionService : IDesktopModule
     }
 
     private object[] SnapshotOcrHistory() { lock (_ocrGate) return [.. _ocrHistory]; }
-
-    private object BuildOcrEntry(OcrFeedbackRead read, VisionActionReceipt receipt,
-        double? expectedPreAnchorMs, double? actualPreAnchorMs, bool strokeClamped,
-        double prevCorr, double nextCorr, double prevTempo, double nextTempo, string message, double? suggestedPracticeTempoMs = null) => new
-    {
-        timestampUtc = DateTimeOffset.UtcNow,
-        profileId = _profile?.Id.ToString() ?? "",
-        profileName = _profile?.Name ?? "",
-        read.ReceiptId, read.RunId, receipt.ShotToken, read.CaptureTicks, read.ShotType, read.Timing, read.Tempo, read.Distance, read.Coverage, read.RawText,
-        receipt.Outcome, receipt.CancellationReason, receipt.ActualStartedTimestamp, receipt.ActualAnchorTimestamp,
-        receipt.AnchorLatenessMs, receipt.EligibleForFeedback, receipt.StreamTelemetry,
-        actionCorrectionMs = receipt.CorrectionMs, actionTempoCorrectionMs = receipt.TempoCorrectionMs,
-        feedbackEligible = read.Disposition is null && read.ShotType != "unrecognized" && receipt.EligibleForFeedback && receipt.Outcome == VisionActionOutcome.Completed && receipt.StreamTelemetry?.State != "unstable",
-        feedbackContext = string.Join(" / ", new[] { read.ShotType, read.Distance, read.Coverage }.OfType<string>()),
-        read.Disposition,
-        receipt.TriggerSample,
-        triggerToStrokeStartMs = receipt.TriggerSample is { } press && receipt.ActualStartedTimestamp >= press.Timestamp
-            ? Stopwatch.GetElapsedTime(press.Timestamp, receipt.ActualStartedTimestamp).TotalMilliseconds : (double?)null,
-        read.ProcessingMs, strokeDurationMs = receipt.StrokeDurationMs,
-        expectedPreAnchorMs, actualPreAnchorMs, strokeClamped,
-        adjusted = nextCorr != prevCorr || nextTempo != prevTempo,
-        adjustedTiming = nextCorr != prevCorr,
-        adjustedTempo = nextTempo != prevTempo,
-        previousCorrectionMs = prevCorr, nextCorrectionMs = nextCorr, deltaMs = nextCorr - prevCorr,
-        previousTempoCorrectionMs = prevTempo, nextTempoCorrectionMs = nextTempo, tempoDeltaMs = nextTempo - prevTempo,
-        suggestedPracticeTempoMs, message
-    };
 
     private void RecordOcrEntryLocked(object entry)
     {
@@ -1132,61 +1103,41 @@ internal sealed partial class DesktopVisionService : IDesktopModule
         catch { /* History logging is optional */ }
     }
 
-    private void HandleOcrFeedback(VisionActionReceipt latestReceipt, OcrFeedbackRead read)
+    private double EffectiveCorrection() =>
+        _settings.FeedbackCorrection(_feedbackActionKey, _plugin?.UseSavedFeedback(_settings) == true);
+
+    private void HandleOcrFeedback(IVisionFeedbackSession policy, VisionActionReceipt receipt,
+        object? result, long captured, double processingMs, string? disposition)
     {
         lock (_ocrGate)
         {
-            bool current = !_disposed && _session?.Status.Running == true && _runtime()?.LastVisionAttempt is { } active
-                && active.Id == latestReceipt.Id && active.RunId == latestReceipt.RunId;
-            double currentTiming = _settings.FeedbackCorrection(_feedbackActionKey);
-            bool autoAdjust = !_settings.IsFeedbackCalibrationTrial && _settings.PluginAssistance is { } cfg
-                && (!cfg.TryGetProperty("autoOcrTiming", out var enabled) || enabled.ValueKind != JsonValueKind.False);
-            bool rhythmMode = _settings.PluginAssistance is { } modeJson
-                && (!modeJson.TryGetProperty("inputMode", out var modeProp) || modeProp.GetString() == "rhythm");
-            bool assignedTrigger = _runtime()?.VisionAction.HasAssignedTrigger == true;
-            double? expectedPreAnchorMs = latestReceipt.AnchorTimestamp >= latestReceipt.StartedTimestamp && latestReceipt.AnchorTimestamp > 0
-                ? Stopwatch.GetElapsedTime(latestReceipt.StartedTimestamp, latestReceipt.AnchorTimestamp).TotalMilliseconds : null;
-            double? actualPreAnchorMs = latestReceipt.ActualStartedTimestamp > 0 && latestReceipt.ActualAnchorTimestamp >= latestReceipt.ActualStartedTimestamp
-                ? Stopwatch.GetElapsedTime(latestReceipt.ActualStartedTimestamp, latestReceipt.ActualAnchorTimestamp).TotalMilliseconds
-                : null;
-            bool strokeClamped = expectedPreAnchorMs > 0 && actualPreAnchorMs + 2.5 < expectedPreAnchorMs;
-            string? learningBlocked = read.Disposition ?? (!current ? "A newer attempt or session superseded this grade."
-                : rhythmMode && read.ShotType == "timing" ? "Plain TIMING feedback cannot tune a rhythm shot."
-                : _feedbackLearning.Check(latestReceipt, read));
-            if (learningBlocked is null && (latestReceipt.CorrectionMs != currentTiming || latestReceipt.TempoCorrectionMs != _settings.TempoCorrectionMs))
-                learningBlocked = "This shot used an earlier correction. Waiting for feedback from the current setting.";
-            if (autoAdjust && learningBlocked is null && assignedTrigger)
+            var runtime = _runtime();
+            bool current = !_disposed && _session?.Status.Running == true && runtime?.LastVisionAttempt is { } active
+                && receipt.ConfigurationKey == _feedbackActionKey && active.SessionGeneration == receipt.SessionGeneration
+                && active.Id == receipt.Id && active.RunId == receipt.RunId;
+            var before = EffectiveCorrection();
+            var context = new FeedbackContext(receipt, result, captured, processingMs, disposition, _settings,
+                before, current, runtime?.VisionAction.HasAssignedTrigger == true, _profile?.Id, _profile?.Name);
+            var plan = policy.Evaluate(context);
+            string message = plan.Message;
+            var applied = before;
+            if (plan.ProposedCorrectionMs is { } value)
             {
-                var step = ShotFeedbackAnalysis.ComputeAdaptiveFeedback(currentTiming, _settings.TempoCorrectionMs,
-                    read, strokeClamped, ref _consecutiveOcrDir, ref _consecutiveOcrTempoDir, ref _excellentOcrStreak,
-                    liveAssistance: true);
-                bool applied = !step.Changed || _runtime()?.StageVisionFeedbackTiming(latestReceipt, step.Timing.NextCorrectionMs) == true;
-                string updateMessage = applied ? step.Message : "Timing update was not applied because the controller or session changed.";
-                if (applied && step.Changed)
+                // A plugin proposes a correction. Only the host can validate and stage it for the next attempt.
+                if (!context.CanAdjust(value) || runtime?.StageVisionFeedbackTiming(receipt, value) != true)
+                    message = "Timing update was not applied because the result or controller session changed.";
+                else
                 {
-                    _settings = _settings.WithFeedbackCorrection(_feedbackActionKey, step.Timing.NextCorrectionMs);
+                    applied = value;
+                    _settings = _settings.WithFeedbackCorrection(_feedbackActionKey, value);
                     try { _settingsStore.Save(_settingsProfile, _settings); }
                     catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-                    { updateMessage += " Applied for this session. Saving the correction failed. " + ex.Message; }
+                    { message += " Applied for this session. Saving the correction failed. " + ex.Message; }
                     _version++;
-                    _notice = updateMessage;
+                    _notice = message;
                 }
-                double nextCorr = applied ? step.Timing.NextCorrectionMs : currentTiming;
-                RecordOcrEntryLocked(BuildOcrEntry(read, latestReceipt, expectedPreAnchorMs, actualPreAnchorMs, strokeClamped,
-                    step.Timing.PreviousCorrectionMs, nextCorr, _settings.TempoCorrectionMs, _settings.TempoCorrectionMs, updateMessage,
-                    step.SuggestedPracticeTempoMs));
-                return;
             }
-            string passiveMessage = read.Disposition ?? (latestReceipt.Outcome == VisionActionOutcome.Cancelled
-                ? $"Attempt cancelled: {latestReceipt.CancellationReason}. Feedback is diagnostic only."
-                : learningBlocked is not null ? learningBlocked
-                : read.ShotType == "unrecognized"
-                ? $"Shot #{read.ReceiptId} completed, but OCR did not find a RHYTHM/TIMING banner{(string.IsNullOrWhiteSpace(read.RawText) ? "." : $" (saw: {read.RawText}).")}"
-                : rhythmMode && read.ShotType == "timing"
-                ? $"OCR ignored non-rhythm TIMING result ({read.Timing}); correction unchanged."
-                : $"OCR read: {read.ShotType.ToUpperInvariant()} · {read.Timing}{(read.Tempo is not ("none" or "") ? $" · {read.Tempo}" : "")}");
-            RecordOcrEntryLocked(BuildOcrEntry(read, latestReceipt, expectedPreAnchorMs, actualPreAnchorMs, strokeClamped,
-                currentTiming, currentTiming, _settings.TempoCorrectionMs, _settings.TempoCorrectionMs, passiveMessage));
+            RecordOcrEntryLocked(plan.Describe(applied, message));
         }
     }
 

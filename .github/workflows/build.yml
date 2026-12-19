@@ -22,6 +22,12 @@ jobs:
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
         with:
           version: '11.25.0'
+      - name: Enforce game and script ownership in Studio
+        shell: pwsh
+        run: |
+          python -m unittest discover -s tools/architecture -p test_game_ownership.py -v
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python tools/architecture/check_game_ownership.py
       - name: Check native stream telemetry discovery filtering
         run: dotnet run --project ./tools/vision/StreamTelemetryProbe/StreamTelemetryProbe.csproj -c Release -- --self-test
       - name: Check controller viewer UUIDs and reproduce the shipped bundle
@@ -107,8 +113,14 @@ jobs:
       - name: Check actual MCP SDK, private IPC, drafts, workers and offline jobs
         shell: pwsh
         run: dotnet run --project ./tools/assistant/Verification/AssistantVerification.csproj -c Release -- --bridge ./artifacts/Run/Mcp/AccessRelayStudio.Mcp.exe --python (Get-Command python).Source
-      - name: Check offline dataset provenance guards
-        run: python tools/architecture/check_game_ownership.py
+      - name: Reject add-on implementations and assets in the published host
+        run: python tools/architecture/check_game_ownership.py --published ./artifacts/Run
+      - name: Verify offline migration and controller scheduling
+        shell: pwsh
+        run: |
+          dotnet run --project ./src/AccessRelayStudio/Verification/Verification.csproj -c Release --no-build -- --lua-conversion
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          dotnet run --project ./src/AccessRelayStudio/Verification/Verification.csproj -c Release --no-build -- --controller-trainer
       - name: Check desktop binary media and evidence integrity
         run: dotnet run --project ./tools/desktop/Verification/DesktopEvidenceVerification.csproj -c Release
       - name: Check vision contracts, model library and performance imports

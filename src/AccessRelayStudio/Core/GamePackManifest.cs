@@ -20,7 +20,7 @@ public sealed record ControllerTrainerDefinition(ImmutableArray<ControllerTraini
     {
         if (Shots.IsDefaultOrEmpty || Shots.Length > 8 || Shots.Any(shot => shot is null || !GamePackManifest.Identifier(shot.Id, 40)
             || !ValidText(shot.Label, 80) || !ValidText(shot.Instructions, 500)) || Shots.Select(shot => shot.Id).Distinct().Count() != Shots.Length)
-            throw new InvalidDataException("A controller trainer needs uniquely named shots and instructions.");
+            throw new InvalidDataException("A controller trainer needs uniquely named actions and instructions.");
         ValidateFeedback(TimingFeedback); ValidateFeedback(TempoFeedback);
     }
 

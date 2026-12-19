@@ -17,7 +17,7 @@ public sealed class MacroEngine
 
     private readonly object _sync = new();
     private StudioProfile _profile = StudioProfile.CreateDefault();
-    private Plan[] _plans = [];
+    private Dictionary<ScriptKind, (Plan Primary, Plan? Alternate)> _plans = [];
     private Dictionary<Guid, Plan> _recordingPlans = [];
     private Dictionary<Guid, LuaControllerProgram> _luaPrograms = [];
     private Dictionary<Guid, string> _luaSourceHashes = [];
@@ -37,7 +37,7 @@ public sealed class MacroEngine
     private bool _acceptInitialPaddleEdges;
     private bool _enabled;
     private bool? _enabledOverride;
-    private bool _nextMissLate;
+    private bool _nextAlternate;
     private bool _externalRun;
 
     internal void CancelExternal()
@@ -73,15 +73,19 @@ public sealed class MacroEngine
     public void Apply(StudioProfile profile)
     {
         profile.Validate();
-        var plans = profile.Timings.Keys.OrderBy(variant => variant).Select(variant =>
+        Plan Decode(ScriptKind kind, bool alternate)
         {
-            var phases = Trajectory.Build(profile, variant);
-            return new Plan(phases, phases.Sum(phase => phase.DurationMs));
-        }).ToArray();
+            var phases = Trajectory.Build(profile, kind, alternate);
+            return new(phases, phases.Sum(phase => phase.DurationMs));
+        }
+        var plans = profile.Bindings.Values.Select(b => b.Script)
+            .Where(kind => kind is not (ScriptKind.Passthrough or ScriptKind.Recorded or ScriptKind.Lua))
+            .Distinct().ToDictionary(kind => kind, kind => (Decode(kind, false),
+                Trajectory.Alternates(kind) ? Decode(kind, true) : null));
         var recordingPlans = profile.Recordings.ToDictionary(
             entry => entry.Key, entry => new Plan([], entry.Value.DurationMs, entry.Value));
         var luaPrograms = profile.LuaScripts.ToDictionary(entry => entry.Key, entry => new LuaControllerProgram(entry.Value));
-        var luaSourceHashes = profile.LuaScripts.ToDictionary(entry => entry.Key, entry => LuaShotCalibration.SourceSha256(entry.Value));
+        var luaSourceHashes = profile.LuaScripts.ToDictionary(entry => entry.Key, entry => ReplayIdentity.SourceSha256(entry.Value));
         uint consume = 0;
         foreach (var (control, binding) in profile.Bindings)
         {
@@ -154,8 +158,8 @@ public sealed class MacroEngine
 
             if (_active is { } existing && Elapsed(existing, timestampMs) >= existing.Plan.TotalMs)
             {
-                if (existing.Script == ScriptKind.IntentionalMiss)
-                    _nextMissLate = !existing.LateMiss;
+                if (_plans.TryGetValue(existing.Script, out var pair) && pair.Alternate is not null)
+                    _nextAlternate = !existing.LateMiss;
                 _active = null;
             }
 
@@ -165,7 +169,7 @@ public sealed class MacroEngine
             if (advancedLua) advancedOutput = TickLua(input, paddles, output, timestampMs);
             // Complete the old coroutine before considering this sample's press. Otherwise a
             // fresh tap arriving on its completion tick is swallowed by the old trigger guard.
-            bool started = rising != 0 && StartPressedShot(rising, timestampMs, externalEdge);
+            bool started = rising != 0 && StartPressedSequence(rising, timestampMs, externalEdge);
             if (_lua is not null)
             {
                 return started || !advancedLua ? TickLua(input, paddles, output, timestampMs) : advancedOutput;
@@ -196,7 +200,7 @@ public sealed class MacroEngine
                     return output with { RightY = phase.RightY, RightX = phase.RightX ?? output.RightX };
                 }
             }
-            throw new InvalidOperationException("A running shot must contain a phase for its elapsed time.");
+            throw new InvalidOperationException("A running sequence must contain a phase for its elapsed time.");
         }
     }
 
@@ -215,7 +219,7 @@ public sealed class MacroEngine
         return output;
     }
 
-    private bool StartPressedShot(uint rising, long timestampMs, bool external = false)
+    private bool StartPressedSequence(uint rising, long timestampMs, bool external = false)
     {
         foreach (var control in ControlMap.TriggerOrder)
         {
@@ -241,10 +245,15 @@ public sealed class MacroEngine
                 _lua.Start(control, timestampMs);
                 return true;
             }
-            bool late = binding.Script == ScriptKind.IntentionalMiss && _nextMissLate;
-            var plan = binding.Script == ScriptKind.Recorded
-                ? _recordingPlans[binding.RecordingId!.Value]
-                : _plans[(int)Trajectory.VariantFor(binding.Script, late)];
+            bool late = false;
+            Plan plan;
+            if (binding.Script == ScriptKind.Recorded) plan = _recordingPlans[binding.RecordingId!.Value];
+            else
+            {
+                var pair = _plans[binding.Script];
+                late = pair.Alternate is not null && _nextAlternate;
+                plan = late ? pair.Alternate! : pair.Primary;
+            }
             _active = new(control, binding.Script, late, plan, timestampMs);
             return true;
         }
@@ -266,7 +275,7 @@ public sealed class MacroEngine
         _previous = 0;
         _hasSample = false;
         _acceptInitialPaddleEdges = false;
-        _nextMissLate = false;
+        _nextAlternate = false;
         _externalRun = false;
     }
 }

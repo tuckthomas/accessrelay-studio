@@ -97,7 +97,7 @@ Before introducing a native backend, verify the installed app/module versions,
 active streaming PID(s), event cadence, field names and units against the overlay.
 Establish whether counters are cumulative, instantaneous or interval averages;
 reject stale samples, account for resets and trace loss, and correlate source
-timestamps with Studio's shot clock. Missing fields remain unavailable. Only then
+timestamps with Studio's attempt timestamps. Missing fields remain unavailable. Only then
 can a provider map into `StreamTelemetryReading` and take precedence over OCR.
 
 The current environment can compile this tool and run its filtering checks. It

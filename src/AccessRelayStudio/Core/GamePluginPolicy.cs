@@ -1,0 +1,47 @@
+using System.Text.Json;
+
+namespace EliteScriptStudio.Core;
+
+/// <summary>One session per active predictor. Only the host owns capture, inference and controller output.</summary>
+public interface IVisionFeedbackSession
+{
+    bool Enabled { get; }
+    TimeSpan ReadWindow { get; }
+    VisionCrop SearchRegion(TimeSpan? elapsed);
+    FeedbackObservation Observe(VisionCrop crop, VisionTextRegion[] regions, long captureTicks, long lastClearTicks);
+    FeedbackDecision Evaluate(FeedbackContext context);
+}
+
+public sealed record FeedbackObservation(long StartedAt, object? Result, VisionTextRegion? Heading = null);
+
+public sealed record FeedbackContext(VisionActionReceipt Receipt, object? Result, long CaptureTicks,
+    double ProcessingMs, string? Disposition, VisionSettings Settings, double CurrentCorrectionMs,
+    bool Current, bool AssignedTrigger, Guid? ProfileId, string? ProfileName)
+{
+    public bool CanAdjust(double proposed) =>
+        Current && AssignedTrigger && Result is not null && Disposition is null
+        && Receipt.Id > 0 && Receipt.ShotToken > 0 && !string.IsNullOrWhiteSpace(Receipt.RunId)
+        && CaptureTicks >= Receipt.CompletedTimestamp && Receipt.CompletedTimestamp > 0
+        && Receipt.Outcome == VisionActionOutcome.Completed && Receipt.EligibleForFeedback
+        && Receipt.StreamTelemetry?.CanAdapt == true && Receipt.CorrectionMs == CurrentCorrectionMs
+        && Receipt.TempoCorrectionMs == Settings.TempoCorrectionMs
+        && double.IsFinite(proposed) && proposed is >= -1000 and <= 1000;
+}
+
+/// <summary>Propose an adjustment. The host validates the receipt and commits it at a safe boundary.
+/// Describe receives the value actually applied and the final status, including any storage failure.</summary>
+public sealed record FeedbackDecision(double? ProposedCorrectionMs, string Message, Func<double, string, object> Describe);
+
+/// <summary>Installed policies can tune a bound replay. They cannot arm, inject input, or save a profile.</summary>
+public interface IReplayPractice
+{
+    bool Accepts(LuaControllerScript script);
+    RecordedInputTraining Describe(LuaControllerScript script);
+    PracticeAdjustment Adjust(LuaControllerScript script, JsonElement feedback);
+    int RequiredConfirmations { get; }
+    int DelayMs { get; }
+    PracticeInput? Preparation { get; }
+}
+
+public sealed record PracticeAdjustment(LuaControllerScript Script, bool Confirmed, string Message);
+public sealed record PracticeInput(ControlId Control, int DurationMs);

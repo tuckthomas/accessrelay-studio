@@ -14,9 +14,9 @@
   "maximumPredictionHorizonMs": 2000,
   "rgbMean": [0, 0, 0],
   "rgbStandardDeviation": [1, 1, 1],
-  "animationProfile": "replace-with-selected-shot-profile-fingerprint",
+  "animationProfile": "replace-with-selected-profile-fingerprint",
   "gameVersion": "unvalidated",
-  "cameraConfiguration": "2K",
+  "cameraConfiguration": "replace-with-selected-camera",
   "license": "Review actual model and training-data rights",
   "validation": null
 }

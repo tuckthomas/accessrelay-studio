@@ -19,7 +19,12 @@ if (args is ["--rollback-calibration", var fixtureRoot, var operation])
     // Only the isolated recording round-trip driver may create this test archive.
     if (operation is not ("create" or "read") || !File.Exists(Path.Combine(fixtureRoot, "fixture-rollback")))
         throw new ArgumentException("Supply the isolated rollback fixture and either create or read.");
-    var profileFile = Directory.GetFiles(Path.Combine(fixtureRoot, "Plugins", "nba2k27", "Profiles"), "*.json").Single();
+    using var scenario = System.Text.Json.JsonDocument.Parse(File.ReadAllBytes(Environment.GetEnvironmentVariable("ACCESSRELAY_GAME_FIXTURE")
+        ?? throw new ArgumentException("Set ACCESSRELAY_GAME_FIXTURE to the add-on test JSON.")));
+    var gameId = scenario.RootElement.GetProperty("gameId").GetString()!;
+    if (gameId.Length is < 1 or > 60 || gameId.Any(c => !char.IsAsciiLetterOrDigit(c) && c != '-'))
+        throw new InvalidDataException("Invalid test add-on identifier.");
+    var profileFile = Directory.GetFiles(Path.Combine(fixtureRoot, "Plugins", gameId, "Profiles"), "*.json").Single();
     var profileId = Guid.ParseExact(Path.GetFileNameWithoutExtension(profileFile), "N");
     var saved = new VisionSettingsStore(Path.Combine(fixtureRoot, "Vision")).Load(profileId);
     var path = Path.Combine(fixtureRoot, "Calibration", profileId.ToString("N") + ".json");
@@ -28,7 +33,8 @@ if (args is ["--rollback-calibration", var fixtureRoot, var operation])
     // This digest identifies an artificial test vector. No model or output is enabled.
     string digest = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData("local rollback test"u8));
     if (saved.ModelManifestPath.Length != 0 || saved.CorrectionMs != estimate.RecommendedCorrectionMs ||
-        saved.TempoCorrectionMs != 3 || saved.CameraView != "2K" || !saved.AnimationProfile.StartsWith("nba2k27:", StringComparison.Ordinal))
+        saved.TempoCorrectionMs != 3 || saved.CameraView != scenario.RootElement.GetProperty("expected").GetProperty("cameraView").GetString()
+        || !saved.AnimationProfile.StartsWith(scenario.RootElement.GetProperty("animationPrefix").GetString()!, StringComparison.Ordinal))
         throw new InvalidDataException("Synthetic timing or model state did not survive.");
     if (operation == "create")
     {
@@ -65,9 +71,6 @@ if (args is ["--focus-frames", var window, var processId, var x, var y, var csv]
     FocusFrameObserver.Run((nint)long.Parse(window), uint.Parse(processId), int.Parse(x), int.Parse(y), csv);
     return;
 }
-
-if (args is ["--shot-feedback-replay", var library, var recording, var report])
-{ ShotFeedbackReplayChecks.Run(library, recording, report); return; }
 
 if (args is ["--xbox-webrtc-schedule", "auto" or "cpu", var schedule])
 {

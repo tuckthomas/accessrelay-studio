@@ -1,20 +1,16 @@
 using EliteScriptStudio.Core;
 
-internal static class AutoGreenReliabilityVerification
+internal static class InputSchedulingVerification
 {
     internal static void Run()
     {
+        PluginBoundaryVerification.Run();
         AssignedControls();
         TapActivation();
         LateStrokeAndActualHandoff();
         CancelledPaddleHold();
-        BannerParsing();
         StreamStatistics();
-        LearningEvidence();
-        SoloFeedback();
-        LiveTempoFeedback();
-        RepeatedBanner();
-        Console.WriteLine("SUCCESS Auto-green reliability: lead time, actual handoffs, cancellations, banner association, stream health and learning evidence.");
+        Console.WriteLine("SUCCESS input scheduling, actual handoffs, cancellations and stream health.");
     }
     private static void AssignedControls()
     {
@@ -255,26 +251,6 @@ internal static class AutoGreenReliabilityVerification
         moving.Submit(Prediction(moving, 2, 130, 30) with { PlayerTracked = false }, 130);
         Check(moving.Output.RightY == 0 && !moving.Status.HoldingCancelledPaddleShot, "Mid-stroke cancellation reversed back down.");
     }
-    private static void BannerParsing()
-    {
-        VisionTextRegion L(string text, double y, double x = .4, double confidence = .95) => new(text, confidence, new(x, y, .15, .03));
-        Check(ShotFeedbackAnalysis.ParseFeedback([L("EXCELLENT", .1)]) is null, "Unheaded Excellent fabricated rhythm evidence.");
-        var swapped = ShotFeedbackAnalysis.ParseFeedback([L("TEMPO EXCELLENT", .1), L("TIMING LATE", .2)]);
-        Check(swapped is { Timing: "late", Tempo: "excellent", ShotType: "rhythm" }, "Tempo Excellent was mistaken for timing Excellent.");
-        Check(ShotFeedbackAnalysis.ParseFeedback([L("TEMPO EXCELLENT / TIMING LATE", .1)]) is { Timing: "late", Tempo: "excellent" },
-            "Combined OCR columns confused heading roles.");
-        Check(ShotFeedbackAnalysis.ParseFeedback([L("RHYTHM LATE EXCELLENT", .1)]) is null, "Conflicting grades in one OCR line were accepted.");
-        var distant = ShotFeedbackAnalysis.ParseFeedback([L("RHYTHM FAST LATE", .1), L("EXCELLENT", .6)]);
-        Check(distant is { Timing: "late", Tempo: "fast" }, "A distant grade contaminated this banner.");
-        Check(ShotFeedbackAnalysis.ParseFeedback([L("RHYTHM", .1), L("LATE", .14), L("EXCELLENT", .18)]) is null,
-            "Contradictory nearby grades were accepted.");
-        Check(ShotFeedbackAnalysis.ParseFeedback([L("RHYTHM", .1, confidence: .6), L("EXCELLENT", .14)]) is null,
-            "Low confidence heading was accepted.");
-        Check(ShotFeedbackAnalysis.ParseFeedback([L("RHYTHM", .1), L("FAST LAT3", .14)]) is { Timing: "late", Tempo: "fast" },
-            "Combined tempo/timing line failed.");
-        Check(ShotFeedbackAnalysis.ParseFeedback([L("RHYTHM", .1), L("EXCELLENT", .14), L("FAST", .14, .6)]) is { Timing: "excellent", Tempo: "fast" },
-            "Separate timing and tempo grades failed.");
-    }
     private static void StreamStatistics()
     {
         var parsed = StreamTelemetryParser.Parse("FPS: 60 | Ping: 12.5 ms | Jitter: 1,2 ms | Decode: 2.5 ms | Packet loss: 0%", 1000);
@@ -314,92 +290,6 @@ internal static class AutoGreenReliabilityVerification
             "Observed jitter was not combined with model uncertainty.");
         var future = new StreamTelemetryWindow(1000); future.Add(parsed! with { CaptureTimestamp = 10000 });
         Check(future.Assess(1000, 2000, 12, true).Latest is null, "Future evidence contaminated a shot.");
-    }
-    private static void LearningEvidence()
-    {
-        var gate = new ShotFeedbackLearningGate();
-        var read = new OcrFeedbackRead(1, "run", "rhythm", "late", "none", "RHYTHM LATE", 100, 1, "25'6", "Open");
-        var receipt = new VisionActionReceipt(1, 1, 1, 10, 20, 30, 56, .85, "key", "run") { EligibleForFeedback = true,
-            StreamTelemetry = new("stable", "", true, 1, null, 2) };
-        Check(gate.Check(receipt, read with { RunId = "previous" }) != null, "An earlier session supplied this shot's grade.");
-        Check(gate.Check(receipt, read) == null, "A valid HUD grade could not qualify.");
-        Check(gate.Check(receipt with { Id = 2 }, read) != null, "A previous shot supplied this shot's distance.");
-        var next = read with { ReceiptId = 2, Distance = "12 ft", Coverage = null };
-        Check(gate.Check(receipt with { Id = 2 }, next) == null, "Moving to another distance or missing coverage blocked feedback.");
-        Check(gate.Check(receipt with { Id = 2 }, next) != null, "Duplicate receipt counted as new learning evidence.");
-        Check(gate.Check(receipt with { Id = 3 }, read with { ReceiptId = 3, Distance = null }) == null, "An unreadable distance discarded a qualified grade.");
-        Check(gate.Check(receipt with { Id = 4, Outcome = VisionActionOutcome.Cancelled }, read with { ReceiptId = 4 }) != null, "Cancelled shot qualified for adaptation.");
-        Check(gate.Check(receipt with { Id = 5, StreamTelemetry = new("unstable", "spike", false, 30, null, 2) }, read with { ReceiptId = 5 }) == "spike",
-            "Unstable stream qualified for adaptation.");
-    }
-    private static void SoloFeedback()
-    {
-        var read = new OcrFeedbackRead(1, "run", "rhythm", "late", "none", "", 5, 1, "24'3");
-        int direction = 0, tempo = 0, excellent = 0;
-        AdaptiveFeedbackResult Step(OcrFeedbackRead result) => ShotFeedbackAnalysis.ComputeAdaptiveFeedback(2, 6, result, false, ref direction, ref tempo, ref excellent, true);
-        Check(!Step(read).Changed, "One Late changed the correction.");
-        var second = Step(read with { ReceiptId = 2, Distance = "26'7" });
-        Check(second.Timing.NextCorrectionMs < 2 && second.Tempo.NextCorrectionMs == 6, "Repeated Late did not advance timing independently of tempo.");
-        var key = new string('a', 64);
-        var settings = VisionSettings.Default with { CorrectionMs = 2, PracticeTimingCorrections = new() { [key + "/20"] = -18 },
-            PluginAssistance = System.Text.Json.JsonSerializer.SerializeToElement(new { confirmed = true, practiceDistanceFeet = 20 }) };
-        Check(settings.FeedbackCorrection(key) == 2, "A historical distance-specific offset was applied to every shot.");
-        var changed = settings.WithFeedbackCorrection(key, second.Timing.NextCorrectionMs);
-        changed = System.Text.Json.JsonSerializer.Deserialize<VisionSettings>(System.Text.Json.JsonSerializer.Serialize(changed))!;
-        changed.Validate();
-        Check(changed.FeedbackCorrection(key) == second.Timing.NextCorrectionMs && changed.FeedbackCorrection("different-action") == 2
-            && changed.PracticeTimingCorrections?[key + "/20"] == -18 && changed.CorrectionMs == 2,
-            "Reloading changed another action, legacy history, or the confirmed baseline.");
-        var trial = changed with { PluginAssistance = System.Text.Json.JsonSerializer.SerializeToElement(new { confirmed = true, calibrationTrial = true }) };
-        Check(trial.FeedbackCorrection(key) == 2, "A new calibration trial inherited an automatic timing offset.");
-    }
-    private static void LiveTempoFeedback()
-    {
-        var arbiter = new ControllerOutputArbiter(1000);
-        arbiter.Configure(VisionSettings.Default with { CorrectionMs = -4, TempoCorrectionMs = 6 },
-            new() { Kind = VisionActionKind.RightStickStroke, TriggerControl = ControlId.LargeRight,
-                ContinueAfterTriggerRelease = true, StrokeDurationMs = 48, EndHoldMs = 6 });
-        arbiter.BeginSession(); Poll(arbiter, 1, false);
-        Check(arbiter.SetArmed(true), "Could not start calibrated assistance.");
-
-        VisionActionReceipt Tap(int at)
-        {
-            Poll(arbiter, at); Poll(arbiter, at + 2, false);
-            Check(arbiter.Submit(Prediction(arbiter, 1, at + 4, 75), at + 4), "Next P4 tap lost its forecast.");
-            for (int t = at + 6; t <= at + 140; t += 2) Poll(arbiter, t, false);
-            return arbiter.LastAction ?? throw new Exception("P4 tap did not complete its stroke.");
-        }
-        int timing = 0, tempo = 0, excellent = 0;
-        AdaptiveFeedbackResult Grade(VisionActionReceipt shot, string speed, string grade) =>
-            ShotFeedbackAnalysis.ComputeAdaptiveFeedback(shot.CorrectionMs, shot.TempoCorrectionMs,
-                new(shot.Id, shot.RunId, "rhythm", grade, speed, "", shot.CompletedTimestamp, 1), false,
-                ref timing, ref tempo, ref excellent, liveAssistance: true);
-
-        var first = Grade(Tap(100), "slow", "late");
-        Check(!first.Changed && first.SuggestedPracticeTempoMs is null, "One Slow/Late grade changed the setup.");
-        var second = Tap(300);
-        var update = Grade(second, "slow", "late");
-        Check(second.Id == 2 && update.Timing.NextCorrectionMs == -8 && update.Tempo.NextCorrectionMs == 6
-            && update.SuggestedPracticeTempoMs == 0 && arbiter.StageFeedbackTiming(second, update.Timing.NextCorrectionMs),
-            "Two Slow/Late grades failed to stage timing independently of the calibrated tempo.");
-        var third = Tap(500);
-        Check(arbiter.Status.Armed && third is { Id: 3, EligibleForFeedback: true, CorrectionMs: -8, TempoCorrectionMs: 6, StrokeDurationMs: 54 },
-            "The next tap lost assistance or used an unvalidated stroke duration.");
-        Grade(third, "fast", "excellent");
-        var fourth = Grade(Tap(700), "fast", "excellent");
-        Check(!fourth.Changed && fourth.SuggestedPracticeTempoMs == 12 && fourth.Tempo.NextCorrectionMs == 6,
-            "Tempo-only feedback changed a calibrated stroke or discarded the practice suggestion.");
-    }
-    private static void RepeatedBanner()
-    {
-        var seq = new ShotFeedbackBannerSequence();
-        var late = new ShotFeedbackAnalysis.ParsedBanner("rhythm", "late", "none", "RHYTHM LATE", null, "23'9");
-        Check(seq.Observe(1, late, true, true) == null && seq.Observe(2, late, true, true) == null, "An existing HUD was credited on startup.");
-        seq.Observe(3, null, false, false); seq.Observe(4, null, false, false);
-        Check(seq.Observe(5, late, true, true) == null, "A search outside the HUD manufactured a wipe.");
-        seq.ConfirmClear(6); seq.Observe(7, late, true, true);
-        Check(seq.Observe(8, late, true, true)?.StartedAt == 7 && seq.Observe(9, late, true, true) == null,
-            "A repeated grade and distance were lost or counted twice.");
     }
     private static void Check(bool pass, string message) { if (!pass) throw new InvalidOperationException(message); }
 }

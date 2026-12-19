@@ -72,6 +72,30 @@ static AssemblyShape Read(string path, string expectedName)
     using var pe = new PEReader(stream);
     var metadata = pe.GetMetadataReader();
     Require(metadata.GetString(metadata.GetAssemblyDefinition().Name) == expectedName, "Unexpected assembly identity: " + path);
+    // Inspect every type, including linked sources outside the normal Studio namespaces.
+    // A host may reference these SDK interfaces but only a separately installed assembly implements them.
+    foreach (var typeHandle in metadata.TypeDefinitions)
+    {
+        var type = metadata.GetTypeDefinition(typeHandle);
+        var name = metadata.GetString(type.Name);
+        var ns = metadata.GetString(type.Namespace);
+        Require(!ns.StartsWith("EliteScriptStudio.Packs.", StringComparison.Ordinal),
+            $"{expectedName} compiled a package type {ns}.{name}.");
+        foreach (var handle in type.GetInterfaceImplementations())
+        {
+            var contract = metadata.GetInterfaceImplementation(handle).Interface;
+            string? service = contract.Kind switch
+            {
+                HandleKind.TypeDefinition => metadata.GetString(metadata.GetTypeDefinition((TypeDefinitionHandle)contract).Name),
+                HandleKind.TypeReference => metadata.GetString(metadata.GetTypeReference((TypeReferenceHandle)contract).Name),
+                _ => null
+            };
+            Require(service is not ("IGamePluginFactory" or "IVisionGamePlugin" or "IGameControllerPlugin"
+                or "IVisionFeedbackSession" or "IReplayPractice" or "IVisionCaptureProfile"
+                or "IVisionRegionTracker" or "IVisionLivePredictor"),
+                $"{expectedName} compiled {ns}.{name}, an implementation of {service}. Move it to Marketplace.");
+        }
+    }
     var references = metadata.AssemblyReferences.Select(handle => metadata.GetString(metadata.GetAssemblyReference(handle).Name)).ToHashSet(StringComparer.Ordinal);
     var types = metadata.TypeDefinitions.Select(handle => metadata.GetTypeDefinition(handle))
         .Select(type => new TypeShape(metadata.GetString(type.Namespace), metadata.GetString(type.Name)))

@@ -63,8 +63,7 @@ assert(['127.0.0.1', 'localhost'].includes(new URL(endpoint).hostname), 'Only a 
     if (roundTrip) {
       assert.deepEqual(relative, 'ControllerProfiles');
       assert(fs.existsSync(path.join(dataRoot, 'fixture-rollback')));
-      const nba = initial.controller.trainerPacks.find(pack => pack.key === 'nba2k27@2.1.16');
-      assert(nba && initial.controller.gamePackErrors.length === 0, 'Missing or damaged NBA pack');
+      const fixture = require('./GameFixture.cjs')(initial);
       const setupName = 'Local rollback verification';
       const scriptName = 'Unbound playback test';
       assert(['seed', 'read'].includes(roundTrip));
@@ -81,12 +80,10 @@ assert(['127.0.0.1', 'localhost'].includes(new URL(endpoint).hostname), 'Only a 
       const script = setup.activeProfile.luaScripts.find(s => s.name === scriptName);
       assert(script && !setup.activeProfile.bindings.some(b => b.luaScriptId === script.id));
       assert.equal((await command('controller.luaGet', { id: script.id })).source, 'wait(80)');
-      await command('vision.pluginSelect', { id: nba.manifest.gameId });
+      await command('vision.pluginSelect', { id: fixture.gameId });
       const vision = (await snapshot()).vision;
       assert.equal(vision.selectedProfile.name, 'Local playback qualification');
-      assert.equal(vision.selectedProfile.release1Percent, 35);
-      assert.equal(vision.selectedProfile.release2Percent, 65);
-      assert.equal(vision.selectedProfile.cameraView, '2K');
+      fixture.check(vision.selectedProfile);
       if (roundTrip === 'seed') {
         await command('vision.settingsSave', { settings: { ...vision.settings, correctionMs: -7, tempoCorrectionMs: 3 } });
       }
@@ -96,7 +93,7 @@ assert(['127.0.0.1', 'localhost'].includes(new URL(endpoint).hostname), 'Only a 
       assert.equal(saved.vision.settings.modelManifestPath, '');
       assert(!saved.vision.status.session?.running && !saved.vision.xbox.connected && !saved.vision.xbox.controllerConnected);
       assert(!saved.controller.status.outputActive && !saved.controller.status.scriptsEnabled);
-      group('NBA 2.1.16, selected shot, correction, controller profile, deadzones, unbound Lua and inactive output.');
+      group('Verified add-on, selected profile, correction, controller profile, deadzones, unbound Lua and inactive output.');
       return;
     }
     // An older release can accept commands the new host refuses. Keep the
@@ -162,8 +159,8 @@ assert(['127.0.0.1', 'localhost'].includes(new URL(endpoint).hostname), 'Only a 
     const recordingId = randomUUID(), fixtureId = randomUUID();
     const empty = { buttons: 0, leftTrigger: 0, rightTrigger: 0, leftX: 0, leftY: 0, rightX: 0, rightY: 0 };
     const fixture = { id: fixtureId, name: 'Synthetic recording fixture', scriptsEnabled: false,
-      bindings: { b: { script: 'rhythm', enabled: true, consume: true } },
-      timings: { rhythm: { downHold: 526 }, missEarly: {}, missLate: {}, moving: {}, stepback: {} },
+      bindings: { b: { script: 'recorded', recordingId, enabled: true, consume: true } },
+      timings: {},
       recordings: { [recordingId]: { id: recordingId, name: 'Synthetic sweep', channels: 'rightStick', durationMs: 400,
         frames: [0, 100, 200, 300].map((timeMs, index) => ({ timeMs, state: { ...empty, rightY: [-32767, 0, 32767, 0][index] } })) } }, luaScripts: {} };
     fs.writeFileSync(path.join(initial.controller.profileDirectory, fixtureId.replaceAll('-', '') + '.json'), JSON.stringify({ version: 3, profile: fixture }), { flag: 'wx' });
@@ -172,9 +169,7 @@ assert(['127.0.0.1', 'localhost'].includes(new URL(endpoint).hostname), 'Only a 
     const replay = await command('controller.luaGet', { id: recordingId });
     assert(replay.source.includes('output.replay(400,'));
     assert(replay.source.includes('0,0,-32767\n') && replay.source.includes('200,0,32767\n'));
-    const timed = await command('controller.luaGet', { id: migrated.bindings.find(b => b.control === 'b').luaScriptId });
-    assert(timed.source.includes('wait_until(526)'));
-    assert(timed.source.includes('"RightY", -32767)') && timed.source.includes('"RightY", 32767)'));
+    assert.equal(migrated.bindings.find(b => b.control === 'b').luaScriptId, recordingId);
     const edited = { ...replay, source: replay.source.replace('output.replay(400,', 'output.replay(450,').replace('0,0,-32767\n', '0,1000,-32767\n') };
     await command('controller.luaSave', { script: edited });
     assert.equal((await command('controller.luaGet', { id: recordingId })).source, edited.source);
@@ -184,20 +179,16 @@ assert(['127.0.0.1', 'localhost'].includes(new URL(endpoint).hostname), 'Only a 
     await command('controller.luaSave', { script: copy });
     await command('controller.luaDelete', { id: copy.id });
     await assert.rejects(command('controller.luaGet', { id: copy.id }));
-    group('Legacy timing and full-amplitude recording migration, retiming, edits, rejected writes and duplicate removal.');
+    group('Legacy binding and full-amplitude recording migration, retiming, edits, rejected writes and duplicate removal.');
 
-    const trainer = initial.controller.trainerPacks.find(pack => pack.manifest.id === 'nba2k27');
-    assert(trainer, 'Include the installed NBA 2K27 pack in this isolated fixture');
-    await command('vision.pluginSelect', { id: trainer.manifest.gameId });
-    const shot = { id: randomUUID(), name: 'Synthetic UI shot', heightInches: 78, threePointRating: 84,
-      base: 'Synthetic base', upperRelease1: 'Synthetic upper one', upperRelease2: 'Synthetic upper two',
-      usesShotMeter: true, meterReleaseType: 'Synthetic cue', shotSpeed: 4, release1Percent: 35, cameraView: '2K' };
-    await command('vision.profileSave', { profile: shot });
+    const scenario = require('./GameFixture.cjs')(initial);
+    await command('vision.pluginSelect', { id: scenario.gameId });
+    await command('vision.profileSave', { profile: scenario.profile('Synthetic UI profile') });
     state = await snapshot();
-    assert.equal(state.vision.selectedProfile.release2Percent, 65);
+    scenario.check(state.vision.selectedProfile);
     await command('vision.settingsSave', { settings: { ...state.vision.settings, executionProvider: 'cpu' } });
     await assert.rejects(command('vision.armedSet', { armed: true }), /Start gameplay capture/);
-    group('Shot attributes, complementary blend, native CPU setting and unvalidated-assistance rejection.');
+    group('Add-on profile fields, native CPU setting and unvalidated-assistance rejection.');
 
     if (sourceHelper) {
       assert.equal(path.basename(sourceHelper).toLowerCase(), 'windowsverification.exe');

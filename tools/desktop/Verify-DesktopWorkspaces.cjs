@@ -123,7 +123,7 @@ async function verifyRecovery(page, home, appDirectory) {
     page.setDefaultTimeout(10000);
     const home = page.getByRole('heading', { name: 'Your workspace' });
     await home.waitFor();
-    const { directory, trace, appDirectory } = await page.evaluate(() => new Promise((resolve, reject) => {
+    const { directory, trace, appDirectory, addonTitle } = await page.evaluate(() => new Promise((resolve, reject) => {
       const bridge = window.chrome.webview, id = crypto.randomUUID();
       const timer = setTimeout(() => reject(new Error('Bootstrap timeout')), 10000);
       function receive({ data }) {
@@ -133,6 +133,7 @@ async function verifyRecovery(page, home, appDirectory) {
         resolve({
           directory: data.result?.settings?.isVerification ? data.result.controller.profileDirectory : null,
           appDirectory: data.result?.settings?.appDirectory,
+          addonTitle: data.result?.vision?.plugins?.find(plugin => data.result.gamePlugins?.some(descriptor => descriptor.id === plugin.id))?.name,
           trace: data.result?.settings?.benchmarkTrace
         });
       }
@@ -193,10 +194,12 @@ async function verifyRecovery(page, home, appDirectory) {
     await button('Workspace').click();
     await page.locator('iframe.controller-scene').waitFor({ state: 'detached' });
     await page.emulateMedia({ forcedColors: 'none', reducedMotion: 'no-preference' });
-    await visit('Add-Ons', () => button('Open NBA 2K27').waitFor());
-    await visit('Open NBA 2K27', async () => {
+    assert(addonTitle, 'Include an installed add-on in this workspace fixture.');
+    const openAddon = 'Open ' + addonTitle;
+    await visit('Add-Ons', () => button(openAddon).waitFor());
+    await visit(openAddon, async () => {
       await button('Back to Add-Ons').waitFor();
-      await page.getByText(/Loading NBA 2K27 add-on/).waitFor({ state: 'hidden' });
+      await page.getByText('Loading ' + addonTitle + ' add-on').waitFor({ state: 'hidden' });
       assert.equal(await button('Try loading the add-on again').count(), 0);
       assert(await page.evaluate(() => performance.getEntriesByType('resource').some(r => r.name.startsWith('https://plugins.accessrelay.test/'))));
     });

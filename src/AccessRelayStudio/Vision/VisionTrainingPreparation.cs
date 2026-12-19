@@ -183,7 +183,7 @@ internal static class VisionTrainingPreparation
             }
             if (indexOut.Count < 4) throw new InvalidDataException("The recording is retained, but fewer than four player frames passed tracking and HUD exclusion. Inspect frame-results.json.");
             output["complete"] = true;
-            output["completionReason"] = $"Prepared {indexOut.Count}/{frames.Count} exact-frame player crops. Rejected frames remain in the raw recording and frame-results.json. Review shot coverage before training.";
+            output["completionReason"] = $"Prepared {indexOut.Count}/{frames.Count} exact-frame player crops. Rejected frames remain in the raw recording and frame-results.json. Review action coverage before training.";
             output["preparation"]!["retainedFrameCount"] = indexOut.Count;
         }
         finally

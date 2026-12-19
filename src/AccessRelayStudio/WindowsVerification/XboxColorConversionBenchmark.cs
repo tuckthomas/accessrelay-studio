@@ -48,7 +48,7 @@ internal static class XboxColorConversionBenchmark
     private static void CreateFixture(string location)
     {
         nint pipeline = Parse($"videotestsrc num-buffers={Frames} pattern=smpte75 ! video/x-raw,width={Width},height={Height},framerate=60/1 " +
-            "! textoverlay text=\"RHYTHM EXCELLENT\" font-desc=\"Sans 28\" ! videoconvert ! video/x-raw,format=NV12,colorimetry=bt709 " +
+            "! textoverlay text=\"SIGNAL CONFIRMED\" font-desc=\"Sans 28\" ! videoconvert ! video/x-raw,format=NV12,colorimetry=bt709 " +
             $"! d3d12upload ! d3d12h264enc ! h264parse ! matroskamux ! filesink location={location}");
         nint bus = gst_element_get_bus(pipeline);
         try

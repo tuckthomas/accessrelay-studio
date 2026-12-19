@@ -22,6 +22,7 @@ internal static class LuaConversionVerification
         if (longestScript.Source.Length > LuaControllerScript.MaxSourceLength) throw new Exception("Capture did not fit Lua source bounds.");
         VerifyRecording(longest, everyMillisecond: false);
 
+        VerifySparseLegacyDocument();
         foreach (var kind in new[] { ScriptKind.Rhythm, ScriptKind.IntentionalMiss, ScriptKind.Moving, ScriptKind.Stepback })
         {
             var legacy = Legacy() with { Bindings = ImmutableDictionary<ControlId, ScriptBinding>.Empty.Add(ControlId.A, new(kind, Consume: true)) };
@@ -64,7 +65,38 @@ internal static class LuaConversionVerification
         Console.WriteLine("SUCCESS Lua conversion: exact selected-channel values, absolute timing, late polls, completion, cancellation, maximum captures, old bindings and persistence.");
     }
 
-    private static StudioProfile Legacy() => new() { Id = Guid.NewGuid(), Name = "Legacy test", ScriptsEnabled = true };
+    private static StudioProfile Legacy() => LegacyProfiles.CreateDefault("Legacy test") with { Bindings = ImmutableDictionary<ControlId, ScriptBinding>.Empty, ScriptsEnabled = true };
+
+    // A version 3 export may contain only changed fields. It must still decode
+    // offline without an installed add-on, and the original file must be backed up.
+    private static void VerifySparseLegacyDocument()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "AccessRelay.Sparse." + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            var store = new ProfileStore(directory);
+            Guid id = Guid.NewGuid();
+            var file = Path.Combine(directory, id.ToString("N") + ".json");
+            var json = System.Text.Json.JsonSerializer.Serialize(new
+            {
+                version = 3, profile = new
+                {
+                    id, name = "Sparse import", scriptsEnabled = false,
+                    bindings = new { b = new { script = "rhythm", enabled = true, consume = true } },
+                    timings = new { rhythm = new { downHold = 526 }, missEarly = new { }, missLate = new { }, moving = new { }, stepback = new { } }
+                }
+            });
+            File.WriteAllText(file, json);
+            var result = store.MigrateLuaProfiles().Single();
+            var script = result.LuaScripts[result.GetBinding(ControlId.B).LuaScriptId!.Value];
+            if (!result.Timings.IsEmpty || !script.Source.Contains("wait_until(526)") || !script.Source.Contains("wait_until(774)")
+                || !Directory.EnumerateFiles(Path.Combine(directory, "Backups"), "*.json", SearchOption.AllDirectories)
+                    .Any(path => File.ReadAllText(path) == json))
+                throw new Exception("Sparse legacy timings or their backup changed during migration.");
+        }
+        finally { Directory.Delete(directory, true); }
+    }
 
     private static void VerifyRecording(MacroRecording recording, bool everyMillisecond = true)
     {

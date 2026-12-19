@@ -251,7 +251,7 @@ internal static class VisionPerformanceRuns
         if (a.ModelManifestHash != b.ModelManifestHash || a.SettingsFingerprint != b.SettingsFingerprint ||
             a.AnimationProfile != b.AnimationProfile || a.CameraView != b.CameraView || a.Crop != b.Crop ||
             a.CaptureWidth != b.CaptureWidth || a.CaptureHeight != b.CaptureHeight)
-            return new(false, "Model, shot profile, camera, crop, source dimensions and timing settings must match; inference and preprocessing backends may differ.");
+            return new(false, "Model, capture profile, camera, crop, source dimensions and timing settings must match; inference and preprocessing backends may differ.");
         return new(true, $"Observed live-run difference ({a.PreprocessingBackend} / {a.ExecutionProvider} → {b.PreprocessingBackend} / {b.ExecutionProvider}). Gameplay inputs can differ; this is not a controlled benchmark.",
             b.FrameToDecision.P95Ms - a.FrameToDecision.P95Ms, b.FrameToDecision.P99Ms - a.FrameToDecision.P99Ms);
     }

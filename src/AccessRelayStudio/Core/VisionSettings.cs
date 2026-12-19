@@ -57,14 +57,12 @@ public sealed record VisionSettings
     public Dictionary<string, double>? PracticeTimingCorrections { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public Dictionary<string, double>? FeedbackTimingCorrections { get; init; }
-    internal bool IsFeedbackCalibrationTrial => PluginAssistance is { } cfg &&
-        (cfg.TryGetProperty("calibrationTrial", out var trial) ? trial.ValueKind == JsonValueKind.True
-            : !cfg.TryGetProperty("confirmed", out var confirmed) || confirmed.ValueKind != JsonValueKind.True);
-    internal double FeedbackCorrection(string? key) =>
-        !IsFeedbackCalibrationTrial && !string.IsNullOrEmpty(key) && FeedbackTimingCorrections is { } saved && saved.TryGetValue(key, out var value)
+    public double FeedbackCorrection(string? key, bool useSaved) =>
+        useSaved && !string.IsNullOrEmpty(key) && FeedbackTimingCorrections is { } saved && saved.TryGetValue(key, out var value)
             ? value : CorrectionMs;
-    internal VisionSettings WithFeedbackCorrection(string? key, double value)
+    public VisionSettings WithFeedbackCorrection(string? key, double value)
     {
+        Check(value, -1000, 1000, "Timing correction");
         if (string.IsNullOrEmpty(key)) return this with { CorrectionMs = value };
         var saved = FeedbackTimingCorrections is { } prior ? new Dictionary<string, double>(prior) : [];
         saved[key] = value;
@@ -106,13 +104,12 @@ public sealed record VisionSettings
         if (FeedbackTimingCorrections?.Any(p => p.Key.Length is 0 or > 128 || p.Key.Any(char.IsControl)
             || !double.IsFinite(p.Value) || Math.Abs(p.Value) > 1000) == true)
             throw new InvalidDataException("The saved feedback timing corrections are invalid.");
-        if (PracticeTimingCorrections?.Any(p =>
-            p.Key.Length is < 66 or > 67 || p.Key[64] != '/' || !p.Key[..64].All(char.IsAsciiHexDigit)
-            || !int.TryParse(p.Key[65..], out int band) || band is < 0 or > 90 || band % 5 != 0
+        // Opaque legacy plugin history is retained for profile round trips.
+        if (PracticeTimingCorrections?.Any(p => p.Key.Length is 0 or > 128 || p.Key.Any(char.IsControl)
             || !double.IsFinite(p.Value) || Math.Abs(p.Value) > 1000) == true)
-            throw new InvalidDataException("The saved practice timing ranges are invalid.");
+            throw new InvalidDataException("The saved practice timing corrections are invalid.");
         Check(MaximumLatenessMs, 0, 100, "Deadline lateness");
-        Check(MaximumShotDurationMs, 1, 10000, "Shot duration");
+        Check(MaximumShotDurationMs, 1, 10000, "Action duration");
     }
 
     private static void Check(double value, double minimum, double maximum, string name)

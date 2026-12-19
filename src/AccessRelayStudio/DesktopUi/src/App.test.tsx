@@ -22,7 +22,7 @@ afterEach(cleanup);
 const emit = (message: any) => act(() => { harness.listeners.forEach(listener => listener(message)); });
 const draftScriptId = '58d3c7df-c893-4af2-a412-bdd1ddcc49d1';
 async function openMappingDraft() {
-  state.controller.activeProfile.luaScripts = [{ id: draftScriptId, name: 'Recorded shot', source: 'wait(80)' }];
+  state.controller.activeProfile.luaScripts = [{ id: draftScriptId, name: 'Recorded action', source: 'wait(80)' }];
   render(<App />);
   await screen.findByRole('heading', { name: 'Your workspace', exact: true });
   fireEvent.click(screen.getByRole('button', { name: 'Controller', exact: true }));

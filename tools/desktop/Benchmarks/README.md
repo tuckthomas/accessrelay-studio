@@ -12,6 +12,10 @@ Interrupted focus or missing content invalidates the interaction. A resident
 process prevents a clean shutdown result. The observer requests an ordinary
 close only on a measured host. It never confirms discard or terminates a process.
 
+## Synthetic game fixtures
+
+For the add-on handoff, bridge, minimal-install, HD playback and rollback scenarios, use the selected package’s trusted desktop tests in [Marketplace](https://github.com/tuckthomas/accessrelay-marketplace). Set `$env:ACCESSRELAY_GAME_FIXTURE` to the absolute path of its `game-fixture.json`. The fixture supplies a game ID, synthetic profile, expected saved fields and animation prefix. For the add-on handoff set `$addonTest` to the trusted `Verify-GameAddon.cjs` from the same test directory. Studio tests never locate or execute verification scripts in installed packages.
+
 ## Studio
 
 Prepare a new isolated directory. Use a trusted local Studio distribution and
@@ -569,7 +573,7 @@ $helper = (Resolve-Path "$w/bin/Release/net10.0-windows10.0.26100.0/WindowsVerif
 dotnet publish src/AccessRelayStudio/AccessRelayStudio.csproj -c Release -p:StudioPlaybackFixture=true -o "$local/Run"
 $hostFile = "$local/Run/AccessRelayStudio.exe"
 ./tools/desktop/Verify-PlayerHandoff.ps1 -Studio $hostFile -GStreamerRoot $gst
-./tools/desktop/Verify-PlayerHandoff.ps1 -Studio $hostFile -GStreamerRoot $gst -Cases models,addon -GamePacks "$release/InstalledPacks"
+./tools/desktop/Verify-PlayerHandoff.ps1 -Studio $hostFile -GStreamerRoot $gst -Cases models,addon -GamePacks "$release/InstalledPacks" -GameAddonTest $addonTest
 & "$tools/Measure-Playback.ps1" -Studio $hostFile -GStreamerRoot $gst -Batch hdexample -Seconds 600 -Pairs 3
 & "$tools/Summarize-Playback.ps1" -Directory artifacts/benchmarks/runs/hdexample -Prefix "$local/hd" -Pairs 3
 & "$tools/Measure-Scheduling.ps1" -SourceHelper $helper -GStreamerRoot $gst -Directory "$local/schedule" -Prefix "$local/control" -Pairs 3
@@ -593,13 +597,13 @@ $env:GSTREAMER_1_0_ROOT_MSVC_X86_64 = $gst
 
 The watch-only test spends 75 seconds receiving audio and video without
 attaching a controller or sending input. It then checks the Guide wire
-report with and without output attached, followed by normal shot routing.
+report with and without output attached, followed by normal input routing.
 It uses local peers and does not test the home console's timeout policy.
 
 Use `-Cases models,addon` to test a source change during a slow model scan,
-the add-on console picker, shot profiles, capture, diagnostic recording
+the add-on console picker, game profiles, capture, diagnostic recording
 and Stop during profile changes. Pass a trusted local installation to
-`-GamePacks`. The test copies all NBA versions to a disposable directory,
+`-GamePacks`. The test copies all matching add-on versions to a disposable directory,
 loads native add-on code and verifies the active manifest and UI. The
 offline peer supplies synthetic sound and video. Drop its feed during a
 second recording, check for a finalized clip and an unarmed reconnect,

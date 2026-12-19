@@ -29,7 +29,10 @@ internal sealed class FeedbackHeadingProbe(VisionCrop region, (double X, double 
                 if (Math.Abs(contrast) >= 85) edges.Add((u, v, du, dv, Math.Sign(contrast)));
             }
         }
-        return edges.Count < 24 ? null : new(ShotFeedbackAnalysis.ProjectCrop(parent, box), edges.ToArray());
+        double left = parent.Left + box.Left * parent.Width, top = parent.Top + box.Top * parent.Height;
+        var region = new VisionCrop(left, top, Math.Min(1 - left, parent.Width * box.Width),
+            Math.Min(1 - top, parent.Height * box.Height));
+        return edges.Count < 24 ? null : new(region, edges.ToArray());
     }
     private bool _seen;
     private int _missing;

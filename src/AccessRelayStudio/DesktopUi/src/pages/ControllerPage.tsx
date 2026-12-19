@@ -101,7 +101,7 @@ function StickyInput({ state, status, command }: PageProps) {
         <summary>How sticky controls work</summary>
         <p>These settings apply to this profile. Triggers switch between fully pressed and released. Paddles keep their usual mappings.</p>
         <p>Stop everything, disconnecting, or changing profiles releases held controls. Release a control before pressing it again.</p>
-        <p>Sequences can override sticky output. Recordings capture physical input. A sticky shoot button prevents arming vision assistance.</p>
+        <p>Sequences can override sticky output. Recordings capture physical input. A sticky activation button prevents arming vision assistance.</p>
       </details>
       {error && <Notice tone="danger">{error}</Notice>}{message && <Notice tone="success">{message}</Notice>}
       <div className="row"><Button variant="primary" busy={busy} disabled={!dirty || locked} onClick={async () => {

@@ -29,7 +29,7 @@ internal static class ModelLibraryVerification
         }
     }
 
-    private static VisionSettings Settings => VisionSettings.Default with { AnimationProfile = "verification-shot", CameraView = "2K" };
+    private static VisionSettings Settings => VisionSettings.Default with { AnimationProfile = "verification-action", CameraView = "Fixture camera" };
 
     private static void DiscoveryCriteria()
     {
@@ -38,7 +38,7 @@ internal static class ModelLibraryVerification
             "Changing the capture source or live timing should not discard a valid library scan.");
         foreach (var next in new[]
         {
-            current with { AnimationProfile = "other" }, current with { CameraView = "2K Low" },
+            current with { AnimationProfile = "other" }, current with { CameraView = "Low camera" },
             current with { TrainingCapture = current.TrainingCapture with { EvidenceMode = VisionEvidenceMode.Automatic } },
             current with { Crop = new(.1, .1, .8, .8) },
             current with { ExecutionProvider = VisionExecutionProvider.Cpu },
@@ -59,7 +59,7 @@ internal static class ModelLibraryVerification
         {
             DisplayName = "UNTRAINED library verification", ModelVersion = "test-v1", ModelFile = "weights/model.onnx",
             ModelSha256 = Convert.ToHexStringLower(SHA256.HashData(bytes)), AnimationProfile = Settings.AnimationProfile,
-            GameVersion = "verification-game", CameraConfiguration = "2K", License = "0BSD",
+            GameVersion = "verification-game", CameraConfiguration = "Fixture camera", License = "0BSD",
             InputWidth = 32, InputHeight = 32, HistoryLength = 2
         };
         string path = Path.Combine(directory, "source-manifest.json");
@@ -87,10 +87,10 @@ internal static class ModelLibraryVerification
         File.Delete(Path.Combine(Path.GetDirectoryName(package.Path)!, "weights", "model.onnx"));
         Require(library.Discover(Settings).Models.Single().ManifestPath == entry.ManifestPath,
             "The installed model still depended on its original package files.");
-        var changed = library.Discover(Settings with { AnimationProfile = "another-shot" }).Models.Single();
-        Require(!changed.IsCompatible && !changed.EvidenceAccepted && changed.Status.Contains("shot profile"),
-            "An incompatible shot profile could select a ready model.");
-        changed = library.Discover(Settings with { CameraView = "2K Low" }).Models.Single();
+        var changed = library.Discover(Settings with { AnimationProfile = "another-action" }).Models.Single();
+        Require(!changed.IsCompatible && !changed.EvidenceAccepted && changed.Status.Contains("capture profile"),
+            "An incompatible capture profile could select a ready model.");
+        changed = library.Discover(Settings with { CameraView = "Low camera" }).Models.Single();
         Require(!changed.IsCompatible && changed.Status.Contains("camera"), "Camera mismatch was not shown.");
     }
 

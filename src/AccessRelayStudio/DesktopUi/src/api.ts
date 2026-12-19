@@ -82,8 +82,8 @@ export const previewState: StudioState = {
     recordingChannels: [['rightStick', 'Right stick'], ['leftStick', 'Left stick'], ['buttons', 'Buttons'], ['leftTrigger', 'Left trigger'], ['rightTrigger', 'Right trigger']].map(([id, label]) => ({ id, label })),
     driverAvailable: true, profileDirectory: 'Local profile storage', status: disconnected
   },
-  vision: { plugins: [], selectedPluginId: '', sources: [], profiles: [], shotProfiles: [], models: [], selectedProfileId: null,
-    selectedShotProfileId: null, selectedSource: null, settings: {}, status: { running: false, message: 'Choose your Remote Play window to begin.' } },
+  vision: { plugins: [], selectedPluginId: '', sources: [], profiles: [], models: [], selectedProfileId: null,
+    selectedSource: null, settings: {}, status: { running: false, message: 'Choose your Remote Play window to begin.' } },
   voice: { devices: { microphones: [], outputs: [] }, models: [], profiles: [], selectedProfileId: null, selectedModelId: null,
     microphoneId: '', outputId: '', destination: 'virtual', settings: { preset: 'clean', pitchSemitones: 0, gainDb: 0, muted: false },
     musicRemovalAvailable: false, profileDirectory: 'Local voice profile storage', clip: null,

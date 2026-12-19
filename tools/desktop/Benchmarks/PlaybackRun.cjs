@@ -57,14 +57,10 @@ const invoke = (page, method, params = {}) => page.evaluate(({ method, params })
     verified = true;
     await command('app.xboxColorConversionSet', { forceCpu: route === 'cpu' });
     assert.equal((await snapshot()).settings.xboxCpuConversion, route === 'cpu');
-    const nba = home.controller.trainerPacks.find(pack => pack.manifest.id === 'nba2k27');
-    assert(nba);
-    await command('vision.pluginSelect', { id: nba.manifest.gameId });
-    await command('vision.profileSave', { profile: { id: randomUUID(), name: 'Local playback qualification',
-      heightInches: 78, threePointRating: 84, base: 'Synthetic base', upperRelease1: 'Synthetic upper one',
-      upperRelease2: 'Synthetic upper two', usesShotMeter: true, meterReleaseType: 'Synthetic cue',
-      shotSpeed: 4, release1Percent: 35, cameraView: '2K' } });
-    assert.equal((await snapshot()).vision.selectedProfile.release2Percent, 65);
+    const scenario = require('../GameFixture.cjs')(home);
+    await command('vision.pluginSelect', { id: scenario.gameId });
+    await command('vision.profileSave', { profile: scenario.profile('Local playback qualification') });
+    scenario.check((await snapshot()).vision.selectedProfile);
     log('home');
     const opened = performance.now();
     const button = name => page.getByRole('button', { name, exact: true });

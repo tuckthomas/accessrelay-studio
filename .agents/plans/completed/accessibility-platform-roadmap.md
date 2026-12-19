@@ -323,7 +323,7 @@ separate meter-off reference/validation, two RTX 2070 training runs and an impor
 observation-only candidate. The candidate runs in the C# CPU/CUDA adapters but
 its 56.53 ms validation MAE fails release-timing acceptance. Exact target labels,
 untouched held-out accuracy, varied gameplay and controller latency remain open.
-See `training-plugin-and-player-tracking.md` and the
+See [tracking history](https://github.com/tuckthomas/accessrelay-marketplace/blob/main/plugins/nba2k27/docs/history/training-plugin-and-player-tracking.md) and the
 [plugin-owned results](https://github.com/tuckthomas/accessrelay-marketplace/blob/main/docs/nba2k27-first-candidate.md).
 
 ## 11. Measured model experiments
@@ -348,7 +348,7 @@ passed ONNX CPU parity; the Gaussian/ordered model also ran through the real C#
 CPU adapter, producing 17 observations with `CanArm=False`. C# vision/model-library/
 preprocessing/arming/performance tests and Windows runtime compilation passed.
 See `docs/vision-model-experiments.md` and
-`.agents/reports/vision-experiments-synthetic-smoke.md`. No architecture winner,
+[the archived synthetic experiment report](https://github.com/tuckthomas/accessrelay-marketplace/blob/main/plugins/nba2k27/docs/history/vision-experiments-synthetic-smoke.md). No architecture winner,
 accuracy improvement or Windows GPU/console latency result is claimed.
 Windows publish and simulated-runtime CI passed:
 https://github.com/tuckthomas/accessrelay-studio/actions/runs/43292051607.

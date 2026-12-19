@@ -16,7 +16,7 @@ internal static class RuntimeShotTrainerChecks
              new(3531, new(0, 0, 0, -2933, -888, 0, 32767)),
              new(3631, new(0, 0, 0, -2933, -888, 0, 800)),
              new(8000, new(0, 0, 0, -2775, -888, 0, 800))], 9104);
-        var training = RecordedInputTraining.Create("test-game", "standing-still", "rightStick", baseline, "late", "fast");
+        var training = RecordedInputTraining.Create("test-game", "first-action", "rightStick", baseline, "late", "fast");
         var script = training.ToScript(Guid.NewGuid(), "One-tap shot");
         var profile = StudioProfile.CreateDefault().WithLuaScript(script)
             .WithBinding(ControlId.LargeRight, new(ScriptKind.Lua, Consume: true, LuaScriptId: script.Id));
@@ -62,18 +62,18 @@ internal static class RuntimeShotTrainerChecks
         runtime.SetScriptsEnabled(true);
 
         // The automatic path evaluates exactly the same saved binding without physical stick input.
-        runtime.StartLuaCalibrationTrial(ControlId.LargeRight, automatic: true);
+        runtime.StartLuaCalibrationTrial(ControlId.LargeRight, automatic: true, ReplayIdentity.ConfigurationKey(profile.Id, ControlId.LargeRight, script));
         Wait(() => runtime.Latest?.Output.RightY < -16000, "Automatic Lua trial did not start its downstroke.");
         Wait(() => runtime.Latest?.Output.RightY > 16000, "Automatic Lua trial did not deliver its upswing.");
         Wait(() => runtime.LastLuaCalibrationAction is not null, "Completed Lua trial did not create an output receipt.");
         var first = runtime.LastLuaCalibrationAction!;
         if (runtime.LuaCalibrationArmed || runtime.Latest?.Output.RightY != 0 || first.Control != ControlId.LargeRight
-            || first.ScriptId != script.Id || first.ProfileId != profile.Id || first.Key != LuaShotCalibration.ConfigurationKey(profile.Id, ControlId.LargeRight, script))
+            || first.ScriptId != script.Id || first.ProfileId != profile.Id || first.Key != ReplayIdentity.ConfigurationKey(profile.Id, ControlId.LargeRight, script))
             throw new Exception("Lua trial receipt did not match the completed neutral script.");
         runtime.PauseLuaCalibrationTrial();
         if (runtime.LastLuaCalibrationAction != first) throw new Exception("Pausing cleared a completed receipt.");
 
-        runtime.StartLuaCalibrationTrial(ControlId.LargeRight, automatic: false);
+        runtime.StartLuaCalibrationTrial(ControlId.LargeRight, automatic: false, ReplayIdentity.ConfigurationKey(profile.Id, ControlId.LargeRight, script));
         if (runtime.LastLuaCalibrationAction is not null) throw new Exception("New trial reused a stale receipt.");
         Thread.Sleep(30);
         if (runtime.Latest?.Macro.IsActive == true) throw new Exception("Paddle-armed trial ran without a paddle press.");
@@ -83,7 +83,7 @@ internal static class RuntimeShotTrainerChecks
 
         var buttonProfile = profile.WithBinding(ControlId.X, new(ScriptKind.Lua, LuaScriptId: script.Id));
         runtime.Apply(buttonProfile);
-        runtime.StartLuaCalibrationTrial(ControlId.X, automatic: false);
+        runtime.StartLuaCalibrationTrial(ControlId.X, automatic: false, ReplayIdentity.ConfigurationKey(profile.Id, ControlId.X, script));
         input.SetState(default(ControllerState) with { Buttons = (ushort)ControlId.X });
         Wait(() => runtime.Latest?.Macro.IsActive == true, "Selected button did not start its Lua trial.");
         if (runtime.Latest?.Output.Buttons != 0) throw new Exception("Selected button leaked into the scripted shot.");
@@ -97,21 +97,27 @@ internal static class RuntimeShotTrainerChecks
         input.SetState(default);
         Wait(() => runtime.Latest?.Input.State == default(ControllerState), "Unrelated button did not release.");
 
-        runtime.CollectLuaCalibrationBall();
+        try
+        {
+            runtime.SchedulePracticeInput(new(ControlId.LeftTrigger, 100));
+            throw new Exception("An analog preparation input was accepted.");
+        }
+        catch (InvalidOperationException) { }
+        runtime.SchedulePracticeInput(new(ControlId.B, 100));
         if (!runtime.LuaCalibrationPickupActive) throw new Exception("Practice pickup did not wait for its countdown.");
-        Wait(() => runtime.Latest?.Output.Buttons == (ushort)ControlId.A, "Practice pickup did not send A from the existing controller.");
+        Wait(() => runtime.Latest?.Output.Buttons == (ushort)ControlId.B, "Preparation did not send the configured input from the existing controller.");
         Wait(() => !runtime.LuaCalibrationPickupActive && runtime.Latest?.Output == default(ControllerState), "Practice pickup did not return to neutral.");
         if (runtime.LastLuaCalibrationAction is not null) throw new Exception("Practice pickup fabricated a Lua shot receipt.");
 
         runtime.Apply(profile);
         if (runtime.LastLuaCalibrationAction is not null) throw new Exception("Applying a profile retained stale Lua calibration feedback.");
-        runtime.StartLuaCalibrationTrial(ControlId.LargeRight, automatic: true);
+        runtime.StartLuaCalibrationTrial(ControlId.LargeRight, automatic: true, ReplayIdentity.ConfigurationKey(profile.Id, ControlId.LargeRight, script));
         runtime.PauseLuaCalibrationTrial();
         Thread.Sleep(20);
         if (runtime.LuaCalibrationArmed || runtime.LastLuaCalibrationAction is not null || runtime.Latest?.Macro.IsActive == true)
             throw new Exception("Pausing a queued automatic trial did not cancel its shot.");
 
-        runtime.StartLuaCalibrationTrial(ControlId.LargeRight, automatic: true);
+        runtime.StartLuaCalibrationTrial(ControlId.LargeRight, automatic: true, ReplayIdentity.ConfigurationKey(profile.Id, ControlId.LargeRight, script));
         Wait(() => runtime.Latest?.Macro.IsActive == true, "Cancellation fixture did not start.");
         input.SetState(default(ControllerState) with { RightY = short.MinValue });
         Wait(() => !runtime.LuaCalibrationArmed, "Physical stick input did not cancel the Lua trial.");
@@ -119,7 +125,7 @@ internal static class RuntimeShotTrainerChecks
         input.SetState(default);
         Wait(() => runtime.Latest?.Input.State == default(ControllerState), "Physical controls did not return to neutral.");
 
-        runtime.StartLuaCalibrationTrial(ControlId.LargeRight, automatic: true);
+        runtime.StartLuaCalibrationTrial(ControlId.LargeRight, automatic: true, ReplayIdentity.ConfigurationKey(profile.Id, ControlId.LargeRight, script));
         Wait(() => runtime.Latest?.Macro.IsActive == true, "Output rejection fixture did not start.");
         output.RejectWrites = true;
         Wait(() => !runtime.HasOutput, "Rejected Lua output did not disconnect.");

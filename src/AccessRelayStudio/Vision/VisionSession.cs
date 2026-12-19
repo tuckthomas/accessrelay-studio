@@ -659,7 +659,7 @@ internal sealed class VisionSession : IDisposable
                 throw new InvalidOperationException("Restart observation using the selected camera view before recording.");
             profile.ValidateCapture(recordingSettings.TrainingCapture);
             if (recordingSettings.TrainingCapture.EvidenceMode is VisionEvidenceMode.Anchored or VisionEvidenceMode.Automatic && Tracking is not { Valid: true })
-                throw new InvalidOperationException(Tracking?.Message ?? "Start preview and acquire the NBA capture anchors before recording.");
+                throw new InvalidOperationException(Tracking?.Message ?? "Start preview and acquire the configured capture anchors before recording.");
             if (_status.CaptureWidth != recordingSettings.TrainingCapture.SourceWidth ||
                 _status.CaptureHeight != recordingSettings.TrainingCapture.SourceHeight)
                 throw new InvalidOperationException("Wait for a fresh live preview and confirm training capture setup for the current window size.");

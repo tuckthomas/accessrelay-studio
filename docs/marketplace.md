@@ -11,7 +11,10 @@ and trusted-code metadata. A training plugin becomes selectable in Model Trainin
 after its implementation installs and loads. Gameplay window and training folder
 choices remain host settings.
 
-NBA 2K27 Model Training 1.1.0 contains its C# runtime, UI, training tools and licensed
-pose/OCR capture models. It contains no trained shot-release model. The separate
-NBA controller script does not itself enable training. No game implementation or
-downloadable sample package is bundled with Studio.
+## Installing and updating
+
+Open **Add-Ons**, select a listing, review its resources and choose **Install** or **Update**. Open the game card for its controls. Use **Controller → Plugins** for standalone controller packs. The [Marketplace source tree](https://github.com/tuckthomas/accessrelay-marketplace/tree/main/plugins) contains each implementation, including live feedback rules, preset timings and workflows.
+
+When upgrading Studio, update the installed package to get its current services. An older implementation can still open without supplying automated feedback or replay practice. A newer version is installed beside earlier versions. Keep the exact package version and manifest hash required by any linked controller profile. Replaying an already saved standalone script requires no package download.
+
+A game package is never part of Studio’s source or publish output. The [ownership checks](installed-game-plugins.md#compatibility-and-enforcement) run in CI.

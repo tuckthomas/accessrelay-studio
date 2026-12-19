@@ -6,17 +6,17 @@ import { selectValue } from '../select-test-helper';
 
 afterEach(cleanup);
 const state = {
-  plugins: [{ id: 'nba2k27', name: 'NBA 2K27' }], selectedPluginId: 'nba2k27',
+  plugins: [{ id: 'example-game', name: 'Example Game' }], selectedPluginId: 'example-game',
   sources: [{ id: 'game-window', title: 'A different game' }], selectedSourceId: 'game-window',
   profiles: [], settings: {}, status: {}
 };
 
-it('previews any game without game plugin controls, NBA profiles, or training clutter', async () => {
+it('previews any game without game plugin controls, Example profiles, or training clutter', async () => {
   const command = vi.fn().mockResolvedValue(null);
   render(<VisionPage state={state} status={{}} command={command} />);
   expect(screen.queryByRole('combobox', { name: 'Game plugin' })).toBeNull();
-  expect(screen.queryByRole('combobox', { name: 'Shot profile' })).toBeNull();
-  expect(screen.queryByText('Shot meter')).toBeNull();
+  expect(screen.queryByRole('combobox', { name: 'Action profile' })).toBeNull();
+  expect(screen.queryByText('Action overlay')).toBeNull();
   expect(screen.queryByText('Ready when you are')).toBeNull();
   expect(screen.queryByRole('button', { name: 'Record training clip' })).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'Start capture' }));

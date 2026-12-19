@@ -38,7 +38,7 @@ public sealed record VisionTrainingCaptureSettings
             throw new InvalidDataException("The plugin capture configuration is invalid or exceeds 512 KiB.");
         CheckText(HudName, 80, false, "HUD layout name");
         CheckText(GameBuild, 120, true, "Game build");
-        CheckText(ShotCategory, 80, false, "Shot category");
+        CheckText(ShotCategory, 80, false, "Action category");
         foreach (var region in new[] { MeterRegion, FeedbackRegion })
             if (region is { } value && !Contains(GameplayRegion, value))
                 throw new InvalidDataException("Meter and feedback regions must be inside the gameplay region.");

@@ -8,7 +8,7 @@ check and the host controller arbiter. Existing reports cannot authorize it.
 
 ## Select the path
 
-In **Live Gameplay → NBA plugin → Analysis settings & measured calibration**, choose
+In the installed add-on’s **Analysis settings & measured calibration**, choose
 NVIDIA GPU/CUDA inference and **Image preparation → GPU · experimental**, then save
 while capture is stopped. Selecting CPU inference explicitly selects CPU preparation.
 Legacy settings with no preparation field continue using CPU. JSON stores this

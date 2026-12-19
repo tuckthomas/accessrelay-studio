@@ -8,7 +8,7 @@ controller pulses, or both. Both are off by default. Save preferences before usi
 from exported controller profiles.
 
 Profile changes use a low ascending tone pair and a 120 ms pulse, the first accepted
-player lock in a physical shot uses a short tone/40 ms pulse, and an accepted release
+player lock during a physical action uses a short tone/40 ms pulse, and an accepted release
 output uses a higher tone pair/80 ms pulse. A cue reports a host event, not proof of
 an in-game outcome or calibrated end-to-end latency. Volume and pulse intensity are
 independent; rumble intensity is limited to 50%.
@@ -70,7 +70,7 @@ transitions must be released before it can start a new sticky hold.
 
 Sticky input is manual intent composed before sequences/Lua. Those scripts can override
 its output, but sticky state does not generate physical script-trigger presses. Vision
-retains final output ownership and cannot arm when its shoot button is configured as
+retains final output ownership and cannot arm when its activation button is configured as
 sticky. Macro and gameplay-training recordings use unmodified physical input; sticky
 state is cleared on entry and does not resume when recording ends.
 

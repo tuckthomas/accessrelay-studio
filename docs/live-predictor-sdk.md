@@ -14,7 +14,7 @@ over an older image. Detached previews reuse the same native session.
 
 `VisionControllerAction` selects a qualified button release or a right-axis stroke.
 Qualification never buffers initial passthrough. Only a fresh physical hold opens
-an attempt; no prediction creates a physical input. Source/session/shot tokens,
+an attempt; no prediction creates a physical input. Source, session and attempt tokens,
 frame age, input freshness, deadlines and conflicting automation are checked by
 the existing single controller arbiter.
 
@@ -39,7 +39,7 @@ to `ApplyLiveCalibration`. Failed/disconnected output clears the receipt. A rece
 records local scheduling, not the time Xbox applied the report. Plugin-owned
 validation must distinguish user feedback, measured latency and accuracy evidence.
 
-Studio beta.52 supports runtime contracts 1 through 8. Contract 7 introduced shot distance from the associated HUD result. Contract 8 adds `VisionControllerAction.ContinueAfterTriggerRelease`. When enabled, a fresh press starts one shot. Predictors use the host's shot token and start timestamp to track it after the control returns to rest. Hold-based actions remain the default.
+Studio supports runtime contracts 1 through 8. Contract 7 added a distance field to feedback observations. Contract 8 adds `VisionControllerAction.ContinueAfterTriggerRelease`. When enabled, a fresh press starts one action. Predictors use the host’s `ShotToken` and start timestamp to track it after the control returns to rest. Hold-based actions remain the default.
 
 Contract 6 adds
 `VisionSignalContext.MinimumStrokeLeadMs`, the scheduler's current budget for a
@@ -51,3 +51,5 @@ The React/UI API stays at version 1.
 
 Focused verification: `tools/vision/Verification --meter-scheduler`. Game detection
 and calibration checks belong to the separate plugin repository.
+
+The [optional plugin services](installed-game-plugins.md#extension-responsibilities) provide session-specific feedback recognition and replay practice. Define game terms, result matching, proposal rules and user instructions in the installed package. A prediction or proposed correction still passes through the host’s session, input, telemetry and deadline checks.

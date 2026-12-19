@@ -86,22 +86,20 @@ check time. **Cancel** stops a pending check.
 ## Connect on Windows
 
 1. Enable remote features on the Xbox and use its Microsoft account. For the first run, put the Windows PC and Xbox on the same LAN and end any existing Remote Play session on the console.
-2. Get the **AccessRelayStudio-win-x64** artifact from the Studio PR’s Windows build and extract the complete folder. For the updated 2K27 add-on, extract **nba2k27-package** from the paired Marketplace PR. In Studio choose **Controller → Plugins → Import package** and open its `pack.json`.
+2. Install [Studio for Windows](windows-setup.md) or extract the complete **AccessRelayStudio-win-x64** build. Open **Add-Ons** for optional game-specific features.
 3. For direct playback, run the included `RemotePlay/Install-XboxRemotePlay.ps1` from an administrator PowerShell. It installs the complete official GStreamer 1.26.10 MSVC x64 runtime after checking the publisher’s SHA-256 digest. The same script is in `scripts/` in a source checkout. Restart Studio after installation.
 4. Open **Live Gameplay → Capture source → Direct Xbox Remote Play**. If asked, choose **Sign in to Xbox** and enter the displayed code on the Microsoft page opened by Studio. The console list loads automatically. Check the selected console and choose **Connect Xbox**. Studio opens its **Xbox Remote Play** window and plays audio on the default Windows device. **Show Xbox player** brings the window back while connected. Closing the player ends the session. Choose **Connect Xbox** to reopen it.
-5. Choose **Start capture** for preview, recording or live analysis. Select the physical controller in Studio and choose **Connect controller** in Live Gameplay to send its inputs to the console. If you deliberately disconnect or close the player and reconnect to the same console, Studio can restore the controller output you enabled. After a lost session, Stop All, sign-out or a change of console, choose **Connect controller** again. To use the 2K27 meter, enable the shot meter in the game, then open **Add-Ons → NBA 2K27 → Shot meter** in Studio. Select **P4 · Large right paddle**, confirm the PC Profile Numpad mapping in Xbox Accessories and run practice calibration for this source. Keep the physical right stick centered and hold P4 through the stroke. Studio sends full-down, the timed transition to full-up and neutral. Release P4 between attempts.
+5. Choose **Start capture** for preview, recording or live analysis. Select the physical controller in Studio and choose **Connect controller** in Live Gameplay to send its inputs to the console. If you deliberately disconnect or close the player and reconnect to the same console, Studio can restore the controller output you enabled. After a lost session, Stop All, sign-out or a change of console, choose **Connect controller** again. For optional controls and calibration, open the game card in **Add-Ons** and follow its guide.
 6. Stop capture and finish any recording before changing source. **Disconnect Xbox** ends the native session. **Sign out** also removes the account’s refresh credential from Windows Credential Locker. To resume window capture, select the window title under **Capture source**.
 
 ## Interpret the numbers
 
-Direct playback requests 1920 × 1080. Studio displays the actual decoded dimensions and updates statistics about once per second. The shot diagnostics record the decoder’s factory name. On compatible Windows GPUs, video stays in Direct3D memory for display. Starting an observation opens a separate branch that supplies full-resolution BGRA frames to vision, preview and recording. The D3D12 conversion path converts before download. The CPU path converts in system memory. Windows audio uses the default output device with low-latency WASAPI settings. The internal preview has its own refresh cadence.
+Direct playback requests 1920 × 1080. Studio displays the actual decoded dimensions and updates statistics about once per second. The attempt diagnostics record the decoder’s factory name. On compatible Windows GPUs, video stays in Direct3D memory for display. Starting an observation opens a separate branch that supplies full-resolution BGRA frames to vision, preview and recording. The D3D12 conversion path converts before download. The CPU path converts in system memory. Windows audio uses the default output device with low-latency WASAPI settings. The internal preview has its own refresh cadence.
 
-The [NBA gameplay replay](https://github.com/tuckthomas/accessrelay-marketplace/blob/main/docs/nba2k27-meter-color-replay.md) measures CPU and D3D12 conversion
-on the same recorded shots. It checks full-size OCR, preview and diagnostic images
-and reports when the controller scheduler reaches the timing anchor and full-up.
+Add-on replay reports and recorded examples live with their [Marketplace implementations](https://github.com/tuckthomas/accessrelay-marketplace). Use native frame and controller timestamps to compare processing paths.
 With only physical attempt logs available, the portable verifier can also replay
 the recorded predictions with an earlier arrival time. Pass the measured gain in
-milliseconds and one attempt file per shot.
+milliseconds and one attempt file per attempt.
 
 ~~~powershell
 dotnet run --project src/AccessRelayStudio/Verification -c Release -- --p4-delivery-replay $gainMs $report @attemptFiles
@@ -117,9 +115,9 @@ dotnet run --project src/AccessRelayStudio/Verification -c Release -- --p4-deliv
 | Packet loss | Change in lost packets divided by the sum of received and lost packet changes for the same video stream. The first interval has no baseline. |
 | Controller writes | Local channel acceptance and rejection counts, plus median and p95 handoff time over the latest 256 accepted writes. These describe the C# call into the transport. |
 
-Per-shot diagnostics store the native sample, its local clock timestamp and its RTT source. Jitter, decoder variation, FPS and packet loss can pause learning even when RTT is unavailable. A missing decode/jitter/FPS sample pauses learning until recent evidence is available. The window source can read the Xbox app’s visible stats overlay with Windows OCR.
+Per-attempt diagnostics store the native sample, its local clock timestamp and its RTT source. Jitter, decoder variation, FPS and packet loss can pause learning even when RTT is unavailable. A missing decode/jitter/FPS sample pauses learning until recent evidence is available. The window source can read the Xbox app’s visible stats overlay with Windows OCR.
 
-The `Diagnostics/Vision/attempt-*.json` files in the app folder carry the shot evidence. The add-on also displays the location of its separate `ShotFeedbackHistory.jsonl`. When comparing the two capture sources, use the same console, PC, controller, shot, resolution and network, calibrate each source and keep separate sets of logs. Compare frame age, handoff timing, drops and shot outcomes over repeated trials.
+The `Diagnostics/Vision/attempt-*.json` files in the app folder carry the attempt evidence. The add-on also displays the location of its separate `ShotFeedbackHistory.jsonl`. When comparing the two capture sources, use the same console, PC, controller, shot, resolution and network, calibrate each source and keep separate sets of logs. Compare frame age, handoff timing, drops and shot outcomes over repeated trials.
 
 ## Stopping playback quickly
 

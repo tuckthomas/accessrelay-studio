@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { createRequire } = require('node:module');
 const { chromium } = createRequire(path.resolve(__dirname, '../../src/AccessRelayStudio/DesktopUi/package.json'))('@playwright/test');
-const [endpoint, root, mode] = process.argv.slice(2);
+const [endpoint, root, mode, addonTest] = process.argv.slice(2);
 assert(/^http:\/\/127\.0\.0\.1:\d+$/.test(endpoint));
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 const until = async predicate => {
@@ -89,7 +89,8 @@ const until = async predicate => {
         const connect = () => button('Connect Xbox').click();
         if (mode === 'addon') {
           try {
-            await require('./Verify-GameAddon.cjs')({ root, home, page, button, select, flag, check, snapshot, until, connect, invoke });
+            assert(addonTest && path.isAbsolute(addonTest), 'Supply a trusted verification script.');
+            await require(addonTest)({ root, home, page, button, select, flag, check, snapshot, until, connect, invoke });
           } catch (error) {
             await invoke('vision.diagnosticStop').catch(() => {});
             await invoke('app.stopAll').catch(() => {});

@@ -28,20 +28,20 @@ public sealed record RecordedInputTraining(string PackId, string ShotId, string 
                 throw new InvalidDataException("Record a full right-stick down hold, then release or move up and return to center.");
             if (Math.Abs((int)Baseline.Frames[^1].State.RightY) > 1600 || Math.Abs((int)Baseline.Frames[^1].State.RightX) > 1600
                 || Baseline.Frames.Skip(hold.End).Any(frame => frame.State.RightY <= -MacroRecording.RightStickHoldThreshold))
-                throw new InvalidDataException("Record one shot per baseline and return the right stick to center before stopping.");
+                throw new InvalidDataException("Record one action per baseline and return the right stick to center before stopping.");
             return (hold, phases.UpSweep);
         }
         if (!Enum.TryParse<ControlId>(ShotInput, true, out var button) || button is not (ControlId.A or ControlId.B or ControlId.X or ControlId.Y))
-            throw new InvalidDataException("Choose the right stick or a face button as the recorded shot input.");
+            throw new InvalidDataException("Choose the right stick or a face button as the recorded input.");
         if (!Baseline.Channels.HasFlag((RecordingChannels)(uint)button))
-            throw new InvalidDataException("The shot button was not included in the recording.");
+            throw new InvalidDataException("The selected button was not included in the recording.");
         bool Down(RecordedFrame frame) => (frame.State.Buttons & (ushort)button) != 0;
         int start = 0;
         while (start < Baseline.Frames.Length && !Down(Baseline.Frames[start])) start++;
         int end = start + 1;
         while (end < Baseline.Frames.Length && Down(Baseline.Frames[end])) end++;
         if (end >= Baseline.Frames.Length || Baseline.Frames.Skip(end).Any(Down))
-            throw new InvalidDataException("Record exactly one shot-button press and release before stopping.");
+            throw new InvalidDataException("Record exactly one button press and release before stopping.");
         return (new(start, end), null);
     }
 
@@ -78,10 +78,10 @@ public sealed record RecordedInputTraining(string PackId, string ShotId, string 
         "rightStick" => RecordingChannels.RightStick,
         "a" => RecordingChannels.A, "b" => RecordingChannels.B,
         "x" => RecordingChannels.X, "y" => RecordingChannels.Y,
-        _ => throw new InvalidDataException("Choose the right stick or a face button as the recorded shot input.")
+        _ => throw new InvalidDataException("Choose the right stick or a face button as the recorded input.")
     };
 
-    /// <summary>Play only the selected shot input, from shot onset through its neutral release.
+    /// <summary>Play only the selected input, from its onset through its neutral release.
     /// Keep the complete original evidence and tuning intervals separate from this playback window.</summary>
     public MacroRecording PlaybackRecording()
     {
@@ -100,7 +100,7 @@ public sealed record RecordedInputTraining(string PackId, string ShotId, string 
             : (state.Buttons & (ushort)channels) == 0;
         int release = releaseSearch;
         while (release < recording.Frames.Length && !Neutral(recording.Frames[release].State)) release++;
-        if (release >= recording.Frames.Length) throw new InvalidDataException("The shot input must return to neutral before stopping.");
+        if (release >= recording.Frames.Length) throw new InvalidDataException("The selected input must return to neutral before stopping.");
         int origin = recording.Frames[start].TimeMs;
         var frames = new List<RecordedFrame>();
         for (int i = start; i <= release; i++)
@@ -109,13 +109,13 @@ public sealed record RecordedInputTraining(string PackId, string ShotId, string 
             var state = i == release ? default : RecordingFilter.Overlay(channels, default, frame.State);
             if (frames.Count == 0 || frames[^1].State != state) frames.Add(new(frame.TimeMs - origin, state));
         }
-        // Send an explicit neutral sample, then relinquish the shot channels. No trailing waiting-room input.
+        // Send an explicit neutral sample, then relinquish the recorded channels. No trailing waiting-room input.
         var playback = recording with { Channels = channels, Frames = [.. frames],
             DurationMs = Math.Min(InputRecorder.MaxDurationMs, recording.Frames[release].TimeMs - origin + 8) };
         playback.Validate(); return playback;
     }
 
-    internal bool MatchesGeneratedSource(string source) => RecordedLua.Convert(PlaybackRecording()).Source == source
+    public bool MatchesGeneratedSource(string source) => RecordedLua.Convert(PlaybackRecording()).Source == source
         || RecordedLua.Convert(RetimedRecording()).Source == source;
 
     public object Summary(string source)

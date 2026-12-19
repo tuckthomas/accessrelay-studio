@@ -1,35 +1,18 @@
-# Vision model, recorded data and validation workflow
+# Capture, model validation and calibration
 
-The application has a C# capture/inference integration. It does **not** include a trained NBA 2K no-meter release model. A model, reviewed gameplay labels, independent accuracy evidence and Remote Play hardware trials remain required. Capture-only observation and dataset recording are useful before those artifacts exist.
-
-Training groups must have disjoint capture session IDs. Evaluation also checks the
-model's `training-run.json`: validation may reuse its recorded validation sessions,
-but cannot use training sessions; final held-out evaluation excludes both groups.
-Both provenance lists must be nonempty, unique, and mutually disjoint. Changing a
-labels file's split cannot turn a training session into validation evidence. These
-identity checks do not detect duplicated footage assigned a different session ID.
-Run their dependency-free regression suite with
-`python -S -m unittest discover -s tools/vision -p test_dataset_validation.py -v`.
-
-The live application uses ONNX Runtime in C# with an explicit **CPU** or **CUDA** provider selection. CUDA is the default. Python below is an **offline** training/export/evaluation tool, not a running service used by AccessRelay.
-
-The current evidence recorder adds meter-on supervision and distinct meter-off validation collection, including multiple synchronized image regions and controller trajectories. **Raw enriched clips cannot be passed directly to the trainer/evaluator.** The explicit reviewed converter below supports only player ROIs disjoint from marked meter/feedback overlays, preserves original evidence, and maps matching recorded teacher/student configurations. Unconverted or malformed evidence remains rejected. See [training evidence design](vision-training-evidence-design.md) for the capture format and unfinished learning workflow.
+Start a window or direct stream preview in **Live Gameplay**. A preview needs no game package, trained model or controller output. To train, install a compatible add-on under **Add-Ons** and select its workflow in **Model Training**. The [Marketplace repository](https://github.com/tuckthomas/accessrelay-marketplace) contains the game-specific recording instructions, dataset conversion tools, model designs and offline evaluation commands.
 
 ## Choose an installed model
 
-The Configuration tab uses an installed-model dropdown. **No model — capture/record only** is a normal selection: live viewing and recording training clips do not require a model. No trained NBA 2K27 release model is bundled, and diagnostic/random models are not added to this library automatically.
-
-**Import model package…** selects an exported model-package folder containing `manifest.json`, its referenced ONNX weights and any referenced validation report. Import copies the bounded, hash-checked package into the local model library; the manifest remains metadata describing the model, not the neural network itself. Ordinary use does not require typing a JSON filename. Model compatibility and supplied validation evidence remain separate from permission to arm live output.
-
-The supported package uses one ONNX file with embedded weights, as produced by the included exporter (`external_data=False`); external ONNX weight shards are not imported.
+Use capture-only mode for observation or recording. Import a model through its manifest, then choose the model for the selected source, profile, camera and backend. The library checks the manifest and model bytes. A model can be valid for observation and lack the evidence required to arm output. Keep the original model, manifest, validation report and calibration together.
 
 ## Current runtime contract
 
 - One fixed-shape `float32` input named by the manifest, normally `frames`, with shape `[1,T,3,H,W]` (NTCHW).
-- `T` is 2–16 temporal samples, oldest to newest. Their interval is declared in milliseconds. Large gaps reset history; source/session/shot changes reset it too.
-- The operator explicitly selects the intended player's normalized region in the source window. The first version uses a fixed region plus model identity confidence. It does not promise automatic full-court player reidentification. Reacquire the player when framing changes. Identity loss during a shot invalidates that attempt.
+- `T` is 2–16 temporal samples, oldest to newest. Their interval is declared in milliseconds. Large gaps reset history; source/session/attempt changes reset it too.
+- The operator explicitly selects the intended player's normalized region in the source window. The first version uses a fixed region plus model identity confidence. The installed workflow can also supply a region tracker. Reacquire the player when framing changes. Identity loss during an action invalidates that attempt.
 - Preprocessing identifier: `bgra8-player-crop-nearest256-bilinear-rgb-unit-ntchw-v2`. First sample a canonical 256×256 BGRA player crop: each grid pixel maps to `floor((origin + (gridIndex + 0.5) / 256 * extent) * sourceSize)`, clamped inside the source. Then bilinear pixel-center resize that canonical image with edge clamping; convert BGRA to planar RGB; divide by 255; subtract `rgbMean`; divide by `rgbStandardDeviation`. The live processor evaluates the virtual 256×256 grid directly without allocating it. Offline preprocessing uses the same explicit four-neighbor arithmetic, not Pillow antialiasing or an interchangeable framework resize.
-- One `float32` output, normally `observation`, shape `[1,5]`: player identity confidence `[0,1]`, shot confidence `[0,1]`, time-to-target milliseconds `[0,maximumPredictionHorizonMs]`, uncertainty milliseconds in that range, and normalized shot phase `[0,1]`.
+- One `float32` output, normally `observation`, shape `[1,5]`: player identity confidence `[0,1]`, action confidence `[0,1]`, time-to-target milliseconds `[0,maximumPredictionHorizonMs]`, uncertainty milliseconds in that range, and normalized action phase `[0,1]`.
 - Time-to-target is relative to the game state represented by the newest frame, not prediction completion time. The output arbiter accounts for measured local processing and calibrated video/input delay.
 - Output uncertainty is a learned estimate that must be checked against observed held-out error. It is not a mathematically guaranteed error bound.
 - `VisionModel` reuses `OrtValue` buffers. With CPU preparation, CUDA inference uploads/downloads host buffers and inference timing includes those transfers. Optional experimental GPU preparation binds D3D11/CUDA device memory directly, while the small result returns to CPU; it remains observation-only. See [GPU preparation and measured scopes](gpu-rgb-preprocessing.md).
@@ -42,156 +25,13 @@ For an experimental publish with scoped NVIDIA redistributables already installe
 
 ## Record clips and label them
 
-Live viewing reads frames temporarily for preview/analysis. The live-frame counter does not mean those frames were written to disk, and timing-sample exclusions do not mean the video images were discarded. Only explicitly recording a training clip saves gameplay frames. The page labels viewing-only, recording, finalizing, saved and incomplete states separately, including the saved frame count and folder.
+Choose a profile in the installed workflow, check the source and framing, and start **Record training clip**. Recording and diagnostic capture are mutually exclusive. Training disarms assistance. Wait for finalization before changing profiles, closing the source or opening a clip for review. Interrupted recordings retain their incomplete status.
 
-Record through AccessRelay's opt-in training controls. Choose the relevant shot profile before recording. Each take is bounded, stored outside the repository, and includes its shot-profile configuration fingerprint. A source change or incomplete write marks a take incomplete. Enriched captures are not accepted by the current trainer even when complete.
-
-Install **NBA 2K27 Model Training** from Marketplace, then choose it from the
-**Training plugin** selector on **Model Training**. NBA shot-profile fields and
-training rules belong to that plugin. Its controller rhythm script is a separate
-Marketplace item and does not enable training.
-
-Create/save the player profile with height, three-point rating, base, releases,
-speed, blend, meter state/cue and camera. New capture-area setup marks only the
-**full gameplay scene** and **fixed shot feedback** panel. Keep the court and room
-above its floor for raised hands and the ball; exclude browser chrome and black
-bars. Player/meter boxes cannot remain fixed when the player or camera moves.
-
-Use meter-on footage for initial supervision and the distinct meter-off purpose
-for evaluation. The application cannot verify game settings from a checkbox.
-Record training clip chooses a local folder and starts up to ten seconds of
-synchronized visual/controller evidence without loading a model. Review the scene
-and feedback on their shared timeline.
-
-From beta.17, new scene-first layouts use `captureEvidence.version=2`,
-`tracking=unannotated-scene` and `preprocessing=scene-first-untracked-v1`. The scene
-keeps its aspect ratio, with each axis bounded to 1280 pixels; feedback is 640×192.
-The legacy `frames.bgra` slot is a 256×256 scene overview for file compatibility,
-**not a player crop**. The visual budget is 4 GiB per ten-second take, with bounded
-pending writes and explicit drop/incomplete status. Use a drive with at least
-4.1 GiB free. Actual recording overhead and meter legibility still need review.
-
-Old fixed-region version-1 takes remain readable. Their existing integrity-bound
-conversion is unchanged. Version-2 scene-first footage needs reviewed per-frame
-player/meter tracking and conversion before release-model training; the current
-converter rejects it explicitly. Live release analysis also rejects scene-first
-setups. Do not strip the evidence marker to bypass that distinction.
-
-The [tracking plan](../.agents/plans/in-progress/training-plugin-and-player-tracking.md)
-requires a moving court projection, intended-player identity, dynamically padded
-body/hand/ball regions and player-associated meter regions. Court position gates
-identity association; the floor polygon must not clip the upper body or raised
-hands. Automatic tracking, scene-to-player conversion and real shot accuracy remain
-unfinished. Capturing full context supplies data for that work.
-
-From beta.16, new takes declare `captureTimeBasis="wgc-local-receipt-qpc-v1"`:
-`captureTicks` marks local WGC frame receipt before image copies. The unmodified WGC
-timestamp is retained separately as `compositorTicks`, which can lead receipt on
-some sources. Local runtime timing uses receipt without clamping either clock.
-Older takes retain their original compositor-based timing; account for that basis
-when reviewing labels and comparing datasets. Neither basis measures Xbox render
-time or removes the need for stream/input calibration.
-
-The labeling/training examples accept **legacy player-crop sessions, verified reviewed conversions, and synthetic workflow fixtures**. Their offline preprocessing uses the full stored image and does not apply the source crop twice. Runtime and offline transforms use this same v2 contract. Models declaring the old v1 transform are rejected and require re-export/revalidation. Cross-language gradient/crop parity checks validate these transforms independently of training accuracy. Do not remove an enriched session's marker or rewrite its actual profile to force compatibility.
-
-Add `labels.json` beside `session.json`:
-
-```json
-{
-  "schemaVersion": 1,
-  "sessionId": "COPY-THE-RECORDED-SESSION-ID",
-  "labelTimeBasis": "captured-target-game-phase",
-  "split": "train",
-  "shots": [
-    {
-      "shotId": "take-001-shot-001",
-      "reviewed": true,
-      "startTicks": 100000,
-      "endTicks": 900000,
-      "targetReleaseTicks": 600000,
-      "isTargetShot": true,
-      "playerIdentityConfirmed": true
-    }
-  ]
-}
-```
-
-The numbers above illustrate the format only. Replace them with the take's actual QPC timestamps and reviewed labels. **`targetReleaseTicks` is the capture timestamp of the frame representing the desired Xbox-side target game phase as it appears in the recording.** It is not the physical button-up timestamp or the PC virtual-controller send timestamp. `H` is learned as the interval from an observed game phase to that target game phase; the runtime separately subtracts video age, processing elapsed and input delay. Labeling physical/send time would encode those transport offsets into the target and then compensate them a second time.
-
-Record `labelTimeBasis="captured-target-game-phase"` in new label documents. The loader rejects explicitly incompatible bases; schema-1 legacy labels without this field are accepted only under this documented meaning. Visible ball departure alone does not establish the optimal release target. Reviewed practice experiments and game feedback must justify which game phase is being targeted. Coarse feedback such as “early” or “late” does not supply an exact millisecond target.
-
-Frame labeling has finite temporal resolution: a 60 FPS source provides observations about 16.67 ms apart. A reviewer selecting a captured frame is not providing exact sub-millisecond console ground truth. Record sampling/annotation uncertainty, stream irregularity and reviewer disagreement in the dataset/evaluation procedure, and evaluate the model's uncertainty against that evidence. Hardware timing remains a separate acceptance gate.
-
-Use nonoverlapping reviewed intervals. Endpoints are inclusive, so one interval's end cannot also be the next interval's start. The review dialog rejects overlapping labels on save/load, and the offline loader rejects them before producing training samples. Negative intervals have `isTargetShot=false` and omit `targetReleaseTicks`. Include pump fakes, dribbles, passes, menus, stream artifacts, another player shooting, occlusions and camera movement. `playerIdentityConfirmed=false` labels wrong/unknown-player intervals. Target intervals require confirmed identity.
-
-Assign complete sessions to `train`, `validation`, or `held-out`. Never divide frames from one take across those splits. Keep each training run bound to one exact shot-profile fingerprint. Changes in player height, three-point rating, base, either upper release, shot speed, release blend, meter mode, active meter release type or camera view create a new fingerprint and require a matching model/profile evaluation.
-
-Meter-on teacher collection and meter-off student deployment consequently have different honest profile fingerprints. The reviewed converter records their explicit relationship and preserves both recorded profiles. The student fingerprint comes from an actual meter-off configuration capture; Python does not invent a replacement fingerprint. Distinct meter-off sessions are still required for validation. Meter progression or feedback pixels must not leak into a student that is expected to run without them; merely cropping near the player does not establish that guarantee when the meter overlaps the body.
-
-### Camera provenance
-
-The shot profile records `cameraView` as exactly **`2K`**, **`2K Low`**, or **`2K Legacy`**. Camera changes are part of the shot-profile configuration fingerprint and invalidate prior model/calibration associations. Set the profile to the actual in-game view before recording; metadata cannot independently prove which camera the game rendered.
-
-Training derives the model's `cameraConfiguration` from recorded `session.json` → `shotProfile.cameraView`. It rejects mixed or unsupported camera views, including across the train/validation split. The optional `--camera` argument is only a consistency check and must match the recorded view; it cannot relabel footage. Evaluation requires the dataset camera, model, training provenance and locked-threshold camera to agree.
-
-Legacy application profiles without a camera field default to `2K`. Legacy recorded datasets are different: their original camera cannot be inferred from missing metadata. Offline tools reject missing `shotProfile.cameraView` by default. After reviewing that the old footage actually used `2K`, the explicit `--assume-legacy-camera-2k` option allows that assumption and records the affected session IDs in training/evaluation provenance. It never overrides an explicitly unsupported or conflicting camera value. Older model candidates without camera-bound training provenance need a reviewed re-export/evaluation.
-
-The camera-aware profile fingerprint format is version 3. The legacy-camera assumption flag does **not** migrate an older fingerprint, rewrite its provenance, or make a legacy exported model match a current profile. Reconcile the complete reviewed shot configuration with its current fingerprint and revalidate the data/model association, or record new takes. Merely asserting `2K` cannot unlock automatic release.
+Keep original pixels, capture timestamps, configuration and input evidence together. The add-on defines which regions to identify, what feedback means and how to prepare data for its trainer. Use the shared review timeline to mark intervals against the captured frames. Physical input timestamps alone cannot establish a target phase. The [evidence guide](vision-training-evidence-design.md) describes the portable checks and historical label keys.
 
 ## Offline training and export
 
-Use a separate Python environment with PyTorch, NumPy, ONNX and the matching dependencies. CPU training is supported; CUDA training is optional and distinct from production runtime installation. The current exporter explicitly uses the legacy TorchScript ONNX path (`dynamo=False`, opset 17), which PyTorch deprecates but still supports; a future exporter migration needs parity checks.
-
-`tools/vision/requirements-offline.txt` pins the offline dependencies. Upgrade existing environments to the pinned versions using the appropriate PyTorch CPU or CUDA wheel. On Windows with Python 3.11, the CPU build passed a synthetic training step, ONNX export and an inference comparison against ONNX Runtime. These checks cover tool compatibility only. Training and evaluation require fresh output directories and preserve previous model and report files.
-
-```powershell
-python ./scripts/Train-VisionModel.py `
-  --train C:/VisionData/train-take-01 C:/VisionData/train-take-02 `
-  --validation C:/VisionData/validation-take-01 `
-  --game-version "NBA 2K27 build being evaluated" `
-  --camera "2K" `
-  --out C:/VisionModels/candidate-01
-```
-
-The script validates take completeness, labels, timestamp order, byte bounds and split separation. It trains a small temporal 3D-convolution model, exports fixed-shape ONNX, runs the ONNX structural checker and writes:
-
-- `animation-model.onnx`;
-- `manifest.json`, bound to `nba2k27:<shot-profile fingerprint>`;
-- `training-run.json`, including session provenance and validation loss history.
-
-This starter architecture is a functioning training path, not evidence that its capacity/data are sufficient for reliable release timing. Training completion does not prove accuracy. Exported manifests always contain `validation: null` and cannot arm output. Review model/data licenses before redistribution.
-
-The shared loader rejects raw enriched `captureEvidence` sessions, including malformed/null markers. It accepts a verified conversion only after checking review/proof files, all source data hashes, purpose, overlay exclusion and student mapping. This also applies to evaluation because it imports the same loader. The current starter model does not yet learn meter progression, tempo or feedback-derived teacher targets, reuse community detector weights, or accept arbitrary controller traces as labels.
-
-For GPU compatibility checks without training data:
-
-```powershell
-python ./scripts/Train-VisionModel.py --diagnostic-fixture `
-  --width 64 --height 64 --out C:/VisionModels/untrained-diagnostic
-```
-
-This deliberately exports random, **untrained** weights. It is useful for loading, provider, tensor, preprocessing and memory-lifecycle checks only. It cannot produce validation evidence or enable automatic release.
-
-## Independent offline evaluation
-
-Install the Python ONNX Runtime CPU package in the offline environment. Evaluation deliberately uses CPU inference as a numerical reference, independently of the selected live target. It does not certify live CPU or CUDA latency, frame freshness or controller timing.
-
-Choose thresholds from development/validation/calibration results. Save `locked-thresholds.json` with schema 1, `datasetId`, the exact `animationProfile`, matching `cameraConfiguration` (`2K`, `2K Low`, or `2K Legacy`), `executionProvider` (`CPUExecutionProvider` or `CUDAExecutionProvider`), `calibrationProcedureVersion`, `minimumConfidence`, `maximumUncertaintyMs`, `maximumFrameAgeMs`, `meterOff`, `noPlayerIconRequired`, and `lockedBeforeFinalEvaluation`. Set the last flag only after freezing these choices for the final held-out run. Maintain the dated configuration and dataset provenance; the flag alone cannot prove that process was followed.
-
-```powershell
-python ./scripts/Evaluate-VisionModel.py `
-  --manifest C:/VisionModels/candidate-01/manifest.json `
-  --sessions C:/VisionData/heldout-take-01 C:/VisionData/heldout-take-02 `
-  --split held-out --locked-thresholds C:/VisionData/locked-thresholds.json `
-  --target-provider CUDAExecutionProvider `
-  --out C:/VisionEvaluation/final-01
-```
-
-The evaluator rejects diagnostic fixtures, model-hash changes, overlapping training/held-out sessions, profile mismatches, overlapping shot intervals and inconsistent source crops. It evaluates the first threshold-accepted prediction per interval and reports target coverage, frame-level identity classification, absolute prediction-error p99, negative-interval false-release rate, and raw per-shot predictions. Inspect raw results and failures; these metrics describe the specified offline policy, not console-side timing or a success guarantee.
-
-`--target-provider` declares the intended live hardware target and must match the locked `executionProvider`; it defaults to `CUDAExecutionProvider`. Use `CPUExecutionProvider` for a CPU deployment. The report records this target, while `evaluation-provenance.json` separately identifies `CPUExecutionProvider` as the offline numerical reference. Changing the declaration does not turn CPU reference measurements into CUDA measurements or validate either live backend.
-
-The generated `accuracy-report.json` always has `hardwareValidated=false`. Offline evaluation cannot certify live frame freshness, local deadlines, Remote Play input acceptance, or when the Xbox applied the release.
+The host resolves the workflow declared by the selected verified package. Select local training and output folders and review the provider and run settings. The add-on supplies its own Python entry point and dependencies. A candidate import never starts capture or enables output. Keep evaluation footage independent of the training and validation sets. See [model experiments](vision-model-experiments.md) and [GPU preprocessing](gpu-rgb-preprocessing.md).
 
 ## Arming evidence and hardware trials
 
@@ -211,7 +51,7 @@ Treat CPU and CUDA as separate deployment contexts. Switching the UI backend mus
 
 Calibration helper `VisionCalibration.Estimate` accepts reviewed **measured signed millisecond errors**, where positive means late. It proposes `newCorrection = previousCorrection - medianError` and reports residual p95. Five samples produce only a provisional estimate, not a release gate. Coarse early/late labels are rejected. Bind saved calibration to manifest hash, source size/crop, animation, game/camera and procedure; invalidate after those change.
 
-In the UI, observe the selected source with the candidate manifest, then stop observation and use **Export calibration template**. The JSON envelope contains `schemaVersion`, `modelManifestHash`, `animationProfile`, `gameVersion`, `cameraConfiguration`, `executionProvider`, `captureWidth`, `captureHeight`, `crop`, `previousCorrectionMs`, `estimatedVideoDelayMs`, `estimatedInputDelayMs`, `procedureVersion` and `attempts`. Fill in the actual measurement procedure and reviewed attempts such as `{ "shotId": "unique-id", "reviewed": true, "hasMeasuredSignedError": true, "signedReleaseErrorMs": 12 }`. **Review measured calibration** rejects mismatched context, including a missing or different provider, and requires confirmation of the resulting estimate before saving. Raw unbound attempt arrays are not accepted. Changing the source, model, provider, crop, shoot control or delay settings clears the previous correction; manually entered correction values are tuning settings, not validated accuracy evidence.
+In the UI, observe the selected source with the candidate manifest, then stop observation and use **Export calibration template**. The JSON envelope contains `schemaVersion`, `modelManifestHash`, `animationProfile`, `gameVersion`, `cameraConfiguration`, `executionProvider`, `captureWidth`, `captureHeight`, `crop`, `previousCorrectionMs`, `estimatedVideoDelayMs`, `estimatedInputDelayMs`, `procedureVersion` and `attempts`. Fill in the actual measurement procedure and reviewed attempts such as `{ "shotId": "unique-id", "reviewed": true, "hasMeasuredSignedError": true, "signedReleaseErrorMs": 12 }`. **Review measured calibration** rejects mismatched context, including a missing or different provider, and requires confirmation of the resulting estimate before saving. Raw unbound attempt arrays are not accepted. Changing the source, model, provider, crop, activation control or delay settings clears the previous correction; manually entered correction values are tuning settings, not validated accuracy evidence.
 
 ## In-app performance measurements
 
@@ -219,94 +59,16 @@ Start observation to populate the **Live vision performance** panel. It shows th
 
 Five timing rows report samples, latest, p50, p95, p99 and maximum milliseconds over bounded recent windows of up to 2,048 samples: local frame age when processing starts, frame to model decision, processing of all frames, player preprocessing, and inference including transfers. Frame age begins at the PC's capture timestamp, not the Xbox render time. Budget exceedances use the same recent decision window. Worker allocated bytes and observed process GC counts help investigate jitter; collection counts do not measure GC pause lengths. Helper output handoff remains a latest queue-to-pipe-flush estimate with no percentile sample history, and does not establish Xbox receipt.
 
-Use **Save performance run** to write a local JSON snapshot with configuration context, and **Load performance run** to select a baseline. Comparisons require at least 100 model decisions in each run and matching non-provider context; selecting a different backend is allowed for comparison. Preserve the same model, source/crop, shot profile, camera and timing settings. Different live scenes remain uncontrolled inputs, so reported p95/p99 changes are observed differences, not a controlled benchmark or gameplay-accuracy result. Capture-only snapshots cannot establish model performance. Raw gameplay frames are not part of a performance snapshot.
+Use **Save performance run** to write a local JSON snapshot with configuration context, and **Load performance run** to select a baseline. Comparisons require at least 100 model decisions in each run and matching non-provider context; selecting a different backend is allowed for comparison. Preserve the same model, source/crop, action profile, camera and timing settings. Different live scenes remain uncontrolled inputs, so reported p95/p99 changes are observed differences, not a controlled benchmark or gameplay-accuracy result. Capture-only snapshots cannot establish model performance. Raw gameplay frames are not part of a performance snapshot.
 
 The intended-player tracker is not implemented by these metrics. Legacy inference uses a manually selected fixed crop; new acquisition retains the full scene for tracker development. A future camera-aware tracker needs resolution/scale-relative body regions, temporal stabilization, identity-loss cancellation and matching per-frame dataset provenance before its performance or accuracy can be compared fairly.
 
+
 ## Verification
 
-Portable model/preprocessing checks do not require a GPU or native ORT session:
+~~~powershell
+dotnet run --project tools/vision/Verification/VisionModelVerification.csproj -c Release
+dotnet run --project src/AccessRelayStudio/Verification/Verification.csproj -c Release -- --vision-only
+~~~
 
-```powershell
-dotnet run --project ./tools/vision/Verification/VisionModelVerification.csproj -c Release
-python -m unittest discover -s tools/vision -p test_dataset_validation.py -v
-```
-
-They cover channel/crop transforms, invalid outputs, arming evidence integrity, temporal history/tokens, calibration sign and bounded diagnostics. Actual CUDA load/inference and Windows capture still require separate hardware validation. Missing data, labels, trained weights and hardware evidence must remain visibly pending.
-
-Export an irregular gradient/noninteger player-crop fixture from the actual C# transform and compare its values with the offline NumPy transform:
-
-```powershell
-dotnet run --project ./tools/vision/Verification/VisionModelVerification.csproj -c Release -- `
-  --preprocessing-fixture C:/VisionChecks/preprocessing-v2
-python ./scripts/Check-VisionPreprocessing.py C:/VisionChecks/preprocessing-v2
-```
-
-The C# check also compares live-source processing with explicitly recorded canonical 256×256 BGRA data. This detects crop-coordinate, channel-order, interpolation, normalization and antialiasing differences before training. It establishes transform parity, not release prediction accuracy.
-# Footage independence
-
-Training now fingerprints canonical player RGB frames and 2–4-frame windows (alpha
-and claimed timestamps are ignored). It rejects reused footage across train/validation,
-including renamed sessions, overlapping/reversed clips and resampling that preserves
-enough original frames. Repeated windows under different IDs within one group also
-fail. Exact static/loading frames can trigger this conservative check; review and
-trim noninformative footage rather than relabeling it to bypass the guard.
-
-Training provenance records separate training/validation footage indexes. Validation
-evaluation checks the training index; final held-out evaluation checks both indexes
-and excludes configuration-reference sessions. Older candidates lacking these indexes
-must be re-exported from audited sources before producing current validation reports.
-The bounded stdlib-only index permits 50,000 frame/window hashes per group.
-
-These are exact RGB reuse checks, not proof of statistical independence. Re-encoding,
-different crops, overlays and other transformations can evade exact hashes. Human
-source-footage review and independently collected held-out sessions remain required.
-
-## Reviewed evidence conversion
-
-This workflow performs **no automatic teacher labeling or accuracy certification**.
-First review the original synchronized clip in the app and save explicit target and
-negative intervals. Target timestamps identify captured game phase, independently
-of physical releases or virtual output. Meter-on supervised clips remain training
-only; meter-off validation/held-out clips must actually have been recorded meter-off.
-
-Use a separately recorded, predeclared meter-off configuration capture as the student
-reference for teacher training. It must match camera, animation fields, source size,
-player crop and explicit game build; only meter-specific fields may differ. Do not
-use final held-out footage as that configuration reference. Footage provenance later
-excludes configuration-reference IDs from evaluation. For an actual meter-off
-validation/held-out take, the take itself may be its reference.
-
-```powershell
-python games/nba2k27/training/Convert-VisionEvidence.py `
-  --source datasets/teacher-take --student-reference datasets/student-configuration `
-  --write-review-template datasets/teacher-review.json
-```
-
-The template binds source metadata, labels, student metadata and every original
-visual/controller file by SHA-256. Its confirmation flags start **false**. Review the
-actual clip and configuration, fill reviewer/UTC date, and confirm the no-overlay ROI,
-independent target-phase labeling and teacher/student animation equivalence only
-when supported by that review. Changed data or labels require a new review template.
-
-```powershell
-python games/nba2k27/training/Convert-VisionEvidence.py `
-  --source datasets/teacher-take --student-reference datasets/student-configuration `
-  --review datasets/teacher-review.json --out datasets/converted-teacher-take
-```
-
-The output is a fresh folder outside the originals. It retains `captureEvidence`,
-original session/labels, student-reference metadata, reviewed proof, every auxiliary
-stream and optional controller trace. It preserves the original source session ID;
-only the explicit model configuration maps to the student's recorded fingerprint.
-`trainingConversion.validationPassed` remains false. The trainer/evaluator verify
-all proof/data hashes, source purpose, geometry, offsets, source generations and
-reviewed labels before consuming player frames. Edits require explicit re-conversion.
-
-The player ROI must avoid both meter and feedback regions with a one-source-pixel
-margin. The converter rejects overlaps; it does not silently mask pixels or change
-the versioned runtime preprocessing contract. Re-record unsuitable crops. Incorrectly
-marked overlays can still undermine a human review, so the rules do not establish
-real pixel exclusion or label accuracy without inspecting actual footage. The
-current verification uses synthetic streams only; reviewed gameplay and physical
-Windows model/timing acceptance remain open.
+The portable checks cover the model contract and controller arbitration. End-to-end timing claims require a measured target system and a validated add-on. For raw captures and device observations see [diagnostics](vision-diagnostic-recordings.md).

@@ -9,12 +9,12 @@ the imported scripts' numeric tuning, preserves user mappings, and refuses to ov
 edited Lua sources. Exported profiles include scripts/tuning and need no installed
 pack to replay; re-tuning requires the exact installed manifest hash/version.
 
-Remote Play is a platform workspace. With **Game plugin → None**, select any
-capturable game window and start a preview without creating a player or shot profile.
+In **Live Gameplay**, select a capturable window and start a preview without creating a game profile.
 Preview does not start inference, recording or controller output. Select an installed
 game plugin to open its training and assistance workspace. Changing plugins requires
 capture and clip finalization to stop; switching never starts processing or arms output.
 
+See [recorded controller training](controller-shot-trainer.md) for declarative trainers.
 Game implementations use the installed package contract documented in
 [Installed game implementations](installed-game-plugins.md). They belong in the
 separate Marketplace repository. Studio contains no built-in game adapters.
@@ -62,7 +62,7 @@ vision manifests declare `outputContract: "temporal-release-v1"`; legacy manifes
 without the field keep that contract. Unsupported contracts fail closed. Additional
 vision tasks need a new reviewed host adapter/API version, rather than arbitrary
 float dictionaries interpreted as release commands. Scheduling, freshness checks,
-generation/shot tokens and the final arbiter remain in the host; Lua receives no
+generation and attempt tokens and the final arbiter remain in the host; Lua receives no
 unrestricted deadline or driver-write interface.
 
 Model resources are optional. **Import model … into Remote Play** uses the existing

@@ -14,7 +14,9 @@ $ErrorActionPreference = 'Stop'
 $helper = (Resolve-Path -LiteralPath $SourceHelper).Path
 if ([IO.Path]::GetFileName($helper) -ine 'WindowsVerification.exe') { throw 'Use the Windows verification helper.' }
 $seed = (Resolve-Path -LiteralPath $RecordingFixture).Path
-$profile = @(Get-ChildItem -LiteralPath "$seed/Plugins/nba2k27/Profiles" -Filter '*.json' -File)
+$scenario = Get-Content -Raw -LiteralPath $env:ACCESSRELAY_GAME_FIXTURE | ConvertFrom-Json
+if ($scenario.gameId -cnotmatch '^[a-z0-9][a-z0-9-]{0,59}$') { throw 'Invalid fixture game identifier.' }
+$profile = @(Get-ChildItem -LiteralPath "$seed/Plugins/$($scenario.gameId)/Profiles" -Filter '*.json' -File)
 if (!(Test-Path -LiteralPath "$seed/fixture-hd") -or $profile.Count -ne 1 -or
     (Get-Content -LiteralPath $profile[0].FullName -Raw | ConvertFrom-Json).profile.name -ne 'Local playback qualification') {
     throw 'Use a synthetic result from Measure-Playback.ps1.'

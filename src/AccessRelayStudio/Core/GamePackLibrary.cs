@@ -189,7 +189,7 @@ internal sealed record GamePackInventory(ImmutableArray<GamePackDefinition> Pack
     }
 }
 
-internal sealed class GamePackLibrary(string directory, string? bundledDirectory = null)
+internal sealed class GamePackLibrary(string directory)
 {
     internal static bool Invalid(Exception error) => error is IOException or UnauthorizedAccessException
         or InvalidDataException or JsonException or DecoderFallbackException;
@@ -213,10 +213,10 @@ internal sealed class GamePackLibrary(string directory, string? bundledDirectory
         var discovered = new List<GamePackDefinition.Metadata>();
         var deferred = new List<DeferredGamePack>();
         int seen = 0;
-        foreach (string root in new[] { bundledDirectory, directory }.OfType<string>().Distinct())
+        // Only the installed library can supply packages. The application folder is never a fallback.
+        if (Directory.Exists(directory))
         {
-            if (!Directory.Exists(root)) continue;
-            foreach (string folder in Directory.EnumerateDirectories(root).Where(path => !Path.GetFileName(path).StartsWith('.')).Take(129))
+            foreach (string folder in Directory.EnumerateDirectories(directory).Where(path => !Path.GetFileName(path).StartsWith('.')).Take(129))
             {
                 cancellation.ThrowIfCancellationRequested();
                 if (++seen > 128) { issues.Add("Game-pack library scan limit reached (128)."); break; }

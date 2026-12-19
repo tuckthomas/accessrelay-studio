@@ -9,14 +9,17 @@ internal static class ControllerTrainerVerification
         var pack = new GamePackLibrary(Path.Combine(root, "GamePacks")).Import(manifestPath, CancellationToken.None);
         var definition = pack.Manifest.ControllerTrainer ?? throw new Exception("The package does not declare a trainer.");
         var profile = pack.CreateProfile(ImmutableDictionary<string, double>.Empty);
-        ControlId[] controls = [ControlId.X, ControlId.Y, ControlId.B];
+        ControlId[] controls = [ControlId.X, ControlId.Y, ControlId.B, ControlId.A,
+            ControlId.SmallLeft, ControlId.SmallRight, ControlId.LargeLeft, ControlId.LargeRight];
+        var timing = definition.TimingFeedback.MinBy(choice => choice.AdjustmentMs)!.Id;
+        var tempo = definition.TempoFeedback.MaxBy(choice => choice.AdjustmentMs)!.Id;
         int index = 0;
         foreach (var shot in definition.Shots)
         {
             var baseline = new MacroRecording(Guid.NewGuid(), "Synthetic verification attempt", RecordingChannels.All,
                 [new(0, new(0, 0, 0, 0, 0, 0, -32767)), new(400, new(0, 0, 0, 0, 0, 0, -18000)),
                  new(420, default), new(440, new(0, 0, 0, 0, 0, 0, 32767)), new(520, default)], 640);
-            var training = RecordedInputTraining.Create(pack.Manifest.Id, shot.Id, "rightStick", baseline, "late", "fast");
+            var training = RecordedInputTraining.Create(pack.Manifest.Id, shot.Id, "rightStick", baseline, timing, tempo);
             var script = training.ToScript(Guid.NewGuid(), shot.Label);
             profile = profile.WithLuaScript(script).WithBinding(controls[index++], new(ScriptKind.Lua, Consume: true, LuaScriptId: script.Id));
         }
@@ -31,7 +34,7 @@ internal static class ControllerTrainerVerification
          new(500, new(0, 0, 255, 12000, 0, 0, -18000)), new(520, new(0, 0, 0, 9000, 0, 0, 0)),
          new(540, new(0, 0, 0, 9000, 0, 0, 32767)), new(620, default)], 740);
         var profile = StudioProfile.CreateDefault();
-        foreach (string shot in new[] { "standing-still", "off-dribble", "fade-away" })
+        foreach (string shot in new[] { "first-action", "second-action", "third-action" })
         {
             var training = RecordedInputTraining.Create("test-game", shot, "rightStick", baseline, "late", "fast");
             Equal(400, training.HoldMs); Equal<int?>(40, training.TempoMs);
@@ -40,7 +43,7 @@ internal static class ControllerTrainerVerification
             Equal(RecordingChannels.RightStick, training.PlaybackRecording().Channels);
             Equal((short)-32767, training.PlaybackRecording().Frames[0].State.RightY);
             OneTapPlayback(original);
-            var tuned = (training with { HoldMs = 384, TempoMs = 48, TimingFeedback = "excellent", TempoFeedback = "slow" }).ToScript(original.Id, shot);
+            var tuned = (training with { HoldMs = 384, TempoMs = 48, TimingFeedback = "matched", TempoFeedback = "slow" }).ToScript(original.Id, shot);
             var recording = tuned.Training!.RetimedRecording();
             Equal(732, recording.DurationMs);
             Equal(484, recording.Frames[2].TimeMs);
@@ -60,7 +63,7 @@ internal static class ControllerTrainerVerification
 
         var buttonCapture = new MacroRecording(Guid.NewGuid(), "Button attempt", RecordingChannels.All,
             [new(0, new(0, 0, 0, 7000, 0, 0, 0)), new(50, new((ushort)ControlId.X, 0, 0, 7000, 0, 0, 0)), new(450, default)], 570);
-        var button = RecordedInputTraining.Create("test-game", "button-shot", "x", buttonCapture, "early", "none");
+        var button = RecordedInputTraining.Create("test-game", "button-action", "x", buttonCapture, "early", "none");
         Equal(400, button.HoldMs); Equal<int?>(null, button.TempoMs);
         var shortened = button with { HoldMs = 200 };
         Equal(250, shortened.RetimedRecording().Frames[2].TimeMs);
@@ -68,13 +71,13 @@ internal static class ControllerTrainerVerification
         Replay(buttonScript); OneTapPlayback(buttonScript);
         Reject(() => (button with { HoldMs = 0 }).Validate());
         Reject(() => (button with { TempoMs = 20 }).Validate());
-        Reject(() => RecordedInputTraining.Create("test-game", "shot", "x", buttonCapture with { Frames = buttonCapture.Frames.RemoveAt(2) }, "late", "none"));
-        Reject(() => RecordedInputTraining.Create("test-game", "shot", "rightStick", baseline with { Frames = baseline.Frames.RemoveAt(5) }, "late", "fast"));
-        Reject(() => RecordedInputTraining.Create("test-game", "shot", "x", buttonCapture with { Frames = buttonCapture.Frames.Add(new(500, new((ushort)ControlId.X, 0, 0, 0, 0, 0, 0))) }, "early", "none"));
+        Reject(() => RecordedInputTraining.Create("test-game", "action", "x", buttonCapture with { Frames = buttonCapture.Frames.RemoveAt(2) }, "late", "none"));
+        Reject(() => RecordedInputTraining.Create("test-game", "action", "rightStick", baseline with { Frames = baseline.Frames.RemoveAt(5) }, "late", "fast"));
+        Reject(() => RecordedInputTraining.Create("test-game", "action", "x", buttonCapture with { Frames = buttonCapture.Frames.Add(new(500, new((ushort)ControlId.X, 0, 0, 0, 0, 0, 0))) }, "early", "none"));
         Reject(() => (next with { HoldMs = 10001 }).Validate());
         Reject(() => (next with { TempoMs = 1 }).Validate());
         var tooLong = baseline with { DurationMs = InputRecorder.MaxDurationMs };
-        var full = RecordedInputTraining.Create("test-game", "shot", "rightStick", tooLong, "late", "fast");
+        var full = RecordedInputTraining.Create("test-game", "action", "rightStick", tooLong, "late", "fast");
         Reject(() => (full with { HoldMs = 401 }).Validate());
 
         string directory = Path.Combine(Path.GetTempPath(), "AccessRelay.ControllerTrainer." + Guid.NewGuid().ToString("N"));
@@ -162,7 +165,7 @@ internal static class ControllerTrainerVerification
              new(4260, new(0, 0, 255, -2933, -888, 0, 32767)),
              new(4380, new(0, 0, 255, -2933, -888, 150, 500)),
              new(8000, new(0, 0, 255, -2775, -888, 175, -1256))], 9104);
-        var training = RecordedInputTraining.Create("test-game", "standing-still", "rightStick", baseline, "late", "fast") with { HoldMs = 818, TempoMs = 60 };
+        var training = RecordedInputTraining.Create("test-game", "first-action", "rightStick", baseline, "late", "fast") with { HoldMs = 818, TempoMs = 60 };
         var oldScript = RecordedLua.Convert(training.RetimedRecording()) with { Training = training };
         var profile = StudioProfile.CreateDefault().WithLuaScript(oldScript)
             .WithBinding(ControlId.LargeRight, new(ScriptKind.Lua, Consume: true, LuaScriptId: oldScript.Id));

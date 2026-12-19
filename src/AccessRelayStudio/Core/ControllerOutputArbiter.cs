@@ -70,8 +70,8 @@ internal sealed class ControllerOutputArbiter
     public VisionSettings Settings => _settings;
     private double EffectiveStrokeDurationMs => Math.Clamp(_action.StrokeDurationMs + _settings.TempoCorrectionMs, 8, 500);
     private bool TriggerAllowsOutput => _held || _action.ContinueAfterTriggerRelease;
-    private string ArmedMessage => _action.ContinueAfterTriggerRelease ? "Armed. Activate the shot control once."
-        : _action.HasAssignedTrigger ? "Armed. Hold the assigned shot control." : "Armed. Waiting for a fresh physical press.";
+    private string ArmedMessage => _action.ContinueAfterTriggerRelease ? "Armed. Activate the assigned control once."
+        : _action.HasAssignedTrigger ? "Armed. Hold the assigned control." : "Armed. Waiting for a fresh physical press.";
     public double MinimumStrokeLeadMs => _settings.EstimatedVideoDelayMs + _settings.EstimatedInputDelayMs
         - _settings.CorrectionMs + _action.AnchorTimeFraction * EffectiveStrokeDurationMs - _settings.MaximumLatenessMs;
     public long? DeadlineTimestamp => _deadline;
@@ -133,7 +133,7 @@ internal sealed class ControllerOutputArbiter
 
     public long BeginSession()
     {
-        Invalidate("Observation ready. Release the shot trigger before arming a new attempt.", disarm: true);
+        Invalidate("Observation ready. Release the trigger before arming a new attempt.", disarm: true);
         _sourceReady = true;
         return _generation;
     }
@@ -165,7 +165,7 @@ internal sealed class ControllerOutputArbiter
     {
         _trainingRecording = recording;
         Invalidate(recording ? "Training recording is active. Automatic release is inhibited."
-            : "Training recording ended. Release the shot trigger and arm again.", disarm: true);
+            : "Training recording ended. Release the trigger and arm again.", disarm: true);
     }
 
     public void Invalidate(string reason, bool sourceLost = false, bool disarm = false)
@@ -224,7 +224,7 @@ internal sealed class ControllerOutputArbiter
         if (!held && !(tap && (_shot != 0 || rising)))
         {
             if (_shot != 0 || _deadline.HasValue) CancelAttempt(usingAssignedTrigger
-                ? "Shot trigger release cancelled the pending action."
+                ? "Trigger release cancelled the pending action."
                 : "Physical release cancelled the pending action.", now);
             _cancelledTriggerHold = false;
             _ownsRightStick = false;
@@ -236,10 +236,10 @@ internal sealed class ControllerOutputArbiter
         }
         if (_cancelledTriggerHold)
         {
-            // Tracking failure must not manufacture a release while the user still holds the shot control.
+            // Tracking failure must not manufacture a release while the user still holds the assigned control.
             // Explicit Stop/disconnect still neutralizes immediately; this watchdog is bounded.
             if (Milliseconds((double)now - _holdStarted) > _settings.MaximumShotDurationMs)
-            { _cancelledTriggerHold = _ownsRightStick = false; _axisLatched = true; _message = "Cancelled trigger hold timed out. Release the shot control."; }
+            { _cancelledTriggerHold = _ownsRightStick = false; _axisLatched = true; _message = "Cancelled trigger hold timed out. Release the assigned control."; }
             return Output;
         }
         bool readyForTrigger = _armed && _sourceReady && !_needsPhysicalRelease && !_axisLatched && _latched == 0;
@@ -260,10 +260,10 @@ internal sealed class ControllerOutputArbiter
             _actualStrokeStart = _actualAnchor = 0;
             _submittedMotion = false;
             _lastFrame = -1;
-            _message = "Tracking the current physical shot.";
+            _message = "Tracking the current physical input.";
         }
         if (_shot != 0 && Milliseconds((double)now - _shotStarted) > _settings.MaximumShotDurationMs)
-            CancelAttempt("Shot expired. Release the shot trigger before another attempt.", now);
+            CancelAttempt("Attempt expired. Release the trigger before another attempt.", now);
         TryAdvanceDeadline(now);
         return Output;
     }
@@ -312,13 +312,13 @@ internal sealed class ControllerOutputArbiter
             return false;
         }
         string? rejection = null;
-        if (prediction.CaptureTimestamp < _shotStarted) rejection = "The frame was captured before this shot started.";
+        if (prediction.CaptureTimestamp < _shotStarted) rejection = "The frame was captured before this attempt started.";
         else if (prediction.CaptureTimestamp > prediction.CompletedTimestamp || prediction.CompletedTimestamp > now || age < 0)
             rejection = "The frame and prediction timestamps are out of order.";
         else if (age > _settings.MaximumFrameAgeMs) rejection = $"The frame was {age:F1} ms old (limit {_settings.MaximumFrameAgeMs} ms).";
-        else if (!prediction.PlayerTracked) rejection = prediction.TrackingFailure ?? "The predictor lost track of the player or shot meter.";
+        else if (!prediction.PlayerTracked) rejection = prediction.TrackingFailure ?? "The predictor lost track of the subject or overlay.";
         else if (!double.IsFinite(prediction.TimeToReleaseMs) || prediction.TimeToReleaseMs < 0 || prediction.TimeToReleaseMs > _settings.MaximumShotDurationMs)
-            rejection = "The predicted release time was outside this shot's timing window.";
+            rejection = "The predicted release time was outside this attempt's timing window.";
         else if (!double.IsFinite(prediction.Confidence) || prediction.Confidence < _settings.MinimumConfidence || prediction.Confidence > 1)
             rejection = $"Prediction confidence was {prediction.Confidence:P1} (minimum {_settings.MinimumConfidence:P1}).";
         else if (telemetry.State == "unstable") rejection = telemetry.Message;
@@ -494,7 +494,7 @@ internal sealed class ControllerOutputArbiter
                 EligibleForFeedback = _actualAnchor > 0 && Math.Abs(Milliseconds((double)_actualAnchor - _strokeAnchor)) <= _settings.MaximumLatenessMs };
             _strokeStarted = false; _shot = _shotStarted = _upStarted = 0;
             _message = !_needsPhysicalRelease ? ArmedMessage : _action.HasAssignedTrigger
-                ? "Stick stroke completed. Release the shot control before another attempt."
+                ? "Stick stroke completed. Release the assigned control before another attempt."
                 : "Stick stroke completed. Return the physical stick to neutral before another attempt.";
             return true;
         }

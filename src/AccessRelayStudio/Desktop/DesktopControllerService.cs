@@ -41,7 +41,7 @@ internal sealed class DesktopControllerService : IDesktopModule
     {
         if (_active.Id != profileId || _active.GetBinding(control).LuaScriptId != script.Id
             || !_active.LuaScripts.TryGetValue(script.Id, out var current)
-            || LuaShotCalibration.ConfigurationKey(profileId, control, current) != expectedKey)
+            || ReplayIdentity.ConfigurationKey(profileId, control, current) != expectedKey)
             throw new InvalidOperationException("The controller profile or Lua changed. Run a new practice trial before saving feedback.");
         Save(_active.WithLuaScript(script));
     }
@@ -369,11 +369,11 @@ internal sealed class DesktopControllerService : IDesktopModule
                 var pack = RequireTrainer(args.Text("key"));
                 string shotId = args.Text("shotId"), input = args.Text("shotInput");
                 _ = TrainingShot(pack, shotId);
-                if (input is not ("rightStick" or "a" or "b" or "x" or "y")) throw new InvalidDataException("Choose the recorded shot input.");
+                if (input is not ("rightStick" or "a" or "b" or "x" or "y")) throw new InvalidDataException("Choose the recorded input.");
                 Runtime.SetScriptsEnabled(false);
                 Runtime.StartRecording(RecordedInputTraining.ChannelsFor(input));
                 _trainerRecording = new(args.Text("key"), _active.Id, shotId, input);
-                _notice = "Recording one physical attempt. Release the shot input before stopping.";
+                _notice = "Recording one physical attempt. Release the selected input before stopping.";
                 break;
             }
             case "trainerConvert":
@@ -383,7 +383,7 @@ internal sealed class DesktopControllerService : IDesktopModule
                 var context = _trainerRecording;
                 if (context is null || context.ProfileId != _active.Id || context.Key != args.Text("key") || context.ShotId != args.Text("shotId")
                     || Runtime.Recording.IsRecording)
-                    throw new InvalidOperationException("Record and stop a baseline for this shot first.");
+                    throw new InvalidOperationException("Record and stop a baseline for this action first.");
                 var pending = Runtime.Recording.Pending ?? throw new InvalidOperationException("No physical attempt is available. Record a new baseline.");
                 if (!string.IsNullOrEmpty(Runtime.Recording.Note)) throw new InvalidOperationException("This recording was interrupted. Discard it and record a complete attempt.");
                 var trainer = pack.Manifest.ControllerTrainer!;
@@ -418,7 +418,7 @@ internal sealed class DesktopControllerService : IDesktopModule
                     TempoMs = training.TempoMs is null ? null : args.GetProperty("tempoMs").GetInt32() };
                 var updated = training.ToScript(script.Id, script.Name);
                 Save(_active.WithLuaScript(updated));
-                _notice = "Shot Lua updated. Run scripts keeps its current state.";
+                _notice = "Lua updated. Run scripts keeps its current state.";
                 return updated;
             }
             case "trainerAssign":
@@ -435,7 +435,7 @@ internal sealed class DesktopControllerService : IDesktopModule
                     throw new InvalidOperationException("Paddle input is unavailable on the selected controller. Choose a button or connect a supported paddle controller.");
                 var profile = _active with { Bindings = _active.Bindings.RemoveRange(_active.Bindings.Where(pair => pair.Value.LuaScriptId == script.Id).Select(pair => pair.Key)) };
                 Save(profile.WithBinding(control, new(ScriptKind.Lua, true, true, null, script.Id)));
-                _notice = "Shot assigned. Start controller and enable Run scripts when ready to practice.";
+                _notice = "Action assigned. Start controller and enable Run scripts when ready to practice.";
                 break;
             }
             case "packModelImport":
@@ -609,15 +609,16 @@ internal sealed class DesktopControllerService : IDesktopModule
             case "luaDelete":
                 if (!_active.LuaScripts.ContainsKey(args.Id())) throw new InvalidOperationException("That Lua script no longer exists.");
                 Save(_active.WithoutLuaScript(args.Id())); break;
-            case "nbaFeedback": // Compatibility alias for older clients; still requires the linked pack.
             case "packAction":
+            default:
             {
-                var plugin = _gamePlugins().FirstOrDefault(item => item.Id == _active.GamePack?.Id)
-                    ?? throw new InvalidOperationException("This action requires a matching game pack setup.");
-                var result = plugin.ApplyControllerAction(_active, action == "nbaFeedback" ? "feedback" : args.Text("action"), args);
+                var plugin = _gamePlugins().FirstOrDefault(item => item.Id == _active.GamePack?.Id);
+                var command = action == "packAction" ? args.Text("action") : plugin?.ResolveLegacyControllerAction(action);
+                if (command is null) throw new InvalidOperationException("This controller action is not supported: " + action);
+                if (plugin is null) throw new InvalidOperationException("This action requires a matching game pack setup.");
+                var result = plugin.ApplyControllerAction(_active, command, args);
                 Save(result.Profile); return result.Result;
             }
-            default: throw new InvalidOperationException("This controller action is not supported: " + action);
         }
         return new { message = _notice };
     }
@@ -678,11 +679,11 @@ internal sealed class DesktopControllerService : IDesktopModule
         return pack;
     }
     private static ControllerTrainingShot TrainingShot(GamePackDefinition pack, string shotId) => pack.Manifest.ControllerTrainer!.Shots.FirstOrDefault(shot => shot.Id == shotId)
-        ?? throw new InvalidDataException("Choose a shot from this trainer.");
+        ?? throw new InvalidDataException("Choose an action from this trainer.");
     private LuaControllerScript TrainerScript(GamePackDefinition pack, Guid id)
     {
         if (!_active.LuaScripts.TryGetValue(id, out var script) || script.Training is not { } training || training.PackId != pack.Manifest.Id)
-            throw new InvalidOperationException("Record a baseline for this shot first.");
+            throw new InvalidOperationException("Record a baseline for this action first.");
         _ = TrainingShot(pack, training.ShotId);
         if (!training.MatchesGeneratedSource(script.Source))
             throw new InvalidOperationException("This Lua source was edited outside the trainer. Record a new baseline to tune it without overwriting custom code.");

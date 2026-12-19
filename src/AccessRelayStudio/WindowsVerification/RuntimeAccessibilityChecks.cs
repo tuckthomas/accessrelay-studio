@@ -60,7 +60,7 @@ internal static class RuntimeAccessibilityChecks
         runtime.ConfigureVision(VisionSettings.Default with { ShootButton = ControlId.A });
         runtime.BeginVisionSession();
         Wait(() => runtime.Latest?.Input.State.Buttons == 0, "Neutral input was not sampled.");
-        if (runtime.SetVisionArmed(true)) throw new InvalidOperationException("Vision armed with a sticky shoot button.");
+        if (runtime.SetVisionArmed(true)) throw new InvalidOperationException("Vision armed with a sticky activation button.");
         runtime.SetVisionTrainingRecording(true);
         input.SetState(down); Wait(() => runtime.Latest?.Output.Buttons == down.Buttons, "Training altered a manual press.");
         input.SetState(default); Wait(() => runtime.Latest?.Output.Buttons == 0, "Training latched manual input.");

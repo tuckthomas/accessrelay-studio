@@ -35,6 +35,22 @@ public static class RecordedLua
         script.Validate(); return script;
     }
 
+    /// <summary>Reject custom code even if it contains a valid embedded replay.</summary>
+    public static MacroRecording ReadCanonicalReplay(LuaControllerScript script)
+    {
+        script.Validate();
+        var blocks = RecordedLua.Constants(script.Source).Take(2).ToArray();
+        if (blocks.Length != 1)
+            throw new InvalidDataException("Choose one complete recorded replay.");
+        var block = blocks[0];
+        var recording = RecordedLua.Parse(block.Duration, block.Header, block.Data) with { Id = script.Id, Name = script.Name };
+        // Parsing a literal buried in custom logic is insufficient: retain only the exact
+        // canonical recorded script so feedback can never overwrite executable custom code.
+        if (RecordedLua.Convert(recording).Source != script.Source)
+            throw new InvalidDataException("This Lua has custom logic. Select an unedited recorded replay.");
+        return recording;
+    }
+
     internal static MacroRecording Parse(int durationMs, string header, string data)
     {
         if (data.Length > LuaControllerScript.MaxSourceLength || header.Length > 512)
@@ -117,7 +133,7 @@ public static class LuaProfileMigration
             if (script.Training is not { } training || !training.MatchesGeneratedSource(script.Source)) continue;
             // Live calibration adopts an existing full replay, including its onset and
             // neutral tail. The older trainer repair must not trim that saved baseline.
-            if (training.PackId == LuaShotCalibration.AdoptedPackId) continue;
+            if (training.PackId == ReplayIdentity.AdoptedPackId) continue;
             var repaired = training.ToScript(script.Id, script.Name) with { Tuning = script.Tuning };
             if (repaired.Source == script.Source) continue;
             scripts[script.Id] = repaired; repairedTraining = true;
@@ -141,7 +157,7 @@ public static class LuaProfileMigration
             else if (!builtins.TryGetValue(binding.Script, out id))
             {
                 id = Guid.NewGuid(); builtins.Add(binding.Script, id);
-                scripts.Add(id, Builtin(source, binding.Script, id));
+                scripts.Add(id, Trajectory.ConvertSavedInput(source, binding.Script, id));
             }
             bindings[control] = binding with { Script = ScriptKind.Lua, RecordingId = null, LuaScriptId = id };
         }
@@ -149,32 +165,5 @@ public static class LuaProfileMigration
             Recordings = ImmutableDictionary<Guid, MacroRecording>.Empty, Timings = ImmutableDictionary<ShotVariant, ScriptTiming>.Empty };
         result.Validate(); foreach (var script in result.LuaScripts.Values) _ = new LuaControllerProgram(script);
         return result;
-    }
-
-    private static LuaControllerScript Builtin(StudioProfile profile, ScriptKind kind, Guid id)
-    {
-        var source = new StringBuilder("-- Converted controller action. Edit this Lua script to change its behavior.\n");
-        void Append(ShotVariant variant)
-        {
-            int time = 0;
-            foreach (var phase in Trajectory.Build(profile, variant))
-            {
-                source.Append("output.axis_raw(\"RightY\", ").Append(phase.RightY).Append(")\n");
-                if (phase.RightX is { } x) source.Append("output.axis_raw(\"RightX\", ").Append(x).Append(")\n");
-                else source.Append("output.release(\"RightX\")\n");
-                time += phase.DurationMs;
-                source.Append("wait_until(").Append(time).Append(")\n");
-            }
-            if (time > 60000) throw new InvalidDataException("The old action exceeds the Lua runtime's 60-second limit; its original profile was kept.");
-        }
-        if (kind == ScriptKind.IntentionalMiss)
-        {
-            source.Append("if state.get(\"late\") == 0 then\n"); Append(ShotVariant.MissEarly);
-            source.Append("state.set(\"late\", 1)\nelse\n"); Append(ShotVariant.MissLate);
-            source.Append("state.set(\"late\", 0)\nend\n");
-        }
-        else Append(Trajectory.VariantFor(kind));
-        var name = kind switch { ScriptKind.Rhythm => "Timed input", ScriptKind.Moving => "Moving input", ScriptKind.Stepback => "Stepback", _ => "Alternating input" };
-        return new(id, name, source.ToString());
     }
 }

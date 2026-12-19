@@ -39,7 +39,13 @@ public interface IVisionGamePlugin
     string Id { get; }
     string Name { get; }
     string OutputContract { get; }
-    bool SupportsRhythmLuaCalibration => this is IGameControllerPlugin && OutputContract == "temporal-release-v1";
+    // Older packages remain loadable. Optional services are created only by an installed implementation.
+    IVisionFeedbackSession? CreateFeedbackSession(VisionSettings settings) => null;
+    bool UseSavedFeedback(VisionSettings settings) => false;
+    IReplayPractice? ReplayPractice => null;
+    string? AcquisitionInstructions => null;
+    string? ReviewInstructions => null;
+    string? ReferenceInstructions => null;
     string? TrainingWorkflowFile => null;
     IReadOnlyList<string> CameraViews { get; }
     IReadOnlyList<IVisionCaptureProfile> Profiles { get; }
@@ -53,6 +59,7 @@ public interface IVisionGamePlugin
 public interface IGameControllerPlugin
 {
     string Id { get; }
+    string? ResolveLegacyControllerAction(string command) => null;
     (StudioProfile Profile, object Result) ApplyControllerAction(StudioProfile profile, string action, JsonElement args);
 }
 

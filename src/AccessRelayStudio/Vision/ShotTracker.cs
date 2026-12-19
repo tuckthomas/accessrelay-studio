@@ -71,7 +71,7 @@ internal sealed class ShotTracker
         }
         if (_identityLost)
         {
-            _diagnostics.SetStatus("Player identity lost during this attempt; release and reacquire before another shot");
+            _diagnostics.SetStatus("Player identity lost during this attempt; release and reacquire before another attempt");
             return null;
         }
         if (frame.CaptureTicks <= 0 || frame.CaptureTicks > now || frame.Sequence <= _lastSequence ||
@@ -133,7 +133,7 @@ internal sealed class ShotTracker
             observation.InferenceWithTransfersMs, confidence, observation.UncertaintyMs,
             captureTimestamp: frame.CaptureTicks, timeToTargetMs: observation.TimeToTargetMs);
         _diagnostics.SetStatus(!playerTracked ? "Player identity is not established in the selected region"
-            : confidence < _settings.MinimumConfidence ? "Observing; shot confidence is below the configured threshold"
+            : confidence < _settings.MinimumConfidence ? "Observing; prediction confidence is below the configured threshold"
             : "Temporal observation ready; controller arbiter validates the deadline");
         _diagnostics.Record(VisionDiagnosticKind.PredictionReady, frame.Sequence, generation, shot,
             confidence: confidence, uncertainty: observation.UncertaintyMs,

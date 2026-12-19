@@ -70,7 +70,9 @@ internal sealed class StudioRuntime : IDisposable, IAsyncDisposable
     private long _luaCalibrationConnection, _luaCalibrationStarted, _luaCalibrationAfterReceipt, _luaCalibrationTriggerAt;
     private bool _luaCalibrationRunning, _luaCalibrationButtonDown;
     private long _luaCalibrationPickupAt, _luaCalibrationPickupConnection;
-    private string _luaCalibrationMessage = "Choose a saved paddle shot to calibrate.";
+    private ushort _practiceButton;
+    private int _practiceDurationMs;
+    private string _luaCalibrationMessage = "Choose a saved replay to calibrate.";
     private LuaCalibrationAction? _lastLuaCalibrationAction;
 
     public bool LuaCalibrationArmed { get { lock (_sync) return _luaCalibrationControl.HasValue; } }
@@ -78,25 +80,30 @@ internal sealed class StudioRuntime : IDisposable, IAsyncDisposable
     public LuaCalibrationAction? LastLuaCalibrationAction { get { lock (_sync) return _lastLuaCalibrationAction; } }
     public bool LuaCalibrationPickupActive { get { lock (_sync) return _luaCalibrationPickupAt != 0; } }
 
-    public void CollectLuaCalibrationBall(int delayMs = 3000)
+    public void SchedulePracticeInput(PracticeInput request, int delayMs = 3000)
     {
+        if (!Enum.IsDefined(request.Control) || (uint)request.Control > ushort.MaxValue
+            || request.DurationMs is < 1 or > 500)
+            throw new InvalidOperationException("Practice requires a digital control and a bounded duration.");
         lock (_sync)
         {
-            RequireTrainingStoppedLocked("collecting a practice ball");
+            RequireTrainingStoppedLocked("sending a preparation input");
             if (_latest?.Input is not { IsConnected: true } input || _output?.IsAvailable != true
                 || _recorder is not null || _navigation.Enabled || _navigationNeedsNeutral || _inputNeedsNeutral
                 || _voiceCommands.Enabled || _engine.Status.IsActive || _luaCalibrationControl.HasValue || _luaCalibrationPickupAt != 0
                 || !LuaCalibrationNeutral(input.State) || input.HeldPaddles != PaddleButtons.None)
-                throw new InvalidOperationException("Finish the current trial and release controls before collecting a practice ball.");
+                throw new InvalidOperationException("Finish the current trial and release controls before sending a preparation input.");
             _lastLuaCalibrationAction = null;
             _vision.SetArmed(false); _releaseScheduler.Signal();
+            _practiceButton = (ushort)request.Control;
+            _practiceDurationMs = request.DurationMs;
             _luaCalibrationPickupConnection = input.ConnectionVersion;
             _luaCalibrationPickupAt = _clock.ElapsedMilliseconds + Math.Clamp(delayMs, 3000, 10000);
-            _luaCalibrationMessage = $"Ball pickup in {Math.Clamp(delayMs, 3000, 10000) / 1000} seconds. Resume the game and keep the controller neutral.";
+            _luaCalibrationMessage = $"Preparation input in {Math.Clamp(delayMs, 3000, 10000) / 1000} seconds. Resume the game and keep the controller neutral.";
         }
     }
 
-    public void StartLuaCalibrationTrial(ControlId control, bool automatic, int delayMs = 3000)
+    public void StartLuaCalibrationTrial(ControlId control, bool automatic, string expectedKey, int delayMs = 3000)
     {
         lock (_sync)
         {
@@ -106,11 +113,13 @@ internal sealed class StudioRuntime : IDisposable, IAsyncDisposable
             if (_recorder is not null || _navigation.Enabled || _navigationNeedsNeutral || _inputNeedsNeutral || _voiceCommands.Enabled || _engine.Status.IsActive || _luaCalibrationPickupAt != 0)
                 throw new InvalidOperationException("Finish the running script, recording or navigation before starting a paddle trial.");
             if (!LuaCalibrationNeutral(input.State) || input.HeldPaddles != PaddleButtons.None)
-                throw new InvalidOperationException("Release the controller controls before starting the complete scripted shot.");
+                throw new InvalidOperationException("Release the controller controls before starting the complete scripted replay.");
             var binding = _visionProfile.GetBinding(control);
             if (!binding.Enabled || binding.Script != ScriptKind.Lua || binding.LuaScriptId is not { } id
-                || !_visionProfile.LuaScripts.TryGetValue(id, out var script) || !LuaShotCalibration.IsCompatible(script))
-                throw new InvalidOperationException("Choose an enabled recorded right-stick Lua shot.");
+                || !_visionProfile.LuaScripts.TryGetValue(id, out var script) || ReplayIdentity.ConfigurationKey(_visionProfile.Id, control, script) != expectedKey)
+                throw new InvalidOperationException("Choose an enabled recorded Lua replay.");
+            // Recheck the selected script under the polling lock without running plugin code there.
+            _ = RecordedLua.ReadCanonicalReplay(script);
             CancelLuaCalibrationLocked("Previous paddle trial cleared.", clearReceipt: true);
             // Arming observes a neutral sample under the polling lock, so a first
             // button edge immediately after Apply is not mistaken for an old hold.
@@ -118,15 +127,15 @@ internal sealed class StudioRuntime : IDisposable, IAsyncDisposable
             _vision.SetArmed(false); _releaseScheduler.Signal();
             _luaCalibrationControl = control; _luaCalibrationTrigger = automatic ? control : null;
             _luaCalibrationConsumed = control; _luaCalibrationButtonDown = false;
-            _luaCalibrationScript = id; _luaCalibrationHash = LuaShotCalibration.SourceSha256(script);
-            _luaCalibrationKey = LuaShotCalibration.ConfigurationKey(_visionProfile.Id, control, script);
+            _luaCalibrationScript = id; _luaCalibrationHash = ReplayIdentity.SourceSha256(script);
+            _luaCalibrationKey = ReplayIdentity.ConfigurationKey(_visionProfile.Id, control, script);
             _luaCalibrationConnection = input.ConnectionVersion;
             _luaCalibrationStarted = _clock.ElapsedMilliseconds;
             _luaCalibrationAfterReceipt = _engine.LastLuaCompletion?.Id ?? 0;
             _luaCalibrationTriggerAt = _luaCalibrationStarted + (automatic ? Math.Clamp(delayMs, 3000, 10000) : 0);
             _luaCalibrationRunning = false;
-            _luaCalibrationMessage = automatic ? $"One complete scripted shot starts in {Math.Clamp(delayMs, 3000, 10000) / 1000} seconds. Resume the game and keep the controller neutral."
-                : "Press the selected paddle once. The script performs the complete shot; leave the right stick neutral.";
+            _luaCalibrationMessage = automatic ? $"One complete scripted replay starts in {Math.Clamp(delayMs, 3000, 10000) / 1000} seconds. Resume the game and keep the controller neutral."
+                : "Press the selected paddle once. The script performs the complete replay; leave the controls neutral.";
         }
     }
 
@@ -158,10 +167,10 @@ internal sealed class StudioRuntime : IDisposable, IAsyncDisposable
             || _recorder is not null || _visionTrainingRecording || _navigation.Enabled || _navigationNeedsNeutral
             || _configuringInput || _inputNeedsNeutral || _voiceCommands.Enabled || _engine.Status.IsActive
             || !LuaCalibrationNeutral(input.State) || input.HeldPaddles != PaddleButtons.None || input.PressedPaddles != PaddleButtons.None)
-        { CancelLuaCalibrationLocked("Practice ball pickup cancelled because input or output changed."); return false; }
-        if (now >= _luaCalibrationPickupAt + 100)
-        { _luaCalibrationPickupAt = 0; _luaCalibrationMessage = "Ball pickup sent. Confirm possession before running the shot."; }
-        else if (now >= _luaCalibrationPickupAt) state = default(ControllerState) with { Buttons = (ushort)ControlId.A };
+        { CancelLuaCalibrationLocked("Preparation input cancelled because input or output changed."); return false; }
+        if (now >= _luaCalibrationPickupAt + _practiceDurationMs)
+        { _luaCalibrationPickupAt = 0; _luaCalibrationMessage = "Preparation input sent. Check the result before starting a trial."; }
+        else if (now >= _luaCalibrationPickupAt) state = default(ControllerState) with { Buttons = _practiceButton };
         return true;
     }
 
@@ -198,7 +207,7 @@ internal sealed class StudioRuntime : IDisposable, IAsyncDisposable
         {
             if (_lastLuaCalibrationAction is { } previous && (_engine.Status.IsActive
                 || !LuaCalibrationNeutral(ControlMap.Consume(input.State, (uint)previous.Control))))
-            { _lastLuaCalibrationAction = null; _luaCalibrationMessage = "A newer shot started. Complete a new calibration trial before saving feedback."; }
+            { _lastLuaCalibrationAction = null; _luaCalibrationMessage = "A newer action started. Complete a new calibration trial before saving feedback."; }
             return;
         }
         if (!accepted) { CancelLuaCalibrationLocked("Trial cancelled because output did not accept the report."); return; }
@@ -220,7 +229,7 @@ internal sealed class StudioRuntime : IDisposable, IAsyncDisposable
         _lastLuaCalibrationAction = new(completion.Id, completion.RunId, _luaCalibrationKey, _visionProfile.Id,
             control, completion.ScriptId, completion.SourceSha256, completion.StartedAtMs, completion.CompletedAtMs);
         _luaCalibrationControl = _luaCalibrationTrigger = null; _luaCalibrationRunning = false;
-        _luaCalibrationMessage = "Complete scripted shot delivered. Save the game's result to adjust its timing.";
+        _luaCalibrationMessage = "Complete scripted replay delivered. Save the game's result to adjust its timing.";
     }
 
     public RuntimeSample? Latest => Volatile.Read(ref _latest);
@@ -491,7 +500,7 @@ internal sealed class StudioRuntime : IDisposable, IAsyncDisposable
             _smoother.Configure(profile.Smoothing);
             _visionProfile = profile;
             _navigation.ResetInput();
-            InvalidateVisionLocked("Macro profile changed. Arm vision again after releasing the shoot button.");
+            InvalidateVisionLocked("Macro profile changed. Arm vision again after releasing the activation button.");
             if (changed) _feedback?.TryPublish(FeedbackCueKind.ProfileChanged, new(0, ++_profileFeedbackToken), _latest?.Input.ConnectionVersion ?? 0);
         }
     }

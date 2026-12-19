@@ -36,7 +36,7 @@ internal sealed record VisionCalibrationImport
             width <= 0 || height <= 0 || CaptureWidth != width || CaptureHeight != height || Crop != settings.Crop ||
             PreviousCorrectionMs != settings.CorrectionMs || EstimatedVideoDelayMs != settings.EstimatedVideoDelayMs ||
             EstimatedInputDelayMs != settings.EstimatedInputDelayMs || Attempts is null)
-            throw new InvalidDataException("Calibration samples do not match the selected model, shot configuration, observed source dimensions, crop and timing settings.");
+            throw new InvalidDataException("Calibration samples do not match the selected model, profile configuration, observed source dimensions, crop and timing settings.");
         Crop.Validate();
     }
 }
@@ -80,7 +80,7 @@ internal static class VisionCalibration
                 throw new InvalidDataException("Calibration requires reviewed, measured signed millisecond errors; early/late labels alone cannot provide them.");
             if (string.IsNullOrWhiteSpace(attempt.ShotId) || !seen.Add(attempt.ShotId) ||
                 !double.IsFinite(attempt.SignedReleaseErrorMs) || Math.Abs(attempt.SignedReleaseErrorMs) > 1000)
-                throw new InvalidDataException("Calibration attempts need distinct shot IDs and finite errors within one second.");
+                throw new InvalidDataException("Calibration attempts need distinct attempt IDs and finite errors within one second.");
             errors.Add(attempt.SignedReleaseErrorMs);
             if (errors.Count > 10000) throw new InvalidDataException("Use at most 10000 reviewed attempts in one calibration estimate.");
         }

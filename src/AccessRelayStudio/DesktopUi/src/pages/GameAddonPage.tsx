@@ -29,7 +29,7 @@ export function GameAddonPage({
   command: (action: string, args?: any) => Promise<any>;
   controller?: GameControllerHost;
   addon: GameAddonDescriptor;
-  gameDescriptors?: { id: string; coverUrl?: string | null }[];
+  gameDescriptors?: { id: string; coverUrl?: string | null; replayPracticeAvailable?: boolean | null }[];
   captureWindow?: GameplayWindowControls;
   onBack: () => void;
   openTraining?: (pluginId: string) => Promise<any>;
@@ -44,7 +44,8 @@ export function GameAddonPage({
   const pluginError = useGamePluginError(pluginId), retryPlugin = useGamePluginRetry(pluginId);
   const meta = getGameMeta(addon.gameId || pluginId, addon.title);
   const title = meta.title;
-  const coverUrl = addon.coverUrl || gameDescriptors.find(d => d.id === pluginId)?.coverUrl || null;
+  const descriptor = gameDescriptors.find(d => d.id === pluginId);
+  const coverUrl = addon.coverUrl || descriptor?.coverUrl || null;
   const saving = (!!live.training?.hasTake && !live.training?.isFinalized)
     || (!!live.diagnosticRecording && !live.diagnosticRecording.isFinalized);
   const locked = !!session.running || !!live.stopping || saving, working = !!busy || !!live.busy || live.trainingJob?.state === 'running';
@@ -79,6 +80,9 @@ export function GameAddonPage({
       </div>
     </section>
 
+    {installed && descriptor?.replayPracticeAvailable === false && <Notice>
+      This version supports saved recordings without guided replay practice. Check Add-Ons for an update.
+    </Notice>}
     {error && <Notice tone="danger">{error}</Notice>}
     {(state.pluginErrors ?? []).map((message: string) => <Notice key={message} tone="danger">{message}</Notice>)}
 

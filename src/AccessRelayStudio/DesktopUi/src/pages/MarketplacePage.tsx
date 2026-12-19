@@ -193,7 +193,7 @@ export function MarketplacePage({
       <Field label="Game">
         <Select aria-label="Add-Ons game" value={game} onValueChange={setGame}>
           <SelectOption value="all">All games</SelectOption>
-          {availableGames.map(id => <SelectOption key={id} value={id}>{getGameMeta(id).title}</SelectOption>)}
+          {availableGames.map(id => <SelectOption key={id} value={id}>{getGameMeta(id, installedPlugins.find(plugin => plugin.id === id)?.name).title}</SelectOption>)}
         </Select>
       </Field>
     </div>
@@ -211,7 +211,8 @@ export function MarketplacePage({
               {gameGroups.map(group => {
                 const primaryEntry = group.entries.find(e => e.kind === 'training-plugin' || e.kind === 'plugin') || group.entries[0];
                 const single = group.entries.length === 1;
-                const meta = getGameMeta(group.gameId);
+                const meta = getGameMeta(group.gameId, installedPlugins.find(plugin => plugin.id === group.gameId)?.name
+                  || group.entries.find(entry => entry.id === group.gameId)?.name);
                 const descriptor = gameDescriptors.find(d => d.id === group.gameId || d.packageId === primaryEntry?.id);
                 const coverUrl = group.entries.find(e => e.coverUrl)?.coverUrl || descriptor?.coverUrl || null;
                 const interactivePluginId = resolvePluginId(group.entries, group.gameId);

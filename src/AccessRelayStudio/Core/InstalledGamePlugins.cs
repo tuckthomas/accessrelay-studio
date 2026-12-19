@@ -16,6 +16,7 @@ internal sealed class InstalledGamePlugins(string directory, Func<string, string
     internal object Presentations => _active.Select(item => new {
         id = item.Vision.Id, packageId = item.Pack.Manifest.Id, version = item.Pack.Manifest.Version,
         uiModule = BaseUrl(item.Pack) + item.Pack.Manifest.Runtime!.UiEntry,
+        replayPracticeAvailable = item.Pack.Manifest.ControllerTrainer is null ? (bool?)null : item.Vision.ReplayPractice is not null,
         coverUrl = FindCover(item.Pack) is { } cover ? BaseUrl(item.Pack) + cover.Path : null
     }).ToArray();
     internal static bool Supports(GamePackManifest manifest) => manifest is { SchemaVersion: 2, ApiVersion: 2, Runtime.ContractVersion: >= 1 and <= 8 };

@@ -3,7 +3,8 @@ using EliteScriptStudio.Core;
 
 namespace EliteScriptStudio.Vision;
 
-internal sealed class LiveFeedbackOcr(Action<VisionActionReceipt, OcrFeedbackRead> onFeedback) : IDisposable
+internal sealed class LiveFeedbackOcr(IVisionFeedbackSession policy,
+    Action<IVisionFeedbackSession, VisionActionReceipt, object?, long, double, string?> onFeedback) : IDisposable
 {
     private readonly CancellationTokenSource _stop = new();
     private readonly object _gate = new();
@@ -11,55 +12,52 @@ internal sealed class LiveFeedbackOcr(Action<VisionActionReceipt, OcrFeedbackRea
     private Task? _worker;
     private FeedbackHeadingProbe? _probe;
     private long _clearedAt;
-    private string _status = "Loading the shot feedback reader.";
+    private string _status = "Loading the feedback reader.";
     internal string Status => Volatile.Read(ref _status);
 
-    internal void Start(VisionSession session, StudioRuntime runtime, VisionSettings settings,
+    internal void Start(VisionSession session, StudioRuntime runtime,
         Func<VisionAnalysisModels> loadModels)
     {
         long cursor = runtime.LastVisionAttempt?.Id ?? 0;
-        _worker = Task.Run(() => RunAsync(session, runtime, settings, loadModels, cursor, _stop.Token));
+        _worker = Task.Run(() => RunAsync(session, runtime, loadModels, cursor, _stop.Token));
     }
 
-    private async Task RunAsync(VisionSession session, StudioRuntime runtime, VisionSettings settings,
+    private async Task RunAsync(VisionSession session, StudioRuntime runtime,
         Func<VisionAnalysisModels> loadModels, long cursor, CancellationToken ct)
     {
         string? unavailable = null;
-        var sequence = new ShotFeedbackBannerSequence();
-        var primary = ShotFeedbackAnalysis.BuildBannerSearchCrop(settings.TrainingCapture.FeedbackRegion);
         VisionActionReceipt? pending = null;
         long after = 0;
-        int misses = 0;
+        bool firstRead = false;
         Task? probeWorker = null;
         using var probeStop = CancellationTokenSource.CreateLinkedTokenSource(ct);
         void Finish(string reason)
         {
-            if (pending is not { } shot) return;
+            if (pending is not { } attempt) return;
             pending = null;
-            onFeedback(shot, new(shot.Id, shot.RunId, "unrecognized", "none", "none", "", 0, 0, Disposition: reason));
+            onFeedback(policy, attempt, null, 0, 0, reason);
         }
         void Collect(long through)
         {
             foreach (var receipt in runtime.VisionAttemptsAfter(cursor))
             {
                 if (receipt.CompletedTimestamp > through) break;
-                Finish("The next attempt finished before a fresh HUD result was confirmed.");
-                cursor = receipt.Id; pending = receipt; after = receipt.CompletedTimestamp; misses = 0;
+                Finish("The next attempt finished before a fresh recognition result was confirmed.");
+                cursor = receipt.Id; pending = receipt; after = receipt.CompletedTimestamp; firstRead = true;
                 if (unavailable is not null) Finish(unavailable);
-                else if (!runtime.VisionAction.HasAssignedTrigger) Finish("This attempt had no assigned shot trigger.");
+                else if (!runtime.VisionAction.HasAssignedTrigger) Finish("This attempt had no assigned trigger.");
             }
         }
         try
         {
-            if (settings.PluginAssistance is not { } config
-                || config.TryGetProperty("autoOcrTiming", out var enabled) && enabled.ValueKind == System.Text.Json.JsonValueKind.False)
-                unavailable = "Automatic shot feedback is turned off.";
+            if (!policy.Enabled)
+                unavailable = "Automatic feedback is turned off.";
             else
             {
                 try { var models = loadModels(); lock (_gate) _models = models; }
-                catch (Exception ex) { unavailable = "Shot feedback reader unavailable. " + ex.GetBaseException().Message; }
+                catch (Exception ex) { unavailable = "Feedback reader unavailable. " + ex.GetBaseException().Message; }
             }
-            Volatile.Write(ref _status, unavailable ?? "Shot feedback reader ready.");
+            Volatile.Write(ref _status, unavailable ?? "Feedback reader ready.");
             if (unavailable is null) probeWorker = WatchHeadingAsync(session, probeStop.Token);
             while (!ct.IsCancellationRequested)
             {
@@ -68,32 +66,24 @@ internal sealed class LiveFeedbackOcr(Action<VisionActionReceipt, OcrFeedbackRea
                 { await Task.Delay(80, ct).ConfigureAwait(false); continue; }
                 if (pending is { Outcome: VisionActionOutcome.Cancelled } && runtime.VisionStatus.HoldingCancelledTriggerShot)
                     after = Stopwatch.GetTimestamp();
-                if (pending is not null && Stopwatch.GetElapsedTime(after).TotalSeconds > 3)
-                    Finish("No fresh HUD result was confirmed before the feedback window closed.");
-                // Prefer the known HUD. Probe alternative layouts after sustained misses in the primary crop.
-                bool searching = pending is not null && misses >= 5 && Stopwatch.GetElapsedTime(after).TotalMilliseconds > 1200;
-                var crop = searching && misses % 2 == 1 ? ShotFeedbackAnalysis.SelectSearchCrop(2 + (misses / 2) % 4, primary) : primary;
+                if (pending is not null && Stopwatch.GetElapsedTime(after) > policy.ReadWindow)
+                    Finish("No fresh recognition result was confirmed before the feedback window closed.");
+                var crop = policy.SearchRegion(pending is null ? null : firstRead ? TimeSpan.Zero : Stopwatch.GetElapsedTime(after));
+                crop.Validate();
+                firstRead = false;
                 var frame = await session.CaptureRegionOnceAsync(crop, ct).ConfigureAwait(false);
                 if (frame is null) { await Task.Delay(40, ct).ConfigureAwait(false); continue; }
                 long began = Stopwatch.GetTimestamp();
                 var regions = _models!.ReadText(frame.Pixels, frame.Width, frame.Height, frame.Stride);
-                var banner = ShotFeedbackAnalysis.ParseFeedback(regions);
-                long cleared = Volatile.Read(ref _clearedAt);
-                if (cleared < frame.CaptureTicks) sequence.ConfirmClear(cleared);
-                var appearance = sequence.Observe(frame.CaptureTicks, banner, ShotFeedbackAnalysis.HasHeading(regions), crop == primary);
-                if (banner is not null && (_probe is null || appearance is not null)
-                    && regions.FirstOrDefault(r => r.Confidence >= .8 && ShotFeedbackAnalysis.HasHeading([r])) is { } heading)
+                var observed = policy.Observe(crop, regions, frame.CaptureTicks, Volatile.Read(ref _clearedAt));
+                if (observed.Heading is { } heading && (_probe is null || observed.Result is not null))
                     Volatile.Write(ref _probe, FeedbackHeadingProbe.Create(frame, crop, heading));
-                if (banner is null) misses++; else misses = 0;
-                if (banner?.BannerBounds is { } box && crop != primary)
-                    primary = ShotFeedbackAnalysis.BuildBannerSearchCrop(ShotFeedbackAnalysis.ProjectCrop(crop, box));
                 Collect(frame.CaptureTicks);
-                if (pending is { } shot && appearance is { } fresh && fresh.StartedAt > after)
+                if (pending is { } receipt && observed.Result is { } result
+                    && observed.StartedAt > after && observed.StartedAt <= frame.CaptureTicks)
                 {
                     pending = null;
-                    var result = fresh.Banner;
-                    onFeedback(shot, new(shot.Id, shot.RunId, result.ShotType, result.Timing, result.Tempo, result.RawText,
-                        frame.CaptureTicks, Stopwatch.GetElapsedTime(began).TotalMilliseconds, result.Distance, result.Coverage));
+                    onFeedback(policy, receipt, result, frame.CaptureTicks, Stopwatch.GetElapsedTime(began).TotalMilliseconds, null);
                 }
                 await Task.Delay(pending is not null ? 10 : 90, ct).ConfigureAwait(false);
             }
@@ -101,7 +91,7 @@ internal sealed class LiveFeedbackOcr(Action<VisionActionReceipt, OcrFeedbackRea
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {
-            unavailable = "Shot feedback reader failed. " + ex.GetBaseException().Message;
+            unavailable = "Feedback reader failed. " + ex.GetBaseException().Message;
             Volatile.Write(ref _status, unavailable);
             Finish(unavailable);
             try
@@ -116,7 +106,7 @@ internal sealed class LiveFeedbackOcr(Action<VisionActionReceipt, OcrFeedbackRea
             if (probeWorker is not null)
                 try { await probeWorker.ConfigureAwait(false); } catch (OperationCanceledException) { }
             Collect(Stopwatch.GetTimestamp());
-            Finish("Gameplay capture ended before a fresh HUD result was confirmed.");
+            Finish("Gameplay capture ended before a fresh recognition result was confirmed.");
             lock (_gate) { _models?.Dispose(); _models = null; }
         }
     }

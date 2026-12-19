@@ -1,7 +1,6 @@
 using EliteScriptStudio.Core;
 using System.Text.Json.Nodes;
 
-if (args is ["--lua-shot-calibration"]) { LuaShotCalibrationVerification.Run(); return; }
 
 if (args is ["--export-lua-control", var luaProfileDirectory, var luaProfileId, var luaControl, var luaGesturePath])
 {
@@ -12,9 +11,9 @@ if (args is ["--controller-trainer"]) { ControllerTrainerVerification.Run(); ret
 if (args is ["--controller-trainer-profile", var trainerProfile]) { ControllerTrainerVerification.VerifySavedProfile(trainerProfile); return; }
 if (args is ["--controller-trainer-fixture", var trainerRoot, var trainerManifest]) { ControllerTrainerVerification.WriteFixture(trainerRoot, trainerManifest); return; }
 
-if (args is ["--auto-green"]) { AutoGreenReliabilityVerification.Run(); return; }
+if (args is ["--input-scheduling"]) { InputSchedulingVerification.Run(); return; }
 
-if (args is ["--vision-only"]) { VisionVerification.Run(); AutoGreenReliabilityVerification.Run(); Console.WriteLine("SUCCESS Vision output verification."); return; }
+if (args is ["--vision-only"]) { VisionVerification.Run(); InputSchedulingVerification.Run(); Console.WriteLine("SUCCESS Vision output verification."); return; }
 if (args is ["--committed-stroke-replay", var attempts, var replayOutput]) { CommittedStrokeReplayVerification.Run(attempts, replayOutput); return; }
 if (args is ["--p4-delivery-replay", var gain, var deliveryReport, _, ..]) { PaddleDeliveryReplay.Run(gain, deliveryReport, args[3..]); return; }
 
@@ -61,7 +60,7 @@ var tests = new (string Name, Action Run)[]
     ("Elapsed-time stick smoothing, independent axes, neutralization and persistence", StickSmoothingVerification.Run),
     ("Sticky button edges, resets, manual composition and legacy profile compatibility", StickyButtonVerification.Run),
     ("Vision deadlines, manual cancellation, release latch, generations, freshness and ownership", VisionVerification.Run),
-    ("Auto-green timing, OCR banner association, cancellation and stream-health evidence", AutoGreenReliabilityVerification.Run),
+    ("Input timing, cancellation and stream-health evidence", InputSchedulingVerification.Run),
     ("Lua timing, live input, state, cancellation, budgets and profile compatibility", LuaVerification.Run),
     ("Legacy bindings and manual passthrough", Defaults),
     ("Preview and runtime agree for all five variants", AllTrajectories),
@@ -148,6 +147,11 @@ static void LiveFeedback()
 
 static void Defaults()
 {
+    foreach (var empty in new[] { new StudioProfile(), StudioProfile.CreateDefault() })
+    {
+        Equal(true, empty.Timings.IsEmpty && empty.Bindings.IsEmpty && empty.Recordings.IsEmpty && empty.LuaScripts.IsEmpty);
+        Equal(false, empty.ScriptsEnabled);
+    }
     var profile = LegacyProfiles.CreateDefault();
     Equal(ScriptKind.Rhythm, profile.GetBinding(ControlId.LargeRight).Script);
     Equal(ScriptKind.IntentionalMiss, profile.GetBinding(ControlId.LargeLeft).Script);
@@ -198,14 +202,14 @@ static void AllTrajectories()
 static void SweepDurations()
 {
     var profile = Enabled().WithTiming(ShotVariant.Rhythm,
-        new ScriptTiming(StartDelay: 11, DownSweep: 38, DownHold: 520, UpSweep: 69, UpHold: 50, CenterHold: 90));
+        LegacyProfiles.Sample with { StartDelay = 11, DownSweep = 38, DownHold = 520, UpSweep = 69, UpHold = 50, CenterHold = 90 });
     var phases = Trajectory.Build(profile, ScriptKind.Rhythm);
     Equal(778, phases.Sum(phase => phase.DurationMs));
     Sequence([11, 13, 13, 12, 520, 18, 17, 17, 17, 50, 90],
         phases.Select(phase => phase.DurationMs));
     Sequence<short>([0, -8192, -16384, -24575, -32767, -24575, -8192, 8192, 24575, 32767, 0],
         phases.Select(phase => phase.RightY));
-    var stepback = profile.WithTiming(ShotVariant.Stepback, new ScriptTiming(FlickX: 26000, FlickY: 0));
+    var stepback = profile.WithTiming(ShotVariant.Stepback, LegacyProfiles.Sample with { FlickX = 26000, FlickY = 0 });
     var engine = Start(stepback, new ControllerState(0, 0, 0, 0, 0, -2700, 0));
     var input = new ControllerState(0, 0, 0, 0, 0, -2700, 0);
     Equal((short)26000, engine.Tick(input, PaddleButtons.SmallLeft, true, 1).RightX);
@@ -821,7 +825,7 @@ static void Persistence()
         Equal(0, store.LoadAll().Count);
         var profile = Enabled();
         store.Save(profile);
-        var draft = profile.WithTiming(ShotVariant.Stepback, new ScriptTiming(Settle: 287));
+        var draft = profile.WithTiming(ShotVariant.Stepback, LegacyProfiles.Sample with { Settle = 287 });
         store.Save(draft);
         Equal(profile.Id, store.LoadAll().Single().Id);
         Equal(287, store.Load(profile.Id).GetTiming(ShotVariant.Stepback).Settle);
@@ -840,7 +844,7 @@ static void Persistence()
         Equal<Guid?>(imported.Id, new ProfileStore(directory).LoadSelectedId());
         Equal(true, savedProfile.SequenceEqual(File.ReadAllBytes(profilePath)));
         Equal(2, store.LoadAll().Count);
-        Expect<InvalidDataException>(() => store.Save(draft.WithTiming(ShotVariant.Stepback, new ScriptTiming(DownSweep: 2))));
+        Expect<InvalidDataException>(() => store.Save(draft.WithTiming(ShotVariant.Stepback, LegacyProfiles.Sample with { DownSweep = 2 })));
         File.WriteAllText(exported, "{");
         Expect<InvalidDataException>(() => store.Import(exported));
         Equal(2, store.LoadAll().Count);

@@ -134,9 +134,10 @@ Its only non-BCL dependency is MoonSharp. It has no Windows or presentation refe
 `AccessRelayStudio.Runtime` targets Windows and owns StudioRuntime, timers, physical
 input, virtual output, WASAPI/speech, capture and ONNX inference. It references the
 engine and the managed ONNX/NAudio/System.Speech packages, with no WinUI or desktop
-presentation dependency. The existing built-in NBA vision adapter is linked into
-this runtime; portable Core remains game independent. This cleanup does not change
-the game-pack trust boundary or move timing-critical work into JavaScript.
+presentation dependency. Game implementations load only from verified, installed
+[Marketplace packages](installed-game-plugins.md). The host supplies generic services
+and validates controller output. Each add-on owns its profiles, models, recognition
+rules, training workflow, presets and calibration logic.
 
 The WinUI executable explicitly compiles only App, DesktopWindow, BuildInfo, Desktop
 presentation adapters and the workspace performance monitor. Desktop services own

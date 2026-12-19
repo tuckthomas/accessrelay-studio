@@ -21,9 +21,9 @@ describe('native desktop bridge', () => {
     expect(listener).toHaveBeenCalledWith({ type: 'closeRequested' });
   });
   it('correlates out-of-order command responses and sends the versioned command schema', async () => {
-    const first = bridge.command('controller.bindingSave', { control: 'x', script: 'rhythm' });
+    const first = bridge.command('controller.bindingSave', { control: 'x', script: 'passthrough' });
     const second = bridge.command('voice.stop');
-    expect(sent[0]).toMatchObject({ protocol: 1, method: 'controller.bindingSave', params: { control: 'x', script: 'rhythm' } });
+    expect(sent[0]).toMatchObject({ protocol: 1, method: 'controller.bindingSave', params: { control: 'x', script: 'passthrough' } });
     receive({ type: 'response', id: sent[1].id, ok: true, result: 'stopped' });
     receive({ type: 'response', id: sent[0].id, ok: true, result: { saved: true } });
     await expect(first).resolves.toEqual({ saved: true }); await expect(second).resolves.toBe('stopped');

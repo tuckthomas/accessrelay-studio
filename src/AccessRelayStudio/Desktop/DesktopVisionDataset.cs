@@ -148,10 +148,10 @@ internal sealed class DesktopVisionDataset : IDisposable
         var scene = evidence.Streams?.FirstOrDefault(s => s?.Name == "scene");
         if ((sceneFirst || anchored) && (scene is null || scene.Width is < 1 or > 1280 || scene.Height is < 1 or > 1280))
             throw new InvalidDataException("The gameplay scene exceeds its dimension limit.");
-        var expected = new List<Region> { player, new("scene", sceneFirst || anchored ? "Gameplay scene" : "Court", "scene.bgra", sceneFirst || anchored ? scene!.Width : 640, sceneFirst || anchored ? scene!.Height : 360) };
+        var expected = new List<Region> { player, new("scene", "Gameplay scene", "scene.bgra", sceneFirst || anchored ? scene!.Width : 640, sceneFirst || anchored ? scene!.Height : 360) };
         if (!sceneFirst && evidence.Purpose == "meterSupervisedTraining") expected.Add(new("meter", "Meter", "meter.bgra", 256, 256));
         if (!sceneFirst || evidence.Streams?.Any(stream => stream?.Name == "feedback") == true)
-            expected.Add(new("feedback", "Shot feedback", "feedback.bgra", 640, 192));
+            expected.Add(new("feedback", "Feedback", "feedback.bgra", 640, 192));
         if (evidence.Streams is null || evidence.Streams.Length != expected.Count)
             throw new InvalidDataException("The clip has missing evidence streams.");
         var names = new HashSet<string>(StringComparer.Ordinal);
@@ -222,14 +222,14 @@ internal sealed class DesktopVisionDataset : IDisposable
             if (_session.CaptureEvidence?.Version is 3 or 4 && !shot.PlayerRegionReviewed)
                 throw new InvalidDataException("Review the complete player framing and overlay exclusion for this anchored interval.");
             if (shot.IsTargetShot && (!shot.PlayerIdentityConfirmed || shot.TargetReleaseTicks is not long target || target < shot.StartTicks || target > shot.EndTicks))
-                throw new InvalidDataException("A target shot needs confirmed player identity and a reviewed target phase inside the interval.");
+                throw new InvalidDataException("A target action needs confirmed player identity and a reviewed target phase inside the interval.");
             if (!shot.IsTargetShot && shot.TargetReleaseTicks.HasValue)
                 throw new InvalidDataException("A negative interval must have no release target.");
         }
         var sorted = labels.Shots.OrderBy(s => s.StartTicks).ToArray();
         for (int index = 1; index < sorted.Length; index++)
             if (sorted[index].StartTicks <= sorted[index - 1].EndTicks)
-                throw new InvalidDataException("Shot intervals must not overlap or share an endpoint.");
+                throw new InvalidDataException("Action intervals must not overlap or share an endpoint.");
     }
 
     private string Child(string filename)

@@ -6,6 +6,7 @@ param(
     [Parameter(Mandatory)][string]$GStreamerRoot,
     [ValidateSet('expired','missing','handoff','loss','shortcuts','focused','owner','remember','picker','addon','models','overlay','controller','buttons')][string[]]$Cases = @('expired','missing','remember','picker','loss','shortcuts','handoff'),
     [string]$GamePacks,
+    [string]$GameAddonTest,
     [string]$FrameObserver,
     [string]$EvidenceRoot = (Join-Path $env:TEMP 'AccessRelay-HandoffChecks')
 )
@@ -22,13 +23,18 @@ $root = [IO.Path]::GetFullPath((Join-Path $EvidenceRoot ([guid]::NewGuid().ToStr
 $null = New-Item -ItemType Directory -Path $root
 if ($Cases -contains 'addon') {
     if (!$GamePacks) { throw 'Pass -GamePacks pointing to a trusted local installation. Add-ons execute native code.' }
-    $packs = @(Get-ChildItem -LiteralPath $GamePacks -Directory -Filter 'nba2k27@*')
-    if (!$packs.Count) { throw 'No installed NBA add-on to verify.' }
+    if (!$GameAddonTest) { throw 'Pass -GameAddonTest pointing to a trusted add-on verification script.' }
+    $GameAddonTest = (Resolve-Path -LiteralPath $GameAddonTest).Path
+    if ([IO.Path]::GetExtension($GameAddonTest) -ne '.cjs') { throw 'Use a CommonJS verification script.' }
+    $gameId = (Get-Content -Raw -LiteralPath $env:ACCESSRELAY_GAME_FIXTURE | ConvertFrom-Json).gameId
+    if ($gameId -cnotmatch '^[a-z0-9][a-z0-9-]{0,59}$') { throw 'Invalid test add-on identifier.' }
+    $packs = @(Get-ChildItem -LiteralPath $GamePacks -Directory -Filter "$gameId@*")
+    if (!$packs.Count) { throw 'No installed add-on to verify.' }
     foreach ($pack in $packs) {
-        if ($pack.Name -notmatch '^nba2k27@\d+\.\d+\.\d+$' -or $pack.LinkType -or
+        if ($pack.Name -cnotmatch ("^" + [regex]::Escape($gameId) + '@\d+\.\d+\.\d+$') -or $pack.LinkType -or
             !(Test-Path -LiteralPath (Join-Path $pack.FullName 'pack.json') -PathType Leaf) -or
             @(Get-ChildItem -LiteralPath $pack.FullName -Force -Recurse -Attributes ReparsePoint).Count) {
-            throw 'Expected a regular, complete installed NBA package.'
+            throw 'Expected a regular, complete installed add-on package.'
         }
     }
 }
@@ -96,7 +102,7 @@ function Test-SharedEditor([string]$Mode) {
     if (@($listener | Where-Object { $_.LocalAddress -notin '127.0.0.1','::1' -or $_.OwningProcess -notin $children.ProcessId }).Count) {
         throw 'Refusing an unrelated or non-local debugger.'
     }
-    node (Join-Path $PSScriptRoot 'Verify-PlayerHandoff.cjs') "http://127.0.0.1:$port" $fixture $Mode
+    node (Join-Path $PSScriptRoot 'Verify-PlayerHandoff.cjs') "http://127.0.0.1:$port" $fixture $Mode $GameAddonTest
     if ($LASTEXITCODE) { throw 'Editor handoff failed.' }
     if ($Mode -notin 'recovered','choose','picker','addon','models','restoreEditor') { $null = Wait-NativeButton 'Open Studio' }
 }
@@ -157,7 +163,7 @@ try {
                     @($trace | Where-Object stage -eq 'fixture.cut').Count -ne 1 -or
                     @($trace | Where-Object stage -eq 'fixture.create').Count -ne 2 -or
                     @($trace | Where-Object stage -eq 'fixture.delete').Count -ne 2) { throw 'Review add-on discovery and playback counts.' }
-                Write-Output 'PASS NBA add-on recovery, profiles, recording, media loss, reporting, reconnect and neutral output.'
+                Write-Output 'PASS installed add-on recovery, profiles, recording, media loss, reporting, reconnect and neutral output.'
                 continue
             }
             if ($testCase -eq 'picker') {

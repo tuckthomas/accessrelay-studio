@@ -6,13 +6,12 @@ The [desktop architecture](docs/desktop-architecture.md) separates the portable 
 Windows workers and React/WinUI presentation into projects with enforced dependency
 boundaries. WinUI supplies the small native shell; React owns the application screens.
 
-The interface is organized around **Workspace**, **Controller**, **Remote Play**, **Voice** and **Settings**. A shared visual system uses muted sage and ivory surfaces, navy text and mint accents derived from the application icon.
+## What Studio provides
 
 - **Adaptive input** supports Windows gamepads over USB or Bluetooth, live control feedback, configurable bindings, and a recorder that can include or ignore individual controls and axes. Optional [sticky buttons and tremor smoothing](docs/controller-accessibility.md) are saved with each controller setup.
 - **Lua scripts** add programmable controller logic with live input reads, timed output, persistent numeric state, a source editor, and syntax checks. [Controller API and examples](docs/lua-scripting.md)
-- **Game packs** supply reviewed Lua mappings and declarative tuning in separate controller setups. NBA source/training lives under `games/nba2k27/`; a game-neutral switch example demonstrates the [versioned pack format](docs/game-packs.md). No marketplace or third-party weights are bundled.
-- **NBA 2K27 shot profiles** save player height, three-point rating, base and upper releases, meter-specific release type, four shot-speed levels, a linked 100% release blend, and camera view (**2K**, **2K Low**, **2K Legacy**). Manage these in **Remote Play** alongside capture. Camera changes invalidate the previous model/calibration association.
-- **Remote Play Vision (experimental)** captures a selected window, records synchronized player/court/meter/feedback evidence and actual controller trajectories, and integrates selectable CPU or CUDA temporal inference with cancellable release deadlines. Local timing statistics and saved run comparisons assess pipeline performance. No trained gameplay model is bundled. Explicit reviewed evidence conversion is available; automatic label extraction and measured meter-off gameplay validation remain pending. [Model and training workflow](docs/vision-model-workflow.md) · [Implementation plan](docs/remote-play-vision-implementation-plan.md)
+- **[Add-Ons](docs/marketplace.md)** browses and installs packages from [AccessRelay Marketplace](https://github.com/tuckthomas/accessrelay-marketplace). Each game supplies its own profiles, controls, presets, scripts, models and training workflow. A fresh Studio install includes no game implementation.
+- **[Live Gameplay](docs/xbox-remote-play.md)** previews a window or a direct Xbox Remote Play session. Capture, controller output and recording start separately. **[Model Training](docs/vision-model-workflow.md)** hosts the selected add-on’s recording, review and training tools. Studio provides capture, inference, timing checks and diagnostics.
 - **Voice access** offers pitch and tone effects, headphone preview, waveform trimming, and optional local reference-voice models and dialogue isolation. [Local voice commands](docs/voice-commands.md) add opt-in Windows phrase recognition and personalized sound templates for bounded controller presses or existing sequences.
 - **[Studio narration](docs/narration.md)** reads controls and status changes on request. Choose an installed Windows voice, add local English voices or use a saved voice reference. Narration starts off and uses no microphone.
 - **Workspace** gives a concise view of active processing and entry points to each task. Controller setups and voice profiles are selected within their own workspaces; **Stop everything** remains available throughout the app.
@@ -44,20 +43,37 @@ Install [optional voice models](docs/voice-models.md) into the publish folder wh
 
 ## Use the app
 
-1. In **Controller**, connect a gamepad and choose a setup. Map controls, edit built-in timings, record a sequence or write Lua in the same workspace. Output and sequences start only when you enable them.
+1. In **Controller**, connect a gamepad and choose a setup. Map controls, record a sequence or write Lua in the same workspace. Output and sequences start only when you enable them.
 2. In **Voice**, choose a microphone, voice and destination. Audition through headphones or start the virtual microphone. Create reference voices from local audio/video clips with visual trimming and optional speech cleanup.
-3. In **Remote Play**, choose a player/shot profile and source window, then use live capture, visual region setup and clip recording/review together. Models and detailed timing/calibration remain optional advanced tools.
-4. With virtual microphone output running, select **AccessRelay Virtual Microphone** in the receiving app. Use **Settings** for the one-time virtual device driver installation and local profile folders.
+3. Open **Live Gameplay** and choose your capture source. A basic preview works with no game package or trained model.
+4. For game tools, open **Add-Ons**, review the package and choose **Install** or **Update**. Open the game card to use its profiles and trainer. Choose **Model Training** for an installed training workflow. Standalone controller packs are available under **Controller → Plugins**.
+5. With virtual microphone output running, select **AccessRelay Virtual Microphone** in the receiving app. Use **Settings** for the one-time virtual device driver installation and local profile folders.
 
-Run the controller logic checks with `dotnet run --project .\src\AccessRelayStudio\Verification\Verification.csproj -c Release`.
+### Upgrading an existing setup
+
+Update installed add-ons in **Add-Ons** when upgrading Studio. Older packages can load without providing the newer feedback and replay practice services. Install the current package to use those features. Saved profiles and recordings stay local. Keep older versions used by linked controller profiles. Retuning checks the saved version and manifest hash. A saved standalone Lua recording still plays without an installed add-on.
 
 The desktop host uses a local command bridge and bounded status updates. Preview images use a separate intercepted local resource origin; no listening HTTP server is created. Opening or switching workspaces never starts capture, microphone processing, scripts or virtual output. Hiding preview presentation leaves explicitly started backend work running.
 
 The source picker refreshes while Remote Play is visible and capture is stopped. It lists application windows; a browser window shows its active tab rather than each background tab. Renamed windows retain their selection, while closed sources are removed without choosing an unrelated window.
 
-**Live viewing does not save a recording.** Use the prominent **Record training clip…** action to save a bounded manual gameplay take; its recording/saved status, frame count and folder are shown separately. Recording does not require an AI model. Choose imported models by name from the model dropdown; no trained NBA 2K27 model is bundled.
+**Live viewing does not save a recording.** Start **Record training clip** to save a bounded take. The status, frame count and folder are shown separately. Review the [recording and evidence workflow](docs/vision-model-workflow.md) before using a clip for training.
 
 The vision implementation uses the Windows GPU ONNX Runtime package, which also supplies CPU inference. Choose **CPU** or **CUDA** explicitly for vision; CUDA is the default and fails visibly if unavailable. CPU vision, capture-only observation and the existing CPU audio path do not initialize CUDA. CUDA vision requires compatible CUDA 13/cuDNN 9 dependencies for the pinned ONNX Runtime build. The scoped [experimental launcher](scripts/Start-VisionExperiment.ps1) changes dependency lookup only for its child process. Backend changes require matching validation/calibration context before automatic release can arm. Python is used by offline training/evaluation tools, not by the production vision loop.
+
+## Contributing
+
+Keep reusable controller, Lua, capture, inference, accessibility and UI services in Studio. Put distributable scripts, game profiles, presets, HUD recognition, feedback rules, add-on interfaces, game-specific tests and user guides in [Marketplace](https://github.com/tuckthomas/accessrelay-marketplace). See the [plugin contract and compatibility rules](docs/installed-game-plugins.md) and [controller pack format](docs/game-packs.md).
+
+Run the ownership and compatibility checks from this repository. CI also checks the published app for packaged game assets.
+
+```powershell
+python tools/architecture/check_game_ownership.py
+python -m unittest discover -s tools/architecture -p test_game_ownership.py
+dotnet run --project src/AccessRelayStudio/Verification -c Release
+dotnet run --project src/AccessRelayStudio/Verification -c Release -- --lua-conversion
+pnpm --dir src/AccessRelayStudio/DesktopUi test
+```
 
 ## License
 

@@ -23,15 +23,15 @@ describe('controller workflows', () => {
     expect(command.mock.calls.some(([action])=>['outputStart','scriptsSet'].includes(action))).toBe(false);
   });
   it('saves captured controller input directly as Lua and opens it without a recording editor', async () => {
-    const state=setup(), saved={id:'7c79ba32-2222-4444-a111-45b238950fa1',name:'Captured shot',source:'output.replay(80, "RightY", [[\n0,-32768\n]])'};
+    const state=setup(), saved={id:'7c79ba32-2222-4444-a111-45b238950fa1',name:'Captured action',source:'output.replay(80, "RightY", [[\n0,-32768\n]])'};
     const status={...state.status,recording:{isRecording:false,pending:{durationMs:80,frameCount:1}}};
     const command=vi.fn(async(action:string)=>action==='recordSave'?saved:null);
     render(<ControllerPage state={state} status={status} command={command}/>);
     fireEvent.click(screen.getByRole('tab',{name:/^Scripts/}));
     fireEvent.click(screen.getByRole('button',{name:'Record input'}));
-    fireEvent.change(screen.getByLabelText('Script name'),{target:{value:'Captured shot'}});
+    fireEvent.change(screen.getByLabelText('Script name'),{target:{value:'Captured action'}});
     fireEvent.click(screen.getByRole('button',{name:'Save as Lua script'}));
-    await waitFor(()=>expect(command).toHaveBeenCalledWith('recordSave',{name:'Captured shot'}));
+    await waitFor(()=>expect(command).toHaveBeenCalledWith('recordSave',{name:'Captured action'}));
     expect((await screen.findByLabelText('Lua source') as HTMLTextAreaElement).value).toBe(saved.source);
     expect(screen.queryByRole('dialog',{name:'Record controller input'})).toBeNull();
     expect(screen.queryByLabelText('Hold down')).toBeNull();

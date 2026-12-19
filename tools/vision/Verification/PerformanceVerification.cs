@@ -79,7 +79,7 @@ internal static class PerformanceVerification
     }
 
     private static VisionPerformanceContext Context(string provider = "CUDAExecutionProvider") =>
-        new(provider, provider == "Capture only" ? null : new('a', 64), "fixture:test", "2K",
+        new(provider, provider == "Capture only" ? null : new('a', 64), "fixture:test", "Fixture camera",
             new(0, 0, 1, 1), 2560, 1440, new('b', 64));
 
     private static VisionPerformanceFrame Frame(int sequence, bool decision = true,
@@ -208,7 +208,7 @@ internal static class PerformanceVerification
         Require(fingerprint == VisionPerformanceBuffer.Fingerprint(settings with
             { ExecutionProvider = VisionExecutionProvider.Cpu, ModelManifestPath = "C:/elsewhere/same-manifest.json" }),
             "Backend and manifest path should not prevent an otherwise identical CPU/CUDA comparison.");
-        Require(fingerprint != VisionPerformanceBuffer.Fingerprint(settings with { CameraView = "2K Low" }) &&
+        Require(fingerprint != VisionPerformanceBuffer.Fingerprint(settings with { CameraView = "Low camera" }) &&
             fingerprint != VisionPerformanceBuffer.Fingerprint(settings with { CorrectionMs = settings.CorrectionMs + 1 }),
             "Camera and timing changes must invalidate comparison context.");
         var baseline = DecisionRun();
@@ -221,7 +221,7 @@ internal static class PerformanceVerification
             "Fewer than 100 decisions must not produce comparison deltas.");
         foreach (var changed in new[]
         {
-            current.Snapshot with { CameraView = "2K Low" }, current.Snapshot with { CaptureWidth = 1920 },
+            current.Snapshot with { CameraView = "Low camera" }, current.Snapshot with { CaptureWidth = 1920 },
             current.Snapshot with { Crop = new(.1, .1, .8, .8) }, current.Snapshot with { AnimationProfile = "other" },
             current.Snapshot with { ModelManifestHash = new('c', 64) },
             current.Snapshot with { SettingsFingerprint = new('d', 64) }, current.Snapshot with { RecordingTraining = true },
