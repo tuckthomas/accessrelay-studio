@@ -113,6 +113,10 @@ describe('previous desktop settings', () => {
     render(<SwitchNavigation controller={{}} status={{}} command={harness.command} />);
     restore();
     fireEvent.click(screen.getByRole('button', { name: 'Switch navigation' }));
+    const mode = await screen.findByLabelText('Scan mode');
+    expect(mode.textContent).toContain('Two switches');
+    expect(screen.queryByLabelText('Scan interval (ms)')).toBeNull();
+    selectValue(mode, 'automatic');
     expect((await screen.findByLabelText('Scan interval (ms)') as HTMLInputElement).value).toBe('2300');
   });
   it('preserves switch settings being edited when a late import arrives', async () => {
