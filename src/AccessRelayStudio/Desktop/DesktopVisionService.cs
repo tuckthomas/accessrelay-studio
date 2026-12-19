@@ -288,10 +288,36 @@ internal sealed partial class DesktopVisionService : IDesktopModule
                 }
                 case "profileSave":
                 {
+                    var plugin = RequirePlugin();
+                    var draft = args.GetProperty("profile");
+                    var expected = args.Text("expectedFingerprint");
+                    if (_session?.TrainingSnapshot is { HasTake: true, IsFinalized: false })
+                        throw new InvalidOperationException("Finish saving the current clip before saving the profile.");
+                    if (_session?.IsStopping == true)
+                    {
+                        await WaitStoppedAsync(cancellation);
+                        CheckOperation(version, cancellation);
+                    }
+                    // Capture owns the old profile's predictor. Pause just that session,
+                    // leaving the player, controller connection and editor in place.
+                    var (resume, resumeModel) = await PrepareRestartIfRunningAsync(
+                        version, true, "Finish the recording before saving the profile.", cancellation);
                     RequireStopped();
-                    var profile = RequirePlugin().SaveProfile(args.GetProperty("profile"), args.Text("expectedFingerprint"));
-                    SelectProfile(profile.Id); ClearPreview(); _calibration = null; await RefreshModelsAsync();
-                    _notice = "Game plugin profile saved."; return profile.ExportProfile();
+                    IVisionCaptureProfile profile;
+                    try { profile = plugin.SaveProfile(draft, expected); }
+                    catch
+                    {
+                        // A rejected draft stays open. Restore the previous preview
+                        // without hiding the original validation error.
+                        if (resume) ResumeAfterSave(version, resumeModel, cancellation, saved: false);
+                        throw;
+                    }
+                    SelectProfile(profile.Id); ClearPreview(); _calibration = null;
+                    int selectedVersion = _version;
+                    _notice = "Game plugin profile saved.";
+                    await RefreshModelsAsync(background: true);
+                    if (resume) ResumeAfterSave(selectedVersion, resumeModel, cancellation, saved: true);
+                    return profile.ExportProfile();
                 }
                 case "profileDuplicate":
                 {
@@ -474,6 +500,18 @@ internal sealed partial class DesktopVisionService : IDesktopModule
         // capture on behalf of a request the user already stopped.
         CheckOperation(selectedVersion, cancellation);
         Start(loadModel: resumeModel, resumingProfile: true);
+    }
+
+    private void ResumeAfterSave(int version, bool loadModel, CancellationToken cancellation, bool saved)
+    {
+        // Stop or a source change during the model scan takes precedence.
+        if (_disposed || cancellation.IsCancellationRequested || version != _version) return;
+        try { Start(loadModel, resumingProfile: true); }
+        catch (Exception error)
+        {
+            // A disconnected source cannot undo a profile already written to disk.
+            _notice = (saved ? "Profile saved. " : "") + "Could not resume preview. " + error.Message;
+        }
     }
 
     private async Task<(bool Resume, bool ResumeModel)> PrepareRestartIfRunningAsync(int version, bool restartRequested,
