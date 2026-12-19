@@ -56,7 +56,12 @@ export function SettingsPage({ state, command, openSwitchNavigation }: PageProps
       <Button onClick={openSwitchNavigation}>Switch navigation</Button>
     </Card>
     <DiagnosticsPanel command={command} />
-    {updates && <Card title="Studio updates" description={updates.development
+    {updates?.phase === 'local' ? <Card title="Studio updates" description={updates.message}>
+      <KeyValueList items={[
+        { label: 'Update channel', value: 'Local build' },
+        { label: 'Installed commit', value: updates.commit?.slice(0, 9) || 'Local changes', mono: true },
+      ]} />
+    </Card> : updates && <Card title="Studio updates" description={updates.development
       ? 'This installation follows successful builds from main. Studio verifies each build with GitHub and installs it when you close the app.'
       : 'Studio checks for signed Windows releases automatically. Updates install after you close Studio.'}>
       <div className="stack">

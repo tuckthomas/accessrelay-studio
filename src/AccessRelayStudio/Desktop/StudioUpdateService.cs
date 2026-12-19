@@ -19,7 +19,7 @@ internal sealed class StudioUpdateService : IDisposable
     internal bool Paused { get; private set; }
     internal static readonly TimeSpan DevelopmentInterval = TimeSpan.FromMinutes(3);
     internal bool Ready => _phase == "ready";
-    internal bool Enabled => _phase != "disabled";
+    internal bool Enabled => _phase is not ("disabled" or "local");
 
     internal StudioUpdateService(string root, string installed, bool isolated, Action changed, HttpClient? client = null)
     {
@@ -39,6 +39,13 @@ internal sealed class StudioUpdateService : IDisposable
         {
             if (new DirectoryInfo(_root).ResolveLinkTarget(true) is { } resolved) _root = resolved.FullName;
             var mode = DevelopmentChannel.Read(_root);
+            if (mode == DevelopmentMode.Local)
+            {
+                _phase = "local";
+                _message = "Studio uses builds from this PC.";
+                _commit = DevelopmentChannel.RevisionOf(_root);
+                return;
+            }
             if (mode != DevelopmentMode.Off)
             {
                 _development = new DevelopmentFeed(new GitHubClient());

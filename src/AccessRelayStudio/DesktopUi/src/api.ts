@@ -4,7 +4,7 @@ export interface SystemStatus { cpuPercent?: number | null; memoryUsedBytes?: nu
   logicalProcessors?: number; sampledAtUtc?: string | null; samplesCollected?: number; isSampling?: boolean; error?: string | null;
   history?: { atUtc: string; cpuPercent?: number | null; gpuPercent?: number | null; appCpuPercent?: number | null }[] | null }
 export interface StudioUpdateStatus {
-  phase: 'waiting' | 'checking' | 'downloading' | 'ready' | 'current' | 'retry' | 'disabled' | 'paused';
+  phase: 'waiting' | 'checking' | 'downloading' | 'ready' | 'current' | 'retry' | 'disabled' | 'paused' | 'local';
   message: string;
   version?: string;
   development?: boolean;

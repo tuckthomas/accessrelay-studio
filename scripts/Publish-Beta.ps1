@@ -5,6 +5,7 @@ param(
     [string]$LegacyRunDirectory,
     [string]$CudaRuntimeRoot,
     [switch]$CreateDesktopShortcut,
+    [switch]$Local,
     [switch]$DeferRunActivation,
     [switch]$ActivateOnly
 )
@@ -74,7 +75,10 @@ if ($legacy -and ($legacy -eq [IO.Path]::GetPathRoot($legacy).TrimEnd('\') -or
     throw 'The legacy Run path must be a dedicated directory separate from the installation and build directories.'
 }
 foreach ($process in @(Get-Process AccessRelayStudio -ErrorAction SilentlyContinue)) {
-    if (-not $ActivateOnly -and $process.Path -and ($process.Path.StartsWith($install + '\', [StringComparison]::OrdinalIgnoreCase) -or
+    if ($ActivateOnly -or !$process.Path) { continue }
+    $runningDirectory = Get-Item -LiteralPath ([IO.Path]::GetDirectoryName($process.Path))
+    $runningPath = ($runningDirectory.ResolveLinkTarget($true) ?? $runningDirectory).FullName
+    if ($runningPath -eq $install -or ($process.Path.StartsWith($install + '\', [StringComparison]::OrdinalIgnoreCase) -or
         ($legacy -and -not $DeferRunActivation -and $process.Path.StartsWith($legacy + '\', [StringComparison]::OrdinalIgnoreCase)))) {
         throw 'Close the running AccessRelay installation before publishing its beta replacement. No process was terminated.'
     }
@@ -181,6 +185,10 @@ if ($legacy -and -not $DeferRunActivation) {
             throw
         }
     }
+}
+
+if ($Local) {
+    & (Join-Path $PSScriptRoot 'Set-StudioDevelopment.ps1') -Directory $install -Action Local
 }
 
 if ($CreateDesktopShortcut) {

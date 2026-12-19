@@ -3,7 +3,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$Directory,
-    [Parameter(Mandatory)][ValidateSet('Enable','Disable')][string]$Action
+    [Parameter(Mandatory)][ValidateSet('Local','Enable','Disable')][string]$Action
 )
 $ErrorActionPreference = 'Stop'
 if (!$IsWindows) { throw 'Development updates require the Windows desktop app.' }
@@ -19,6 +19,7 @@ if ($Action -eq 'Disable') {
                 $key.DeleteValue('Directory', $false)
                 $key.DeleteValue('Machine', $false)
                 $key.DeleteValue('Paused', $false)
+                $key.DeleteValue('Channel', $false)
             }
         } finally { $key.Dispose() }
     }
@@ -31,6 +32,18 @@ foreach ($name in 'AccessRelayStudio.dll','AccessRelayStudio.exe','AccessRelayUp
         throw "Expected a versioned Windows installation. Check $name."
     }
 }
+if ($Action -eq 'Local') {
+    $key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($settings)
+    try {
+        # Older development builds understand the pause flag.
+        $key.SetValue('Paused', 1, [Microsoft.Win32.RegistryValueKind]::DWord)
+        $key.SetValue('Channel', 'Local')
+        $key.SetValue('Machine', [Environment]::MachineName)
+        $key.SetValue('Directory', $root)
+    } finally { $key.Dispose() }
+    Write-Output "Local builds enabled for $root on this PC."
+    return
+}
 $cli = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'GitHub CLI\gh.exe'
 if (!(Test-Path -LiteralPath $cli -PathType Leaf)) { throw 'Install the official GitHub CLI for Windows in Program Files.' }
 $help = & $cli attestation verify --help
@@ -42,6 +55,7 @@ if ($LASTEXITCODE) { throw 'Sign into GitHub CLI for github.com and check Action
 $key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($settings)
 try {
     $key.SetValue('Machine', [Environment]::MachineName)
+    $key.DeleteValue('Channel', $false)
     $key.SetValue('Paused', 0, [Microsoft.Win32.RegistryValueKind]::DWord)
     $key.SetValue('Directory', $root)
 } finally { $key.Dispose() }

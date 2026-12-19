@@ -10,7 +10,7 @@ namespace EliteScriptStudio.Updates;
 
 // Enrollment lives outside the installation. Copying the program, the ZIP or a
 // profile to another machine (or just another folder) never enables this feed.
-internal enum DevelopmentMode { Off, Active, Paused }
+internal enum DevelopmentMode { Off, Active, Paused, Local }
 
 internal static class DevelopmentChannel
 {
@@ -25,9 +25,9 @@ internal static class DevelopmentChannel
         try
         {
             using var key = Registry.CurrentUser.OpenSubKey(Key);
-            return Matches(key, root)
-                ? key!.GetValue("Paused") is 0 ? DevelopmentMode.Active : DevelopmentMode.Paused
-                : DevelopmentMode.Off;
+            if (!Matches(key, root)) return DevelopmentMode.Off;
+            if (key!.GetValue("Channel") is "Local") return DevelopmentMode.Local;
+            return key.GetValue("Paused") is 0 ? DevelopmentMode.Active : DevelopmentMode.Paused;
         }
         catch (Exception ex) when (ex is UnauthorizedAccessException or SecurityException or IOException)
         {
