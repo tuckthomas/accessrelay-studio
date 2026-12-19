@@ -1,0 +1,122 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <title>AccessRelay</title>
+  <defs>
+    <linearGradient id="tile" x2="0" y2="1">
+      <stop stop-color="#173B54"/>
+      <stop offset=".08" stop-color="#082F51"/>
+      <stop offset="1" stop-color="#00203D"/>
+    </linearGradient>
+    <radialGradient id="glow" gradientTransform="translate(.5 .39) scale(.57 .69) translate(-.5 -.5)" r="1">
+      <stop stop-color="#0C4274"/>
+      <stop offset="1" stop-color="#0A3B6A" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="rim" x2=".08" y2="1">
+      <stop stop-color="#6197BF" stop-opacity=".54"/>
+      <stop offset=".2" stop-color="#225479" stop-opacity=".25"/>
+      <stop offset=".75" stop-color="#16466A" stop-opacity=".36"/>
+      <stop offset="1" stop-color="#001226" stop-opacity=".72"/>
+    </linearGradient>
+    <linearGradient id="grip" x1=".28" y1=".01" x2=".42" y2=".97">
+      <stop stop-color="#ACFCD6"/>
+      <stop offset=".21" stop-color="#98F9C3"/>
+      <stop offset=".74" stop-color="#7CEFBF"/>
+      <stop offset=".9" stop-color="#73E7B6"/>
+      <stop offset="1" stop-color="#55C597"/>
+    </linearGradient>
+    <radialGradient id="glint" cx=".2" cy=".52" r=".49">
+      <stop stop-color="#B2FFDF" stop-opacity=".55"/>
+      <stop offset="1" stop-color="#AEFFDA" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="lip" x2="0" y2="1">
+      <stop stop-color="#F1FFFC" stop-opacity=".88"/>
+      <stop offset="1" stop-color="#C7FFE4" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="button" x1=".32" y1="0" x2=".7" y2="1">
+      <stop stop-color="#235376"/>
+      <stop offset=".18" stop-color="#133D5E"/>
+      <stop offset=".85" stop-color="#072C4C"/>
+      <stop offset="1" stop-color="#001A30"/>
+    </linearGradient>
+    <radialGradient id="cap" cx=".48" cy=".45" r=".56" fx=".3" fy=".16">
+      <stop stop-color="#1C4669"/>
+      <stop offset=".14" stop-color="#103959"/>
+      <stop offset=".74" stop-color="#072D4D"/>
+      <stop offset=".91" stop-color="#001529"/>
+      <stop offset="1" stop-color="#052A35"/>
+    </radialGradient>
+    <linearGradient id="pulse" x2="0" y2="1">
+      <stop stop-color="#E0FFF4"/>
+      <stop offset=".08" stop-color="#91F8C9"/>
+      <stop offset=".88" stop-color="#84F3C2"/>
+      <stop offset="1" stop-color="#45BF8A"/>
+    </linearGradient>
+    <filter id="soft" x="-50%" y="-50%" width="200%" height="220%"><feGaussianBlur stdDeviation="2"/></filter>
+    <filter id="edge" x="-50%" y="-50%" width="200%" height="220%"><feGaussianBlur stdDeviation="4"/></filter>
+    <filter id="shade" x="-50%" y="-50%" width="200%" height="220%"><feGaussianBlur stdDeviation="9"/></filter>
+    <filter id="shadow" x="-50%" y="-50%" width="200%" height="220%"><feGaussianBlur stdDeviation="18"/></filter>
+
+    <rect id="base" width="1024" height="1024" rx="208"/>
+    <clipPath id="tileClip"><use xlink:href="#base"/></clipPath>
+    <path id="handle" d="M298 272C365 272 356 310 397 310Q421 310 421 333V616Q421 641 397 641H366C278 641 278 677 230 739C181 804 79 777 72 684C69 642 83 593 100 528C143 361 146 358 178 322C207 291 249 272 298 272Z"/>
+    <clipPath id="rightClip"><use xlink:href="#handle" transform="translate(1020 0) scale(-.99 1)"/></clipPath>
+    <clipPath id="handleClip"><use xlink:href="#handle"/></clipPath>
+    <g id="shell">
+      <use xlink:href="#handle" fill="url(#grip)"/>
+      <g clip-path="url(#handleClip)">
+        <use xlink:href="#handle" fill="url(#glint)"/>
+        <path d="M65 618C72 756 158 770 206 737C251 705 253 624 351 624H399Q412 624 412 610L441 610V797H65Z" fill="#118954" opacity=".49" filter="url(#shade)"/>
+        <path d="M421 322L420.5 615" stroke="#27AD71" stroke-width="12" opacity=".45" filter="url(#edge)"/>
+        <path d="M128 437C164 305 235 286 303 286C360 286 352 321 410 318" fill="none" stroke="url(#lip)" stroke-width="12" filter="url(#edge)"/>
+      </g>
+    </g>
+
+    <path id="dpad" d="M272 378H290Q317 378 317 405V432Q317 438 323 438H355Q382 438 382 465V488Q382 515 355 515H323Q317 515 317 521V550Q317 577 290 577H272Q245 577 245 550V521Q245 515 239 515H206Q178 515 178 488V465Q178 438 206 438H239Q245 438 245 432V405Q245 378 272 378Z"/>
+    <clipPath id="padClip"><use xlink:href="#dpad"/></clipPath>
+    <g id="key">
+      <circle r="39.5"/>
+      <path d="M-35 2A34 34 0 0 1 25-23" fill="none" stroke="url(#lip)" stroke-width="4" opacity=".43" filter="url(#soft)"/>
+    </g>
+    <g id="keys">
+      <use xlink:href="#key" x="748" y="401"/>
+      <use xlink:href="#key" x="679" y="474"/>
+      <use xlink:href="#key" x="817" y="474"/>
+      <use xlink:href="#key" x="748" y="547"/>
+    </g>
+    <g id="wave">
+      <rect x="441" y="436" width="36" height="91" rx="18"/>
+      <rect x="494" y="400" width="38" height="163" rx="19"/>
+      <rect x="548" y="436" width="36" height="91" rx="18"/>
+    </g>
+    <g id="controller">
+      <use xlink:href="#handle"/>
+      <use xlink:href="#handle" transform="translate(1020 0) scale(-.99 1)"/>
+      <use xlink:href="#wave"/>
+    </g>
+  </defs>
+
+  <g clip-path="url(#tileClip)">
+    <use xlink:href="#base" fill="url(#tile)"/>
+    <use xlink:href="#base" fill="url(#glow)"/>
+    <rect x="7" y="7" width="1010" height="1010" rx="201" fill="none" stroke="url(#rim)" stroke-width="9" filter="url(#edge)"/>
+
+    <use xlink:href="#controller" y="23" fill="#000817" opacity=".84" filter="url(#shadow)"/>
+    <use xlink:href="#controller" y="9" fill="#000D1C" opacity=".62" filter="url(#shade)"/>
+    <use xlink:href="#shell"/>
+    <use xlink:href="#shell" transform="translate(1020 0) scale(-.99 1)"/>
+    <path d="M609 614V335Q609 318 624 318" stroke="#CFFFE8" stroke-width="9" opacity=".59" fill="none" filter="url(#edge)"/>
+    <path d="M842 330C878 372 894 429 940 611Q953 691 923 725" stroke="#10815F" stroke-width="22" opacity=".24" fill="none" filter="url(#shade)" clip-path="url(#rightClip)"/>
+    <use xlink:href="#wave" fill="url(#pulse)"/>
+    <path d="M446 452Q449 440 463 441M499 417Q504 401 519 406M553 452Q556 440 570 441" fill="none" stroke="#FAFFFE" stroke-width="4" opacity=".73" filter="url(#soft)"/>
+
+    <use xlink:href="#dpad" x="1" y="12" fill="#00633D" opacity=".57" filter="url(#shade)"/>
+    <use xlink:href="#dpad" y="4" fill="#003821" opacity=".66" filter="url(#edge)"/>
+    <use xlink:href="#dpad" fill="url(#button)"/>
+    <g clip-path="url(#padClip)" fill="none">
+      <use xlink:href="#dpad" y="-6" stroke="#000F23" stroke-width="10" opacity=".75" filter="url(#edge)"/>
+      <path d="M184 470Q184 444 206 444H239Q251 444 251 432V405Q251 383 272 383H290Q307 383 309 396M317 442H355Q369 442 375 452" stroke="#81B5D6" stroke-width="3" opacity=".73" filter="url(#soft)"/>
+    </g>
+    <use xlink:href="#keys" y="11" fill="#00633D" opacity=".54" filter="url(#shade)"/>
+    <use xlink:href="#keys" y="4" fill="#003821" opacity=".49" filter="url(#edge)"/>
+    <use xlink:href="#keys" fill="url(#cap)"/>
+  </g>
+</svg>

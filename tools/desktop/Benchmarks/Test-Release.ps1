@@ -17,7 +17,8 @@ if ([Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes((Join-Path $root 'A
 $required = @(
     'AccessRelayStudio.exe', 'AccessRelayUpdater.exe', 'AccessRelayStudio.dll', 'AccessRelayStudio.Engine.dll',
     'AccessRelayStudio.Application.dll', 'AccessRelayStudio.Runtime.dll',
-    'DesktopUi/index.html', 'DesktopUi/preferences.html', 'DesktopUi/brand.png',
+    'Assets/AccessRelayStudio.ico', 'Assets/AccessRelayStudio.png',
+    'DesktopUi/index.html', 'DesktopUi/preferences.html', 'DesktopUi/brand.png', 'DesktopUi/brand.svg',
     'Scene/Viewer/index.html', 'Scene/Viewer/viewer.bundle.js', 'Scene/Viewer/viewer.css',
     'Scene/Model/EliteSeries2Articulated.glb', 'Scene/Model/XboxOne.glb',
     'Scene/Model/DualShock4.glb', 'Scene/Model/SwitchPro.glb', 'RemotePlay/Install-XboxRemotePlay.ps1'
