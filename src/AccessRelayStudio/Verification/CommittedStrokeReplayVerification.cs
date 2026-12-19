@@ -48,7 +48,8 @@ internal static class CommittedStrokeReplayVerification
                         signal.Sequence, signal.CaptureTimestamp, frame.GetProperty("completedTicks").GetInt64(),
                         signal.TimeToTargetMs ?? 0, signal.Confidence, signal.UncertaintyMs,
                         signal.Acquired && !signal.InvalidateAttempt)
-                        { WithdrawPendingForecast = signal.WithdrawPendingForecast, ContinueCommittedAction = signal.ContinueCommittedAction && !signal.InvalidateAttempt }, now);
+                        { WithdrawPendingForecast = signal.WithdrawPendingForecast, ContinueCommittedAction = signal.ContinueCommittedAction && !signal.InvalidateAttempt,
+                            BackupAnchorTimestamp = signal.BackupAnchorTimestamp, TrackingFailure = signal.InvalidateAttempt ? signal.Message : null }, now);
                 string original = frame.GetProperty("output").GetProperty("message").GetString() ?? "";
                 if (signal.TimeToTargetMs.HasValue
                     && ((original == "Prediction arrived after the allowed release deadline." && context.StrokeAnchorTimestamp > 0)

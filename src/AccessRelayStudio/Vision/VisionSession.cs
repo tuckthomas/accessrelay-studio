@@ -427,6 +427,7 @@ internal sealed class VisionSession : IDisposable
                                         frame.Sequence, frame.CaptureTicks, Stopwatch.GetTimestamp(), signal.TimeToTargetMs ?? 0,
                                         signal.Confidence, signal.UncertaintyMs, signal.Acquired && !signal.InvalidateAttempt)
                                     { WithdrawPendingForecast = signal.WithdrawPendingForecast, ContinueCommittedAction = signal.ContinueCommittedAction && !signal.InvalidateAttempt,
+                                        BackupAnchorTimestamp = signal.BackupAnchorTimestamp,
                                         TrackingFailure = signal.InvalidateAttempt ? signal.Message : null });
                                 }
                             }

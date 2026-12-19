@@ -65,6 +65,7 @@ internal static class PaddleDeliveryReplay
                     arbiter.Submit(new(before.SessionGeneration, before.ShotToken, s.Sequence, e.CaptureTicks, now, s.TimeToTargetMs ?? 0,
                         s.Confidence, s.UncertaintyMs, s.Acquired && !s.InvalidateAttempt)
                         { WithdrawPendingForecast = s.WithdrawPendingForecast, ContinueCommittedAction = s.ContinueCommittedAction && !s.InvalidateAttempt,
+                            BackupAnchorTimestamp = s.BackupAnchorTimestamp,
                             TrackingFailure = s.InvalidateAttempt ? s.Message : null }, now);
                 }
                 Poll(input[^1].CompletedTicks);

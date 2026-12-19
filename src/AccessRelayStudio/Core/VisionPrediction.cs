@@ -8,6 +8,7 @@ internal readonly record struct VisionPrediction(long SessionGeneration, long Sh
 {
     public bool ContinueCommittedAction { get; init; }
     public bool WithdrawPendingForecast { get; init; }
+    public long? BackupAnchorTimestamp { get; init; }
     public string? TrackingFailure { get; init; }
 }
 

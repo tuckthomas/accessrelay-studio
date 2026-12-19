@@ -105,6 +105,7 @@ public sealed record VisionActionReceipt(long Id, long SessionGeneration, long S
     public double? AnchorLatenessMs { get; init; }
     public bool EligibleForFeedback { get; init; }
     public bool UsedCaptureGapTiming { get; init; }
+    public bool UsedTimingBackup { get; init; }
     public StreamTelemetryAssessment? StreamTelemetry { get; init; }
     public double CorrectionMs { get; init; }
     public double TempoCorrectionMs { get; init; }
@@ -132,9 +133,13 @@ public sealed record VisionSignalObservation(long Sequence, long CaptureTimestam
     // still requires a post-anchor frame. Neither supplies a timing forecast.
     public bool ContinueCommittedAction { get; init; }
     public bool WithdrawPendingForecast { get; init; }
+    // An optional, replaceable deadline in the host clock for the current
+    // physical action. It carries no claim about the live forecast's accuracy.
+    public long? BackupAnchorTimestamp { get; init; }
     public string? ForecastLimit { get; init; }
     [System.Text.Json.Serialization.JsonIgnore]
-    public bool HasDecision => TimeToTargetMs.HasValue || InvalidateAttempt || ContinueCommittedAction || WithdrawPendingForecast;
+    public bool HasDecision => TimeToTargetMs.HasValue || BackupAnchorTimestamp.HasValue ||
+        InvalidateAttempt || ContinueCommittedAction || WithdrawPendingForecast;
 }
 
 /// <summary>Trusted plugin CPU predictor. No model loading or output/device APIs are exposed.</summary>

@@ -178,15 +178,24 @@ internal sealed class ControllerOutputArbiter
         // reference. Never transfer its deadline to another press or session.
         if (observed.SessionGeneration != _generation || observed.ShotToken != _shot ||
             observed.ShotStartedTimestamp != _shotStarted || backupAnchor is not { } anchor ||
-            anchor <= now || Milliseconds((double)anchor - _shotStarted) > _settings.MaximumShotDurationMs)
+            !TryScheduleBackup(anchor, now))
             return;
+        _gapStroke = true;
+        _message = "Video paused. Using the last confirmed timing for this attempt.";
+    }
+
+    private bool TryScheduleBackup(long anchor, long now)
+    {
+        if (_strokeStarted || _action.Kind != VisionActionKind.RightStickStroke || !_action.HasAssignedTrigger ||
+            _deadline.HasValue && !_usingBackup || anchor <= now ||
+            Milliseconds((double)anchor - _shotStarted) > _settings.MaximumShotDurationMs) return false;
         long start = anchor - (long)Math.Round(_action.AnchorTimeFraction * EffectiveStrokeDurationMs * _frequency / 1000);
-        if (start < _shotStarted || Milliseconds((double)now - start) > _settings.MaximumLatenessMs) return;
+        if (start < _shotStarted || Milliseconds((double)now - start) > _settings.MaximumLatenessMs) return false;
         _strokeAnchor = anchor;
         _deadline = _strokeStart = start;
-        _usingBackup = _gapStroke = _ownsRightStick = true;
+        _usingBackup = _ownsRightStick = true;
         _rightY = short.MinValue;
-        _message = "Video paused. Using the last confirmed timing for this attempt.";
+        return true;
     }
 
     public bool SetArmed(bool armed)
@@ -327,6 +336,8 @@ internal sealed class ControllerOutputArbiter
         // can yield to a new, fully qualified live forecast before motion.
         if (_gapStroke && (!_usingBackup || _strokeStarted || prediction.ContinueCommittedAction ||
             prediction.WithdrawPendingForecast || _deadline <= now)) return false;
+        if (_usingBackup && (_strokeStarted || (_deadline <= now && prediction.PlayerTracked &&
+            !prediction.WithdrawPendingForecast))) return false;
         if (_trainingRecording || !_armed || !_sourceReady || !_eligible || !TriggerAllowsOutput || _shot == 0 || _latched != 0
             || prediction.SessionGeneration != _generation || prediction.ShotToken != _shot)
         {
@@ -379,12 +390,13 @@ internal sealed class ControllerOutputArbiter
         else if (!double.IsFinite(prediction.Confidence) || prediction.Confidence < _settings.MinimumConfidence || prediction.Confidence > 1)
             rejection = $"Prediction confidence was {prediction.Confidence:P1} (minimum {_settings.MinimumConfidence:P1}).";
         else if (telemetry.State == "unstable") rejection = telemetry.Message;
-        else if (!double.IsFinite(prediction.UncertaintyMs) || prediction.UncertaintyMs < 0 || prediction.UncertaintyMs > _settings.MaximumUncertaintyMs)
+        else if (!double.IsFinite(prediction.UncertaintyMs) || prediction.UncertaintyMs < 0 ||
+            prediction.BackupAnchorTimestamp is null && prediction.UncertaintyMs > _settings.MaximumUncertaintyMs)
             rejection = $"Timing uncertainty was {prediction.UncertaintyMs:F1} ms (limit {_settings.MaximumUncertaintyMs} ms).";
         if (rejection is not null)
         {
             _rejected++;
-            if (_usingBackup) return false;
+            if (_usingBackup && (_gapStroke || prediction.PlayerTracked && prediction.TrackingFailure is null)) return false;
             CancelAttempt(rejection, now);
             return false;
         }
@@ -393,8 +405,20 @@ internal sealed class ControllerOutputArbiter
             if (_action.Kind != VisionActionKind.RightStickStroke || _strokeStarted || !_deadline.HasValue)
             { _rejected++; return false; }
             _deadline = null; _strokeStart = _strokeAnchor = 0;
+            _usingBackup = false;
             _accepted++;
             _message = "Meter evidence changed before stroke start. Waiting for a new forecast.";
+            return true;
+        }
+        if (prediction.BackupAnchorTimestamp is { } backup)
+        {
+            // The reference is already a corrected controller time. Subtracting
+            // stream latency again would make the stroke start too early.
+            if (prediction.TimeToReleaseMs != 0 || prediction.TrackingFailure is not null ||
+                _gapStroke || !TryScheduleBackup(backup, now)) { _rejected++; return false; }
+            _lastCaptureAt = prediction.CaptureTimestamp;
+            _message = "Last verified timing reserved while waiting for the current forecast.";
+            _accepted++;
             return true;
         }
         // A started ramp has fixed deadlines. Fresh, valid observations still
@@ -405,11 +429,13 @@ internal sealed class ControllerOutputArbiter
         double waitMs = prediction.TimeToReleaseMs - _settings.EstimatedVideoDelayMs
             - age - _settings.EstimatedInputDelayMs + _settings.CorrectionMs;
         // The detector cannot budget the time spent waiting for the output lock.
-        // Withhold a first estimate that no longer fits. Never move the start to now.
-        if (_action.Kind == VisionActionKind.RightStickStroke && (!_deadline.HasValue || _usingBackup) &&
+        // An infeasible revision must not erase a still-valid start. Explicit
+        // withdrawals and tracking failures have already been handled above.
+        if (_action.Kind == VisionActionKind.RightStickStroke &&
             (waitMs <= 0 || prediction.TimeToReleaseMs < MinimumStrokeLeadMs + age))
         {
             _rejected++;
+            if (_deadline.HasValue) return false;
             _message = "Too little time for the full stick stroke. Waiting for a feasible forecast.";
             _forecastLimit ??= _message;
             return false;
@@ -552,8 +578,9 @@ internal sealed class ControllerOutputArbiter
                 strokeDurationMs, _action.AnchorFraction, _action.ConfigurationKey, _runId)
             { TriggerSample = _press.Timestamp == _shotStarted ? _press : null, CorrectionMs = _settings.CorrectionMs, TempoCorrectionMs = _settings.TempoCorrectionMs, StreamTelemetry = StreamTelemetry(now), ActualStartedTimestamp = _actualStrokeStart, ActualAnchorTimestamp = _actualAnchor,
                 AnchorLatenessMs = _actualAnchor > 0 ? Milliseconds((double)_actualAnchor - _strokeAnchor) : null,
-                UsedCaptureGapTiming = _gapStroke,
-                EligibleForFeedback = !_gapStroke && _actualAnchor > 0 && Math.Abs(Milliseconds((double)_actualAnchor - _strokeAnchor)) <= _settings.MaximumLatenessMs };
+                UsedCaptureGapTiming = _gapStroke, UsedTimingBackup = _usingBackup,
+                EligibleForFeedback = !_gapStroke && !_usingBackup && _actualAnchor > 0 &&
+                    Math.Abs(Milliseconds((double)_actualAnchor - _strokeAnchor)) <= _settings.MaximumLatenessMs };
             _gapStroke = _usingBackup = false;
             _strokeStarted = false; _shot = _shotStarted = _upStarted = 0;
             _message = !_needsPhysicalRelease ? ArmedMessage : _action.HasAssignedTrigger
