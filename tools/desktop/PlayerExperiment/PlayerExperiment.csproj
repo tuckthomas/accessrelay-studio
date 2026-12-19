@@ -16,7 +16,9 @@
     <Compile Include="$(Studio)/Core/ControllerState.cs;$(Studio)/Core/DirectStreamMetrics.cs" Link="Core/%(Filename)%(Extension)" />
     <Compile Include="$(Studio)/Output/IControllerOutput.cs;$(Studio)/Output/XboxStreamControllerOutput.cs" Link="Output/%(Filename)%(Extension)" />
     <Compile Include="$(Studio)/Vision/IDecodedVideoTrack.cs" Link="Vision/IDecodedVideoTrack.cs" />
-    <Compile Include="$(Studio)/RemotePlay/GStreamer*.cs;$(Studio)/RemotePlay/XboxIce.cs;$(Studio)/RemotePlay/XboxObservationConversion.cs;$(Studio)/RemotePlay/XboxTransportStats.cs"
+    <Compile Include="$(Studio)/RemotePlay/GStreamer*.cs;$(Studio)/RemotePlay/WindowsMediaRuntime.cs;$(Studio)/RemotePlay/XboxPlaybackFault.cs"
+             Link="RemotePlay/%(Filename)%(Extension)" />
+    <Compile Include="$(Studio)/RemotePlay/XboxIce.cs;$(Studio)/RemotePlay/XboxObservationConversion.cs;$(Studio)/RemotePlay/XboxTransportStats.cs"
              Link="RemotePlay/%(Filename)%(Extension)" />
     <Compile Include="../../../src/AccessRelayStudio/WindowsVerification/LocalPlaybackMedia.cs" Link="LocalPlaybackMedia.cs" />
     <Compile Include="../../../src/AccessRelayStudio/WindowsVerification/LocalPlaybackSender.cs" Link="LocalPlaybackSender.cs" />
