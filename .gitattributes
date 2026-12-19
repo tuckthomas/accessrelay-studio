@@ -17,5 +17,6 @@
 /src/AccessRelayStudio/ControllerIsolation/**/*.sys binary
 /src/AccessRelayStudio/ControllerIsolation/**/*.cat binary
 
-# Keep the generated Three.js bundle out of language statistics.
-/src/AccessRelayStudio/Viewer/viewer.bundle.js linguist-generated
+# Preserve the pnpm patch and the reproducible Three.js build on Windows.
+/src/AccessRelayStudio/Viewer/patches/*.patch text eol=lf
+/src/AccessRelayStudio/Viewer/viewer.bundle.js text eol=lf linguist-generated

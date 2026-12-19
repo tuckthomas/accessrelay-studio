@@ -3,7 +3,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "esbuild viewer.js --bundle --minify --format=esm --legal-comments=inline --outfile=viewer.bundle.js"
+    "build": "esbuild viewer.js --bundle --minify --format=esm --legal-comments=inline --outfile=viewer.bundle.js",
+    "test": "node --test uuid.test.js"
   },
   "dependencies": {
     "three": "0.187.0"

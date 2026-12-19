@@ -24,6 +24,17 @@ jobs:
           version: '11.25.0'
       - name: Check native stream telemetry discovery filtering
         run: dotnet run --project ./tools/vision/StreamTelemetryProbe/StreamTelemetryProbe.csproj -c Release -- --self-test
+      - name: Check controller viewer UUIDs and reproduce the shipped bundle
+        working-directory: ./src/AccessRelayStudio/Viewer
+        shell: pwsh
+        run: |
+          pnpm install --frozen-lockfile
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          pnpm test
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          pnpm build
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          git diff --exit-code --stat -- viewer.bundle.js
       - name: Install desktop interface dependencies
         run: pnpm --dir ./src/AccessRelayStudio/DesktopUi install --frozen-lockfile
       - name: Check desktop interface workflows

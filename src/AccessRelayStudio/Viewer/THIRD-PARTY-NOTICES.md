@@ -2,6 +2,8 @@
 
 The local viewer bundle contains Three.js 0.187.0 and its GLTFLoader and RoomEnvironment addons. Three.js is distributed under the MIT License. [Upstream release](https://github.com/mrdoob/three.js/tree/r187)
 
+AccessRelay Studio modifies the Three.js UUID generator to use Web Crypto for object and buffer IDs.
+
 Copyright © 2010–2026 Three.js Authors
 
 Permission is hereby granted, free of charge, to any person obtaining a copy

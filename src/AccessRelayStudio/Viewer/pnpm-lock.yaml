@@ -4,13 +4,16 @@ settings:
   autoInstallPeers: true
   excludeLinksFromLockfile: false
 
+patchedDependencies:
+  three@0.187.0: 00df60126d34d5a15654d8b8e543b2ea6e119360a319a5bba1620125780d7992
+
 importers:
 
   .:
     dependencies:
       three:
         specifier: 0.187.0
-        version: 0.187.0
+        version: 0.187.0(patch_hash=00df60126d34d5a15654d8b8e543b2ea6e119360a319a5bba1620125780d7992)
     devDependencies:
       esbuild:
         specifier: 0.28.2
@@ -291,4 +294,4 @@ snapshots:
       '@esbuild/win32-ia32': 0.28.2
       '@esbuild/win32-x64': 0.28.2
 
-  three@0.187.0: {}
+  three@0.187.0(patch_hash=00df60126d34d5a15654d8b8e543b2ea6e119360a319a5bba1620125780d7992): {}
