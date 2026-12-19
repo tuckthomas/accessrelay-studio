@@ -42,9 +42,23 @@ internal sealed class MarketplaceClient(HttpClient http)
 {
     internal const string RepositoryUrl = "https://github.com/tuckthomas/accessrelay-marketplace";
     internal const string ContentUrl = "https://raw.githubusercontent.com/tuckthomas/accessrelay-marketplace/main/";
+    internal const string CatalogUrl = "https://api.github.com/repos/tuckthomas/accessrelay-marketplace/contents/catalog.json?ref=main";
+
     internal async Task<MarketplaceCatalog> ReadAsync(CancellationToken cancellation)
     {
-        byte[] bytes = await DownloadAsync("catalog.json", 1024 * 1024, cancellation, bypassCache: true).ConfigureAwait(false);
+        // The raw main URL can still return the previous catalog after a push,
+        // even with no-cache. Read the branch through the contents API first.
+        const int limit = 1024 * 1024;
+        byte[] bytes;
+        try
+        {
+            bytes = await DownloadAsync("catalog.json", limit, cancellation, catalogApi: true).ConfigureAwait(false);
+        }
+        catch (Exception error) when (!cancellation.IsCancellationRequested && error is HttpRequestException or TaskCanceledException)
+        {
+            // Retain public downloads when the API is rate limited or unreachable.
+            bytes = await DownloadAsync("catalog.json", limit, cancellation).ConfigureAwait(false);
+        }
         var catalog = JsonSerializer.Deserialize<MarketplaceCatalog>(bytes, GamePackDefinition.Json)
             ?? throw new InvalidDataException("The marketplace catalog is empty.");
         catalog.Validate(); return catalog;
@@ -90,10 +104,15 @@ internal sealed class MarketplaceClient(HttpClient http)
             throw new InvalidDataException("Downloaded cover art does not match its declared SHA-256.");
         return bytes;
     }
-    private async Task<byte[]> DownloadAsync(string path, int limit, CancellationToken cancellation, bool bypassCache = false)
+    private async Task<byte[]> DownloadAsync(string path, int limit, CancellationToken cancellation, bool catalogApi = false)
     {
-        using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(ContentUrl + path));
-        if (bypassCache) request.Headers.CacheControl = new CacheControlHeaderValue { NoCache = true, NoStore = true, MaxAge = TimeSpan.Zero };
+        using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(catalogApi ? CatalogUrl : ContentUrl + path));
+        if (path == "catalog.json")
+        {
+            request.Headers.UserAgent.ParseAdd("AccessRelayStudio-Windows-Updater/1");
+            request.Headers.CacheControl = new CacheControlHeaderValue { NoCache = true, NoStore = true, MaxAge = TimeSpan.Zero };
+            if (catalogApi) request.Headers.Accept.ParseAdd("application/vnd.github.raw+json");
+        }
         using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellation).ConfigureAwait(false);
         response.EnsureSuccessStatusCode();
         if (response.Content.Headers.ContentLength > limit) throw new InvalidDataException("The marketplace download exceeds its size limit.");

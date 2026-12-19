@@ -24,6 +24,8 @@ internal sealed class DesktopMarketplaceService(IMarketplaceInstallation control
     private readonly ConcurrentDictionary<string, (byte[] Bytes, string ContentType)> _covers = new(StringComparer.OrdinalIgnoreCase);
     private readonly object _taskGate = new();
     private MarketplaceCatalog? _catalog;
+    private long _catalogAt;
+    internal bool RefreshOnReturn => _catalog is not null && Environment.TickCount64 - _catalogAt >= 30_000;
     private bool _retryPending;
     private Task? _refreshTask;
     private CancellationTokenSource? _refreshCancellation;
@@ -177,6 +179,7 @@ internal sealed class DesktopMarketplaceService(IMarketplaceInstallation control
             await CacheCoversAsync(client, latest, refresh.Token);
             refresh.Token.ThrowIfCancellationRequested();
             _catalog = latest;
+            _catalogAt = Environment.TickCount64;
             _retryPending = false;
         }
         catch

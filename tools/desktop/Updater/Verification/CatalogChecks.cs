@@ -54,7 +54,7 @@ internal sealed class CatalogChecks(GamePackLibrary library) : IMarketplaceInsta
         store._installed.Add(template with { Manifest = template.Manifest with { Id = "second" } });
         store._installed.Add(template with { Manifest = template.Manifest with { Id = "ahead", Version = "2.4.0" } });
         var offer = Listing(template.Manifest.Id, "1.0.10");
-        const string catalog = MarketplaceClient.ContentUrl + "catalog.json";
+        const string catalog = MarketplaceClient.CatalogUrl;
         await Throws<HttpRequestException>(() => service.CheckInstalledAsync(default));
         Require(Snapshot().GetProperty("retryPending").GetBoolean(), "Offline failure was hidden.");
         feed.Data[catalog] = JsonSerializer.SerializeToUtf8Bytes(new MarketplaceCatalog(1, [
