@@ -42,6 +42,7 @@ public sealed partial class DesktopXboxPlayer
     {
         _refresh?.Stop();
         _windowHide?.Stop();
+        _overlayTimer?.Stop();
         _changeController = null;
         _navigation?.SetView(false, false);
         _runtime?.SetPlayerNavigation(null);
@@ -53,7 +54,7 @@ public sealed partial class DesktopXboxPlayer
         _refresh = DispatcherQueue.CreateTimer();
         _refresh.Interval = TimeSpan.FromSeconds(1);
         _refresh.Tick += (_, _) => { if (!_closing && _panel == Panel.Settings) RefreshStats(); };
-        foreach (var button in new[] { Grip, More, Guide, Dismiss, Sound, Expand, Settings, Feedback, Disconnect,
+        foreach (var button in new[] { Grip, Overlays, More, Guide, Dismiss, Sound, Expand, Settings, Feedback, Disconnect,
             Return, Quieter, Louder, Controller, Minimize, Stop, Draft, Save, WindowMinimize, WindowFullScreen, WindowClose })
         {
             button.Click += (_, _) => OnButton(button, _focused && button.FocusState != FocusState.Pointer);
@@ -121,11 +122,11 @@ public sealed partial class DesktopXboxPlayer
 
     private Button[] Buttons() => _panel switch
     {
-        Panel.Rail => [More, Guide, Grip],
+        Panel.Rail => [More, Guide, Grip, Overlays],
         Panel.Options => [Dismiss, Sound, Expand, Settings, Feedback, Disconnect],
         Panel.Settings => [Return, Quieter, Louder, Controller, Minimize, Stop],
         Panel.Feedback => [Return, Draft, Save],
-        _ => [Grip]
+        _ => [Grip, Overlays]
     };
 
     private Button? Selected() => Buttons().FirstOrDefault(b => b.FocusState != FocusState.Unfocused && b.IsEnabled);
@@ -205,6 +206,7 @@ public sealed partial class DesktopXboxPlayer
         try
         {
             if (button == Grip) ShowPanel(_panel == Panel.Grip ? Panel.Rail : Panel.Grip, keyboard);
+            else if (button == Overlays) ToggleDetectionBoxes();
             else if (button == More) ShowPanel(Panel.Options, keyboard);
             else if (button == Dismiss) ShowPanel(Panel.Grip, keyboard);
             else if (button == Guide)

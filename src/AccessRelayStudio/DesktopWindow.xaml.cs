@@ -820,8 +820,13 @@ public sealed partial class DesktopWindow : Window
 
     private async Task DetachGameplayAsync()
     {
-        if (_gameplayWindow is not null) { DesktopEnvironment.Present(_gameplayWindow); return; }
         if (_web is null || _vision is null) throw new InvalidOperationException("The gameplay session is unavailable.");
+        if (_vision.Player.Direct)
+        {
+            if (_vision.Player.Connected) await _vision.PlayerCommandAsync("xboxShowPlayer");
+            return;
+        }
+        if (_gameplayWindow is not null) { DesktopEnvironment.Present(_gameplayWindow); return; }
         var window = new DesktopGameplayWindow(() => _vision.GetStatus(), async () =>
         {
             _assistant?.ForegroundCommand();

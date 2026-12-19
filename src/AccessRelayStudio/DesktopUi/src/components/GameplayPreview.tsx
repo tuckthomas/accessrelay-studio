@@ -100,6 +100,12 @@ export function GameplayPreview({ status = {}, actions, window: captureWindow = 
     try { await (bringBack ? captureWindow.attach?.() : captureWindow.detach?.()); }
     catch (error) { onError?.(error instanceof Error ? error.message : String(error)); }
   };
+  if (status.xbox?.direct) return <div className="button-group">
+    {actions}
+    {captureWindow.attach && (captureWindow.detached || !captureWindow.detach) &&
+      <Button onClick={() => void move()}>Close preview</Button>}
+    {session.captureFailed && <Notice tone="danger">{session.message || 'Xbox capture stopped.'}</Notice>}
+  </div>;
   return <Card className="remote-play-preview" title="Gameplay capture" actions={<div className="button-group">
     {actions}
     {(captureWindow.detach || captureWindow.attach) && <Button onClick={() => void move()}>

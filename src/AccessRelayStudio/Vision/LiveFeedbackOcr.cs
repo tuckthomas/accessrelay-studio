@@ -14,6 +14,8 @@ internal sealed class LiveFeedbackOcr(IVisionFeedbackSession policy,
     private long _clearedAt;
     private string _status = "Loading the feedback reader.";
     internal string Status => Volatile.Read(ref _status);
+    private VisionCrop? _searchRegion;
+    internal VisionCrop? SearchRegion { get { lock (_gate) return _searchRegion; } }
 
     internal void Start(VisionSession session, StudioRuntime runtime,
         Func<VisionAnalysisModels> loadModels)
@@ -70,6 +72,7 @@ internal sealed class LiveFeedbackOcr(IVisionFeedbackSession policy,
                     Finish("No fresh recognition result was confirmed before the feedback window closed.");
                 var crop = policy.SearchRegion(pending is null ? null : firstRead ? TimeSpan.Zero : Stopwatch.GetElapsedTime(after));
                 crop.Validate();
+                lock (_gate) _searchRegion = crop;
                 firstRead = false;
                 var frame = await session.CaptureRegionOnceAsync(crop, ct).ConfigureAwait(false);
                 if (frame is null) { await Task.Delay(40, ct).ConfigureAwait(false); continue; }
@@ -92,6 +95,7 @@ internal sealed class LiveFeedbackOcr(IVisionFeedbackSession policy,
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {
             unavailable = "Feedback reader failed. " + ex.GetBaseException().Message;
+            lock (_gate) _searchRegion = null;
             Volatile.Write(ref _status, unavailable);
             Finish(unavailable);
             try
@@ -102,6 +106,7 @@ internal sealed class LiveFeedbackOcr(IVisionFeedbackSession policy,
         }
         finally
         {
+            lock (_gate) _searchRegion = null;
             probeStop.Cancel();
             if (probeWorker is not null)
                 try { await probeWorker.ConfigureAwait(false); } catch (OperationCanceledException) { }

@@ -13,6 +13,9 @@
                         <SolidColorBrush x:Key="OptionBrush" Color="#202A34"/>
                         <SolidColorBrush x:Key="LeaveBrush" Color="#8F3C22"/>
                         <SolidColorBrush x:Key="PlayerInk" Color="#EDF3F8"/>
+                        <SolidColorBrush x:Key="SubjectOutline" Color="#87DFB8"/>
+                        <SolidColorBrush x:Key="SignalOutline" Color="#F0CD80"/>
+                        <SolidColorBrush x:Key="FeedbackOutline" Color="#C4A3DF"/>
                     </ResourceDictionary>
 <!-- END GENERATED TOKENS -->
                     <ResourceDictionary x:Key="HighContrast">
@@ -20,6 +23,9 @@
                         <SolidColorBrush x:Key="OptionBrush" Color="{ThemeResource SystemColorButtonFaceColor}"/>
                         <SolidColorBrush x:Key="LeaveBrush" Color="{ThemeResource SystemColorButtonFaceColor}"/>
                         <SolidColorBrush x:Key="PlayerInk" Color="{ThemeResource SystemColorButtonTextColor}"/>
+                        <SolidColorBrush x:Key="SubjectOutline" Color="{ThemeResource SystemColorButtonTextColor}"/>
+                        <SolidColorBrush x:Key="SignalOutline" Color="{ThemeResource SystemColorButtonTextColor}"/>
+                        <SolidColorBrush x:Key="FeedbackOutline" Color="{ThemeResource SystemColorButtonTextColor}"/>
                     </ResourceDictionary>
                 </ResourceDictionary.ThemeDictionaries>
                 <Style x:Key="ControlButton" TargetType="Button" BasedOn="{StaticResource SubtleButtonStyle}">
@@ -60,6 +66,14 @@
             </ResourceDictionary>
         </Grid.Resources>
         <Grid x:Name="VideoArea" Background="Black" />
+        <Grid IsHitTestVisible="False">
+            <Border x:Name="SubjectBox" BorderBrush="{ThemeResource SubjectOutline}" Visibility="Collapsed"
+                    HorizontalAlignment="Left" VerticalAlignment="Top"/>
+            <Border x:Name="FeedbackBox" BorderBrush="{ThemeResource FeedbackOutline}" Visibility="Collapsed"
+                    HorizontalAlignment="Left" VerticalAlignment="Top"/>
+            <Border x:Name="SignalBox" BorderBrush="{ThemeResource SignalOutline}" Visibility="Collapsed"
+                    HorizontalAlignment="Left" VerticalAlignment="Top"/>
+        </Grid>
         <Border x:Name="Rail" Margin="0,16,0,0" Background="{ThemeResource RailBrush}"
                 HorizontalAlignment="Left" VerticalAlignment="Top" CornerRadius="0,9,9,0" Padding="1,2,1,2">
             <StackPanel Orientation="Horizontal">
@@ -103,6 +117,14 @@
                             </GeometryGroup>
                         </Path.Data>
                     </Path>
+                </local:PlayerOverlayButton>
+                <local:PlayerOverlayButton x:Name="Overlays" Width="44" Style="{StaticResource ControlButton}"
+                        AutomationProperties.Name="Show detection boxes" ToolTipService.ToolTip="Show detection boxes">
+                    <Grid>
+                        <Path Style="{StaticResource OverlayStroke}" Data="M1,5 V1 H5 M11,1 H15 V5 M15,11 V15 H11 M5,15 H1 V11"/>
+                        <Path x:Name="OverlayOn" Style="{StaticResource OverlayStroke}" Visibility="Collapsed"
+                              Stroke="{ThemeResource SubjectOutline}" Data="M4,8 L7,11 L12,5"/>
+                    </Grid>
                 </local:PlayerOverlayButton>
             </StackPanel>
         </Border>

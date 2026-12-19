@@ -90,6 +90,9 @@ function generatePlayerBrushes() {
                         <SolidColorBrush x:Key="OptionBrush" Color="${resolveHex(dark, 'surface').toUpperCase()}"/>
                         <SolidColorBrush x:Key="LeaveBrush" Color="${tokens.native.playerLeaveBrush.toUpperCase()}"/>
                         <SolidColorBrush x:Key="PlayerInk" Color="${resolveHex(dark, 'ink').toUpperCase()}"/>
+                        <SolidColorBrush x:Key="SubjectOutline" Color="${resolveHex(dark, 'roi-meter').toUpperCase()}"/>
+                        <SolidColorBrush x:Key="SignalOutline" Color="${resolveHex(dark, 'roi-feedback').toUpperCase()}"/>
+                        <SolidColorBrush x:Key="FeedbackOutline" Color="${resolveHex(dark, 'roi-identity').toUpperCase()}"/>
                     </ResourceDictionary>`;
 }
 

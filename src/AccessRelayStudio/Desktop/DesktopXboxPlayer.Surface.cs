@@ -89,6 +89,7 @@ public sealed partial class DesktopXboxPlayer
             _videoWidth = size.Width; _videoHeight = size.Height;
             SetWindowPos(VideoHandle, 0, 0, 0, size.Width, size.Height, 0x10 /* SWP_NOACTIVATE */);
         }
+        if (_showRegions) RefreshDetectionBoxes();
         QueueClip();
     }
 
@@ -117,7 +118,7 @@ public sealed partial class DesktopXboxPlayer
     }
 
     // The sink owns a native child HWND above the XAML visual tree. Cut only
-    // the visible rounded controls out of that HWND. No per-frame readback,
+    // the visible controls and detection outlines out of that HWND. No per-frame readback,
     // second top-level window, resized decoder or permanent letterbox.
     private void ClipVideo(double scale)
     {
@@ -131,6 +132,12 @@ public sealed partial class DesktopXboxPlayer
                 foreach (FrameworkElement button in Options.Children) Cut(button, 7);
             else Cut(Details, 12);
             if (StatusPanel.Visibility == Visibility.Visible) Cut(StatusPanel, 9);
+            if (_showRegions)
+            {
+                CutOutline(surface, _subjectBox);
+                CutOutline(surface, _feedbackBox);
+                CutOutline(surface, _signalBox);
+            }
             // On success Windows takes ownership of the entire region.
             if (SetWindowRgn(VideoHandle, surface, true) != 0) surface = 0;
         }

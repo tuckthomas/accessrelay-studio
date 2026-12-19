@@ -130,7 +130,7 @@ internal sealed partial class DesktopVisionService : IDesktopModule
         UpdatePreview();
         if (_session is not null && (_performanceRefreshedAt == 0 || Stopwatch.GetElapsedTime(_performanceRefreshedAt).TotalSeconds >= 1))
         { _performance = _session.Performance; _performanceRefreshedAt = Stopwatch.GetTimestamp(); }
-        var preview = Volatile.Read(ref _preview);
+        var preview = _direct ? null : Volatile.Read(ref _preview);
         VisionPerformanceComparison? comparison = _baseline is not null && _session is not null && _performance is { TotalFrames: > 0 }
             ? VisionPerformanceRuns.Compare(_baseline, new VisionPerformanceRun { Label = "Current observation", Snapshot = _performance }) : null;
         return new
@@ -162,10 +162,14 @@ internal sealed partial class DesktopVisionService : IDesktopModule
         };
     }
 
+    // Direct Xbox playback already presents the decoded stream in its own player.
+    // Only a window source needs a second full-frame copy for the Studio preview.
+    private bool PresentPreview => _visible && !_direct;
+
     public void SetVisible(bool visible)
     {
         _visible = visible && !_disposed;
-        _session?.SetPreviewEnabled(_visible);
+        _session?.SetPreviewEnabled(PresentPreview);
     }
 
     public async Task<object?> InvokeAsync(string action, JsonElement args)
@@ -481,7 +485,12 @@ internal sealed partial class DesktopVisionService : IDesktopModule
                 default: throw new InvalidOperationException("This vision action is not supported.");
             }
         }
-        finally { Interlocked.Exchange(ref _busy, 0); }
+        finally
+        {
+            // A cancelled reference capture may have temporarily requested a full frame.
+            if (action == "freeze") _session?.SetPreviewEnabled(PresentPreview);
+            Interlocked.Exchange(ref _busy, 0);
+        }
     }
 
     private IVisionGamePlugin RequirePlugin() => _plugin ?? throw new InvalidOperationException("Choose a game plugin for this action.");
@@ -681,7 +690,7 @@ internal sealed partial class DesktopVisionService : IDesktopModule
         Volatile.Write(ref _lastOcrFeedback, null);
         var runtime = _runtime() ?? throw new InvalidOperationException("The controller engine is unavailable.");
         SaveSettings(); ClearPreview();
-        _session ??= new VisionSession(runtime); _session.SetPreviewEnabled(_visible);
+        _session ??= new VisionSession(runtime); _session.SetPreviewEnabled(PresentPreview);
         var captureProvider = _settings.ExecutionProvider;
         try
         {
@@ -699,7 +708,7 @@ internal sealed partial class DesktopVisionService : IDesktopModule
     }
     private void UpdatePreview(bool force = false)
     {
-        if (_disposed || (!force && !_visible) || _session is null || Volatile.Read(ref _encodingPreview) != 0) return;
+        if (_disposed || (!force && !PresentPreview) || _session is null || Volatile.Read(ref _encodingPreview) != 0) return;
         if (_session.TakePreview() is not { } preview) return;
         if (Interlocked.CompareExchange(ref _encodingPreview, 1, 0) != 0) { preview.Dispose(); return; }
         int version = _version;

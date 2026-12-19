@@ -123,12 +123,28 @@ internal sealed partial class DesktopVisionService
 
     private Task DisconnectXboxAsync() => _playback.DisconnectAsync();
 
+    private DesktopXboxPlayer.DetectionRegions GetDetectionRegions()
+    {
+        if (_disposed || !_direct || _session is not { } session) return default;
+        var status = session.Status;
+        if (!status.Running || status.SourceStale || status.CaptureFailed || status.CaptureWidth <= 0 || status.CaptureHeight <= 0) return default;
+        var tracked = session.Tracking;
+        var signal = session.Signal;
+        var layout = _settings.TrainingCapture;
+        bool useLayout = layout.Configured && layout.SourceWidth == status.CaptureWidth && layout.SourceHeight == status.CaptureHeight;
+        var detected = signal is { Acquired: true } ? signal.Region : null;
+        return new(status.CaptureWidth, status.CaptureHeight,
+            tracked?.Player ?? (useLayout ? _settings.Crop : null),
+            detected ?? tracked?.Meter ?? (useLayout ? layout.MeterRegion : null),
+            _feedbackOcr?.SearchRegion ?? tracked?.Feedback ?? (useLayout ? layout.FeedbackRegion : null));
+    }
+
     private Task<bool> OpenXboxPlayerAsync(XboxHomeService service, string console, CancellationToken ct)
     {
         DesktopXboxPlayer? window = null;
         XboxRemoteConnection Create()
         {
-            window = new DesktopXboxPlayer(_owner) { Narration = PlayerNarration };
+            window = new DesktopXboxPlayer(_owner) { Narration = PlayerNarration, ReadRegions = GetDetectionRegions };
             try { return new XboxRemoteConnection(service, console, window.VideoHandle, XboxCpuConversion); }
             catch { window.Destroy(); throw; }
         }
