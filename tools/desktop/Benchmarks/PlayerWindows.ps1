@@ -44,10 +44,14 @@ public static class PlayerWindowProbe {
     [DllImport("user32",CharSet=CharSet.Unicode)] static extern int GetWindowText(IntPtr w, StringBuilder text, int max);
     [DllImport("user32")] static extern int GetWindowThreadProcessId(IntPtr w, out int pid);
     [DllImport("user32")] static extern bool IsWindowVisible(IntPtr w);
+    [DllImport("user32")] static extern IntPtr GetWindow(IntPtr w, uint relationship);
+    [DllImport("user32")] static extern int GetWindowLongW(IntPtr w, int index);
     [DllImport("user32")] static extern bool ShowWindowAsync(IntPtr w, int command);
     [DllImport("user32")] static extern bool PostMessageW(IntPtr w, uint msg, IntPtr key, IntPtr data);
     [DllImport("user32")] static extern bool SetWindowPos(IntPtr w, IntPtr after, int x, int y, int width, int height, uint flags);
     [DllImport("user32")] public static extern bool IsIconic(IntPtr w);
+    [DllImport("user32")] public static extern bool IsZoomed(IntPtr w);
+    [DllImport("user32")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
     static bool Player(IntPtr w, int host) {
         int pid;
         if (GetWindowThreadProcessId(w, out pid) == 0 || pid != host || !IsWindowVisible(w)) return false;
@@ -76,6 +80,12 @@ public static class PlayerWindowProbe {
     [DllImport("gdi32")] static extern bool PtInRegion(IntPtr rgn,int x,int y);
     [DllImport("gdi32")] static extern bool DeleteObject(IntPtr obj);
     [DllImport("user32")] static extern IntPtr SendMessageTimeoutW(IntPtr w,uint message,IntPtr key,IntPtr data,uint flags,uint ms,out IntPtr result);
+    public static bool FrameHit(IntPtr w, int host, int x, int y, int expected) {
+        // WM_NCHITTEST uses signed screen coordinates. Check the actual native
+        // frame without moving the pointer or activating the hidden fixture.
+        return Player(w,host) && SendMessageTimeoutW(w,0x84,IntPtr.Zero,(IntPtr)((x & 0xffff) | (y << 16)),
+            2,1000,out var hit) != IntPtr.Zero && hit.ToInt64() == expected;
+    }
     public static bool PlayerHit(IntPtr w, int host, int x, int y, int expected) {
         if (!Player(w,host)) return false;
         var video = FindWindowEx(w, IntPtr.Zero, "Static", null);
@@ -128,9 +138,15 @@ public static class PlayerWindowProbe {
         return result.ToArray();
     }
     public static bool Minimize(IntPtr w, int host) => Player(w,host) && ShowWindowAsync(w,6);
+    public static bool Independent(IntPtr w, int host) => (VerificationHome(w,host) || Player(w,host)) &&
+        GetWindow(w,4 /* GW_OWNER */) == IntPtr.Zero && (GetWindowLongW(w,-20) & 0x80 /* WS_EX_TOOLWINDOW */) == 0;
+    public static bool MinimizeWithoutActivation(IntPtr w, int host, bool minimize) =>
+        Independent(w,host) && ShowWindowAsync(w,minimize ? 7 : 4); // SW_SHOWMINNOACTIVE / SW_SHOWNOACTIVATE
     public static bool Compact(IntPtr w, int host) => Player(w,host) && SetWindowPos(w,IntPtr.Zero,0,0,450,300,0x16);
+    // Start the hold interval only once the fixture has processed the press.
+    // Otherwise a busy UI thread can process the press and release together.
     public static bool SamplePad(IntPtr w, int host, int buttons, int x) =>
-        Player(w,host) && PostMessageW(w,0x8031,(IntPtr)buttons,(IntPtr)x);
+        Player(w,host) && SendMessageTimeoutW(w,0x8031,(IntPtr)buttons,(IntPtr)x,2,1000,out _) != IntPtr.Zero;
     public static bool OverlayKey(IntPtr w, int host, int key) =>
         (key == 0x79 || key == 0x1B || key == 0x7A) && Player(w,host) && PostMessageW(w,0x100,(IntPtr)key,IntPtr.Zero);
     public static bool Close(IntPtr w, int host) => Player(w,host) && PostMessageW(w,16,IntPtr.Zero,IntPtr.Zero);
@@ -141,7 +157,7 @@ function Get-PlayerWindows {
     [PlayerWindowProbe]::Find($studioProcess.Id)
 }
 function Wait-OnePlayer {
-    return Wait-PlayerCondition 'one owned player' {
+    return Wait-PlayerCondition 'one player for the verification process' {
         $players = @(Get-PlayerWindows)
         if ($players.Count -gt 1) { throw 'A duplicate player was visible.' }
         if ($players.Count -eq 1) { return $players[0] }

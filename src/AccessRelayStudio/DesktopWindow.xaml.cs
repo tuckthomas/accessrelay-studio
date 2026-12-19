@@ -55,10 +55,10 @@ public sealed partial class DesktopWindow : Window
     private bool _replaceBrowser;
     private bool _started, _initializing, _ready, _closing, _allowClose, _clientVisible = true;
     private bool _hasUnsavedChanges, _discardClose, _active;
-    private string _page = "workspace", _startupError = "", _theme = "light";
+    private string _page = "dashboard", _startupError = "", _theme = "light";
     private long _snapshotAt;
     private string? _lastHomeStatus;
-    private string _preparedPage = "workspace";
+    private string _preparedPage = "dashboard";
     private int _pageRequest;
     private IdleUpdateCheck? _addOnCheck, _studioCheck;
     private StudioUpdateService? _studioUpdates;
@@ -251,7 +251,7 @@ public sealed partial class DesktopWindow : Window
             // an editor. A viewer shares the WebView environment and must retain it.
             await Task.Delay(TimeSpan.FromSeconds(5), _lifetime.Token);
             if (_closing || _initializing || visit != _homeVisit || _nativeHome?.Visible != true ||
-                _browser is not { } browser || _web is not { } core || !_ready || _page != "workspace" ||
+                _browser is not { } browser || _web is not { } core || !_ready || _page != "dashboard" ||
                 _hasUnsavedChanges || _gameplayWindow != null || _requests.Count != 0 || _mediaRequests != 0 ||
                 _preferenceMigration is { IsCompleted: false } || _vision?.AssistantBusy == true ||
                 _controller?.AssistantStarting == true || _vision?.HasActiveTrainingRecording == true ||
@@ -303,7 +303,7 @@ public sealed partial class DesktopWindow : Window
         DesktopContent.Visibility = Visibility.Visible;
         DesktopWebViewHelp.Visibility = DesktopRetry.Visibility = DesktopReport.Visibility = Visibility.Collapsed;
         DesktopEmergencyStop.Visibility = Visibility.Visible;
-        DesktopLoadingText.Text = "Opening your workspace…";
+        DesktopLoadingText.Text = "Opening your dashboard…";
         var startup = _startup = new(TaskCreationOptions.RunContinuationsAsynchronously);
         using var attempt = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
         var token = attempt.Token;
@@ -566,7 +566,6 @@ public sealed partial class DesktopWindow : Window
                 _addOnCheck?.RetryLater();
                 throw;
             }
-            finally { await RestoreVisiblePackHistoryAsync(); }
         }
         if (method.StartsWith("app.assistant", StringComparison.Ordinal))
             return await (_assistant ?? throw new InvalidOperationException("The assistant adapter is unavailable.")).InvokeAsync(method[4..], args);
@@ -594,7 +593,7 @@ public sealed partial class DesktopWindow : Window
             case "app.bootstrap":
                 // Existing full-state clients (including diagnostics) can still request the complete inventory.
                 bool home = args.Flag("home");
-                if (home) _page = _preparedPage = "workspace";
+                if (home) _page = _preparedPage = "dashboard";
                 else
                 {
                     _voice!.Prepare(); _vision!.Prepare();
@@ -613,8 +612,8 @@ public sealed partial class DesktopWindow : Window
                 }
                 return null;
             case "app.nativeHome" when _nativeHome is not null:
-                if (_page != "workspace" || _hasUnsavedChanges || _vision!.AssistantBusy)
-                    throw new InvalidOperationException("Finish the current action and return to Workspace first.");
+                if (_page != "dashboard" || _hasUnsavedChanges || _vision!.AssistantBusy)
+                    throw new InvalidOperationException("Finish the current action and return to Dashboard first.");
                 if (!_vision.Player.Direct)
                 {
                     _vision.RequirePluginIdle();
@@ -623,8 +622,8 @@ public sealed partial class DesktopWindow : Window
                 }
                 await OpenNativeHomeAsync(); return null;
             case "app.page":
-                string page = args.Text("page", "workspace");
-                if (page is not ("workspace" or "controller" or "vision" or "training" or "voice" or "marketplace" or "gameAddon" or "settings")) throw new InvalidDataException("Choose an available workspace.");
+                string page = args.Text("page", "dashboard");
+                if (page is not ("dashboard" or "controller" or "vision" or "training" or "voice" or "marketplace" or "gameAddon" or "settings")) throw new InvalidDataException("Choose an available page.");
                 bool resuming = !_clientVisible || page != _page;
                 _page = page; _clientVisible = args.Flag("visible", true); UpdatePresentation();
                 int request = ++_pageRequest;
@@ -641,8 +640,6 @@ public sealed partial class DesktopWindow : Window
                 }
                 if (page == "voice") _voice!.Prepare();
                 if (page is "vision" or "training" or "gameAddon") _vision!.Prepare();
-                if (page is "controller" or "training" or "gameAddon" or "marketplace")
-                    await _controller!.EnsureHistoryAsync(_lifetime.Token);
                 if (!_closing && request == _pageRequest)
                 {
                     _preparedPage = page;
@@ -707,10 +704,10 @@ public sealed partial class DesktopWindow : Window
 
     private object Snapshot(bool full = false)
     {
-        if (!full && _preparedPage == "workspace") return new
+        if (!full && _preparedPage == "dashboard") return new
         {
             addOnUpdates = _marketplace?.UpdateSummary(), studioUpdate = _studioUpdates?.State(),
-            version = BuildInfo.Version, preparedPage = "workspace",
+            version = BuildInfo.Version, preparedPage = "dashboard",
             controller = _controller!.HomeState(), voice = _voice!.GetState(), vision = _vision!.HomeState(),
             settings = new { nativeHome = _nativeHome is not null, startupError = _startupError, resourceMonitoringEnabled = _resourceMonitoringEnabled,
                 narration = _narration.Snapshot(),
@@ -758,10 +755,6 @@ public sealed partial class DesktopWindow : Window
         _vision?.RequirePluginIdle();
     }
 
-    private Task RestoreVisiblePackHistoryAsync() =>
-        !_closing && _preparedPage is "controller" or "training" or "gameAddon"
-            ? _controller!.EnsureHistoryAsync(_lifetime.Token) : Task.CompletedTask;
-
     private bool IdleForUpdates()
     {
         if (_closing || !_ready || _nativeHome?.Visible == true || _vision?.AssistantBusy == true ||
@@ -802,7 +795,7 @@ public sealed partial class DesktopWindow : Window
         if (!_ready || _closing || !IsPresenting()) return;
         try
         {
-            Post(new { type = "status", status = new { controller = _controller!.GetStatus(workspace: _page == "workspace"), vision = _vision!.GetStatus(),
+            Post(new { type = "status", status = new { controller = _controller!.GetStatus(dashboard: _page == "dashboard"), vision = _vision!.GetStatus(),
                 voice = _voice!.GetStatus(), narration = _narration.Status, system = _performance.Latest, gameplayWindow = new { detached = _gameplayWindow is not null } } }, "bridge.status");
             if (_snapshotAt == 0 || Stopwatch.GetElapsedTime(_snapshotAt).TotalSeconds >= 5) PublishSnapshot();
         }
@@ -815,7 +808,7 @@ public sealed partial class DesktopWindow : Window
     {
         _lastHomeStatus = null;
         bool visible = !_closing && _ready && IsPresenting();
-        _performance.Enabled = _resourceMonitoringEnabled && _resourcePanelVisible && visible && _page == "workspace";
+        _performance.Enabled = _resourceMonitoringEnabled && _resourcePanelVisible && visible && _page == "dashboard";
         _vision?.SetVisible((_gameplayWindow is null && visible && _page is "vision" or "training" or "gameAddon") || _gameplayWindow?.IsPresenting == true);
         _voice?.SetVisible(visible && _page == "voice");
     }
@@ -863,7 +856,7 @@ public sealed partial class DesktopWindow : Window
         {
             long before = BenchmarkTrace.Enabled ? GC.GetAllocatedBytesForCurrentThread() : 0;
             string json = JsonSerializer.Serialize(value, DesktopJson.Options);
-            bool home = stage == "bridge.status" && _page == "workspace";
+            bool home = stage == "bridge.status" && _page == "dashboard";
             if (home && json == _lastHomeStatus) return true;
             _web.PostWebMessageAsJson(json);
             if (home) _lastHomeStatus = json;

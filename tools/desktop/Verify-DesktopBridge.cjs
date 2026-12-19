@@ -101,7 +101,7 @@ assert(['127.0.0.1', 'localhost'].includes(new URL(endpoint).hostname), 'Only a 
     await assert.rejects(command('vision.captureMode', { id: 'xbox' }), /does not access Xbox accounts/);
     await assert.rejects(command('app.bootstrap', {}, 999), /protocol is not supported/);
     const home = await command('app.bootstrap', { home: true });
-    assert.equal(home.preparedPage, 'workspace');
+    assert.equal(home.preparedPage, 'dashboard');
     assert.equal(home.controller.activeProfile.id, initial.controller.activeProfile.id);
     assert(!home.controller.profiles && !home.vision.sources && !home.gamePlugins);
     if (process.argv.includes('--damaged')) {
@@ -116,7 +116,7 @@ assert(['127.0.0.1', 'localhost'].includes(new URL(endpoint).hostname), 'Only a 
       group('Damaged profile warning, paused scripts and disabled output before and after Stop All.');
       return;
     }
-    await command('app.page', { page: 'workspace', visible: false });
+    await command('app.page', { page: 'dashboard', visible: false });
     // Ignore a prior update, then require the host to restore the current state on visibility.
     await page.evaluate(() => {
       const bridge = window.chrome.webview;
@@ -127,14 +127,14 @@ assert(['127.0.0.1', 'localhost'].includes(new URL(endpoint).hostname), 'Only a 
       }
       bridge.addEventListener('message', observe);
     });
-    await command('app.page', { page: 'workspace', visible: true });
-    await page.waitForFunction(() => window.resumedPage === 'workspace', undefined, { timeout: 1500 });
-    await assert.rejects(command('app.page', { page: 'missing-workspace' }), /available workspace/);
+    await command('app.page', { page: 'dashboard', visible: true });
+    await page.waitForFunction(() => window.resumedPage === 'dashboard', undefined, { timeout: 1500 });
+    await assert.rejects(command('app.page', { page: 'missing-page' }), /available page/);
     await command('app.page', { page: 'controller', visible: true });
     const prepared = await snapshot();
     assert.equal(prepared.preparedPage, 'controller');
     assert.equal(prepared.controller.activeProfile.id, home.controller.activeProfile.id);
-    await command('app.page', { page: 'workspace', visible: true });
+    await command('app.page', { page: 'dashboard', visible: true });
     group('Minimal Home, visibility recovery before the periodic snapshot, rejected page and navigation retry.');
 
     await command('controller.profileCreate', { name: 'Synthetic bridge verification' });

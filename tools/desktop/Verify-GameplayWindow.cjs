@@ -138,7 +138,7 @@ async function closeActiveSession(main, viewer) {
       assert(fs.readFileSync(path.join(initial.settings.appDirectory, 'AccessRelayStudio.dll')).includes('PlaybackFixture'));
     }
     if (shutdown) await prepareShutdown(main, initial);
-    await main.getByRole('button', { name: 'Live Gameplay', exact: true }).click();
+    await main.getByRole('button', { name: 'Capture', exact: true }).click();
     assert.equal(await main.getByRole('button', { name: 'Record training clip' }).count(), 0);
     await main.getByRole('button', { name: 'Detach', exact: true }).click();
     let viewer = await until(() => pages().find(p => p.url().endsWith('?surface=gameplay')));
@@ -193,7 +193,7 @@ async function closeActiveSession(main, viewer) {
       await viewer.getByRole('button', { name: 'Bring back', exact: true }).click();
       await until(() => viewer.isClosed());
       assert.equal((await command(main, 'app.bootstrap')).vision.status.session.running, true, 'Reattachment must preserve the session.');
-      await main.getByRole('button', { name: 'Live Gameplay', exact: true }).click();
+      await main.getByRole('button', { name: 'Capture', exact: true }).click();
       await main.getByRole('img', { name: 'Live gameplay capture' }).waitFor();
       await main.getByRole('button', { name: 'Detach', exact: true }).click();
       viewer = await until(() => pages().find(p => p.url().endsWith('?surface=gameplay')));

@@ -2,11 +2,11 @@ import { expect, test } from '@playwright/test';
 
 test('hardware alerts remain accessible inside an isolating modal without replaying old messages', async ({ page }) => {
   await page.goto('/');
-  await expect(page.getByRole('heading', { name: 'Your workspace', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Dashboard', exact: true })).toBeVisible();
   await page.evaluate(async () => {
     const { previewState, desktop } = await import('/src/api.ts');
     previewState.controller.status = { ...previewState.controller.status, connected: true };
-    await desktop.command('app.page', { page: 'workspace' });
+    await desktop.command('app.page', { page: 'dashboard' });
   });
   await expect(page.getByRole('status', { name: 'Studio status updates' })).toHaveText('Controller connected.');
   await page.getByRole('button', { name: 'Controller', exact: true }).click();
@@ -16,7 +16,7 @@ test('hardware alerts remain accessible inside an isolating modal without replay
   await page.evaluate(async () => {
     const { previewState, desktop } = await import('/src/api.ts');
     previewState.voice.status = { ...previewState.voice.status, error: 'Microphone disconnected.' };
-    await desktop.command('app.page', { page: 'workspace' });
+    await desktop.command('app.page', { page: 'dashboard' });
   });
   await expect(dialog.getByRole('alert', { name: 'Studio errors' })).toHaveText('Microphone disconnected.');
   await expect(page.getByRole('alert', { name: 'Studio errors' })).toHaveCount(1);

@@ -22,6 +22,7 @@ internal sealed class DesktopControllerService : IDesktopModule, IMarketplaceIns
     private FeedbackSettings _feedbackSettings;
     private CoPilotSettings _coPilotSettings;
     private CancellationTokenSource? _outputStart;
+    private readonly CancellationTokenSource _lifetime = new();
     private Task? _outputTask;
     private string _notice = "Ready. Controller output and scripts start only when you turn them on.";
     private bool _disposed;
@@ -134,6 +135,18 @@ internal sealed class DesktopControllerService : IDesktopModule, IMarketplaceIns
         _historyLoad = null;
     }
 
+    internal async Task EnsurePinAsync(GamePackReference? pin, CancellationToken cancellation)
+    {
+        if (pin is null || _disposed) return;
+        while (!_disposed && _history.Any(entry => entry.Id == pin.Id && entry.Version == pin.Version))
+        {
+            var previous = new GamePackInventory(_packs, _packErrors) { Deferred = _history };
+            var resolved = await Task.Run(() => previous.Resolve(cancellation, pin), cancellation);
+            cancellation.ThrowIfCancellationRequested();
+            if (!_disposed && previous.Packs == _packs) ApplyInventory(resolved);
+        }
+    }
+
     internal async Task EnsureHistoryAsync(CancellationToken cancellation)
     {
         while (!_history.IsEmpty && !_disposed)
@@ -192,7 +205,7 @@ internal sealed class DesktopControllerService : IDesktopModule, IMarketplaceIns
         activeProfile = new { _active.Id, _active.Name },
         controls = ControlMap.All.Select(control => new { id = EnumName(control), label = ControlLabel(control), mask = (uint)control }),
         driverAvailable = VirtualMicDriver.IsAvailable,
-        status = GetStatus(workspace: true)
+        status = GetStatus(dashboard: true)
     };
 
     public object GetState() => new
@@ -230,14 +243,14 @@ internal sealed class DesktopControllerService : IDesktopModule, IMarketplaceIns
             maximumLuaScripts = LuaControllerScript.MaxScripts, maximumSourceLength = LuaControllerScript.MaxSourceLength }
     };
 
-    public object GetStatus() => GetStatus(workspace: false);
+    public object GetStatus() => GetStatus(dashboard: false);
 
-    internal object GetStatus(bool workspace)
+    internal object GetStatus(bool dashboard)
     {
         var runtime = _runtime();
         var navigation = runtime?.NavigationStatus;
         // The clock is used to time switch presses only while controller scanning is enabled.
-        if (workspace && navigation is { Enabled: false }) navigation = navigation with { NowMs = 0 };
+        if (dashboard && navigation is { Enabled: false }) navigation = navigation with { NowMs = 0 };
         var sample = runtime?.Latest;
         var recording = runtime?.Recording;
         return new
@@ -247,8 +260,8 @@ internal sealed class DesktopControllerService : IDesktopModule, IMarketplaceIns
             input = sample?.Input.State ?? default, output = sample?.Output ?? default,
             outputActive = runtime?.HasOutput == true, scriptsEnabled = runtime?.ScriptsEnabled == true,
             isStarting = _outputTask is { IsCompleted: false }, outputStatus = sample?.OutputStatus ?? "Controller output is off.",
-            macro = sample?.Macro, meanPollMs = workspace ? null : sample?.MeanPollMs,
-            p95PollMs = workspace ? null : sample?.P95PollMs, p99PollMs = workspace ? null : sample?.P99PollMs,
+            macro = sample?.Macro, meanPollMs = dashboard ? null : sample?.MeanPollMs,
+            p95PollMs = dashboard ? null : sample?.P95PollMs, p99PollMs = dashboard ? null : sample?.P99PollMs,
             paddles = sample?.Input.HeldPaddles ?? PaddleButtons.None, paddlePulse = sample?.PaddlePulse ?? 0,
             lastPaddles = sample?.LastPaddles ?? PaddleButtons.None, supportsEliteKeypad = sample?.Input.IsPaddleInterfacePresent == true,
             visibleControls = sample?.VisibleControls ?? 0,
@@ -475,7 +488,13 @@ internal sealed class DesktopControllerService : IDesktopModule, IMarketplaceIns
                 _notice = args.Flag("enabled") ? "Controller output is connected and mapped scripts are enabled." : "Scripts are paused. Manual controller input still passes through.";
                 break;
             case "profileSelect":
-                RequireEditable(); SelectProfile(_store.Load(args.Id())); break;
+            {
+                RequireEditable(); int revision = _revision;
+                var loaded = _store.Load(args.Id());
+                await EnsurePinAsync(loaded.GamePack, _lifetime.Token);
+                CheckRevision(revision);
+                SelectProfile(loaded); break;
+            }
             case "profileCreate":
                 RequireEditable();
                 var created = StudioProfile.CreateDefault(args.Text("name", "New controller setup").Trim());
@@ -497,7 +516,13 @@ internal sealed class DesktopControllerService : IDesktopModule, IMarketplaceIns
                 RequireEditable(); int revision = _revision;
                 var picker = new FileOpenPicker(_owner); picker.FileTypeFilter.Add(".json");
                 if (await picker.PickSingleFileAsync() is { } file)
-                { CheckRevision(revision); SelectProfile(_store.Import(file.Path)); }
+                {
+                    CheckRevision(revision);
+                    var imported = _store.Import(file.Path);
+                    await EnsurePinAsync(imported.GamePack, _lifetime.Token);
+                    CheckRevision(revision);
+                    SelectProfile(imported);
+                }
                 break;
             }
             case "profileExport":
@@ -739,5 +764,5 @@ internal sealed class DesktopControllerService : IDesktopModule, IMarketplaceIns
     private static string SplitLabel(string value) => System.Text.RegularExpressions.Regex.Replace(value, "(?<=[a-z])(?=[A-Z])", " ");
     public void SetVisible(bool visible) { }
     public DesktopMedia? ReadMedia(string path) => null;
-    public void Dispose() { _disposed = true; _outputStart?.Cancel(); _packOperation?.Cancel(); }
+    public void Dispose() { _disposed = true; _lifetime.Cancel(); _outputStart?.Cancel(); _packOperation?.Cancel(); _lifetime.Dispose(); }
 }

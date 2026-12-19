@@ -10,7 +10,7 @@ test('pack tuning renders a declared schema, creates a separate setup and pauses
       tuning: [{ id: 'press-ms', label: 'Press duration', kind: 'range', minimum: 20, maximum: 500, step: 10, default: 100, choices: [] }],
       presets: [{ name: 'Slow press', values: { 'press-ms': 300 } }],
     } }];
-    await desktop.command('app.page', { page: 'workspace' });
+    await desktop.command('app.page', { page: 'dashboard' });
   });
   await page.getByRole('button', { name: 'Controller', exact: true }).click();
   await page.getByRole('tab', { name: 'Plugins', exact: true }).click();

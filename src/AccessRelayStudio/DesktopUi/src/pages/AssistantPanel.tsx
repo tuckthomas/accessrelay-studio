@@ -35,11 +35,13 @@ export function AssistantPanel({ initial, command }: { initial: any; command: (a
       <p className="subtle">Access starts off each time Studio opens. This connection exposes no raw audio or screenshots and cannot start controllers, capture, speech, or models.</p>
       <Toggle label="Allow configuration drafts" description="You review and apply drafts here; the assistant cannot apply them." checked={drafts} onChange={setDrafts} />
       <Toggle label="Allow offline training workflows" description="Use only datasets and tools you register in Model Training." checked={offline} onChange={setOffline} />
-      <Field label="Access duration">
-        <Select value={minutes} onValueChange={selectionValue => setMinutes(Number(selectionValue))}>
-          {[15, 30, 60].map(value => <SelectOption key={value} value={value}>{value} minutes</SelectOption>)}
-        </Select>
-      </Field>
+      <div className="form-grid">
+        <Field label="Access duration">
+          <Select value={minutes} onValueChange={selectionValue => setMinutes(Number(selectionValue))}>
+            {[15, 30, 60].map(value => <SelectOption key={value} value={value}>{value} minutes</SelectOption>)}
+          </Select>
+        </Field>
+      </div>
       <div className="row">
         <Button active={!!access?.enabled} aria-pressed={undefined} disabled={!panel?.bridgeAvailable} busy={busy === 'assistantConfigure'}
           onClick={() => void run('assistantConfigure', { enabled: true, drafts, offline, minutes })}>
@@ -55,7 +57,7 @@ export function AssistantPanel({ initial, command }: { initial: any; command: (a
           Expires {access.expiresAtUtc ? new Date(access.expiresAtUtc).toLocaleTimeString() : 'soon'}. Drafts: {access.drafts ? 'on' : 'off'}. Offline workflows: {access.offline ? 'on' : 'off'}.
         </StatusText>
       )}
-      <p className="subtle">Renewing access or changing permissions cancels pending drafts and jobs. Stop all also revokes access.</p>
+      <p className="subtle">Renewing access or changing permissions cancels pending drafts and jobs. Stop All also revokes access.</p>
       <Disclosure title="Connect your assistant client">
         <p className="subtle">Open Studio, enable access, then add this stdio configuration to your MCP-compatible client.</p>
         <Textarea aria-label="MCP client configuration" readOnly rows={8} value={panel?.clientConfiguration || 'Available in the installed app.'} spellCheck={false} />

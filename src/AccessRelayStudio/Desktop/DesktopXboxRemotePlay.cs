@@ -107,6 +107,7 @@ internal sealed partial class DesktopVisionService
         return new
         {
             direct = state.Direct, signedIn = state.SignedIn, consoles = state.Consoles, consoleId = state.Selected,
+            hasSavedConsole = _selection.HasSavedChoice,
             discovering = state.Discovering, lastDiscovery = state.LastDiscovery?.ToString("g"),
             signInCode = state.Prompt?.Code, verificationPage = state.Prompt?.VerificationUri.AbsoluteUri,
             connected = state.Connected, controllerConnected = state.Controller, closing = state.Closing,
@@ -348,12 +349,16 @@ internal sealed partial class DesktopVisionService
             case "xboxConnect":
                 Core.BenchmarkTrace.Record("xbox.connect");
                 if (_xbox is { Stopping: false, Peer: not null } && _xboxPlayer is { } current) { current.Show(); return; }
-                string selected = _console?.Id ?? throw new InvalidOperationException("Choose a console first.");
+                if (!_signedIn) throw new InvalidOperationException("Sign in to Xbox in Capture first.");
+                string? prior = _console?.Id;
                 await DisconnectXboxAsync();
                 if (!FreshList) await RefreshConsolesAsync(ct);
                 ct.ThrowIfCancellationRequested();
-                if (_console?.Id != selected)
-                    throw new InvalidOperationException("That console is no longer available. Choose another console.");
+                string selected = prior is not null
+                    ? (_console?.Id == prior ? prior : throw new InvalidOperationException("That console is no longer available. Choose another console."))
+                    : (_console?.Id ?? throw new InvalidOperationException(_selection.MissingChoice
+                        ? "Your saved Xbox is unavailable. Open Capture to choose another console."
+                        : "Choose a console in Capture first."));
                 var client = await XboxServiceAsync(ct);
                 ct.ThrowIfCancellationRequested();
                 bool resumeController = await OpenXboxPlayerAsync(client, selected, ct);

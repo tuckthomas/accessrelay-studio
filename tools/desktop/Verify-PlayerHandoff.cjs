@@ -56,7 +56,7 @@ const until = async predicate => {
     }
     if (mode === 'restoreEditor') {
       assert(home.vision.xbox.direct && !home.vision.xbox.connected && !home.settings.startupError);
-      await page.getByRole('button', { name: 'Live Gameplay', exact: true }).click();
+      await page.getByRole('button', { name: 'Capture', exact: true }).click();
       await until(async () => {
         const x = await state();
         return x.direct && x.signedIn && !x.discovering && x.consoleId === 'alternative' && !x.connected;
@@ -74,7 +74,7 @@ const until = async predicate => {
         await page.getByRole('combobox', { name, exact: true }).click();
         await page.getByRole('option', { name: value }).click();
       };
-      await button('Live Gameplay').click();
+      await button('Capture').click();
       if (mode === 'picker' || mode === 'addon') {
         const flag = (name, enabled) => {
           const file = path.join(root, 'fixture-' + name);
@@ -206,7 +206,7 @@ const until = async predicate => {
     if (mode === 'connect') {
       assert(!home.vision.xbox.connected && !home.settings.startupError);
       const began = performance.now();
-      await page.getByRole('button', { name: 'Live Gameplay', exact: true }).click();
+      await page.getByRole('button', { name: 'Capture', exact: true }).click();
       await page.getByRole('button', { name: 'Detach', exact: true }).waitFor();
       const opened = performance.now();
       await invoke('vision.captureMode', { id: 'xbox' });
@@ -253,7 +253,7 @@ const until = async predicate => {
       await invoke('vision.start', { loadModel: false });
       await until(async () => (await snapshot()).vision.status.session?.frames > 3);
       if (mode !== 'capture') {
-        const button = page.getByRole('button', { name: 'Stop all', exact: true });
+        const button = page.getByRole('button', { name: 'Stop All', exact: true });
         if (mode === 'editorKey') await button.press('F9');
         else await button.click();
         await until(async () => {

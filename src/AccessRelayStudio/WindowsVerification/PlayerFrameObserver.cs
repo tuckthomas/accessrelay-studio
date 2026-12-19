@@ -14,8 +14,7 @@ internal static class PlayerFrameObserver
     {
         using var host = Process.GetProcessById(checked((int)processId));
         var windows = RemotePlayCapture.EnumerateWindows().Where(w => w.ProcessId == processId).ToArray();
-        // Studio's player is an owned window and is deliberately absent from
-        // the normal source picker. Validate its HWND separately.
+        // Verify both top-level windows belong to the same isolated process.
         var title = new StringBuilder(128);
         if (GetWindowThreadProcessId(hwnd, out uint owner) == 0 || owner != processId ||
             GetWindowText(hwnd, title, title.Capacity) == 0) throw new InvalidOperationException("Wrong player owner.");

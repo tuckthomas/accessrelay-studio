@@ -91,7 +91,7 @@ export function NarrationPanel({ initial, live, command }: {
         <div className="form-grid">
           <Toggle label="Pages and controls" description="Read labels as focus moves, including switch navigation."
             checked={settings.readFocus} disabled={!settings.readStatus} onChange={readFocus => update({ readFocus })} />
-          <Toggle label="Status updates" description="Announce changes to the controller, voice, and Live Gameplay."
+          <Toggle label="Status updates" description="Announce changes to the controller, voice, and Capture."
             checked={settings.readStatus} disabled={!settings.readFocus} onChange={readStatus => update({ readStatus })} />
         </div>
         {(!settings.readFocus || !settings.readStatus) && (

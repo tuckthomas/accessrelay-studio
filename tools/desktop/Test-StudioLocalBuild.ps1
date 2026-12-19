@@ -1,0 +1,150 @@
+#Requires -Version 7.5
+# Run on Windows with PowerShell 7.5+. No real installation or enrollment is modified.
+$ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot '../../scripts/StudioLocal.ps1')
+
+function Assert-Rejected([scriptblock]$Action, [string]$Pattern) {
+    try { & $Action }
+    catch {
+        if ($_.Exception.Message -match $Pattern) { return }
+        throw
+    }
+    throw "Expected rejection matching $Pattern."
+}
+
+$parent = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../artifacts'))
+$root = Join-Path $parent ('studio-test-' + [guid]::NewGuid().ToString('N'))
+[void](New-Item -Path $root -ItemType Directory)
+try {
+    $source = Join-Path $root 'checkout'
+    $install = Join-Path $root 'beta'
+    $stage = Join-Path $root 'stage'
+    foreach ($folder in $source, $install, $stage) { [void][IO.Directory]::CreateDirectory($folder) }
+    & git -C $source init --quiet
+    $file = Join-Path $source 'App.cs'
+    Set-Content -LiteralPath $file 'original'
+    & git -C $source add App.cs
+    & git -C $source -c user.name=Test -c user.email=test@example.invalid -c commit.gpgSign=false commit --quiet -m fixture
+    if ($LASTEXITCODE) { throw 'Could not create isolated source fixture.' }
+    $initial = Get-StudioSourceState $source
+    Set-Content -LiteralPath $file 'staged'
+    & git -C $source add App.cs
+    $staged = Get-StudioSourceState $source
+    Set-Content -LiteralPath $file 'modified'
+    $first = Get-StudioSourceState $source
+    Set-Content -LiteralPath $file 'modified again'
+    $second = Get-StudioSourceState $source
+    Set-Content -LiteralPath (Join-Path $source 'New component.tsx') 'new'
+    $untracked = Get-StudioSourceState $source
+    Remove-Item -LiteralPath $file
+    $removed = Get-StudioSourceState $source
+    $states = $initial, $staged, $first, $second, $untracked, $removed
+    if (($states.Hash | Sort-Object -Unique).Count -ne $states.Count) { throw 'Missed a source change.' }
+    Assert-Rejected { Assert-StudioUnchanged $source $untracked } 'changed during'
+    Write-Host 'Verified committed, staged, unstaged, repeated, new and deleted inputs.'
+
+    $app = 'AccessRelayStudio.exe'
+    Set-Content -LiteralPath (Join-Path $install $app) 'old host'
+    $enrollment = @{ Install = $install; Source = $source }
+    Assert-StudioTarget $enrollment $source $install @($stage)
+    Assert-Rejected { Assert-StudioTarget $enrollment $stage $install @() } 'bound to'
+    Assert-Rejected { Assert-StudioTarget $enrollment $source $stage @() } 'second beta'
+    $run = Join-Path $root 'Run'
+    [void](New-Item -Path $run -ItemType Junction -Target $install)
+    try {
+        Assert-StudioTarget $enrollment $source $run @()
+        Assert-Rejected { Assert-StudioTarget $enrollment $source $install @("$run\DesktopUi") } 'direct output'
+    } finally { Remove-Item -LiteralPath $run }
+    foreach ($path in '..\other','C:\file','\root','InstalledPacks\pack.json','RemotePlay\GStreamer\plugin.dll',
+        'VirtualMicrophone\AccessRelay.VirtualMicUsbId.txt','DialogueSeparation\model.onnx','Profiles\user') {
+        Assert-Rejected { Get-StudioAppPath $install $path } 'unexpected local'
+    }
+    $link = Join-Path $install 'Assets'
+    [void](New-Item -Path $link -ItemType Junction -Target $source)
+    try { Assert-Rejected { Get-StudioAppPath $install 'Assets\logo.png' } 'linked' }
+    finally { Remove-Item -LiteralPath $link }
+    Write-Host 'Verified checkout, shortcut, alternate output, data and junction protections.'
+
+    [void][IO.Directory]::CreateDirectory((Join-Path $stage 'DesktopUi/assets'))
+    Set-Content -LiteralPath (Join-Path $stage 'DesktopUi/index.html') '<script src="./assets/app.js"></script><link href="./assets/style.css">'
+    $entries = @{ 'DesktopUi\index.html' = 1; 'DesktopUi\preferences.html' = 1; 'DesktopUi\assets\style.css' = 1 }
+    Assert-Rejected { Assert-StudioInterface $stage $entries } 'missing Studio asset'
+    $entries['DesktopUi\assets\app.js'] = 1
+    Assert-StudioInterface $stage $entries
+    Write-Host 'Verified that stale entry-page references fail.'
+
+    $library = Join-Path $install 'App.dll'
+    $extra = Join-Path $install 'Added.dll'
+    [void][IO.Directory]::CreateDirectory((Join-Path $install 'DesktopUi/assets'))
+    $retired = Join-Path $install 'DesktopUi/assets/index-AAAAAAAA.js'
+    Set-Content -LiteralPath $retired 'old'
+    Set-Content -LiteralPath (Join-Path $stage 'DesktopUi/assets/index-BBBBBBBB.js') 'current'
+    Set-Content -LiteralPath (Join-Path $install 'DesktopUi/assets/other-AAAAAAAA.js') 'unrelated'
+    Set-Content -LiteralPath $library 'existing'
+    foreach ($name in $app, 'App.dll', 'Added.dll', 'AccessRelayStudio.dll','AccessRelayStudio.Engine.dll',
+        'AccessRelayStudio.Application.dll','AccessRelayStudio.Runtime.dll','AccessRelayUpdater.exe',
+        'Mcp\AccessRelayStudio.Mcp.dll','Scene\Viewer\viewer.bundle.js','coreclr.dll','Microsoft.ui.xaml.dll',
+        'DesktopUi\preferences.html','DesktopUi\assets\app.js','DesktopUi\assets\style.css','diagnostics-contact.txt') {
+        [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName((Join-Path $stage $name)))
+        Set-Content -LiteralPath (Join-Path $stage $name) 'new'
+    }
+    $payload = Get-StudioPayload $stage $install
+    $files = $payload.Files
+    $changes = $payload.Changes
+    Assert-Rejected {
+        Install-StudioPayload $install $stage (Join-Path $root 'fail') $payload { throw 'deliberate verification failure' }
+    } 'deliberate verification failure'
+    if ([IO.File]::Exists($extra) -or ![IO.File]::Exists($retired) -or (Get-StudioFileHash $library) -ne $changes['App.dll'] -or
+        (Get-StudioFileHash (Join-Path $install $app)) -ne $changes[$app]) { throw 'Failed to restore original files.' }
+    $busy = [IO.File]::Open($library,'Open','ReadWrite','None')
+    try {
+        Assert-Rejected { Install-StudioPayload $install $stage (Join-Path $root 'locked') $payload {} } 'used by another process|being used|access'
+    } finally { $busy.Dispose() }
+    if ([IO.File]::Exists($extra)) { throw 'A partial install survived a locked file.' }
+    Install-StudioPayload $install $stage (Join-Path $root 'ok') $payload {}
+    if ([IO.File]::Exists($retired) -or ![IO.File]::Exists((Join-Path $install 'DesktopUi/assets/other-AAAAAAAA.js'))) {
+        throw 'Unexpected Vite asset retirement.'
+    }
+    foreach ($key in $files.Keys) {
+        if ((Get-StudioFileHash (Join-Path $install $key)) -cne $files[$key]) { throw "Wrong contents for $key." }
+    }
+    Write-Host 'Verified rollback on locked files and verification failure, then a complete install.'
+    if (Test-Path -LiteralPath (Join-Path $install 'diagnostics-contact.txt')) { throw 'Overwrote private configuration.' }
+    $receipt = $files | ConvertTo-Json | ConvertFrom-Json -AsHashtable
+    $interface = Join-Path $stage 'DesktopUi'
+    Assert-StudioFiles $install $receipt $interface
+    Set-Content -LiteralPath (Join-Path $install 'DesktopUi/assets/app.js') 'stale'
+    Assert-Rejected { Assert-StudioFiles $install $receipt $interface } 'differs from the build'
+    Set-Content -LiteralPath (Join-Path $stage 'DesktopUi/assets/style.css') 'edited'
+    Assert-Rejected { Assert-StudioFiles $stage $receipt $interface -Staged } 'stale Studio UI'
+    Write-Host 'Verified Windows filename casing, private configuration, changed bundle and installed file drift.'
+
+    # Exercise the real MSBuild item declarations without calling a publisher or using a real enrollment.
+    $project = [xml](Get-Content -LiteralPath (Join-Path $PSScriptRoot '../../src/AccessRelayStudio/AccessRelayStudio.csproj') -Raw)
+    $refresh = $project.SelectSingleNode("/Project/Target[@Name='SyncLocalStudio']/ItemGroup")
+    $initial = $project.SelectSingleNode("/Project/ItemGroup/Content[@StudioUiBundle='true']")
+    $dist = Join-Path $root 'DesktopUi/dist/assets'
+    [void][IO.Directory]::CreateDirectory($dist)
+    Set-Content -LiteralPath (Join-Path $dist 'new.js') 'new'
+    $probe = Join-Path $root 'Bundle.proj'
+    @"
+<Project>
+  <ItemGroup>
+    <Content Include="Assets\logo.png" TargetPath="Assets\logo.png" />
+    <Content Include="DesktopUi\dist\assets\old.js" StudioUiBundle="true" />
+    $($initial.OuterXml)
+  </ItemGroup>
+  <Target Name="Refresh">$($refresh.OuterXml)</Target>
+</Project>
+"@ | Set-Content -LiteralPath $probe
+    $result = & dotnet msbuild $probe -nologo -t:Refresh -getItem:Content
+    if ($LASTEXITCODE) { throw 'Could not evaluate the Studio asset list.' }
+    $items = ($result | ConvertFrom-Json).Items.Content
+    if ($items.Count -ne 2 -or 'DesktopUi\assets\new.js' -notin $items.TargetPath -or 'Assets\logo.png' -notin $items.TargetPath) {
+        throw 'The Windows build lost the new UI chunk or included stale or unrelated files.'
+    }
+    Write-Host 'Verified the native project picks up new Vite chunks and their output paths.'
+} finally {
+    if ([IO.Path]::GetDirectoryName($root) -eq $parent -and [IO.Path]::GetFileName($root) -cmatch '^studio-test-[a-f0-9]{32}$' -and
+        (Resolve-StudioPath $root) -eq $root) { Remove-Item -LiteralPath $root -Recurse -Force }
+}

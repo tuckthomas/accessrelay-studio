@@ -122,7 +122,7 @@ export function VoiceEffectsPanel({ settings, disabled, update }: Props) {
           {fx.lowCutHz > 0 && slider('lowCutHz', 'Low cut frequency', 20, 400, 1, 'Hz')}
         </div>
         <div className="voice-effect-card" data-active={fx.humHz > 0}>
-          <Field label="Hum reduction">
+          <Field label="Hum reduction" className="voice-hum-field">
             <Select value={fx.humHz} disabled={disabled} onValueChange={selectionValue => set('humHz', Number(selectionValue))}>
               <SelectOption value="0">Off</SelectOption>
               <SelectOption value="50">50 Hz</SelectOption>

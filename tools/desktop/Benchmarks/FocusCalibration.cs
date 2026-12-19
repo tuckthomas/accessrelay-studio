@@ -83,7 +83,7 @@ internal static partial class WindowsObserver
                 {
                     run.Failure = GetForegroundWindow() != window ? "interrupted-foreground" :
                         GetAncestor(WindowFromPoint(new() { X = x, Y = y }), 2) != window ? "interrupted-covered" :
-                        first.Current.Name != "Workspace" ? "interrupted-label" : "interrupted-controls";
+                        first.Current.Name != "Dashboard" ? "interrupted-label" : "interrupted-controls";
                     return;
                 }
                 for (int n = 0; n < 100 && (!first.Current.HasKeyboardFocus || Outline(window, next)); n++) Thread.Sleep(10);

@@ -6,7 +6,7 @@ workloads below include input and require a dedicated test desktop.
 
 Run from the repo root in an interactive Windows x64 session with .NET 10 and
 PowerShell 7.5 or newer. Keep the foreground clear. The Studio observer clicks
-the verified Workspace button, restores the pointer if it has not moved, sends
+the verified Dashboard button, restores the pointer if it has not moved, sends
 Tab, checks keyboard focus and samples a pixel on the Controller focus outline.
 Interrupted focus or missing content invalidates the interaction. A resident
 process prevents a clean shutdown result. The observer requests an ordinary
@@ -70,7 +70,7 @@ documents the local overlay conflict and the scope of its correction.
 
 ### Observe an already open installation
 
-Leave full Studio visible on Workspace with one instance running. Use this
+Leave full Studio visible on Dashboard with one instance running. Use this
 separate command for a normal profile after first-run work settles.
 
 ```powershell
@@ -580,14 +580,23 @@ $hostFile = "$local/Run/AccessRelayStudio.exe"
 ```
 
 For the player overlay, run the fixture from an isolated profile. Leave
-its windows alone during scripted input. The optional observer saves
-BMPs of the synthetic player only, including the narrow and full-screen
+its windows alone during scripted input. The overlay case checks native
+caption hit targets, maximize and restore, and the return from full screen
+to both maximized and resized windows. The optional observer saves BMPs
+of the synthetic player only, including the narrow, maximized and full-screen
 states. Omit `-FrameObserver` to skip images. The buttons case simulates
 foreground and background states and supplies controller samples to the
 real runtime. The separate `controller` case needs a physical gamepad.
 It checks detection with controller output still off.
 
+On a Windows 11 desktop with Explorer, the optional `taskbar` case briefly
+shows the two fixture buttons. It checks their separate shell identities,
+independent minimize and restore, full screen, closing and reconnecting.
+The fixture windows stay transparent. The test reads the two buttons
+through UI Automation and sends commands only to the fixture windows.
+
 ```powershell
+./tools/desktop/Verify-PlayerHandoff.ps1 -Studio $hostFile -GStreamerRoot $gst -Cases taskbar
 ./tools/desktop/Verify-PlayerHandoff.ps1 -Studio $hostFile -GStreamerRoot $gst -Cases overlay,buttons -FrameObserver $helper
 ./tools/desktop/Verify-PlayerHandoff.ps1 -Studio $hostFile -GStreamerRoot $gst -Cases controller
 $env:GSTREAMER_1_0_ROOT_MSVC_X86_64 = $gst

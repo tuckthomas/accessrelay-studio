@@ -41,7 +41,7 @@ function ReportContents({ json }: { json: string }) {
   ];
   return <div className="stack">
     <KeyValueList items={items} />
-    {data.firstFrameMs != null && <p className="subtle">This timer starts inside Studio and stops when Workspace first renders. Windows launch time and the wait for controls to respond can differ.</p>}
+    {data.firstFrameMs != null && <p className="subtle">This timer starts inside Studio and stops when Dashboard first renders. Windows launch time and the wait for controls to respond can differ.</p>}
     <Disclosure title="View exact report (JSON)">
       <pre className="diagnostic-preview" tabIndex={0} aria-label="Report contents">{json}</pre>
     </Disclosure>

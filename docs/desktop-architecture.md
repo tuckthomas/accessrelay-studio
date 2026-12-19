@@ -43,7 +43,7 @@ Verification mode suppresses automatic updates. The Add-Ons page also
 uses descriptors from successfully activated local implementations, so an
 installed workspace remains available while the catalog is loading or offline.
 
-Live Gameplay, Model Training and a game add-on share one console selection.
+Capture, Model Training and a game add-on share one console selection.
 Opening any of them can retry a failed lookup in direct Xbox mode. Only the
 Connect action starts playback. The add-on uses the same lazy React host as
 its integration tests. It loads the training and preview controls on demand.
@@ -73,7 +73,7 @@ and omits poll jitter and the disabled switch clock. Enabled switch events,
 connection changes, session state and errors still propagate. Full refreshes
 for the current view continue at five seconds. The WebView reports when
 the resource meters enter or leave the viewport and when the card receives
-keyboard focus. The host checks that Workspace is visible and monitoring
+keyboard focus. The host checks that Dashboard is visible and monitoring
 is enabled before collecting readings. Scrolling away leaves the saved
 preference intact. CPU, memory and GPU charts sample once per second.
 The host reads its own working set and private commit through
@@ -107,7 +107,7 @@ the control. Active media requests, an auxiliary viewer, drafts, training
 and migration are among the reasons to retain it. The ongoing player and
 input belong to the desktop host throughout.
 
-A Live Gameplay preview can receive a read-only WebView2 shared buffer.
+A Capture preview can receive a read-only WebView2 shared buffer.
 The canvas releases each mapping after drawing. A pending delivery can
 still release its buffer when the view unmounts. The main and detached views have separate delivery state.
 If the feature is unavailable or the canvas context is lost, the view uses

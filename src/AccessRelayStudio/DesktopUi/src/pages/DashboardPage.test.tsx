@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { WorkspacePage } from './WorkspacePage';
+import { DashboardPage } from './DashboardPage';
 import { previewState } from '../api';
 
 afterEach(cleanup);
@@ -26,7 +26,7 @@ describe('dashboard controls and resource use', () => {
       disconnect = disconnect;
     });
     try {
-      const view = render(<WorkspacePage {...props} />);
+      const view = render(<DashboardPage {...props} />);
       intersect(0);
       expect(props.command).not.toHaveBeenCalled();
       const toggle = screen.getByRole('button', { name: 'Resource monitoring' });
@@ -41,7 +41,7 @@ describe('dashboard controls and resource use', () => {
       intersect(.5);
       expect(props.command).toHaveBeenCalledTimes(3);
       props.state.settings.resourceMonitoringEnabled = false;
-      view.rerender(<WorkspacePage {...props} />);
+      view.rerender(<DashboardPage {...props} />);
       expect(disconnect).toHaveBeenCalledTimes(1);
       expect(props.command).toHaveBeenLastCalledWith('app.resourceVisibility', { visible: false });
       intersect(1);
@@ -55,25 +55,69 @@ describe('dashboard controls and resource use', () => {
     vi.stubGlobal('chrome', { webview: {} });
     vi.stubGlobal('IntersectionObserver', undefined);
     try {
-      const view = render(<WorkspacePage {...props} />);
+      const view = render(<DashboardPage {...props} />);
       expect(props.command).toHaveBeenCalledWith('app.resourceVisibility', { visible: true });
       view.unmount();
       expect(props.command).toHaveBeenLastCalledWith('app.resourceVisibility', { visible: false });
     } finally { vi.unstubAllGlobals(); }
   });
   it('opens without starting features and removes the requested filler', () => {
-    const props = fixture(); render(<WorkspacePage {...props} />);
+    const props = fixture(); render(<DashboardPage {...props} />);
     expect(props.command).not.toHaveBeenCalled();
-    for (const name of ['Controller output', 'Live Gameplay capture', 'Voice processing']) expect(screen.getByRole('button', { name: new RegExp(`^${name}: Off$`) }).getAttribute('data-state')).toBe('off');
-    for (const name of ['Controller output', 'Live Gameplay capture', 'Voice processing']) expect(screen.getByRole('button', { name: new RegExp(`^${name}: Off$`) }).getAttribute('aria-pressed')).toBe('false');
+    expect(screen.getByRole('button', { name: 'Controller output: Off' }).getAttribute('data-state')).toBe('off');
+    expect(screen.getByRole('button', { name: 'Capture: Play' }).getAttribute('data-state')).toBe('off');
+    expect(screen.getByRole('button', { name: 'Voice processing: Off' }).getAttribute('data-state')).toBe('off');
+    expect(screen.getByRole('button', { name: 'Controller output: Off' }).getAttribute('aria-pressed')).toBe('false');
+    expect(screen.getByRole('button', { name: 'Capture: Play' }).getAttribute('aria-pressed')).toBe('false');
+    expect(screen.getByRole('button', { name: 'Voice processing: Off' }).getAttribute('aria-pressed')).toBe('false');
+    expect(screen.queryByRole('button', { name: 'Stop All' })).toBeNull();
     expect(screen.queryByText('Everything has its own space.')).toBeNull();
     expect(screen.queryByText('Your PC is the workspace.')).toBeNull();
+    expect(screen.queryByText('Pick up where you need to')).toBeNull();
+    expect(screen.queryByText('Make the controls yours')).toBeNull();
+  });
+  it('opens each feature page from its Controls card action', () => {
+    const props = fixture(); render(<DashboardPage {...props} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Open Controller' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Open Capture' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Open Voice' }));
+    expect(props.navigate.mock.calls).toEqual([['controller'], ['vision'], ['voice']]);
+  });
+  it('shows Stop All only when at least one control or player session is active', () => {
+    const props = fixture();
+    const view = render(<DashboardPage {...props} />);
+    expect(screen.queryByRole('button', { name: 'Stop All' })).toBeNull();
+    props.status.vision = { ...props.status.vision, xbox: { direct: true, signedIn: true, hasSavedConsole: true, connected: true } };
+    view.rerender(<DashboardPage {...props} />);
+    const stopAll = screen.getByRole('button', { name: 'Stop All' });
+    expect(stopAll.getAttribute('aria-keyshortcuts')).toBe('F9');
+  });
+  it('launches, cancels, and disconnects a saved Direct Xbox player with the Play button', async () => {
+    const props = fixture();
+    props.status.vision = { ...props.status.vision, selectedSourceId: '', xbox: { direct: true, signedIn: true, hasSavedConsole: true, connected: false, discovering: false } };
+    const view = render(<DashboardPage {...props} />);
+    const play = screen.getByRole('button', { name: 'Capture: Play' }) as HTMLButtonElement;
+    expect(play.disabled).toBe(false);
+    expect(screen.getByText('Ready to launch your saved Xbox console.')).toBeTruthy();
+    fireEvent.click(play);
+    await waitFor(() => expect(props.command).toHaveBeenCalledWith('vision.xboxConnect'));
+
+    props.status.vision.xbox = { direct: true, signedIn: true, hasSavedConsole: true, connected: false, discovering: true };
+    view.rerender(<DashboardPage {...props} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Capture: Cancel' }));
+    await waitFor(() => expect(props.command).toHaveBeenCalledWith('vision.xboxCancel'));
+
+    props.status.vision.xbox = { direct: true, signedIn: true, hasSavedConsole: true, connected: true, discovering: false };
+    view.rerender(<DashboardPage {...props} />);
+    expect(screen.getByText('Xbox Remote Play is open')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Capture: On' }));
+    await waitFor(() => expect(props.command).toHaveBeenCalledWith('vision.xboxDisconnect'));
   });
   it('starts the chosen feature, includes mapped scripts for the controller, and never arms vision', async () => {
-    const props = fixture(); render(<WorkspacePage {...props} />);
+    const props = fixture(); render(<DashboardPage {...props} />);
     fireEvent.click(screen.getByRole('button', { name: /^Controller output:/ }));
     await waitFor(() => expect(props.command).toHaveBeenCalledWith('controller.scriptsSet', { enabled: true }));
-    fireEvent.click(screen.getByRole('button', { name: /^Live Gameplay capture:/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^Capture:/ }));
     await waitFor(() => expect(props.command).toHaveBeenCalledWith('vision.start', { loadModel: false }));
     fireEvent.click(screen.getByRole('button', { name: /^Voice processing:/ }));
     await waitFor(() => expect(props.command).toHaveBeenCalledWith('voice.start', undefined));
@@ -83,35 +127,54 @@ describe('dashboard controls and resource use', () => {
     const props = fixture(); props.status.controller = { ...props.status.controller, connected: false, outputActive: true };
     props.state.vision.selectedSourceId = ''; props.status.vision = { session: { running: true }, training: { isRecording: true } };
     props.state.voice.devices.microphones = []; props.status.voice = { ...props.status.voice, isRunning: true };
-    render(<WorkspacePage {...props} />);
-    for (const name of ['Controller output', 'Live Gameplay capture', 'Voice processing']) expect(screen.getByRole('button', { name: new RegExp(`^${name}: On$`) }).getAttribute('data-state')).toBe('on');
-    for (const name of ['Controller output', 'Live Gameplay capture', 'Voice processing']) fireEvent.click(screen.getByRole('button', { name: new RegExp(`^${name}: On$`) }));
+    render(<DashboardPage {...props} />);
+    for (const name of ['Controller output', 'Capture', 'Voice processing']) expect(screen.getByRole('button', { name: new RegExp(`^${name}: On$`) }).getAttribute('data-state')).toBe('on');
+    for (const name of ['Controller output', 'Capture', 'Voice processing']) fireEvent.click(screen.getByRole('button', { name: new RegExp(`^${name}: On$`) }));
     await waitFor(() => expect(props.command.mock.calls.map(([method]) => method).sort()).toEqual(['controller.outputStop', 'vision.stop', 'voice.stop']));
   });
   it('keeps cancellation available while voice startup is pending', async () => {
     const props = fixture(); let finish!: () => void;
     const starting = new Promise<void>(resolve => { finish = resolve; });
     props.command.mockImplementation((method: string) => method === 'voice.start' ? starting : Promise.resolve(null));
-    render(<WorkspacePage {...props} />);
+    render(<DashboardPage {...props} />);
     const toggle = screen.getByRole('button', { name: /^Voice processing:/ });
     fireEvent.click(toggle); expect(toggle.textContent).toContain('Cancel'); expect((toggle as HTMLButtonElement).disabled).toBe(false);
     fireEvent.click(toggle); await waitFor(() => expect(props.command).toHaveBeenCalledWith('voice.stop', undefined));
     await act(async () => { finish(); await starting; });
     expect(toggle.getAttribute('aria-pressed')).toBe('false');
   });
-  it('explains incomplete setup and keeps closed sources from starting capture', () => {
+  it('offers enabled Setup navigation buttons instead of Unavailable when devices or sources are missing', () => {
     const props = fixture(); props.status.controller.connected = false; props.status.vision.selectedSourceId = ''; props.state.voice.devices.microphones = [];
-    render(<WorkspacePage {...props} />);
-    for (const name of ['Controller output', 'Live Gameplay capture', 'Voice processing']) expect((screen.getByRole('button', { name: new RegExp(`^${name}: Unavailable$`) }) as HTMLButtonElement).disabled).toBe(true);
+    render(<DashboardPage {...props} />);
+    const connect = screen.getByRole('button', { name: 'Connect controller' }) as HTMLButtonElement;
+    const captureSetup = screen.getByRole('button', { name: 'Capture: Setup' }) as HTMLButtonElement;
+    const voiceSetup = screen.getByRole('button', { name: 'Voice: Setup' }) as HTMLButtonElement;
+    expect(connect.disabled).toBe(false);
+    expect(captureSetup.disabled).toBe(false);
+    expect(voiceSetup.disabled).toBe(false);
+    expect(screen.queryByRole('button', { name: /Unavailable$/ })).toBeNull();
+    fireEvent.click(connect);
+    fireEvent.click(captureSetup);
+    fireEvent.click(voiceSetup);
+    expect(props.navigate.mock.calls).toEqual([['controller'], ['vision'], ['voice']]);
+    expect(props.command).not.toHaveBeenCalled();
     expect(screen.getByText('Connect a gamepad in Controller.')).toBeTruthy();
-    expect(screen.getByText('Choose a gameplay window in Live Gameplay.')).toBeTruthy();
+    expect(screen.getByText('Choose a gameplay window in Capture.')).toBeTruthy();
     expect(screen.getByText('Choose a microphone in Voice.')).toBeTruthy();
   });
+  it('keeps Unavailable disabled when Capture or Voice is genuinely busy', () => {
+    const props = fixture();
+    props.status.vision = { busy: true };
+    props.status.voice = { ...props.status.voice, busy: true, isStarting: false };
+    render(<DashboardPage {...props} />);
+    expect((screen.getByRole('button', { name: 'Capture: Unavailable' }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole('button', { name: 'Voice processing: Unavailable' }) as HTMLButtonElement).disabled).toBe(true);
+  });
   it('turns off native sampling, waits for confirmed state, and hides the readings', async () => {
-    const props = fixture(); const { rerender } = render(<WorkspacePage {...props} />);
+    const props = fixture(); const { rerender } = render(<DashboardPage {...props} />);
     fireEvent.click(screen.getByRole('button', { name: 'Resource monitoring' }));
     await waitFor(() => expect(props.command).toHaveBeenCalledWith('app.resourceMonitoringSet', { enabled: false }));
-    props.state.settings.resourceMonitoringEnabled = false; rerender(<WorkspacePage {...props} />);
+    props.state.settings.resourceMonitoringEnabled = false; rerender(<DashboardPage {...props} />);
     expect(screen.getByRole('button', { name: 'Resource monitoring' }).getAttribute('aria-pressed')).toBe('false');
     expect(screen.getByText('Monitoring is off. Resource polling and GPU counters are stopped.')).toBeTruthy();
     expect(screen.queryByText('System RAM')).toBeNull();
@@ -122,7 +185,7 @@ describe('dashboard controls and resource use', () => {
     const props = fixture(); props.status.system = { cpuPercent: 12.5, memoryUsedBytes: 8 * 1024 ** 3, memoryTotalBytes: 16 * 1024 ** 3,
       gpuPercent: null, appCpuPercent: 1.5, appMemoryBytes: 256 * 1024 ** 2, appPrivateBytes: 300 * 1024 ** 2, appThreadCount: 24,
       logicalProcessors: 8, sampledAtUtc: '2026-11-12T13:00:00Z', history: [{ cpuPercent: 10 }, { cpuPercent: 12.5 }] };
-    render(<WorkspacePage {...props} />);
+    render(<DashboardPage {...props} />);
     expect(screen.getByText('8.00 GiB')).toBeTruthy(); expect(screen.getByText('256 MiB')).toBeTruthy();
     expect(screen.getByRole('meter', { name: 'System RAM used' }).getAttribute('aria-valuenow')).toBe('50');
     expect(screen.getByText('Average 11.3% · Peak 12.5%')).toBeTruthy();

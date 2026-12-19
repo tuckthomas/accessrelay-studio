@@ -54,9 +54,9 @@
   --button-subtle-hover: var(--hover);
   --button-subtle-border: transparent;
   --button-subtle-text: #173b54;
-  --button-disabled-bg: #dbe6ef;
-  --button-disabled-border: #6b8599;
-  --button-disabled-text: #344d61;
+  --button-disabled-bg: #e8ecef;
+  --button-disabled-border: #7d8a93;
+  --button-disabled-text: #4d5a63;
   --focus: #276c55;
   --hover: #e0e8ec;
   --selected: #d5e9e1;
@@ -151,9 +151,9 @@
   --button-subtle-hover: var(--hover);
   --button-subtle-border: transparent;
   --button-subtle-text: #edf3f8;
-  --button-disabled-bg: #1e2d3a;
-  --button-disabled-border: #5e798e;
-  --button-disabled-text: #9db4c6;
+  --button-disabled-bg: #232d36;
+  --button-disabled-border: #6b7a86;
+  --button-disabled-text: #a6b2bc;
   --focus: #98f9c3;
   --hover: #2b3b48;
   --selected: #244b3c;

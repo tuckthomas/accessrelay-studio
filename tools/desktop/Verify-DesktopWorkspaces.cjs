@@ -65,7 +65,7 @@ async function verifyRecovery(page, home, appDirectory) {
     assert.deepEqual(await page.evaluate(() => [innerWidth, innerHeight, devicePixelRatio,
       matchMedia('(forced-colors: active)').matches, matchMedia('(prefers-reduced-motion: reduce)').matches]),
       [800, 600, 2, true, true]);
-    await page.getByRole('button', { name: 'Workspace', exact: true }).focus();
+    await page.getByRole('button', { name: 'Dashboard', exact: true }).focus();
     assert(await page.evaluate(() => document.hasFocus() && !document.hidden), 'Keep verification Studio in front.');
     await page.keyboard.press('F8');
     await target.waitFor();
@@ -73,7 +73,7 @@ async function verifyRecovery(page, home, appDirectory) {
     const retry = page.getByRole('button', { name: 'Try opening this workspace again' });
     await retry.waitFor();
     assert.equal(await page.getByText('Your microphone', { exact: true }).count(), 0);
-    const stepsToStop = await select('Stop all');
+    const stepsToStop = await select('Stop All');
     await confirmation.waitFor({ state: 'attached' });
     await target.waitFor({ state: 'detached' });
     console.log(JSON.stringify({ stepsToVoice, stepsToStop, acknowledged: true }));
@@ -121,7 +121,7 @@ async function verifyRecovery(page, home, appDirectory) {
     } while (!page && Date.now() < deadline);
     assert(page, 'Studio workspace was unavailable');
     page.setDefaultTimeout(10000);
-    const home = page.getByRole('heading', { name: 'Your workspace' });
+    const home = page.getByRole('heading', { name: 'Dashboard' });
     await home.waitFor();
     const { directory, trace, appDirectory, addonTitle } = await page.evaluate(() => new Promise((resolve, reject) => {
       const bridge = window.chrome.webview, id = crypto.randomUUID();
@@ -185,13 +185,13 @@ async function verifyRecovery(page, home, appDirectory) {
     assert(!navigation.editorRequested && navigation.scripts > 0);
     console.log(JSON.stringify({ navigation, traceMicroseconds: timing }));
     await page.emulateMedia({ forcedColors: 'active', reducedMotion: 'reduce' });
-    await button('Workspace').focus();
+    await button('Dashboard').focus();
     await page.keyboard.press('Tab');
     assert(await button('Controller').evaluate(b => document.activeElement === b && b.matches(':focus-visible')));
     await page.keyboard.press('Enter');
     const viewer = page.frameLocator('iframe.controller-scene').getByRole('button', { name: 'Reset rotation and zoom' });
     await viewer.waitFor();
-    await button('Workspace').click();
+    await button('Dashboard').click();
     await page.locator('iframe.controller-scene').waitFor({ state: 'detached' });
     await page.emulateMedia({ forcedColors: 'none', reducedMotion: 'no-preference' });
     assert(addonTitle, 'Include an installed add-on in this workspace fixture.');
@@ -204,18 +204,18 @@ async function verifyRecovery(page, home, appDirectory) {
       assert(await page.evaluate(() => performance.getEntriesByType('resource').some(r => r.name.startsWith('https://plugins.accessrelay.test/'))));
     });
     await button('Back to Add-Ons').click();
-    await visit('Live Gameplay', () => button('Detach').waitFor());
+    await visit('Capture', () => button('Detach').waitFor());
     await visit('Model Training', () => page.getByText('Training plugin', { exact: true }).first().waitFor());
     await visit('Voice', () => page.getByText('Your microphone', { exact: true }).first().waitFor());
     await visit('Settings', () => button('Switch navigation').waitFor());
-    await visit('Workspace', () => home.waitFor());
+    await visit('Dashboard', () => home.waitFor());
     console.log(JSON.stringify({ visits }));
     const samples = [];
     for (let i = 0; i <= 20; i++) {
       if (i) {
         await button('Controller').click();
         await viewer.waitFor();
-        await button('Workspace').click();
+        await button('Dashboard').click();
         await page.locator('iframe.controller-scene').waitFor({ state: 'detached' });
         await home.waitFor();
       }
@@ -224,7 +224,7 @@ async function verifyRecovery(page, home, appDirectory) {
         samples.push({ visits: i, ...await metrics() });
       }
     }
-    await button('Stop all').click();
+    await page.keyboard.press('F9');
     if (process.argv.includes('--traffic')) {
       const counters = () => page.evaluate(() => new Promise((resolve, reject) => {
         const bridge = window.chrome.webview, id = crypto.randomUUID();
@@ -248,7 +248,7 @@ async function verifyRecovery(page, home, appDirectory) {
         throw new Error('Resource monitor did not follow viewport visibility');
       };
       const viewport = await page.evaluate(() => {
-        const panel = document.querySelector('.workspace-resources .resource-status');
+        const panel = document.querySelector('.dashboard-resources .resource-status');
         return { top: Math.round(panel.getBoundingClientRect().top), height: innerHeight };
       });
       const initial = await counters();
@@ -256,7 +256,7 @@ async function verifyRecovery(page, home, appDirectory) {
       const panel = page.locator('.resource-grid');
       // Constrain this verification viewport even on a tall desktop.
       await content.evaluate(el => { el.style.maxHeight = '420px'; el.scrollTop = 0; });
-      await button('Workspace').focus();
+      await button('Dashboard').focus();
       const paused = await waitForMonitor(false);
       await sleep(1250);
       assert.equal((await counters()).count, paused.count);
@@ -270,7 +270,7 @@ async function verifyRecovery(page, home, appDirectory) {
       await waitForMonitor(false);
       await button('Resource monitoring').focus();
       await waitForMonitor(true);
-      await button('Workspace').focus();
+      await button('Dashboard').focus();
       await content.evaluate(el => { el.style.removeProperty('max-height'); });
       await panel.scrollIntoViewIfNeeded();
       await waitForMonitor(true);

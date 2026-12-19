@@ -44,7 +44,7 @@
     <ProjectReference Include="../AccessRelayStudio.Runtime/AccessRelayStudio.Runtime.csproj" />
     <Compile Include="App.xaml.cs;DesktopWindow.xaml.cs;BuildInfo.cs;Desktop/*.cs;Diagnostics/*.cs;Updates/*.cs" />
     <None Update="diagnostics-contact.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
-    <Content Include="DesktopUi\dist\**\*" TargetPath="DesktopUi\%(RecursiveDir)%(Filename)%(Extension)"
+    <Content Include="DesktopUi\dist\**\*" StudioUiBundle="true" TargetPath="DesktopUi\%(RecursiveDir)%(Filename)%(Extension)"
              CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="DesktopUi/src/tokens.css" TargetPath="Scene/Viewer/theme-tokens.css"
              CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
@@ -112,6 +112,32 @@
     <!-- WinUI appends resource names to OutputPath when compiling XAML. -->
     <Error Condition="'$(OutputPath)' != '' And !HasTrailingSlash('$(OutputPath)')"
            Text="WinUI requires a trailing slash on a custom build output path. Add a trailing slash or use dotnet publish for the runnable folder." />
+  </Target>
+  <!-- A local Windows build also delivers the working copy to the enrolled beta.
+       Guard direct writes even for test/CI builds and the publisher's nested build. -->
+  <PropertyGroup Condition="'$(OS)' == 'Windows_NT' And '$(DesignTimeBuild)' != 'true'">
+    <_StudioChannel>$(registry:HKEY_CURRENT_USER\Software\AccessRelay Studio\DevelopmentUpdates@Channel)</_StudioChannel>
+    <_StudioGate>$(MSBuildProjectDirectory)\..\..\scripts\Sync-StudioBuild.ps1</_StudioGate>
+    <_StudioVerifyAfter>Build</_StudioVerifyAfter>
+    <_StudioVerifyAfter Condition="'$(_IsPublishing)' == 'true'">Publish</_StudioVerifyAfter>
+    <_StudioGuardOnly Condition="'$(StudioLocalStage)' == 'true' Or '$(StudioPlaybackFixture)' == 'true' Or '$(ContinuousIntegrationBuild)' == 'true' Or '$(CI)' == 'true'">-GuardOnly</_StudioGuardOnly>
+  </PropertyGroup>
+  <Target Name="SyncLocalStudio" BeforeTargets="PrepareForBuild;PrepareForPublish;ValidateDesktopInterface" Condition="'$(_StudioChannel)' == 'Local'">
+    <Exec Command="pwsh -NoProfile -File &quot;$(_StudioGate)&quot; $(_StudioGuardOnly) -BuildOutput &quot;$([MSBuild]::EnsureTrailingSlash('$(OutDir)')).&quot; -PublishOutput &quot;$([MSBuild]::EnsureTrailingSlash('$(PublishDir)')).&quot;" />
+    <!-- The nested publish may have changed every Vite chunk name since project evaluation. -->
+    <ItemGroup Condition="'$(_StudioGuardOnly)' == ''">
+      <Content Remove="@(Content)" Condition="'%(Content.StudioUiBundle)' == 'true'" />
+      <_BuiltStudioUi Include="DesktopUi\dist\**\*" />
+      <Content Include="@(_BuiltStudioUi)" TargetPath="DesktopUi\%(_BuiltStudioUi.RecursiveDir)%(_BuiltStudioUi.Filename)%(_BuiltStudioUi.Extension)"
+               CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    </ItemGroup>
+  </Target>
+  <Target Name="VerifyLocalStudio" AfterTargets="$(_StudioVerifyAfter)" Condition="'$(_StudioChannel)' == 'Local' And '$(_StudioGuardOnly)' == ''">
+    <PropertyGroup>
+      <_StudioOutput>$(OutDir)</_StudioOutput>
+      <_StudioOutput Condition="'$(_StudioVerifyAfter)' == 'Publish'">$(PublishDir)</_StudioOutput>
+    </PropertyGroup>
+    <Exec Command="pwsh -NoProfile -File &quot;$(_StudioGate)&quot; -VerifyOnly -BuildOutput &quot;$([MSBuild]::EnsureTrailingSlash('$(_StudioOutput)')).&quot;" />
   </Target>
   <Target Name="ValidateDesktopInterface" BeforeTargets="PrepareForBuild">
     <Error Condition="!Exists('$(MSBuildProjectDirectory)/DesktopUi/dist/index.html') Or !Exists('$(MSBuildProjectDirectory)/DesktopUi/dist/preferences.html')"

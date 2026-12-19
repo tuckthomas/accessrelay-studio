@@ -32,7 +32,7 @@ internal sealed class DesktopGameplayWindow : Window
     internal DesktopGameplayWindow(Func<object> status, Func<Task> stop, Action attach, Func<string, DesktopMedia?> media)
     {
         _status = status; _stop = stop; _attach = attach; _media = media;
-        Title = "Live Gameplay — AccessRelay Studio";
+        Title = "Capture — AccessRelay Studio";
         _root.Children.Add(_browser); Content = _root;
         string icon = Path.Combine(AppContext.BaseDirectory, "Assets", "AccessRelayStudio.ico");
         if (File.Exists(icon)) AppWindow.SetIcon(icon);

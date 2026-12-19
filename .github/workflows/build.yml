@@ -28,6 +28,9 @@ jobs:
           python -m unittest discover -s tools/architecture -p test_game_ownership.py -v
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python tools/architecture/check_game_ownership.py
+      - name: Check local Studio build and rollback safeguards
+        shell: pwsh
+        run: ./tools/desktop/Test-StudioLocalBuild.ps1
       - name: Check native stream telemetry discovery filtering
         run: dotnet run --project ./tools/vision/StreamTelemetryProbe/StreamTelemetryProbe.csproj -c Release -- --self-test
       - name: Check controller viewer UUIDs and reproduce the shipped bundle

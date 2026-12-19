@@ -15,7 +15,7 @@ it('loads Add-Ons on opening and requests only the chosen package for installati
   render(<MarketplacePage state={{ loaded: false }} command={command} />);
   await screen.findByRole('heading', { name: 'Pulse script' });
   expect(command).toHaveBeenCalledWith('refresh', undefined);
-  fireEvent.click(screen.getByRole('button', { name: 'Install', exact: true }));
+  fireEvent.click(screen.getByRole('button', { name: 'Install' }));
   await waitFor(() => expect(command).toHaveBeenCalledWith('install', { id: 'pulse', version: '1.0.0' }));
   await screen.findByText(/Package installed. Open Controller/);
   expect(command.mock.calls.some(([action]) => ['outputStart', 'scriptsSet', 'profileCreate'].includes(action))).toBe(false);
@@ -31,10 +31,10 @@ it('groups game add-ons onto a game card with cover art provided by the add-on a
 
   const cover = screen.getByRole('img', { name: 'Demo Adventure cover art' }) as HTMLImageElement;
   expect(cover.getAttribute('src')).toBe(coverUrl);
-  fireEvent.click(screen.getByRole('button', { name: 'Open Demo Adventure', exact: true }));
+  fireEvent.click(screen.getByRole('button', { name: 'Open Demo Adventure' }));
   await waitFor(() => expect(openGameAddon).toHaveBeenCalledWith({ gameId: 'sample-key', pluginId: 'sample-key', title: 'Demo Adventure', coverUrl }));
 
-  fireEvent.click(screen.getByRole('button', { name: 'Open training', exact: true }));
+  fireEvent.click(screen.getByRole('button', { name: 'Open training' }));
   await waitFor(() => expect(openTraining).toHaveBeenCalledWith('sample-key'));
   expect(screen.getByRole('button', { name: /Source/ })).toBeTruthy();
   expect(command).not.toHaveBeenCalled();
@@ -86,7 +86,7 @@ it('requires explicit installation before opening a game add-on and filters ever
   selectValue(screen.getByRole('combobox', { name: 'Content type' }), 'training-plugin');
   expect(screen.getByRole('heading', { name: 'Example Training' })).toBeTruthy();
   expect(screen.queryByRole('heading', { name: 'Pulse script' })).toBeNull();
-  fireEvent.click(screen.getByRole('button', { name: 'Install', exact: true }));
+  fireEvent.click(screen.getByRole('button', { name: 'Install' }));
   await waitFor(() => expect(command).toHaveBeenCalledWith('install', { id: training.id, version: training.version }));
   expect(openGameAddon).not.toHaveBeenCalled();
   expect(openTraining).not.toHaveBeenCalled();
@@ -106,8 +106,8 @@ it('keeps Open Example Game available and offers Update instead of Install when 
   }} command={command} openGameAddon={openGameAddon} />);
 
   expect(screen.queryByRole('button', { name: 'Install' })).toBeNull();
-  expect(screen.getByRole('button', { name: 'Open Example Game', exact: true })).toBeTruthy();
-  fireEvent.click(screen.getByRole('button', { name: 'Update to 2.1.1', exact: true }));
+  expect(screen.getByRole('button', { name: 'Open Example Game' })).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Update to 2.1.1' }));
   await waitFor(() => expect(command).toHaveBeenCalledWith('install', { id: 'example-game', version: '2.1.1' }));
 });
 

@@ -13,7 +13,7 @@
             <StackPanel Spacing="18" MaxWidth="580" VerticalAlignment="Center" HorizontalAlignment="Center">
                 <Image Source="ms-appx:///Assets/AccessRelayStudio.png" Width="72" Height="72" HorizontalAlignment="Left" />
                 <TextBlock Text="AccessRelay Studio" TextWrapping="Wrap" FontSize="30" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
-                <TextBlock x:Name="DesktopLoadingText" AutomationProperties.LiveSetting="Polite" Text="Opening your workspace…" FontSize="16" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+                <TextBlock x:Name="DesktopLoadingText" AutomationProperties.LiveSetting="Polite" Text="Opening your dashboard…" FontSize="16" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
                 <Button x:Name="DesktopWebViewHelp" Content="Get WebView2 from Microsoft" FontSize="14" Visibility="Collapsed" />
                 <Button x:Name="DesktopRetry" Content="Try opening the interface again" FontSize="14" Visibility="Collapsed" />
                 <Button x:Name="DesktopEmergencyStop" Content="Stop all processing" FontSize="14" Visibility="Collapsed" />

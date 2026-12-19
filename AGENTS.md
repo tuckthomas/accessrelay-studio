@@ -1,5 +1,8 @@
 # AccessRelay Studio — Agent Guide
 
+- **Local Studio builds** must include the complete current working tree, including committed code, staged and unstaged edits, and new source files. This includes work from other sessions. After the last edit run `./scripts/Publish-Beta.ps1 -Local` from the enrolled checkout. Never substitute a clean checkout, a selected patch, or an older installed UI for the working tree.
+- **Check delivery** with `./scripts/Publish-Beta.ps1 -VerifyLocal` before reporting completion. If a concurrent edit invalidates the build, rebuild from the updated files. Leave enrollment and both shortcuts intact. CI, playback fixtures and alternate output folders cannot stand in for local delivery.
+- **Local delivery** targets the beta used by the existing desktop and taskbar shortcuts. Preserve local profiles, installed add-ons, runtime updates, and the Local channel. Verify the active install matches the fresh publish, including the UI entry point and referenced assets. Check the visible result after reopening Studio. A separate test build alone does not complete a local update.
 - **UI architecture & guardrails:** Read `src/AccessRelayStudio/DesktopUi/AGENTS.md` before changing any UI, CSS, XAML, or viewer/diagnostic HTML file.
 - **Single-source design tokens:** Edit `tools/ui/tokens.json` and run `node tools/ui/generate-tokens.mjs --write` (verify with `--check`). Generated targets are `DesktopUi/src/tokens.css`, `App.xaml`, `Desktop/DesktopXboxPlayer.xaml`, and `Vision/DiagnosticReview.html`.
 - **Shared host UI API:** Keep `GameUiHost.apiVersion === 1` (`DesktopUi/src/game-plugins/api.ts`). Game add-on UIs consume Studio's single React instance and shared exports from `src/ui.tsx`.

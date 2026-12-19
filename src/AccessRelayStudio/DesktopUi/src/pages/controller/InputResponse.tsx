@@ -28,7 +28,7 @@ export function InputResponse({ state, status, command }: PageProps) {
   const inputHex = '0x' + Number(status.input?.buttons || 0).toString(16).toUpperCase().padStart(4, '0');
   const outputHex = '0x' + Number(status.output?.buttons || 0).toString(16).toUpperCase().padStart(4, '0');
 
-  return <div className="stack">
+  return <div className="page-stack">
     <div className="device-readout">
       <Card title="Physical input" description={status.connected ? status.deviceName : 'No physical controller connected.'}>
         <StateReadout state={status.input || {}} />
@@ -83,18 +83,28 @@ export function InputResponse({ state, status, command }: PageProps) {
       <Card title="Elite paddle check" description="Check the keypad paddle signals from a wired Elite controller.">
         {probe ? (
           <div className="stack">
-            <Badge tone="mint">{probeStep + 1} of 4</Badge>
-            <h3>Press the {probes[probeStep].toLowerCase()}</h3>
-            <Button onClick={() => setProbe(false)}>Cancel check</Button>
+            <div>
+              <Badge tone="mint">{probeStep + 1} of 4</Badge>
+              <h3>Press the {probes[probeStep].toLowerCase()}</h3>
+            </div>
+            <div className="card-footer-bar">
+              <span className="saved-note">Press each paddle when prompted</span>
+              <Button onClick={() => setProbe(false)}>Cancel check</Button>
+            </div>
           </div>
         ) : (
           <div className="stack">
             <p className="subtle">Select the controller's PC Profile and disconnect virtual output before checking the four paddles.</p>
-            <Button disabled={!status.supportsEliteKeypad || status.outputActive} onClick={() => {
-              setProbeStep(0); probePulse.current = status.paddlePulse; setProbe(true); setMessage(''); setError('');
-            }}>
-              <Icon name="gamepad" size={17} />Check paddles
-            </Button>
+            <div className="card-footer-bar">
+              <span className="saved-note">
+                {status.outputActive ? 'Stop controller output first' : !status.supportsEliteKeypad ? 'Requires wired Elite controller' : 'Ready to check'}
+              </span>
+              <Button disabled={!status.supportsEliteKeypad || status.outputActive} onClick={() => {
+                setProbeStep(0); probePulse.current = status.paddlePulse; setProbe(true); setMessage(''); setError('');
+              }}>
+                <Icon name="gamepad" size={17} />Check paddles
+              </Button>
+            </div>
           </div>
         )}
       </Card>
@@ -117,7 +127,7 @@ export function InputResponse({ state, status, command }: PageProps) {
 }
 
 function StateReadout({ state }: { state: any }) {
-  return <div className="stack">
+  return <div className="page-stack">
     <div className="input-pair">
       {(['left', 'right'] as const).map(side => {
         const x = Number(state[side + 'X'] || 0);

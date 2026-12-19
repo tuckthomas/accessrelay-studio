@@ -34,7 +34,7 @@ describe('native desktop bridge', () => {
     const first = bridge.command('app.stopAll');
     const reply = { type: 'response', id: sent[0].id, ok: true, result: 'stopped' };
     receive(reply);
-    const next = bridge.command('app.page', { page: 'workspace', visible: true });
+    const next = bridge.command('app.page', { page: 'dashboard', visible: true });
     receive(reply);
     receive({ ...reply, ok: false, error: 'late failure' });
     receive({ type: 'response', id: sent[1].id, ok: true, result: 'ready' });

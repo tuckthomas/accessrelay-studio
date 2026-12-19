@@ -22,7 +22,7 @@ public sealed partial class DesktopXboxPlayer
     private StudioRuntime? _runtime;
     private XboxOverlayNavigation? _navigation;
     private Func<Task>? _changeController;
-    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _refresh, _windowHide;
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _refresh;
     private bool _focused, _muted;
     private int _volume = 100, _notice, _reviewId;
 
@@ -41,7 +41,6 @@ public sealed partial class DesktopXboxPlayer
     private void Unbind()
     {
         _refresh?.Stop();
-        _windowHide?.Stop();
         _overlayTimer?.Stop();
         _changeController = null;
         _navigation?.SetView(false, false);
@@ -54,8 +53,8 @@ public sealed partial class DesktopXboxPlayer
         _refresh = DispatcherQueue.CreateTimer();
         _refresh.Interval = TimeSpan.FromSeconds(1);
         _refresh.Tick += (_, _) => { if (!_closing && _panel == Panel.Settings) RefreshStats(); };
-        foreach (var button in new[] { Grip, Overlays, More, Guide, Dismiss, Sound, Expand, Settings, Feedback, Disconnect,
-            Return, Quieter, Louder, Controller, Minimize, Stop, Draft, Save, WindowMinimize, WindowFullScreen, WindowClose })
+        foreach (var button in new[] { Grip, Overlays, WindowFullScreen, More, Guide, Dismiss, Sound, Expand, Settings, Feedback,
+            Disconnect, Return, Quieter, Louder, Controller, Minimize, Stop, Draft, Save })
         {
             button.Click += (_, _) => OnButton(button, _focused && button.FocusState != FocusState.Pointer);
             button.GotFocus += (_, _) =>
@@ -65,27 +64,8 @@ public sealed partial class DesktopXboxPlayer
                 Narration.Focus(string.IsNullOrWhiteSpace(name) ? button.Content as string ?? "" : name);
             };
         }
-        foreach (var element in new FrameworkElement[] { Rail, Options, Details, StatusPanel, WindowControls })
+        foreach (var element in new FrameworkElement[] { Rail, Options, Details, StatusPanel })
             element.SizeChanged += (_, _) => QueueClip();
-        // Changing the native video's clip or moving onto a button can raise
-        // PointerExited without the mouse actually leaving the corner.
-        _windowHide = DispatcherQueue.CreateTimer();
-        _windowHide.Interval = TimeSpan.FromMilliseconds(850);
-        _windowHide.Tick += (_, _) =>
-        {
-            if (_closing) { _windowHide.Stop(); return; }
-            if (WindowMinimize.IsPressed || WindowFullScreen.IsPressed || WindowClose.IsPressed) return;
-            if (PointerInWindowControls()) return;
-            ShowWindowControls(false);
-        };
-        WindowControlHotspot.PointerEntered += (_, _) => ShowWindowControls(true);
-        WindowControlHotspot.PointerMoved += (_, _) => ShowWindowControls(true);
-        WindowControlHotspot.PointerExited += (_, _) =>
-        {
-            if (WindowControls.Visibility != Visibility.Visible || _closing) return;
-            _windowHide.Stop();
-            _windowHide.Start();
-        };
         PlayerRoot.PreviewKeyDown += (_, e) =>
         {
             // Gamepad edges come from the selected physical device. Do not
@@ -93,15 +73,6 @@ public sealed partial class DesktopXboxPlayer
             if (_navigation != null && e.OriginalKey is >= VirtualKey.GamepadA and <= VirtualKey.GamepadRightThumbstickLeft)
                 e.Handled = true;
         };
-    }
-
-    private void ShowWindowControls(bool show)
-    {
-        if (_closing || WindowControls.Visibility == VisibilityFor(show)) return;
-        if (show) _windowHide?.Start();
-        else _windowHide?.Stop();
-        WindowControls.Visibility = VisibilityFor(show);
-        QueueClip();
     }
 
     private void PlayerActivated(object sender, WindowActivatedEventArgs args)
@@ -114,7 +85,6 @@ public sealed partial class DesktopXboxPlayer
         {
             Narration?.Interrupt();
             CancelDrag();
-            if (!PointerInWindowControls()) ShowWindowControls(false);
         }
         _navigation?.SetView(_focused, _panel != Panel.Grip);
         if (_focused) LayoutPlayer();
@@ -122,11 +92,11 @@ public sealed partial class DesktopXboxPlayer
 
     private Button[] Buttons() => _panel switch
     {
-        Panel.Rail => [More, Guide, Grip, Overlays],
+        Panel.Rail => [More, Guide, Grip, Overlays, WindowFullScreen],
         Panel.Options => [Dismiss, Sound, Expand, Settings, Feedback, Disconnect],
         Panel.Settings => [Return, Quieter, Louder, Controller, Minimize, Stop],
         Panel.Feedback => [Return, Draft, Save],
-        _ => [Grip, Overlays]
+        _ => [Grip, Overlays, WindowFullScreen]
     };
 
     private Button? Selected() => Buttons().FirstOrDefault(b => b.FocusState != FocusState.Unfocused && b.IsEnabled);
@@ -224,7 +194,7 @@ public sealed partial class DesktopXboxPlayer
             else if (button == Expand || button == WindowFullScreen) ToggleFullScreen();
             else if (button == Settings) ShowPanel(Panel.Settings, keyboard);
             else if (button == Feedback) ShowPanel(Panel.Feedback, keyboard);
-            else if (button == Disconnect || button == WindowClose) CloseRequested?.Invoke();
+            else if (button == Disconnect) CloseRequested?.Invoke();
             else if (button == Return) Back(keyboard);
             else if (button == Quieter || button == Louder)
             {
@@ -236,9 +206,8 @@ public sealed partial class DesktopXboxPlayer
                 await _changeController();
                 if (!_closing) RefreshStats();
             }
-            else if (button == Minimize || button == WindowMinimize)
+            else if (button == Minimize)
             {
-                ShowWindowControls(false);
                 if (FullScreen) ToggleFullScreen();
                 ShowPanel(Panel.Grip);
                 _windowed.Minimize();
@@ -262,7 +231,7 @@ public sealed partial class DesktopXboxPlayer
     {
         ExpandIcon.Visibility = WindowExpandIcon.Visibility = VisibilityFor(!FullScreen);
         RestoreIcon.Visibility = WindowRestoreIcon.Visibility = VisibilityFor(FullScreen);
-        string action = FullScreen ? "Restore player window" : "Enter full screen";
+        string action = FullScreen ? "Exit full screen" : "Enter full screen";
         AutomationProperties.SetName(WindowFullScreen, action);
         ToolTipService.SetToolTip(WindowFullScreen, action + " (F11)");
         ExpandText.Text = FullScreen ? "Exit full screen" : "Full screen";

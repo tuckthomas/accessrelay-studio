@@ -51,11 +51,11 @@ test('sticky controls save with the setup and remain editable after navigating a
 test('task navigation remains usable at desktop widths without horizontal overflow', async ({ page }) => {
   const errors: string[] = []; page.on('pageerror', error => errors.push(error.message));
   await page.goto('/');
-  await expect(page.getByRole('heading', { name: 'Your workspace', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Dashboard', exact: true })).toBeVisible();
   await expect(page.getByText('Design preview — no hardware, capture or audio sessions are connected.')).toBeVisible();
   for (const width of [1100, 1440, 1700]) {
     await page.setViewportSize({ width, height: 930 });
-    for (const name of ['Workspace', 'Controller', 'Live Gameplay', 'Model Training', 'Voice', 'Add-Ons', 'Settings']) {
+    for (const name of ['Dashboard', 'Controller', 'Capture', 'Model Training', 'Voice', 'Add-Ons', 'Settings']) {
       await page.getByRole('complementary', { name: 'Main navigation' }).getByRole('button', { name, exact: true }).click();
       await expect(page.locator('main h1')).toBeVisible();
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth);
@@ -87,7 +87,7 @@ test('mapping primary action stays visible on a desktop window', async ({ page }
 });
 test('nested workspace resource tiles stay visually distinct from their parent card in light and dark mode', async ({ page }) => {
   await page.goto('/');
-  const parent = page.locator('.workspace-resources');
+  const parent = page.locator('.dashboard-resources');
   const tile = page.locator('.resource-tile').first();
   await expect(tile).toBeVisible();
   const lightParentBg = await parent.evaluate(el => getComputedStyle(el).backgroundColor);
@@ -102,18 +102,18 @@ test('nested workspace resource tiles stay visually distinct from their parent c
 test('sidebar nav suppresses duplicate title tooltips when expanded and keeps focus halo clear of sibling pills', async ({ page }) => {
   await page.setViewportSize({ width: 1200, height: 900 });
   await page.goto('/');
-  const workspace = page.getByRole('complementary', { name: 'Main navigation' }).getByRole('button', { name: 'Workspace', exact: true });
+  const dashboard = page.getByRole('complementary', { name: 'Main navigation' }).getByRole('button', { name: 'Dashboard', exact: true });
   const controller = page.getByRole('complementary', { name: 'Main navigation' }).getByRole('button', { name: 'Controller', exact: true });
   await expect(controller).not.toHaveAttribute('title');
-  await workspace.focus();
+  await dashboard.focus();
   await page.keyboard.press('Tab');
   await expect(controller).toBeFocused();
-  const [wsBox, ctrlBox, sidebarBox] = await Promise.all([
-    workspace.boundingBox(),
+  const [dashBox, ctrlBox, sidebarBox] = await Promise.all([
+    dashboard.boundingBox(),
     controller.boundingBox(),
     page.locator('.sidebar').boundingBox()
   ]);
-  expect(ctrlBox!.y - (wsBox!.y + wsBox!.height)).toBeGreaterThanOrEqual(10);
+  expect(ctrlBox!.y - (dashBox!.y + dashBox!.height)).toBeGreaterThanOrEqual(10);
   expect((sidebarBox!.x + sidebarBox!.width) - (ctrlBox!.x + ctrlBox!.width)).toBeGreaterThanOrEqual(15);
   await page.setViewportSize({ width: 960, height: 760 });
   await expect(controller).toHaveAttribute('title', 'Controller');

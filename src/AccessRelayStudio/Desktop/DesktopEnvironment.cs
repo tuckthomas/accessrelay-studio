@@ -26,21 +26,24 @@ internal static class DesktopEnvironment
     {
         if (!BackgroundTest) { window.Activate(); return; }
         var app = window.AppWindow;
-        app.IsShownInSwitchers = false;
         var hwnd = Win32Interop.GetWindowFromWindowId(app.Id);
 #if STUDIO_PLAYBACK_FIXTURE
         // DWM cloaking removes the automation tree. Keep the isolated player
         // fixture transparent and noninteractive while testing its actual controls.
         if (PlaybackFixture.Enabled)
         {
+            // The taskbar check needs the real switcher settings on both windows.
+            bool taskbar = Environment.GetCommandLineArgs().Contains("--verify-taskbar", StringComparer.Ordinal);
+            if (!taskbar) app.IsShownInSwitchers = false;
             const int exStyle = -20, layered = 0x80000, noActivate = 0x08000000, transparent = 0x20;
-            SetWindowLongPtrW(hwnd, exStyle, GetWindowLongPtrW(hwnd, exStyle) | layered | noActivate | transparent);
+            SetWindowLongPtrW(hwnd, exStyle, GetWindowLongPtrW(hwnd, exStyle) | layered | transparent | (taskbar ? 0 : noActivate));
             if (!SetLayeredWindowAttributes(hwnd, 0, 0, 2 /* LWA_ALPHA */))
                 throw new InvalidOperationException("Could not hide the playback test window.");
             app.Show(false);
             return;
         }
 #endif
+        app.IsShownInSwitchers = false;
         int cloak = 1;
         Marshal.ThrowExceptionForHR(DwmSetWindowAttribute(hwnd, 13 /* DWMWA_CLOAK */, ref cloak, sizeof(int)));
         app.Show(false);

@@ -27,7 +27,7 @@ const switches = { mode: 'step', source: 'keyboard', intervalMs: 2300, debounceM
       if (!page) await new Promise(resolve => setTimeout(resolve, 50));
     } while (!page && Date.now() < deadline);
     assert(page, 'The expected workspace did not open');
-    await page.getByRole('heading', { name: 'Your workspace' }).waitFor();
+    await page.getByRole('heading', { name: 'Dashboard' }).waitFor();
     const directory = await page.evaluate(() => new Promise((resolve, reject) => {
       const bridge = window.chrome.webview, id = crypto.randomUUID();
       const timer = setTimeout(() => reject(new Error('Bootstrap timeout')), 10000);
@@ -72,7 +72,7 @@ const switches = { mode: 'step', source: 'keyboard', intervalMs: 2300, debounceM
     assert.equal(await page.getByLabel('Scan interval (ms)').inputValue(), '2300');
     assert.equal(await page.getByLabel('Debounce (ms)').inputValue(), '250');
     await button('Close').last().click();
-    await button('Stop all').click();
+    await page.keyboard.press('F9');
     console.log('SUCCESS ' + mode + ' verified the theme, live scanner settings, storage allowlist and Stop All.');
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });

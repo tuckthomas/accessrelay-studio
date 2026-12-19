@@ -17,6 +17,7 @@ if ($Action -eq 'Disable') {
         try {
             if ($key.GetValue('Directory') -ieq $root -and $key.GetValue('Machine') -ieq [Environment]::MachineName) {
                 $key.DeleteValue('Directory', $false)
+                $key.DeleteValue('SourceDirectory', $false)
                 $key.DeleteValue('Machine', $false)
                 $key.DeleteValue('Paused', $false)
                 $key.DeleteValue('Channel', $false)
@@ -33,6 +34,10 @@ foreach ($name in 'AccessRelayStudio.dll','AccessRelayStudio.exe','AccessRelayUp
     }
 }
 if ($Action -eq 'Local') {
+    $source = (Get-Item -LiteralPath (Join-Path $PSScriptRoot '..')).FullName
+    if (!(Test-Path -LiteralPath (Join-Path $source '.git'))) {
+        throw 'Enroll Local from the Studio working tree that should supply builds.'
+    }
     $key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($settings)
     try {
         # Older development builds understand the pause flag.
@@ -40,8 +45,9 @@ if ($Action -eq 'Local') {
         $key.SetValue('Channel', 'Local')
         $key.SetValue('Machine', [Environment]::MachineName)
         $key.SetValue('Directory', $root)
+        $key.SetValue('SourceDirectory', $source)
     } finally { $key.Dispose() }
-    Write-Output "Local builds enabled for $root on this PC."
+    Write-Output "Local builds from $source will update $root on this PC."
     return
 }
 $cli = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'GitHub CLI\gh.exe'
@@ -56,6 +62,7 @@ $key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($settings)
 try {
     $key.SetValue('Machine', [Environment]::MachineName)
     $key.DeleteValue('Channel', $false)
+    $key.DeleteValue('SourceDirectory', $false)
     $key.SetValue('Paused', 0, [Microsoft.Win32.RegistryValueKind]::DWord)
     $key.SetValue('Directory', $root)
 } finally { $key.Dispose() }

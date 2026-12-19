@@ -64,7 +64,7 @@ const invoke = (page, method, params = {}) => page.evaluate(({ method, params })
     log('home');
     const opened = performance.now();
     const button = name => page.getByRole('button', { name, exact: true });
-    await button('Live Gameplay').click();
+    await button('Capture').click();
     await button('Detach').waitFor();
     log('live-gameplay', { elapsedMs: performance.now() - opened });
     await command('vision.captureMode', { id: 'xbox' });

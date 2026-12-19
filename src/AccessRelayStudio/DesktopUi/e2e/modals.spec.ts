@@ -43,7 +43,7 @@ test('nested native request isolates the lower dialog and returns focus on dismi
       }))); }
     } };
     const { desktop } = await import('/src/api.ts');
-    await desktop.command('app.page', { page: 'workspace' });
+    await desktop.command('app.page', { page: 'dashboard' });
     listeners.forEach(listener => listener(new MessageEvent('message', { data: { type: 'closeRequested' } })));
   });
   const close = page.getByRole('dialog', { name: 'Close Studio and discard unsaved work?' });

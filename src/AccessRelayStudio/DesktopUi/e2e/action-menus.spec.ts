@@ -2,14 +2,14 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 
 async function openLibrary(page: Page) {
   await page.goto('/');
-  await expect(page.getByRole('heading', { name: 'Your workspace', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Dashboard', exact: true })).toBeVisible();
   // Synthetic browser-preview data only; no native connection or user profiles.
   await page.evaluate(async () => {
     const { previewState, desktop } = await import('/src/api.ts');
     previewState.voice.profiles = Array.from({ length: 8 }, (_, index) => ({
       id: `voice-${index}`, name: `Voice ${index + 1}`, kind: 'reference', durationMs: 15000,
     }));
-    await desktop.command('app.page', { page: 'workspace' });
+    await desktop.command('app.page', { page: 'dashboard' });
   });
   await page.getByRole('button', { name: 'Voice', exact: true }).click();
   await page.getByRole('tab', { name: /^Your voices/ }).click();

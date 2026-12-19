@@ -6,11 +6,26 @@ param(
     [string]$CudaRuntimeRoot,
     [switch]$CreateDesktopShortcut,
     [switch]$Local,
+    [switch]$VerifyLocal,
+    [switch]$Rebuild,
     [switch]$DeferRunActivation,
     [switch]$ActivateOnly
 )
 
 $ErrorActionPreference = 'Stop'
+
+. (Join-Path $PSScriptRoot 'StudioLocal.ps1')
+$enrollment = Get-StudioLocalEnrollment
+if (($VerifyLocal -or $Rebuild) -and !$enrollment) { throw 'No Local Studio installation is enrolled on this PC.' }
+if ($VerifyLocal -and $Rebuild) { throw 'Choose verification or a forced rebuild.' }
+if ($enrollment) {
+    if ($ActivateOnly -or $DeferRunActivation -or $LegacyRunDirectory -or $CudaRuntimeRoot -or $CreateDesktopShortcut) {
+        throw 'Local builds preserve the enrolled installation, optional assets and launch shortcuts. Use scripts/Publish-Beta.ps1 -Local.'
+    }
+    $requested = if ($PSBoundParameters.ContainsKey('InstallDirectory')) { $InstallDirectory } else { $enrollment.Install }
+    & (Join-Path $PSScriptRoot 'Sync-StudioBuild.ps1') -InstallDirectory $requested -VerifyOnly:$VerifyLocal -Rebuild:$Rebuild
+    return
+}
 
 function Test-SameOrChildPath([string]$Candidate, [string]$Parent) {
     return $Candidate.Equals($Parent, [StringComparison]::OrdinalIgnoreCase) -or

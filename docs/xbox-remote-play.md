@@ -1,14 +1,27 @@
 # Direct Xbox Remote Play
 
-In **Live Gameplay → Capture source**, select an open window by title or choose **Direct Xbox Remote Play** to connect to a home console. Selecting a browser window captures its active tab.
+In **Capture → Capture source**, select an open window by title or choose **Direct Xbox Remote Play** to connect to a home console. Selecting a browser window captures its active tab.
 
-In **Settings → Direct Xbox Remote Play → Capture color conversion**, Automatic uses D3D12 for supported NV12 decoder surfaces after a local conversion check. Select **CPU** to convert after download. The setting takes effect on the next Xbox connection. Live Gameplay shows the conversion path selected for capture.
+In **Settings → Direct Xbox Remote Play → Capture color conversion**, Automatic uses D3D12 for supported NV12 decoder surfaces after a local conversion check. Select **CPU** to convert after download. The setting takes effect on the next Xbox connection. Capture shows the conversion path selected for capture.
 
 ## Player controls
 
-Move the pointer to the upper-right corner to minimize the player, toggle
-full screen, or close the player. The buttons hide when the pointer leaves
-the corner. Closing the player disconnects the stream and leaves Studio open.
+**Xbox Remote Play** has its own taskbar button with a mint play icon and
+its own entry in **Alt+Tab**. Minimize Studio to keep just the player in
+view, or minimize the player to work in Studio. Closing the player
+disconnects the stream and leaves Studio open. Quitting Studio ends the
+session and closes both windows.
+
+Remote Play opens in a resizable window. Drag the title bar to move it, or
+drag an edge or corner to resize it. The standard **Minimize**, **Maximize**
+or **Restore**, and **Close** buttons stay in the upper right. Double-clicking
+the title bar also maximizes or restores the window. Maximizing keeps the
+title bar and taskbar available.
+
+For **Full screen**, use the diagonal arrows beside the dotted grip,
+double-click the picture, or press **F11**. The title bar disappears.
+Use the same control again or press **Esc** with the menus closed to
+return to the previous window size or maximized view.
 
 Press the dotted grip at the upper left of the picture. Choose **…** for
 streaming options or **Xbox Guide** to press and release the Xbox button
@@ -35,9 +48,8 @@ audio. The player does not capture your microphone. Feedback shows what
 would go in the report. You can save it locally or open a draft and add
 a note. You choose whether to send it from your email app.
 
-Drag the picture or the six-dot grip to move the window. Click the grip to open the controls. Double-click the picture or press **F11** to
-toggle full screen. Press **Esc** with the controls hidden to exit full
-screen. **F9** stops processing and disconnects.
+You can also drag the picture or the dotted grip to move the window.
+**F9** stops processing and disconnects.
 
 ## Optional native Home preview
 
@@ -49,7 +61,7 @@ console list load, check the selection and choose **Connect**. Connect the
 controller separately.
 
 Open Studio starts the editor in the same process. Use **Player Home** on
-Workspace to return. The session and player still belong to the same desktop
+Dashboard to return. The session and player still belong to the same desktop
 service. Return within five seconds to reuse the editor. After that, Studio
 can release the hidden WebView and recreate it on the next visit. An unsaved
 draft, detached viewer, training recording, pending request or unfinished
@@ -63,11 +75,11 @@ build available for rollback while trying the preview.
 
 ## How Studio remembers your console
 
-Player Home and **Direct Xbox Remote Play** in Live Gameplay share a
+Player Home and **Direct Xbox Remote Play** in Capture share a
 selection. When you open either signed-in view, Studio checks the current
 account's consoles automatically. It reuses a successful check for up to
 30 seconds. After that, Connect rechecks availability. Opening the regular
-Workspace alone does not contact Xbox for a console list.
+Dashboard alone does not contact Xbox for a console list.
 
 The first time, Studio selects a single available console for you. With
 several consoles, choose one. After you connect successfully, Studio
@@ -88,8 +100,8 @@ check time. **Cancel** stops a pending check.
 1. Enable remote features on the Xbox and use its Microsoft account. For the first run, put the Windows PC and Xbox on the same LAN and end any existing Remote Play session on the console.
 2. Install [Studio for Windows](windows-setup.md) or extract the complete **AccessRelayStudio-win-x64** build. Open **Add-Ons** for optional game-specific features.
 3. For direct playback, run the included `RemotePlay/Install-XboxRemotePlay.ps1` from an administrator PowerShell. It installs the complete official GStreamer 1.26.10 MSVC x64 runtime after checking the publisher’s SHA-256 digest. The same script is in `scripts/` in a source checkout. Restart Studio after installation.
-4. Open **Live Gameplay → Capture source → Direct Xbox Remote Play**. If asked, choose **Sign in to Xbox** and enter the displayed code on the Microsoft page opened by Studio. The console list loads automatically. Check the selected console and choose **Connect Xbox**. Studio opens its **Xbox Remote Play** window and plays audio on the default Windows device. **Show Xbox player** brings the window back while connected. Closing the player ends the session. Choose **Connect Xbox** to reopen it.
-5. Choose **Start capture** for preview, recording or live analysis. Select the physical controller in Studio and choose **Connect controller** in Live Gameplay to send its inputs to the console. If you deliberately disconnect or close the player and reconnect to the same console, Studio can restore the controller output you enabled. After a lost session, Stop All, sign-out or a change of console, choose **Connect controller** again. For optional controls and calibration, open the game card in **Add-Ons** and follow its guide.
+4. Open **Capture → Capture source → Direct Xbox Remote Play**. If asked, choose **Sign in to Xbox** and enter the displayed code on the Microsoft page opened by Studio. The console list loads automatically. Check the selected console and choose **Connect Xbox**. Studio opens its **Xbox Remote Play** window and plays audio on the default Windows device. **Show Xbox player** brings the window back while connected. Closing the player ends the session. Choose **Connect Xbox** to reopen it.
+5. Choose **Start capture** for preview, recording or live analysis. Select the physical controller in Studio and choose **Connect controller** in Capture to send its inputs to the console. If you deliberately disconnect or close the player and reconnect to the same console, Studio can restore the controller output you enabled. After a lost session, Stop All, sign-out or a change of console, choose **Connect controller** again. For optional controls and calibration, open the game card in **Add-Ons** and follow its guide.
 6. Stop capture and finish any recording before changing source. **Disconnect Xbox** ends the native session. **Sign out** also removes the account’s refresh credential from Windows Credential Locker. To resume window capture, select the window title under **Capture source**.
 
 ## Interpret the numbers

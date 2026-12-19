@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { desktop, isDesignPreview } from './api';
 import type { StudioState, StudioStatus } from './api';
 import { Button, DiscardDialog, Disclosure, Icon, Modal, NavItem, Notice, Toast, hasUnsavedChanges, subscribeUnsavedChanges } from './ui';
-import { WorkspacePage } from './pages/WorkspacePage';
+import { DashboardPage } from './pages/DashboardPage';
 import { VisionPage as GameplayPage } from './pages/VisionPage';
 import type { GameAddonDescriptor } from './pages/GameAddonPage';
 import { AnnouncementContext, LiveAnnouncements, useStatusAnnouncements } from './announcements';
@@ -12,19 +12,30 @@ import { SwitchNavigation } from './SwitchNavigation';
 import { GamePluginProvider } from './game-plugins/registry';
 import { workspaceModule } from './WorkspaceModule';
 
-const ControllerPage = workspaceModule(() => import('./pages/ControllerPage').then(module => module.ControllerPage));
-const SettingsPage = workspaceModule(() => import('./pages/SettingsPage').then(module => module.SettingsPage));
-const VoicePage = workspaceModule(() => import('./pages/VoicePage').then(module => module.VoicePage));
-const VisionPage = workspaceModule({ default: GameplayPage });
-const TrainingJobsPanel = workspaceModule(() => import('./pages/TrainingJobsPanel').then(module => module.TrainingJobsPanel));
-const MarketplacePage = workspaceModule(() => import('./pages/MarketplacePage').then(module => module.MarketplacePage));
-const GameAddonPage = workspaceModule(() => import('./pages/GameAddonPage').then(module => module.GameAddonPage));
+const ControllerPage = workspaceModule(() => import('./pages/ControllerPage').then(module => module.ControllerPage), 'Controller');
+const SettingsPage = workspaceModule(() => import('./pages/SettingsPage').then(module => module.SettingsPage), 'Settings');
+const VoicePage = workspaceModule(() => import('./pages/VoicePage').then(module => module.VoicePage), 'Voice');
+const VisionPage = workspaceModule({ default: GameplayPage }, 'Capture');
+const TrainingJobsPanel = workspaceModule(() => import('./pages/TrainingJobsPanel').then(module => module.TrainingJobsPanel), 'Model Training');
+const MarketplacePage = workspaceModule(() => import('./pages/MarketplacePage').then(module => module.MarketplacePage), 'Add-Ons');
+const GameAddonPage = workspaceModule(() => import('./pages/GameAddonPage').then(module => module.GameAddonPage), 'Game Add-On');
 
-type Page = 'workspace' | 'controller' | 'vision' | 'training' | 'voice' | 'marketplace' | 'gameAddon' | 'settings';
+type Page = 'dashboard' | 'controller' | 'vision' | 'training' | 'voice' | 'marketplace' | 'gameAddon' | 'settings';
+function preloadPage(next: Page) {
+  switch (next) {
+    case 'controller': ControllerPage.preload(); break;
+    case 'settings': SettingsPage.preload(); break;
+    case 'voice': VoicePage.preload(); break;
+    case 'training': TrainingJobsPanel.preload(); break;
+    case 'marketplace': MarketplacePage.preload(); break;
+    case 'gameAddon': GameAddonPage.preload(); break;
+    default: break;
+  }
+}
 const navigation: { id: Page; label: string; icon: string }[] = [
-  { id: 'workspace', label: 'Workspace', icon: 'dashboard' },
+  { id: 'dashboard', label: 'Dashboard', icon: 'dashboard' },
   { id: 'controller', label: 'Controller', icon: 'gamepad' },
-  { id: 'vision', label: 'Live Gameplay', icon: 'camera' },
+  { id: 'vision', label: 'Capture', icon: 'camera' },
   { id: 'training', label: 'Model Training', icon: 'book' },
   { id: 'voice', label: 'Voice', icon: 'audio' },
   { id: 'marketplace', label: 'Add-Ons', icon: 'store' }
@@ -54,7 +65,7 @@ export function App() {
     return () => window.removeEventListener('accessrelay.theme-imported', imported);
   }, []);
   useEffect(() => { void desktop.command('app.themeSet', { theme }).catch(() => {}); }, [theme]);
-  const [page, setPage] = useState<Page>('workspace');
+  const [page, setPage] = useState<Page>('dashboard');
   const [openingError, setOpeningError] = useState('');
   const [openingAttempt, retryOpening] = useState(0);
   const [stopMessage, setStopMessage] = useState('');
@@ -99,6 +110,7 @@ export function App() {
   const [closeRequested, setCloseRequested] = useState(false), [closing, setClosing] = useState(false);
   const navigate = useCallback((next: Page) => {
     if (next === page) return;
+    preloadPage(next);
     if (hasUnsavedChanges()) setPendingPage(next); else setPage(next);
   }, [page]);
   useEffect(() => { setError(''); }, [page]);
@@ -172,14 +184,14 @@ export function App() {
     ? 'Settings'
     : page === 'gameAddon'
       ? (activeGameAddon?.title || 'Game Add-On')
-      : navigation.find(item => item.id === page)?.label || 'Workspace';
+      : navigation.find(item => item.id === page)?.label || 'Dashboard';
   useNarration(state?.settings?.narration, currentLabel, announcement);
   if (!state) return <main className="loading-shell"><div className="loading-content">
     <img src="./brand.svg" alt="" /><h1>AccessRelay Studio</h1>
-    <p>{bootError || 'Opening your workspace…'}</p>
+    <p>{bootError || 'Opening your dashboard…'}</p>
     {bootError ? <Button variant="primary" onClick={() => void bootstrap()}>Try again</Button> : <Icon name="loader" className="spin" />}
   </div></main>;
-  const preparing = page !== 'workspace' && state.preparedPage !== undefined && state.preparedPage !== page;
+  const preparing = page !== 'dashboard' && state.preparedPage !== undefined && state.preparedPage !== page;
   const requestedPlugin = preparing ? undefined : page === 'training' ? state.vision?.selectedPluginId : page === 'gameAddon' ? activeGameAddon?.pluginId : undefined;
   return <GamePluginProvider descriptors={state.gamePlugins} requested={requestedPlugin}><AnnouncementContext.Provider value={announcement}><div className="app-shell">
     {traceHome && <TraceCommit />}
@@ -225,15 +237,15 @@ export function App() {
             <Button onClick={() => setDismissedOffers(state.addOnUpdates?.key ?? '')}>Later</Button>
           </div></Notice></div>}
         {/* The home snapshot already contains capture status and the saved Xbox selection.
-            Keep Live Gameplay mounted as the host refreshes the available sources. */}
+            Keep Capture mounted as the host refreshes the available sources. */}
         {preparing && (page !== 'vision' || openingError) ? openingError ? <Notice tone="danger">
           <p>{openingError}</p>
           <div className="row">
             <Button variant="primary" onClick={() => retryOpening(value => value + 1)}>Try again</Button>
-            <Button variant="danger" aria-keyshortcuts="F9" onClick={() => void stopAll()}>Stop all</Button>
+            <Button variant="danger" aria-keyshortcuts="F9" onClick={() => void stopAll()}>Stop All</Button>
           </div>
         </Notice> : <p role="status">Opening {currentLabel}…</p> : <>
-        {page === 'workspace' && <WorkspacePage state={state} status={{ controller: controllerStatus, voice: voiceStatus, vision: visionStatus, system: status.system || state.system }}
+        {page === 'dashboard' && <DashboardPage state={state} status={{ controller: controllerStatus, voice: voiceStatus, vision: visionStatus, system: status.system || state.system }}
           command={invoke} navigate={navigate} onStopAll={() => void stopAll()} />}
         {page === 'controller' && <ControllerPage state={{ ...state.controller, directXbox: (status.vision?.xbox ?? state.vision?.xbox)?.direct }} status={controllerStatus} command={controllerCommand} />}
         {page === 'vision' && <VisionPage state={state.vision || {}} status={visionStatus} command={visionCommand} mode="live" captureWindow={captureWindow} />}

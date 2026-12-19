@@ -131,7 +131,7 @@ internal static partial class WindowsObserver
         bool Safe() => BelongsTo(window, host) && GetForegroundWindow() == window && GetAncestor(WindowFromPoint(target), 2) == window
             && !new[] { 1, 2, 4, 16, 17, 18, 91, 92 }.Any(key => GetAsyncKeyState(key) < 0);
         bool AtTarget() => GetCursorPos(out var p) && p.X == target.X && p.Y == target.Y;
-        if (first.Current.Name != "Workspace" || !Safe() || !GetCursorPos(out var before) || !SetCursorPos(target.X, target.Y)) return false;
+        if (first.Current.Name != "Dashboard" || !Safe() || !GetCursorPos(out var before) || !SetCursorPos(target.X, target.Y)) return false;
         try
         {
             return Safe() && AtTarget() && SendInput(2, [new() { MouseFlags = 2 }, new() { MouseFlags = 4 }], Marshal.SizeOf<Input>()) == 2;
@@ -177,7 +177,7 @@ internal static partial class WindowsObserver
             {
                 if (candidate == window || !IsWindowVisible(candidate) || !BelongsTo(candidate, run.Host)) return true;
                 var title = new System.Text.StringBuilder(128);
-                if (GetWindowText(candidate, title, title.Capacity) != 0 && title.ToString() == "Live Gameplay — AccessRelay Studio")
+                if (GetWindowText(candidate, title, title.Capacity) != 0 && title.ToString() == "Capture — AccessRelay Studio")
                     player = candidate;
                 return player == 0;
             }, 0);
@@ -226,7 +226,7 @@ internal static partial class WindowsObserver
         ShowWindowAsync(window, 9); // SW_RESTORE
         Wait("restore", () => !IsIconic(window) && IsWindowVisible(window));
         Observe("restored");
-        Invoke("Live Gameplay");
+        Invoke("Capture");
         Invoke("Detach");
         Wait("player", () => Detached() != 0);
         Observe("detached");
@@ -234,8 +234,8 @@ internal static partial class WindowsObserver
         if (player == 0 || !Close(player, run.Host))
             throw new InvalidOperationException("Could not close the verification player.");
         Wait("reattachment", () => Detached() == 0 && Find(root, "Detach", true) != null);
-        Invoke("Workspace");
-        Wait("workspace", () => Find(root, "Your workspace") != null);
+        Invoke("Dashboard");
+        Wait("dashboard", () => Find(root, "Dashboard") != null);
         Observe("returned");
     }
 
@@ -280,7 +280,7 @@ internal static partial class WindowsObserver
                 {
                     var view = toNative ? AutomationElement.FromHandle(window) : Browser();
                     if (view != null && Find(view, marker) != null &&
-                        (button != "Workspace" || Find(view, frame) == null) &&
+                        (button != "Dashboard" || Find(view, frame) == null) &&
                         (button != "Controller" || Find(view, "Reset rotation and zoom", true)?.Current.IsEnabled == true))
                     {
                         Record(button, timer.Elapsed.TotalMilliseconds);
@@ -293,21 +293,21 @@ internal static partial class WindowsObserver
             run.Failure = "missing-" + button; return false;
         }
 
-        if (run.App == "Native" && !Visit("Open Studio", "Your workspace", fromNative: true)) return;
-        if (!Visit("Controller", frame) || !Visit("Live Gameplay", "Capture settings") ||
+        if (run.App == "Native" && !Visit("Open Studio", "Dashboard", fromNative: true)) return;
+        if (!Visit("Controller", frame) || !Visit("Capture", "Capture settings") ||
             !Visit("Model Training", "Training plugin") || !Visit("Voice", "Your microphone") ||
             !Visit("Add-Ons", "Add-Ons game") || !Visit("Settings", "Studio settings") ||
-            !Visit("Workspace", "Your workspace")) return;
+            !Visit("Dashboard", "Dashboard")) return;
         for (int i = 1; i < 20; i++)
         {
             if (!Visit("Controller", frame)) return;
             Thread.Sleep(500);
-            if (!Visit("Workspace", "Your workspace")) return;
+            if (!Visit("Dashboard", "Dashboard")) return;
         }
         if (run.App == "Native")
         {
             if (!Visit("Player Home", "Xbox Remote Play", toNative: true) ||
-                !Visit("Open Studio", "Your workspace", fromNative: true)) return;
+                !Visit("Open Studio", "Dashboard", fromNative: true)) return;
         }
         if (host.WaitForExit(15000)) { run.Failure = "early-exit"; return; }
         Record("Settled", 15000);
@@ -316,9 +316,9 @@ internal static partial class WindowsObserver
         {
             if (!Visit("Player Home", "Xbox Remote Play", toNative: true)) return;
             if (host.WaitForExit(10000)) { run.Failure = "early-exit"; return; }
-            if (!Visit("Open Studio", "Your workspace", fromNative: true) || !Visit("Controller", frame)) return;
+            if (!Visit("Open Studio", "Dashboard", fromNative: true) || !Visit("Controller", frame)) return;
             if (host.WaitForExit(10000)) { run.Failure = "early-exit"; return; }
-            if (!Visit("Workspace", "Your workspace")) return;
+            if (!Visit("Dashboard", "Dashboard")) return;
             if (host.WaitForExit(10000)) { run.Failure = "early-exit"; return; }
             Record("Settled", 10000);
         }

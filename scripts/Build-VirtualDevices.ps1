@@ -7,6 +7,9 @@ param(
     [Parameter(Mandatory, ParameterSetName = 'PrivateMicrophone')]
     [switch] $PrivateTestMicrophone,
 
+    [Parameter(Mandatory, ParameterSetName = 'LocalStage')]
+    [string] $LocalStageDirectory,
+
     [string] $SignToolPath,
     [string] $TargetDirectory
 )
@@ -108,6 +111,15 @@ finally {
 }
 
 $release = Join-Path $TargetDirectory "$target/release"
+if ($LocalStageDirectory) {
+    # A local refresh builds both binaries without rewriting private USB configuration in the checkout.
+    foreach ($folder in 'VirtualMicrophone','VirtualController') {
+        [void][IO.Directory]::CreateDirectory((Join-Path $LocalStageDirectory $folder))
+    }
+    Copy-Item -LiteralPath (Join-Path $release 'playsignal-virtual-mic-host.exe') -Destination (Join-Path $LocalStageDirectory 'VirtualMicrophone/AccessRelay.VirtualMicHost.exe')
+    Copy-Item -LiteralPath (Join-Path $release 'accessrelay-virtual-xbox-host.exe') -Destination (Join-Path $LocalStageDirectory 'VirtualController/AccessRelay.VirtualXboxHost.exe')
+    return
+}
 Copy-Item -LiteralPath (Join-Path $release 'playsignal-virtual-mic-host.exe') -Destination (Join-Path $hostDirectory 'AccessRelay.VirtualMicHost.exe')
 Copy-Item -LiteralPath (Join-Path $release 'accessrelay-virtual-xbox-host.exe') -Destination (Join-Path $hostDirectory 'AccessRelay.VirtualXboxHost.exe')
 if ($micIdentity) {

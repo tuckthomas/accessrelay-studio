@@ -3,12 +3,13 @@ using Microsoft.UI;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
 using Windows.Graphics;
 using Windows.System;
 
 namespace EliteScriptStudio.Desktop;
 
-// One owned window for the lifetime of the stream. GStreamer presents directly
+// One top-level window for the lifetime of the stream. GStreamer presents directly
 // to a child HWND at full size. The controls never rescale the stream.
 public sealed partial class DesktopXboxPlayer : Window
 {
@@ -18,46 +19,39 @@ public sealed partial class DesktopXboxPlayer : Window
     private readonly OverlappedPresenter _windowed;
     private readonly nint _frame;
     private readonly WindowSubclass _handleMessage;
+    private uint _windowDpi;
     private bool _closing;
     internal event Action? StopRequested;
     internal nint VideoHandle { get; }
     internal event Action? CloseRequested;
 
-    internal DesktopXboxPlayer(WindowId owner)
+    internal DesktopXboxPlayer(WindowId studio)
     {
         _handleMessage = HandleMessage;
         _frame = Win32Interop.GetWindowFromWindowId(AppWindow.Id);
         try
         {
             InitializeComponent();
-            // Keep the player owned by Studio, out of its capture-source picker.
-            var parent = Win32Interop.GetWindowFromWindowId(owner);
-            SetWindowLongPtrW(_frame, -8 /* GWLP_HWNDPARENT */, parent);
-            if (parent == 0 || GetWindow(_frame, 4 /* GW_OWNER */) != parent)
-                throw new InvalidOperationException("Studio could not own the player window.");
-            string icon = Path.Combine(AppContext.BaseDirectory, "Assets", "AccessRelayStudio.ico");
-            if (File.Exists(icon)) AppWindow.SetIcon(icon);
+            // An unowned window can be switched and minimized independently.
+            // The capture picker already excludes every window in this process.
+            AppWindow.IsShownInSwitchers = true;
+            if (File.Exists(PlayerIcon)) AppWindow.SetIcon(PlayerIcon);
+            SetTaskbarProperties(clear: false);
             _windowed = (OverlappedPresenter)AppWindow.Presenter;
-            _windowed.SetBorderAndTitleBar(true, false);
-            var area = DisplayArea.GetFromWindowId(owner, DisplayAreaFallback.Nearest).WorkArea;
-            var scale = GetDpiForWindow(parent) / 96d;
-            int width = Math.Min(1280, (int)Math.Min(area.Width * .85, area.Height * .85 * 16 / 9)) / 16 * 16;
-            int height = width * 9 / 16;
-            _windowed.PreferredMinimumWidth = (int)(380 * scale);
-            _windowed.PreferredMinimumHeight = (int)(252 * scale);
-            // ResizeClient can include the former system caption in its estimate.
-            // Use the actual frame inset after the caption has been removed.
-            var outer = AppWindow.Size;
+            // Keep the standard Windows frame, caption buttons, Snap and system menu.
+            // Only the full-screen presenter should take over the entire display.
+            _windowed.SetBorderAndTitleBar(true, true);
+            _windowed.IsResizable = _windowed.IsMinimizable = _windowed.IsMaximizable = true;
+            StyleTitleBar();
+            PositionWindow(studio);
             var client = AppWindow.ClientSize;
-            int w = width + outer.Width - client.Width, h = height + outer.Height - client.Height;
-            AppWindow.MoveAndResize(new RectInt32(area.X + (area.Width - w) / 2, area.Y + (area.Height - h) / 2, w, h));
 
             // A disabled surface leaves focus, keyboard shortcuts and pointer
             // gestures with the player. The renderer still owns its swap chain.
             const uint child = 0x40000000, visible = 0x10000000, disabled = 0x08000000,
                 clipSiblings = 0x04000000, clipChildren = 0x02000000, blackRect = 4;
             VideoHandle = CreateWindowExW(0, "STATIC", "", child | visible | disabled | clipSiblings | clipChildren | blackRect,
-                0, 0, width, height, _frame, 0, 0, 0);
+                0, 0, client.Width, client.Height, _frame, 0, 0, 0);
             if (VideoHandle == 0) throw new InvalidOperationException("Studio could not create the playback surface.");
             if (!SetWindowSubclass(_frame, _handleMessage, StopCommand, 0))
                 throw new InvalidOperationException("The player could not register its Stop All shortcut.");
@@ -87,11 +81,47 @@ public sealed partial class DesktopXboxPlayer : Window
 
     private bool FullScreen => AppWindow.Presenter.Kind == AppWindowPresenterKind.FullScreen;
 
+    private void StyleTitleBar()
+    {
+        if (!AppWindowTitleBar.IsCustomizationSupported() || Rail.Background is not SolidColorBrush background ||
+            Grip.Foreground is not SolidColorBrush ink) return;
+        var bar = AppWindow.TitleBar;
+        bar.BackgroundColor = bar.ButtonBackgroundColor = background.Color;
+        bar.ForegroundColor = bar.ButtonForegroundColor = ink.Color;
+        bar.InactiveBackgroundColor = bar.ButtonInactiveBackgroundColor = background.Color;
+    }
+
+    private SizeInt32 UpdateWindowLimits(uint dpi)
+    {
+        // Keep enough space for the compact controls when crossing displays.
+        _windowDpi = dpi;
+        var outer = AppWindow.Size;
+        var client = AppWindow.ClientSize;
+        var frame = new SizeInt32(outer.Width - client.Width, outer.Height - client.Height);
+        _windowed.PreferredMinimumWidth = (int)Math.Ceiling(380 * dpi / 96d) + frame.Width;
+        _windowed.PreferredMinimumHeight = (int)Math.Ceiling(252 * dpi / 96d) + frame.Height;
+        return frame;
+    }
+
+    private void PositionWindow(WindowId studio)
+    {
+        var area = DisplayArea.GetFromWindowId(studio, DisplayAreaFallback.Nearest).WorkArea;
+        // Measure the native frame on Studio's display before centering the 16:9 picture.
+        AppWindow.Move(new PointInt32(area.X, area.Y));
+        var frame = UpdateWindowLimits(GetDpiForWindow(_frame));
+        int unit = Math.Max(1, (int)Math.Min((area.Width * .85 - frame.Width) / 16, (area.Height * .85 - frame.Height) / 9));
+        int w = unit * 16 + frame.Width, h = unit * 9 + frame.Height;
+        AppWindow.MoveAndResize(new RectInt32(area.X + (area.Width - w) / 2, area.Y + (area.Height - h) / 2, w, h));
+    }
+
     private void WindowChanged(AppWindow sender, AppWindowChangedEventArgs args)
     {
         if (_closing) return;
         if (args.DidPresenterChange) UpdateFullScreen();
-        if (args.DidPresenterChange || args.DidSizeChange || (args.DidPositionChange && !_dragging)) LayoutPlayer();
+        uint dpi = GetDpiForWindow(_frame);
+        bool scaleChanged = dpi != _windowDpi && !FullScreen && _windowed.State != OverlappedPresenterState.Minimized;
+        if (scaleChanged) UpdateWindowLimits(dpi);
+        if (args.DidPresenterChange || args.DidSizeChange || scaleChanged) LayoutPlayer();
     }
 
     private void ToggleFullScreen()
@@ -162,7 +192,7 @@ public sealed partial class DesktopXboxPlayer : Window
             var hit = Microsoft.UI.Xaml.Media.VisualTreeHelper.FindElementsInHostCoordinates(point, PlayerRoot, false)
                 .OfType<Microsoft.UI.Xaml.Controls.Button>().FirstOrDefault();
             return hit == Grip ? 1 : hit == Guide ? 2 : hit == More ? 3 : hit == Disconnect ? 4 :
-                hit == WindowMinimize ? 5 : hit == WindowFullScreen ? 6 : hit == WindowClose ? 7 : 0;
+                hit == WindowFullScreen ? 6 : 0;
         }
         if (message == 0x8031 && PlaybackFixture.TestPad is { } pad)
         {
@@ -202,8 +232,6 @@ public sealed partial class DesktopXboxPlayer : Window
     [DllImport("comctl32.dll")] private static extern bool RemoveWindowSubclass(nint hwnd, WindowSubclass callback, nuint id);
     [DllImport("comctl32.dll")] private static extern nint DefSubclassProc(nint hwnd, uint message, nuint wParam, nint lParam);
     [DllImport("user32.dll")] private static extern nint GetSystemMenu(nint hwnd, bool revert);
-    [DllImport("user32.dll")] private static extern nint SetWindowLongPtrW(nint hwnd, int index, nint value);
-    [DllImport("user32.dll")] private static extern nint GetWindow(nint hwnd, uint command);
     [DllImport("user32.dll")] private static extern uint GetDpiForWindow(nint hwnd);
     [DllImport("user32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
     private static extern nint CreateWindowExW(uint exStyle, string name, string title, uint style, int x, int y,
@@ -223,6 +251,8 @@ public sealed partial class DesktopXboxPlayer : Window
         AppWindow.Changed -= WindowChanged;
         RemoveWindowSubclass(_frame, _handleMessage, StopCommand);
         // The media worker has released its video overlay by this point.
+        if (AppWindow.IsVisible) AppWindow.Hide();
+        SetTaskbarProperties(clear: true);
         Close();
     }
 }

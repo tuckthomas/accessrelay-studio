@@ -9,7 +9,7 @@ the imported scripts' numeric tuning, preserves user mappings, and refuses to ov
 edited Lua sources. Exported profiles include scripts/tuning and need no installed
 pack to replay; re-tuning requires the exact installed manifest hash/version.
 
-In **Live Gameplay**, select a capturable window and start a preview without creating a game profile.
+In **Capture**, select a capturable window and start a preview without creating a game profile.
 Preview does not start inference, recording or controller output. Select an installed
 game plugin to open its training and assistance workspace. Changing plugins requires
 capture and clip finalization to stop; switching never starts processing or arms output.

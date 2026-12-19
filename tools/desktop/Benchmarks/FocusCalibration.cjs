@@ -27,7 +27,7 @@ require('./VerifiedListener.cjs')(port, child);
     assert(good && path.resolve(good) === path.resolve(root, 'ControllerProfiles'));
     page.setDefaultTimeout(1500);
     const button = name => page.getByRole('button', { name, exact: true });
-    const source = button('Workspace'), target = button('Controller');
+    const source = button('Dashboard'), target = button('Controller');
     const lines = readline.createInterface({ input: process.stdin });
     console.log('ready');
     for await (const command of lines) {

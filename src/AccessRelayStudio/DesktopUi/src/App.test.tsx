@@ -24,14 +24,14 @@ const draftScriptId = '58d3c7df-c893-4af2-a412-bdd1ddcc49d1';
 async function openMappingDraft() {
   state.controller.activeProfile.luaScripts = [{ id: draftScriptId, name: 'Recorded action', source: 'wait(80)' }];
   render(<App />);
-  await screen.findByRole('heading', { name: 'Your workspace', exact: true });
-  fireEvent.click(screen.getByRole('button', { name: 'Controller', exact: true }));
+  await screen.findByRole('heading', { name: 'Dashboard' });
+  fireEvent.click(screen.getByRole('button', { name: 'Controller' }));
   selectValue(await screen.findByLabelText('What should it do?'), 'lua:' + draftScriptId);
 }
 describe('opening workspaces on demand', () => {
   it('uses a new capture snapshot immediately even after receiving a live status', async () => {
     render(<App />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Live Gameplay', exact: true }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Capture' }));
     const source = await screen.findByRole('combobox', { name: 'Capture source' }) as HTMLButtonElement;
     const idle = { session: null, diagnosticRecording: null };
     emit({ type: 'status', status: { vision: idle } });
@@ -47,22 +47,22 @@ describe('opening workspaces on demand', () => {
   });
   it('handles unmodified F9 once in the editor and releases the shortcut on unmount', async () => {
     const view = render(<App />);
-    const button = await screen.findByRole('button', { name: 'Stop all' });
-    expect(button.getAttribute('aria-keyshortcuts')).toBe('F9');
+    await screen.findByRole('heading', { name: 'Dashboard' });
+    expect(screen.queryByRole('button', { name: 'Stop All' })).toBeNull();
     expect(within(document.querySelector('.topbar-actions')!).queryByRole('button', { name: /Stop/i })).toBeNull();
     const stops = () => harness.command.mock.calls.filter(([method]) => method === 'app.stopAll');
     for (const modifier of ['repeat', 'ctrlKey', 'altKey', 'shiftKey', 'metaKey'])
-      fireEvent.keyDown(button, { key: 'F9', [modifier]: true });
+      fireEvent.keyDown(document.body, { key: 'F9', [modifier]: true });
     expect(stops()).toHaveLength(0);
-    fireEvent.keyDown(button, { key: 'F9' });
+    fireEvent.keyDown(document.body, { key: 'F9' });
     await screen.findByText('Processing stopped.');
     expect(stops()).toHaveLength(1);
     view.unmount();
     fireEvent.keyDown(window, { key: 'F9' });
     expect(stops()).toHaveLength(1);
   });
-  it('keeps Stop all available through a failed page request and retry', async () => {
-    state.preparedPage = 'workspace';
+  it('keeps Stop All available through a failed page request and retry', async () => {
+    state.preparedPage = 'dashboard';
     state.voice = { prepared: false, status: {} };
     state.settings.startupError = 'Controller monitoring is unavailable.';
     let fail = true;
@@ -76,7 +76,7 @@ describe('opening workspaces on demand', () => {
     expect(harness.command).toHaveBeenCalledWith('app.bootstrap', { home: true });
     fireEvent.click(screen.getByRole('button', { name: 'Controller' }));
     await screen.findByText('Failed to open the library');
-    fireEvent.click(screen.getByRole('button', { name: 'Stop all' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Stop All' }));
     await screen.findByText('Processing stopped.');
     expect(harness.command).toHaveBeenCalledWith('app.stopAll', {});
     fail = false;
@@ -102,13 +102,13 @@ describe('previous desktop settings', () => {
   });
   it('reflects a late theme import in the existing workspace without restarting it', async () => {
     render(<App />);
-    const workspace = await screen.findByRole('heading', { name: 'Your workspace' });
+    const workspace = await screen.findByRole('heading', { name: 'Dashboard' });
     localStorage.setItem('accessrelay.theme', 'dark');
     act(() => { window.dispatchEvent(new Event('accessrelay.theme-imported')); });
     expect(document.documentElement.dataset.theme).toBe('dark');
     expect(screen.getByRole('button', { name: 'Switch to light mode' })).toBeTruthy();
     expect(harness.command).toHaveBeenCalledWith('app.themeSet', { theme: 'dark' });
-    expect(screen.getByRole('heading', { name: 'Your workspace' })).toBe(workspace);
+    expect(screen.getByRole('heading', { name: 'Dashboard' })).toBe(workspace);
   });
   it('loads the previous switch settings before opening the scanner', async () => {
     render(<SwitchNavigation controller={{}} status={{}} command={harness.command} />);
@@ -134,13 +134,13 @@ describe('optional startup measurements', () => {
   const marks = () => harness.command.mock.calls.filter(([method]) => method === 'app.benchmark');
   it('sends no marks by default', async () => {
     render(<App />);
-    await screen.findByRole('heading', { name: 'Your workspace' });
+    await screen.findByRole('heading', { name: 'Dashboard' });
     expect(marks()).toEqual([]);
   });
   it('marks the populated render once and ignores synthetic input and status updates', async () => {
     state.settings.benchmarkTrace = true;
     render(<App />);
-    await screen.findByRole('heading', { name: 'Your workspace' });
+    await screen.findByRole('heading', { name: 'Dashboard' });
     await waitFor(() => expect(marks()).toHaveLength(2));
     fireEvent.keyDown(window, { key: 'Tab' });
     fireEvent.pointerDown(window);
@@ -156,15 +156,15 @@ describe('workspace draft and capture visibility', () => {
   it('keeps an unsaved mapping through status updates and a cancelled navigation', async () => {
     await openMappingDraft();
     emit({ type: 'status', status: { controller: { ...state.controller.status, meanPollMs: 4.2 } } });
-    fireEvent.click(screen.getByRole('button', { name: 'Voice', exact: true }));
+    fireEvent.click(screen.getByRole('button', { name: 'Voice' }));
     expect(screen.getByRole('dialog', { name: 'Discard unsaved changes?' })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Keep editing' }));
     expect((screen.getByLabelText('What should it do?') as HTMLButtonElement).value).toBe('lua:' + draftScriptId);
     expect(harness.command).toHaveBeenCalledWith('app.draftState', { dirty: true });
   });
   it('selects CPU color conversion for Direct Xbox in Settings', async () => {
-    render(<App />); await screen.findByRole('heading', { name: 'Your workspace', exact: true });
-    fireEvent.click(screen.getByRole('button', { name: 'Settings', exact: true }));
+    render(<App />); await screen.findByRole('heading', { name: 'Dashboard' });
+    fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
     const selector = await screen.findByRole('combobox', { name: 'Capture color conversion' });
     expect(selector.textContent).toContain('Automatic');
     selectValue(selector, 'cpu');
@@ -172,7 +172,7 @@ describe('workspace draft and capture visibility', () => {
   });
   it('changes pages only after the user explicitly discards a draft', async () => {
     await openMappingDraft();
-    fireEvent.click(screen.getByRole('button', { name: 'Settings', exact: true }));
+    fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
     fireEvent.click(screen.getByRole('button', { name: 'Discard changes' }));
     expect(await screen.findByRole('heading', { name: 'Settings' })).toBeTruthy();
     await waitFor(() => expect(harness.command).toHaveBeenCalledWith('app.draftState', { dirty: false }));
@@ -196,19 +196,19 @@ describe('workspace draft and capture visibility', () => {
   });
   it('keeps runtime badges out of the navbar while voice is running', async () => {
     state.voice.status = { ...state.voice.status, isRunning: true, destination: 'headphones' };
-    render(<App />); await screen.findByRole('heading', { name: 'Your workspace', exact: true });
+    render(<App />); await screen.findByRole('heading', { name: 'Dashboard' });
     expect(screen.queryByText('Mic live')).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Settings', exact: true }));
+    fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
     expect(screen.queryByText('Mic live')).toBeNull();
     expect(harness.command.mock.calls.some(([method]) => method === 'voice.start')).toBe(false);
   });
-  it('uses live system readings only in the Workspace resource section', async () => {
-    render(<App />); await screen.findByRole('heading', { name: 'Your workspace', exact: true });
+  it('uses live system readings only in the Dashboard resource section', async () => {
+    render(<App />); await screen.findByRole('heading', { name: 'Dashboard' });
     emit({ type: 'status', status: { system: { cpuPercent: 12.5, gpuPercent: null, memoryUsedBytes: 8 * 1024 ** 3, memoryTotalBytes: 16 * 1024 ** 3 } } });
     expect(screen.getByText('12.5%')).toBeTruthy();
     expect(screen.queryByText('All quiet')).toBeNull();
     expect(document.querySelector('.local-indicator')).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Controller', exact: true }));
+    fireEvent.click(screen.getByRole('button', { name: 'Controller' }));
     expect(screen.queryByText('Resource use')).toBeNull();
   });
 });
@@ -217,18 +217,18 @@ describe('semantic hardware and model announcements', () => {
   const updates = () => screen.getByRole('status', { name: 'Studio status updates' });
   const errors = () => screen.getByRole('alert', { name: 'Studio errors' });
   it('announces command lifecycle/faults without adding a navbar badge', async () => {
-    render(<App />); await screen.findByRole('heading', { name: 'Your workspace', exact: true });
+    render(<App />); await screen.findByRole('heading', { name: 'Dashboard' });
     emit({ type: 'status', status: { voice: { commands: { recognition: { running: true, ready: true }, output: { enabled: true } } } } });
     await waitFor(() => expect(updates().textContent).toBe('Local voice commands are listening.'));
     expect(screen.queryByText('Mic live')).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Settings', exact: true }));
+    fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
     expect(screen.queryByText('Mic live')).toBeNull();
     emit({ type: 'status', status: { voice: { commands: { recognition: { running: false, error: 'Local recognizer fell behind.' }, output: { enabled: false } } } } });
     await waitFor(() => expect(errors().textContent).toBe('Local recognizer fell behind.'));
     expect(screen.queryByText('Mic live')).toBeNull();
   });
   it('announces feedback device failures without reading cue statistics', async () => {
-    render(<App />); await screen.findByRole('heading', { name: 'Your workspace', exact: true });
+    render(<App />); await screen.findByRole('heading', { name: 'Dashboard' });
     emit({ type: 'status', status: { controller: { feedback: { error: 'Audio cue unavailable: endpoint closed.', played: 0, dropped: 0 } } } });
     await waitFor(() => expect(errors().textContent).toBe('Audio cue unavailable: endpoint closed.'));
     emit({ type: 'status', status: { controller: { feedback: { error: 'Audio cue unavailable: endpoint closed.', played: 10, dropped: 2 } } } });
@@ -236,12 +236,12 @@ describe('semantic hardware and model announcements', () => {
   });
   it('announces an existing failure on bootstrap without reading ordinary initial state', async () => {
     state.voice.status.error = 'The microphone is unavailable.';
-    render(<App />); await screen.findByRole('heading', { name: 'Your workspace', exact: true });
+    render(<App />); await screen.findByRole('heading', { name: 'Dashboard' });
     await waitFor(() => expect(errors().textContent).toBe('The microphone is unavailable.'));
     expect(updates().textContent).toBe('');
   });
   it('starts quietly and announces transitions without repeating telemetry snapshots', async () => {
-    render(<App />); await screen.findByRole('heading', { name: 'Your workspace', exact: true });
+    render(<App />); await screen.findByRole('heading', { name: 'Dashboard' });
     expect(updates().textContent).toBe('');
     emit({ type: 'status', status: { controller: { connected: true }, voice: { isStarting: true } } });
     await waitFor(() => expect(updates().textContent).toBe('Controller connected. Starting voice processing.'));
@@ -259,8 +259,8 @@ describe('semantic hardware and model announcements', () => {
     await waitFor(() => expect(updates().textContent).toBe('Controller disconnected. Voice processing is live.'));
   });
   it('announces asynchronous voice and capture failures once, independently of the visible page', async () => {
-    render(<App />); await screen.findByRole('heading', { name: 'Your workspace', exact: true });
-    fireEvent.click(screen.getByRole('button', { name: 'Settings', exact: true }));
+    render(<App />); await screen.findByRole('heading', { name: 'Dashboard' });
+    fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
     emit({ type: 'status', status: { voice: { error: 'Microphone disconnected.' }, vision: {
       session: { captureFailed: true, message: 'Capture window closed.' }
     } } });
@@ -271,7 +271,7 @@ describe('semantic hardware and model announcements', () => {
     expect(errors().textContent).toBe('Microphone disconnected. Capture window closed.');
   });
   it('announces readiness and measured calibration notices without reading per-frame decisions', async () => {
-    render(<App />); await screen.findByRole('heading', { name: 'Your workspace', exact: true });
+    render(<App />); await screen.findByRole('heading', { name: 'Dashboard' });
     emit({ type: 'status', status: { vision: { session: { running: true, modelReady: true },
       notice: 'Measured calibration is ready for your review.' } } });
     await waitFor(() => expect(updates().textContent).toContain('Vision model ready.'));
@@ -281,8 +281,8 @@ describe('semantic hardware and model announcements', () => {
     expect(updates().textContent).not.toContain('trackingShot');
   });
   it('delivers hardware errors inside the active profile dialog without duplicate visible alerts', async () => {
-    render(<App />); await screen.findByRole('heading', { name: 'Your workspace', exact: true });
-    fireEvent.click(screen.getByRole('button', { name: 'Controller', exact: true }));
+    render(<App />); await screen.findByRole('heading', { name: 'Dashboard' });
+    fireEvent.click(screen.getByRole('button', { name: 'Controller' }));
     fireEvent.click(screen.getByRole('button', { name: 'Create controller profile' }));
     const dialog = screen.getByRole('dialog', { name: 'Create controller profile' });
     emit({ type: 'status', status: { voice: { error: 'Microphone disconnected.' } } });
@@ -315,7 +315,7 @@ it('shows a ready Studio update without interrupting the workspace and checks ag
   expect(screen.queryByText(/Studio 2.0.1 will install/)).toBeNull();
   state.studioUpdate = { phase: 'current', message: 'Studio is up to date.' };
   emit({ type: 'snapshot', state });
-  fireEvent.click(screen.getByRole('button', { name: 'Settings', exact: true }));
+  fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
   fireEvent.click(await screen.findByRole('button', { name: 'Check for Studio updates' }));
   expect(harness.command.mock.calls.some(([m]) => m === 'app.checkStudioUpdate')).toBe(true);
 });
@@ -324,7 +324,7 @@ it('shows the installed commit only for a development installation and pauses ev
   state.studioUpdate = { development: true, phase: 'ready', commit: '71da39839' + 'c'.repeat(31),
     version: 'bb43def62', message: 'Verified main build bb43def62 is ready.' };
   render(<App />);
-  fireEvent.click(await screen.findByRole('button', { name: 'Settings', exact: true }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Settings' }));
   expect(await screen.findByText('Development · main')).toBeTruthy();
   expect(screen.getByText('71da39839')).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: 'Pause development updates' }));

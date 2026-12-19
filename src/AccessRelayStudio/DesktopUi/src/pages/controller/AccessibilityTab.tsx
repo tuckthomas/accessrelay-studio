@@ -52,7 +52,7 @@ function StickyInput({ state, status, command }: PageProps) {
       </div>
       <Disclosure title="How sticky controls work">
         <p className="subtle">These settings apply to this controller profile. Triggers switch between fully pressed and released. Paddles keep their usual mappings.</p>
-        <p className="subtle">Stop all, disconnecting, or changing profiles releases held controls. Release a control before pressing it again.</p>
+        <p className="subtle">Stop All, disconnecting, or changing profiles releases held controls. Release a control before pressing it again.</p>
         <p className="subtle">Scripts can override sticky output. Recordings capture physical input. A sticky activation button prevents arming vision assistance.</p>
       </Disclosure>
       <DirtyFormFooter
@@ -144,42 +144,48 @@ function FeedbackInput({ state, status, command }: PageProps) {
 
   return <Card title="Nonvisual feedback" description="Optional sounds and controller pulses for profile changes, player lock, and completed releases. Applies to all controller profiles.">
     <div className="stack">
-      <Toggle
-        label="Audio cues"
-        description="Play short tones through the Windows default playback device."
-        checked={settings.audioEnabled}
-        disabled={busy}
-        onChange={audioEnabled => setSettings({ ...settings, audioEnabled })}
-      />
-      <Field label="Cue volume" valueText={Math.round(settings.volume * 100) + '%'}>
-        <Slider
-          min={0}
-          max={100}
-          step={1}
-          disabled={busy}
-          value={settings.volume * 100}
-          aria-valuetext={Math.round(settings.volume * 100) + ' percent'}
-          onChange={event => setSettings({ ...settings, volume: Number(event.target.value) / 100 })}
-        />
-      </Field>
-      <Toggle
-        label="Controller pulses"
-        description="Use the selected physical gamepad's rumble motors."
-        checked={settings.hapticsEnabled}
-        disabled={busy}
-        onChange={hapticsEnabled => setSettings({ ...settings, hapticsEnabled })}
-      />
-      <Field label="Pulse intensity" valueText={Math.round(settings.strength * 100) + '%'} info="Pulses last 40–120 ms. Stop all, context changes, and saving cancel pending cues.">
-        <Slider
-          min={0}
-          max={50}
-          step={1}
-          disabled={busy}
-          value={settings.strength * 100}
-          aria-valuetext={Math.round(settings.strength * 100) + ' percent'}
-          onChange={event => setSettings({ ...settings, strength: Number(event.target.value) / 100 })}
-        />
-      </Field>
+      <div className="form-grid">
+        <div className="stack">
+          <Toggle
+            label="Audio cues"
+            description="Play short tones through the Windows default playback device."
+            checked={settings.audioEnabled}
+            disabled={busy}
+            onChange={audioEnabled => setSettings({ ...settings, audioEnabled })}
+          />
+          <Field label="Cue volume" valueText={Math.round(settings.volume * 100) + '%'}>
+            <Slider
+              min={0}
+              max={100}
+              step={1}
+              disabled={busy}
+              value={settings.volume * 100}
+              aria-valuetext={Math.round(settings.volume * 100) + ' percent'}
+              onChange={event => setSettings({ ...settings, volume: Number(event.target.value) / 100 })}
+            />
+          </Field>
+        </div>
+        <div className="stack">
+          <Toggle
+            label="Controller pulses"
+            description="Use the selected physical gamepad's rumble motors."
+            checked={settings.hapticsEnabled}
+            disabled={busy}
+            onChange={hapticsEnabled => setSettings({ ...settings, hapticsEnabled })}
+          />
+          <Field label="Pulse intensity" valueText={Math.round(settings.strength * 100) + '%'} info="Pulses last 40–120 ms. Stop All, context changes, and saving cancel pending cues.">
+            <Slider
+              min={0}
+              max={50}
+              step={1}
+              disabled={busy}
+              value={settings.strength * 100}
+              aria-valuetext={Math.round(settings.strength * 100) + ' percent'}
+              onChange={event => setSettings({ ...settings, strength: Number(event.target.value) / 100 })}
+            />
+          </Field>
+        </div>
+      </div>
       <DirtyFormFooter
         dirty={dirty}
         busy={busy}

@@ -115,7 +115,7 @@ export function GamePacks({ state, status, command }: PageProps) {
                   <div className="row">
                     {(pack.models || []).map((path: string) => (
                       <Button key={path} disabled={locked} onClick={() => void execute('packModelImport', { key, path })}>
-                        Import model {path.split('/').at(-1)} into Live Gameplay
+                        Import model {path.split('/').at(-1)} into Capture
                       </Button>
                     ))}
                   </div>

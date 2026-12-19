@@ -106,9 +106,9 @@ if (pages && (xbox || noUia || passive)) throw new ArgumentException("Workspace 
 if (nativeHome && (xbox || noUia)) throw new ArgumentException("Native Home requires the Studio accessibility observer.");
 if (passive && noUia) throw new ArgumentException("Content checks require the accessibility observer.");
 if (noUia && (idle || xbox)) throw new ArgumentException("Unobserved close tests require a short Studio run.");
-string from = xbox ? Required("from") : nativeHome || chooser ? "Open Studio" : "Workspace";
+string from = xbox ? Required("from") : nativeHome || chooser ? "Open Studio" : "Dashboard";
 string to = xbox ? Required("to") : chooser ? "Xbox Remote Play" : nativeHome ? "Stop All" : "Controller";
-string content = xbox ? Required("content") : chooser ? "Choose a workspace" : nativeHome ? "Xbox Remote Play" : "Your workspace";
+string content = xbox ? Required("content") : chooser ? "Choose a workspace" : nativeHome ? "Xbox Remote Play" : "Dashboard";
 if (accessibleHome && (new[] { from, to, content }.Any(string.IsNullOrWhiteSpace) ||
     from.Equals(to, StringComparison.OrdinalIgnoreCase)))
     throw new ArgumentException("Specify populated Home content and two distinct navigation controls.");

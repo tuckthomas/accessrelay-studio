@@ -3,7 +3,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "esbuild viewer.js --bundle --minify --format=esm --legal-comments=inline --outfile=viewer.bundle.js",
+    "bundle": "esbuild viewer.js --bundle --minify --format=esm --legal-comments=inline",
+    "build": "pnpm run bundle --outfile=viewer.bundle.js && node ../../../scripts/finish-studio-build.mjs",
     "test": "node --test uuid.test.js"
   },
   "dependencies": {

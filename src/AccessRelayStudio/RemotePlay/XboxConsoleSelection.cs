@@ -16,6 +16,10 @@ internal sealed class XboxConsoleSelection(string? directory = null)
     internal IReadOnlyList<XboxConsole> Items { get; private set; } = [];
     internal XboxConsole? Selected { get; private set; }
     internal bool MissingChoice => Selected is null && (_preferred != null || _requested != null);
+    internal bool HasSavedChoice
+    {
+        get { LoadChoice(); return _preferred != null || _requested != null; }
+    }
 
     private static string Key(string id) => Convert.ToHexStringLower(
         SHA256.HashData(Encoding.UTF8.GetBytes("AccessRelayStudio.XboxHome.selection.v1\n" + id)));

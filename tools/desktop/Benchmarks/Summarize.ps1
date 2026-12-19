@@ -32,8 +32,8 @@ $rows = foreach ($file in Get-ChildItem -LiteralPath $Directory -Filter '*.json'
         $index = 0
         $sequence = 0
         foreach ($visit in $r.Pages) {
-            if ($visit.Page -notin 'Open Studio','Controller','Live Gameplay','Model Training','Voice','Add-Ons',
-                'Settings','Workspace','Player Home','Settled') { throw 'Unexpected page label.' }
+            if ($visit.Page -notin 'Open Studio','Controller','Capture','Model Training','Voice','Add-Ons',
+                'Settings','Dashboard','Player Home','Settled') { throw 'Unexpected page label.' }
             $observed = $null
             if ($null -ne $visit.ElapsedMs -and $points.Count) {
                 while ($index + 1 -lt $points.Count -and $points[$index + 1].Ms -le $visit.ElapsedMs) { $index++ }

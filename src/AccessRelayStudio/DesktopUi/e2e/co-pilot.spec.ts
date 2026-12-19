@@ -6,7 +6,7 @@ test('co-pilot requires different participants, preserves owners and stays off b
   await page.evaluate(async () => {
     const { previewState, desktop } = await import('/src/api.ts');
     previewState.controller.devices = [{ id: 'physical-a', name: 'Primary synthetic pad' }, { id: 'physical-b', name: 'Companion synthetic pad' }];
-    await desktop.command('app.page', { page: 'workspace' });
+    await desktop.command('app.page', { page: 'dashboard' });
   });
   await page.getByRole('button', { name: 'Controller', exact: true }).click();
   await page.getByRole('tab', { name: 'Accessibility', exact: true }).click();

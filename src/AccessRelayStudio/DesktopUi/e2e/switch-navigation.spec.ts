@@ -7,7 +7,7 @@ async function configure(page: Page, mode = 'step') {
   });
   await page.clock.install();
   await page.goto('/');
-  await expect(page.getByRole('heading', { name: 'Your workspace', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Dashboard', exact: true })).toBeVisible();
 }
 async function press(page: Page, key: string) { await page.clock.fastForward(60); await page.keyboard.press(key); }
 async function stepTo(page: Page, label: string) {
@@ -43,7 +43,7 @@ test('switch scanning edits a slider and a choice without native popup or mouse 
   await page.evaluate(async () => {
     const { previewState, desktop } = await import('/src/api.ts');
     previewState.controller.profiles.push({ id: 'second-preview-setup', name: 'Second setup' });
-    await desktop.command('app.page', { page: 'workspace' });
+    await desktop.command('app.page', { page: 'dashboard' });
   });
   await page.getByRole('button', { name: 'Controller', exact: true }).click();
   await page.getByRole('tab', { name: 'Accessibility' }).click();
@@ -144,7 +144,7 @@ test('controller bridge preserves event order, ignores pre-activation snapshots 
         listeners.forEach(listener => listener(new MessageEvent('message', { data: { type: 'response', id: message.id, ok: true, result } })));
       }
     } };
-    await desktop.command('app.page', { page: 'workspace' });
+    await desktop.command('app.page', { page: 'dashboard' });
     (window as any).navigationSend = (navigation: any) => listeners.forEach(listener => listener(new MessageEvent('message', {
       data: { type: 'status', status: { controller: { ...previewState.controller.status, connected: true, navigation } } }
     })));

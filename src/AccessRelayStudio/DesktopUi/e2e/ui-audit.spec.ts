@@ -112,6 +112,65 @@ async function auditCurrentView(page: Page, label: string) {
       }
     }
 
+    // Systemic layout parity checks at desktop widths
+    if (window.innerWidth >= 1100) {
+      const gridSelector = '.split-grid, .device-readout, .voice-workbench, .session-list';
+      for (const grid of main.querySelectorAll(gridSelector)) {
+        if (!isVisible(grid)) continue;
+        const cards = [...grid.children].filter(child => child.matches('.card, .session-item') && isVisible(child));
+        if (cards.length >= 2) {
+          const rects = cards.map(c => c.getBoundingClientRect());
+          for (let i = 1; i < rects.length; i++) {
+            if (Math.abs(rects[i].top - rects[0].top) <= 4) {
+              const delta = Math.abs(rects[i].height - rects[0].height);
+              if (delta > 2) {
+                problems.push(`Side-by-side card height mismatch (${rects[0].height.toFixed(1)}px vs ${rects[i].height.toFixed(1)}px) in ${grid.className}`);
+              }
+            }
+          }
+        }
+      }
+
+      // Stacked 2-column grid axis alignment (e.g. .device-readout + .split-grid, or multiple .split-grid)
+      const twoColParents = new Set<Element>();
+      for (const grid of main.querySelectorAll('.device-readout, .split-grid')) {
+        if (isVisible(grid) && grid.parentElement) twoColParents.add(grid.parentElement);
+      }
+      for (const parent of twoColParents) {
+        const rows = [...parent.children]
+          .filter(el => el.matches('.device-readout, .split-grid') && isVisible(el))
+          .map(el => [...el.children].filter(c => c.matches('.card') && isVisible(c)).map(c => c.getBoundingClientRect()))
+          .filter(rects => rects.length === 2 && Math.abs(rects[0].top - rects[1].top) <= 4);
+        if (rows.length >= 2) {
+          const base = rows[0];
+          for (let i = 1; i < rows.length; i++) {
+            if (Math.abs(rows[i][0].width - base[0].width) > 2) {
+              problems.push(`Stacked 2-col grid left width mismatch: ${base[0].width.toFixed(1)}px vs ${rows[i][0].width.toFixed(1)}px`);
+            }
+            if (Math.abs(rows[i][1].left - base[1].left) > 2) {
+              problems.push(`Stacked 2-col grid right axis mismatch: ${base[1].left.toFixed(1)}px vs ${rows[i][1].left.toFixed(1)}px`);
+            }
+          }
+        }
+      }
+    }
+
+    // Top-level .ui-disclosure surface parity with top-level .card
+    const topCards = [...main.querySelectorAll('.card')].filter(el => !el.closest('.card .card, .modal') && isVisible(el));
+    const topDisclosures = [...main.querySelectorAll('.ui-disclosure')].filter(el => !el.closest('.card, .modal') && isVisible(el));
+    if (topCards.length > 0 && topDisclosures.length > 0) {
+      const cardStyle = getComputedStyle(topCards[0]);
+      for (const d of topDisclosures) {
+        const ds = getComputedStyle(d);
+        if (ds.backgroundColor !== cardStyle.backgroundColor) {
+          problems.push(`Top-level disclosure bg (${ds.backgroundColor}) !== card bg (${cardStyle.backgroundColor}): "${d.querySelector('summary')?.textContent?.trim()}"`);
+        }
+        if (ds.borderRadius !== cardStyle.borderRadius) {
+          problems.push(`Top-level disclosure radius (${ds.borderRadius}) !== card radius (${cardStyle.borderRadius}): "${d.querySelector('summary')?.textContent?.trim()}"`);
+        }
+      }
+    }
+
     return problems;
   });
 
@@ -127,7 +186,7 @@ test('audits all Studio pages and tabs in light mode (1440x900)', async ({ page 
   await page.goto('/');
   await waitPageReady(page);
 
-  const navPages = ['Workspace', 'Controller', 'Live Gameplay', 'Model Training', 'Voice', 'Add-Ons', 'Settings'];
+  const navPages = ['Dashboard', 'Controller', 'Capture', 'Model Training', 'Voice', 'Add-Ons', 'Settings'];
   for (const name of navPages) {
     await page.getByRole('button', { name, exact: true }).click();
     await waitPageReady(page);
@@ -171,7 +230,7 @@ test('audits key pages and gallery in dark mode (1440x900)', async ({ page }) =>
   await page.getByRole('button', { name: 'Switch to dark mode' }).click();
   await waitPageReady(page);
 
-  for (const name of ['Workspace', 'Controller', 'Voice', 'Add-Ons']) {
+  for (const name of ['Dashboard', 'Controller', 'Voice', 'Add-Ons']) {
     await page.getByRole('button', { name, exact: true }).click();
     await waitPageReady(page);
     await auditCurrentView(page, `dark:${name}`);
@@ -192,7 +251,7 @@ test('audits narrow viewport (1000x800) with zero overflow', async ({ page }) =>
   await page.goto('/');
   await waitPageReady(page);
 
-  for (const name of ['Workspace', 'Controller', 'Voice', 'Add-Ons']) {
+  for (const name of ['Dashboard', 'Controller', 'Voice', 'Add-Ons']) {
     await page.getByRole('button', { name, exact: true }).click();
     await waitPageReady(page);
     await auditCurrentView(page, `narrow:${name}`);
@@ -204,7 +263,7 @@ test('audits narrow viewport (1000x800) with zero overflow', async ({ page }) =>
   expect(errors).toEqual([]);
 });
 
-test('audits forced-colors mode on Workspace, Voice, and gallery', async ({ page }) => {
+test('audits forced-colors mode on Dashboard, Voice, and gallery', async ({ page }) => {
   const errors: string[] = [];
   page.on('console', msg => { if (msg.type() === 'error') errors.push(msg.text()); });
   page.on('pageerror', err => errors.push(String(err)));
@@ -213,7 +272,7 @@ test('audits forced-colors mode on Workspace, Voice, and gallery', async ({ page
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('/');
   await waitPageReady(page);
-  await auditCurrentView(page, 'forced:Workspace');
+  await auditCurrentView(page, 'forced:Dashboard');
 
   await page.getByRole('button', { name: 'Voice', exact: true }).click();
   await waitPageReady(page);
@@ -225,7 +284,7 @@ test('audits forced-colors mode on Workspace, Voice, and gallery', async ({ page
   expect(errors).toEqual([]);
 });
 
-test('audits mixed Workspace Controls states and populated Add-Ons cards', async ({ page }) => {
+test('audits mixed Dashboard Controls states and populated Add-Ons cards', async ({ page }) => {
   const errors: string[] = [];
   page.on('console', msg => { if (msg.type() === 'error') errors.push(msg.text()); });
   page.on('pageerror', err => errors.push(String(err)));
@@ -233,10 +292,46 @@ test('audits mixed Workspace Controls states and populated Add-Ons cards', async
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('/');
   await waitPageReady(page);
+  expect(await page.getByRole('button', { name: 'Stop All' }).count(), 'Idle Dashboard must hide Stop All').toBe(0);
 
   await page.evaluate(async () => {
     const { previewState, desktop } = await import('/src/api.ts');
-    // Controller output = Unavailable (disabled), Live Gameplay = On (green), Voice = Off (enabled navy)
+    previewState.controller.status = { ...previewState.controller.status, connected: false, outputActive: false };
+    previewState.vision.status = {
+      ...previewState.vision.status,
+      session: { running: false },
+      xbox: { direct: true, signedIn: true, hasSavedConsole: true, connected: false, discovering: false },
+    };
+    previewState.voice.prepared = false;
+    previewState.voice.status = { ...previewState.voice.status, isRunning: false };
+    await desktop.command('app.page', { page: 'dashboard' });
+  });
+  await waitPageReady(page);
+  expect(await page.getByRole('button', { name: 'Stop All' }).count(), 'Idle saved Xbox Dashboard must hide Stop All').toBe(0);
+  await expect(page.getByRole('button', { name: 'Capture: Play' })).toBeEnabled();
+
+  await page.evaluate(async () => {
+    const { previewState, desktop } = await import('/src/api.ts');
+    // Controller = Connect controller (enabled), Capture = On (green), Voice = Setup (enabled)
+    previewState.controller.status = { ...previewState.controller.status, connected: false, outputActive: false };
+    previewState.vision.status = { ...previewState.vision.status, session: { running: true } };
+    previewState.voice.prepared = true;
+    previewState.voice.devices = { ...previewState.voice.devices, microphones: [] };
+    previewState.voice.status = { ...previewState.voice.status, isRunning: false };
+    await desktop.command('app.page', { page: 'dashboard' });
+  });
+  await waitPageReady(page);
+  const voiceSetup = page.getByRole('button', { name: 'Voice: Setup' });
+  await expect(voiceSetup).toBeEnabled();
+  await voiceSetup.click();
+  await waitPageReady(page);
+  await expect(page.getByRole('heading', { name: 'Voice', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Dashboard', exact: true }).click();
+  await waitPageReady(page);
+
+  await page.evaluate(async () => {
+    const { previewState, desktop } = await import('/src/api.ts');
+    // Controller = Connect controller (enabled), Capture = On (green), Voice = Off (enabled navy)
     previewState.controller.status = { ...previewState.controller.status, connected: false, outputActive: false };
     previewState.vision.status = { ...previewState.vision.status, session: { running: true } };
     previewState.voice.prepared = false;
@@ -273,13 +368,26 @@ test('audits mixed Workspace Controls states and populated Add-Ons cards', async
         },
       ],
     };
-    await desktop.command('app.page', { page: 'workspace' });
+    await desktop.command('app.page', { page: 'dashboard' });
   });
   await waitPageReady(page);
-  await auditCurrentView(page, 'light:Workspace:mixed');
+  await auditCurrentView(page, 'light:Dashboard:mixed');
+  await expect(page.getByRole('button', { name: 'Stop All', exact: true })).toBeVisible();
 
-  const workspaceCheck = await page.evaluate(() => {
+  const dashboardCheck = await page.evaluate(() => {
+    const heroCount = document.querySelectorAll('.workspace-hero').length;
+    const duplicateToolsCount = document.querySelectorAll('.workspace-tools, .tool-card').length;
+    const sessionItems = [...document.querySelectorAll<HTMLElement>('.session-item')].map(el => {
+      const r = el.getBoundingClientRect();
+      return { width: r.width, bottom: r.bottom };
+    });
     const powerButtons = [...document.querySelectorAll<HTMLButtonElement>('.session-power')];
+    const powerRects = powerButtons.map(b => {
+      const r = b.getBoundingClientRect();
+      return { width: r.width, bottom: r.bottom };
+    });
+    const controlsRect = document.querySelector('.dashboard-controls')?.getBoundingClientRect() ?? null;
+    const resourcesRect = document.querySelector('.dashboard-resources')?.getBoundingClientRect() ?? null;
     const offColors = powerButtons
       .filter(b => b.textContent?.trim() === 'Off')
       .map(b => getComputedStyle(b).backgroundColor);
@@ -288,14 +396,41 @@ test('audits mixed Workspace Controls states and populated Add-Ons cards', async
       .map(b => b.textContent?.trim());
     const navWidths = [...document.querySelectorAll<HTMLElement>('.sidebar .nav-item')]
       .map(el => ({ label: el.textContent?.trim(), w: el.getBoundingClientRect().width }));
-    return { offColors, disabledLabels, navWidths };
+    return {
+      heroCount,
+      duplicateToolsCount,
+      sessionItems,
+      powerRects,
+      controlsRect: controlsRect ? { left: controlsRect.left, right: controlsRect.right } : null,
+      resourcesRect: resourcesRect ? { left: resourcesRect.left, right: resourcesRect.right } : null,
+      offColors,
+      disabledLabels,
+      navWidths,
+    };
   });
 
-  expect(new Set(workspaceCheck.offColors).size, 'All Off buttons must share one color').toBeLessThanOrEqual(1);
-  expect(workspaceCheck.offColors.length).toBeGreaterThanOrEqual(1);
-  expect(workspaceCheck.disabledLabels).toEqual(['Unavailable']);
-  const firstW = workspaceCheck.navWidths[0].w;
-  for (const item of workspaceCheck.navWidths) {
+  expect(dashboardCheck.heroCount, 'Oversized hero must be removed').toBe(0);
+  expect(dashboardCheck.duplicateToolsCount, 'Duplicate tool cards must be removed').toBe(0);
+  expect(dashboardCheck.sessionItems).toHaveLength(3);
+  expect(dashboardCheck.powerRects).toHaveLength(3);
+  for (const item of dashboardCheck.sessionItems) {
+    expect(Math.abs(item.width - dashboardCheck.sessionItems[0].width), 'All Controls tiles must have equal width').toBeLessThanOrEqual(2);
+    expect(Math.abs(item.bottom - dashboardCheck.sessionItems[0].bottom), 'All Controls tiles must share bottom edge').toBeLessThanOrEqual(2);
+  }
+  for (const rect of dashboardCheck.powerRects) {
+    expect(Math.abs(rect.width - dashboardCheck.powerRects[0].width), 'All Controls action buttons must have equal width').toBeLessThanOrEqual(2);
+    expect(Math.abs(rect.bottom - dashboardCheck.powerRects[0].bottom), 'All Controls action buttons must share bottom edge').toBeLessThanOrEqual(2);
+  }
+  expect(dashboardCheck.controlsRect).not.toBeNull();
+  expect(dashboardCheck.resourcesRect).not.toBeNull();
+  expect(Math.abs(dashboardCheck.controlsRect!.left - dashboardCheck.resourcesRect!.left), 'Outer cards must align left').toBeLessThanOrEqual(1);
+  expect(Math.abs(dashboardCheck.controlsRect!.right - dashboardCheck.resourcesRect!.right), 'Outer cards must align right').toBeLessThanOrEqual(1);
+  await expect(page.getByRole('button', { name: 'Connect controller', exact: true })).toBeEnabled();
+  expect(new Set(dashboardCheck.offColors).size, 'All Off buttons must share one color').toBeLessThanOrEqual(1);
+  expect(dashboardCheck.offColors.length).toBeGreaterThanOrEqual(1);
+  expect(dashboardCheck.disabledLabels).toEqual([]);
+  const firstW = dashboardCheck.navWidths[0].w;
+  for (const item of dashboardCheck.navWidths) {
     expect(Math.abs(item.w - firstW), `Sidebar nav width mismatch on ${item.label}`).toBeLessThanOrEqual(1);
   }
 

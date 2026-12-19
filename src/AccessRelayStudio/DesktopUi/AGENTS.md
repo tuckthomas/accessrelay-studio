@@ -23,11 +23,11 @@
     green On. Never pass `active` to `Stop`, `Mute`, or `Revoke`.
   - Disabled controls use the soft muted-blue disabled tokens (distinct from navy Off
     and green On, passing WCAG text ≥ 4.5:1 and border ≥ 3:1).
-- Navbar / topbar actions contain ONLY the theme toggle. Do not add `Stop all`,
+- Navbar / topbar actions contain ONLY the theme toggle. Do not add `Stop All`,
   `Player Home`, `Beta`, runtime badges, status tags, or activity lights there.
-  `Stop all` lives in Workspace Controls, the native recovery screen, and global `F9`.
-- Copy glossary: `Controller profile` (not "setup"), `Live Gameplay`, `Model Training`,
-  `Add-Ons`, `Settings`, `Stop all`, `Source`. Use sentence case and plain English.
+  `Stop All` lives in Dashboard Controls (when active), the native recovery screen, and global `F9`.
+- Copy glossary: `Controller profile` (not "setup"), `Dashboard`, `Capture`, `Model Training`,
+  `Add-Ons`, `Settings`, `Stop All`, `Source`. Use sentence case and plain English.
 - Keep `Disclosure` single-level (zero nested `<details>`). Prefer `StatusText` over
   persistent `Notice` banners, and reserve `Badge` for short status/selection chips.
 - Verification:

@@ -4,7 +4,7 @@
 param(
     [Parameter(Mandatory)][string]$Studio,
     [Parameter(Mandatory)][string]$GStreamerRoot,
-    [ValidateSet('expired','missing','handoff','loss','shortcuts','focused','owner','remember','picker','addon','models','overlay','controller','buttons')][string[]]$Cases = @('expired','missing','remember','picker','loss','shortcuts','handoff'),
+    [ValidateSet('expired','missing','handoff','loss','shortcuts','focused','owner','remember','picker','addon','models','overlay','controller','buttons','taskbar')][string[]]$Cases = @('expired','missing','remember','picker','loss','shortcuts','handoff'),
     [string]$GamePacks,
     [string]$GameAddonTest,
     [string]$FrameObserver,
@@ -108,6 +108,8 @@ function Test-SharedEditor([string]$Mode) {
 }
 $oldRuntime = $env:GSTREAMER_1_0_ROOT_MSVC_X86_64
 $oldTrace = $env:ACCESSRELAY_BENCHMARK_TRACE
+# UI Automation and the video region must use the same pixels on mixed-DPI displays.
+$oldDpi = [PlayerWindowProbe]::SetThreadDpiAwarenessContext([IntPtr](-4)) # Per-monitor V2
 try {
     $scenarios = foreach ($scenario in $Cases) {
         $scenario
@@ -130,6 +132,9 @@ try {
         $env:ACCESSRELAY_BENCHMARK_TRACE = Join-Path $root "$testCase.jsonl"
         $env:GSTREAMER_1_0_ROOT_MSVC_X86_64 = if ($testCase -ne 'missing') { (Resolve-Path -LiteralPath $GStreamerRoot).Path } else { '' }
         if ($testCase -eq 'expired') { Set-PlayerScenario expired $true; Set-PlayerScenario hold $true }
+        # Start empty before automatic discovery selects the single fixture Xbox.
+        # Removing an already selected console has a different message (see recall).
+        if ($testCase -eq 'handoff') { Set-PlayerScenario empty $true }
         if ($testCase -eq 'remember') { Set-PlayerScenario multiple $true }
         if ($testCase -eq 'models') { Set-PlayerScenario hold-scan $true }
         if ($testCase -in 'controller','buttons') { Set-PlayerScenario $testCase $true }
@@ -142,6 +147,7 @@ try {
         $flags = @('--ui-verification-data', ('"' + $fixture + '"'), '--ui-offline', '--ui-debug-port', $port, '--verify-local-player')
         if ($testCase -notin 'remember','picker','addon','models','restoreEditor') { $flags += '--native-home' }
         if ($testCase -in 'focused','owner') { $flags += '--ui-interactive' }
+        if ($testCase -eq 'taskbar') { $flags += '--verify-taskbar' }
         $studioProcess = Start-Process -WindowStyle Hidden -PassThru -FilePath $file -WorkingDirectory $bin -ArgumentList $flags
         $null = $studioProcess.Handle
         try {
@@ -225,6 +231,69 @@ try {
             }
             $null = Wait-NativeButton 'Refresh consoles'
             Write-Output "PASS $testCase opened with accessible native controls"
+            if ($testCase -eq 'taskbar') {
+                # Inspect only the fixture's two Explorer buttons. Never click the taskbar.
+                $tray = [System.Windows.Automation.AutomationElement]::RootElement.FindFirst(
+                    [System.Windows.Automation.TreeScope]::Children, [System.Windows.Automation.PropertyCondition]::new(
+                        [System.Windows.Automation.AutomationElement]::ClassNameProperty, 'Shell_TrayWnd'))
+                if (!$tray) { throw 'The taskbar case requires a Windows Explorer desktop.' }
+                function Get-TaskbarButton([string]$Id) {
+                    $tray.FindFirst([System.Windows.Automation.TreeScope]::Descendants,
+                        [System.Windows.Automation.PropertyCondition]::new(
+                            [System.Windows.Automation.AutomationElement]::AutomationIdProperty, "Appid: $Id",
+                            [System.Windows.Automation.PropertyConditionFlags]::IgnoreCase))
+                }
+                $playerApp = 'AccessRelay.Studio.RemotePlay'
+                $existingButton = Get-TaskbarButton $playerApp
+                $null = Wait-PlayerCondition 'Studio taskbar button' { Get-TaskbarButton $file }
+                Invoke-NativeButton 'Connect'
+                $null = Wait-NativeButton 'Disconnect'
+                $playerId = Wait-OnePlayer
+                function Wait-SeparateTaskbarButtons {
+                    $null = Wait-PlayerCondition 'separate named taskbar buttons' {
+                        $studioButton = Get-TaskbarButton $file
+                        $playerButton = Get-TaskbarButton $playerApp
+                        if (!$studioButton -or !$playerButton -or $playerButton.Current.Name -notlike '*Xbox Remote Play*' -or
+                            $playerButton.Current.IsOffscreen -or $studioButton.Current.IsOffscreen) { return }
+                        # Adjacent buttons share an edge, which Rect.IntersectsWith counts as an intersection.
+                        $overlap = [System.Windows.Rect]::Intersect($playerButton.Current.BoundingRectangle, $studioButton.Current.BoundingRectangle)
+                        $overlap.Width -le 0 -or $overlap.Height -le 0
+                    }
+                }
+                Wait-SeparateTaskbarButtons
+                foreach ($target in $hwnd,$playerId) {
+                    $other = if ($target -eq $hwnd) { $playerId } else { $hwnd }
+                    foreach ($minimize in $true,$false) {
+                        if (![PlayerWindowProbe]::MinimizeWithoutActivation($target,$studioProcess.Id,$minimize)) {
+                            throw 'Expected an independent application window.'
+                        }
+                        $null = Wait-PlayerCondition 'independent minimize or restore' {
+                            [PlayerWindowProbe]::IsIconic($target) -eq $minimize -and
+                                [PlayerWindowProbe]::Independent($other,$studioProcess.Id) -and
+                                ![PlayerWindowProbe]::IsIconic($other)
+                        }
+                        Wait-SeparateTaskbarButtons
+                    }
+                }
+                foreach ($label in 'Exit full screen','Enter full screen') {
+                    if (![PlayerWindowProbe]::OverlayKey($playerId,$studioProcess.Id,0x7A)) { throw 'Cannot deliver F11.' }
+                    & { $hwnd = $playerId; $null = Wait-NativeButton $label }
+                    Wait-SeparateTaskbarButtons
+                }
+                if (![PlayerWindowProbe]::Close($playerId,$studioProcess.Id)) { throw 'Player close failed.' }
+                Wait-PlayerRetirement
+                $null = Wait-PlayerCondition 'Studio taskbar button after disconnect' {
+                    (Get-TaskbarButton $file) -and ($existingButton -or !(Get-TaskbarButton $playerApp))
+                }
+                Invoke-NativeButton 'Connect'
+                $null = Wait-NativeButton 'Disconnect'
+                $playerId = Wait-OnePlayer
+                Wait-SeparateTaskbarButtons
+                Invoke-NativeButton 'Disconnect'
+                Wait-PlayerRetirement
+                Write-Output 'PASS separate Studio and Xbox Remote Play buttons, independent minimize and restore, full screen, close and reconnect'
+                continue
+            }
             if ($testCase -in 'overlay','controller','buttons') {
                 Invoke-NativeButton 'Connect'
                 $null = Wait-NativeButton 'Disconnect'
@@ -236,6 +305,41 @@ try {
                     & $FrameObserver --player-preview $studioProcess.Id $playerId.ToInt64() $path
                     if ($LASTEXITCODE -or !(Test-Path -LiteralPath $path)) { throw "Could not observe $Name." }
                     Write-Output "PASS captured $Name"
+                }
+                function Get-PlayerBounds {
+                    [System.Windows.Automation.AutomationElement]::FromHandle($playerId).Current.BoundingRectangle
+                }
+                function Invoke-PlayerCaption([string]$Id, [switch]$CheckOnly) {
+                    # Native caption controls are outside XAML and are not tab stops.
+                    $hit = @{Minimize=8; Maximize=9; Restore=9; Close=20}[$Id]
+                    $condition = [System.Windows.Automation.PropertyCondition]::new(
+                        [System.Windows.Automation.AutomationElement]::AutomationIdProperty, $Id)
+                    $button = Wait-PlayerCondition "native $Id caption button" {
+                        $window = [System.Windows.Automation.AutomationElement]::FromHandle($playerId)
+                        $target = $window.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $condition)
+                        if (!$target -or $target.Current.IsOffscreen -or !$target.Current.IsEnabled) { return }
+                        $box = $target.Current.BoundingRectangle
+                        $x = [int]($box.X + $box.Width/2)
+                        $y = [int]($box.Y + $box.Height/2)
+                        if ([PlayerWindowProbe]::FrameHit($playerId, $studioProcess.Id, $x, $y, $hit)) { return $target }
+                    }
+                    if ($Id -eq 'Close') {
+                        $box = $button.Current.BoundingRectangle
+                        $bounds = Get-PlayerBounds
+                        if ([PlayerWindowProbe]::IsZoomed($playerId)) {
+                            if (![PlayerWindowProbe]::FrameHit($playerId, $studioProcess.Id, $box.Right - 1, $box.Top, 20)) {
+                                throw 'Maximized Close does not reach the top-right corner.'
+                            }
+                        } else {
+                            if ($box.Top -ne $bounds.Top) { throw 'The window buttons have a top gap.' }
+                            if (![PlayerWindowProbe]::FrameHit($playerId, $studioProcess.Id, $bounds.Right - 1,
+                                    $bounds.Y + $bounds.Height/2, 11)) { throw 'Missing right resize border.' }
+                        }
+                        if (![PlayerWindowProbe]::FrameHit($playerId, $studioProcess.Id, $bounds.X + $bounds.Width/2,
+                                $box.Y + $box.Height/2, 2)) { throw 'Missing title-bar drag area.' }
+                    }
+                    if (!$CheckOnly) { $button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke() }
+                    Write-Output "PASS native caption $Id"
                 }
                 function Invoke-PlayerControl([string]$Label, [switch]$CheckOnly, [switch]$Click) {
                     $hwnd = $playerId
@@ -259,7 +363,7 @@ try {
                             $x = [int]($box.X + $box.Width/2)
                             $y = [int]($box.Y + $box.Height/2)
                             $id = @{'Show streaming controls'=1; 'Xbox Guide'=2; 'Streaming options'=3; 'Disconnect'=4
-                                'Minimize player'=5; 'Enter full screen'=6; 'Restore player window'=6; 'Close player'=7}[$Label]
+                                'Enter full screen'=6; 'Exit full screen'=6}[$Label]
                             [PlayerWindowProbe]::PlayerHit($playerId, $studioProcess.Id, $x, $y, $id)
                         } 4
                         Write-Output "PASS video clipping and XAML hit target for $Label"
@@ -295,7 +399,7 @@ try {
                     Invoke-PlayerControl 'Streaming options' -CheckOnly
                     Send-FixturePad 0x2000
                     Invoke-PlayerControl 'Show streaming controls' -CheckOnly
-                    Invoke-PlayerControl 'Close player' -Click
+                    Invoke-PlayerCaption 'Close'
                     Wait-PlayerRetirement
                     Write-Output 'PASS controller chord, D-pad, left stick, A, B, mute and Guide through the real player'
                     continue
@@ -313,10 +417,20 @@ try {
                 }
                 Invoke-PlayerControl 'Show streaming controls' -CheckOnly
                 Save-PlayerPreview 'grip'
-                Invoke-PlayerControl 'Close player' -CheckOnly -Click
+                $normal = Get-PlayerBounds
+                Invoke-PlayerCaption 'Close' -CheckOnly
+                Invoke-PlayerCaption 'Maximize'
+                $null = Wait-PlayerCondition 'maximized window' { [PlayerWindowProbe]::IsZoomed($playerId) }
+                Invoke-PlayerCaption 'Close' -CheckOnly
+                Save-PlayerPreview 'maximized'
                 Invoke-PlayerControl 'Enter full screen' -Click
-                Invoke-PlayerControl 'Restore player window' -Click
-                Invoke-PlayerControl 'Minimize player' -Click
+                Invoke-PlayerControl 'Exit full screen' -CheckOnly -Click
+                if ([PlayerWindowProbe]::IsZoomed($playerId)) { throw 'Full screen remained maximized.' }
+                if (![PlayerWindowProbe]::OverlayKey($playerId, $studioProcess.Id, 0x1B)) { throw 'Cannot deliver Escape.' }
+                $null = Wait-PlayerCondition 'return to maximized' { [PlayerWindowProbe]::IsZoomed($playerId) }
+                Invoke-PlayerCaption 'Restore'
+                $null = Wait-PlayerCondition 'restore window bounds' { (Get-PlayerBounds).Equals($normal) }
+                Invoke-PlayerCaption 'Minimize'
                 $null = Wait-PlayerCondition 'minimized player' { [PlayerWindowProbe]::IsIconic($playerId) }
                 Invoke-NativeButton 'Show player'
                 $null = Wait-PlayerCondition 'restored player' { ![PlayerWindowProbe]::IsIconic($playerId) }
@@ -350,9 +464,17 @@ try {
                 Invoke-PlayerControl 'Show streaming controls'
                 Invoke-PlayerControl 'Streaming options'
                 if (![PlayerWindowProbe]::Compact($playerId, $studioProcess.Id)) { throw 'Cannot resize player.' }
+                $narrow = Wait-PlayerCondition 'resized window' {
+                    $bounds = Get-PlayerBounds
+                    if ($bounds.Width -lt $normal.Width) { return $bounds }
+                }
                 Save-PlayerPreview 'compact'
-                Invoke-PlayerControl 'Close player' -CheckOnly
+                Invoke-PlayerCaption 'Close' -CheckOnly
                 Invoke-PlayerControl 'Close streaming options'
+                if (![PlayerWindowProbe]::OverlayKey($playerId, $studioProcess.Id, 0x7A)) { throw 'Cannot deliver F11.' }
+                Invoke-PlayerControl 'Exit full screen' -Click
+                $null = Wait-PlayerCondition 'restore resized window bounds' { (Get-PlayerBounds).Equals($narrow) }
+                Invoke-PlayerCaption 'Maximize' -CheckOnly
                 Invoke-PlayerControl 'Show streaming controls'
                 Invoke-PlayerControl 'Streaming options'
                 Invoke-PlayerControl 'Disconnect' -Click
@@ -491,7 +613,6 @@ try {
                 continue
             }
             Measure-PlayerMemory $studioProcess 'native-home' $memory
-            Set-PlayerScenario empty $true
             Invoke-NativeButton 'Refresh consoles'
             Wait-NativeText 'No home consoles were found for this account.'
             Set-PlayerScenario empty $false
@@ -575,6 +696,7 @@ try {
         Write-Output 'PASS three local player connections and three releases'
     }
 } finally {
+    if ($oldDpi -ne [IntPtr]::Zero) { $null = [PlayerWindowProbe]::SetThreadDpiAwarenessContext($oldDpi) }
     $env:ACCESSRELAY_BENCHMARK_TRACE = $oldTrace
     $env:GSTREAMER_1_0_ROOT_MSVC_X86_64 = $oldRuntime
     Write-Output "Local evidence in $root"

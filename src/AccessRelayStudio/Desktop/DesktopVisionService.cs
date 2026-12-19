@@ -34,7 +34,7 @@ internal sealed partial class DesktopVisionService : IDesktopModule
     private string _selectedSourceId = "", _lastObservedSourceId = "";
     private VisionModelLibraryEntry[] _models = [];
     private string[] _modelErrors = [];
-    private bool _modelScanComplete, _visible, _disposed, _waitingToArm;
+    private bool _modelScanComplete, _visible, _disposed, _waitingToArm, _tryRestoreWindowSource = true;
     private VisionSession? _session;
     private PreviewImage? _preview;
     private FrozenImage? _frozen;
@@ -263,6 +263,7 @@ internal sealed partial class DesktopVisionService : IDesktopModule
                 case "sourceRefresh": RefreshSources(); return null;
                 case "sourceSelect":
                     RequireStopped();
+                    _tryRestoreWindowSource = false;
                     string sourceId = args.Text("id");
                     RefreshSources();
                     if (sourceId.Length != 0 && !_sources.Any(s => SourceId(s) == sourceId))
@@ -605,16 +606,19 @@ internal sealed partial class DesktopVisionService : IDesktopModule
     private static string ModelId(VisionModelLibraryEntry model) => Path.GetFileName(Path.GetDirectoryName(model.ManifestPath))!;
     private CaptureSource SelectedSource() => _sources.FirstOrDefault(s => SourceId(s) == _selectedSourceId)
         ?? throw new InvalidOperationException("Choose a gameplay window.");
-    private string WindowSourceKey(string id)
+    private string WindowSourceKey(CaptureSource source)
     {
-        var source = _sources.FirstOrDefault(s => SourceId(s) == id);
-        if (source is null) return "";
         string process;
         try { using var owner = Process.GetProcessById(checked((int)source.ProcessId)); process = owner.ProcessName; }
         catch (ArgumentException) { process = source.ProcessId.ToString(); }
         catch (InvalidOperationException) { process = source.ProcessId.ToString(); }
         catch (System.ComponentModel.Win32Exception) { process = source.ProcessId.ToString(); }
         return Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(process + "\n" + source.Title)));
+    }
+    private string WindowSourceKey(string id)
+    {
+        var source = _sources.FirstOrDefault(s => SourceId(s) == id);
+        return source is null ? "" : WindowSourceKey(source);
     }
 
     private void RefreshSources()
@@ -623,9 +627,19 @@ internal sealed partial class DesktopVisionService : IDesktopModule
         var sources = RemotePlayCapture.EnumerateWindows().ToArray();
         if (!_direct && _selectedSourceId.Length != 0 && !sources.Any(s => SourceId(s) == _selectedSourceId))
         {
-            _version++; _selectedSourceId = ""; _calibration = null; ClearPreview();
+            _version++; _selectedSourceId = ""; _calibration = null; ClearPreview(); _tryRestoreWindowSource = false;
             _settings = _settings with { TrainingCapture = _settings.TrainingCapture with { Configured = false } };
             _notice = "The selected window closed. Choose the window showing Remote Play.";
+        }
+        else if (_tryRestoreWindowSource && !_direct && _selectedSourceId.Length == 0 && _settings.CaptureSourceKey.Length > 0)
+        {
+            var match = sources.FirstOrDefault(s => WindowSourceKey(s) == _settings.CaptureSourceKey);
+            if (match is not null)
+            {
+                _selectedSourceId = SourceId(match);
+                _tryRestoreWindowSource = false;
+                _notice = "";
+            }
         }
         _sources = sources;
     }

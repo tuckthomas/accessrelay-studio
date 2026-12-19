@@ -43,7 +43,7 @@ export function VisionPage({ state = {}, status, command, mode = 'live', capture
 
   return <div className="page-stack remote-play-page">
     <SectionHeader
-      title={mode === 'training' ? 'Model Training' : 'Live Gameplay'}
+      title={mode === 'training' ? 'Model Training' : 'Capture'}
       actions={mode === 'training' ? (
         <Field label="Training plugin">
           <Select disabled={locked || working} value={pluginId} onValueChange={selectionValue => choose('pluginSelect', selectionValue)}>

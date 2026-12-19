@@ -29,7 +29,7 @@ export function useStatusAnnouncements(ready: boolean, controller: any, voice: a
     const hasVoiceNotice = !current.voiceError && current.voicePhase === 'running' && current.voicePhase === before.voicePhase
       && current.voiceMessage !== before.voiceMessage && current.voiceMessage;
     if (current.visionError && current.visionError !== before.visionError) alerts.push(current.visionError);
-    else if (current.running !== before.running) polite.push(current.running ? 'Live Gameplay capture started.' : 'Live Gameplay capture stopped.');
+    else if (current.running !== before.running) polite.push(current.running ? 'Capture started.' : 'Capture stopped.');
     if (current.modelReady && !before.modelReady) polite.push('Vision model ready.');
     if (current.armed !== before.armed) polite.push(current.armed ? 'Vision assistance armed.' : 'Vision assistance disarmed.');
     if (current.recording !== before.recording) polite.push(current.recording ? 'Training clip recording started.' : 'Training clip recording stopped.');

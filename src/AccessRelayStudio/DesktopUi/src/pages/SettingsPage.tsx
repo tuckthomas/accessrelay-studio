@@ -21,40 +21,52 @@ export function SettingsPage({ state, command, openSwitchNavigation }: PageProps
     <div className="split-grid">
       <Card title="Virtual devices" description="Connect your controller and microphone to other Windows applications.">
         <div className="stack">
-          <p className="subtle">{driver ? 'The virtual device driver is installed. Controller and voice output can start from their workspaces.' : 'Install the bundled driver once to enable virtual controller and microphone output. Windows will show its administrator approval prompt.'}</p>
-          <div className="row">
-            {!driver && <Button variant="primary" busy={busy === 'installDriver'} onClick={() => void run('installDriver')}><Icon name="download" size={17} />Install device driver</Button>}
-            <Button busy={busy === 'probeOutput'} onClick={() => void run('probeOutput')}><Icon name="refresh" size={17} />Check controller output</Button>
-          </div>
+          <p className="subtle">{driver ? 'The virtual device driver is installed. Controller and voice output can start from their pages.' : 'Install the bundled driver once to enable virtual controller and microphone output. Windows will show its administrator approval prompt.'}</p>
           {result && <Notice tone="success">{result}</Notice>}
+          <div className="card-footer-bar">
+            <span className="saved-note">{driver ? 'Driver installed' : 'Setup required'}</span>
+            <div className="row">
+              {!driver && <Button variant="primary" busy={busy === 'installDriver'} onClick={() => void run('installDriver')}><Icon name="download" size={17} />Install device driver</Button>}
+              <Button busy={busy === 'probeOutput'} onClick={() => void run('probeOutput')}><Icon name="refresh" size={17} />Check controller output</Button>
+            </div>
+          </div>
         </div>
       </Card>
       <Card title="Your saved work" description="Open the folders containing your local setups and voices.">
         <div className="stack">
-          <div className="row">
-            <Button onClick={() => void run('openProfilesFolder')}><Icon name="folder" size={18} />Controller profile folder<Icon name="arrowUpRight" size={16} /></Button>
-            <Button onClick={() => void run('openVoiceProfilesFolder')}><Icon name="folder" size={18} />Voice profile folder<Icon name="arrowUpRight" size={16} /></Button>
-          </div>
           <p className="subtle">Training clips are saved in the folder you choose when recording.</p>
+          <div className="card-footer-bar">
+            <div className="row">
+              <Button onClick={() => void run('openProfilesFolder')}><Icon name="folder" size={18} />Controller profile folder<Icon name="arrowUpRight" size={16} /></Button>
+              <Button onClick={() => void run('openVoiceProfilesFolder')}><Icon name="folder" size={18} />Voice profile folder<Icon name="arrowUpRight" size={16} /></Button>
+            </div>
+          </div>
         </div>
       </Card>
     </div>
-    <Card title="Direct Xbox Remote Play">
-      <Field label="Capture color conversion" hint="Applies the next time you connect to your Xbox.">
-        <Select value={state.xboxCpuConversion ? 'cpu' : 'auto'} disabled={busy === 'xboxColorConversionSet'}
-          onValueChange={async mode => {
-            setBusy('xboxColorConversionSet');
-            try { await command('xboxColorConversionSet', { forceCpu: mode === 'cpu' }); } catch {} finally { setBusy(''); }
-          }}>
-          <SelectOption value="auto">Automatic (GPU when available)</SelectOption>
-          <SelectOption value="cpu">CPU</SelectOption>
-        </Select>
-      </Field>
-    </Card>
+    <div className="split-grid">
+      <Card title="Direct Xbox Remote Play">
+        <Field label="Capture color conversion" hint="Applies the next time you connect to your Xbox.">
+          <Select value={state.xboxCpuConversion ? 'cpu' : 'auto'} disabled={busy === 'xboxColorConversionSet'}
+            onValueChange={async mode => {
+              setBusy('xboxColorConversionSet');
+              try { await command('xboxColorConversionSet', { forceCpu: mode === 'cpu' }); } catch {} finally { setBusy(''); }
+            }}>
+            <SelectOption value="auto">Automatic (GPU when available)</SelectOption>
+            <SelectOption value="cpu">CPU</SelectOption>
+          </Select>
+        </Field>
+      </Card>
+      <Card title="Switch and controller navigation" description="Navigate Studio with one or two switches. F8 starts or stops scanning; Escape stops it.">
+        <div className="stack">
+          <div className="card-footer-bar">
+            <span className="saved-note">Shortcut: F8 / Escape</span>
+            <Button onClick={openSwitchNavigation}>Switch navigation</Button>
+          </div>
+        </div>
+      </Card>
+    </div>
     <AssistantPanel initial={state.assistant} command={command} />
-    <Card title="Switch and controller navigation" description="Navigate Studio with one or two switches. F8 starts or stops scanning; Escape stops it.">
-      <Button onClick={openSwitchNavigation}>Switch navigation</Button>
-    </Card>
     <DiagnosticsPanel command={command} />
     {updates?.phase === 'local' ? <Card title="Studio updates" description={updates.message}>
       <KeyValueList items={[
@@ -89,7 +101,7 @@ export function SettingsPage({ state, command, openSwitchNavigation }: PageProps
           { label: 'Platform', value: state.platform || 'Windows x64' },
           { label: 'Interface', value: 'Local desktop interface' },
         ]} />
-        <p className="subtle">Experimental vision: Live Gameplay capture and evidence collection are available. Automatic assistance still requires a compatible model and validated timing evidence.</p>
+        <p className="subtle">Experimental vision: Capture and evidence collection are available. Automatic assistance still requires a compatible model and validated timing evidence.</p>
         <Disclosure title="Storage and application details">
           <KeyValueList items={[
             { label: 'Controller profiles', value: state.profileDirectory || state.controller?.profileDirectory || 'Not available', mono: true },
