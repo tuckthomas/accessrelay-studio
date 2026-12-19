@@ -144,7 +144,7 @@ option { background: var(--surface-raised); }
 .nav-item.active { background: var(--nav-active); color: var(--nav-active-text); border-color: var(--nav-active); box-shadow: var(--shadow-sm); }
 .nav-item.active svg { color: var(--mint); }
 .nav-active-mark { margin-left: auto; width: 6px; height: 6px; border-radius: var(--radius-pill); background: var(--mint); flex-shrink: 0; }
-.sidebar-bottom { margin-top: auto; padding-top: var(--space-6); }
+.sidebar-bottom { display: flex; flex-direction: column; gap: var(--space-3); margin-top: auto; padding-top: var(--space-6); }
 
 .app-content { display: flex; flex-direction: column; min-height: 0; min-width: 0; overflow: hidden; }
 .app-topbar {
@@ -716,7 +716,7 @@ option { background: var(--surface-raised); }
 .session-item p { color: var(--muted); font-size: var(--text-sm); }
 .session-item-copy { flex: 1; min-width: 0; }
 .session-item-copy p { overflow-wrap: anywhere; }
-.session-power { margin-left: auto; min-width: 84px; flex-shrink: 0; }
+.session-power { margin-left: auto; min-width: 118px; flex-shrink: 0; }
 
 .workspace-tools { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-5); }
 .tool-card { flex-direction: column; gap: var(--space-4); padding: var(--space-5); }
@@ -1030,6 +1030,7 @@ option { background: var(--surface-raised); }
 .marketplace-filters { display: grid; grid-template-columns: minmax(0, 1fr) minmax(210px, 280px) minmax(160px, 210px); gap: var(--space-4); }
 .marketplace-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); grid-auto-rows: 1fr; gap: var(--space-5); }
 .marketplace-item { display: flex; flex-direction: column; gap: var(--space-3); min-width: 0; }
+.marketplace-item-head { display: flex; align-items: center; gap: var(--space-2); }
 .marketplace-item-title { font-size: var(--text-xl); line-height: 1.3; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .marketplace-item-description { line-height: 1.5; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; }
 .marketplace-item-meta { display: grid; gap: var(--space-2); }
@@ -1060,16 +1061,15 @@ option { background: var(--surface-raised); }
   color: var(--on-media);
 }
 .game-addon-card-overlay h2 { font-size: var(--text-2xl); line-height: 1.15; color: var(--on-media); }
-.game-addon-packages { display: flex; flex-direction: column; padding: var(--space-4) var(--space-5); gap: var(--space-4); flex: 1; }
-.game-addon-package { display: grid; gap: var(--space-2); padding-bottom: var(--space-3); border-bottom: 1px solid var(--line); }
+.game-addon-packages { display: flex; flex-direction: column; padding: var(--space-5); gap: var(--space-4); flex: 1; }
+.game-addon-package { display: flex; flex-direction: column; gap: var(--space-3); padding-bottom: var(--space-3); border-bottom: 1px solid var(--line); }
 .game-addon-package:last-child { padding-bottom: 0; border-bottom: 0; }
-.game-addon-package-head { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-3); flex-wrap: wrap; }
-.game-addon-package-head h3 { font-size: var(--text-lg); line-height: 1.3; margin-top: 2px; }
-.game-addon-kind { font-size: var(--text-sm); font-weight: var(--weight-semibold); color: var(--muted); }
-.game-addon-package-actions { display: flex; align-items: center; gap: var(--space-2); flex: none; }
+.game-addon-package h3 { font-size: var(--text-lg); line-height: 1.3; }
+.game-addon-meta-row { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); }
+.game-addon-source-btn { margin-right: calc(-1 * var(--space-3)); flex-shrink: 0; }
 .game-addon-package-desc { font-size: var(--text-sm); line-height: 1.45; }
 .game-addon-package-meta { font-size: var(--text-sm); }
-.game-addon-card-footer { display: flex; flex-wrap: wrap; gap: var(--space-2); padding: var(--space-4) var(--space-5); border-top: 1px solid var(--line); background: var(--surface-raised); }
+.game-addon-card-footer { display: flex; flex-wrap: wrap; gap: var(--space-3); padding: 0 var(--space-5) var(--space-5); }
 .game-addon-card-footer > .button { flex: 1; min-width: 140px; }
 
 .game-addon-nav { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); flex-wrap: wrap; }

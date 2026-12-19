@@ -102,7 +102,7 @@ describe('dashboard controls and resource use', () => {
   it('explains incomplete setup and keeps closed sources from starting capture', () => {
     const props = fixture(); props.status.controller.connected = false; props.status.vision.selectedSourceId = ''; props.state.voice.devices.microphones = [];
     render(<WorkspacePage {...props} />);
-    for (const name of ['Controller output', 'Live Gameplay capture', 'Voice processing']) expect((screen.getByRole('button', { name: new RegExp(`^${name}: Off$`) }) as HTMLButtonElement).disabled).toBe(true);
+    for (const name of ['Controller output', 'Live Gameplay capture', 'Voice processing']) expect((screen.getByRole('button', { name: new RegExp(`^${name}: Unavailable$`) }) as HTMLButtonElement).disabled).toBe(true);
     expect(screen.getByText('Connect a gamepad in Controller.')).toBeTruthy();
     expect(screen.getByText('Choose a gameplay window in Live Gameplay.')).toBeTruthy();
     expect(screen.getByText('Choose a microphone in Voice.')).toBeTruthy();

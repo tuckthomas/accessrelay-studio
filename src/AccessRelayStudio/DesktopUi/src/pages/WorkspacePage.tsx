@@ -131,7 +131,8 @@ export function WorkspacePage({ state, status, command, navigate, onStopAll }: {
       </section>
       <Card title="Controls" actions={<Button variant="danger" aria-keyshortcuts="F9" title="Stop all (F9)" onClick={stopAll}>Stop all</Button>}>
         <div className="session-list">{rows.map(row => {
-          const actionLabel = pending[row.id] === 'stop' ? 'Stopping…' : startingState[row.id] ? 'Cancel' : runningState[row.id] ? 'On' : 'Off';
+          const blocked = !engaged[row.id] && !!unavailable[row.id];
+          const actionLabel = pending[row.id] === 'stop' ? 'Stopping…' : startingState[row.id] ? 'Cancel' : runningState[row.id] ? 'On' : blocked ? 'Unavailable' : 'Off';
           const controlName = row.id === 'vision' ? 'Live Gameplay capture' : row.id === 'voice' ? 'Voice processing' : row.label;
           return <div className="session-item" key={row.id}>
           <span className="session-item-icon"><Icon name={row.icon} /></span>
@@ -139,8 +140,8 @@ export function WorkspacePage({ state, status, command, navigate, onStopAll }: {
           <Button className="session-power" active={runningState[row.id]} aria-pressed={runningState[row.id]}
             aria-label={`${controlName}: ${actionLabel}`}
             aria-describedby={'dashboard-' + row.id + '-detail'}
-            disabled={pending[row.id] === 'stop' || (!engaged[row.id] && !!unavailable[row.id])} onClick={() => void toggle(row.id)}>
-            <Icon name={pending[row.id] ? 'loader' : 'power'} size={16} className={pending[row.id] ? 'spin' : ''} />
+            disabled={pending[row.id] === 'stop' || blocked} onClick={() => void toggle(row.id)}>
+            {pending[row.id] ? <Icon name="loader" size={16} className="spin" /> : !blocked && <Icon name="power" size={16} />}
             {actionLabel}
           </Button>
         </div>;

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { getGameMeta } from '../games';
-import { Button, Card, Checkbox, Disclosure, EmptyState, Field, Icon, Input, Notice, SectionHeader, Select, SelectOption } from '../ui';
+import { Button, Card, Checkbox, EmptyState, Field, Icon, Input, Notice, SectionHeader, Select, SelectOption } from '../ui';
 
 type Entry = {
   id: string;
@@ -29,21 +29,8 @@ const filterKinds: Record<Entry['kind'], string> = {
   'training-plugin': 'Vision add-ons',
 };
 
-const kindLabels: Record<Entry['kind'], string> = {
-  script: 'Script',
-  'controller-profile': 'Controller pack',
-  plugin: 'Add-on',
-  'training-plugin': 'Vision add-on',
-};
-
 const offerKey = (entry: Entry) => [entry.id, entry.version, entry.manifestSha256].join('@');
 const selection = ({ id, version, manifestSha256 }: Entry) => ({ id, version, manifestSha256 });
-
-function RuntimeDisclosure() {
-  return <Disclosure title="Plugin runtime">
-    <p className="subtle">Runs .NET and interface code on this PC with your user permissions. Review its source before installing.</p>
-  </Disclosure>;
-}
 
 export function MarketplacePage({
   state,
@@ -301,42 +288,38 @@ export function MarketplacePage({
                     </div>
                   </div>
                   <div className="game-addon-packages">
-                    {group.entries.map(entry => (
-                      <div key={entry.id + entry.version} className="game-addon-package">
-                        <div className="game-addon-package-head">
-                          <div>
-                            <span className="game-addon-kind">{kindLabels[entry.kind]}</span>
-                            {(!single || entry.name !== meta.title) && <h3>{entry.name}</h3>}
-                          </div>
-                          <div className="game-addon-package-actions">
-                            {!entry.installed && (
-                              <Button
-                                variant="primary"
-                                disabled={!!busy}
-                                busy={busy === entry.id}
-                                onClick={() => void run('install', selection(entry))}
-                              >
-                                <Icon name="download" size={16} />Install
-                              </Button>
-                            )}
+                    {group.entries.map(entry => {
+                      const metaLine = [
+                        !entry.localOnly && entry.author,
+                        entry.installed ? `Installed ${entry.installedVersion || entry.version}` : `v${entry.version}`,
+                      ].filter(Boolean).join(' · ');
+                      return (
+                        <div key={entry.id + entry.version} className="game-addon-package">
+                          {(!single || entry.name !== meta.title) && <h3>{entry.name}</h3>}
+                          <p className="subtle game-addon-package-desc">{entry.description}</p>
+                          <div className="game-addon-meta-row">
+                            <span className="subtle game-addon-package-meta">{metaLine}</span>
                             {!entry.localOnly && (
-                              <Button variant="ghost" onClick={() => openSource(entry)}>
+                              <Button variant="ghost" className="game-addon-source-btn" onClick={() => openSource(entry)}>
                                 Source<Icon name="arrowUpRight" size={15} />
                               </Button>
                             )}
                           </div>
+                          {!single && !entry.installed && (
+                            <Button
+                              variant="primary"
+                              disabled={!!busy}
+                              busy={busy === entry.id}
+                              onClick={() => void run('install', selection(entry))}
+                            >
+                              <Icon name="download" size={16} />Install
+                            </Button>
+                          )}
                         </div>
-                        <p className="subtle game-addon-package-desc">{entry.description}</p>
-                        <p className="subtle game-addon-package-meta">{[
-                          !entry.localOnly && entry.author,
-                          entry.installed ? `Installed version ${entry.installedVersion || entry.version}` : entry.version,
-                          !entry.localOnly && entry.license,
-                        ].filter(Boolean).join(' · ')}</p>
-                        {entry.nativeCode && <RuntimeDisclosure />}
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
-                  {(canOpen || (trainingEntry && openTraining)) && (
+                  {(canOpen || (trainingEntry && openTraining) || (single && primaryEntry && !primaryEntry.installed)) && (
                     <div className="game-addon-card-footer">
                       {canOpen && (
                         <Button variant="primary" disabled={!!busy && busy !== 'refresh'} busy={busy === `open:${group.gameId}`}
@@ -346,7 +329,17 @@ export function MarketplacePage({
                       )}
                       {trainingEntry && openTraining && (
                         <Button disabled={!!busy} busy={busy === trainingEntry.id + ':training'} onClick={() => void launchTraining(trainingEntry)}>
-                          <Icon name="camera" size={17} />Open training
+                          <Icon name="book" size={17} />Open training
+                        </Button>
+                      )}
+                      {single && primaryEntry && !primaryEntry.installed && (
+                        <Button
+                          variant="primary"
+                          disabled={!!busy}
+                          busy={busy === primaryEntry.id}
+                          onClick={() => void run('install', selection(primaryEntry))}
+                        >
+                          <Icon name="download" size={16} />Install
                         </Button>
                       )}
                     </div>
@@ -363,20 +356,21 @@ export function MarketplacePage({
             <div className="marketplace-grid">
               {generalEntries.map(entry => (
                 <Card key={entry.id + entry.version} className="marketplace-item">
-                  <div className="row">
-                    <Icon name={entry.kind === 'script' ? 'code' : entry.kind === 'training-plugin' ? 'camera' : 'gamepad'} size={22} />
-                    <span className="game-addon-kind">{kindLabels[entry.kind]}</span>
+                  <div className="marketplace-item-head">
+                    <Icon name={entry.kind === 'script' ? 'code' : entry.kind === 'training-plugin' ? 'book' : 'gamepad'} size={20} />
+                    <h3 className="marketplace-item-title">{entry.name}</h3>
                   </div>
-                  <h3 className="marketplace-item-title">{entry.name}</h3>
                   <p className="subtle marketplace-item-description">{entry.description}</p>
                   <div className="marketplace-item-meta">
-                    <p className="subtle">{[entry.author, entry.version, entry.license].filter(Boolean).join(' · ')}</p>
-                    {entry.nativeCode && <RuntimeDisclosure />}
+                    <p className="subtle">{[
+                      entry.author,
+                      entry.installed ? `Installed ${entry.installedVersion || entry.version}` : `v${entry.version}`,
+                    ].filter(Boolean).join(' · ')}</p>
                   </div>
                   <div className="marketplace-item-actions">
                     {entry.installed && entry.trainingPluginId && openTraining ? (
                       <Button variant="primary" disabled={!!busy} busy={busy === entry.id + ':training'} onClick={() => void launchTraining(entry)}>
-                        <Icon name="camera" size={17} />Open training
+                        <Icon name="book" size={17} />Open training
                       </Button>
                     ) : (
                       <Button

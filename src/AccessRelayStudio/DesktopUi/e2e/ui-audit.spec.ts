@@ -224,3 +224,124 @@ test('audits forced-colors mode on Workspace, Voice, and gallery', async ({ page
   await auditCurrentView(page, 'forced:gallery');
   expect(errors).toEqual([]);
 });
+
+test('audits mixed Workspace Controls states and populated Add-Ons cards', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('console', msg => { if (msg.type() === 'error') errors.push(msg.text()); });
+  page.on('pageerror', err => errors.push(String(err)));
+
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/');
+  await waitPageReady(page);
+
+  await page.evaluate(async () => {
+    const { previewState, desktop } = await import('/src/api.ts');
+    // Controller output = Unavailable (disabled), Live Gameplay = On (green), Voice = Off (enabled navy)
+    previewState.controller.status = { ...previewState.controller.status, connected: false, outputActive: false };
+    previewState.vision.status = { ...previewState.vision.status, session: { running: true } };
+    previewState.voice.prepared = false;
+    previewState.voice.status = { ...previewState.voice.status, isRunning: false };
+    previewState.marketplace = {
+      loaded: true,
+      entries: [
+        {
+          id: 'nba2k27',
+          name: 'NBA 2K27',
+          description: 'NBA 2K27 profiles, curved-meter assistance, RHYTHM/TIMING feedback recognition, and Lua shot practice.',
+          author: 'AccessRelay',
+          version: '2.1.20',
+          installedVersion: '2.1.20',
+          kind: 'training-plugin',
+          gameId: 'nba2k27',
+          license: '0BSD',
+          tags: ['nba2k27'],
+          installed: true,
+          nativeCode: true,
+          trainingPluginId: 'nba2k27',
+          coverUrl: 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360"><rect width="640" height="360" fill="#173b54"/></svg>'),
+        },
+        {
+          id: 'sample-script',
+          name: 'Adaptive trigger script',
+          description: 'Optional Lua script for smoother trigger curves.',
+          author: 'Community',
+          version: '1.0.0',
+          kind: 'script',
+          license: '0BSD',
+          tags: ['controller'],
+          installed: false,
+        },
+      ],
+    };
+    await desktop.command('app.page', { page: 'workspace' });
+  });
+  await waitPageReady(page);
+  await auditCurrentView(page, 'light:Workspace:mixed');
+
+  const workspaceCheck = await page.evaluate(() => {
+    const powerButtons = [...document.querySelectorAll<HTMLButtonElement>('.session-power')];
+    const offColors = powerButtons
+      .filter(b => b.textContent?.trim() === 'Off')
+      .map(b => getComputedStyle(b).backgroundColor);
+    const disabledLabels = powerButtons
+      .filter(b => b.disabled)
+      .map(b => b.textContent?.trim());
+    const navWidths = [...document.querySelectorAll<HTMLElement>('.sidebar .nav-item')]
+      .map(el => ({ label: el.textContent?.trim(), w: el.getBoundingClientRect().width }));
+    return { offColors, disabledLabels, navWidths };
+  });
+
+  expect(new Set(workspaceCheck.offColors).size, 'All Off buttons must share one color').toBeLessThanOrEqual(1);
+  expect(workspaceCheck.offColors.length).toBeGreaterThanOrEqual(1);
+  expect(workspaceCheck.disabledLabels).toEqual(['Unavailable']);
+  const firstW = workspaceCheck.navWidths[0].w;
+  for (const item of workspaceCheck.navWidths) {
+    expect(Math.abs(item.w - firstW), `Sidebar nav width mismatch on ${item.label}`).toBeLessThanOrEqual(1);
+  }
+
+  for (const theme of ['light', 'dark'] as const) {
+    if (theme === 'dark') {
+      await page.getByRole('button', { name: 'Switch to dark mode' }).click();
+      await waitPageReady(page);
+    }
+    await page.getByRole('button', { name: 'Add-Ons', exact: true }).click();
+    await waitPageReady(page);
+    await auditCurrentView(page, `${theme}:Add-Ons:populated`);
+
+    const cardCheck = await page.evaluate(() => {
+      const main = document.querySelector('main.app-main')!;
+      const text = main.textContent ?? '';
+      const detailsCount = main.querySelectorAll('details').length;
+      const metaRow = main.querySelector('.game-addon-meta-row');
+      const metaText = metaRow?.querySelector('.game-addon-package-meta');
+      const sourceBtn = metaRow?.querySelector('.game-addon-source-btn');
+      const card = main.querySelector('.game-addon-card');
+      const footer = main.querySelector('.game-addon-card-footer');
+      const midY = (el: Element | null | undefined) => {
+        if (!el) return null;
+        const r = el.getBoundingClientRect();
+        return r.top + r.height / 2;
+      };
+      const metaMid = midY(metaText);
+      const srcMid = midY(sourceBtn);
+      return {
+        hasPluginRuntime: /Plugin runtime/i.test(text),
+        hasVisionAddonLabel: /\bVision add-on\b/i.test(text),
+        detailsCount,
+        rowAlignmentDelta: metaMid !== null && srcMid !== null ? Math.abs(metaMid - srcMid) : null,
+        cardBg: card ? getComputedStyle(card).backgroundColor : null,
+        footerBg: footer ? getComputedStyle(footer).backgroundColor : null,
+      };
+    });
+
+    expect(cardCheck.hasPluginRuntime, 'Plugin runtime clutter must be removed').toBe(false);
+    expect(cardCheck.hasVisionAddonLabel, 'Vision add-on tag must be removed').toBe(false);
+    expect(cardCheck.detailsCount, 'Add-Ons cards should have zero <details> boxes').toBe(0);
+    expect(cardCheck.rowAlignmentDelta, 'Meta text and Source button must align vertically').not.toBeNull();
+    expect(cardCheck.rowAlignmentDelta!).toBeLessThanOrEqual(4);
+    expect(cardCheck.footerBg === 'rgba(0, 0, 0, 0)' || cardCheck.footerBg === cardCheck.cardBg,
+      `Footer background (${cardCheck.footerBg}) should match card (${cardCheck.cardBg})`).toBe(true);
+  }
+
+  expect(errors).toEqual([]);
+});
