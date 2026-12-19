@@ -2,6 +2,18 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using EliteScriptStudio.Vision;
 
+if (args is ["--narration-silent-output"])
+{
+    NarrationChecks.SilentPlayback().GetAwaiter().GetResult();
+    return;
+}
+
+if (args is ["--narration-only"] or ["--narration-pack", _, _])
+{
+    NarrationChecks.RunAsync(args.ElementAtOrDefault(1), args.ElementAtOrDefault(2)).GetAwaiter().GetResult();
+    return;
+}
+
 if (args is ["--rollback-calibration", var fixtureRoot, var operation])
 {
     // Only the isolated recording round-trip driver may create this test archive.
