@@ -22,7 +22,7 @@ public sealed partial class DesktopXboxPlayer
     private StudioRuntime? _runtime;
     private XboxOverlayNavigation? _navigation;
     private Func<Task>? _changeController;
-    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _refresh;
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _refresh, _windowHide;
     private bool _focused, _muted;
     private int _volume = 100, _notice, _reviewId;
 
@@ -41,6 +41,7 @@ public sealed partial class DesktopXboxPlayer
     private void Unbind()
     {
         _refresh?.Stop();
+        _windowHide?.Stop();
         _changeController = null;
         _navigation?.SetView(false, false);
         _runtime?.SetPlayerNavigation(null);
@@ -65,9 +66,25 @@ public sealed partial class DesktopXboxPlayer
         }
         foreach (var element in new FrameworkElement[] { Rail, Options, Details, StatusPanel, WindowControls })
             element.SizeChanged += (_, _) => QueueClip();
+        // Changing the native video's clip or moving onto a button can raise
+        // PointerExited without the mouse actually leaving the corner.
+        _windowHide = DispatcherQueue.CreateTimer();
+        _windowHide.Interval = TimeSpan.FromMilliseconds(850);
+        _windowHide.Tick += (_, _) =>
+        {
+            if (_closing) { _windowHide.Stop(); return; }
+            if (WindowMinimize.IsPressed || WindowFullScreen.IsPressed || WindowClose.IsPressed) return;
+            if (PointerInWindowControls()) return;
+            ShowWindowControls(false);
+        };
         WindowControlHotspot.PointerEntered += (_, _) => ShowWindowControls(true);
         WindowControlHotspot.PointerMoved += (_, _) => ShowWindowControls(true);
-        WindowControlHotspot.PointerExited += (_, _) => ShowWindowControls(false);
+        WindowControlHotspot.PointerExited += (_, _) =>
+        {
+            if (WindowControls.Visibility != Visibility.Visible || _closing) return;
+            _windowHide.Stop();
+            _windowHide.Start();
+        };
         PlayerRoot.PreviewKeyDown += (_, e) =>
         {
             // Gamepad edges come from the selected physical device. Do not
@@ -80,6 +97,8 @@ public sealed partial class DesktopXboxPlayer
     private void ShowWindowControls(bool show)
     {
         if (_closing || WindowControls.Visibility == VisibilityFor(show)) return;
+        if (show) _windowHide?.Start();
+        else _windowHide?.Stop();
         WindowControls.Visibility = VisibilityFor(show);
         QueueClip();
     }
@@ -93,7 +112,8 @@ public sealed partial class DesktopXboxPlayer
         if (!focused)
         {
             Narration?.Interrupt();
-            ShowWindowControls(false);
+            CancelDrag();
+            if (!PointerInWindowControls()) ShowWindowControls(false);
         }
         _navigation?.SetView(_focused, _panel != Panel.Grip);
         if (_focused) LayoutPlayer();

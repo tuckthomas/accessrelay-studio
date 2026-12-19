@@ -9,27 +9,58 @@ namespace EliteScriptStudio.Desktop;
 
 public sealed partial class DesktopXboxPlayer
 {
-    private Point? _dragStart;
+    private (uint Id, PointInt32 Cursor, PointInt32 Window)? _dragStart;
+    private bool _dragging;
     private bool _layoutPending;
     private int _videoWidth, _videoHeight;
 
+    private bool PointerInWindowControls()
+    {
+        if (PlayerRoot.XamlRoot is not { } root || !GetCursorPos(out var cursor) ||
+            !ScreenToClient(_frame, ref cursor)) return false;
+        var scale = root.RasterizationScale;
+        var right = PlayerRoot.ActualWidth - cursor.X / scale;
+        var top = cursor.Y / scale;
+        // Allow a little room for the resize border and unsteady movement.
+        return right >= -8 && right <= WindowControlHotspot.ActualWidth + 16 &&
+               top >= -8 && top <= WindowControlHotspot.ActualHeight + 16;
+    }
+
     private void StartDrag(object sender, PointerRoutedEventArgs e)
     {
-        var pointer = e.GetCurrentPoint(VideoArea);
-        _dragStart = !FullScreen && pointer.Properties.IsLeftButtonPressed ? pointer.Position : null;
+        if (FullScreen || _dragStart.HasValue || !e.GetCurrentPoint(VideoArea).Properties.IsLeftButtonPressed ||
+            !GetCursorPos(out var cursor) || !VideoArea.CapturePointer(e.Pointer)) return;
+        _dragStart = (e.Pointer.PointerId, cursor, AppWindow.Position);
+        _dragging = false;
+    }
+
+    private void CancelDrag()
+    {
+        if (!_dragStart.HasValue) return;
+        _dragStart = null;
+        _dragging = false;
+        VideoArea.ReleasePointerCaptures();
+    }
+
+    private void EndDrag(object sender, PointerRoutedEventArgs e)
+    {
+        if (_dragStart?.Id == e.Pointer.PointerId) CancelDrag();
     }
 
     private void MovePlayer(object sender, PointerRoutedEventArgs e)
     {
-        if (_dragStart is not { } start || FullScreen) return;
-        var point = e.GetCurrentPoint(VideoArea);
-        if (!point.Properties.IsLeftButtonPressed) { _dragStart = null; return; }
-        if (Math.Abs(start.X - point.Position.X) + Math.Abs(start.Y - point.Position.Y) < 6) return;
-        _dragStart = null;
+        if (_dragStart is not { } start || e.Pointer.PointerId != start.Id) return;
+        if (FullScreen || !e.GetCurrentPoint(VideoArea).Properties.IsLeftButtonPressed) { CancelDrag(); return; }
         if (!GetCursorPos(out var cursor)) return;
-        ReleaseCapture();
-        SendMessageW(_frame, 0xA1 /* WM_NCLBUTTONDOWN */, 2 /* HTCAPTION */,
-            (cursor.Y << 16) | (cursor.X & 0xffff));
+        // Keep the original grab point in screen pixels. Never rebase on the
+        // moving video or hand a gesture halfway through to the title bar.
+        int dx = cursor.X - start.Cursor.X, dy = cursor.Y - start.Cursor.Y;
+        if (!_dragging && Math.Max(Math.Abs(dx), Math.Abs(dy)) < 4 * (PlayerRoot.XamlRoot?.RasterizationScale ?? 1)) return;
+        _dragging = true;
+        var target = new PointInt32(start.Window.X + dx, start.Window.Y + dy);
+        var current = AppWindow.Position;
+        if (target.X != current.X || target.Y != current.Y) AppWindow.Move(target);
+        e.Handled = true;
     }
 
     private void LayoutPlayer()
@@ -112,8 +143,7 @@ public sealed partial class DesktopXboxPlayer
     }
 
     [DllImport("user32.dll")] private static extern bool GetCursorPos(out PointInt32 cursor);
-    [DllImport("user32.dll")] private static extern bool ReleaseCapture();
-    [DllImport("user32.dll")] private static extern nint SendMessageW(nint hwnd, uint message, nuint key, nint data);
+    [DllImport("user32.dll")] private static extern bool ScreenToClient(nint hwnd, ref PointInt32 point);
     [DllImport("gdi32.dll")] private static extern nint CreateRectRgn(int left, int top, int right, int bottom);
     [DllImport("gdi32.dll")] private static extern nint CreateRoundRectRgn(int left, int top, int right, int bottom, int width, int height);
     [DllImport("gdi32.dll")] private static extern int CombineRgn(nint result, nint first, nint second, int operation);

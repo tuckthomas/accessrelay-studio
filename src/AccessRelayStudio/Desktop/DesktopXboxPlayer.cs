@@ -75,7 +75,9 @@ public sealed partial class DesktopXboxPlayer : Window
             VideoArea.RightTapped += (_, _) => ShowPanel(Panel.Options);
             VideoArea.PointerPressed += StartDrag;
             VideoArea.PointerMoved += MovePlayer;
-            VideoArea.PointerReleased += (_, _) => _dragStart = null;
+            VideoArea.PointerReleased += EndDrag;
+            VideoArea.PointerCanceled += EndDrag;
+            VideoArea.PointerCaptureLost += EndDrag;
             Activated += PlayerActivated;
             AppWindow.Changed += WindowChanged;
             AppWindow.Closing += Closing;
@@ -89,12 +91,13 @@ public sealed partial class DesktopXboxPlayer : Window
     {
         if (_closing) return;
         if (args.DidPresenterChange) UpdateFullScreen();
-        if (args.DidPresenterChange || args.DidSizeChange || args.DidPositionChange) LayoutPlayer();
+        if (args.DidPresenterChange || args.DidSizeChange || (args.DidPositionChange && !_dragging)) LayoutPlayer();
     }
 
     private void ToggleFullScreen()
     {
         if (_closing) return;
+        CancelDrag();
         if (FullScreen) AppWindow.SetPresenter(_windowed);
         else AppWindow.SetPresenter(AppWindowPresenterKind.FullScreen);
         ShowPanel(Panel.Grip);
