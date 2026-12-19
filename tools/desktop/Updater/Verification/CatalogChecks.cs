@@ -57,6 +57,9 @@ internal sealed class CatalogChecks(GamePackLibrary library) : IMarketplaceInsta
         const string catalog = MarketplaceClient.CatalogUrl;
         await Throws<HttpRequestException>(() => service.CheckInstalledAsync(default));
         Require(Snapshot().GetProperty("retryPending").GetBoolean(), "Offline failure was hidden.");
+        Require(store._imports == 0 && feed.Requests.SequenceEqual([catalog, MarketplaceClient.ContentUrl + "catalog.json"]),
+            "An offline check should only try the catalog API and its raw fallback.");
+        feed.Requests.Clear();
         feed.Data[catalog] = JsonSerializer.SerializeToUtf8Bytes(new MarketplaceCatalog(1, [
             Listing(template.Manifest.Id, "1.0.9"), offer, Listing("second", "1.2.0"),
             Listing("ahead", "2.0.0"), Listing("new", "1.0.0")]), GamePackDefinition.Json);
