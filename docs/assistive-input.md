@@ -14,6 +14,8 @@ Select a slider or choice to move to its adjustment controls. The current value 
 
 ## Screen reader navigation
 
+[Studio narration](narration.md) can read focus changes and common status updates through your default playback device. Enable it in **Settings**. It automatically yields to Windows Narrator. **F9** also pauses Studio narration until you resume it or restart Studio.
+
 The **Studio pages** navigation landmark contains the page buttons. The active button identifies the current page. The main landmark uses that page's name. Dialogs and menus keep the scan inside the open controls. A change to focus from another input method moves the scan target with it.
 
 In the separate Remote Play window, F10 opens streaming controls, F11 toggles full screen, and F9 stops output. Escape backs out of an open panel before leaving full screen. Volume, controller connection, feedback preparation and temporary messages use Windows accessibility announcements. The editor's switch scanner does not scan a separate native window.

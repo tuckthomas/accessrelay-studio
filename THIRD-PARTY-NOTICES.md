@@ -14,6 +14,7 @@ The root [0BSD license](LICENSE) covers original AccessRelay Studio code. The co
 | Xbox home session and authentication | C# adaptations of [Greenlight](https://github.com/unknownskl/greenlight/tree/baa4072cbe1583e76b6271a82e8eda7d46fcf9b9), the player API client and [xal-node 1.1.6-beta2](https://www.npmjs.com/package/xal-node/v/1.1.6-beta2). MIT. [Authentication license](src/AccessRelayStudio/Assets/XalNode-LICENSE.txt) |
 | Optional GStreamer runtime | The direct player uses the public C ABI. The separate official Windows installer includes GStreamer and plugins under their respective licenses. [GStreamer licensing](https://gstreamer.freedesktop.org/documentation/frequently-asked-questions/licensing.html) |
 | NAudio | MIT. [NAudio notice](src/AccessRelayStudio/Assets/NAudio-LICENSE.md) |
+| Optional Studio narration downloads | The English pack uses Kitten TTS Nano 0.8 and sherpa-onnx 2.0.4 (Apache 2.0), a US English pronunciation lexicon with CMUdict data, ONNX Runtime CPU and .NET 10. The optional saved voices add-on uses Kyutai Pocket TTS int8 (CC BY 4.0). [Attribution, conversion sources and license locations](docs/narration.md#sources-and-notices). |
 | MoonSharp 2.0.0 | BSD-3-Clause. [Bundled license](src/AccessRelayStudio/Assets/MoonSharp-LICENSE.md). Embedded Lua controller scripting with restricted host APIs. |
 | Official Model Context Protocol C# SDK 2.4.0 | Apache-2.0. Copyright © Model Context Protocol a Series of LF Projects, LLC. [Bundled license](src/AccessRelayStudio.Mcp/Notices/ModelContextProtocol-LICENSE.txt); package source revision `4cbf42ef107763f0bc75c358af8cb2dfe47a769a`. The console MCP bridge also uses MIT .NET/Microsoft.Extensions libraries; [license](src/AccessRelayStudio.Mcp/Notices/Dotnet-LICENSE.txt). Notices are copied into the published `Mcp/Notices` directory. |
 | ONNX Runtime | MIT with accompanying dependency notices. This experimental Windows branch restores `Microsoft.ML.OnnxRuntime.Gpu.Windows` 1.31.1 and its managed binding through NuGet. [ONNX Runtime license](https://github.com/microsoft/onnxruntime/blob/main/LICENSE) |
@@ -27,7 +28,7 @@ Xbox, DualShock, DualSense, and Switch Pro identify compatible devices or layout
 
 ## System.Speech
 
-Local phrase recognition uses Microsoft's `System.Speech` 10.0.0 NuGet package
+Local phrase recognition and installed Windows voice synthesis use Microsoft's `System.Speech` 10.0.0 NuGet package
 ([source](https://github.com/dotnet/runtime/tree/main/src/libraries/System.Speech)),
 licensed under the [MIT license](src/AccessRelayStudio/Assets/SystemSpeech-LICENSE.md).
 Copyright (c) .NET Foundation and Contributors. Installed Windows desktop speech

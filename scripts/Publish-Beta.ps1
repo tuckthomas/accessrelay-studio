@@ -85,7 +85,7 @@ New-Item -ItemType Directory -Path $install -Force | Out-Null
 $existingLegacy = if ($legacy) { Get-Item -LiteralPath $legacy -ErrorAction SilentlyContinue } else { $null }
 $alreadyActive = $existingLegacy -and $existingLegacy.LinkType -and @($existingLegacy.Target)[0] -eq $install
 if (-not $ActivateOnly -and $legacy -and (Test-Path -LiteralPath $legacy) -and -not $alreadyActive) {
-    foreach ($asset in @('NeuralVoice', 'DialogueSeparation')) {
+    foreach ($asset in @('NeuralVoice', 'DialogueSeparation', 'Narration')) {
         $assetSource = Join-Path $legacy $asset
         $assetItem = Get-Item -LiteralPath $assetSource -Force -ErrorAction SilentlyContinue
         if ($assetItem -and $assetItem.PSIsContainer) {

@@ -16,7 +16,7 @@ $repository = Split-Path -Parent $PSScriptRoot
 if ((Test-Path -LiteralPath $output) -or $output.StartsWith("$source\", 'OrdinalIgnoreCase') -or
     $cache.StartsWith("$source\", 'OrdinalIgnoreCase') -or $cache -eq $source -or $cache -eq $output -or
     $cache.StartsWith("$output\", 'OrdinalIgnoreCase')) { throw 'Choose separate paths and a new output folder.' }
-foreach ($item in 'InstalledPacks','TrainingResults','TrainingData','ControllerProfiles','NeuralVoice','CudaRuntime',
+foreach ($item in 'InstalledPacks','TrainingResults','TrainingData','ControllerProfiles','NeuralVoice','Narration','CudaRuntime',
     'RemotePlay\GStreamer','WebCache','Fixtures','Diagnostics','Profiles','Preferences') {
     if (Test-Path -LiteralPath (Join-Path $source $item)) { throw 'Use a fresh publish, without installed add-ons, fixtures or user data.' }
 }
