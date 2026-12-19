@@ -175,7 +175,7 @@ export function App() {
       : navigation.find(item => item.id === page)?.label || 'Workspace';
   useNarration(state?.settings?.narration, currentLabel, announcement);
   if (!state) return <main className="loading-shell"><div className="loading-content">
-    <img src="./brand.png" alt="" /><h1>AccessRelay Studio</h1>
+    <img src="./brand.svg" alt="" /><h1>AccessRelay Studio</h1>
     <p>{bootError || 'Opening your workspace…'}</p>
     {bootError ? <Button variant="primary" onClick={() => void bootstrap()}>Try again</Button> : <Icon name="loader" className="spin" />}
   </div></main>;
@@ -185,7 +185,7 @@ export function App() {
     {traceHome && <TraceCommit />}
     <LiveAnnouncements />
     <aside className="sidebar" aria-label="Main navigation">
-      <div className="brand"><img src="./brand.png" alt="" /><div className="brand-name">AccessRelay<span>Studio</span></div></div>
+      <div className="brand"><img src="./brand.svg" alt="" /><div className="brand-name">AccessRelay<span>Studio</span></div></div>
       <nav className="primary-nav" aria-label="Studio pages">{navigation.map(item =>
         <NavItem key={item.id} label={item.label} icon={item.icon}
           active={page === item.id || (item.id === 'marketplace' && page === 'gameAddon')}

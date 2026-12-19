@@ -1,7 +1,11 @@
 # AccessRelay Studio icon
 
-Generated using the built-in ImageGen tool in transparent-background mode. The PNG is used by the window and sidebar. The ICO contains nine sizes from 16 through 256 px and is embedded in the Windows executable.
+The icon shows two mint controller grips connected by a three-bar waveform on a navy tile. The corners are transparent. The same artwork is used in both themes.
 
-## Prompt
+## Files
 
-> Create a single Windows application icon for AccessRelay Studio, an assistive desktop app for accessible controller input, input customization, and voice communication. Design one clear inclusive symbol: two gently curved open paths meeting at one bright point, resembling a person with open arms and a small signal wave at once. The symbol should suggest connection and agency. Center the bold simple symbol in a dark slate-blue softly rounded square with generous transparent margin on a square transparent canvas. Use high-contrast light mint and warm soft white, thick contours, and deliberate negative space. Flat modern desktop icon, readable at 16 pixels, no writing, no initials, no gamepad, no target, no masks, no gaming imagery, no photorealism, no shadows outside the tile.
+- `AccessRelayStudio.ico` supplies the Studio, setup and updater executables and the native windows. It includes 16, 20, 24, 32, 40, 48, 64, 96, 128 and 256 px frames.
+- `AccessRelayStudio.png` is the 256 px version for the title bar, recovery screen and plugin installer. Keep the PNG fallback in `../DesktopUi/public/brand.png` identical.
+- [brand.svg](../DesktopUi/public/brand.svg) is a standalone vector drawing for the loading screen, sidebar and scalable favicon.
+
+The PNG and ICO were exported from the artwork generated with ImageGen. The SVG recreates the same design with paths, gradients and shadows.
