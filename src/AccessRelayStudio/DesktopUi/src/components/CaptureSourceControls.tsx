@@ -7,7 +7,7 @@ export function CaptureSourceControls({ xbox = {}, sources, sourceId, locked, wo
   const stats = xbox.statistics;
   const changing = working || locked || xbox.closing;
   const checking = xbox.discovering || busy === 'xboxRefresh';
-  const canCancel = checking || xbox.signInCode || busy === 'xboxConnect';
+  const canCancel = !!xbox.signInCode || busy === 'xboxRefresh' || busy === 'xboxConnect';
   const cancel = canCancel ? <Button variant="ghost" className="console-cancel"
     onClick={() => void run('xboxCancel')}>Cancel</Button> : null;
   const value = (n: number | undefined | null, unit: string) => typeof n === 'number' ? n.toFixed(1) + unit : '—';

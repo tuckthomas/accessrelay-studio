@@ -37,7 +37,7 @@ it('chooses Xbox or an open window with the same capture source picker', async (
   await waitFor(() => expect(command).toHaveBeenCalledWith('sourceSelect', { id: 'game-window' }));
 });
 
-it('shows automatic discovery once, accepts cancellation, and uses the host selection without reconnecting', async () => {
+it('keeps automatic discovery free of cancel actions and uses the host selection without reconnecting', async () => {
   const command = vi.fn().mockResolvedValue(null);
   const xbox = { direct: true, signedIn: true, discovering: true, consoles: [] };
   const view = render(<VisionPage state={state} status={{ xbox }} command={command} />);
@@ -46,8 +46,7 @@ it('shows automatic discovery once, accepts cancellation, and uses the host sele
   expect(button('Refresh consoles').disabled).toBe(true);
   expect(button('Connect Xbox').disabled).toBe(true);
   expect(command).not.toHaveBeenCalled();
-  fireEvent.click(button('Cancel'));
-  await waitFor(() => expect(command).toHaveBeenCalledWith('xboxCancel', undefined));
+  expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull();
   const consoles = [{ id: 'one', name: 'Office', powerState: 'Off' }, { id: 'two', name: 'Den', powerState: 'On' }];
   const ready = { ...xbox, discovering: false, consoles, consoleId: 'two', lastDiscovery: '9:00 AM' };
   view.rerender(<VisionPage state={state} status={{ xbox: ready }} command={command} />);
@@ -55,7 +54,7 @@ it('shows automatic discovery once, accepts cancellation, and uses the host sele
   expect(picker.textContent).toContain('Den · On');
   expect(button('Refresh consoles').title).toBe('Consoles last checked 9:00 AM.');
   await waitFor(() => expect(button('Connect Xbox').disabled).toBe(false));
-  expect(command).toHaveBeenCalledTimes(1);
+  expect(command).not.toHaveBeenCalled();
   view.rerender(<VisionPage state={state} status={{ xbox: { ...ready, discovering: true } }} command={command} />);
   expect(picker.disabled).toBe(false);
   expect(button('Connect Xbox').disabled).toBe(true);
