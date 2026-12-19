@@ -99,7 +99,7 @@
                 </local:PlayerOverlayButton>
                 <local:PlayerOverlayButton x:Name="Grip" Width="40" Style="{StaticResource ControlButton}"
                         AutomationProperties.Name="Show streaming controls" AutomationProperties.AcceleratorKey="F10"
-                        ToolTipService.ToolTip="Streaming controls  ·  View + Menu or F10">
+                        ToolTipService.ToolTip="Drag to move the player or click for streaming controls (F10)">
                     <!-- One upright vector keeps both columns on the same grid at every DPI. -->
                     <Path Width="10" Height="22" Fill="{ThemeResource PlayerInk}" Stretch="None">
                         <Path.Data>

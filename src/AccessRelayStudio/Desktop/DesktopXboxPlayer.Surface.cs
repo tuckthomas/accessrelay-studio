@@ -9,7 +9,8 @@ namespace EliteScriptStudio.Desktop;
 
 public sealed partial class DesktopXboxPlayer
 {
-    private (uint Id, PointInt32 Cursor, PointInt32 Window)? _dragStart;
+    private (uint Id, PointInt32 Cursor)? _dragStart;
+    private readonly List<RectInt32> _interactiveAreas = [];
     private bool _dragging, _pointerOnVideo;
     private readonly nint _videoArrow = LoadCursorW(0, 32512 /* IDC_ARROW */);
 
@@ -33,44 +34,47 @@ public sealed partial class DesktopXboxPlayer
                top >= -8 && top <= WindowControlHotspot.ActualHeight + 16;
     }
 
-    private void StartDrag(object sender, PointerRoutedEventArgs e)
+    // Let Windows move the frame from the first press over the native video.
+    // The renderer is a separate HWND, so XAML may never receive that press.
+    private bool IsPicture(nint screenPoint)
     {
-        if (FullScreen || _dragStart.HasValue || !e.GetCurrentPoint(VideoArea).Properties.IsLeftButtonPressed ||
-            !GetCursorPos(out var cursor) || !VideoArea.CapturePointer(e.Pointer)) return;
-        UpdateVideoCursor();
-        _dragStart = (e.Pointer.PointerId, cursor, AppWindow.Position);
-        _dragging = false;
+        var p = new PointInt32(unchecked((short)screenPoint), unchecked((short)(screenPoint >> 16)));
+        if (!ScreenToClient(_frame, ref p) || p.X < 0 || p.Y < 0 || p.X >= _videoWidth || p.Y >= _videoHeight) return false;
+        foreach (var area in _interactiveAreas)
+            if (p.X >= area.X && p.X < area.X + area.Width && p.Y >= area.Y && p.Y < area.Y + area.Height) return false;
+        return true;
     }
 
-    private void CancelDrag()
+    // Keep clicks on the six-dot button, but let dragging it move the player.
+    // The same path covers pointer input delivered directly to the XAML surface.
+    private void RegisterDrag(UIElement element)
     {
-        if (!_dragStart.HasValue) return;
-        _dragStart = null;
-        _dragging = false;
-        VideoArea.ReleasePointerCaptures();
+        element.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler((_, e) =>
+        {
+            if (!_closing && !FullScreen && e.GetCurrentPoint(element).Properties.IsLeftButtonPressed && GetCursorPos(out var point))
+                _dragStart = (e.Pointer.PointerId, point);
+        }), true);
+        element.AddHandler(UIElement.PointerMovedEvent, new PointerEventHandler((_, e) =>
+        {
+            if (element == VideoArea) UpdateVideoCursor();
+            if (_dragStart is not { } start || start.Id != e.Pointer.PointerId || _closing || FullScreen) return;
+            if (!e.GetCurrentPoint(element).Properties.IsLeftButtonPressed) { CancelDrag(); return; }
+            if (!GetCursorPos(out var point) || Math.Max(Math.Abs(point.X - start.Cursor.X), Math.Abs(point.Y - start.Cursor.Y))
+                < 4 * (PlayerRoot.XamlRoot?.RasterizationScale ?? 1)) return;
+            e.Handled = true;
+            CancelDrag();
+            element.ReleasePointerCaptures();
+            ReleaseCapture();
+            SendMessageW(_frame, 0x00A1 /* WM_NCLBUTTONDOWN */, 2 /* HTCAPTION */,
+                (point.Y << 16) | (point.X & 0xffff));
+        }), true);
+        PointerEventHandler end = (_, e) => { if (_dragStart?.Id == e.Pointer.PointerId) CancelDrag(); };
+        element.AddHandler(UIElement.PointerReleasedEvent, end, true);
+        element.AddHandler(UIElement.PointerCanceledEvent, end, true);
+        element.AddHandler(UIElement.PointerCaptureLostEvent, end, true);
     }
 
-    private void EndDrag(object sender, PointerRoutedEventArgs e)
-    {
-        if (_dragStart?.Id == e.Pointer.PointerId) CancelDrag();
-    }
-
-    private void MovePlayer(object sender, PointerRoutedEventArgs e)
-    {
-        UpdateVideoCursor();
-        if (_dragStart is not { } start || e.Pointer.PointerId != start.Id) return;
-        if (FullScreen || !e.GetCurrentPoint(VideoArea).Properties.IsLeftButtonPressed) { CancelDrag(); return; }
-        if (!GetCursorPos(out var cursor)) return;
-        // Keep the original grab point in screen pixels. Never rebase on the
-        // moving video or hand a gesture halfway through to the title bar.
-        int dx = cursor.X - start.Cursor.X, dy = cursor.Y - start.Cursor.Y;
-        if (!_dragging && Math.Max(Math.Abs(dx), Math.Abs(dy)) < 4 * (PlayerRoot.XamlRoot?.RasterizationScale ?? 1)) return;
-        _dragging = true;
-        var target = new PointInt32(start.Window.X + dx, start.Window.Y + dy);
-        var current = AppWindow.Position;
-        if (target.X != current.X || target.Y != current.Y) AppWindow.Move(target);
-        e.Handled = true;
-    }
+    private void CancelDrag() => _dragStart = null;
 
     private void LayoutPlayer()
     {
@@ -126,6 +130,10 @@ public sealed partial class DesktopXboxPlayer
         if (surface == 0) return;
         try
         {
+            _interactiveAreas.Clear();
+            // Preserve the hover target even when the corner buttons are hidden.
+            _interactiveAreas.Add(new RectInt32(_videoWidth - (int)Math.Ceiling(WindowControlHotspot.ActualWidth * scale), 0,
+                (int)Math.Ceiling(WindowControlHotspot.ActualWidth * scale), (int)Math.Ceiling(WindowControlHotspot.ActualHeight * scale)));
             if (WindowControls.Visibility == Visibility.Visible) Cut(WindowControls, 9, flushRight: true);
             if (_panel is Panel.Grip or Panel.Rail) Cut(Rail, 9, flushLeft: true);
             else if (_panel == Panel.Options)
@@ -147,6 +155,8 @@ public sealed partial class DesktopXboxPlayer
         {
             if (element.ActualWidth <= 0 || element.ActualHeight <= 0) return;
             Point origin = element.TransformToVisual(PlayerRoot).TransformPoint(default);
+            _interactiveAreas.Add(new RectInt32((int)Math.Floor(origin.X * scale), (int)Math.Floor(origin.Y * scale),
+                (int)Math.Ceiling(element.ActualWidth * scale) + 1, (int)Math.Ceiling(element.ActualHeight * scale) + 1));
             int diameter = (int)Math.Round(radius * 2 * scale);
             var hole = CreateRoundRectRgn(flushLeft ? -diameter : (int)Math.Round(origin.X * scale),
                 (int)Math.Round(origin.Y * scale),
@@ -160,6 +170,8 @@ public sealed partial class DesktopXboxPlayer
 
     [DllImport("user32.dll", ExactSpelling = true)] private static extern nint LoadCursorW(nint instance, nint name);
     [DllImport("user32.dll")] private static extern nint SetCursor(nint cursor);
+    [DllImport("user32.dll")] private static extern bool ReleaseCapture();
+    [DllImport("user32.dll", ExactSpelling = true)] private static extern nint SendMessageW(nint hwnd, uint message, nuint key, nint data);
     [DllImport("user32.dll")] private static extern bool GetCursorPos(out PointInt32 cursor);
     [DllImport("user32.dll")] private static extern bool ScreenToClient(nint hwnd, ref PointInt32 point);
     [DllImport("gdi32.dll")] private static extern nint CreateRectRgn(int left, int top, int right, int bottom);

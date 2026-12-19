@@ -35,7 +35,7 @@ audio. The player does not capture your microphone. Feedback shows what
 would go in the report. You can save it locally or open a draft and add
 a note. You choose whether to send it from your email app.
 
-Drag the picture to move the window. Double-click it or press **F11** to
+Drag the picture or the six-dot grip to move the window. Click the grip to open the controls. Double-click the picture or press **F11** to
 toggle full screen. Press **Esc** with the controls hidden to exit full
 screen. **F9** stops processing and disconnects.
 

@@ -75,11 +75,8 @@ public sealed partial class DesktopXboxPlayer : Window
             VideoArea.RightTapped += (_, _) => ShowPanel(Panel.Options);
             VideoArea.PointerEntered += (_, _) => UpdateVideoCursor();
             VideoArea.PointerExited += (_, _) => _pointerOnVideo = false;
-            VideoArea.PointerPressed += StartDrag;
-            VideoArea.PointerMoved += MovePlayer;
-            VideoArea.PointerReleased += EndDrag;
-            VideoArea.PointerCanceled += EndDrag;
-            VideoArea.PointerCaptureLost += EndDrag;
+            RegisterDrag(VideoArea);
+            RegisterDrag(Grip);
             Activated += PlayerActivated;
             AppWindow.Changed += WindowChanged;
             AppWindow.Closing += Closing;
@@ -175,6 +172,25 @@ public sealed partial class DesktopXboxPlayer : Window
             return 0;
         }
 #endif
+        if (!_closing && message == 0x0084 /* WM_NCHITTEST */)
+        {
+            nint hit = DefSubclassProc(hwnd, message, key, data);
+            // Leave resize borders, overlays and the window-button hover area alone.
+            return hit == 1 /* HTCLIENT */ && !FullScreen && IsPicture(data) ? 2 /* HTCAPTION */ : hit;
+        }
+        if (!_closing && key == 2 /* HTCAPTION */)
+        {
+            if (message == 0x00A3 /* WM_NCLBUTTONDBLCLK */) { ToggleFullScreen(); return 0; }
+            if (message == 0x00A4 /* WM_NCRBUTTONDOWN */) { ShowPanel(Panel.Options); return 0; }
+            if (message == 0x00A1 /* WM_NCLBUTTONDOWN */ && _panel != Panel.Grip) ShowPanel(Panel.Grip);
+        }
+        if (message == 0x0231 /* WM_ENTERSIZEMOVE */) _dragging = true;
+        if (message == 0x0232 /* WM_EXITSIZEMOVE */) { _dragging = false; LayoutPlayer(); }
+        if (message == 0x0020 /* WM_SETCURSOR */ && (data & 0xffff) == 2 /* HTCAPTION */ && _videoArrow != 0)
+        {
+            SetCursor(_videoArrow);
+            return 1;
+        }
         // The player owns the cursor over the native video surface. Leave
         // non-client resize borders and the XAML overlay buttons to Windows.
         if (message == 0x0020 /* WM_SETCURSOR */ && (data & 0xffff) == 1 /* HTCLIENT */ &&
