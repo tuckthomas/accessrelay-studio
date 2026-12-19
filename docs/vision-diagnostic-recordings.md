@@ -1,19 +1,46 @@
 # Gameplay diagnostic recordings
 
-Studio saves the original pixels, timestamps, input context, signal observations and controller decisions in one local recording. An installed add-on supplies interpretation of its own feedback. See [Marketplace](marketplace.md) for package documentation.
-
-Choose **Record diagnostics** beside the gameplay
-preview. Start the preview and record an attempt. A failed detection needs no completed action receipt. Stop recording
-after the attempt, or let its 15-second limit finish it. Assistance keeps its
-existing state; recording never arms or disarms it. Training clip recording and
-diagnostic recording cannot run together.
+Start a preview and choose **Record diagnostics**. Recording keeps the current
+assistance state. Use **Stop diagnostic recording** to finish. Training clips and
+diagnostics cannot run together. An installed add-on interprets its own feedback.
 
 **Open diagnostic folder** opens the saved evidence under
 `Diagnostics/VisionRecordings/diagnostic-*` in the application installation.
-Open `review.html`, then select that recording's folder. The local viewer shows
-the fill graph, exact captured image and region outline, measured velocity,
-uncertainty, forecast and output decisions, physical/requested right-stick axes,
-and processing/recording times. No server, Python or internet connection is needed.
+Open `review.html`, then select the recording folder. The offline viewer shows
+the fill graph, region outline, forecast and output decisions, controller axes
+and frame timing.
+
+## Triggered video (version 2)
+
+For a configured live predictor, each physical press saves a separate silent
+H.264 MP4 and JSON report. The configured input can be a button, stick direction
+or paddle. Recording listens before action qualification, so a brief press,
+missing detection or cancelled action still generates a report. Holding a
+control generates one recording until it is released and pressed again.
+
+The recorder keeps up to 300 ms of preceding video in memory. After the press
+it retains footage through the recognized feedback frame plus 500 ms. With no
+recognized feedback it stops the cut four seconds after the press. The next
+press can begin a new clip during the preceding clip's feedback window. They
+share encoded frames in memory and each file plays independently. Stopping
+recording early finishes the available portions. Idle gameplay stays off disk.
+
+`diagnostic.json` indexes the clips, recording context and totals. Choose a
+shot in the viewer or open `shot-00001.mp4` directly. Its matching JSON records
+the press, actual output receipt when available, feedback and detector decisions.
+For every frame with `imageStatus=encoded`, subtract `videoStartTicks` from
+`captureTicks` and divide by `stopwatchFrequency` to locate it in the MP4.
+Skips leave gaps in the timestamps and keep the detector data. Totals count
+shared source frames once. A report can exist without video if no usable
+frames arrived.
+
+The video comes from the analyzed gameplay feed at its original dimensions.
+H.264 compression can change colors and fine edges. Use the recorded signal
+values for the original detector measurements. Studio warms up its encoder
+before accepting presses and falls back to software encoding if hardware
+initialization fails. Disk and encoder work run on separate background workers.
+
+## Preview and model diagnostics (version 1)
 
 `diagnostic.json` binds each image to its capture sequence, generation, local
 capture/compositor timestamps, dimensions/stride, signal observation, physical
@@ -32,11 +59,12 @@ failure and the size limit. Capture-pipeline replacements are separate from
 diagnostic image skips. Metadata and stop status are finalized on manual stop,
 timeout, preview stop, capture failure and normal application shutdown.
 
-Limits are 15 seconds, 4,096 observations and 1 GiB compressed images plus at most
-one final image. The initial manifest is explicitly incomplete; the final report
-records finalization, errors and the stop reason. Disk failures are surfaced in the
-page. A process crash or power failure can leave the initial incomplete manifest.
-No recording is started on page load, and older recordings are not overwritten.
+## Recording lifetime
+
+Interactive diagnostics run until stopped, capture ends or storage runs low.
+Studio reserves 512 MiB of free disk space. The final report records the stop
+reason and errors. A crash can leave an incomplete manifest. Each completed
+video clip updates the index before the session ends.
 
 These are observations, not training labels or gameplay acceptance. Controller
 readings are sampled alongside processed video frames, not every output report.
@@ -48,5 +76,6 @@ attributing a stall to Remote Play or recommending capture hardware.
 
 ```powershell
 dotnet run --project src/AccessRelayStudio/WindowsVerification/WindowsVerification.csproj -c Release -- --diagnostic-recording artifacts/DiagnosticRecordingEvidence
-node tools/vision/verify-diagnostic-review.cjs
+dotnet run --project src/AccessRelayStudio/WindowsVerification/WindowsVerification.csproj -c Release -- --diagnostic-clips artifacts/DiagnosticClips
+node tools/vision/verify-diagnostic-review.cjs artifacts/DiagnosticRecordingEvidence artifacts/DiagnosticClips
 ```

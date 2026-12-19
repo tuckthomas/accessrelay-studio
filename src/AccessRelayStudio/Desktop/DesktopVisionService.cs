@@ -142,7 +142,8 @@ internal sealed partial class DesktopVisionService : IDesktopModule
             controllerConnection = new { connected = _runtime()?.HasOutput == true,
                 inputConnected = _runtime()?.Latest?.Input.IsConnected == true,
                 message = _runtime()?.Latest?.OutputStatus ?? "Controller output is off." },
-            training = _session?.TrainingSnapshot, diagnosticRecording = _session?.DiagnosticSnapshot, performance = _performance, comparison,
+            training = _session?.TrainingSnapshot, diagnosticRecording = _session?.DiagnosticSnapshot,
+            diagnosticShotClips = _session?.UsesShotClips == true, performance = _performance, comparison,
             tracking = preview?.Tracking ?? _session?.Tracking,
             signal = _session?.Signal, lastAction = _runtime()?.LastVisionAction, lastAttempt = _runtime()?.LastVisionAttempt,
             streamTelemetry = _runtime()?.VisionStreamTelemetry,
@@ -452,10 +453,11 @@ internal sealed partial class DesktopVisionService : IDesktopModule
                 case "diagnosticStart":
                 {
                     var session = _session ?? throw new InvalidOperationException("Start the preview before recording diagnostics.");
-                    session.StartDiagnosticRecording(DesktopEnvironment.DataDirectory("VisionDiagnostics")
-                        ?? Path.Combine(AppContext.BaseDirectory, "Diagnostics", "VisionRecordings"),
-                        new { pluginId = _plugin?.Id, profile = _profile?.ExportProfile(), source = SelectedSourceTitle });
-                    _notice = "Recording diagnostics until you stop it.";
+                    string destination = DesktopEnvironment.DataDirectory("VisionDiagnostics")
+                        ?? Path.Combine(AppContext.BaseDirectory, "Diagnostics", "VisionRecordings");
+                    var context = new { pluginId = _plugin?.Id, profile = _profile?.ExportProfile(), source = SelectedSourceTitle };
+                    await Task.Run(() => session.StartDiagnosticRecording(destination, context), cancellation);
+                    _notice = session.DiagnosticSnapshot?.Message ?? "Recording diagnostics.";
                     return null;
                 }
                 case "openDiagnosticFolder":
@@ -1198,7 +1200,9 @@ internal sealed partial class DesktopVisionService : IDesktopModule
                     _notice = message;
                 }
             }
-            RecordOcrEntryLocked(plan.Describe(applied, message));
+            var entry = plan.Describe(applied, message);
+            _session?.RecordDiagnosticFeedback(receipt, captured, entry);
+            RecordOcrEntryLocked(entry);
         }
     }
 

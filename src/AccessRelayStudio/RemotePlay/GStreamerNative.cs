@@ -86,7 +86,7 @@ internal static class GStreamerNative
     [DllImport(Gst)] internal static extern nint gst_element_get_factory(nint element);
     [DllImport(Gst)] internal static extern nuint gst_element_get_type();
     [DllImport(Gst)] internal static extern nint gst_element_factory_find(string name);
-    [DllImport(Gst)] internal static extern void gst_util_set_object_arg(nint element, string property, string value);
+    [DllImport(Gst)] internal static extern void gst_util_set_object_arg(nint element, string property, [MarshalAs(UnmanagedType.LPUTF8Str)] string value);
     [DllImport(Gst)] internal static extern nint gst_element_factory_get_metadata(nint factory, string key);
     [DllImport(Gst)] internal static extern nint gst_object_get_name(nint obj);
     [DllImport(Gst)] internal static extern nint gst_bin_get_by_name(nint bin, string name);
@@ -126,6 +126,13 @@ internal static class GStreamerNative
     [DllImport(Gst)] internal static extern void gst_promise_interrupt(nint promise);
     [DllImport(Gst)] internal static extern nint gst_promise_get_reply(nint promise);
     [DllImport(Gst)] internal static extern nint gst_sample_get_buffer(nint sample);
+    [DllImport(Gst)] internal static extern nint gst_buffer_new_allocate(nint allocator, nuint size, nint parameters);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] internal delegate void ReleaseBuffer(nint handle);
+    [DllImport(Gst)] internal static extern nint gst_buffer_new_wrapped_full(uint flags, nint data, nuint maxSize,
+        nuint offset, nuint size, nint handle, ReleaseBuffer notify);
+    [DllImport(Gst)] internal static extern nuint gst_buffer_fill(nint buffer, nuint offset, in byte data, nuint size);
+    [DllImport(App)] internal static extern int gst_app_src_push_buffer(nint source, nint buffer);
+    [DllImport(App)] internal static extern int gst_app_src_end_of_stream(nint source);
     [DllImport(Gst)] internal static extern nint gst_sample_get_caps(nint sample);
     [DllImport(Gst)] internal static extern int gst_buffer_map(nint buffer, out Map map, int flags);
     [DllImport(Gst)] internal static extern void gst_buffer_unmap(nint buffer, ref Map map);

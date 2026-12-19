@@ -49,6 +49,7 @@ internal sealed class StudioRuntime : IDisposable, IAsyncDisposable
     private bool _finalized;
     private readonly Stopwatch _clock = Stopwatch.StartNew();
     private readonly ControllerOutputArbiter _vision = new(Stopwatch.Frequency);
+    internal VisionDiagnosticEvents VisionDiagnostics => _vision.Diagnostics;
     private readonly ReleaseScheduler _releaseScheduler;
     private StudioProfile _visionProfile;
     private StickDeadzone _stickDeadzone;

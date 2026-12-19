@@ -1,11 +1,25 @@
 namespace EliteScriptStudio.Core;
 
+// Observers only enqueue immutable samples. Never wait for video or disk on a controller poll.
+internal sealed class VisionDiagnosticEvents
+{
+    internal event Action<long, VisionTriggerSample>? Pressed;
+    internal event Action<VisionActionReceipt>? Attempted;
+    internal void Press(long generation, VisionTriggerSample sample) => Pressed?.Invoke(generation, sample);
+    // The immediate button path can start on the poll just after the input sample.
+    // Attach that timestamp only to the diagnostic copy, preserving the live receipt.
+    internal void Attempt(VisionActionReceipt receipt, VisionTriggerSample sample = default) =>
+        Attempted?.Invoke(receipt.TriggerSample is null && sample.Timestamp > 0 && sample.Timestamp <= receipt.StartedTimestamp
+            ? receipt with { TriggerSample = sample } : receipt);
+}
+
 /// <summary>Portable, single-owner controller state machine. The runtime serializes every call.
 /// Only a physical press can open a shot, and a completed release stays forced up until physical up.</summary>
 internal sealed class ControllerOutputArbiter
 {
     private readonly long _frequency;
     private readonly StreamTelemetryWindow _telemetry;
+    internal VisionDiagnosticEvents Diagnostics { get; } = new();
     private VisionSettings _settings = VisionSettings.Default;
     private long _generation = 1, _shot, _nextShot, _shotStarted, _lastFrame = -1;
     private long? _deadline;
@@ -41,7 +55,11 @@ internal sealed class ControllerOutputArbiter
         {
             _lastAttempt = value;
             if (value is null) Array.Clear(_recentAttempts);
-            else _recentAttempts[value.Id % _recentAttempts.Length] = value;
+            else
+            {
+                _recentAttempts[value.Id % _recentAttempts.Length] = value;
+                Diagnostics.Attempt(value, _press);
+            }
         }
     }
     internal VisionActionReceipt[] AttemptsAfter(long id)
@@ -269,8 +287,10 @@ internal sealed class ControllerOutputArbiter
         if (rising)
         {
             _holdStarted = inputTimestamp is > 0 && inputTimestamp <= now ? inputTimestamp.Value : now;
-            if (!tap || _shot == 0)
-                _press = new(_holdStarted, physical.LeftX, physical.LeftY, _composed.LeftX, _composed.LeftY);
+            var sample = new VisionTriggerSample(_holdStarted, physical.LeftX, physical.LeftY, _composed.LeftX, _composed.LeftY);
+            if (!tap || _shot == 0) _press = sample;
+            // Include brief presses, blocked output and presses during another attempt.
+            Diagnostics.Press(_generation, sample);
         }
         _held = held;
         bool eligible = connected && outputAvailable && !conflictingAutomation && !_trainingRecording;

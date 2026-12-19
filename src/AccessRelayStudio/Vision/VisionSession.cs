@@ -46,12 +46,13 @@ internal sealed record CapturedCropFrame(byte[] Pixels, int Width, int Height, i
 internal sealed class VisionSession : IDisposable
 {
     private readonly StudioRuntime _runtime;
+    private readonly Func<int, int, DiagnosticVideoPipeline> _createDiagnosticEncoder;
     private readonly object _gate = new();
     private CancellationTokenSource? _stop;
     private Thread? _worker;
     private VisionModel? _model;
     private VisionTrainingRecorder? _recorder;
-    private VisionDiagnosticRecorder? _diagnosticRecorder;
+    private DiagnosticRecording? _diagnosticRecorder;
     private VisionRegionObservation? _tracking;
     private IVisionRegionTracker? _regionTracker;
     private IVisionLivePredictor? _livePredictor;
@@ -88,7 +89,11 @@ internal sealed class VisionSession : IDisposable
         public StreamTelemetryAssessment? StreamTelemetry { get; init; }
     }
 
-    internal VisionSession(StudioRuntime runtime) => _runtime = runtime;
+    internal VisionSession(StudioRuntime runtime, Func<int, int, DiagnosticVideoPipeline>? createDiagnosticEncoder = null)
+    {
+        _runtime = runtime;
+        _createDiagnosticEncoder = createDiagnosticEncoder ?? ((width, height) => DiagnosticVideoPipeline.Encoder(width, height));
+    }
     internal VisionSessionStatus Status { get { lock (_gate) return _status; } }
     internal bool IsStopping { get { lock (_gate) return _worker?.IsAlive == true && (_stopping || !_status.Running); } }
     internal VisionPerformanceSnapshot Performance
@@ -116,6 +121,10 @@ internal sealed class VisionSession : IDisposable
     internal string TrainingStatus { get { lock (_gate) return _recorder?.Message ?? "No training take is recording."; } }
     internal bool IsRecordingTraining { get { lock (_gate) return _recorder?.IsRecording == true; } }
     internal VisionDiagnosticStatus? DiagnosticSnapshot { get { lock (_gate) return _diagnosticRecorder?.Snapshot; } }
+    // A configured action may use the host's selected button or the physical stick instead
+    // of an assigned trigger. Unconfigured preview and model diagnostics keep stills.
+    internal bool UsesShotClips { get { lock (_gate) return _livePredictor?.Action is
+        { HasAssignedTrigger: true } or { ConfigurationKey.Length: > 0 }; } }
     internal VisionTrainingStatus TrainingSnapshot
     {
         get
@@ -450,11 +459,14 @@ internal sealed class VisionSession : IDisposable
                         else if (regions is { Valid: false }) model?.ResetTracking();
                         long completed = Stopwatch.GetTimestamp();
                         double processingMs = Stopwatch.GetElapsedTime(started, completed).TotalMilliseconds;
-                        VisionDiagnosticRecorder? diagnostic;
+                        DiagnosticRecording? diagnostic;
                         lock (_gate) diagnostic = _diagnosticRecorder;
-                        diagnostic?.Capture(frame, completed, processingMs, predictor is null ? null : _signal,
-                            signalContext, _runtime.Latest?.Output, _runtime.VisionStatus, _runtime.LastVisionAction,
-                            fresh, submitted, accepted, source.Pipeline, _runtime.LastVisionAttempt, _runtime.VisionStreamTelemetry);
+                        // Live inference above always reads the original capture. Do no diagnostic
+                        // copying, encoding or extra runtime sampling when recording is off.
+                        if (diagnostic is { AcceptingFrames: true })
+                            diagnostic.Capture(frame, completed, processingMs, predictor is null ? null : _signal,
+                                signalContext, _runtime.Latest?.Output, _runtime.VisionStatus, _runtime.LastVisionAction,
+                                fresh, submitted, accepted, source.Pipeline, _runtime.LastVisionAttempt, _runtime.VisionStreamTelemetry);
                         double? preprocessingMs = null, inferenceMs = null;
                         model?.Diagnostics.FrameTimings(frame.Sequence, out preprocessingMs, out inferenceMs);
                         if (predictor is not null) { preprocessingMs = _signal?.ProcessingMs; inferenceMs = 0; }
@@ -717,17 +729,30 @@ internal sealed class VisionSession : IDisposable
 
     internal void StartDiagnosticRecording(string parent, object context)
     {
+        var status = Status;
+        // Driver setup can take longer than the entire pre-roll. Keep the capture lock
+        // free while warming up, then recheck the session before accepting input.
+        var encoder = status.Running && status.CaptureWidth > 0 && UsesShotClips
+            ? _createDiagnosticEncoder(status.CaptureWidth, status.CaptureHeight) : null;
+        try { BeginRecording(parent, context, status, encoder); }
+        catch { encoder?.Dispose(); throw; }
+    }
+
+    private void BeginRecording(string parent, object context, VisionSessionStatus status, DiagnosticVideoPipeline? encoder)
+    {
         lock (_gate)
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
             if (_stopping || !_status.Running || _status.CaptureWidth <= 0 || _activeSettings is null)
                 throw new InvalidOperationException("Start the preview and wait for gameplay before recording diagnostics.");
+            if (UsesShotClips != (encoder is not null) || _status.CaptureWidth != status.CaptureWidth || _status.CaptureHeight != status.CaptureHeight)
+                throw new InvalidOperationException("The capture changed while preparing diagnostics. Start recording again.");
             if (_diagnosticRecorder?.Snapshot is { IsFinalized: false })
                 throw new InvalidOperationException("A diagnostic recording is already recording or saving.");
             if (_recorder?.Snapshot is { HasTake: true, IsFinalized: false })
                 throw new InvalidOperationException("Finish the training clip before recording diagnostics.");
             _diagnosticRecorder?.Dispose();
-            _diagnosticRecorder = new(parent, new
+            var recordingContext = new
             {
                 selection = context, settings = _activeSettings, captureTimeBasis = _status.CapturePipeline?.CaptureTimeBasis,
                 appVersion = System.Reflection.Assembly.GetEntryAssembly()?.GetCustomAttributes(false)
@@ -735,14 +760,23 @@ internal sealed class VisionSession : IDisposable
                 predictor = _livePredictor is { } predictor ? new { predictor.Name,
                     assembly = predictor.GetType().Assembly.GetName().Name,
                     version = predictor.GetType().Assembly.GetName().Version?.ToString(), predictor.Action } : null
-            });
+            };
+            _diagnosticRecorder = encoder is not null
+                ? new ShotClipRecording(parent, recordingContext, _runtime.VisionDiagnostics, encoder)
+                : new VisionDiagnosticRecorder(parent, recordingContext);
         }
+    }
+    internal void RecordDiagnosticFeedback(VisionActionReceipt receipt, long captured, object entry)
+    {
+        lock (_gate)
+            if (_diagnosticRecorder is ShotClipRecording { AcceptingFrames: true } clips)
+                clips.Feedback(receipt, captured, entry);
     }
     internal void StopDiagnosticRecording() { lock (_gate) _diagnosticRecorder?.Stop(); }
 
     internal Task FinishDiagnosticRecordingAsync(CancellationToken cancellation)
     {
-        VisionDiagnosticRecorder? recorder;
+        DiagnosticRecording? recorder;
         lock (_gate) { recorder = _diagnosticRecorder; recorder?.Stop(); }
         // Waiting for the capture worker alone does not drain the image writer.
         // Keep its exact recording until it has finalized before restarting capture.

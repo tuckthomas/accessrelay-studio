@@ -9,17 +9,19 @@ using EliteScriptStudio.Core;
 namespace EliteScriptStudio.Vision;
 
 internal sealed record VisionDiagnosticStatus(bool IsRecording, bool IsFinalized, bool Failed,
-    string DirectoryPath, long ObservedFrames, long StoredFrames, long DroppedFrames, string Message);
+    string DirectoryPath, long ObservedFrames, long StoredFrames, long DroppedFrames, string Message)
+{
+    public int? SavedClips { get; init; }
+}
 
-/// <summary>Explicit, bounded recording of the exact analyzed pixels and their decisions. Never controls output.</summary>
-internal sealed class VisionDiagnosticRecorder : IDisposable
+internal abstract class DiagnosticRecording : IDisposable
 {
     internal const long MaximumBytes = 4L * 1024 * 1024 * 1024;
     internal const long MinimumFreeDiskBytes = 512L * 1024 * 1024;
     internal const int MaximumFrames = 36000;
-    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
+    protected static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
     { WriteIndented = true, NumberHandling = JsonNumberHandling.AllowNamedFloatingPointLiterals };
-    private sealed record FrameEntry(long Sequence, long CaptureTicks, long? CompositorTicks, long SourceGeneration,
+    internal sealed record FrameEntry(long Sequence, long CaptureTicks, long? CompositorTicks, long SourceGeneration,
         int Width, int Height, int Stride, long CompletedTicks, double ProcessingMs,
         VisionSignalObservation? Signal, VisionSignalContext? PhysicalContext, ControllerState? RequestedOutput,
         VisionStatusSnapshot Output, VisionActionReceipt? LastAction, bool SourceFresh,
@@ -34,6 +36,52 @@ internal sealed class VisionDiagnosticRecorder : IDisposable
         public double WriteMs { get; set; }
         public long CompressedBytes { get; set; }
     }
+    internal string DirectoryPath { get; }
+    protected readonly string DriveRoot;
+    protected readonly long Started = Stopwatch.GetTimestamp();
+    protected readonly DateTimeOffset CreatedAt = DateTimeOffset.UtcNow;
+    protected readonly object Context;
+    internal abstract bool AcceptingFrames { get; }
+    internal abstract VisionDiagnosticStatus Snapshot { get; }
+    internal abstract Task Completion { get; }
+    internal abstract void Stop(string reason = "Recording stopped by the player.");
+    public abstract void Dispose();
+
+    protected DiagnosticRecording(string parent, object context, TimeSpan? duration = null, long? byteLimit = null)
+    {
+        if (duration is { } requestedDuration && requestedDuration <= TimeSpan.Zero)
+            throw new ArgumentOutOfRangeException(nameof(duration));
+        if (byteLimit is { } explicitLimit && (explicitLimit <= 0 || explicitLimit > MaximumBytes))
+            throw new ArgumentOutOfRangeException(nameof(byteLimit));
+        Context = context;
+        parent = Path.GetFullPath(parent);
+        Directory.CreateDirectory(parent);
+        DriveRoot = Path.GetPathRoot(parent)!;
+        if (new DriveInfo(DriveRoot).AvailableFreeSpace < (byteLimit ?? MinimumFreeDiskBytes) + 64L * 1024 * 1024)
+            throw new IOException("Diagnostic recording needs more free disk space in its destination.");
+        DirectoryPath = Path.Combine(parent, "diagnostic-" + DateTime.UtcNow.ToString("yyyyMMdd-HHmmss") + "-" + Guid.NewGuid().ToString("N")[..8]);
+        Directory.CreateDirectory(DirectoryPath);
+        using var review = typeof(DiagnosticRecording).Assembly.GetManifestResourceStream("VisionDiagnosticReview.html")
+            ?? throw new InvalidOperationException("The diagnostic viewer is missing from the installation.");
+        using var destination = File.Create(Path.Combine(DirectoryPath, "review.html"));
+        review.CopyTo(destination);
+    }
+
+    internal void Capture(CapturedVisionFrame frame, long completedTicks, double processingMs,
+        VisionSignalObservation? signal, VisionSignalContext? physical, ControllerState? requested,
+        VisionStatusSnapshot output, VisionActionReceipt? receipt, bool fresh, bool submitted, bool accepted,
+        CapturePipelineSnapshot? pipeline, VisionActionReceipt? attempt = null, StreamTelemetryAssessment? streamTelemetry = null)
+    {
+        Record(frame, new FrameEntry(frame.Sequence, frame.CaptureTicks, frame.CompositorTicks, frame.SourceGeneration,
+            frame.Width, frame.Height, frame.Stride, completedTicks, processingMs, signal, physical,
+            requested, output, receipt, fresh, submitted, accepted, pipeline) { LastAttempt = attempt, StreamTelemetry = streamTelemetry });
+    }
+    protected abstract void Record(CapturedVisionFrame frame, FrameEntry entry);
+}
+
+/// <summary>Explicit, bounded recording of the exact analyzed pixels and their decisions. Never controls output.</summary>
+internal sealed class VisionDiagnosticRecorder : DiagnosticRecording
+{
     private sealed record Pending(byte[] Pixels, int Length, FrameEntry Entry, long QueuedAt);
     private readonly object _gate = new();
     private readonly Channel<Pending> _queue = Channel.CreateUnbounded<Pending>(new() { SingleReader = true, SingleWriter = true });
@@ -43,76 +91,41 @@ internal sealed class VisionDiagnosticRecorder : IDisposable
     private readonly Task _writer;
     private readonly Timer? _timeout;
     private readonly TimeSpan? _duration;
-    private readonly object _context;
     private readonly Func<string, Stream> _createStream;
     private readonly long? _byteLimit;
-    private readonly string _driveRoot;
-    private readonly long _started = Stopwatch.GetTimestamp();
-    private readonly DateTimeOffset _createdAt = DateTimeOffset.UtcNow;
     private long _stored, _dropped, _bytes;
     private bool _stopped, _finalized, _failed;
     private string? _stopReason;
     private string _message;
-    internal string DirectoryPath { get; }
-    internal VisionDiagnosticStatus Snapshot
+    internal override bool AcceptingFrames => !Volatile.Read(ref _stopped);
+    internal override VisionDiagnosticStatus Snapshot
     {
         get { lock (_gate) return new(!_stopped, _finalized, _failed, DirectoryPath, _frames.Count, _stored, _dropped, _message); }
     }
-    internal Task Completion => _writer;
+    internal override Task Completion => _writer;
 
     internal VisionDiagnosticRecorder(string parent, object context, Func<string, Stream>? createStream = null,
-        TimeSpan? duration = null, long? byteLimit = null)
+        TimeSpan? duration = null, long? byteLimit = null) : base(parent, context, duration, byteLimit)
     {
-        if (duration is { } requestedDuration && requestedDuration <= TimeSpan.Zero)
-            throw new ArgumentOutOfRangeException(nameof(duration));
-        if (byteLimit is { } explicitLimit && (explicitLimit <= 0 || explicitLimit > MaximumBytes))
-            throw new ArgumentOutOfRangeException(nameof(byteLimit));
         _duration = duration;
-        _context = context;
+        _byteLimit = byteLimit;
         _createStream = createStream ?? (path => new FileStream(path, FileMode.CreateNew, FileAccess.Write,
             FileShare.Read, 65536, FileOptions.SequentialScan));
-        parent = Path.GetFullPath(parent);
-        Directory.CreateDirectory(parent);
-        _driveRoot = Path.GetPathRoot(parent)!;
-        long freeBytes = new DriveInfo(_driveRoot).AvailableFreeSpace;
-        if (byteLimit is { } requiredLimit)
-        {
-            if (freeBytes < requiredLimit + 64L * 1024 * 1024)
-                throw new IOException("Diagnostic recording needs enough free disk space in its destination.");
-            _byteLimit = requiredLimit;
-        }
-        else
-        {
-            if (freeBytes < MinimumFreeDiskBytes + 64L * 1024 * 1024)
-                throw new IOException("Diagnostic recording needs at least 576 MiB free in its destination.");
-            _byteLimit = null;
-        }
         _message = duration is null
             ? "Recording diagnostics. Stop recording when finished."
             : $"Recording diagnostics for up to {duration.Value.TotalSeconds:0.#} seconds.";
-        DirectoryPath = Path.Combine(parent, "diagnostic-" + DateTime.UtcNow.ToString("yyyyMMdd-HHmmss") + "-" + Guid.NewGuid().ToString("N")[..8]);
-        Directory.CreateDirectory(DirectoryPath);
-        using (var review = typeof(VisionDiagnosticRecorder).Assembly.GetManifestResourceStream("VisionDiagnosticReview.html")
-            ?? throw new InvalidOperationException("The diagnostic viewer is missing from the installation."))
-        using (var destination = File.Create(Path.Combine(DirectoryPath, "review.html"))) review.CopyTo(destination);
         WriteManifest();
         _writer = Task.Run(WriteFrames);
         if (duration is { } limit)
             _timeout = new Timer(_ => Stop("The diagnostic recording time limit was reached."), null, limit, Timeout.InfiniteTimeSpan);
     }
 
-    internal void Capture(CapturedVisionFrame frame, long completedTicks, double processingMs,
-        VisionSignalObservation? signal, VisionSignalContext? physical, ControllerState? requested,
-        VisionStatusSnapshot output, VisionActionReceipt? receipt, bool fresh, bool submitted, bool accepted,
-        CapturePipelineSnapshot? pipeline, VisionActionReceipt? attempt = null, StreamTelemetryAssessment? streamTelemetry = null)
+    protected override void Record(CapturedVisionFrame frame, FrameEntry entry)
     {
         lock (_gate)
         {
             if (_stopped) return;
             if (_duration is not null && _frames.Count >= MaximumFrames) { Stop("The diagnostic frame limit was reached."); return; }
-            var entry = new FrameEntry(frame.Sequence, frame.CaptureTicks, frame.CompositorTicks, frame.SourceGeneration,
-                frame.Width, frame.Height, frame.Stride, completedTicks, processingMs, signal, physical,
-                requested, output, receipt, fresh, submitted, accepted, pipeline) { LastAttempt = attempt, StreamTelemetry = streamTelemetry };
             _frames.Add(entry);
             if (!_slots.Wait(0)) { entry.ImageStatus = "writerQueueFull"; _dropped++; return; }
             byte[]? pixels = null;
@@ -135,7 +148,7 @@ internal sealed class VisionDiagnosticRecorder : IDisposable
         }
     }
 
-    internal void Stop(string reason = "Recording stopped by the player.")
+    internal override void Stop(string reason = "Recording stopped by the player.")
     {
         lock (_gate)
         {
@@ -179,7 +192,7 @@ internal sealed class VisionDiagnosticRecorder : IDisposable
                         else if (_byteLimit is null && (_stored % 50) == 0)
                             checkDisk = true;
                     }
-                    if (checkDisk && new DriveInfo(_driveRoot).AvailableFreeSpace < MinimumFreeDiskBytes)
+                    if (checkDisk && new DriveInfo(DriveRoot).AvailableFreeSpace < MinimumFreeDiskBytes)
                         Stop("Free disk space dropped below 512 MiB.");
                 }
                 catch (Exception error) { pending.Entry.ImageStatus = "writeFailed"; lock (_gate) _dropped++; Fail(error); }
@@ -207,15 +220,15 @@ internal sealed class VisionDiagnosticRecorder : IDisposable
         string path = Path.Combine(DirectoryPath, "diagnostic.json"), temporary = path + ".tmp";
         File.WriteAllText(temporary, JsonSerializer.Serialize(new
         {
-            version = 1, createdAtUtc = _createdAt, stopwatchFrequency = Stopwatch.Frequency, startedTicks = _started,
-            finalized = _finalized, failed = _failed, message = _message, stopReason = _stopReason, context = _context,
+            version = 1, createdAtUtc = CreatedAt, stopwatchFrequency = Stopwatch.Frequency, startedTicks = Started,
+            finalized = _finalized, failed = _failed, message = _message, stopReason = _stopReason, context = Context,
             scope = "Diagnostic observations, not training labels. Exact native-resolution BGRA8 images are individually gzip-compressed; row layout is given per frame. Controller states are sampled with each processed frame, not a complete output-delivery trace. Capture timestamps are local PC receipt, not Xbox render time. Recording adds copying/compression/disk work; skipped images and copy/queue/write times are explicit.",
             limits = new { durationSeconds = _duration?.TotalSeconds, compressedBytes = _byteLimit, sizeLimitMayExceedByOneImage = true, pendingImages = 3, maximumFrames = _duration is null && _byteLimit is null ? (int?)null : MaximumFrames },
             observedFrames = _frames.Count, storedFrames = _stored, droppedFrames = _dropped, compressedBytes = _bytes, frames = _frames
         }, Json));
         File.Move(temporary, path, true);
     }
-    public void Dispose()
+    public override void Dispose()
     {
         Stop(); _timeout?.Dispose(); _writer.GetAwaiter().GetResult();
     }

@@ -114,6 +114,11 @@ if (args is ["--diagnostic-recording", var diagnosticDirectory])
     DiagnosticRecordingChecks.Run(diagnosticDirectory);
     return;
 }
+if (args is ["--diagnostic-clips", var clipDirectory, ..] && args.Length <= 3)
+{
+    ShotClipChecks.Run(clipDirectory, args.ElementAtOrDefault(2));
+    return;
+}
 if (args is ["--diagnostic-session"])
 {
     PreviewSessionChecks.Run(diagnosticOnly: true);

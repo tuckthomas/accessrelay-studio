@@ -6,22 +6,32 @@
 :root{color-scheme:dark;--radius-md:10px;--radius-lg:14px;--text-sm:14px;--text-base:15px;--text-xl:19px;--text-2xl:24px;--canvas:#11171d;--surface:#202a34;--surface-raised:#172029;--surface-elevated:#141c23;--line:#455563;--line-strong:#788d9c;--ink:#edf3f8;--muted:#b3bec8;--accent:#87dfb8;--focus:#98f9c3;--danger:#ffb4a0;--warning:#f0cd80;--success:#9ae6bc;--button-secondary-bg:#172029;--button-secondary-border:#788d9c;--button-secondary-text:#edf3f8;--button-secondary-hover:#2b3b48;--button-disabled-bg:#232d36;--button-disabled-border:#6b7a86;--button-disabled-text:#a6b2bc;}
 /* END GENERATED TOKENS */
 :root{font:var(--text-base)/1.5 system-ui,sans-serif;background:var(--canvas);color:var(--ink)}body{max-width:1400px;margin:auto;padding:24px}h1{font-size:var(--text-2xl)}h2{font-size:var(--text-xl)}p{color:var(--muted)}button,input{font:inherit}button{min-height:43px;padding:10px 16px;background:var(--button-secondary-bg);border:1px solid var(--button-secondary-border);border-radius:var(--radius-md);color:var(--button-secondary-text);cursor:pointer}button:hover:not(:disabled){background:var(--button-secondary-hover)}button:disabled{background:var(--button-disabled-bg);border-color:var(--button-disabled-border);color:var(--button-disabled-text);cursor:not-allowed}:focus-visible{outline:3px solid var(--focus);outline-offset:3px}input[type=range]{width:100%;min-height:36px;accent-color:var(--accent)}label{display:block;margin:12px 0}section{padding:20px;border:1px solid var(--line);border-radius:var(--radius-lg);background:var(--surface);margin:16px 0}.layout{display:grid;grid-template-columns:minmax(0,2fr) minmax(280px,1fr);gap:20px}canvas{max-width:100%;height:auto;background:var(--surface-elevated);display:block;border-radius:var(--radius-md)}#chart{width:100%;height:130px}dl{display:grid;grid-template-columns:1fr 1fr;gap:8px;font-size:var(--text-sm)}dt{color:var(--muted)}dd{margin:0;overflow-wrap:anywhere}.buttons{display:flex;gap:12px;flex-wrap:wrap}#error{color:var(--danger)}#message{font-size:18px;color:var(--ink)}@media(max-width:850px){.layout{display:block}body{padding:12px}}
+select{font:inherit;color:var(--ink);background:var(--surface);border:1px solid var(--line);border-radius:var(--radius-md);padding:10px;max-width:100%}
+#playback{position:relative}video{display:block;width:100%;border-radius:var(--radius-md)}
+#overlay{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;background:transparent}
+#image[hidden]{display:none}
 </style>
 <main>
 <h1>Gameplay diagnostic recording</h1>
 <p>Choose the saved diagnostic folder to inspect its frames and detection details. Everything stays on this computer.</p>
 <label>Diagnostic folder <input id="folder" type="file" webkitdirectory multiple></label>
 <p id="summary" role="status">No recording opened.</p><p id="error" role="alert"></p>
+<div id="clips" hidden><label>Shot <select id="shot"></select></label><p id="result"></p></div>
 <section><h2>Meter fill over time</h2><canvas id="chart" width="1200" height="130" aria-label="Meter fill percentage across the recording"></canvas>
 <label>Recorded frame <input id="seek" type="range" min="0" max="0" value="0" disabled></label>
 <div class="buttons"><button id="previous" disabled>Previous frame</button><button id="next" disabled>Next frame</button></div></section>
-<div class="layout"><section><h2 id="position">Frame</h2><p id="imageStatus" role="status"></p><canvas id="image" width="640" height="360" aria-label="Original captured gameplay frame with detected meter region"></canvas></section>
+<div class="layout"><section><h2 id="position">Frame</h2><p id="imageStatus" role="status"></p>
+<div id="playback" hidden><video id="video" controls muted playsinline aria-label="Recorded gameplay for this shot"></video>
+<canvas id="overlay" aria-hidden="true"></canvas></div>
+<canvas id="image" width="640" height="360" aria-label="Original captured gameplay frame with detected meter region"></canvas></section>
 <section><h2>Detection details</h2><p id="message">Choose a recording to begin.</p><dl id="details"></dl><p>Controller readings accompany each analyzed frame. They do not prove when Xbox received the input. Recording itself adds copying, compression and disk work.</p></section></div>
 </main>
 <script>
 'use strict';
 const el=id=>document.getElementById(id), files=new Map();
 let report=null, index=0, revision=0;
+const video=el('video');
+let clips=[], url=null, selection=0, callback=null;
 const number=(v,d=1)=>typeof v==='number'&&Number.isFinite(v)?v.toFixed(d):'—';
 const ms=t=>number(t*1000/report.stopwatchFrequency,2);
 const initial=()=>report.frames[0]?.captureTicks??report.startedTicks;
@@ -35,30 +45,110 @@ function plot(){
   for(const f of fs){if(!f.signal?.acquired){connected=false;continue}const px=(f.captureTicks-first)/duration*c.width,py=120-Math.min(1,Math.max(0,f.signal.progress))*110;if(connected)x.lineTo(px,py);else x.moveTo(px,py);connected=true}x.stroke();
   x.strokeStyle=token('--warning');x.beginPath();const cursor=(fs[index].captureTicks-first)/duration*c.width;x.moveTo(cursor,0);x.lineTo(cursor,c.height);x.stroke();
 }
-async function show(next){
-  if(!report?.frames.length)return;index=Math.max(0,Math.min(report.frames.length-1,next));const token=++revision,f=report.frames[index],s=f.signal??{};
+async function show(next,playing=false){
+  if(!report?.frames.length)return;index=Math.max(0,Math.min(report.frames.length-1,next));const current=++revision,f=report.frames[index],s=f.signal??{};
   el('seek').value=index;el('previous').disabled=index===0;el('next').disabled=index===report.frames.length-1;
-  el('position').textContent=`Frame ${f.sequence} · ${ms(f.captureTicks-initial())} ms · ${f.width} × ${f.height}`;
+  const offset=report.shot?ms(f.captureTicks-report.shot.pressTicks)+' ms from press':ms(f.captureTicks-initial())+' ms';
+  el('position').textContent=`Frame ${f.sequence} · ${offset} · ${f.width} × ${f.height}`;
   el('message').textContent=s.message??'No meter observation for this frame.';
   const pairs=[['Fill',`${number(s.progress*100)}%`],['Fill velocity',s.continueCommittedAction?'—':`${number(s.velocityPerMs*100000)}% / s`],['Target forecast',`${number(s.timeToTargetMs)} ms`],['Uncertainty',s.continueCommittedAction?'—':`${number(s.uncertaintyMs)} ms`],['Geometry score',number(s.confidence,3)],['Fit samples',s.samples??'—'],['Frame interval',index?`${ms(f.captureTicks-report.frames[index-1].captureTicks)} ms`:'—'],['Processing',`${number(f.processingMs,2)} ms`],['Image copy',`${number(f.copyMs,2)} ms`],['Writer queue',`${number(f.queueMs,2)} ms`],['Image write',`${number(f.writeMs,2)} ms`],['Physical right Y',f.physicalContext?.physical?.rightY??'—'],['Requested right Y',f.requestedOutput?.rightY??'—'],['Assistance armed',String(f.output?.armed??false)],['Physical hold age',f.physicalContext?.holdStartedTimestamp>0?ms(f.captureTicks-f.physicalContext.holdStartedTimestamp)+' ms':'Unavailable'],['Action phase',s.continueCommittedAction?'Finishing anchored stroke':s.invalidateAttempt?'Attempt cancelled':s.timeToTargetMs!=null?'Live forecast':'Observing'],['Source fresh',String(f.sourceFresh)],['Forecast submitted',String(f.predictionSubmitted)],['Forecast accepted',String(f.predictionAccepted)],['Output status',f.output?.message??'—']];
   el('details').replaceChildren(...pairs.flatMap(([key,value])=>{const a=document.createElement('dt'),b=document.createElement('dd');a.textContent=key;b.textContent=value;return[a,b]}));plot();
   const canvas=el('image'),ctx=canvas.getContext('2d');ctx.clearRect(0,0,canvas.width,canvas.height);
+  if(report.shot){
+    const overlay=el('overlay'),draw=overlay.getContext('2d');
+    overlay.width=f.width;overlay.height=f.height;
+    if(!playing)video.pause();
+    if(f.imageStatus!=='encoded'||!url){
+      el('imageStatus').textContent='Video unavailable for this frame. The detection details are still available.';
+      el('playback').hidden=true;
+      return;
+    }
+    el('playback').hidden=false;
+    if(!playing){
+      const start=(f.captureTicks-report.videoStartTicks)/report.stopwatchFrequency;
+      const next=report.frames[index+1]?.captureTicks??f.captureTicks+report.stopwatchFrequency/60;
+      video.currentTime=start+Math.min(.002,(next-f.captureTicks)/report.stopwatchFrequency/2);
+    }
+    if(s.region){
+      draw.strokeStyle=token('--success');
+      draw.lineWidth=Math.max(2,f.width/700);
+      draw.strokeRect(s.region.left*f.width,s.region.top*f.height,s.region.width*f.width,s.region.height*f.height);
+    }
+    el('imageStatus').textContent='Compressed gameplay video. Detection details come from the original frame.';
+    return;
+  }
   el('imageStatus').textContent=f.file?'Loading saved image…':`Image unavailable: ${f.imageStatus}. Detection details are retained.`;
   if(!f.file)return;
   try{
     const file=files.get(f.file);if(!file)throw Error('The saved image is missing from the selected folder.');
     const bytes=new Uint8Array(await new Response(file.stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer());
-    if(token!==revision)return;if(bytes.length!==f.stride*f.height)throw Error('The saved image has an unexpected byte count.');
+    if(current!==revision)return;if(bytes.length!==f.stride*f.height)throw Error('The saved image has an unexpected byte count.');
     canvas.width=f.width;canvas.height=f.height;const image=ctx.createImageData(f.width,f.height);
     for(let y=0;y<f.height;y++)for(let x=0;x<f.width;x++){const src=y*f.stride+x*4,dst=(y*f.width+x)*4;image.data[dst]=bytes[src+2];image.data[dst+1]=bytes[src+1];image.data[dst+2]=bytes[src];image.data[dst+3]=255}ctx.putImageData(image,0,0);
     if(s.region){ctx.strokeStyle=token('--success');ctx.lineWidth=Math.max(2,f.width/700);ctx.strokeRect(s.region.left*f.width,s.region.top*f.height,s.region.width*f.width,s.region.height*f.height)}
     el('imageStatus').textContent='Original captured pixels. Outline shows the detector’s meter region.';
-  }catch(error){if(token===revision)el('imageStatus').textContent=error.message}
+  }catch(error){if(current===revision)el('imageStatus').textContent=error.message}
 }
+function reset(){
+  ++selection;++revision;report=null;video.pause();
+  if(callback!==null)video.cancelVideoFrameCallback(callback);
+  callback=null;video.removeAttribute('src');video.load();
+  if(url)URL.revokeObjectURL(url);url=null;
+  el('playback').hidden=true;el('image').hidden=true;
+  el('seek').disabled=el('previous').disabled=el('next').disabled=true;
+  el('error').textContent=el('result').textContent=el('imageStatus').textContent='';
+  el('position').textContent='Frame';el('details').replaceChildren();el('message').textContent='No frame selected.';
+  el('chart').getContext('2d').clearRect(0,0,1200,130);
+  return selection;
+}
+function follow(time){
+  if(!report?.shot||el('playback').hidden)return;
+  const ticks=report.videoStartTicks+(time+.00001)*report.stopwatchFrequency;
+  const i=report.frames.findLastIndex(f=>f.imageStatus==='encoded'&&f.captureTicks<=ticks);
+  if(i>=0&&i!==index)show(i,true);
+}
+function watch(_,frame){
+  follow(frame.mediaTime);
+  callback=video.requestVideoFrameCallback(watch);
+}
+if(!video.requestVideoFrameCallback)video.addEventListener('timeupdate',()=>follow(video.currentTime));
+video.addEventListener('seeked',()=>follow(video.currentTime));
+video.addEventListener('error',()=>{if(url)el('error').textContent='This browser could not play the clip. Open its MP4 in a local video player.'});
+async function openShot(){
+  const id=reset(),clip=clips[el('shot').selectedIndex];
+  try{
+    const file=files.get(clip.report);if(!file)throw Error('The shot report is missing.');
+    const loaded=JSON.parse(await file.text());if(id!==selection)return;
+    if(loaded.version!==2||!Array.isArray(loaded.frames)||loaded.shot?.number!==clip.number)throw Error('Invalid shot report.');
+    report=loaded;
+    const feedback=report.feedback,attempt=report.attempt;
+    el('result').textContent=[clip.video,clip.videoFrames+' frames',clip.skippedFrames+' skipped',
+      clip.feedbackTicks?ms(clip.feedbackTicks-clip.pressTicks)+' ms to feedback':'No confirmed feedback',
+      feedback?.timing,feedback?.message,attempt?.cancellationReason,
+      attempt?.actualStartedTimestamp>0?ms(attempt.actualStartedTimestamp-clip.pressTicks)+' ms to stick motion':null,
+      attempt?.actualAnchorTimestamp>0?ms(attempt.actualAnchorTimestamp-clip.pressTicks)+' ms to anchor':null].filter(Boolean).join(' · ');
+    const movie=files.get(clip.video);
+    if(movie){
+      url=URL.createObjectURL(movie);video.src=url;
+      if(video.requestVideoFrameCallback)callback=video.requestVideoFrameCallback(watch);
+    }else if(clip.video)el('error').textContent='Missing video file. The shot report is still available.';
+    el('seek').max=Math.max(0,report.frames.length-1);el('seek').disabled=!report.frames.length;
+    await show(Math.max(0,report.frames.findIndex(f=>f.imageStatus==='encoded')));
+  }catch(error){if(id===selection)el('error').textContent=error.message}
+}
+el('shot').addEventListener('change',openShot);
 el('folder').addEventListener('change',async event=>{
-  ++revision;report=null;files.clear();el('seek').disabled=true;el('previous').disabled=el('next').disabled=true;el('error').textContent='';
+  const id=reset();files.clear();clips=[];el('clips').hidden=true;el('shot').replaceChildren();
+  el('summary').textContent='No recording opened.';
   try{for(const file of event.target.files)files.set(file.name,file);const manifest=files.get('diagnostic.json');if(!manifest)throw Error('Choose the folder containing diagnostic.json.');
-    const loaded=JSON.parse(await manifest.text());if(loaded.version!==1||!Array.isArray(loaded.frames))throw Error('This recording format is not supported.');report=loaded;
+    const loaded=JSON.parse(await manifest.text());if(id!==selection)return;
+    if(loaded.version===2&&Array.isArray(loaded.clips)){
+      clips=loaded.clips;el('clips').hidden=!clips.length;
+      el('summary').textContent=loaded.message;
+      for(const clip of clips)el('shot').add(new Option('Shot '+clip.number+' · '+(clip.video??'Report only'),String(clip.number)));
+      if(clips.length)await openShot();return;
+    }
+    if(loaded.version!==1||!Array.isArray(loaded.frames))throw Error('This recording format is not supported.');report=loaded;el('image').hidden=false;
     el('summary').textContent=`${report.observedFrames} frames analyzed · ${report.storedFrames} images saved · ${report.droppedFrames} images skipped. ${report.message}`;
     el('seek').max=Math.max(0,report.frames.length-1);el('seek').disabled=!report.frames.length;
     if(report.frames.length)await show(0);else el('message').textContent='This recording contains no analyzed frames.';

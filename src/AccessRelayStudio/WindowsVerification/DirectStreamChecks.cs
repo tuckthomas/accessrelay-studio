@@ -134,16 +134,91 @@ internal static class DirectStreamChecks
         vision.FinishDiagnosticRecordingAsync(CancellationToken.None).GetAwaiter().GetResult();
     }
 
+    // Exercise the real session/arbiter wiring exclusively with the in-memory track
+    // and fake devices. Neither action has a meter or produces a forecast.
+    internal static void CheckDiagnosticTriggers(string parent)
+    {
+        foreach (bool paddle in new[] { true, false })
+        {
+            using var input = new FakeControllerInput();
+            using var runtime = new StudioRuntime(input, StudioProfile.CreateDefault() with { ScriptsEnabled = false }, new(0, 0));
+            runtime.Attach(new FakeControllerOutput());
+            int encoderStarts = 0;
+            DiagnosticVideoPipeline? encoder = null;
+            using var vision = new VisionSession(runtime, (width, height) =>
+            {
+                encoderStarts++;
+                return encoder = DiagnosticVideoPipeline.Encoder(width, height);
+            });
+            using var track = new TestTrack();
+            var action = paddle
+                ? new VisionControllerAction { Kind = VisionActionKind.RightStickStroke, TriggerPaddle = PaddleButtons.LargeRight }
+                : new VisionControllerAction { Kind = VisionActionKind.ButtonRelease, ConfigurationKey = "fixture" };
+            var settings = VisionSettings.Default with { MaximumFrameAgeMs = 1000 };
+            var predictor = new SizedPredictor { Action = action };
+            vision.StartDirect(track, settings, predictor: predictor);
+            Wait(() => track.Subscribed, "No synthetic video subscription.");
+            track.Frame(320, 180, 1);
+            Wait(() => vision.Status.Frames > 0, "Missing synthetic preview.");
+            track.Frame(320, 180, 11);
+            Wait(() => vision.Status.CanArm && runtime.SetVisionArmed(true), "Fixture could not arm.");
+            void PressAndRelease()
+            {
+                long prior = runtime.LastVisionAttempt?.Id ?? 0;
+                input.SetState(paddle ? default : new ControllerState { Buttons = (ushort)settings.ShootButton },
+                    paddle ? PaddleButtons.LargeRight : PaddleButtons.None);
+                Wait(() => runtime.VisionStatus.ShotToken != 0, "Synthetic press was not qualified.");
+                input.SetState(default);
+                Wait(() => runtime.LastVisionAttempt is { Outcome: VisionActionOutcome.Cancelled } attempt &&
+                    attempt.Id > prior, "Missing release receipt.");
+            }
+            PressAndRelease();
+            track.Frame(320, 180, 12);
+            Wait(() => predictor.FirstByte == 12, "Live predictor did not receive the original frame.");
+            Check(encoderStarts == 0 && vision.DiagnosticSnapshot is null && runtime.VisionStatus.Armed,
+                "Live assistance alone opened an encoder or recorder.");
+            vision.StartDiagnosticRecording(parent, new { fixture = "configured control", paddle });
+            Check(encoderStarts == 1 && encoder is { IsOpen: true } &&
+                vision.DiagnosticSnapshot is { SavedClips: 0 } && runtime.VisionStatus.Armed, "Unexpected diagnostic mode or arm.");
+            track.Frame(320, 180, 2);
+            Wait(() => vision.DiagnosticSnapshot?.ObservedFrames >= 1, "Missing pre-roll.");
+            track.Frame(320, 180, 3);
+            Wait(() => predictor.FirstByte == 3 && vision.DiagnosticSnapshot?.ObservedFrames >= 2,
+                "Recording replaced live inference or lost the original pixels.");
+            PressAndRelease();
+            track.Frame(320, 180, 4);
+            Wait(() => vision.DiagnosticSnapshot?.ObservedFrames >= 3, "Missing post-press frames.");
+            vision.FinishDiagnosticRecordingAsync(CancellationToken.None).GetAwaiter().GetResult();
+            var status = vision.DiagnosticSnapshot!;
+            Check(status is { SavedClips: 1, Failed: false } && runtime.VisionStatus.Armed, "Diagnostic changed arm state or missed a trigger.");
+            using var report = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(status.DirectoryPath, "shot-00001.json")));
+            var root = report.RootElement;
+            var attempt = root.GetProperty("attempt");
+            Check(attempt.GetProperty("id").GetInt64() == runtime.LastVisionAttempt!.Id
+                && root.GetProperty("shot").GetProperty("pressTicks").GetInt64() == attempt.GetProperty("triggerSample").GetProperty("timestamp").GetInt64(),
+                "Trigger and actual cancellation were not paired.");
+            PressAndRelease();
+            track.Frame(320, 180, 17);
+            Wait(() => predictor.FirstByte == 17, "Live inference stopped with recording.");
+            Check(encoderStarts == 1 && encoder is { IsOpen: false } && vision.DiagnosticSnapshot == status &&
+                runtime.VisionStatus.Armed, "Assistance restarted the encoder or kept recording after Stop.");
+        }
+        Console.WriteLine("SUCCESS Live inference used original pixels before, during and after diagnostics. Encoder was open only during recording.");
+        Console.WriteLine("SUCCESS Configured button and paddle taps paired with the correct cancellation between synthetic video frames.");
+    }
+
     private sealed class SizedPredictor : IVisionLivePredictor
     {
+        internal volatile byte FirstByte;
         public string Name => "Sized predictor";
-        public VisionControllerAction Action { get; } = new();
+        public VisionControllerAction Action { get; init; } = new();
         public bool CanArm { get; private set; }
         public string Status => CanArm ? "Calibrated." : "Waiting for the calibrated size.";
         public VisionSignalObservation Observe(ReadOnlySpan<byte> pixels, int width, int height, int stride,
             long sequence, long generation, long captureTicks, VisionSignalContext context)
         {
-            CanArm = width == 8 && height == 4;
+            FirstByte = pixels[0];
+            CanArm = (width, height) is (8, 4) or (320, 180);
             return new(sequence, captureTicks, false, null, 0, 1, 0, null, 0, 0, Status);
         }
         public void Reset() => CanArm = false;
