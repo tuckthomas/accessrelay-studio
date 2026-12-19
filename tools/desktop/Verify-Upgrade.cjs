@@ -72,7 +72,7 @@ const switches = { mode: 'step', source: 'keyboard', intervalMs: 2300, debounceM
     assert.equal(await page.getByLabel('Scan interval (ms)').inputValue(), '2300');
     assert.equal(await page.getByLabel('Debounce (ms)').inputValue(), '250');
     await button('Close').last().click();
-    await button('Stop All').click();
+    await button('Stop all').click();
     console.log('SUCCESS ' + mode + ' verified the theme, live scanner settings, storage allowlist and Stop All.');
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });

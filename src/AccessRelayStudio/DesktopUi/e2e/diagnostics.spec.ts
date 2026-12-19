@@ -13,7 +13,7 @@ test('diagnostic preview is keyboard accessible and consent is reset on Escape',
   await expect(dialog).toBeVisible();
   await expect(dialog.getByText('1.74 s')).toBeVisible();
   await page.keyboard.press('Tab');
-  const details = dialog.getByText('View exact report (JSON)');
+  const details = dialog.locator('summary', { hasText: 'View exact report (JSON)' });
   await expect(details).toBeFocused();
   await page.keyboard.press('Enter');
   await expect(dialog.getByLabel('Report contents')).toBeVisible();

@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState, type Ref } from 'react';
-import { Button, Card, Icon, Meter, Notice, SectionHeader } from '../ui';
+import { Button, Card, Icon, Meter, MetricGrid, MetricTile, Notice, SectionHeader, SelectableCard } from '../ui';
 import type { SystemStatus } from '../api';
 
 type Feature = 'controller' | 'vision' | 'voice';
 type Pending = 'start' | 'stop' | null;
-export function WorkspacePage({ state, status, command, navigate }: {
-  state: any; status: any; command: (method: string, args?: any) => Promise<any>; navigate: (page: any) => void;
+export function WorkspacePage({ state, status, command, navigate, onStopAll }: {
+  state: any; status: any; command: (method: string, args?: any) => Promise<any>; navigate: (page: any) => void; onStopAll?: () => void;
 }) {
   const controller = status.controller || {}, voice = status.voice || {}, vision = status.vision || {};
   const profile = state.controller?.activeProfile;
@@ -49,10 +49,20 @@ export function WorkspacePage({ state, status, command, navigate }: {
   const recording = vision.training?.isRecording || vision.recording?.isRecording;
   const visionRunning = vision.session?.running || vision.running || recording;
   const commandListening = voice.commands?.recognition?.running || voice.commands?.output?.enabled;
-  const active = {
-    controller: !!(controller.outputActive || controller.isStarting || pending.controller === 'start'),
-    vision: !!(visionRunning || pending.vision === 'start'),
-    voice: !!(voice.isRunning || voice.isStarting || commandListening || pending.voice === 'start'),
+  const runningState = {
+    controller: !!controller.outputActive,
+    vision: !!visionRunning,
+    voice: !!(voice.isRunning || commandListening),
+  };
+  const startingState = {
+    controller: !!(pending.controller === 'start' || controller.isStarting),
+    vision: pending.vision === 'start',
+    voice: !!(pending.voice === 'start' || voice.isStarting),
+  };
+  const engaged = {
+    controller: runningState.controller || startingState.controller,
+    vision: runningState.vision || startingState.vision,
+    voice: runningState.voice || startingState.voice,
   };
   const sourceId = vision.selectedSourceId ?? state.vision?.selectedSourceId;
   const savingClip = vision.training?.hasTake && !vision.training?.isRecording && !vision.training?.isFinalized;
@@ -72,7 +82,7 @@ export function WorkspacePage({ state, status, command, navigate }: {
   };
 
   async function toggle(feature: Feature) {
-    const start = !active[feature], operation = ++operations.current[feature];
+    const start = !engaged[feature], operation = ++operations.current[feature];
     setPending(value => ({ ...value, [feature]: start ? 'start' : 'stop' }));
     try {
       const method = feature === 'controller' ? 'controller.' + (start ? 'scriptsSet' : 'outputStop')
@@ -89,51 +99,71 @@ export function WorkspacePage({ state, status, command, navigate }: {
     catch { /* Keep the saved state if changing the native preference failed. */ }
     finally { setMonitorBusy(false); }
   }
+  const stopAll = () => {
+    if (onStopAll) { onStopAll(); return; }
+    window.dispatchEvent(new Event('accessrelay-stop-all'));
+    void command('app.stopAll').catch(() => {});
+  };
 
   const rows: { id: Feature; label: string; icon: string; detail: string }[] = [
-    { id: 'controller', label: 'Controller output', icon: 'gamepad', detail: controller.outputActive
-      ? controller.deviceName || 'Virtual controller connected' : active.controller ? 'Connecting output…' : unavailable.controller || 'Output is off' },
+    { id: 'controller', label: 'Controller output', icon: 'gamepad', detail: runningState.controller
+      ? controller.deviceName || 'Virtual controller connected' : engaged.controller ? 'Connecting output…' : unavailable.controller || 'Output is off' },
     { id: 'vision', label: 'Live Gameplay', icon: 'camera', detail: recording ? 'Recording a training clip'
-      : visionRunning ? 'Capture is running' : active.vision ? 'Starting capture…' : unavailable.vision || 'Capture is off' },
+      : runningState.vision ? 'Capture is running' : engaged.vision ? 'Starting capture…' : unavailable.vision || 'Capture is off' },
     { id: 'voice', label: 'Voice', icon: 'mic', detail: voice.isRunning ? (voice.destination === 'headphones' ? 'Headphone preview' : 'Virtual microphone')
-      : commandListening ? 'Voice commands are listening' : active.voice ? 'Starting voice…' : unavailable.voice || (state.voice?.prepared === false ? 'Checks your microphone when you turn Voice on.' : 'Voice processing is off') },
+      : commandListening ? 'Voice commands are listening' : engaged.voice ? 'Starting voice…' : unavailable.voice || (state.voice?.prepared === false ? 'Checks your microphone when you turn Voice on.' : 'Voice processing is off') },
   ];
   return <div className="page-stack">
     <SectionHeader title="Your workspace" />
     {state.settings?.startupError && <Notice tone="danger">{state.settings.startupError}</Notice>}
     <div className="workspace-grid">
       <section className="workspace-hero">
-        <div><h2 className="hero-title">{controller.connected ? 'Controller settings' : 'Set up your controller'}</h2>
-          <p className="hero-text">Choose a profile, remap buttons, or adjust stick sensitivity.</p></div>
-        <div className="hero-actions"><Button variant="primary" onClick={() => navigate('controller')}><Icon name="gamepad" size={18} />{controller.connected ? 'Open controller' : 'Set up controller'}<Icon name="arrowRight" size={16} /></Button></div>
+        <div>
+          <h2 className="hero-title">{controller.connected ? 'Controller settings' : 'Set up your controller'}</h2>
+          <p className="hero-text">Choose a profile, remap buttons, or adjust stick sensitivity.</p>
+        </div>
+        <div className="hero-actions">
+          <Button variant="primary" onClick={() => navigate('controller')}>
+            <Icon name="gamepad" size={18} />{controller.connected ? 'Open controller' : 'Set up controller'}<Icon name="arrowRight" size={16} />
+          </Button>
+          {state.settings?.nativeHome && <Button onClick={() => { void command('app.nativeHome').catch(() => {}); }}>Player Home</Button>}
+        </div>
       </section>
-      <Card title="Controls"><div className="session-list">{rows.map(row => <div className="session-item" key={row.id}>
-        <span className="session-item-icon"><Icon name={row.icon} /></span><div className="session-item-copy"><strong>{row.label}</strong><p id={'dashboard-' + row.id + '-detail'}>{row.detail}</p></div>
-        <Button className="session-power" active={row.id==='controller'?!!controller.outputActive:row.id==='vision'?!!visionRunning:!!(voice.isRunning||commandListening)} aria-label={row.id === 'vision' ? 'Live Gameplay capture' : row.id === 'voice' ? 'Voice processing' : row.label}
-          aria-pressed={active[row.id]} aria-describedby={'dashboard-' + row.id + '-detail'}
-          disabled={pending[row.id] === 'stop' || (!active[row.id] && !!unavailable[row.id])} onClick={() => void toggle(row.id)}>
-          <Icon name={pending[row.id] ? 'loader' : 'power'} size={16} className={pending[row.id] ? 'spin' : ''} />
-          {pending[row.id] === 'stop' ? 'Stopping…' : pending[row.id] === 'start' || (row.id === 'voice' && voice.isStarting) || (row.id === 'controller' && controller.isStarting) ? 'Cancel' : active[row.id] ? 'On' : 'Off'}
-        </Button>
-      </div>)}</div></Card>
+      <Card title="Controls" actions={<Button variant="danger" aria-keyshortcuts="F9" title="Stop all (F9)" onClick={stopAll}>Stop all</Button>}>
+        <div className="session-list">{rows.map(row => {
+          const actionLabel = pending[row.id] === 'stop' ? 'Stopping…' : startingState[row.id] ? 'Cancel' : runningState[row.id] ? 'On' : 'Off';
+          const controlName = row.id === 'vision' ? 'Live Gameplay capture' : row.id === 'voice' ? 'Voice processing' : row.label;
+          return <div className="session-item" key={row.id}>
+          <span className="session-item-icon"><Icon name={row.icon} /></span>
+          <div className="session-item-copy"><strong>{row.label}</strong><p id={'dashboard-' + row.id + '-detail'}>{row.detail}</p></div>
+          <Button className="session-power" active={runningState[row.id]} aria-pressed={runningState[row.id]}
+            aria-label={`${controlName}: ${actionLabel}`}
+            aria-describedby={'dashboard-' + row.id + '-detail'}
+            disabled={pending[row.id] === 'stop' || (!engaged[row.id] && !!unavailable[row.id])} onClick={() => void toggle(row.id)}>
+            <Icon name={pending[row.id] ? 'loader' : 'power'} size={16} className={pending[row.id] ? 'spin' : ''} />
+            {actionLabel}
+          </Button>
+        </div>;
+        })}</div>
+      </Card>
     </div>
     <h2>Pick up where you need to</h2>
     <div className="workspace-tools">
-      <Button variant="unstyled" type="button" className="tool-card" onClick={() => navigate('controller')}>
+      <SelectableCard className="tool-card" onClick={() => navigate('controller')}>
         <div className="tool-card-top"><span className="tool-card-icon"><Icon name="sliders" size={24} /></span><Icon name="arrowUpRight" size={20} /></div>
-        <div><h3>Make the controls yours</h3><p>Map a button, write a Lua script, or record controller input.</p></div>
+        <div><span className="tool-card-title">Make the controls yours</span><p>Map a button, write a Lua script, or record controller input.</p></div>
         <span className="tool-card-link">{profile?.name || 'Open controller profiles'}</span>
-      </Button>
-      <Button variant="unstyled" type="button" className="tool-card" onClick={() => navigate('vision')}>
+      </SelectableCard>
+      <SelectableCard className="tool-card" onClick={() => navigate('vision')}>
         <div className="tool-card-top"><span className="tool-card-icon"><Icon name="camera" size={24} /></span><Icon name="arrowUpRight" size={20} /></div>
-        <div><h3>Bring gameplay into view</h3><p>Capture your game window and inspect live gameplay.</p></div>
+        <div><span className="tool-card-title">Bring gameplay into view</span><p>Capture your game window and inspect live gameplay.</p></div>
         <span className="tool-card-link">Open Live Gameplay</span>
-      </Button>
-      <Button variant="unstyled" type="button" className="tool-card" onClick={() => navigate('voice')}>
+      </SelectableCard>
+      <SelectableCard className="tool-card" onClick={() => navigate('voice')}>
         <div className="tool-card-top"><span className="tool-card-icon"><Icon name="audio" size={24} /></span><Icon name="arrowUpRight" size={20} /></div>
-        <div><h3>Find your sound</h3><p>Shape your microphone, try a saved voice, or create a voice from a clip.</p></div>
+        <div><span className="tool-card-title">Find your sound</span><p>Shape your microphone, try a saved voice, or create a voice from a clip.</p></div>
         <span className="tool-card-link">Open your voice workspace</span>
-      </Button>
+      </SelectableCard>
     </div>
     <ResourceUse panelRef={resources} metrics={status.system || state.system || {}} enabled={monitorEnabled} busy={monitorBusy} onToggle={() => void toggleMonitor()} />
   </div>;
@@ -168,22 +198,26 @@ function ResourceUse({ panelRef, metrics, enabled, busy, onToggle }: { panelRef:
         ? 'Updated ' + new Date(metrics.sampledAtUtc).toLocaleTimeString() + ' · 1-second sampling · ' + history.length + '/60 recent samples'
         : metrics.error ? 'Counters unavailable' : 'Waiting for the first sample…'}</span></div>
       {metrics.error && <Notice tone="warning">{metrics.error}</Notice>}
-      <div className="resource-grid">
-        <div className="resource-tile"><span className="stat-label">CPU</span><strong>{percent(metrics.cpuPercent)}</strong>
-          <span className="subtle">{metrics.logicalProcessors ? metrics.logicalProcessors + ' logical processors' : 'Total processor usage'}</span>
-          <UsageChart label="CPU" values={history.map(sample => sample.cpuPercent)} /></div>
-        <div className="resource-tile"><span className="stat-label">System RAM</span><strong>{bytes(metrics.memoryUsedBytes)}</strong>
-          <span className="subtle">of {bytes(metrics.memoryTotalBytes)} · {percent(ramPercent)}</span>
+      <MetricGrid columns={4}>
+        <MetricTile className="resource-tile" label="CPU" value={percent(metrics.cpuPercent)}
+          detail={metrics.logicalProcessors ? metrics.logicalProcessors + ' logical processors' : 'Total processor usage'}>
+          <UsageChart label="CPU" values={history.map(sample => sample.cpuPercent)} />
+        </MetricTile>
+        <MetricTile className="resource-tile" label="System RAM" value={bytes(metrics.memoryUsedBytes)}
+          detail={`of ${bytes(metrics.memoryTotalBytes)} · ${percent(ramPercent)}`}>
           {ramPercent !== null && <Meter value={ramPercent} label="System RAM used" />}
-          <span className="subtle">Available {valid(metrics.memoryTotalBytes) && valid(metrics.memoryUsedBytes) ? bytes(Math.max(0, metrics.memoryTotalBytes - metrics.memoryUsedBytes)) : '—'}</span></div>
-        <div className="resource-tile"><span className="stat-label">GPU</span><strong>{percent(metrics.gpuPercent)}</strong>
-          <span className="subtle">{metrics.gpuName || 'GPU information unavailable'}</span>
-          <UsageChart label="GPU" values={history.map(sample => sample.gpuPercent)} /></div>
-        <div className="resource-tile"><span className="stat-label">GPU Memory</span><strong>{bytes(metrics.vramUsedBytes)}</strong>
-          <span className="subtle">of {bytes(metrics.vramTotalBytes)} · {percent(vramPercent)}</span>
+          <span className="subtle">Available {valid(metrics.memoryTotalBytes) && valid(metrics.memoryUsedBytes) ? bytes(Math.max(0, metrics.memoryTotalBytes - metrics.memoryUsedBytes)) : '—'}</span>
+        </MetricTile>
+        <MetricTile className="resource-tile" label="GPU" value={percent(metrics.gpuPercent)}
+          detail={metrics.gpuName || 'GPU information unavailable'}>
+          <UsageChart label="GPU" values={history.map(sample => sample.gpuPercent)} />
+        </MetricTile>
+        <MetricTile className="resource-tile" label="GPU Memory" value={bytes(metrics.vramUsedBytes)}
+          detail={`of ${bytes(metrics.vramTotalBytes)} · ${percent(vramPercent)}`}>
           {vramPercent !== null && <Meter value={vramPercent} label="Video memory used" />}
-          <span className="subtle">{valid(metrics.vramTotalBytes) ? 'Selected GPU' : 'Dedicated capacity not reported'}</span></div>
-      </div>
+          <span className="subtle">{valid(metrics.vramTotalBytes) ? 'Selected GPU' : 'Dedicated capacity not reported'}</span>
+        </MetricTile>
+      </MetricGrid>
       <div className="resource-host"><div className="resource-status"><strong>Studio host process</strong></div>
         <dl className="resource-host-values"><div><dt>CPU · share of PC</dt><dd>{percent(metrics.appCpuPercent)}</dd></div>
           <div><dt>RAM in use</dt><dd>{bytes(metrics.appMemoryBytes)}</dd></div><div><dt>App memory allocated</dt><dd>{bytes(metrics.appPrivateBytes)}</dd></div>

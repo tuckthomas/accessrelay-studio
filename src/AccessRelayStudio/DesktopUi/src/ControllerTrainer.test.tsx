@@ -34,7 +34,7 @@ describe('recorded action trainer', () => {
     render(<ControllerPage state={state} status={status} command={vi.fn()} />);
     fireEvent.click(screen.getByRole('tab', { name: 'Plugins' }));
     expect((screen.getByLabelText('Installed package') as HTMLButtonElement).value).toBe(pack.key);
-    expect((screen.getByRole('button', { name: 'Create profile from plugin' }) as HTMLButtonElement).disabled).toBe(false);
+    expect((screen.getByRole('button', { name: 'Create profile from pack' }) as HTMLButtonElement).disabled).toBe(false);
     expect(screen.queryByRole('tab', { name: 'First Action' })).toBeNull();
   });
   it('appears inside Controller Plugins with three independent action types and starts no processing on open', () => {

@@ -115,7 +115,7 @@ test('duplicating a voice from the scrolled library opens the dialog for that ro
   await menu.getByRole('menuitem', { name: 'Duplicate', exact: true }).click();
   await expect(menu).not.toBeVisible();
   const dialog = page.getByRole('dialog', { name: 'Duplicate voice' });
-  await expect(dialog.getByRole('textbox', { name: 'Voice profile name' })).toHaveValue('Voice 8 copy');
+  await expect(dialog.getByRole('textbox', { name: 'Voice name' })).toHaveValue('Voice 8 copy');
   await dialog.getByRole('button', { name: 'Cancel' }).click();
   await expect(trigger).toBeFocused();
 });

@@ -19,7 +19,7 @@ test('pack tuning renders a declared schema, creates a separate setup and pauses
   await page.getByRole('tab', { name: 'Button mapping', exact: true }).click();
   await expect(page.getByRole('dialog')).toBeVisible();
   await page.getByRole('button', { name: 'Keep editing', exact: true }).click();
-  await page.getByRole('button', { name: 'Create profile from plugin', exact: true }).click();
+  await page.getByRole('button', { name: 'Create profile from pack', exact: true }).click();
   await expect(page.getByRole('combobox', { name: 'Controller profile', exact: true })).toContainText('Synthetic switch example');
   await expect(page.getByText('This controller profile is linked to this pack and version.', { exact: false })).toBeVisible();
   await page.getByLabel('Press duration', { exact: true }).fill('200');

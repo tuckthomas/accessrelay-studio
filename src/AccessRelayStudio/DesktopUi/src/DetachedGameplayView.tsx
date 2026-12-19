@@ -20,9 +20,10 @@ export function DetachedGameplayView() {
     return () => { active = false; unsubscribe(); };
   }, []);
   return <main className="detached-gameplay">
+    <h1 className="sr-only">Live Gameplay preview</h1>
     {error && <Notice tone="danger">{error}</Notice>}
     <GameplayPreview status={status} onError={setError} window={{ attach: () => desktop.command('app.gameplayAttach') }}
-      actions={<Button active={!!status.session?.running} disabled={!status.session?.running || !!status.stopping || busy} onClick={async () => {
+      actions={<Button active={!!status.session?.running} aria-pressed={undefined} disabled={!status.session?.running || !!status.stopping || busy} onClick={async () => {
         setBusy(true); setError('');
         try { await desktop.command('vision.stop'); } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
         finally { setBusy(false); }

@@ -43,12 +43,17 @@ jobs:
           git diff --exit-code --stat -- viewer.bundle.js
       - name: Install desktop interface dependencies
         run: pnpm --dir ./src/AccessRelayStudio/DesktopUi install --frozen-lockfile
+      - name: Check generated UI design tokens
+        run: node tools/ui/generate-tokens.mjs --check
       - name: Check desktop interface workflows
         run: pnpm --dir ./src/AccessRelayStudio/DesktopUi test
       - name: Build the bundled desktop interface
         run: ./scripts/Build-DesktopUi.ps1
+      - name: Build the virtual device helpers without a private USB identity
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'tuckthomas/accessrelay-studio'
+        run: ./scripts/Build-VirtualDevices.ps1
       - name: Publish the base app
-        run: dotnet publish ./src/AccessRelayStudio/AccessRelayStudio.csproj -c Release -o ./artifacts/Run
+        run: dotnet publish ./src/AccessRelayStudio/AccessRelayStudio.csproj -c Release -p:ContinuousIntegrationBuild=true -o ./artifacts/Run
       - name: Check Studio update verification, idle retries and add-on selection
         run: dotnet run --project ./tools/desktop/Updater/Verification/UpdateVerification.csproj -c Release
       - name: Build the experimental chooser outside the release
@@ -141,6 +146,27 @@ jobs:
         run: dotnet run --project ./src/AccessRelayStudio/WindowsVerification/WindowsVerification.csproj -c Release -- --no-capture
       - name: Check native helpers
         run: cargo test --locked --manifest-path ./src/AccessRelayStudio/Audio/VirtualMicHost/Cargo.toml
+      - name: Package the tested main build
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'tuckthomas/accessrelay-studio'
+        shell: pwsh
+        run: |
+          $root = Resolve-Path ./artifacts/Run
+          foreach ($name in 'AccessRelayStudio.exe', 'AccessRelayStudio.dll', 'AccessRelayUpdater.exe') {
+            $productVersion = (Get-Item -LiteralPath (Join-Path $root $name)).VersionInfo.ProductVersion
+            if (!$productVersion.EndsWith("+$env:GITHUB_SHA", 'Ordinal')) { throw "Wrong source revision for $name" }
+          }
+          if (Test-Path "$root/VirtualMicrophone/AccessRelay.VirtualMicUsbId.txt") { throw 'Unexpected device identity' }
+          ./scripts/New-StudioPayload.ps1 -Release $root -Archive ./artifacts/AccessRelayStudio-win-x64.zip
+      - name: Upload the Windows development update
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'tuckthomas/accessrelay-studio'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: studio-main-${{ github.sha }}
+          path: artifacts/AccessRelayStudio-win-x64.zip
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+          overwrite: true
       - name: Make the tested desktop build available on the pull request
         if: github.event_name == 'pull_request'
         uses: actions/upload-artifact@v4
@@ -149,3 +175,26 @@ jobs:
           path: artifacts/Run/
           if-no-files-found: error
           retention-days: 7
+
+  # The build and its dependencies get no signing permissions. Only this job
+  # receives an OIDC token, with no source checkout or repository code execution.
+  attest-main:
+    needs: build
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'tuckthomas/accessrelay-studio'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - name: Retrieve only the tested main ZIP from this run
+        uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
+        with:
+          name: studio-main-${{ github.sha }}
+          path: payload
+      - name: Attest the Windows development ZIP
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
+        with:
+          subject-path: payload/AccessRelayStudio-win-x64.zip

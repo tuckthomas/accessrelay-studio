@@ -65,7 +65,7 @@ it('opens a validated installed game while the catalog is loading and after an o
 it('filters scripts/plugins using shared controls and keeps already-installed items disabled', () => {
   const command = vi.fn();
   render(<MarketplacePage state={{ loaded: true, entries }} command={command} />);
-  selectValue(screen.getByRole('combobox', { name: 'Add-Ons content type' }), 'plugin');
+  selectValue(screen.getByRole('combobox', { name: 'Content type' }), 'plugin');
   expect(screen.queryByRole('heading', { name: 'Pulse script' })).toBeNull();
   expect((screen.getByRole('button', { name: 'Installed' }) as HTMLButtonElement).disabled).toBe(true);
   fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'missing' } });
@@ -83,7 +83,7 @@ it('requires explicit installation before opening a game add-on and filters ever
   expect(screen.queryByRole('button', { name: 'Open Example Game' })).toBeNull();
   expect(screen.queryByRole('button', { name: 'Open training' })).toBeNull();
 
-  selectValue(screen.getByRole('combobox', { name: 'Add-Ons content type' }), 'training-plugin');
+  selectValue(screen.getByRole('combobox', { name: 'Content type' }), 'training-plugin');
   expect(screen.getByRole('heading', { name: 'Example Training' })).toBeTruthy();
   expect(screen.queryByRole('heading', { name: 'Pulse script' })).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'Install', exact: true }));
@@ -91,9 +91,9 @@ it('requires explicit installation before opening a game add-on and filters ever
   expect(openGameAddon).not.toHaveBeenCalled();
   expect(openTraining).not.toHaveBeenCalled();
 
-  selectValue(screen.getByRole('combobox', { name: 'Add-Ons content type' }), 'controller-profile');
+  selectValue(screen.getByRole('combobox', { name: 'Content type' }), 'controller-profile');
   expect(screen.getByRole('heading', { name: 'Controller config' })).toBeTruthy();
-  selectValue(screen.getByRole('combobox', { name: 'Add-Ons game' }), 'example-game');
+  selectValue(screen.getByRole('combobox', { name: 'Game' }), 'example-game');
   expect(screen.queryByRole('heading', { name: 'Controller config' })).toBeNull();
 });
 

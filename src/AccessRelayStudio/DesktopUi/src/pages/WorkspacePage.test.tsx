@@ -64,18 +64,18 @@ describe('dashboard controls and resource use', () => {
   it('opens without starting features and removes the requested filler', () => {
     const props = fixture(); render(<WorkspacePage {...props} />);
     expect(props.command).not.toHaveBeenCalled();
-    for (const name of ['Controller output', 'Live Gameplay capture', 'Voice processing']) expect(screen.getByRole('button', { name, exact: true }).getAttribute('data-state')).toBe('off');
-    for (const name of ['Controller output', 'Live Gameplay capture', 'Voice processing']) expect(screen.getByRole('button', { name, exact: true }).getAttribute('aria-pressed')).toBe('false');
+    for (const name of ['Controller output', 'Live Gameplay capture', 'Voice processing']) expect(screen.getByRole('button', { name: new RegExp(`^${name}: Off$`) }).getAttribute('data-state')).toBe('off');
+    for (const name of ['Controller output', 'Live Gameplay capture', 'Voice processing']) expect(screen.getByRole('button', { name: new RegExp(`^${name}: Off$`) }).getAttribute('aria-pressed')).toBe('false');
     expect(screen.queryByText('Everything has its own space.')).toBeNull();
     expect(screen.queryByText('Your PC is the workspace.')).toBeNull();
   });
   it('starts the chosen feature, includes mapped scripts for the controller, and never arms vision', async () => {
     const props = fixture(); render(<WorkspacePage {...props} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Controller output', exact: true }));
+    fireEvent.click(screen.getByRole('button', { name: /^Controller output:/ }));
     await waitFor(() => expect(props.command).toHaveBeenCalledWith('controller.scriptsSet', { enabled: true }));
-    fireEvent.click(screen.getByRole('button', { name: 'Live Gameplay capture', exact: true }));
+    fireEvent.click(screen.getByRole('button', { name: /^Live Gameplay capture:/ }));
     await waitFor(() => expect(props.command).toHaveBeenCalledWith('vision.start', { loadModel: false }));
-    fireEvent.click(screen.getByRole('button', { name: 'Voice processing', exact: true }));
+    fireEvent.click(screen.getByRole('button', { name: /^Voice processing:/ }));
     await waitFor(() => expect(props.command).toHaveBeenCalledWith('voice.start', undefined));
     expect(props.command.mock.calls.map(([method]) => method).sort()).toEqual(['controller.scriptsSet', 'vision.start', 'voice.start']);
   });
@@ -84,8 +84,8 @@ describe('dashboard controls and resource use', () => {
     props.state.vision.selectedSourceId = ''; props.status.vision = { session: { running: true }, training: { isRecording: true } };
     props.state.voice.devices.microphones = []; props.status.voice = { ...props.status.voice, isRunning: true };
     render(<WorkspacePage {...props} />);
-    for (const name of ['Controller output', 'Live Gameplay capture', 'Voice processing']) expect(screen.getByRole('button', { name, exact: true }).getAttribute('data-state')).toBe('on');
-    for (const name of ['Controller output', 'Live Gameplay capture', 'Voice processing']) fireEvent.click(screen.getByRole('button', { name, exact: true }));
+    for (const name of ['Controller output', 'Live Gameplay capture', 'Voice processing']) expect(screen.getByRole('button', { name: new RegExp(`^${name}: On$`) }).getAttribute('data-state')).toBe('on');
+    for (const name of ['Controller output', 'Live Gameplay capture', 'Voice processing']) fireEvent.click(screen.getByRole('button', { name: new RegExp(`^${name}: On$`) }));
     await waitFor(() => expect(props.command.mock.calls.map(([method]) => method).sort()).toEqual(['controller.outputStop', 'vision.stop', 'voice.stop']));
   });
   it('keeps cancellation available while voice startup is pending', async () => {
@@ -93,7 +93,7 @@ describe('dashboard controls and resource use', () => {
     const starting = new Promise<void>(resolve => { finish = resolve; });
     props.command.mockImplementation((method: string) => method === 'voice.start' ? starting : Promise.resolve(null));
     render(<WorkspacePage {...props} />);
-    const toggle = screen.getByRole('button', { name: 'Voice processing', exact: true });
+    const toggle = screen.getByRole('button', { name: /^Voice processing:/ });
     fireEvent.click(toggle); expect(toggle.textContent).toContain('Cancel'); expect((toggle as HTMLButtonElement).disabled).toBe(false);
     fireEvent.click(toggle); await waitFor(() => expect(props.command).toHaveBeenCalledWith('voice.stop', undefined));
     await act(async () => { finish(); await starting; });
@@ -102,7 +102,7 @@ describe('dashboard controls and resource use', () => {
   it('explains incomplete setup and keeps closed sources from starting capture', () => {
     const props = fixture(); props.status.controller.connected = false; props.status.vision.selectedSourceId = ''; props.state.voice.devices.microphones = [];
     render(<WorkspacePage {...props} />);
-    for (const name of ['Controller output', 'Live Gameplay capture', 'Voice processing']) expect((screen.getByRole('button', { name, exact: true }) as HTMLButtonElement).disabled).toBe(true);
+    for (const name of ['Controller output', 'Live Gameplay capture', 'Voice processing']) expect((screen.getByRole('button', { name: new RegExp(`^${name}: Off$`) }) as HTMLButtonElement).disabled).toBe(true);
     expect(screen.getByText('Connect a gamepad in Controller.')).toBeTruthy();
     expect(screen.getByText('Choose a gameplay window in Live Gameplay.')).toBeTruthy();
     expect(screen.getByText('Choose a microphone in Voice.')).toBeTruthy();

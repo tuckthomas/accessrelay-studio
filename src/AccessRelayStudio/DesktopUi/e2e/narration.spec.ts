@@ -34,9 +34,9 @@ test('opt-in narration follows keyboard focus, preserves screen reader output, a
   await expect(page.getByRole('button', { name: 'Pause narration' })).toBeVisible();
   await page.keyboard.press('F9');
   await expect(page.getByRole('button', { name: 'Resume narration' })).toBeVisible();
-  await selectOption(page.getByRole('combobox', { name: 'Speech volume' }), '50');
+  await page.getByRole('slider', { name: 'Speech volume' }).fill('50');
   await expect(page.getByRole('button', { name: 'Resume narration' })).toBeVisible();
   await selectOption(mode, 'off');
   await expect(voice).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'Stop All', exact: true })).toBeVisible();
+  await expect(page.locator('.topbar-actions').getByRole('button', { name: /Stop/i })).toHaveCount(0);
 });

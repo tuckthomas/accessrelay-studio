@@ -1,25 +1,36 @@
-# Studio UI components
+# Studio UI components & guardrails
 
 - Use the shared UI exports from `src/ui.tsx` on every screen, including game plugins.
-  Primitives live in `src/components/ui/`; follow the component/composition pattern
-  in `tuckthomas/cdc-relationship-manager/components`.
-- Use Button, Card, Field, Input, Textarea, Checkbox, Slider, Select/SelectOption,
-  Tabs, Modal, ActionMenu and Notice. Native form controls and buttons belong only
-  inside shared primitives. Purpose-built diagrams and previews compose these
-  controls rather than defining another form/menu implementation.
-- Use ProfilePicker for a profile selector with an adjacent create action. Call
-  controller profiles "Controller profile", including dialogs and actions.
-- Use theme tokens for surfaces, control radius, focus, text and spacing. Keep
-  text at least 14px. Menus must flip/scroll within available space and work in
-  dialogs, with keyboard/typeahead, focus return and disabled options.
-- Start/stop and on/off buttons use the shared Button's `active` prop with the
-  actual current state: blue off, green on. Disabled controls use a distinct
-  muted blue style, distinct from navy Off and green On; never gray on gray. Never use primary/secondary
-  action priority to express running state. Labels retain the underlying state.
-- Navbar actions are Beta and the theme toggle. Do not add runtime/status tags,
-  activity lights, navigation switches, slogans or emergency action buttons there.
-- Marketplace catalog/packages belong in the separate `accessrelay-marketplace`
-  repository. The app consumes that catalog and validates the existing pack API.
-- Live Gameplay hosts capture and live assistance; Model Training hosts recording,
-  clip review and offline jobs. Keep game-specific UI in plugins. Detachment reuses
-  the native session; do not start another capture or inference worker for a preview.
+  Primitives live in `src/components/ui/`.
+- Shared primitives: `Button`, `NavItem`, `SelectableCard`, `ListRow`, `Disclosure`,
+  `Card`, `Field` (with `valueText`), `Input`, `Textarea`, `Checkbox`, `Slider`,
+  `RangeHandle`, `Select`, `SelectOption`, `SelectGroup`, `Tabs`, `Modal`,
+  `ConfirmDialog`, `DiscardDialog`, `ActionMenu`, `ActionMenuItem`, `Notice`, `Toast`,
+  `Badge`, `StatusText`, `EmptyState`, `SectionHeader`, `ProfilePicker`, `MetricGrid`,
+  `MetricTile`, `KeyValueList`, `DataTable`, `Meter`, `DirtyFormFooter`, and
+  `useDraftSettings`. Native form controls, buttons, and `<details>` belong only
+  inside shared primitives. Never use `variant="unstyled"`, inline `<style>`, or
+  clickable `<div>`/`<span>`.
+- Design tokens live in `tools/ui/tokens.json`. Run
+  `node tools/ui/generate-tokens.mjs --write` after token edits and
+  `node tools/ui/generate-tokens.mjs --check` in CI. Never hardcode hex/`rgb()`/`rgba()`
+  in TSX or `styles.css`. Keep all visible text at least `14px`, weights in
+  `400/500/600/700`, radii on `--radius-*` / `--control-radius`, and breakpoints in
+  `1280px`, `1080px`, `880px`, `640px`.
+- Button semantics:
+  - `primary` / `secondary` / `ghost` / `danger` / `dismiss` express action priority only.
+  - Start/stop and on/off controls use `active` with the actual current state: navy Off,
+    green On. Never pass `active` to `Stop`, `Mute`, or `Revoke`.
+  - Disabled controls use the soft muted-blue disabled tokens (distinct from navy Off
+    and green On, passing WCAG text ≥ 4.5:1 and border ≥ 3:1).
+- Navbar / topbar actions contain ONLY the theme toggle. Do not add `Stop all`,
+  `Player Home`, `Beta`, runtime badges, status tags, or activity lights there.
+  `Stop all` lives in Workspace Controls, the native recovery screen, and global `F9`.
+- Copy glossary: `Controller profile` (not "setup"), `Live Gameplay`, `Model Training`,
+  `Add-Ons`, `Settings`, `Stop all`, `Source`. Use sentence case and plain English.
+- Keep `Disclosure` single-level (zero nested `<details>`). Prefer `StatusText` over
+  persistent `Notice` banners, and reserve `Badge` for short status/selection chips.
+- Verification:
+  - Component gallery (dev only): `http://127.0.0.1:5197/?surface=gallery`
+  - Unit & guardrail tests: `src/ui-guardrails.test.ts` (`vitest run`)
+  - E2E accessibility & layout audit: `e2e/ui-audit.spec.ts` (`playwright test`)

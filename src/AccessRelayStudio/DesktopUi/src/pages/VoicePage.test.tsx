@@ -55,10 +55,10 @@ describe('voice workflows', () => {
       selectedModelId: 'reference-model', selectedProfileId: 'old',
     });
     render(<VoicePage state={state} status={{ ...state.status, isRunning: true, message }} command={command} />);
-    selectValue(screen.getByRole('combobox', { name: 'Saved voice profile' }), 'new');
+    selectValue(screen.getByRole('combobox', { name: 'Saved voice' }), 'new');
     await waitFor(() => expect(command).toHaveBeenCalledExactlyOnceWith('profileSelect', { id: 'new' }));
     await waitFor(() => expect(screen.getAllByText(message)).toHaveLength(1));
-    expect(screen.getByRole('combobox', { name: 'Saved voice profile' }).textContent).toContain('First');
+    expect(screen.getByRole('combobox', { name: 'Saved voice' }).textContent).toContain('First');
   });
 
   it('shows route errors and never starts output after a failed route save', async () => {
@@ -75,10 +75,10 @@ describe('voice workflows', () => {
     const command = vi.fn().mockImplementation(() => new Promise<void>(resolve => { finish = resolve; }));
     const state = fixture();
     const { rerender } = render(<VoicePage state={state} status={state.status} command={command} />);
-    fireEvent.change(screen.getByRole('slider', { name: 'Voice pitch in semitones' }), { target: { value: '3.2' } });
+    fireEvent.change(screen.getByRole('slider', { name: 'Pitch' }), { target: { value: '3.2' } });
     await waitFor(() => expect(command).toHaveBeenCalledTimes(1));
     rerender(<VoicePage state={{ ...state, settings: { ...state.settings } }} status={{ ...state.status, inputPeak: .4 }} command={command} />);
-    expect((screen.getByRole('slider', { name: 'Voice pitch in semitones' }) as HTMLInputElement).value).toBe('3.2');
+    expect((screen.getByRole('slider', { name: 'Pitch' }) as HTMLInputElement).value).toBe('3.2');
     finish();
   });
 
@@ -86,9 +86,9 @@ describe('voice workflows', () => {
     const command = vi.fn().mockResolvedValue(null);
     const state = fixture();
     render(<VoicePage state={state} status={state.status} command={command} />);
-    fireEvent.change(screen.getByRole('slider', { name: 'Voice pitch in semitones' }), { target: { value: '2.5' } });
+    fireEvent.change(screen.getByRole('slider', { name: 'Pitch' }), { target: { value: '2.5' } });
     fireEvent.click(screen.getByRole('button', { name: 'Mute' }));
-    expect((screen.getByRole('slider', { name: 'Voice pitch in semitones' }) as HTMLInputElement).value).toBe('2.5');
+    expect((screen.getByRole('slider', { name: 'Pitch' }) as HTMLInputElement).value).toBe('2.5');
     expect(screen.queryByRole('button', { name: 'Apply adjustments' })).toBeNull();
     await waitFor(() => expect(command).toHaveBeenCalledWith('settingsSave', { settings: expect.objectContaining({ pitchSemitones: 2.5, muted: true }) }));
   });
@@ -111,9 +111,9 @@ describe('voice workflows', () => {
     fireEvent.click(screen.getByRole('tab', { name: /^Your voices/ }));
     fireEvent.click(screen.getAllByRole('button', { name: 'Create reference voice' })[0]);
     await waitFor(() => expect((screen.getByRole('button', { name: 'Save reference voice' }) as HTMLButtonElement).disabled).toBe(false));
-    fireEvent.change(screen.getByRole('spinbutton', { name: 'Reference clip start in seconds' }), { target: { value: '1' } });
-    fireEvent.change(screen.getByRole('spinbutton', { name: 'Reference clip end in seconds' }), { target: { value: '6' } });
-    fireEvent.change(screen.getByRole('textbox', { name: 'Reference voice name' }), { target: { value: 'My studio voice' } });
+    fireEvent.change(screen.getByRole('spinbutton', { name: 'Start (seconds)' }), { target: { value: '1' } });
+    fireEvent.change(screen.getByRole('spinbutton', { name: 'End (seconds)' }), { target: { value: '6' } });
+    fireEvent.change(screen.getByRole('textbox', { name: 'Voice name' }), { target: { value: 'My studio voice' } });
     command.mockClear();
     fireEvent.click(screen.getByRole('button', { name: 'Save reference voice' }));
     await waitFor(() => expect(command).toHaveBeenCalledTimes(2));
@@ -126,7 +126,7 @@ describe('voice workflows', () => {
     const state = fixture();
     render(<VoicePage state={state} status={state.status} command={command} />);
     expect(hasUnsavedChanges()).toBe(false);
-    fireEvent.change(screen.getByRole('slider', { name: 'Voice pitch in semitones' }), { target: { value: '4.1' } });
+    fireEvent.change(screen.getByRole('slider', { name: 'Pitch' }), { target: { value: '4.1' } });
     await waitFor(() => expect(command).toHaveBeenCalledWith('settingsSave', expect.anything()));
     expect(hasUnsavedChanges()).toBe(false);
     fireEvent.click(screen.getByRole('tab', { name: /^Your voices/ }));
@@ -139,9 +139,9 @@ describe('voice workflows', () => {
     const command = vi.fn().mockImplementation((action: string) => action === 'settingsSave' ? new Promise<void>(resolve => { finish = resolve; }) : Promise.resolve(null));
     const state = fixture({ profiles: [{ id: 'saved-voice', name: 'Warm desk voice', kind: 'effects' }] });
     render(<VoicePage state={state} status={state.status} command={command} />);
-    fireEvent.change(screen.getByRole('slider', { name: 'Voice output gain in decibels' }), { target: { value: '5' } });
+    fireEvent.change(screen.getByRole('slider', { name: 'Output gain' }), { target: { value: '5' } });
     await waitFor(() => expect(command).toHaveBeenCalledTimes(1));
-    selectValue(screen.getByRole('combobox', { name: 'Saved voice profile' }), 'saved-voice');
+    selectValue(screen.getByRole('combobox', { name: 'Saved voice' }), 'saved-voice');
     expect(command).not.toHaveBeenCalledWith('profileSelect', expect.anything());
     finish();
     await waitFor(() => expect(command).toHaveBeenCalledWith('profileSelect', { id: 'saved-voice' }));
@@ -151,7 +151,7 @@ describe('voice workflows', () => {
     let finish!: () => void;
     const command = vi.fn().mockImplementationOnce(() => new Promise<void>(resolve => { finish = resolve; })).mockResolvedValue(null);
     render(<VoicePage state={fixture()} status={null} command={command} />);
-    const pitch = screen.getByRole('slider', { name: 'Voice pitch in semitones' });
+    const pitch = screen.getByRole('slider', { name: 'Pitch' });
     fireEvent.change(pitch, { target: { value: '1' } });
     await waitFor(() => expect(command).toHaveBeenCalledTimes(1));
     for (const value of ['2', '3', '4', '5']) fireEvent.change(pitch, { target: { value } });
@@ -176,7 +176,7 @@ describe('voice workflows', () => {
   it('reports a failed live edit and retries on the next change without locking sliders', async () => {
     const command = vi.fn().mockRejectedValueOnce(new Error('Audio settings unavailable.')).mockResolvedValue(null);
     render(<VoicePage state={fixture()} status={null} command={command} />);
-    const pitch = screen.getByRole('slider', { name: 'Voice pitch in semitones' });
+    const pitch = screen.getByRole('slider', { name: 'Pitch' });
     fireEvent.change(pitch, { target: { value: '1' } });
     await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('Audio settings unavailable'));
     fireEvent.change(pitch, { target: { value: '2' } });
@@ -191,13 +191,13 @@ describe('voice workflows', () => {
     const { rerender } = render(<VoicePage state={state} status={state.status} command={command} />);
     fireEvent.click(screen.getByRole('tab', { name: /^Your voices/ }));
     fireEvent.click(screen.getAllByRole('button', { name: 'Create reference voice' })[0]);
-    fireEvent.change(screen.getByRole('textbox', { name: 'Reference voice name' }), { target: { value: 'Keep this draft' } });
-    fireEvent.change(screen.getByRole('spinbutton', { name: 'Reference clip start in seconds' }), { target: { value: '1.25' } });
+    fireEvent.change(screen.getByRole('textbox', { name: 'Voice name' }), { target: { value: 'Keep this draft' } });
+    fireEvent.change(screen.getByRole('spinbutton', { name: 'Start (seconds)' }), { target: { value: '1.25' } });
     fireEvent.click(screen.getByRole('button', { name: 'Clear editor' }));
     fireEvent.click(screen.getByRole('button', { name: 'Keep editing' }));
     rerender(<VoicePage state={{ ...state, clip: { ...state.clip } }} status={{ ...state.status, clipPositionMs: 2000 }} command={command} />);
-    expect((screen.getByRole('textbox', { name: 'Reference voice name' }) as HTMLInputElement).value).toBe('Keep this draft');
-    expect((screen.getByRole('spinbutton', { name: 'Reference clip start in seconds' }) as HTMLInputElement).value).toBe('1.25');
+    expect((screen.getByRole('textbox', { name: 'Voice name' }) as HTMLInputElement).value).toBe('Keep this draft');
+    expect((screen.getByRole('spinbutton', { name: 'Start (seconds)' }) as HTMLInputElement).value).toBe('1.25');
     expect(command).not.toHaveBeenCalledWith('clipClear', undefined);
     expect(hasUnsavedChanges()).toBe(true);
   });
@@ -209,11 +209,11 @@ describe('voice workflows', () => {
     expect(hasUnsavedChanges()).toBe(false);
     fireEvent.click(screen.getByRole('button', { name: 'Save voice settings' }));
     expect(hasUnsavedChanges()).toBe(false);
-    fireEvent.change(screen.getByRole('textbox', { name: 'Effects voice name' }), { target: { value: 'A name I typed' } });
+    fireEvent.change(screen.getByRole('textbox', { name: 'Voice name' }), { target: { value: 'A name I typed' } });
     await waitFor(() => expect(hasUnsavedChanges()).toBe(true));
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     fireEvent.click(screen.getByRole('button', { name: 'Keep editing' }));
-    expect((screen.getByRole('textbox', { name: 'Effects voice name' }) as HTMLInputElement).value).toBe('A name I typed');
+    expect((screen.getByRole('textbox', { name: 'Voice name' }) as HTMLInputElement).value).toBe('A name I typed');
   });
 });
 

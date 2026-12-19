@@ -110,7 +110,7 @@ export function GameplayPreview({ status = {}, actions, window: captureWindow = 
       ? <p className="subtle">Capture is open in a separate window.</p>
       : status.preview?.url ? <div className="remote-play-picture" style={{ aspectRatio: `${status.preview.sourceWidth} / ${status.preview.sourceHeight}` }}>
         <PreviewSurface url={status.preview.url} label={session.running ? 'Live gameplay capture' : 'Last captured gameplay preview'} />
-        {region && <svg viewBox="0 0 1000 1000" preserveAspectRatio="none" className="remote-play-signal" aria-label="Detected signal region">
+        {region && <svg viewBox="0 0 1000 1000" preserveAspectRatio="none" className="remote-play-signal" role="img" aria-label="Detected signal region">
           <rect x={region.left * 1000} y={region.top * 1000} width={region.width * 1000} height={region.height * 1000}
             fill="none" stroke="var(--accent)" strokeWidth={2} vectorEffect="non-scaling-stroke" /></svg>}
       </div>

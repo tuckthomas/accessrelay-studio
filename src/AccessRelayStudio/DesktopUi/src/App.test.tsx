@@ -47,8 +47,9 @@ describe('opening workspaces on demand', () => {
   });
   it('handles unmodified F9 once in the editor and releases the shortcut on unmount', async () => {
     const view = render(<App />);
-    const button = await screen.findByRole('button', { name: 'Stop All' });
+    const button = await screen.findByRole('button', { name: 'Stop all' });
     expect(button.getAttribute('aria-keyshortcuts')).toBe('F9');
+    expect(within(document.querySelector('.topbar-actions')!).queryByRole('button', { name: /Stop/i })).toBeNull();
     const stops = () => harness.command.mock.calls.filter(([method]) => method === 'app.stopAll');
     for (const modifier of ['repeat', 'ctrlKey', 'altKey', 'shiftKey', 'metaKey'])
       fireEvent.keyDown(button, { key: 'F9', [modifier]: true });
@@ -60,7 +61,7 @@ describe('opening workspaces on demand', () => {
     fireEvent.keyDown(window, { key: 'F9' });
     expect(stops()).toHaveLength(1);
   });
-  it('keeps Stop All available through a failed page request and retry', async () => {
+  it('keeps Stop all available through a failed page request and retry', async () => {
     state.preparedPage = 'workspace';
     state.voice = { prepared: false, status: {} };
     state.settings.startupError = 'Controller monitoring is unavailable.';
@@ -75,7 +76,7 @@ describe('opening workspaces on demand', () => {
     expect(harness.command).toHaveBeenCalledWith('app.bootstrap', { home: true });
     fireEvent.click(screen.getByRole('button', { name: 'Controller' }));
     await screen.findByText('Failed to open the library');
-    fireEvent.click(screen.getByRole('button', { name: 'Stop All' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Stop all' }));
     await screen.findByText('Processing stopped.');
     expect(harness.command).toHaveBeenCalledWith('app.stopAll', {});
     fail = false;
@@ -173,7 +174,7 @@ describe('workspace draft and capture visibility', () => {
     await openMappingDraft();
     fireEvent.click(screen.getByRole('button', { name: 'Settings', exact: true }));
     fireEvent.click(screen.getByRole('button', { name: 'Discard changes' }));
-    expect(await screen.findByRole('heading', { name: 'Studio settings' })).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: 'Settings' })).toBeTruthy();
     await waitFor(() => expect(harness.command).toHaveBeenCalledWith('app.draftState', { dirty: false }));
   });
   it('handles a native Close request without discarding edits until requested', async () => {

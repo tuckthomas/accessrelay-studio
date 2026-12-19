@@ -153,10 +153,13 @@ describe('controller workflows', () => {
 
 
 
-  it('keeps setup deletion deliberate and disables deleting the last setup', () => {
+  it('keeps setup deletion deliberate and disables deleting the last setup', async () => {
     const state = setup(), command = vi.fn();
     render(<ControllerPage state={state} status={state.status} command={command} />);
-    expect((screen.getByRole('button', { name: 'Delete profile', hidden: true }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.pointerDown(screen.getByRole('button', { name: 'Controller profile actions' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Controller profile actions' }));
+    const deleteItem = await screen.findByRole('menuitem', { name: 'Delete profile' });
+    expect(deleteItem.hasAttribute('data-disabled')).toBe(true);
     expect(command).not.toHaveBeenCalled();
   });
 

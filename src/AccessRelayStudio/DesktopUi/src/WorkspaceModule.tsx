@@ -1,14 +1,29 @@
 import { Component, lazy, Suspense, type ComponentType, type ReactNode } from 'react';
+import { desktop } from './api';
 import { Button, Notice } from './ui';
 
 // Keep the shell, switch scanner and emergency controls mounted when an editor cannot load.
-class Recovery extends Component<{ retry: () => void; children: ReactNode }, { failed: boolean }> {
-  state = { failed: false };
+class Recovery extends Component<{ retry: () => void; children: ReactNode }, { failed: boolean; stopped: string }> {
+  state = { failed: false, stopped: '' };
   static getDerivedStateFromError() { return { failed: true }; }
+  private stopAll = async () => {
+    window.dispatchEvent(new Event('accessrelay-stop-all'));
+    try {
+      const result = await desktop.command('app.stopAll');
+      this.setState({ stopped: result?.message || 'Processing stopped.' });
+    } catch (error) {
+      this.setState({ stopped: error instanceof Error ? error.message : String(error) });
+    }
+  };
   render() {
     if (!this.state.failed) return this.props.children;
-    return <Notice tone="danger">This workspace could not open. Check the local installation.
-      <Button onClick={this.props.retry}>Try opening this workspace again</Button>
+    return <Notice tone="danger">
+      <p>This workspace could not open. Check the local installation.</p>
+      <div className="row">
+        <Button variant="primary" onClick={this.props.retry}>Try opening this workspace again</Button>
+        <Button variant="danger" aria-keyshortcuts="F9" onClick={() => void this.stopAll()}>Stop all</Button>
+      </div>
+      {this.state.stopped && <span role="status">{this.state.stopped}</span>}
     </Notice>;
   }
 }

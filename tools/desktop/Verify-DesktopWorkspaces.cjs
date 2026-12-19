@@ -73,7 +73,7 @@ async function verifyRecovery(page, home, appDirectory) {
     const retry = page.getByRole('button', { name: 'Try opening this workspace again' });
     await retry.waitFor();
     assert.equal(await page.getByText('Your microphone', { exact: true }).count(), 0);
-    const stepsToStop = await select('Stop All');
+    const stepsToStop = await select('Stop all');
     await confirmation.waitFor({ state: 'attached' });
     await target.waitFor({ state: 'detached' });
     console.log(JSON.stringify({ stepsToVoice, stepsToStop, acknowledged: true }));
@@ -224,7 +224,7 @@ async function verifyRecovery(page, home, appDirectory) {
         samples.push({ visits: i, ...await metrics() });
       }
     }
-    await button('Stop All').click();
+    await button('Stop all').click();
     if (process.argv.includes('--traffic')) {
       const counters = () => page.evaluate(() => new Promise((resolve, reject) => {
         const bridge = window.chrome.webview, id = crypto.randomUUID();

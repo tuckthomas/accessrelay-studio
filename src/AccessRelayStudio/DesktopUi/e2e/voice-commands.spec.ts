@@ -18,6 +18,7 @@ test('voice commands save bounded choices without starting capture and protect u
   await expect(page.getByText('Voice commands saved. Listening remains off.', { exact: true })).toBeVisible();
   await page.getByRole('tab', { name: 'Live voice', exact: true }).click();
   await page.getByRole('tab', { name: 'Voice commands', exact: true }).click();
+  await page.locator('summary', { hasText: 'Pass' }).click();
   await expect(page.getByLabel('Command 1 phrase', { exact: true })).toHaveValue('pass');
   await expect(page.getByLabel('Command 1 duration (ms)', { exact: true })).toHaveValue('80');
   await expect(page.getByRole('button', { name: 'Record sound for command 1', exact: true })).toBeDisabled();

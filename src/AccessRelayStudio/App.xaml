@@ -3,17 +3,43 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
     <Application.Resources>
         <ResourceDictionary>
+            <!-- BEGIN GENERATED TOKENS -->
             <ResourceDictionary.ThemeDictionaries>
                 <ResourceDictionary x:Key="Light">
                     <SolidColorBrush x:Key="StudioBackground" Color="#FFFFFF"/>
+                    <SolidColorBrush x:Key="StudioSurface" Color="#F0F3F5"/>
+                    <SolidColorBrush x:Key="StudioSurfaceRaised" Color="#FFFFFF"/>
+                    <SolidColorBrush x:Key="StudioBorder" Color="#CCD6DD"/>
+                    <SolidColorBrush x:Key="StudioInk" Color="#213441"/>
+                    <SolidColorBrush x:Key="StudioMuted" Color="#50616A"/>
+                    <SolidColorBrush x:Key="StudioAccent" Color="#276C55"/>
+                    <SolidColorBrush x:Key="StudioDanger" Color="#8F3C22"/>
+                    <SolidColorBrush x:Key="StudioDangerBackground" Color="#F6E3DA"/>
                 </ResourceDictionary>
                 <ResourceDictionary x:Key="Dark">
                     <SolidColorBrush x:Key="StudioBackground" Color="#11171D"/>
+                    <SolidColorBrush x:Key="StudioSurface" Color="#202A34"/>
+                    <SolidColorBrush x:Key="StudioSurfaceRaised" Color="#172029"/>
+                    <SolidColorBrush x:Key="StudioBorder" Color="#455563"/>
+                    <SolidColorBrush x:Key="StudioInk" Color="#EDF3F8"/>
+                    <SolidColorBrush x:Key="StudioMuted" Color="#B3BEC8"/>
+                    <SolidColorBrush x:Key="StudioAccent" Color="#87DFB8"/>
+                    <SolidColorBrush x:Key="StudioDanger" Color="#FFB4A0"/>
+                    <SolidColorBrush x:Key="StudioDangerBackground" Color="#4D302C"/>
                 </ResourceDictionary>
                 <ResourceDictionary x:Key="HighContrast">
                     <SolidColorBrush x:Key="StudioBackground" Color="{ThemeResource SystemColorWindowColor}"/>
+                    <SolidColorBrush x:Key="StudioSurface" Color="{ThemeResource SystemColorWindowColor}"/>
+                    <SolidColorBrush x:Key="StudioSurfaceRaised" Color="{ThemeResource SystemColorWindowColor}"/>
+                    <SolidColorBrush x:Key="StudioBorder" Color="{ThemeResource SystemColorWindowTextColor}"/>
+                    <SolidColorBrush x:Key="StudioInk" Color="{ThemeResource SystemColorWindowTextColor}"/>
+                    <SolidColorBrush x:Key="StudioMuted" Color="{ThemeResource SystemColorWindowTextColor}"/>
+                    <SolidColorBrush x:Key="StudioAccent" Color="{ThemeResource SystemColorHighlightColor}"/>
+                    <SolidColorBrush x:Key="StudioDanger" Color="{ThemeResource SystemColorWindowTextColor}"/>
+                    <SolidColorBrush x:Key="StudioDangerBackground" Color="{ThemeResource SystemColorButtonFaceColor}"/>
                 </ResourceDictionary>
             </ResourceDictionary.ThemeDictionaries>
+<!-- END GENERATED TOKENS -->
             <ResourceDictionary.MergedDictionaries>
                 <XamlControlsResources />
             </ResourceDictionary.MergedDictionaries>

@@ -31,7 +31,7 @@ test('keyboard reaches emergency controls after a workspace load failure in forc
   await tabTo(page, 'Voice');
   await page.keyboard.press('Enter');
   await expect(page.getByRole('button', { name: 'Try opening this workspace again' })).toBeVisible();
-  await tabTo(page, 'Stop All');
+  await tabTo(page, 'Stop all');
   await page.keyboard.press('Enter');
   // The preview intentionally has no native hardware bridge.
   await expect(page.getByText('This is a design preview. System actions are available in the installed desktop app.')).toBeVisible();

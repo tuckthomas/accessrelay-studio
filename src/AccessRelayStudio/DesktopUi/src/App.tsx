@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { desktop, isDesignPreview } from './api';
 import type { StudioState, StudioStatus } from './api';
-import { Button, DiscardDialog, Icon, Modal, Notice, hasUnsavedChanges, subscribeUnsavedChanges } from './ui';
+import { Button, DiscardDialog, Disclosure, Icon, Modal, NavItem, Notice, Toast, hasUnsavedChanges, subscribeUnsavedChanges } from './ui';
 import { WorkspacePage } from './pages/WorkspacePage';
 import type { GameAddonDescriptor } from './pages/GameAddonPage';
 import { AnnouncementContext, LiveAnnouncements, useStatusAnnouncements } from './announcements';
@@ -100,6 +100,7 @@ export function App() {
     if (next === page) return;
     if (hasUnsavedChanges()) setPendingPage(next); else setPage(next);
   }, [page]);
+  useEffect(() => { setError(''); }, [page]);
   const bootstrap = useCallback(async () => {
     setBootError('');
     try { const result = await desktop.command('app.bootstrap', { home: true }); setState(result); }
@@ -138,10 +139,11 @@ export function App() {
     try { return await desktop.command(method, args); }
     catch (e) { const message = e instanceof Error ? e.message : String(e); setError(message); throw e; }
   }, []);
-  const controllerCommand = useCallback((action: string, args?: any) => invoke('controller.' + action, args), [invoke]);
-  const visionCommand = useCallback((action: string, args?: any) => invoke('vision.' + action, args), [invoke]);
-  // The voice page reports command errors inline, including live setting changes.
+  // Feature pages render command errors inline; avoid duplicating them in a global toast.
+  const controllerCommand = useCallback((action: string, args?: any) => desktop.command('controller.' + action, args), []);
+  const visionCommand = useCallback((action: string, args?: any) => desktop.command('vision.' + action, args), []);
   const voiceCommand = useCallback((action: string, args?: any) => desktop.command('voice.' + action, args), []);
+  const marketplaceCommand = useCallback((action: string, args?: any) => desktop.command('app.marketplace.' + action, args), []);
   const appCommand = useCallback((action: string, args?: any) => invoke('app.' + action, args), [invoke]);
   const stopAll = useCallback(async () => {
     setStopMessage('');
@@ -159,7 +161,6 @@ export function App() {
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
   }, [loaded, stopAll]);
-  const marketplaceCommand = useCallback((action: string, args?: any) => invoke('app.marketplace.' + action, args), [invoke]);
   const controllerStatus = status.controller || state?.controller?.status || {};
   const voiceStatus = status.voice || state?.voice?.status || {};
   const visionStatus = status.vision || state?.vision?.status || {};
@@ -184,17 +185,14 @@ export function App() {
     <LiveAnnouncements />
     <aside className="sidebar" aria-label="Main navigation">
       <div className="brand"><img src="./brand.png" alt="" /><div className="brand-name">AccessRelay<span>Studio</span></div></div>
-      <nav className="primary-nav" aria-label="Studio pages">{navigation.map(item => {
-        const isActive = page === item.id || (item.id === 'marketplace' && page === 'gameAddon');
-        return <Button variant="unstyled" type="button" key={item.id}
-          className={'nav-item' + (isActive ? ' active' : '')} onClick={() => navigate(item.id)}
-          aria-label={item.label} aria-current={isActive ? 'page' : undefined} title={collapsedNav ? item.label : undefined}>
-          <Icon name={item.icon} size={21} /><span>{item.label}</span>{isActive && <span className="nav-active-mark" />}
-        </Button>;
-      })}</nav>
+      <nav className="primary-nav" aria-label="Studio pages">{navigation.map(item =>
+        <NavItem key={item.id} label={item.label} icon={item.icon}
+          active={page === item.id || (item.id === 'marketplace' && page === 'gameAddon')}
+          collapsed={collapsedNav} onClick={() => navigate(item.id)} />
+      )}</nav>
       <div className="sidebar-bottom">
-        <Button variant="unstyled" type="button" className={'nav-item' + (page === 'settings' ? ' active' : '')} onClick={() => navigate('settings')}
-          aria-current={page === 'settings' ? 'page' : undefined} aria-label="Settings" title={collapsedNav ? 'Settings' : undefined}><Icon name="settings" size={21} /><span>Settings</span></Button>
+        <NavItem label="Settings" icon="settings" active={page === 'settings'}
+          collapsed={collapsedNav} onClick={() => navigate('settings')} />
       </div>
     </aside>
     <div className="app-content">
@@ -202,19 +200,16 @@ export function App() {
       <header className="app-topbar">
         <div className="topbar-breadcrumb"><span>Studio</span>
           {page === 'gameAddon' && <><Icon name="chevronRight" size={15} /><span>Add-Ons</span></>}
-          <Icon name="chevronRight" size={15} /><strong aria-live="polite" aria-atomic="true">{currentLabel}</strong></div>
+          <Icon name="chevronRight" size={15} /><strong>{currentLabel}</strong></div>
         <div className="topbar-actions">
-          {page === 'workspace' && state.settings?.nativeHome && <Button onClick={() => {
-            void appCommand('nativeHome').catch(() => {});
-          }}>Player Home</Button>}
-          <Button variant="danger" aria-keyshortcuts="F9" title="Stop All (F9)" onClick={stopAll}>Stop All</Button>
-          <span className="sr-only" role="status">{stopMessage}</span>
-          <Button className="theme-toggle" onClick={() => { const next = theme === 'light' ? 'dark' : 'light'; saveTheme(next); setTheme(next); }}
+          <Button variant="ghost" className="theme-toggle"
+            onClick={() => { const next = theme === 'light' ? 'dark' : 'light'; saveTheme(next); setTheme(next); }}
             aria-label={theme === 'light' ? 'Switch to dark mode' : 'Switch to light mode'}>
             <Icon name={theme === 'light' ? 'moon' : 'sun'} size={18} />{theme === 'light' ? 'Dark mode' : 'Light mode'}
           </Button>
         </div>
       </header>
+      <span className="sr-only" role="status">{stopMessage}</span>
       <main className="app-main" id="main-content" aria-label={currentLabel} aria-busy={preparing && !openingError}><div className="content-width">
         {state.studioUpdate?.phase === 'ready' && state.studioUpdate.version !== dismissedStudio &&
           <div className="update-notice"><Notice tone="success"><div className="row">
@@ -228,15 +223,21 @@ export function App() {
             <Button variant="primary" onClick={() => navigate('marketplace')}>Review updates</Button>
             <Button onClick={() => setDismissedOffers(state.addOnUpdates?.key ?? '')}>Later</Button>
           </div></Notice></div>}
-        {preparing ? openingError ? <Notice tone="danger">{openingError}
-          <Button onClick={() => retryOpening(value => value + 1)}>Try again</Button>
+        {preparing ? openingError ? <Notice tone="danger">
+          <p>{openingError}</p>
+          <div className="row">
+            <Button variant="primary" onClick={() => retryOpening(value => value + 1)}>Try again</Button>
+            <Button variant="danger" aria-keyshortcuts="F9" onClick={() => void stopAll()}>Stop all</Button>
+          </div>
         </Notice> : <p role="status">Opening {currentLabel}…</p> : <>
         {page === 'workspace' && <WorkspacePage state={state} status={{ controller: controllerStatus, voice: voiceStatus, vision: visionStatus, system: status.system || state.system }}
-          command={invoke} navigate={navigate} />}
+          command={invoke} navigate={navigate} onStopAll={() => void stopAll()} />}
         {page === 'controller' && <ControllerPage state={{ ...state.controller, directXbox: (status.vision?.xbox ?? state.vision?.xbox)?.direct }} status={controllerStatus} command={controllerCommand} />}
         {page === 'vision' && <VisionPage state={state.vision || {}} status={visionStatus} command={visionCommand} mode="live" captureWindow={captureWindow} />}
-        {page === 'training' && <div className="page-stack"><VisionPage state={state.vision || {}} status={visionStatus} command={visionCommand} mode="training" captureWindow={captureWindow} openMarketplace={() => navigate('marketplace')} />
-          <details><summary>Assistant offline workflows</summary><TrainingJobsPanel initial={state.settings?.assistant} command={appCommand} /></details></div>}
+        {page === 'training' && <div className="page-stack">
+          <VisionPage state={state.vision || {}} status={visionStatus} command={visionCommand} mode="training" captureWindow={captureWindow} openMarketplace={() => navigate('marketplace')} />
+          <Disclosure title="Assistant offline workflows"><TrainingJobsPanel initial={state.settings?.assistant} command={appCommand} /></Disclosure>
+        </div>}
         {page === 'voice' && <VoicePage state={state.voice || {}} status={voiceStatus} command={voiceCommand} />}
         {page === 'marketplace' && <MarketplacePage state={state.marketplace || {}} installedPlugins={state.vision?.plugins || []} gameDescriptors={state.gamePlugins || []} command={marketplaceCommand}
           openGameAddon={async addon => {
@@ -262,8 +263,7 @@ export function App() {
     </div>
     <SwitchNavigation controller={state.controller || {}} status={controllerStatus} command={controllerCommand}
       showLauncher={false} openRequest={navigationRequest} />
-    {error && <div className="toast"><Notice tone="danger" announce={false}><div className="row"><span>{error}</span>
-      <Button variant="dismiss" className="icon-button" aria-label="Dismiss message" onClick={() => setError('')}><Icon name="x" size={16} /></Button></div></Notice></div>}
+    {error && <div className="toast"><Toast message={error} tone="danger" onDismiss={() => setError('')} /></div>}
     <DiscardDialog open={pendingPage !== null} onKeep={() => setPendingPage(null)} onDiscard={() => { if (pendingPage) setPage(pendingPage); setPendingPage(null); }} />
     <Modal open={closeRequested} onClose={() => { if (!closing) setCloseRequested(false); }} title="Close Studio and discard unsaved work?"
       description="There are edits or controller recordings that have not been saved. Keep editing to save them before you close."

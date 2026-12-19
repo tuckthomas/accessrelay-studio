@@ -1,13 +1,13 @@
 import { cloneElement, isValidElement, useContext, useEffect, useId, useRef, useState } from 'react';
 import type { ButtonHTMLAttributes, ReactNode } from 'react';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
-import { Input, Slider, Checkbox, Textarea, Select, SelectOption } from './components/ui/form-controls';
-export { Input, Slider, Checkbox, Textarea, Select, SelectOption };
+import { Input, Slider, Checkbox, Textarea, Select, SelectOption, SelectGroup, RangeHandle } from './components/ui/form-controls';
+export { Input, Slider, Checkbox, Textarea, Select, SelectOption, SelectGroup, RangeHandle };
 import { AnnouncementContext, LiveAnnouncements } from './announcements';
 import {
   Activity, ArrowDown, ArrowLeft, ArrowRight, ArrowUpRight, AudioLines, BookOpen, Camera, Check,
   ChevronDown, ChevronLeft, ChevronRight, Circle, CircleHelp, CirclePause, CirclePlay, Copy,
-  Download, Ellipsis, Eye, FileCode2, FilePlus2, FolderOpen, Gamepad2, Gauge, Headphones,
+  Download, Eye, FileCode2, FilePlus2, FolderOpen, Gamepad2, Gauge, Headphones,
   Info, LayoutDashboard, List, LoaderCircle, Mic, Monitor, Moon, MoreHorizontal, Pencil, Plus,
   Power, Radio, RefreshCw, Save, Search, Settings2, ShieldCheck, SlidersHorizontal, Square,
   Sun, Trash2, Upload, Volume2, Waves, X, Zap, ShoppingBag
@@ -66,9 +66,52 @@ export function Icon({ name, size = 20, className = '' }: { name: string; size?:
   return <Component size={size} strokeWidth={1.75} aria-hidden="true" className={className} />;
 }
 export function Button({ variant = 'secondary', busy = false, active, children, className = '', disabled, ...props }:
-  ButtonHTMLAttributes<HTMLButtonElement> & { variant?: 'primary' | 'secondary' | 'ghost' | 'dismiss' | 'danger' | 'unstyled'; busy?: boolean; active?: boolean }) {
-  return <button type="button" {...props} data-slot="button" data-state={active === undefined ? undefined : active ? 'on' : 'off'} aria-pressed={active ?? props['aria-pressed']} className={(variant === 'unstyled' ? '' : 'button button-' + variant + ' ') + className}
+  ButtonHTMLAttributes<HTMLButtonElement> & { variant?: 'primary' | 'secondary' | 'ghost' | 'dismiss' | 'danger'; busy?: boolean; active?: boolean }) {
+  const pressed = 'aria-pressed' in props ? props['aria-pressed'] : active;
+  return <button type="button" {...props} data-slot="button" data-state={active === undefined ? undefined : active ? 'on' : 'off'}
+    aria-pressed={pressed} className={('button button-' + variant + ' ' + className).trim()}
     disabled={disabled || busy} aria-busy={busy || undefined}>{busy && <Icon name="loader" size={17} className="spin" />}{children}</button>;
+}
+export function NavItem({ label, icon, active, collapsed, onClick }: {
+  label: string; icon: string; active: boolean; collapsed: boolean; onClick: () => void;
+}) {
+  return <button type="button" data-slot="nav-item" className={'nav-item' + (active ? ' active' : '')} onClick={onClick}
+    aria-label={label} aria-current={active ? 'page' : undefined} title={collapsed ? label : undefined}>
+    <Icon name={icon} size={21} /><span>{label}</span>{active && <span className="nav-active-mark" aria-hidden="true" />}
+  </button>;
+}
+export function SelectableCard({ selected = false, disabled = false, role, className = '', onClick, children, ...props }:
+  ButtonHTMLAttributes<HTMLButtonElement> & { selected?: boolean; role?: 'radio' }) {
+  const stateProps = role === 'radio'
+    ? { role: 'radio' as const, 'aria-checked': props['aria-checked'] ?? selected }
+    : { 'aria-pressed': props['aria-pressed'] };
+  return <button type="button" {...props} {...stateProps} data-slot="selectable-card"
+    className={('ui-selectable-card ' + (selected ? 'selected ' : '') + className).trim()}
+    disabled={disabled} onClick={onClick}>{children}</button>;
+}
+export function ListRow({ selected = false, disabled = false, icon, trailing, className = '', onClick, children, ...props }:
+  ButtonHTMLAttributes<HTMLButtonElement> & { selected?: boolean; icon?: string; trailing?: ReactNode }) {
+  return <button type="button" {...props} data-slot="list-row" aria-current={selected ? 'true' : undefined}
+    className={('ui-list-row ' + (selected ? 'selected ' : '') + className).trim()}
+    disabled={disabled} onClick={onClick}>
+    {icon && <Icon name={icon} size={18} />}
+    <span className="ui-list-row-label">{children}</span>
+    {selected ? <Icon name="check" size={16} /> : trailing}
+  </button>;
+}
+export function Disclosure({ title, meta, defaultOpen = false, open, onToggle, className = '', children }: {
+  title: ReactNode; meta?: ReactNode; defaultOpen?: boolean; open?: boolean; onToggle?: (open: boolean) => void; className?: string; children: ReactNode;
+}) {
+  return <details className={('ui-disclosure ' + className).trim()}
+    {...(open !== undefined ? { open } : defaultOpen ? { open: true } : {})}
+    onToggle={onToggle ? event => onToggle((event.currentTarget as HTMLDetailsElement).open) : undefined}>
+    <summary className="ui-disclosure-summary">
+      <Icon name="chevronRight" size={16} className="ui-disclosure-chevron" />
+      <span className="ui-disclosure-title">{title}</span>
+      {meta && <span className="ui-disclosure-meta">{meta}</span>}
+    </summary>
+    <div className="ui-disclosure-body">{children}</div>
+  </details>;
 }
 export function ActionMenu({ label, children }: { label: string; children: ReactNode }) {
   const trigger = useRef<HTMLButtonElement>(null);
@@ -111,7 +154,7 @@ export function ActionMenuItem({ children, disabled, onSelect }: { children: Rea
 }
 export function Card({ title, description, actions, children, className = '' }:
   { title?: ReactNode; description?: ReactNode; actions?: ReactNode; children?: ReactNode; className?: string }) {
-  return <section className={'card ' + className}>
+  return <section className={('card ' + className).trim()}>
     {(title || description || actions) && <div className="card-heading"><div>{title && <h2>{title}</h2>}
       {description && <p className="subtle">{description}</p>}</div>{actions}</div>}{children}
   </section>;
@@ -131,7 +174,9 @@ function InfoTip({ info, title }: { info: ReactNode; title?: string }) {
   </span>;
 }
 
-export function Field({ label, hint, info, children, className = '' }: { label: ReactNode; hint?: ReactNode; info?: ReactNode; children: ReactNode; className?: string }) {
+export function Field({ label, valueText, hint, info, children, className = '' }: {
+  label: ReactNode; valueText?: ReactNode; hint?: ReactNode; info?: ReactNode; children: ReactNode; className?: string;
+}) {
   const id = useId(), wrapper = useRef<HTMLDivElement>(null);
   const direct = isValidElement(children) && ((typeof children.type === 'string' && ['input', 'select', 'textarea'].includes(children.type))
     || [Input, Slider, Checkbox, Textarea, Select].includes(children.type as any));
@@ -145,8 +190,16 @@ export function Field({ label, hint, info, children, className = '' }: { label: 
     fieldLabel.htmlFor = input.id;
     if (hint && !input.hasAttribute('aria-describedby')) input.setAttribute('aria-describedby', id + '-hint');
   }, [children, direct, hint, id]);
-  return <div className={'field ' + className} ref={wrapper}>
-    {info ? <div className="field-label-row"><label id={id + '-label'} htmlFor={inputId}>{label}</label><InfoTip info={info} title={typeof label === 'string' ? label : undefined} /></div>
+  const hasHeaderExtras = Boolean(info || valueText !== undefined);
+  return <div className={('field ' + className).trim()} ref={wrapper}>
+    {hasHeaderExtras
+      ? <div className="field-label-row">
+          <div className="field-label-main">
+            <label id={id + '-label'} htmlFor={inputId}>{label}</label>
+            {info && <InfoTip info={info} title={typeof label === 'string' ? label : undefined} />}
+          </div>
+          {valueText !== undefined && <span className="field-value">{valueText}</span>}
+        </div>
       : <label id={id + '-label'} htmlFor={inputId}>{label}</label>}
     {direct ? cloneElement(children as any, { id: inputId, 'aria-describedby':
       [(children.props as any)['aria-describedby'], hint && id + '-hint'].filter(Boolean).join(' ') || undefined })
@@ -166,21 +219,32 @@ export function Toggle({ label, description, checked, onChange, disabled = false
 export function Badge({ tone = 'neutral', children }: { tone?: 'success' | 'warning' | 'neutral' | 'danger' | 'mint'; children: ReactNode }) {
   return <span className={'badge badge-' + tone}>{children}</span>;
 }
-export function EmptyState({ title, description, icon = 'folder', action }: { title: string; description: ReactNode; icon?: string; action?: ReactNode }) {
+export function StatusText({ tone = 'muted', live = false, id, className = '', children }: {
+  tone?: 'muted' | 'ink' | 'success' | 'warning' | 'danger'; live?: boolean; id?: string; className?: string; children: ReactNode;
+}) {
+  return <p id={id} className={('ui-status-text ui-status-' + tone + ' ' + className).trim()}
+    role={live ? 'status' : undefined} data-status-announcer={live ? '' : undefined}>{children}</p>;
+}
+export function EmptyState({ title, description, icon = 'folder', action, headingLevel = 3 }: {
+  title: string; description: ReactNode; icon?: string; action?: ReactNode; headingLevel?: 2 | 3;
+}) {
+  const Heading = headingLevel === 2 ? 'h2' : 'h3';
   return <div className="empty-state"><span className="empty-icon"><Icon name={icon} size={28} /></span>
-    <h3>{title}</h3><p>{description}</p>{action}</div>;
+    <Heading>{title}</Heading><p>{description}</p>{action}</div>;
 }
 export function SectionHeader({ title, description, eyebrow, actions }: { title: string; description?: ReactNode; eyebrow?: string; actions?: ReactNode }) {
   return <div className="section-header"><div>{eyebrow && <p className="eyebrow">{eyebrow}</p>}<h1>{title}</h1>{description && <p>{description}</p>}</div>
     {actions && <div className="header-actions">{actions}</div>}</div>;
 }
-export function ProfilePicker({ label, value, options, onSelect, onCreate, disabled = false }: {
-  label: string; value: string; options: { id: string; name: string; disabled?: boolean }[]; onSelect: (id: string) => void; onCreate: () => void; disabled?: boolean;
+export function ProfilePicker({ label, value, options, onSelect, onCreate, disabled = false, actions }: {
+  label: string; value: string; options: { id: string; name: string; disabled?: boolean }[]; onSelect: (id: string) => void; onCreate: () => void; disabled?: boolean; actions?: ReactNode;
 }) {
   return <Field label={label} className="profile-picker"><div className="profile-picker-controls">
     <Select aria-label={label} value={value} disabled={disabled} onValueChange={onSelect}>
       {options.map(option => <SelectOption key={option.id} value={option.id} disabled={option.disabled}>{option.name}</SelectOption>)}
-    </Select><Button className="icon-button" disabled={disabled} aria-label={'Create ' + label.toLowerCase()} title={'Create ' + label.toLowerCase()} onClick={onCreate}><Icon name="plus" /></Button>
+    </Select>
+    <Button className="icon-button" disabled={disabled} aria-label={'Create ' + label.toLowerCase()} title={'Create ' + label.toLowerCase()} onClick={onCreate}><Icon name="plus" /></Button>
+    {actions}
   </div></Field>;
 }
 export function Tabs({ items, value, onChange, ariaLabel = 'Section' }: {
@@ -200,8 +264,72 @@ export function Tabs({ items, value, onChange, ariaLabel = 'Section' }: {
 export function Notice({ tone = 'info', title, children, announce = true }: { tone?: 'info' | 'success' | 'warning' | 'danger'; title?: ReactNode; children: ReactNode; announce?: boolean }) {
   const announcement = useContext(AnnouncementContext);
   const duplicateError = tone === 'danger' && typeof children === 'string' && children === announcement.commandError;
-  return <div className={'notice notice-' + tone} role={!announce || duplicateError ? undefined : tone === 'danger' ? 'alert' : 'status'}><Icon name={tone === 'success' ? 'check' : 'info'} size={19} />
-    <div>{title && <strong>{title}</strong>}<div>{children}</div></div></div>;
+  const shouldAnnounce = announce && !duplicateError;
+  return <div className={'notice notice-' + tone} role={shouldAnnounce ? (tone === 'danger' ? 'alert' : 'status') : undefined}
+    data-status-announcer={shouldAnnounce ? '' : undefined}>
+    <Icon name={tone === 'success' ? 'check' : 'info'} size={19} />
+    <div className="notice-body">{title && <strong>{title}</strong>}<div>{children}</div></div></div>;
+}
+export function Toast({ message, tone = 'danger', onDismiss, dismissLabel = 'Dismiss message' }: {
+  message: ReactNode; tone?: 'danger' | 'info' | 'success' | 'warning'; onDismiss?: () => void; dismissLabel?: string;
+}) {
+  return <div className={'ui-toast ui-toast-' + tone} role={tone === 'danger' ? 'alert' : 'status'} data-status-announcer="">
+    <Icon name={tone === 'success' ? 'check' : 'info'} size={19} className="ui-toast-icon" />
+    <span className="ui-toast-message">{message}</span>
+    {onDismiss && <Button variant="dismiss" className="icon-button ui-toast-close" aria-label={dismissLabel} onClick={onDismiss}><Icon name="x" size={16} /></Button>}
+  </div>;
+}
+export function MetricGrid({ columns = 4, className = '', children }: { columns?: 2 | 3 | 4; className?: string; children: ReactNode }) {
+  return <div className={('ui-metric-grid ui-metric-cols-' + columns + ' ' + className).trim()}>{children}</div>;
+}
+export function MetricTile({ label, value, unit, detail, className = '', children }: {
+  label: ReactNode; value: ReactNode; unit?: string; detail?: ReactNode; className?: string; children?: ReactNode;
+}) {
+  return <div className={('ui-metric-tile ' + className).trim()}>
+    <span className="stat-label">{label}</span>
+    <strong className="stat-value">{value}{unit && <span className="ui-metric-unit"> {unit}</span>}</strong>
+    {detail && <span className="subtle">{detail}</span>}
+    {children}
+  </div>;
+}
+export function KeyValueList({ items, className = '' }: { items: { label: ReactNode; value: ReactNode; mono?: boolean }[]; className?: string }) {
+  return <div className={('detail-list ' + className).trim()}>{items.map((item, index) =>
+    <div className="detail-line" key={index}><span>{item.label}</span>{item.mono ? <code>{item.value}</code> : <strong>{item.value}</strong>}</div>)}</div>;
+}
+export function DataTable({ caption, headers, rows, className = '' }: {
+  caption?: string; headers: ReactNode[]; rows: { key: string; cells: ReactNode[]; selected?: boolean }[]; className?: string;
+}) {
+  return <div className={('ui-data-table-wrap ' + className).trim()}>
+    <table className="ui-data-table">
+      {caption && <caption className="sr-only">{caption}</caption>}
+      <thead><tr>{headers.map((header, index) => <th scope="col" key={index}>{header}</th>)}</tr></thead>
+      <tbody>{rows.map(row => <tr key={row.key} className={row.selected ? 'selected' : undefined}>
+        {row.cells.map((cell, index) => index === 0 ? <th scope="row" key={index}>{cell}</th> : <td key={index}>{cell}</td>)}
+      </tr>)}</tbody>
+    </table>
+  </div>;
+}
+export function DirtyFormFooter({
+  dirty, busy = false, disabled = false, saveLabel, discardLabel = 'Discard edits',
+  savedText = 'All changes saved', unsavedText = 'Unsaved changes',
+  error, message, messageTone = 'success', extraActions, onSave, onDiscard,
+}: {
+  dirty: boolean; busy?: boolean; disabled?: boolean; saveLabel: string; discardLabel?: string;
+  savedText?: string; unsavedText?: string; error?: string; message?: string; messageTone?: 'success' | 'info' | 'warning';
+  extraActions?: ReactNode; onSave: () => void; onDiscard: () => void;
+}) {
+  return <div className="ui-dirty-footer">
+    {error && <Notice tone="danger">{error}</Notice>}
+    {message && <Notice tone={messageTone}>{message}</Notice>}
+    <div className="ui-dirty-footer-bar">
+      <span className="saved-note">{dirty ? unsavedText : savedText}</span>
+      <div className="row">
+        {extraActions}
+        <Button disabled={!dirty || disabled || busy} onClick={onDiscard}>{discardLabel}</Button>
+        <Button variant="primary" busy={busy} disabled={!dirty || disabled} onClick={onSave}>{saveLabel}</Button>
+      </div>
+    </div>
+  </div>;
 }
 export function Meter({ value = 0, label, max = 100, tone = 'mint' }: { value?: number; label?: string; max?: number; tone?: string }) {
   const percentage = Math.min(100, Math.max(0, (Number.isFinite(value) ? value : 0) / max * 100));

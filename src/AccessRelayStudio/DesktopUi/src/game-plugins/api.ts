@@ -5,7 +5,12 @@ import type { GameplayPreview, GameplayWindowControls } from '../components/Game
 
 export type { PageProps } from '../ui';
 export type VisionMode = 'live' | 'training';
-export type GameControllerHost = { state: any; status: any; command: (action: string, args?: any) => Promise<any> };
+export type CommandFn = (action: string, args?: Record<string, unknown>) => Promise<any>;
+export type GameControllerHost = {
+  state: Record<string, any>;
+  status: Record<string, any>;
+  command: CommandFn;
+};
 export type VisionWorkspaceProps = Ui.PageProps & { mode: VisionMode; captureWindow?: GameplayWindowControls; controller?: GameControllerHost };
 export type ControllerTuningProps = { command: Ui.PageProps['command']; variant?: string; id?: string; disabled?: boolean; onApplied?: () => Promise<void> };
 export type GameUiHost = { apiVersion: 1; React: typeof React; ui: typeof Ui; GameplayPreview: typeof GameplayPreview; ControllerTrainer?: typeof ControllerTrainer };

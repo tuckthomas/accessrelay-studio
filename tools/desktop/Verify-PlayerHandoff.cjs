@@ -253,7 +253,7 @@ const until = async predicate => {
       await invoke('vision.start', { loadModel: false });
       await until(async () => (await snapshot()).vision.status.session?.frames > 3);
       if (mode !== 'capture') {
-        const button = page.getByRole('button', { name: 'Stop All', exact: true });
+        const button = page.getByRole('button', { name: 'Stop all', exact: true });
         if (mode === 'editorKey') await button.press('F9');
         else await button.click();
         await until(async () => {

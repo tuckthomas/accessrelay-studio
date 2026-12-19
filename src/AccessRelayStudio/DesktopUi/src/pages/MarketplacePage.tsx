@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { getGameMeta } from '../games';
-import { Button, Card, Checkbox, EmptyState, Field, Icon, Input, Notice, SectionHeader, Select, SelectOption } from '../ui';
+import { Button, Card, Checkbox, Disclosure, EmptyState, Field, Icon, Input, Notice, SectionHeader, Select, SelectOption } from '../ui';
 
 type Entry = {
   id: string;
@@ -22,22 +22,28 @@ type Entry = {
   localOnly?: boolean;
 };
 
-const kinds: Record<Entry['kind'], string> = {
+const filterKinds: Record<Entry['kind'], string> = {
   script: 'Game scripts',
-  'controller-profile': 'Controller scripts',
+  'controller-profile': 'Controller packs',
   plugin: 'Game add-ons',
-  'training-plugin': 'Game vision add-ons',
+  'training-plugin': 'Vision add-ons',
 };
 
-const shortKind: Record<Entry['kind'], string> = {
+const kindLabels: Record<Entry['kind'], string> = {
   script: 'Script',
-  'controller-profile': 'Controller preset',
+  'controller-profile': 'Controller pack',
   plugin: 'Add-on',
-  'training-plugin': 'Vision Add-On',
+  'training-plugin': 'Vision add-on',
 };
 
 const offerKey = (entry: Entry) => [entry.id, entry.version, entry.manifestSha256].join('@');
 const selection = ({ id, version, manifestSha256 }: Entry) => ({ id, version, manifestSha256 });
+
+function RuntimeDisclosure() {
+  return <Disclosure title="Plugin runtime">
+    <p className="subtle">Runs .NET and interface code on this PC with your user permissions. Review its source before installing.</p>
+  </Disclosure>;
+}
 
 export function MarketplacePage({
   state,
@@ -125,13 +131,9 @@ export function MarketplacePage({
     setBusy(`open:${gameId}`);
     setError('');
     setMessage('');
-    try {
-      await openGameAddon({ gameId, pluginId, title, coverUrl });
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
-    } finally {
-      setBusy('');
-    }
+    try { await openGameAddon({ gameId, pluginId, title, coverUrl }); }
+    catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); }
+    finally { setBusy(''); }
   }
 
   async function launchTraining(entry: Entry) {
@@ -139,13 +141,9 @@ export function MarketplacePage({
     setBusy(entry.id + ':training');
     setError('');
     setMessage('');
-    try {
-      await openTraining(entry.trainingPluginId);
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
-    } finally {
-      setBusy('');
-    }
+    try { await openTraining(entry.trainingPluginId); }
+    catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); }
+    finally { setBusy(''); }
   }
 
   useEffect(() => {
@@ -160,13 +158,15 @@ export function MarketplacePage({
   const allEntries: Entry[] = [...(catalog?.entries ?? [])];
   for (const descriptor of gameDescriptors) {
     const plugin = installedPlugins.find(item => item.id === descriptor.id);
-    if (!plugin || !descriptor.packageId || !descriptor.version
-      || allEntries.some(entry => entry.id === descriptor.packageId)) continue;
-    allEntries.push({ id: descriptor.packageId, gameId: plugin.id, trainingPluginId: plugin.id,
+    if (!plugin || !descriptor.packageId || !descriptor.version || allEntries.some(entry => entry.id === descriptor.packageId)) continue;
+    allEntries.push({
+      id: descriptor.packageId, gameId: plugin.id, trainingPluginId: plugin.id,
       name: plugin.name || getGameMeta(plugin.id).title, kind: 'training-plugin', version: descriptor.version,
       installed: true, installedVersion: descriptor.version, localOnly: true, coverUrl: descriptor.coverUrl,
-      description: 'Installed on this PC', tags: [], author: '', license: '' });
+      description: 'Installed on this PC', tags: [], author: '', license: '',
+    });
   }
+
   const entries = allEntries.filter(entry =>
     (kind === 'all' || entry.kind === kind)
     && (game === 'all' || entry.gameId === game)
@@ -178,7 +178,6 @@ export function MarketplacePage({
   const gameGroups: { gameId: string; entries: Entry[] }[] = [];
   const groupIndex = new Map<string, number>();
   const generalEntries: Entry[] = [];
-
   for (const entry of entries) {
     if (entry.gameId) {
       const idx = groupIndex.get(entry.gameId);
@@ -205,10 +204,10 @@ export function MarketplacePage({
     return undefined;
   }
 
-  return <div className="page-stack marketplace-page">
+  return <div className="page-stack">
     <SectionHeader
       title="Add-Ons"
-      description="Game-specific workspaces, vision add-ons, and controller scripts."
+      description="Game-specific workspaces, vision add-ons, and controller packs."
       actions={<>
         <Button disabled={!!busy} onClick={() => void run('refresh')}><Icon name="refresh" size={17} />Refresh</Button>
         <Button onClick={() => openSource()}><Icon name="code" size={17} />Community repository</Button>
@@ -258,13 +257,13 @@ export function MarketplacePage({
         <Input type="search" placeholder="Search Add-Ons" value={query} onChange={event => setQuery(event.target.value)} />
       </Field>
       <Field label="Content type">
-        <Select aria-label="Add-Ons content type" value={kind} onValueChange={setKind}>
+        <Select value={kind} onValueChange={setKind}>
           <SelectOption value="all">All types</SelectOption>
-          {Object.entries(kinds).map(([id, label]) => <SelectOption key={id} value={id}>{label}</SelectOption>)}
+          {Object.entries(filterKinds).map(([id, label]) => <SelectOption key={id} value={id}>{label}</SelectOption>)}
         </Select>
       </Field>
       <Field label="Game">
-        <Select aria-label="Add-Ons game" value={game} onValueChange={setGame}>
+        <Select value={game} onValueChange={setGame}>
           <SelectOption value="all">All games</SelectOption>
           {availableGames.map(id => <SelectOption key={id} value={id}>{getGameMeta(id, installedPlugins.find(plugin => plugin.id === id)?.name).title}</SelectOption>)}
         </Select>
@@ -277,126 +276,102 @@ export function MarketplacePage({
     {busy === 'refresh' && !catalog?.loaded && !allEntries.length ? (
       <Card><p>Loading add-ons…</p></Card>
     ) : entries.length ? (
-      <div className="page-stack">
+      <>
         {gameGroups.length > 0 && (
-          <section className="page-stack" aria-label="Games">
-            <div className="addons-games-grid">
-              {gameGroups.map(group => {
-                const primaryEntry = group.entries.find(e => e.kind === 'training-plugin' || e.kind === 'plugin') || group.entries[0];
-                const single = group.entries.length === 1;
-                const meta = getGameMeta(group.gameId, installedPlugins.find(plugin => plugin.id === group.gameId)?.name
-                  || group.entries.find(entry => entry.id === group.gameId)?.name);
-                const descriptor = gameDescriptors.find(d => d.id === group.gameId || d.packageId === primaryEntry?.id);
-                const coverUrl = group.entries.find(e => e.coverUrl)?.coverUrl || descriptor?.coverUrl || null;
-                const interactivePluginId = resolvePluginId(group.entries, group.gameId);
-                const trainingEntry = group.entries.find(e => e.installed && e.trainingPluginId);
-                const canOpen = Boolean(interactivePluginId && openGameAddon);
+          <section className="addons-games-grid" aria-label="Games">
+            {gameGroups.map(group => {
+              const primaryEntry = group.entries.find(e => e.kind === 'training-plugin' || e.kind === 'plugin') || group.entries[0];
+              const single = group.entries.length === 1;
+              const meta = getGameMeta(group.gameId, installedPlugins.find(plugin => plugin.id === group.gameId)?.name
+                || group.entries.find(entry => entry.id === group.gameId)?.name);
+              const descriptor = gameDescriptors.find(d => d.id === group.gameId || d.packageId === primaryEntry?.id);
+              const coverUrl = group.entries.find(e => e.coverUrl)?.coverUrl || descriptor?.coverUrl || null;
+              const interactivePluginId = resolvePluginId(group.entries, group.gameId);
+              const trainingEntry = group.entries.find(e => e.installed && e.trainingPluginId);
+              const canOpen = Boolean(interactivePluginId && openGameAddon);
 
-                return (
-                  <Card key={group.gameId} className="game-addon-card">
-                    <div
-                      className={'game-addon-card-cover' + (canOpen ? ' clickable' : '')}
-                      onClick={canOpen ? () => void launchGame(group.gameId, interactivePluginId!, meta.title, coverUrl) : undefined}
-                    >
-                      {coverUrl
-                        ? <img src={coverUrl} alt={`${meta.title} cover art`} />
-                        : <div className="game-cover-fallback" style={{ ['--game-accent' as any]: meta.accent }} />}
-                      <div className="game-addon-card-overlay">
-                        <h2>{meta.title}</h2>
-                      </div>
+              return (
+                <Card key={group.gameId} className="game-addon-card">
+                  <div className="game-addon-card-cover">
+                    {coverUrl
+                      ? <img src={coverUrl} alt={`${meta.title} cover art`} />
+                      : <div className="game-cover-fallback" style={{ ['--game-accent' as any]: meta.accent }} />}
+                    <div className="game-addon-card-overlay">
+                      <h2>{meta.title}</h2>
                     </div>
-
-                    <div className="game-addon-packages">
-                      {group.entries.map(entry => (
-                        <div key={entry.id + entry.version} className="game-addon-package">
-                          <div className="game-addon-package-head">
-                            <div>
-                              <span className="subtle game-addon-kind">{shortKind[entry.kind]}</span>
-                              {(!single || entry.name !== meta.title) && <h3 title={entry.name}>{entry.name}</h3>}
-                            </div>
-                            <div className="game-addon-package-actions">
-                              {!entry.installed && (
-                                <Button
-                                  variant="primary"
-                                  disabled={!!busy}
-                                  busy={busy === entry.id}
-                                  onClick={() => void run('install', selection(entry))}
-                                >
-                                  <Icon name="download" size={16} />Install
-                                </Button>
-                              )}
-                              {!entry.localOnly && <Button variant="ghost" onClick={() => openSource(entry)}>
-                                Source<Icon name="arrowUpRight" size={15} />
-                              </Button>}
-                            </div>
+                  </div>
+                  <div className="game-addon-packages">
+                    {group.entries.map(entry => (
+                      <div key={entry.id + entry.version} className="game-addon-package">
+                        <div className="game-addon-package-head">
+                          <div>
+                            <span className="game-addon-kind">{kindLabels[entry.kind]}</span>
+                            {(!single || entry.name !== meta.title) && <h3>{entry.name}</h3>}
                           </div>
-                          <p className="subtle game-addon-package-desc">{entry.description}</p>
-                          <p className="subtle game-addon-package-meta">{[
-                            !entry.localOnly && entry.author,
-                            entry.installed ? `Installed version ${entry.installedVersion || entry.version}` : entry.version,
-                            !entry.localOnly && entry.license,
-                          ].filter(Boolean).join(' · ')}</p>
-                          {entry.nativeCode && (
-                            <details className="game-addon-runtime">
-                              <summary>Plugin runtime</summary>
-                              <p>Runs .NET and interface code on this PC with your user permissions. Review its source before installing.</p>
-                            </details>
-                          )}
+                          <div className="game-addon-package-actions">
+                            {!entry.installed && (
+                              <Button
+                                variant="primary"
+                                disabled={!!busy}
+                                busy={busy === entry.id}
+                                onClick={() => void run('install', selection(entry))}
+                              >
+                                <Icon name="download" size={16} />Install
+                              </Button>
+                            )}
+                            {!entry.localOnly && (
+                              <Button variant="ghost" onClick={() => openSource(entry)}>
+                                Source<Icon name="arrowUpRight" size={15} />
+                              </Button>
+                            )}
+                          </div>
                         </div>
-                      ))}
-                    </div>
-
-                    {(canOpen || (trainingEntry && openTraining)) && (
-                      <div className="game-addon-card-footer">
-                        {canOpen && (
-                          <Button
-                            variant="primary"
-                            disabled={!!busy && busy !== 'refresh'}
-                            busy={busy === `open:${group.gameId}`}
-                            onClick={() => void launchGame(group.gameId, interactivePluginId!, meta.title, coverUrl)}
-                          >
-                            <Icon name="play" size={17} />Open {meta.title}
-                          </Button>
-                        )}
-                        {trainingEntry && openTraining && (
-                          <Button
-                            disabled={!!busy}
-                            busy={busy === trainingEntry.id + ':training'}
-                            onClick={() => void launchTraining(trainingEntry)}
-                          >
-                            <Icon name="camera" size={17} />Open training
-                          </Button>
-                        )}
+                        <p className="subtle game-addon-package-desc">{entry.description}</p>
+                        <p className="subtle game-addon-package-meta">{[
+                          !entry.localOnly && entry.author,
+                          entry.installed ? `Installed version ${entry.installedVersion || entry.version}` : entry.version,
+                          !entry.localOnly && entry.license,
+                        ].filter(Boolean).join(' · ')}</p>
+                        {entry.nativeCode && <RuntimeDisclosure />}
                       </div>
-                    )}
-                  </Card>
-                );
-              })}
-            </div>
+                    ))}
+                  </div>
+                  {(canOpen || (trainingEntry && openTraining)) && (
+                    <div className="game-addon-card-footer">
+                      {canOpen && (
+                        <Button variant="primary" disabled={!!busy && busy !== 'refresh'} busy={busy === `open:${group.gameId}`}
+                          onClick={() => void launchGame(group.gameId, interactivePluginId!, meta.title, coverUrl)}>
+                          <Icon name="play" size={17} />Open {meta.title}
+                        </Button>
+                      )}
+                      {trainingEntry && openTraining && (
+                        <Button disabled={!!busy} busy={busy === trainingEntry.id + ':training'} onClick={() => void launchTraining(trainingEntry)}>
+                          <Icon name="camera" size={17} />Open training
+                        </Button>
+                      )}
+                    </div>
+                  )}
+                </Card>
+              );
+            })}
           </section>
         )}
 
         {generalEntries.length > 0 && (
           <section className="page-stack" aria-label="Scripts and general add-ons">
-            {gameGroups.length > 0 && <h2>Scripts &amp; general add-ons</h2>}
+            <h2>Scripts &amp; general add-ons</h2>
             <div className="marketplace-grid">
               {generalEntries.map(entry => (
                 <Card key={entry.id + entry.version} className="marketplace-item">
                   <div className="row">
-                    <Icon name={entry.kind === 'script' ? 'code' : entry.kind === 'training-plugin' ? 'camera' : 'gamepad'} size={24} />
-                    <span className="subtle">{kinds[entry.kind]}</span>
+                    <Icon name={entry.kind === 'script' ? 'code' : entry.kind === 'training-plugin' ? 'camera' : 'gamepad'} size={22} />
+                    <span className="game-addon-kind">{kindLabels[entry.kind]}</span>
                   </div>
-                  <h2 title={entry.name}>{entry.name}</h2>
-                  <p className="marketplace-item-description" title={entry.description}>{entry.description}</p>
+                  <h3 className="marketplace-item-title">{entry.name}</h3>
+                  <p className="subtle marketplace-item-description">{entry.description}</p>
                   <div className="marketplace-item-meta">
-                    <p className="subtle" title={`${entry.author} · ${entry.version}`}>{entry.author} · {entry.version}</p>
-                    <p className="subtle" title={entry.license}>{entry.license}</p>
-                    {entry.nativeCode && (
-                      <details>
-                        <summary>Plugin runtime</summary>
-                        <p>Runs .NET and interface code on this PC with your user permissions. Review its source before installing.</p>
-                      </details>
-                    )}
+                    <p className="subtle">{[entry.author, entry.version, entry.license].filter(Boolean).join(' · ')}</p>
+                    {entry.nativeCode && <RuntimeDisclosure />}
                   </div>
                   <div className="marketplace-item-actions">
                     {entry.installed && entry.trainingPluginId && openTraining ? (
@@ -415,7 +390,7 @@ export function MarketplacePage({
                       </Button>
                     )}
                     <Button variant="ghost" onClick={() => openSource(entry)}>
-                      View source<Icon name="arrowUpRight" size={16} />
+                      Source<Icon name="arrowUpRight" size={15} />
                     </Button>
                   </div>
                 </Card>
@@ -423,9 +398,10 @@ export function MarketplacePage({
             </div>
           </section>
         )}
-      </div>
+      </>
     ) : (
       <EmptyState
+        headingLevel={2}
         icon="store"
         title={query || kind !== 'all' || game !== 'all' ? 'No matching add-ons' : 'No add-ons available'}
         description={query || kind !== 'all' || game !== 'all' ? 'Change the search or filters.' : 'Use the community repository to contribute a package.'}

@@ -125,7 +125,8 @@ it('shows the connected console and measured stats while capture is independent 
   render(<VisionPage state={state} status={{ selectedSourceId: 'xhome', xbox: { direct: true, signedIn: true, consoleId: 'a',
     consoles: [{ id: 'a', name: 'Living room', powerState: 'On' }], connected: true,
     statistics: { width: 1920, height: 1080, decodedFps: 59.7, jitterMs: 1.1, decodeMs: 3.4, rttMs: null } } }} command={command} />);
-  expect(screen.getByText(/59.7 FPS/).textContent).toContain('ICE RTT —');
+  expect(screen.getByText('59.7 FPS')).toBeTruthy();
+  expect(screen.getByText('ICE RTT').closest('.ui-metric-tile')?.textContent).toContain('—');
   fireEvent.click(screen.getByRole('button', { name: 'Start capture' }));
   await waitFor(() => expect(command).toHaveBeenCalledWith('start', { loadModel: false }));
   expect(command).toHaveBeenCalledTimes(1);
