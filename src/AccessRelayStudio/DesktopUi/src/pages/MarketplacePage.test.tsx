@@ -110,3 +110,43 @@ it('keeps Open Example Game available and offers Update instead of Install when 
   fireEvent.click(screen.getByRole('button', { name: 'Update to 2.1.1', exact: true }));
   await waitFor(() => expect(command).toHaveBeenCalledWith('install', { id: 'example-game', version: '2.1.1' }));
 });
+
+const offers = [
+  ...entries.map((entry, i) => ({ ...entry, installed: true, installedVersion: '1.0.0',
+    version: '1.0.1', manifestSha256: (i ? 'b' : 'a').repeat(64), updateAvailable: true })),
+  { ...entries[0], id: 'new-addon', name: 'New listing', installed: false },
+];
+
+it('discovers updates without permission to install and applies only checked manifests', async () => {
+  const catalog = { loaded: true, entries: offers };
+  const command = vi.fn().mockResolvedValue(catalog);
+  render(<MarketplacePage state={{ loaded: false }} command={command} />);
+  await screen.findByText('Available updates');
+  expect(command.mock.calls.map(call => call[0])).toEqual(['refresh']);
+  expect(screen.getByRole('button', { name: 'Update selected (0)' })).toHaveProperty('disabled', true);
+  expect(screen.getAllByRole('checkbox')).toHaveLength(3);
+  fireEvent.click(screen.getByRole('checkbox', { name: /Switch plugin/ }));
+  fireEvent.click(screen.getByRole('button', { name: 'Update selected (1)' }));
+  await screen.findByText('Updated Switch plugin.');
+  expect(command.mock.calls.slice(1)).toEqual([['install', { id: 'switch-kit', version: '1.0.1', manifestSha256: 'b'.repeat(64) }]]);
+});
+
+it('updates several packages serially, reports a partial failure and leaves the failed update available', async () => {
+  const command = vi.fn().mockRejectedValueOnce(new Error('Busy')).mockResolvedValueOnce({ loaded: true, entries: [offers[0]] });
+  render(<MarketplacePage state={{ loaded: true, entries: offers }} command={command} />);
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Select all updates' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Update selected (2)' }));
+  await screen.findByText(/Could not update Pulse script.*Busy/);
+  expect(screen.getByText('Updated Switch plugin.')).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Update to 1.0.1' })).toHaveProperty('disabled', false);
+  expect(command.mock.calls.map(call => call[1].id)).toEqual(['pulse', 'switch-kit']);
+});
+
+it('resets a selection when the listing changes, even with the same ID and version', async () => {
+  const command = vi.fn();
+  const page = render(<MarketplacePage state={{ loaded: true, entries: offers }} command={command} />);
+  fireEvent.click(screen.getByRole('checkbox', { name: /Pulse script/ }));
+  page.rerender(<MarketplacePage state={{ loaded: true, entries: [{ ...offers[0], manifestSha256: 'e'.repeat(64) }, offers[1]] }} command={command} />);
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Update selected (0)' })).toHaveProperty('disabled', true));
+  expect(command).not.toHaveBeenCalled();
+});

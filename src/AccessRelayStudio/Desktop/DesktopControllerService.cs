@@ -9,7 +9,7 @@ using Microsoft.Windows.Storage.Pickers;
 namespace EliteScriptStudio.Desktop;
 
 /// <summary>Application commands for the web interface; real-time input stays in StudioRuntime.</summary>
-internal sealed class DesktopControllerService : IDesktopModule
+internal sealed class DesktopControllerService : IDesktopModule, IMarketplaceInstallation
 {
     private readonly WindowId _owner;
     private readonly Func<StudioRuntime?> _runtime;
@@ -56,12 +56,15 @@ internal sealed class DesktopControllerService : IDesktopModule
     internal StickDeadzone Deadzone => _deadzone;
     internal FeedbackSettings FeedbackSettings => _feedbackSettings;
     internal string ProfileDirectory => _store.DirectoryPath;
-    internal bool HasMarketplacePack(string id, string version, string hash) => _packs.Any(pack => pack.Manifest.Id == id && pack.Manifest.Version == version && pack.ManifestSha256.Equals(hash, StringComparison.OrdinalIgnoreCase));
-    internal GamePackDefinition? InstalledMarketplacePack(string id) => _packs
+    internal bool CanCheckUpdates => !_disposed && !AssistantStarting
+        && _runtime()?.IsVisionTrainingRecording != true
+        && _runtime()?.Recording is not { IsRecording: true } and not { Pending: not null };
+    public bool HasMarketplacePack(string id, string version, string hash) => _packs.Any(pack => pack.Manifest.Id == id && pack.Manifest.Version == version && pack.ManifestSha256.Equals(hash, StringComparison.OrdinalIgnoreCase));
+    public GamePackDefinition? InstalledMarketplacePack(string id) => _packs
         .Where(pack => pack.Manifest.Id == id)
         .OrderByDescending(pack => pack.Manifest.Version, GamePackVersions.Order)
         .FirstOrDefault();
-    internal async Task ImportMarketplacePackAsync(string path, MarketplaceEntry entry, InstalledGamePlugins plugins,
+    public async Task ImportMarketplacePackAsync(string path, MarketplaceEntry entry, InstalledGamePlugins plugins,
         Action? requireIdle, CancellationToken cancellation)
     {
         RequireEditable();
@@ -101,7 +104,7 @@ internal sealed class DesktopControllerService : IDesktopModule
     // An explicit Marketplace refresh also reconciles removed or replaced versions.
     // The catalog can still be read during playback, but active implementations may
     // only be swapped while idle. Validate again at commit after the asynchronous scan.
-    internal async Task RefreshInstalledPacksAsync(InstalledGamePlugins plugins, Action? requireIdle,
+    public async Task RefreshInstalledPacksAsync(InstalledGamePlugins plugins, Action? requireIdle,
         CancellationToken cancellation, (string Id, string Version)? changed = null)
     {
         if (_disposed || _packOperation is not null) return;

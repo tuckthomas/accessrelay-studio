@@ -1,0 +1,197 @@
+using System.IO.Compression;
+using System.Net;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using EliteScriptStudio.Core;
+using EliteScriptStudio.Desktop;
+using EliteScriptStudio.Updates;
+
+internal static class Program
+{
+    internal static void Require(bool value, string message)
+    {
+        if (!value) throw new InvalidOperationException(message);
+    }
+
+    internal static async Task Throws<T>(Func<Task> task) where T : Exception
+    {
+        try { await task(); }
+        catch (T) { return; }
+        throw new Exception($"Expected {typeof(T).Name}.");
+    }
+
+    private static async Task Main(string[] args)
+    {
+        if (args is ["--verify", var folder])
+        {
+            var release = StudioRelease.Verify(File.ReadAllBytes(Path.Combine(folder, StudioRelease.Descriptor)));
+            using var archive = File.OpenRead(Path.Combine(folder, StudioRelease.Archive));
+            release.VerifyArchive(archive);
+            archive.Position = 0;
+            await ReleaseFeed.VerifyPackageAsync(archive, release, default);
+            Console.WriteLine($"PASS Studio {release.Version}, signed metadata and {release.Bytes} archive bytes.");
+            return;
+        }
+        if (args is ["--live", var previous, var expected, var output])
+        {
+            if (Directory.Exists(output)) throw new InvalidOperationException("Choose a new verification directory.");
+            Directory.CreateDirectory(output);
+            string install = StudioRelease.DirectoryUnder(Path.GetFullPath(output), "stage-" + Guid.NewGuid().ToString("N"));
+            string cache = Path.Combine(install, StudioRelease.Cache);
+            // A placeholder enables the release path. This test never launches an executable.
+            File.WriteAllText(Path.Combine(install, StudioRelease.Worker), "verification");
+            try
+            {
+                using var client = new StudioUpdateService(install, previous, false, () => { });
+                await client.CheckAsync(default);
+                Require(client.Ready, "The previous build did not stage a release.");
+                var release = StudioRelease.Verify(File.ReadAllBytes(Path.Combine(cache, StudioRelease.Descriptor)));
+                Require(release.Version == expected, "Unexpected published version.");
+
+                var offline = new TestFeed();
+                using var resumed = new StudioUpdateService(install, previous, false, () => { }, new HttpClient(offline));
+                await resumed.CheckAsync(default);
+                Require(resumed.Ready && offline.Requests.Count == 0, "Offline restart lost a verified update.");
+                foreach (string name in new[] { StudioRelease.Archive, StudioRelease.Descriptor })
+                    File.Move(Path.Combine(cache, name), Path.Combine(output, name));
+
+                using var current = new StudioUpdateService(install, expected, false, () => { });
+                await current.CheckAsync(default);
+                Require(!current.Ready, "Current version offered a second update.");
+                Console.WriteLine($"PASS live channel {previous} to {release.Version}, offline recovery, no repeat, SHA-256 {release.Digest}.");
+            }
+            finally { Directory.Delete(install, recursive: true); }
+            return;
+        }
+        if (args.Length != 0) throw new ArgumentException("Unexpected verification arguments.");
+        string root = Directory.CreateTempSubdirectory("AccessRelay-Updates-").FullName;
+        try
+        {
+            CheckSchedule();
+            await CatalogChecks.RunAsync(root);
+            await CheckFeedAsync(root);
+            CheckArchivePaths(root);
+            TransactionChecks.Run(root);
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
+    private static void CheckSchedule()
+    {
+        var ticks = new Queue<TaskCompletionSource>();
+        var intervals = new List<TimeSpan>();
+        Task Delay(TimeSpan interval, CancellationToken token)
+        {
+            intervals.Add(interval);
+            var t = new TaskCompletionSource();
+            token.Register(() => t.TrySetCanceled(token));
+            ticks.Enqueue(t);
+            return t.Task;
+        }
+        using var lifetime = new CancellationTokenSource();
+        bool idle = false;
+        int calls = 0, failures = 0;
+        Task Check(CancellationToken token)
+        {
+            calls++;
+            if (calls is 1 or 2) throw new HttpRequestException();
+            return Task.CompletedTask;
+        }
+        var loop = new IdleUpdateCheck(() => idle, Check, _ => failures++, lifetime.Token, Delay);
+        loop.Start(TimeSpan.FromSeconds(5));
+        ticks.Dequeue().SetResult();
+        Require(calls == 0 && intervals.Last() == IdleUpdateCheck.WhenBusy, "Busy startup must defer.");
+        idle = true;
+        ticks.Dequeue().SetResult();
+        Require(failures == 1 && intervals.Last() == TimeSpan.FromMinutes(1), "Missing network retry.");
+        ticks.Dequeue().SetResult();
+        Require(failures == 2 && intervals.Last() == TimeSpan.FromMinutes(2), "Missing retry backoff.");
+        ticks.Dequeue().SetResult();
+        Require(calls == 3 && intervals.Last() == IdleUpdateCheck.NormalInterval, "No periodic refresh after recovery.");
+        loop.RetryLater();
+        Require(intervals.Last() == TimeSpan.FromMinutes(1), "Failure backoff was not reset.");
+        lifetime.Cancel();
+        Require(ticks.All(t => t.Task.IsCanceled), "A refresh survived shutdown.");
+
+        using var closing = new CancellationTokenSource();
+        ticks.Clear();
+        int started = 0;
+        var paused = new IdleUpdateCheck(() => true, async token =>
+        {
+            if (++started != 1) return;
+            var active = new TaskCompletionSource();
+            token.Register(() => active.TrySetCanceled(token));
+            await active.Task;
+        }, _ => failures++, closing.Token, Delay);
+        paused.Start(TimeSpan.Zero);
+        ticks.Dequeue().SetResult();
+        paused.CheckSoon();
+        Require(started == 1 && ticks.Count == 0, "A second check overlapped the first.");
+        paused.PauseActive();
+        Require(intervals.Last() == IdleUpdateCheck.WhenBusy, "Cancelled check was lost.");
+        ticks.Dequeue().SetResult();
+        Require(started == 2 && failures == 2, "Cancelled check did not retry.");
+        closing.Cancel();
+        Console.WriteLine("PASS busy, offline, cancellation, backoff, recovery, deduplication and shutdown.");
+    }
+
+    private static async Task CheckFeedAsync(string root)
+    {
+        Require(StudioRelease.Newer("1.9.0-beta.10", "1.9.0-beta.9") &&
+            StudioRelease.Newer("1.9.0", "1.9.0-beta.10") && !StudioRelease.Newer("2.0.0-beta.1", "1.9.0") &&
+            !StudioRelease.Newer("1.9.0-beta.9", "1.9.0-beta.10") && !StudioRelease.Newer("../file", "1.0.0"),
+            "Studio version ordering failed.");
+        byte[] list = """[{"tag_name":"studio-v1.9.0-beta.35","draft":true,"prerelease":true},{"tag_name":"studio-v1.9.0-beta.11","draft":false,"prerelease":true},{"tag_name":"studio-v1.9.0-beta.9","draft":false,"prerelease":true}]"""u8.ToArray();
+        var fake = new TestFeed { Data = { [ReleaseFeed.Index] = list } };
+        using var http = new HttpClient(fake);
+        var client = new ReleaseFeed(http);
+        Require(await client.FindAsync("1.9.0-beta.8", default) == "1.9.0-beta.11", "Wrong release chosen.");
+        Require(await client.FindAsync("1.9.0-beta.11", default) is null, "Downgrade offered.");
+        string asset = "https://github.com/tuckthomas/accessrelay-studio/releases/download/studio-v1.9.0-beta.11/" + StudioRelease.Descriptor;
+        fake.Data[asset] = Encoding.ASCII.GetBytes("AccessRelayStudio-win-x64-v1\n1.9.0-beta.11\n13\n" +
+            new string('0', 64) + "\n" + Convert.ToBase64String(new byte[64]) + "\n");
+        await Throws<InvalidDataException>(() => client.DownloadReleaseAsync("1.9.0-beta.11", root, default));
+        Require(fake.Requests.Last() == asset && !File.Exists(Path.Combine(root, StudioRelease.Archive)), "Untrusted metadata reached package download.");
+        fake.Redirect = new Uri("https://example.org/other");
+        await Throws<InvalidDataException>(() => client.FindAsync("1.9.0-beta.8", default));
+        int count = fake.Requests.Count;
+        File.WriteAllText(Path.Combine(root, StudioRelease.Worker), "fixture");
+        using var isolated = new StudioUpdateService(root, "1.9.0-beta.8", true, () => { }, http);
+        await isolated.CheckAsync(default);
+        Require(!isolated.Enabled && fake.Requests.Count == count, "Test sessions attempted a self-update.");
+        Console.WriteLine("PASS channel ordering, draft filtering, signature rejection, redirects and isolated launches.");
+    }
+
+    private static void CheckArchivePaths(string root)
+    {
+        foreach (var name in new[] { "../app.dll", "C:/file", "/file", "path\\file", "app.dll:stream", "a//b",
+            "NUL.txt", "dir./a", "InstalledPacks/file", "VirtualMicrophone/AccessRelay.VirtualMicUsbId.txt",
+            "CudaRuntime/foo", "NeuralVoice/x", "TrainingData/take", ".studio-update/x" })
+        {
+            try { InstallTransaction.Destination(root, name); }
+            catch (InvalidDataException) { continue; }
+            throw new Exception("Unexpected release path accepted: " + name);
+        }
+        Require(InstallTransaction.Destination(root, "DesktopUi/index.html") == Path.Combine(root, "DesktopUi", "index.html"),
+            "Valid resource rejected.");
+        Console.WriteLine("PASS updater path containment and local data protection.");
+    }
+}
+
+internal sealed class TestFeed : HttpMessageHandler
+{
+    internal Dictionary<string, byte[]> Data { get; } = [];
+    internal List<string> Requests { get; } = [];
+    internal Uri? Redirect;
+    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        string url = request.RequestUri!.AbsoluteUri;
+        Requests.Add(url);
+        if (Redirect is not null)
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Redirect) { Headers = { Location = Redirect } });
+        if (!Data.TryGetValue(url, out var bytes)) throw new HttpRequestException("Unexpected download.");
+        return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(bytes) });
+    }
+}

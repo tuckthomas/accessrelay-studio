@@ -60,8 +60,8 @@ public sealed partial class DesktopWindow : Window
     private string? _lastHomeStatus;
     private string _preparedPage = "workspace";
     private int _pageRequest;
-    private bool _marketplaceScheduled;
-    private CancellationTokenSource? _marketplaceDelay;
+    private IdleUpdateCheck? _addOnCheck, _studioCheck;
+    private StudioUpdateService? _studioUpdates;
 
     public DesktopWindow()
     {
@@ -219,7 +219,7 @@ public sealed partial class DesktopWindow : Window
 
     private async Task OpenNativeHomeAsync()
     {
-        CancelMarketplaceRefresh();
+        PauseBackgroundChecks();
         try
         {
             await PrepareControllerAsync();
@@ -419,7 +419,8 @@ public sealed partial class DesktopWindow : Window
                 using (BenchmarkTrace.Measure("service.voice"))
                     _voice ??= new DesktopVoiceService(AppWindow.Id, () => _runtime);
                 using (BenchmarkTrace.Measure("service.marketplace"))
-                    _marketplace ??= new DesktopMarketplaceService(_controller, gamePlugins, RequireMarketplaceIdle);
+                    _marketplace ??= new DesktopMarketplaceService(_controller, gamePlugins, RequireMarketplaceIdle,
+                        offline: DesktopEnvironment.IsVerification && Environment.GetCommandLineArgs().Contains("--ui-offline", StringComparer.Ordinal));
                 PrepareVision();
                 using (BenchmarkTrace.Measure("service.assistant"))
                     _assistant ??= new DesktopAssistantService(AppWindow.Id, DispatcherQueue, _controller, _vision!, _voice,
@@ -522,9 +523,10 @@ public sealed partial class DesktopWindow : Window
             if (method is "controller.profileSelect" or "controller.profileCreate" or "controller.profileDuplicate"
                 or "controller.profileDelete" or "controller.profileImport" or "controller.packImport"
                 or "controller.packCreateSetup" or "controller.outputStart" or "controller.scriptsSet"
+                or "controller.recordStart" or "controller.trainerStart" or "voice.start" or "vision.diagnosticStart"
                 or "vision.xboxConnect" or "vision.start" or "vision.recordStart" or "vision.trainingStart"
                 or "vision.profileSelect" or "vision.profileDuplicate" or "vision.profileDelete" or "app.stopAll")
-                CancelMarketplaceRefresh();
+                PauseBackgroundChecks();
             if (method.StartsWith("controller.", StringComparison.Ordinal)) result = await _controller!.InvokeAsync(method[11..], parameters);
             else if (method.StartsWith("vision.", StringComparison.Ordinal)) result = await _vision!.InvokeAsync(method[7..], parameters);
             else if (method.StartsWith("voice.", StringComparison.Ordinal))
@@ -559,12 +561,21 @@ public sealed partial class DesktopWindow : Window
         if (method.StartsWith("app.marketplace.", StringComparison.Ordinal))
         {
             try { return await (_marketplace ?? throw new InvalidOperationException("Marketplace is unavailable.")).InvokeAsync(method[16..], args); }
+            catch when (method == "app.marketplace.refresh")
+            {
+                _addOnCheck?.RetryLater();
+                throw;
+            }
             finally { await RestoreVisiblePackHistoryAsync(); }
         }
         if (method.StartsWith("app.assistant", StringComparison.Ordinal))
             return await (_assistant ?? throw new InvalidOperationException("The assistant adapter is unavailable.")).InvokeAsync(method[4..], args);
         switch (method)
         {
+            case "app.checkStudioUpdate":
+                _studioUpdates?.Queue();
+                _studioCheck?.CheckSoon();
+                return null;
             case "app.firstFrame":
                 if (_ready && !_existingProfile && _newProfileFrame == 0)
                     _newProfileFrame = Stopwatch.GetTimestamp();
@@ -582,11 +593,7 @@ public sealed partial class DesktopWindow : Window
                     await _controller!.EnsureHistoryAsync(_lifetime.Token);
                 }
                 _ready = true; DesktopLoading.Visibility = Visibility.Collapsed; UpdatePresentation();
-                if (!_marketplaceScheduled && !DesktopEnvironment.IsVerification)
-                {
-                    _marketplaceScheduled = true;
-                    _ = RefreshMarketplaceOnLaunchAsync();
-                }
+                StartUpdateChecks();
                 return Snapshot(full: !home);
             case "app.benchmark" when DesktopEnvironment.IsVerification && BenchmarkTrace.Enabled:
                 // Never accept arbitrary trace messages, key values or UI content.
@@ -692,6 +699,7 @@ public sealed partial class DesktopWindow : Window
     {
         if (!full && _preparedPage == "workspace") return new
         {
+            addOnUpdates = _marketplace?.UpdateSummary(), studioUpdate = _studioUpdates?.State(),
             version = BuildInfo.Version, preparedPage = "workspace",
             controller = _controller!.HomeState(), voice = _voice!.GetState(), vision = _vision!.HomeState(),
             settings = new { nativeHome = _nativeHome is not null, startupError = _startupError, resourceMonitoringEnabled = _resourceMonitoringEnabled,
@@ -701,6 +709,7 @@ public sealed partial class DesktopWindow : Window
         };
         return new
         {
+            addOnUpdates = _marketplace?.UpdateSummary(), studioUpdate = _studioUpdates?.State(),
             version = BuildInfo.Version, preparedPage = _preparedPage,
             controller = _controller!.GetState(), vision = _vision!.GetState(), voice = _voice!.GetState(), marketplace = _marketplace!.GetState(), gamePlugins = _gamePlugins!.Presentations,
             settings = new { xboxCpuConversion = _vision!.XboxCpuConversion, driverAvailable = VirtualMicDriver.IsAvailable, buildFolder = AppContext.BaseDirectory, appDirectory = AppContext.BaseDirectory,
@@ -725,9 +734,10 @@ public sealed partial class DesktopWindow : Window
         catch (Exception error) { Trace.TraceError("Desktop snapshot: {0}", error.Message); }
     }
 
-    private void CancelMarketplaceRefresh()
+    private void PauseBackgroundChecks()
     {
-        _marketplaceDelay?.Cancel();
+        _addOnCheck?.PauseActive();
+        _studioCheck?.PauseActive();
         _marketplace?.CancelRefresh();
     }
 
@@ -742,25 +752,36 @@ public sealed partial class DesktopWindow : Window
         !_closing && _preparedPage is "controller" or "training" or "gameAddon"
             ? _controller!.EnsureHistoryAsync(_lifetime.Token) : Task.CompletedTask;
 
-    private async Task RefreshMarketplaceOnLaunchAsync()
+    private bool IdleForUpdates()
     {
-        if (_closing || _marketplace is null || DesktopEnvironment.IsVerification) return;
-        using var delay = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
-        _marketplaceDelay = delay;
-        try
+        if (_closing || !_ready || _nativeHome?.Visible == true || _vision?.AssistantBusy == true ||
+            _controller?.CanCheckUpdates != true ||
+            _marketplace?.Busy != false || _voice?.BusyForUpdates == true) return false;
+        try { RequireMarketplaceIdle(); return true; }
+        catch (InvalidOperationException) { return false; }
+    }
+
+    private void StartUpdateChecks()
+    {
+        if (_studioUpdates is not null || _marketplace is null) return;
+        _studioUpdates = new StudioUpdateService(AppContext.BaseDirectory, BuildInfo.Version,
+            DesktopEnvironment.IsVerification, PublishSnapshot);
+        if (DesktopEnvironment.IsVerification) return;
+
+        _addOnCheck = new IdleUpdateCheck(IdleForUpdates, async token =>
         {
-            await Task.Delay(TimeSpan.FromSeconds(5), delay.Token);
-            if (_closing || !_ready || _vision?.AssistantBusy == true || _runtime?.HasOutput == true) return;
-            RequireMarketplaceIdle();
-            if (await _marketplace.RefreshAndUpdateInstalledAsync() && !_closing && _ready)
-            {
-                await RestoreVisiblePackHistoryAsync();
-                if (!_closing) PublishSnapshot();
-            }
-        }
-        catch (OperationCanceledException) when (delay.IsCancellationRequested) { }
-        catch (Exception error) { Trace.TraceInformation("Marketplace background check: {0}", error.Message); }
-        finally { if (_marketplaceDelay == delay) _marketplaceDelay = null; }
+            await _marketplace.CheckInstalledAsync(token);
+            PublishSnapshot();
+        }, error =>
+        {
+            Trace.TraceInformation("Add-on check: {0}", error.GetType().Name);
+            PublishSnapshot();
+        }, _lifetime.Token);
+        _addOnCheck.Start(TimeSpan.FromSeconds(5));
+
+        if (!_studioUpdates.Enabled) return;
+        _studioCheck = new IdleUpdateCheck(IdleForUpdates, _studioUpdates.CheckAsync, _studioUpdates.Failed, _lifetime.Token);
+        _studioCheck.Start(TimeSpan.FromSeconds(10));
     }
 
     private void PublishStatus()
@@ -873,8 +894,7 @@ public sealed partial class DesktopWindow : Window
 
     private void ShowError(string message, string? category = "startup")
     {
-        CancelMarketplaceRefresh();
-        _marketplaceScheduled = false;
+        PauseBackgroundChecks();
         if (category != null) RecordFailure(category);
         _resourcePanelVisible = false;
         _ready = false;
@@ -1100,6 +1120,9 @@ public sealed partial class DesktopWindow : Window
             }
             using (BenchmarkTrace.Measure("close.performance")) Cleanup(() => _performance.Dispose());
             await browserClosed;
+            // A declined unsaved-work prompt never reaches this point. The helper waits for process exit.
+            Cleanup(() => _studioUpdates?.ApplyAfterExit());
+            Cleanup(() => _studioUpdates?.Dispose());
             _allowClose = true; Close();
         }
     }

@@ -140,6 +140,9 @@ svg { flex-shrink: 0; }
 .tab-count { background: var(--neutral-bg); font-size: 14px; border-radius: 5px; padding: 0 6px; }
 .notice { border: 1px solid var(--line); background: var(--notice-bg); color: var(--notice-ink); display: flex; gap: 11px; padding: 13px 15px; border-radius: 10px; font-size: 14px; align-items: flex-start; }
 .notice svg { margin-top: 2px; }
+.update-notice { margin-bottom: 16px; }
+.update-notice .notice { align-items: center; }
+.update-notice .row { flex-wrap: wrap; }
 .notice strong { display: block; margin-bottom: 2px; }
 .notice-warning { background: var(--warning-bg); border-color: var(--warning); color: var(--warning); }
 .notice-danger { background: var(--danger-bg); border-color: var(--danger); color: var(--danger); }

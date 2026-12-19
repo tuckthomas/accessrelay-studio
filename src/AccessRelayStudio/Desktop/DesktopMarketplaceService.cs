@@ -6,15 +6,26 @@ using EliteScriptStudio.Core;
 
 namespace EliteScriptStudio.Desktop;
 
-internal sealed class DesktopMarketplaceService(DesktopControllerService controller, InstalledGamePlugins visionPlugins, Action? requirePluginIdle = null) : IDisposable
+internal interface IMarketplaceInstallation
 {
-    private readonly HttpClient _http = new(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(30) };
+    bool HasMarketplacePack(string id, string version, string hash);
+    GamePackDefinition? InstalledMarketplacePack(string id);
+    Task ImportMarketplacePackAsync(string path, MarketplaceEntry entry, InstalledGamePlugins plugins, Action? requireIdle,
+        CancellationToken cancellation);
+    Task RefreshInstalledPacksAsync(InstalledGamePlugins plugins, Action? requireIdle, CancellationToken cancellation,
+        (string Id, string Version)? changed = null);
+}
+
+internal sealed class DesktopMarketplaceService(IMarketplaceInstallation controller, InstalledGamePlugins visionPlugins,
+    Action? requirePluginIdle = null, bool offline = false, HttpClient? http = null) : IDisposable
+{
+    private readonly HttpClient _http = http ?? new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(30) };
     private readonly CancellationTokenSource _stop = new();
     private readonly ConcurrentDictionary<string, (byte[] Bytes, string ContentType)> _covers = new(StringComparer.OrdinalIgnoreCase);
     private readonly object _taskGate = new();
     private MarketplaceCatalog? _catalog;
-    private string? _statusMessage;
-    private Task<bool>? _refreshTask;
+    private bool _retryPending;
+    private Task? _refreshTask;
     private CancellationTokenSource? _refreshCancellation;
 
     internal void CancelRefresh()
@@ -23,19 +34,35 @@ internal sealed class DesktopMarketplaceService(DesktopControllerService control
     }
     private bool _installing;
 
-    internal object GetState() => new { repositoryUrl = MarketplaceClient.RepositoryUrl, loaded = _catalog is not null, statusMessage = _statusMessage,
+    internal bool Busy => _installing || _refreshTask is { IsCompleted: false };
+
+    private static bool IsUpdate(MarketplaceEntry entry, GamePackDefinition? installed) =>
+        installed is not null && GamePackVersions.Order.Compare(entry.Version, installed.Manifest.Version) > 0;
+
+    internal object? UpdateSummary()
+    {
+        if (_catalog is null) return null;
+        var offers = _catalog.Entries.Where(e => IsUpdate(e, controller.InstalledMarketplacePack(e.Id)))
+            .OrderBy(e => e.Id, StringComparer.Ordinal).ToArray();
+        if (offers.Length == 0) return null;
+        // Keep Home compact. Include the name only when it identifies the entire update.
+        var key = Convert.ToHexStringLower(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(string.Concat(offers.Select(e => e.ManifestSha256)))));
+        return new { count = offers.Length, key, name = offers.Length == 1 ? offers[0].Name : null };
+    }
+
+    internal object GetState() => new { repositoryUrl = MarketplaceClient.RepositoryUrl, loaded = _catalog is not null,
+        retryPending = _retryPending,
         entries = (_catalog?.Entries ?? []).Select(entry =>
         {
-            bool exactInstalled = controller.HasMarketplacePack(entry.Id, entry.Version, entry.ManifestSha256);
             var installedPack = controller.InstalledMarketplacePack(entry.Id);
-            bool installed = exactInstalled || installedPack is not null;
-            bool updateAvailable = installedPack is not null && !exactInstalled && GamePackVersions.Order.Compare(entry.Version, installedPack.Manifest.Version) >= 0;
+            bool installed = installedPack is not null;
+            bool updateAvailable = IsUpdate(entry, installedPack);
             string? coverKey = !string.IsNullOrEmpty(entry.CoverSha256) && _covers.ContainsKey(entry.CoverSha256)
                 ? entry.CoverSha256
                 : installed && visionPlugins.HasCover(entry.Id, installedPack?.Manifest.Version ?? entry.Version)
                     ? $"{entry.Id}/{installedPack?.Manifest.Version ?? entry.Version}" : null;
             return new { entry.Id, entry.Name, entry.Description, entry.Author, entry.Version,
-                entry.Kind, entry.GameId, entry.License, entry.Tags, entry.NativeCode,
+                entry.Kind, entry.GameId, entry.License, entry.Tags, entry.NativeCode, entry.ManifestSha256,
                 installed, installedVersion = installedPack?.Manifest.Version, updateAvailable,
                 coverUrl = coverKey is null ? null : "https://media.accessrelay.test/marketplace/cover/" + coverKey,
                 trainingPluginId = entry.Kind == "training-plugin" && installed
@@ -52,19 +79,21 @@ internal sealed class DesktopMarketplaceService(DesktopControllerService control
         return null;
     }
 
-    internal async Task<bool> RefreshAndUpdateInstalledAsync()
+    internal async Task CheckInstalledAsync(CancellationToken cancellation)
     {
-        if (_stop.IsCancellationRequested) return false;
-        Task<bool> task;
+        cancellation.ThrowIfCancellationRequested();
+        using var pause = cancellation.Register(CancelRefresh);
+        await RefreshAsync(checkInstalled: false);
+    }
+
+    private Task RefreshAsync(bool checkInstalled)
+    {
         lock (_taskGate)
         {
-            if (_installing) return false;
-            task = _refreshTask is { IsCompleted: false } existing
-                ? existing
-                : (_refreshTask = RunRefreshTaskAsync());
+            if (_installing) throw new InvalidOperationException("A marketplace installation is running.");
+            if (_refreshTask is { IsCompleted: false }) return _refreshTask;
+            return _refreshTask = RunRefreshTaskAsync(checkInstalled);
         }
-        try { return await task; }
-        catch { return false; }
     }
 
     internal async Task<object?> InvokeAsync(string action, JsonElement args)
@@ -78,21 +107,13 @@ internal sealed class DesktopMarketplaceService(DesktopControllerService control
         }
         if (action == "refresh")
         {
-            Task<bool> task;
-            lock (_taskGate)
-            {
-                if (_installing) throw new InvalidOperationException("A marketplace operation is already running.");
-                task = _refreshTask is { IsCompleted: false } existing
-                    ? existing
-                    : (_refreshTask = RunRefreshTaskAsync(checkInstalled: true));
-            }
-            await task;
+            await RefreshAsync(checkInstalled: true);
             return GetState();
         }
         if (action != "install") throw new InvalidDataException("Unknown marketplace action.");
 
-        // If startup/mount refresh is currently running, wait for it so auto-update and explicit install never collide.
-        Task<bool>? pendingRefresh;
+        // A check can only discover updates. Installing always requires a separate, explicit selection.
+        Task? pendingRefresh;
         lock (_taskGate)
         {
             pendingRefresh = _refreshTask is { IsCompleted: false } running ? running : null;
@@ -114,6 +135,12 @@ internal sealed class DesktopMarketplaceService(DesktopControllerService control
             string id = args.Text("id"), version = args.Text("version");
             var entry = _catalog?.Entries.FirstOrDefault(item => item.Id == id && item.Version == version)
                 ?? throw new InvalidOperationException("Refresh the marketplace and choose a listed package.");
+            if (!string.Equals(args.Text("manifestSha256"), entry.ManifestSha256, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("The listing changed. Review the add-on and select it again.");
+            var installed = controller.InstalledMarketplacePack(entry.Id);
+            if (installed is not null && !IsUpdate(entry, installed)
+                && !controller.HasMarketplacePack(entry.Id, entry.Version, entry.ManifestSha256))
+                throw new InvalidOperationException("A newer or different package is already installed. Refresh Add-Ons.");
             if (controller.HasMarketplacePack(entry.Id, entry.Version, entry.ManifestSha256))
             {
                 requirePluginIdle?.Invoke();
@@ -121,7 +148,6 @@ internal sealed class DesktopMarketplaceService(DesktopControllerService control
                 if (controller.HasMarketplacePack(entry.Id, entry.Version, entry.ManifestSha256))
                     return GetState();
             }
-            _statusMessage = null;
             await InstallEntryAsync(client, entry, _stop.Token);
             return GetState();
         }
@@ -131,7 +157,7 @@ internal sealed class DesktopMarketplaceService(DesktopControllerService control
         }
     }
 
-    private async Task<bool> RunRefreshTaskAsync(bool checkInstalled = false)
+    private async Task RunRefreshTaskAsync(bool checkInstalled)
     {
         using var refresh = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
         _refreshCancellation = refresh;
@@ -140,41 +166,28 @@ internal sealed class DesktopMarketplaceService(DesktopControllerService control
             if (checkInstalled)
                 await controller.RefreshInstalledPacksAsync(visionPlugins, requirePluginIdle, refresh.Token);
             refresh.Token.ThrowIfCancellationRequested();
-            if (DesktopEnvironment.IsVerification && Environment.GetCommandLineArgs().Contains("--ui-offline", StringComparer.Ordinal))
+            if (offline)
                 throw new HttpRequestException("The marketplace is offline. Check your connection and try refreshing again.");
-            return await RefreshCoreAsync(new MarketplaceClient(_http), refresh.Token);
+            var client = new MarketplaceClient(_http);
+            var catalog = await client.ReadAsync(refresh.Token);
+            refresh.Token.ThrowIfCancellationRequested();
+            // A catalog can retain multiple versions. Only offer the newest per package.
+            var latest = catalog with { Entries = catalog.Entries.GroupBy(e => e.Id)
+                .Select(group => group.OrderByDescending(e => e.Version, GamePackVersions.Order).First()).ToArray() };
+            await CacheCoversAsync(client, latest, refresh.Token);
+            refresh.Token.ThrowIfCancellationRequested();
+            _catalog = latest;
+            _retryPending = false;
+        }
+        catch
+        {
+            _retryPending = true;
+            throw;
         }
         finally
         {
             lock (_taskGate) { _refreshTask = null; _refreshCancellation = null; }
         }
-    }
-
-    private async Task<bool> RefreshCoreAsync(MarketplaceClient client, CancellationToken cancellation)
-    {
-        var catalog = await client.ReadAsync(cancellation);
-        cancellation.ThrowIfCancellationRequested();
-        await CacheCoversAsync(client, catalog, cancellation);
-        cancellation.ThrowIfCancellationRequested();
-        _catalog = catalog;
-        var updated = new List<string>();
-        foreach (var entry in catalog.Entries)
-        {
-            cancellation.ThrowIfCancellationRequested();
-            var installedPack = controller.InstalledMarketplacePack(entry.Id);
-            if (installedPack is null) continue;
-            if (controller.HasMarketplacePack(entry.Id, entry.Version, entry.ManifestSha256)) continue;
-            if (GamePackVersions.Order.Compare(entry.Version, installedPack.Manifest.Version) < 0) continue;
-            try
-            {
-                await InstallEntryAsync(client, entry, cancellation);
-                updated.Add($"{entry.Name} ({entry.Version})");
-            }
-            catch (OperationCanceledException) { break; }
-            catch (Exception) { /* Leave updateAvailable flagged so user can retry when idle. */ }
-        }
-        if (updated.Count != 0) _statusMessage = "Updated add-on: " + string.Join(", ", updated) + ".";
-        return updated.Count != 0;
     }
 
     private async Task InstallEntryAsync(MarketplaceClient client, MarketplaceEntry entry, CancellationToken cancellation)

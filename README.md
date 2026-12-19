@@ -21,6 +21,13 @@ boundaries. WinUI supplies the small native shell; React owns the application sc
 
 Use the [offline Windows x64 setup](docs/windows-setup.md) to install the desktop app without developer tools. [Switch access and Narrator](docs/assistive-input.md) describes how to move through Studio and recover focus.
 
+### Updates
+
+- **Studio** checks [Windows releases](https://github.com/tuckthomas/accessrelay-studio/releases) while idle. It downloads a signed update in the background and applies it after you close Studio. Check progress under **Settings → Studio updates**. The first build with this updater is **1.9.0-beta.54**.
+- **Add-ons** require your approval. Choose **Review updates** when Studio notifies you, or open **Add-Ons**. Update one add-on or select several. Choosing **Later** keeps your current versions. If Studio is busy or offline, it will retry the check.
+
+See [Windows update and recovery instructions](docs/windows-updates.md) and [add-on version handling](docs/marketplace.md).
+
 ## Build on Windows
 
 Use Windows 11 x64 with the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0), Node.js 24 or newer supported by Vite, and pnpm 11. From the repository root in PowerShell, build the local interface, publish the app and open its complete output folder. These frontend development tools are not installed as application runtime dependencies.
@@ -51,7 +58,7 @@ Install [optional voice models](docs/voice-models.md) into the publish folder wh
 
 ### Upgrading an existing setup
 
-Update installed add-ons in **Add-Ons** when upgrading Studio. Older packages can load without providing the newer feedback and replay practice services. Install the current package to use those features. Saved profiles and recordings stay local. Keep older versions used by linked controller profiles. Retuning checks the saved version and manifest hash. A saved standalone Lua recording still plays without an installed add-on.
+Some add-ons provide automatic feedback and guided replay only in their latest versions. Review the available updates in **Add-Ons** to enable those features. Saved profiles and recordings stay local. Keep older versions used by linked controller profiles. Retuning checks the saved version and manifest hash. A saved standalone Lua recording still plays without an installed add-on.
 
 The desktop host uses a local command bridge and bounded status updates. Preview images use a separate intercepted local resource origin; no listening HTTP server is created. Opening or switching workspaces never starts capture, microphone processing, scripts or virtual output. Hiding preview presentation leaves explicitly started backend work running.
 

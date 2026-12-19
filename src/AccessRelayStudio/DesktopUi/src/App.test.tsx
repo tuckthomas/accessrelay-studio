@@ -289,3 +289,32 @@ describe('semantic hardware and model announcements', () => {
     expect(screen.getAllByRole('alert').every(element => element.hasAttribute('data-status-announcer') || element.closest('[data-status-announcer]'))).toBe(true);
   });
 });
+
+it('notifies without navigating or installing, remembers Later and reopens for a changed set', async () => {
+  state.addOnUpdates = { count: 1, key: 'first' };
+  render(<App />);
+  await screen.findByText('One add-on update is available.');
+  fireEvent.click(screen.getByRole('button', { name: 'Later' }));
+  emit({ type: 'snapshot', state: structuredClone(state) });
+  expect(screen.queryByRole('button', { name: 'Review updates' })).toBeNull();
+  state.addOnUpdates = { count: 2, key: 'second' };
+  state.marketplace = { loaded: true, entries: [] };
+  emit({ type: 'snapshot', state });
+  expect(screen.getByText('2 add-on updates are available.')).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Review updates' }));
+  await screen.findByRole('heading', { name: 'Add-Ons' });
+  expect(harness.command.mock.calls.some(([m]) => m === 'app.marketplace.install')).toBe(false);
+});
+
+it('shows a ready Studio update without interrupting the workspace and checks again from Settings', async () => {
+  state.studioUpdate = { phase: 'ready', version: '2.0.1', message: 'Studio 2.0.1 will install after you close Studio.' };
+  render(<App />);
+  await screen.findByText(/Studio 2.0.1 will install/);
+  fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
+  expect(screen.queryByText(/Studio 2.0.1 will install/)).toBeNull();
+  state.studioUpdate = { phase: 'current', message: 'Studio is up to date.' };
+  emit({ type: 'snapshot', state });
+  fireEvent.click(screen.getByRole('button', { name: 'Settings', exact: true }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Check for Studio updates' }));
+  expect(harness.command.mock.calls.some(([m]) => m === 'app.checkStudioUpdate')).toBe(true);
+});

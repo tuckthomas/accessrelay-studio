@@ -42,6 +42,14 @@ export function SettingsPage({ state, command, openSwitchNavigation }: PageProps
       <Button onClick={openSwitchNavigation}>Switch navigation</Button>
     </Card>
     <DiagnosticsPanel command={command} />
+    {state.studioUpdate && <Card title="Studio updates" description="Studio checks for signed Windows releases automatically. Updates install after you close Studio.">
+      <div className="stack">
+        <Notice tone={state.studioUpdate.phase === 'retry' ? 'warning' : 'info'}>{state.studioUpdate.message}</Notice>
+        <div className="row"><Button onClick={() => void command('checkStudioUpdate').catch(() => {})}
+          disabled={['checking', 'downloading', 'ready', 'disabled'].includes(state.studioUpdate.phase)}>
+          <Icon name="refresh" size={16} />Check for Studio updates</Button></div>
+      </div>
+    </Card>}
     <Card title="About this Studio" description="A local workspace for controller input, gameplay capture and voice.">
       <div className="detail-list"><div className="detail-line"><span>Installed build</span><strong>{state.version || 'Local build'}</strong></div>
         <div className="detail-line"><span>Platform</span><span>{state.platform || 'Windows x64'}</span></div>

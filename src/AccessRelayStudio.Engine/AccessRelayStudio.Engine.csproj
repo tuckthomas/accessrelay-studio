@@ -13,6 +13,7 @@
     <InternalsVisibleTo Include="AccessRelayStudio.Application" />
     <InternalsVisibleTo Include="AccessRelayStudio" />
     <InternalsVisibleTo Include="Verification" />
+    <InternalsVisibleTo Include="AccessRelay.UpdateVerification" />
     <InternalsVisibleTo Include="WindowsVerification" />
     <InternalsVisibleTo Include="VisionModelVerification" />
     <InternalsVisibleTo Include="DesktopEvidenceVerification" />

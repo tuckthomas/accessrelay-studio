@@ -15,7 +15,7 @@ if ([Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes((Join-Path $root 'A
     throw 'A local playback fixture runtime must not be distributed as Studio.'
 }
 $required = @(
-    'AccessRelayStudio.exe', 'AccessRelayStudio.dll', 'AccessRelayStudio.Engine.dll',
+    'AccessRelayStudio.exe', 'AccessRelayUpdater.exe', 'AccessRelayStudio.dll', 'AccessRelayStudio.Engine.dll',
     'AccessRelayStudio.Application.dll', 'AccessRelayStudio.Runtime.dll',
     'DesktopUi/index.html', 'DesktopUi/preferences.html', 'DesktopUi/brand.png',
     'Scene/Viewer/index.html', 'Scene/Viewer/viewer.bundle.js', 'Scene/Viewer/viewer.css',

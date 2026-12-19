@@ -16,16 +16,6 @@ $repository = Split-Path -Parent $PSScriptRoot
 if ((Test-Path -LiteralPath $output) -or $output.StartsWith("$source\", 'OrdinalIgnoreCase') -or
     $cache.StartsWith("$source\", 'OrdinalIgnoreCase') -or $cache -eq $source -or $cache -eq $output -or
     $cache.StartsWith("$output\", 'OrdinalIgnoreCase')) { throw 'Choose separate paths and a new output folder.' }
-foreach ($item in 'InstalledPacks','TrainingResults','TrainingData','ControllerProfiles','NeuralVoice','Narration','CudaRuntime',
-    'RemotePlay\GStreamer','WebCache','Fixtures','Diagnostics','Profiles','Preferences') {
-    if (Test-Path -LiteralPath (Join-Path $source $item)) { throw 'Use a fresh publish, without installed add-ons, fixtures or user data.' }
-}
-foreach ($item in 'AccessRelayStudio.exe','AccessRelayStudio.dll','AccessRelayStudio.Runtime.dll','DesktopUi\index.html',
-    'WebView2Loader.dll','Microsoft.WindowsAppRuntime.dll','Microsoft.UI.Xaml.dll','coreclr.dll','Mcp\AccessRelayStudio.Mcp.exe') {
-    if (!(Test-Path -LiteralPath (Join-Path $source $item) -PathType Leaf)) { throw "Incomplete Windows release. Missing $item." }
-}
-$files = @(Get-ChildItem -LiteralPath $source -Force -Recurse)
-if ($files | Where-Object { $_.Attributes -band [IO.FileAttributes]::ReparsePoint }) { throw 'Do not package links.' }
 $web = 'MicrosoftEdgeWebView2RuntimeInstallerX64.exe'
 $vc = 'vc_redist.x64.exe'
 $gst = 'gstreamer-1.0-msvc-x86_64-1.26.10.msi'
@@ -36,6 +26,9 @@ $urls = @{
 }
 $null = [IO.Directory]::CreateDirectory($cache)
 $null = [IO.Directory]::CreateDirectory($output)
+$archive = Join-Path $output 'Studio.zip'
+& (Join-Path $PSScriptRoot 'New-StudioPayload.ps1') -Release $source -Archive $archive
+$studioHash = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash
 $hashes = @{}
 foreach ($name in $web,$vc,$gst) {
     $file = Join-Path $cache $name
@@ -61,21 +54,6 @@ foreach ($name in $web,$vc,$gst) {
     }
 }
 
-$archive = Join-Path $output 'Studio.zip'
-$zip = [IO.Compression.ZipFile]::Open($archive, [IO.Compression.ZipArchiveMode]::Create)
-try {
-    foreach ($file in $files | Where-Object { !$_.PSIsContainer } | Sort-Object FullName) {
-        $relative = [IO.Path]::GetRelativePath($source, $file.FullName).Replace('\','/')
-        if ($file.Extension -in '.pdb','.log','.key','.pfx','.user' -or
-            $relative -in 'diagnostics-contact.txt','VirtualMicrophone/AccessRelay.VirtualMicUsbId.txt') { continue }
-        $null = [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $file.FullName, $relative,
-            [IO.Compression.CompressionLevel]::Fastest)
-    }
-    foreach ($notice in 'LICENSE','THIRD-PARTY-NOTICES.md') {
-        $null = [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip,(Join-Path $repository $notice),"Notices/$notice")
-    }
-} finally { $zip.Dispose() }
-$studioHash = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash
 $project = Join-Path $repository 'tools\desktop\Setup\AccessRelayStudioSetup.csproj'
 $build = Join-Path $cache ('build-' + [guid]::NewGuid().ToString('N'))
 & dotnet build $project -c Release --nologo --artifacts-path $build -o "$build\installer" "-p:StudioHash=$studioHash" "-p:WebViewHash=$($hashes[$web])" "-p:VisualCppHash=$($hashes[$vc])" "-p:GStreamerHash=$($hashes[$gst])"

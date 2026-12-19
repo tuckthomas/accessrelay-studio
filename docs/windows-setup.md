@@ -13,6 +13,10 @@ Studio installs for the current Windows user in a versioned directory under `%LO
 
 The clean package omits local support addresses, microphone USB identity, personal profiles, model weights, optional GPU dependencies and installed Marketplace add-ons. Reinstall desired add-ons from Add-Ons. To use a virtual controller or microphone, complete the separate signed driver setup in Settings. A virtual microphone also requires an authorized USB identity. Direct Xbox playback does not require a virtual controller.
 
+## Automatic updates
+
+Starting with 1.9.0-beta.54, the full Windows publish includes a separate updater. It installs signed releases in the same directory after a normal close. Your existing shortcut keeps working even when its folder name includes an earlier version. Use **Settings → About this Studio** to confirm the running build. See [update checks, recovery and release signing](windows-updates.md).
+
 ## Recovery
 
 If setup is cancelled, any prerequisites already installed remain available. To retry, open the same installer. If it reports a mismatched file, extract the complete package to a new directory. If the editor cannot load WebView2, the recovery window links to Microsoft and keeps Retry and Stop available. To remove this copy of Studio, close Studio, remove the matching version folder and remove its Start menu shortcut if it still points there. Keep shared runtimes and profile folders for other applications or versions.

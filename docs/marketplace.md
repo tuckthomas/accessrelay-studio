@@ -15,6 +15,12 @@ choices remain host settings.
 
 Open **Add-Ons**, select a listing, review its resources and choose **Install** or **Update**. Open the game card for its controls. Use **Controller → Plugins** for standalone controller packs. The [Marketplace source tree](https://github.com/tuckthomas/accessrelay-marketplace/tree/main/plugins) contains each implementation, including live feedback rules, preset timings and workflows.
 
-When upgrading Studio, update the installed package to get its current services. An older implementation can still open without supplying automated feedback or replay practice. A newer version is installed beside earlier versions. Keep the exact package version and manifest hash required by any linked controller profile. Replaying an already saved standalone script requires no package download.
+Studio checks for newer versions of installed packages in the background. The first check is scheduled about five seconds after the workspace opens. If playback, capture, training, voice or controller work is active, the check waits for an idle window. Failed checks retry with increasing delays, up to 16 minutes. A successful check repeats after six hours. **Refresh** also checks on demand.
+
+- **Review updates** opens the available updates. **Later** dismisses that set for this session. You can return to **Add-Ons** any time.
+- For one update, review the version and choose **Update to**. For multiple updates, check the packages you want or choose **Select all updates**, then **Update selected**. New listings stay uninstalled.
+- A refresh can download descriptions and cover art. Installing code requires a selection. Each selection includes the exact listing ID, version and manifest hash. If the listing changes, review it again. During a batch, Studio processes packages one at a time and names successes and failures separately.
+
+When upgrading Studio, review installed packages for any new services. An older implementation can still open without supplying automated feedback or replay practice. A newer version is installed beside earlier versions. Keep the exact package version and manifest hash required by any linked controller profile. Replaying an already saved standalone script requires no package download.
 
 A game package is never part of Studio’s source or publish output. The [ownership checks](installed-game-plugins.md#compatibility-and-enforcement) run in CI.

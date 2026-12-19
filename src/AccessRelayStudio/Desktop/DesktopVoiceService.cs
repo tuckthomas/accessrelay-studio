@@ -485,6 +485,7 @@ internal sealed class DesktopVoiceService : IDesktopModule
         ObjectDisposedException.ThrowIf(_disposed, this);
         if (_operation is not null) throw new InvalidOperationException("Finish or cancel the current voice operation first.");
     }
+    internal bool BusyForUpdates => _operation is not null || _session.Status.IsRunning;
     private void RequireStopped()
     {
         RequireIdle();

@@ -93,6 +93,8 @@ export function App() {
   const [status, setStatus] = useState<StudioStatus>({});
   const [error, setError] = useState('');
   const [bootError, setBootError] = useState('');
+  const [dismissedOffers, setDismissedOffers] = useState('');
+  const [dismissedStudio, setDismissedStudio] = useState('');
   const [closeRequested, setCloseRequested] = useState(false), [closing, setClosing] = useState(false);
   const navigate = useCallback((next: Page) => {
     if (next === page) return;
@@ -214,6 +216,18 @@ export function App() {
         </div>
       </header>
       <main className="app-main" id="main-content" aria-label={currentLabel} aria-busy={preparing && !openingError}><div className="content-width">
+        {state.studioUpdate?.phase === 'ready' && state.studioUpdate.version !== dismissedStudio &&
+          <div className="update-notice"><Notice tone="success"><div className="row">
+            <span>{state.studioUpdate.message}</span>
+            <Button onClick={() => setDismissedStudio(state.studioUpdate?.version ?? '')}>Dismiss</Button>
+          </div></Notice></div>}
+        {page !== 'marketplace' && state.addOnUpdates && state.addOnUpdates.key !== dismissedOffers &&
+          <div className="update-notice"><Notice><div className="row">
+            <span>{state.addOnUpdates.name ? 'An update is available for ' + state.addOnUpdates.name + '.'
+              : state.addOnUpdates.count === 1 ? 'One add-on update is available.' : state.addOnUpdates.count + ' add-on updates are available.'}</span>
+            <Button variant="primary" onClick={() => navigate('marketplace')}>Review updates</Button>
+            <Button onClick={() => setDismissedOffers(state.addOnUpdates?.key ?? '')}>Later</Button>
+          </div></Notice></div>}
         {preparing ? openingError ? <Notice tone="danger">{openingError}
           <Button onClick={() => retryOpening(value => value + 1)}>Try again</Button>
         </Notice> : <p role="status">Opening {currentLabel}…</p> : <>
@@ -241,7 +255,7 @@ export function App() {
             if (state.vision?.selectedPluginId !== pluginId) await visionCommand('pluginSelect', { id: pluginId });
             navigate('training');
           }} />}
-        {page === 'settings' && <SettingsPage state={{ ...state.settings, narrationStatus: status.narration, version: state.version, controller: state.controller }}
+        {page === 'settings' && <SettingsPage state={{ ...state.settings, studioUpdate: state.studioUpdate, narrationStatus: status.narration, version: state.version, controller: state.controller }}
           status={controllerStatus} command={appCommand} openSwitchNavigation={() => setNavigationRequest(value => value + 1)} />}
         </>}
       </div></main>

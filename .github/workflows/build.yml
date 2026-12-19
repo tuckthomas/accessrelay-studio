@@ -49,6 +49,8 @@ jobs:
         run: ./scripts/Build-DesktopUi.ps1
       - name: Publish the base app
         run: dotnet publish ./src/AccessRelayStudio/AccessRelayStudio.csproj -c Release -o ./artifacts/Run
+      - name: Check Studio update verification, idle retries and add-on selection
+        run: dotnet run --project ./tools/desktop/Updater/Verification/UpdateVerification.csproj -c Release
       - name: Build the experimental chooser outside the release
         run: dotnet publish ./tools/desktop/LaunchChooser/LaunchChooser.csproj -c Release -o ./artifacts/LaunchChooser
       - name: Build the desktop measurement tools outside the release

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { getGameMeta } from '../games';
-import { Button, Card, EmptyState, Field, Icon, Input, Notice, SectionHeader, Select, SelectOption } from '../ui';
+import { Button, Card, Checkbox, EmptyState, Field, Icon, Input, Notice, SectionHeader, Select, SelectOption } from '../ui';
 
 type Entry = {
   id: string;
@@ -15,6 +15,7 @@ type Entry = {
   installed: boolean;
   installedVersion?: string | null;
   updateAvailable?: boolean;
+  manifestSha256?: string;
   coverUrl?: string | null;
   trainingPluginId?: string;
   nativeCode?: boolean;
@@ -34,6 +35,9 @@ const shortKind: Record<Entry['kind'], string> = {
   plugin: 'Add-on',
   'training-plugin': 'Vision Add-On',
 };
+
+const offerKey = (entry: Entry) => [entry.id, entry.version, entry.manifestSha256].join('@');
+const selection = ({ id, version, manifestSha256 }: Entry) => ({ id, version, manifestSha256 });
 
 export function MarketplacePage({
   state,
@@ -58,8 +62,39 @@ export function MarketplacePage({
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const requested = useRef(false);
+  const [selected, setSelected] = useState<string[]>([]);
+  const [progress, setProgress] = useState('');
+  const updates = (catalog?.entries ?? []).filter((entry: Entry) => entry.installed && entry.updateAvailable) as Entry[];
+  const singleUpdate = updates.length === 1 ? updates[0] : null;
+  const chosen = updates.filter(entry => selected.includes(offerKey(entry)));
 
-  useEffect(() => { if (state?.loaded) setCatalog(state); }, [state]);
+  // Capture the reviewed set. A refresh cannot silently substitute a different manifest.
+  async function updateSelected() {
+    if (busy || !chosen.length) return;
+    setBusy('updates'); setError(''); setMessage('');
+    const updated: string[] = [], failures: string[] = [];
+    try {
+      for (const [index, entry] of chosen.entries()) {
+        setProgress('Updating ' + entry.name + ' (' + (index + 1) + ' of ' + chosen.length + ')…');
+        try {
+          const result = await command('install', selection(entry));
+          if (result?.entries) setCatalog(result);
+          updated.push(entry.name);
+          setSelected(current => current.filter(key => key !== offerKey(entry)));
+        } catch (reason) {
+          failures.push(entry.name + ' — ' + (reason instanceof Error ? reason.message : String(reason)));
+        }
+      }
+      if (updated.length) setMessage('Updated ' + updated.join(', ') + '.');
+      if (failures.length) setError('Could not update ' + failures.join('. '));
+    } finally {
+      setBusy(''); setProgress('');
+    }
+  }
+
+  useEffect(() => {
+    if (state?.loaded || state?.retryPending) setCatalog(state);
+  }, [state]);
 
   const openSource = (entry?: Entry) => {
     void command('sourceOpen', entry ? { id: entry.id, version: entry.version } : {}).catch(reason => setError(String(reason)));
@@ -74,7 +109,7 @@ export function MarketplacePage({
       if (result?.entries) setCatalog(result);
       if (action === 'install') {
         const entry = result?.entries?.find((item: Entry) => item.id === args.id);
-        setMessage(entry?.kind === 'training-plugin'
+        setMessage(updates.some(item => item.id === args.id) ? 'Updated ' + (entry?.name ?? args.id) + '.' : entry?.kind === 'training-plugin'
           ? 'Add-on installed. Open it from the game card below when ready.'
           : 'Package installed. Open Controller → Plugins to use controller scripts.');
       }
@@ -180,6 +215,44 @@ export function MarketplacePage({
       </>}
     />
 
+    {catalog?.retryPending && <Notice tone="warning">Studio will check again when it’s idle. You can also choose Refresh.</Notice>}
+    {singleUpdate && <Card title={singleUpdate.name + ' update'} description={'Installed ' + singleUpdate.installedVersion + ' · Available ' + singleUpdate.version}>
+      <div className="stack">
+        <p>{singleUpdate.description}</p>
+        {singleUpdate.nativeCode && <p className="subtle">This add-on runs with your Windows permissions.</p>}
+        <div className="row">
+          <Button variant="primary" busy={busy === singleUpdate.id} disabled={!!busy}
+            onClick={() => void run('install', selection(singleUpdate))}>
+            <Icon name="download" size={16} />Update to {singleUpdate.version}
+          </Button>
+          <Button onClick={() => openSource(singleUpdate)}>View update source</Button>
+        </div>
+      </div>
+    </Card>}
+    {updates.length > 1 && <Card title="Available updates" description="Choose the add-ons to update. The others will stay on their current versions.">
+      <div className="stack">
+        <label className="check-row">
+          <Checkbox checked={chosen.length === updates.length} disabled={!!busy}
+            onChange={event => setSelected(event.target.checked ? updates.map(offerKey) : [])} />
+          Select all updates
+        </label>
+        {updates.map(entry => {
+          const key = offerKey(entry);
+          return <label key={key} className="check-row">
+            <Checkbox disabled={!!busy} checked={selected.includes(key)} onChange={event => {
+              const checked = event.target.checked;
+              setSelected(current => checked ? [...current, key] : current.filter(item => item !== key));
+            }} />
+            <span>{entry.name} <span className="subtle">{entry.installedVersion} → {entry.version}</span></span>
+          </label>;
+        })}
+        {updates.some(entry => entry.nativeCode) && <p className="subtle">Native add-ons run with your Windows permissions. Review the source before updating.</p>}
+        <div className="row"><Button variant="primary" disabled={!!busy || !chosen.length} busy={busy === 'updates'}
+          onClick={() => void updateSelected()}><Icon name="download" size={16} />Update selected ({chosen.length})</Button></div>
+      </div>
+    </Card>}
+    {progress && <Notice>{progress}</Notice>}
+
     <div className="marketplace-filters">
       <Field label="Search">
         <Input type="search" placeholder="Search Add-Ons" value={query} onChange={event => setQuery(event.target.value)} />
@@ -242,14 +315,14 @@ export function MarketplacePage({
                               {(!single || entry.name !== meta.title) && <h3 title={entry.name}>{entry.name}</h3>}
                             </div>
                             <div className="game-addon-package-actions">
-                              {(!entry.installed || entry.updateAvailable) && (
+                              {!entry.installed && (
                                 <Button
-                                  variant={entry.updateAvailable ? 'secondary' : 'primary'}
+                                  variant="primary"
                                   disabled={!!busy}
                                   busy={busy === entry.id}
-                                  onClick={() => void run('install', { id: entry.id, version: entry.version })}
+                                  onClick={() => void run('install', selection(entry))}
                                 >
-                                  <Icon name="download" size={16} />{entry.updateAvailable ? `Update to ${entry.version}` : 'Install'}
+                                  <Icon name="download" size={16} />Install
                                 </Button>
                               )}
                               {!entry.localOnly && <Button variant="ghost" onClick={() => openSource(entry)}>
@@ -332,13 +405,13 @@ export function MarketplacePage({
                       </Button>
                     ) : (
                       <Button
-                        variant={entry.updateAvailable ? 'secondary' : 'primary'}
-                        disabled={!!busy || (entry.installed && !entry.updateAvailable)}
+                        variant="primary"
+                        disabled={!!busy || entry.installed}
                         busy={busy === entry.id}
-                        onClick={() => void run('install', { id: entry.id, version: entry.version })}
+                        onClick={() => void run('install', selection(entry))}
                       >
-                        <Icon name={entry.installed && !entry.updateAvailable ? 'check' : 'download'} size={17} />
-                        {entry.updateAvailable ? `Update to ${entry.version}` : entry.installed ? 'Installed' : 'Install'}
+                        <Icon name={entry.installed ? 'check' : 'download'} size={17} />
+                        {entry.installed ? 'Installed' : 'Install'}
                       </Button>
                     )}
                     <Button variant="ghost" onClick={() => openSource(entry)}>
