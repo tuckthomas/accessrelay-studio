@@ -3,6 +3,7 @@ import { desktop, isDesignPreview } from './api';
 import type { StudioState, StudioStatus } from './api';
 import { Button, DiscardDialog, Disclosure, Icon, Modal, NavItem, Notice, Toast, hasUnsavedChanges, subscribeUnsavedChanges } from './ui';
 import { WorkspacePage } from './pages/WorkspacePage';
+import { VisionPage as GameplayPage } from './pages/VisionPage';
 import type { GameAddonDescriptor } from './pages/GameAddonPage';
 import { AnnouncementContext, LiveAnnouncements, useStatusAnnouncements } from './announcements';
 import { useNarration } from './narration';
@@ -14,7 +15,7 @@ import { workspaceModule } from './WorkspaceModule';
 const ControllerPage = workspaceModule(() => import('./pages/ControllerPage').then(module => module.ControllerPage));
 const SettingsPage = workspaceModule(() => import('./pages/SettingsPage').then(module => module.SettingsPage));
 const VoicePage = workspaceModule(() => import('./pages/VoicePage').then(module => module.VoicePage));
-const VisionPage = workspaceModule(() => import('./pages/VisionPage').then(module => module.VisionPage));
+const VisionPage = workspaceModule({ default: GameplayPage });
 const TrainingJobsPanel = workspaceModule(() => import('./pages/TrainingJobsPanel').then(module => module.TrainingJobsPanel));
 const MarketplacePage = workspaceModule(() => import('./pages/MarketplacePage').then(module => module.MarketplacePage));
 const GameAddonPage = workspaceModule(() => import('./pages/GameAddonPage').then(module => module.GameAddonPage));
@@ -223,7 +224,9 @@ export function App() {
             <Button variant="primary" onClick={() => navigate('marketplace')}>Review updates</Button>
             <Button onClick={() => setDismissedOffers(state.addOnUpdates?.key ?? '')}>Later</Button>
           </div></Notice></div>}
-        {preparing ? openingError ? <Notice tone="danger">
+        {/* The home snapshot already contains capture status and the saved Xbox selection.
+            Keep Live Gameplay mounted as the host refreshes the available sources. */}
+        {preparing && (page !== 'vision' || openingError) ? openingError ? <Notice tone="danger">
           <p>{openingError}</p>
           <div className="row">
             <Button variant="primary" onClick={() => retryOpening(value => value + 1)}>Try again</Button>

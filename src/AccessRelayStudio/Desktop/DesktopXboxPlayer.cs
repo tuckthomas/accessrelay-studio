@@ -73,6 +73,8 @@ public sealed partial class DesktopXboxPlayer : Window
             VideoArea.DoubleTapped += (_, _) => ToggleFullScreen();
             VideoArea.Tapped += (_, _) => ShowPanel(Panel.Grip);
             VideoArea.RightTapped += (_, _) => ShowPanel(Panel.Options);
+            VideoArea.PointerEntered += (_, _) => UpdateVideoCursor();
+            VideoArea.PointerExited += (_, _) => _pointerOnVideo = false;
             VideoArea.PointerPressed += StartDrag;
             VideoArea.PointerMoved += MovePlayer;
             VideoArea.PointerReleased += EndDrag;
@@ -173,6 +175,14 @@ public sealed partial class DesktopXboxPlayer : Window
             return 0;
         }
 #endif
+        // The player owns the cursor over the native video surface. Leave
+        // non-client resize borders and the XAML overlay buttons to Windows.
+        if (message == 0x0020 /* WM_SETCURSOR */ && (data & 0xffff) == 1 /* HTCLIENT */ &&
+            (_pointerOnVideo || _dragging || (nint)key == VideoHandle) && _videoArrow != 0)
+        {
+            SetCursor(_videoArrow);
+            return 1;
+        }
         if ((message == KeyDown || message == 0x104 && key == (nuint)VirtualKey.F10) && Shortcut((VirtualKey)key, (data & (1 << 30)) != 0)) return 0;
         if (message == SystemCommand)
         {

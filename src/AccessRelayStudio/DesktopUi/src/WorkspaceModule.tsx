@@ -28,8 +28,8 @@ class Recovery extends Component<{ retry: () => void; children: ReactNode }, { f
   }
 }
 
-export function workspaceModule<P extends object>(load: () => Promise<ComponentType<P>>) {
-  const create = () => lazy(async () => ({ default: await load() }));
+export function workspaceModule<P extends object>(load: (() => Promise<ComponentType<P>>) | { default: ComponentType<P> }) {
+  const create = () => typeof load === 'function' ? lazy(async () => ({ default: await load() })) : load.default;
   const first = create();
   return class WorkspaceModule extends Component<P, { attempt: number; page: typeof first }> {
     state = { attempt: 0, page: first };

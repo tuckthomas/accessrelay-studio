@@ -10,7 +10,14 @@ namespace EliteScriptStudio.Desktop;
 public sealed partial class DesktopXboxPlayer
 {
     private (uint Id, PointInt32 Cursor, PointInt32 Window)? _dragStart;
-    private bool _dragging;
+    private bool _dragging, _pointerOnVideo;
+    private readonly nint _videoArrow = LoadCursorW(0, 32512 /* IDC_ARROW */);
+
+    private void UpdateVideoCursor()
+    {
+        _pointerOnVideo = true;
+        if (_videoArrow != 0) SetCursor(_videoArrow);
+    }
     private bool _layoutPending;
     private int _videoWidth, _videoHeight;
 
@@ -30,6 +37,7 @@ public sealed partial class DesktopXboxPlayer
     {
         if (FullScreen || _dragStart.HasValue || !e.GetCurrentPoint(VideoArea).Properties.IsLeftButtonPressed ||
             !GetCursorPos(out var cursor) || !VideoArea.CapturePointer(e.Pointer)) return;
+        UpdateVideoCursor();
         _dragStart = (e.Pointer.PointerId, cursor, AppWindow.Position);
         _dragging = false;
     }
@@ -49,6 +57,7 @@ public sealed partial class DesktopXboxPlayer
 
     private void MovePlayer(object sender, PointerRoutedEventArgs e)
     {
+        UpdateVideoCursor();
         if (_dragStart is not { } start || e.Pointer.PointerId != start.Id) return;
         if (FullScreen || !e.GetCurrentPoint(VideoArea).Properties.IsLeftButtonPressed) { CancelDrag(); return; }
         if (!GetCursorPos(out var cursor)) return;
@@ -142,6 +151,8 @@ public sealed partial class DesktopXboxPlayer
         }
     }
 
+    [DllImport("user32.dll", ExactSpelling = true)] private static extern nint LoadCursorW(nint instance, nint name);
+    [DllImport("user32.dll")] private static extern nint SetCursor(nint cursor);
     [DllImport("user32.dll")] private static extern bool GetCursorPos(out PointInt32 cursor);
     [DllImport("user32.dll")] private static extern bool ScreenToClient(nint hwnd, ref PointInt32 point);
     [DllImport("gdi32.dll")] private static extern nint CreateRectRgn(int left, int top, int right, int bottom);

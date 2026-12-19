@@ -6,6 +6,10 @@ export function CaptureSourceControls({ xbox = {}, sources, sourceId, locked, wo
 }) {
   const stats = xbox.statistics;
   const changing = working || locked || xbox.closing;
+  const checking = xbox.discovering || busy === 'xboxRefresh';
+  const canCancel = checking || xbox.signInCode || busy === 'xboxConnect';
+  const cancel = canCancel ? <Button variant="ghost" className="console-cancel"
+    onClick={() => void run('xboxCancel')}>Cancel</Button> : null;
   const value = (n: number | undefined | null, unit: string) => typeof n === 'number' ? n.toFixed(1) + unit : '—';
   return <div className="stack-sm">
     <div className="row remote-play-source">
@@ -24,10 +28,11 @@ export function CaptureSourceControls({ xbox = {}, sources, sourceId, locked, wo
     {xbox.direct && (
       <div className="row remote-play-source">
         {xbox.signedIn ? <>
-          <Field label="Xbox console">
-            <Select value={xbox.consoleId ?? ''} disabled={changing || xbox.connected || !xbox.consoles?.length}
+          <Field label="Xbox console" className="remote-console" valueText={cancel}>
+            <Select value={xbox.consoles?.length ? xbox.consoleId ?? '' : ''} aria-busy={!!checking}
+              disabled={changing || xbox.connected || !xbox.consoles?.length}
               onValueChange={id => choose('xboxConsole', id)}>
-              <SelectOption value="" disabled>Choose a console</SelectOption>
+              <SelectOption value="" disabled>{checking ? 'Checking consoles…' : 'Choose a console'}</SelectOption>
               {(xbox.consoles ?? []).map((s: any) => <SelectOption key={s.id} value={s.id}>{s.name} · {s.powerState}</SelectOption>)}
             </Select>
           </Field>
@@ -41,9 +46,7 @@ export function CaptureSourceControls({ xbox = {}, sources, sourceId, locked, wo
         </> : (
           <Button variant="primary" disabled={working || locked} onClick={() => void run('xboxSignIn')}>Sign in to Xbox</Button>
         )}
-        {(xbox.discovering || xbox.signInCode || busy === 'xboxConnect' || busy === 'xboxRefresh') && (
-          <Button onClick={() => void run('xboxCancel')}>Cancel</Button>
-        )}
+        {!xbox.signedIn && cancel}
       </div>
     )}
     {xbox.direct && xbox.connected && (
@@ -57,7 +60,10 @@ export function CaptureSourceControls({ xbox = {}, sources, sourceId, locked, wo
       </div>
     )}
     {xbox.direct && xbox.signInCode && <Notice>Enter <strong>{xbox.signInCode}</strong> at {xbox.verificationPage} in your browser.</Notice>}
-    {xbox.direct && (xbox.discovering || xbox.message) && <StatusText live>{xbox.discovering ? 'Checking consoles…' : xbox.message}</StatusText>}
+    {xbox.direct && xbox.signedIn && <span className="sr-only" role="status">
+      {checking ? 'Looking for Xbox consoles.' : xbox.consoleId ? 'Xbox console selected.' : ''}
+    </span>}
+    {xbox.direct && !checking && xbox.message && <StatusText live>{xbox.message}</StatusText>}
     {xbox.direct && xbox.connected && stats && (
       <MetricGrid columns={4}>
         <MetricTile label="Resolution" value={`${stats.width} × ${stats.height}`} detail={stats.colorConversion ? `${stats.colorConversion} conversion` : undefined} />
