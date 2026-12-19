@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 
-type Announcement = { polite: string; alert: string; commandError: string; sequence: number };
+type Announcement = { polite: string; alert: string; commandError: string; sequence: number; narration?: string };
 const empty: Announcement = { polite: '', alert: '', commandError: '', sequence: 0 };
 export const AnnouncementContext = createContext(empty);
 
@@ -26,16 +26,22 @@ export function useStatusAnnouncements(ready: boolean, controller: any, voice: a
     else if (current.voicePhase !== before.voicePhase) polite.push(current.voicePhase === 'starting' ? 'Starting voice processing.'
       : current.voicePhase === 'switching' ? 'Switching voice profile.'
       : current.voicePhase === 'running' ? 'Voice processing is live.' : 'Voice processing stopped.');
-    else if (current.voicePhase === 'running' && current.voiceMessage !== before.voiceMessage && current.voiceMessage) polite.push(current.voiceMessage);
+    const hasVoiceNotice = !current.voiceError && current.voicePhase === 'running' && current.voicePhase === before.voicePhase
+      && current.voiceMessage !== before.voiceMessage && current.voiceMessage;
     if (current.visionError && current.visionError !== before.visionError) alerts.push(current.visionError);
     else if (current.running !== before.running) polite.push(current.running ? 'Remote Play live view started.' : 'Remote Play live view stopped.');
     if (current.modelReady && !before.modelReady) polite.push('Vision model ready.');
     if (current.armed !== before.armed) polite.push(current.armed ? 'Vision assistance armed.' : 'Vision assistance disarmed.');
     if (current.recording !== before.recording) polite.push(current.recording ? 'Training clip recording started.' : 'Training clip recording stopped.');
+    // Automatic speech uses the known status phrases only. Raw device errors,
+    // add-on notices and paths stay in the existing accessible live regions.
+    const safe = polite.join(' ');
+    if (hasVoiceNotice) polite.push(current.voiceMessage);
     if (current.notice && current.notice !== before.notice) polite.push(current.notice);
     if (commandError && commandError !== before.commandError) alerts.push(commandError);
     if (polite.length || alerts.length || commandError !== before.commandError) setAnnouncement(value => ({
-      polite: [...new Set(polite)].join(' '), alert: [...new Set(alerts)].join(' '), commandError, sequence: value.sequence + 1
+      polite: [...new Set(polite)].join(' '), alert: [...new Set(alerts)].join(' '), commandError, sequence: value.sequence + 1,
+      narration: alerts.length ? 'Studio needs your attention. Check the message on screen.' : safe
     }));
   }, [ready, controller, voice, vision, commandError]);
   return useMemo(() => ({ ...announcement, commandError }), [announcement, commandError]);

@@ -37,6 +37,7 @@ public sealed partial class DesktopWindow : Window
     private DesktopControllerService? _controller;
     private DesktopVisionService? _vision;
     private DesktopVoiceService? _voice;
+    private readonly DesktopNarration _narration = new();
     private DesktopAssistantService? _assistant;
     private DesktopMarketplaceService? _marketplace;
     private InstalledGamePlugins? _gamePlugins;
@@ -53,7 +54,7 @@ public sealed partial class DesktopWindow : Window
     private Action? _detachBrowserEvents;
     private bool _replaceBrowser;
     private bool _started, _initializing, _ready, _closing, _allowClose, _clientVisible = true;
-    private bool _hasUnsavedChanges, _discardClose;
+    private bool _hasUnsavedChanges, _discardClose, _active;
     private string _page = "workspace", _startupError = "", _theme = "light";
     private long _snapshotAt;
     private string? _lastHomeStatus;
@@ -101,7 +102,9 @@ public sealed partial class DesktopWindow : Window
         };
         Activated += (_, args) =>
         {
-            if (args.WindowActivationState != WindowActivationState.Deactivated && _nativeHome?.Visible == true)
+            _active = args.WindowActivationState != WindowActivationState.Deactivated;
+            if (!_active) _narration.Interrupt();
+            if (_active && _nativeHome?.Visible == true)
                 DispatcherQueue.TryEnqueue(RestoreHomeFocus);
         };
         AppWindow.Changed += (_, _) => UpdatePresentation();
@@ -200,6 +203,7 @@ public sealed partial class DesktopWindow : Window
             {
                 XboxCpuConversion = _preferences.LoadXboxCpuConversion(),
                 StopAllFromPlayer = StopAllAsync,
+                PlayerNarration = _narration,
                 PreparePlayerInput = PrepareInput,
                 PlayerFeedback = new(async () => DiagnosticPreview.Create(
                     await _session.CollectAsync("manual", _lifetime.Token), ReportContact()), OpenDraft, SaveReportAsync),
@@ -224,7 +228,8 @@ public sealed partial class DesktopWindow : Window
             PrepareVision();
             if (_nativeHome is null)
             {
-                _nativeHome = new NativeRemoteHome(_vision!, OpenStudioAsync, PrepareInput, StopAllAsync, _preferences.SaveXboxCpuConversion);
+                _nativeHome = new NativeRemoteHome(_vision!, OpenStudioAsync, PrepareInput, StopAllAsync,
+                    _preferences.SaveXboxCpuConversion, label => { if (_active) _narration.Focus(label); });
                 DesktopContent.Children.Add(_nativeHome.View);
             }
             if (_browser is not null) _browser.Visibility = Visibility.Collapsed;
@@ -522,13 +527,18 @@ public sealed partial class DesktopWindow : Window
                 CancelMarketplaceRefresh();
             if (method.StartsWith("controller.", StringComparison.Ordinal)) result = await _controller!.InvokeAsync(method[11..], parameters);
             else if (method.StartsWith("vision.", StringComparison.Ordinal)) result = await _vision!.InvokeAsync(method[7..], parameters);
-            else if (method.StartsWith("voice.", StringComparison.Ordinal)) result = await _voice!.InvokeAsync(method[6..], parameters);
+            else if (method.StartsWith("voice.", StringComparison.Ordinal))
+            {
+                result = await _voice!.InvokeAsync(method[6..], parameters);
+                if (method == "voice.profileDelete") _narration.ProfileRemoved(parameters.Id());
+            }
             else result = await AppCommandAsync(method, parameters);
             bool initial = method == "app.bootstrap";
             bool sent = Post(new { type = "response", id, ok = true, result }, initial ? "bridge.initial" : "bridge.response");
             // Bootstrap already contains a full snapshot. Start the periodic interval on successful delivery.
             if (initial && sent) _snapshotAt = Stopwatch.GetTimestamp();
             if (!method.StartsWith("app.diagnostics.", StringComparison.Ordinal)
+                && (!method.StartsWith("app.narration.", StringComparison.Ordinal) || method is "app.narration.configure" or "app.narration.pause" or "app.narration.resume")
                 && method is not ("app.firstFrame" or "app.page" or "app.bootstrap" or "app.draftState" or "app.themeSet" or "app.benchmark" or "app.resourceVisibility")) PublishSnapshot();
         }
         catch (Exception error)
@@ -541,6 +551,9 @@ public sealed partial class DesktopWindow : Window
 
     private async Task<object?> AppCommandAsync(string method, JsonElement args)
     {
+        const string narration = "app.narration.";
+        if (method.StartsWith(narration, StringComparison.Ordinal))
+            return await _narration.CommandAsync(method[narration.Length..], args, _active && _ready && IsPresenting());
         if (method.StartsWith("app.diagnostics.", StringComparison.Ordinal))
             return await DiagnosticsCommandAsync(method, args);
         if (method.StartsWith("app.marketplace.", StringComparison.Ordinal))
@@ -682,6 +695,7 @@ public sealed partial class DesktopWindow : Window
             version = BuildInfo.Version, preparedPage = "workspace",
             controller = _controller!.HomeState(), voice = _voice!.GetState(), vision = _vision!.HomeState(),
             settings = new { nativeHome = _nativeHome is not null, startupError = _startupError, resourceMonitoringEnabled = _resourceMonitoringEnabled,
+                narration = _narration.Snapshot(),
                 benchmarkTrace = DesktopEnvironment.IsVerification && BenchmarkTrace.Enabled },
             system = _performance.Latest, gameplayWindow = new { detached = _gameplayWindow is not null }
         };
@@ -690,6 +704,7 @@ public sealed partial class DesktopWindow : Window
             version = BuildInfo.Version, preparedPage = _preparedPage,
             controller = _controller!.GetState(), vision = _vision!.GetState(), voice = _voice!.GetState(), marketplace = _marketplace!.GetState(), gamePlugins = _gamePlugins!.Presentations,
             settings = new { xboxCpuConversion = _vision!.XboxCpuConversion, driverAvailable = VirtualMicDriver.IsAvailable, buildFolder = AppContext.BaseDirectory, appDirectory = AppContext.BaseDirectory,
+                narration = _narration.Snapshot(),
                 profileDirectory = _controller!.ProfileDirectory,
                 engine = "C# / .NET", interfaceTechnology = "React / WebView2 · local bundled files", platform = "Windows x64",
                 startupError = _startupError, isVerification = DesktopEnvironment.IsVerification, assistant = _assistant?.UiState(),
@@ -754,7 +769,7 @@ public sealed partial class DesktopWindow : Window
         try
         {
             Post(new { type = "status", status = new { controller = _controller!.GetStatus(workspace: _page == "workspace"), vision = _vision!.GetStatus(),
-                voice = _voice!.GetStatus(), system = _performance.Latest, gameplayWindow = new { detached = _gameplayWindow is not null } } }, "bridge.status");
+                voice = _voice!.GetStatus(), narration = _narration.Status, system = _performance.Latest, gameplayWindow = new { detached = _gameplayWindow is not null } } }, "bridge.status");
             if (_snapshotAt == 0 || Stopwatch.GetElapsedTime(_snapshotAt).TotalSeconds >= 5) PublishSnapshot();
         }
         catch (Exception error) { Trace.TraceError("Desktop status: {0}", error.Message); }
@@ -846,6 +861,7 @@ public sealed partial class DesktopWindow : Window
     private async Task StopAllAsync()
     {
         var failures = new List<Exception>();
+        _narration.Interrupt(pause: true);
         try { _assistant?.Stop(); } catch (Exception error) { failures.Add(error); }
         try { _controller?.StopOutput(); } catch (Exception error) { failures.Add(error); }
         try { if (_vision is not null) await _vision.InvokeAsync("stop", JsonSerializer.SerializeToElement(new { })); } catch (Exception error) { failures.Add(error); }
@@ -1049,6 +1065,7 @@ public sealed partial class DesktopWindow : Window
         using var timing = BenchmarkTrace.Measure("desktop.close");
         BenchmarkTrace.Record("desktop.close.accepted");
         _closing = true; _lifetime.Cancel(); _statusTimer.Stop(); _gameplayWindow?.Close();
+        var narrationClosed = _narration.DisposeAsync();
         _assistant?.BeginClosing();
         Task browserClosed = Task.CompletedTask;
         try
@@ -1062,6 +1079,7 @@ public sealed partial class DesktopWindow : Window
             using (BenchmarkTrace.Measure("close.controller")) Cleanup(() => _controller?.Dispose());
             using (BenchmarkTrace.Measure("close.vision")) Cleanup(() => _vision?.Dispose());
             using (BenchmarkTrace.Measure("close.voice")) Cleanup(() => _voice?.Dispose());
+            await narrationClosed;
             await DiscardProfileReadAsync();
             if (_preferenceMigration != null) await _preferenceMigration;
             browserClosed = CloseBrowserAsync();

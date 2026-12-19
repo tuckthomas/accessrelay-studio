@@ -13,6 +13,7 @@ internal sealed record PlayerFeedbackActions(Func<Task<DiagnosticPreview>> Revie
 
 public sealed partial class DesktopXboxPlayer
 {
+    internal DesktopNarration? Narration { private get; init; }
     private enum Panel { Grip, Rail, Options, Settings, Feedback }
     private Panel _panel;
     private XboxRemoteConnection? _connection;
@@ -53,7 +54,15 @@ public sealed partial class DesktopXboxPlayer
         _refresh.Tick += (_, _) => { if (!_closing && _panel == Panel.Settings) RefreshStats(); };
         foreach (var button in new[] { Grip, More, Guide, Dismiss, Sound, Expand, Settings, Feedback, Disconnect,
             Return, Quieter, Louder, Controller, Minimize, Stop, Draft, Save, WindowMinimize, WindowFullScreen, WindowClose })
+        {
             button.Click += (_, _) => OnButton(button, _focused && button.FocusState != FocusState.Pointer);
+            button.GotFocus += (_, _) =>
+            {
+                if (!_focused || Narration == null) return;
+                var name = AutomationProperties.GetName(button);
+                Narration.Focus(string.IsNullOrWhiteSpace(name) ? button.Content as string ?? "" : name);
+            };
+        }
         foreach (var element in new FrameworkElement[] { Rail, Options, Details, StatusPanel, WindowControls })
             element.SizeChanged += (_, _) => QueueClip();
         WindowControlHotspot.PointerEntered += (_, _) => ShowWindowControls(true);
@@ -81,7 +90,11 @@ public sealed partial class DesktopXboxPlayer
     private void SetPlayerFocus(bool focused)
     {
         _focused = focused;
-        if (!focused) ShowWindowControls(false);
+        if (!focused)
+        {
+            Narration?.Interrupt();
+            ShowWindowControls(false);
+        }
         _navigation?.SetView(_focused, _panel != Panel.Grip);
         if (_focused) LayoutPlayer();
     }
@@ -243,6 +256,7 @@ public sealed partial class DesktopXboxPlayer
         _muted = muted;
         DesktopAnnouncement.Update(VolumeLabel, ContentScroller,
             $"Game volume   {volume}%" + (muted ? "  ·  Muted" : ""));
+        if (_focused) Narration?.Announce(muted ? "Game audio muted." : $"Game volume {volume} percent.");
         SoundIcon.Visibility = VisibilityFor(!muted);
         MutedIcon.Visibility = VisibilityFor(muted);
         SoundText.Text = muted ? "Unmute game audio" : "Mute game audio";
@@ -258,8 +272,10 @@ public sealed partial class DesktopXboxPlayer
         var action = attached ? "Disconnect controller" : "Connect controller";
         if (!Equals(Controller.Content, action)) Controller.Content = action;
         Controller.IsEnabled = attached || (input?.NavigationConnected == true && _connection?.Peer != null);
-        DesktopAnnouncement.Update(ControllerState, ContentScroller,
-            input?.NavigationConnected == true ? input?.Device?.Transport ?? "Ready" : "No gamepad");
+        var connection = input?.NavigationConnected == true ? input?.Device?.Transport ?? "Ready" : "No gamepad";
+        if (_focused && connection != ControllerState.Text && ContentScroller.Visibility == Visibility.Visible)
+            Narration?.Announce(input?.NavigationConnected == true ? "Controller connected." : "No gamepad.");
+        DesktopAnnouncement.Update(ControllerState, ContentScroller, connection);
         var data = _connection?.Stats;
         var values = new List<string>();
         if (data is { Width: > 0, Height: > 0 }) values.Add($"{data.Width} × {data.Height}");

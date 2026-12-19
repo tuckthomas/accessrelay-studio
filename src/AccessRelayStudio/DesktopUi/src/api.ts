@@ -4,7 +4,7 @@ export interface SystemStatus { cpuPercent?: number | null; memoryUsedBytes?: nu
   logicalProcessors?: number; sampledAtUtc?: string | null; samplesCollected?: number; isSampling?: boolean; error?: string | null;
   history?: { atUtc: string; cpuPercent?: number | null; gpuPercent?: number | null; appCpuPercent?: number | null }[] | null }
 export interface StudioState { preparedPage?: string; version: string; controller: any; vision: any; voice: any; settings: any; marketplace?: any; gamePlugins?: import('./game-plugins/api').GameUiDescriptor[]; system?: SystemStatus; gameplayWindow?: { detached: boolean } }
-export interface StudioStatus { controller?: any; vision?: any; voice?: any; system?: SystemStatus; gameplayWindow?: { detached: boolean }; theme?: 'light' | 'dark' }
+export interface StudioStatus { controller?: any; vision?: any; voice?: any; narration?: import('./narration').NarrationStatus; system?: SystemStatus; gameplayWindow?: { detached: boolean }; theme?: 'light' | 'dark' }
 type HostMessage = { type: 'snapshot'; state: StudioState } | { type: 'status'; status: StudioStatus }
   | { type: 'closeRequested' } | { type: 'diagnosticsChanged' }
   | { type: 'response'; id: string; ok: boolean; result?: any; error?: string };
@@ -35,7 +35,9 @@ export class DesktopBridge {
     if (!webview) {
       if (!isDesignPreview) throw new Error('The desktop connection is unavailable. Close this window and reopen AccessRelay Studio.');
       const result = await previewCommand(method, params);
-      if (method !== 'app.bootstrap' && method !== 'app.firstFrame' && !method.startsWith('app.diagnostics.')) this.listeners.forEach(listener => listener({ type: 'snapshot', state: structuredClone(previewState) }));
+      if (method !== 'app.bootstrap' && method !== 'app.firstFrame' && !method.startsWith('app.diagnostics.')
+        && !['app.narration.speak', 'app.narration.interrupt', 'app.narration.choices'].includes(method))
+        this.listeners.forEach(listener => listener({ type: 'snapshot', state: structuredClone(previewState) }));
       return result;
     }
     if (!this.attached) { webview.addEventListener('message', this.onMessage); this.attached = true; }
@@ -95,6 +97,21 @@ async function previewCommand(method: string, args: any): Promise<any> {
   const voice = previewState.voice;
   const action = method.split('.')[1];
   if (method === 'app.bootstrap') return structuredClone(previewState);
+  if (method === 'app.narration.choices') return { voices: [{ id: 'windows', label: 'Windows default' }], packInstalled: false, profilesInstalled: false };
+  if (method === 'app.narration.configure') {
+    const paused = previewState.settings.narration?.status?.state === 'paused';
+    previewState.settings.narration = { settings: args, status: { state: args.mode === 'off' ? 'off' : paused ? 'paused' : 'idle' } };
+    return structuredClone(previewState.settings.narration);
+  }
+  if (method.startsWith('app.narration.')) {
+    if (previewState.settings.narration && ['app.narration.pause', 'app.narration.resume'].includes(method))
+      previewState.settings.narration.status = { state: method.endsWith('pause') ? 'paused' : 'idle' };
+    return null;
+  }
+  if (method === 'app.stopAll' && previewState.settings.narration && previewState.settings.narration.settings.mode !== 'off') {
+    previewState.settings.narration.status = { state: 'paused' };
+    return { message: 'Processing stopped. Narration is paused.' };
+  }
   if (method === 'app.page' || method === 'app.firstFrame' || method === 'app.diagnostics.dismiss') return null;
   if (method === 'app.diagnostics.retention' || method === 'app.diagnostics.state') {
     if (method === 'app.diagnostics.retention') keepPreviewReports = args.enabled === true;

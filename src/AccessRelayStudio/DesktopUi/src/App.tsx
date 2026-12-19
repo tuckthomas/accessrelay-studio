@@ -5,6 +5,7 @@ import { Button, DiscardDialog, Icon, Modal, Notice, hasUnsavedChanges, subscrib
 import { WorkspacePage } from './pages/WorkspacePage';
 import type { GameAddonDescriptor } from './pages/GameAddonPage';
 import { AnnouncementContext, LiveAnnouncements, useStatusAnnouncements } from './announcements';
+import { useNarration } from './narration';
 import { currentTheme, initializeTheme, saveTheme, type Theme } from './theme';
 import { SwitchNavigation } from './SwitchNavigation';
 import { GamePluginProvider } from './game-plugins/registry';
@@ -168,6 +169,7 @@ export function App() {
     : page === 'gameAddon'
       ? (activeGameAddon?.title || 'Game Add-On')
       : navigation.find(item => item.id === page)?.label || 'Workspace';
+  useNarration(state?.settings?.narration, currentLabel, announcement);
   if (!state) return <main className="loading-shell"><div className="loading-content">
     <img src="./brand.png" alt="" /><h1>AccessRelay Studio</h1>
     <p>{bootError || 'Opening your workspace…'}</p>
@@ -239,7 +241,7 @@ export function App() {
             if (state.vision?.selectedPluginId !== pluginId) await visionCommand('pluginSelect', { id: pluginId });
             navigate('training');
           }} />}
-        {page === 'settings' && <SettingsPage state={{ ...state.settings, version: state.version, controller: state.controller }}
+        {page === 'settings' && <SettingsPage state={{ ...state.settings, narrationStatus: status.narration, version: state.version, controller: state.controller }}
           status={controllerStatus} command={appCommand} openSwitchNavigation={() => setNavigationRequest(value => value + 1)} />}
         </>}
       </div></main>

@@ -26,7 +26,8 @@ internal sealed class NativeRemoteHome
     internal ScrollViewer View { get; }
     internal bool Visible => View.Visibility == Visibility.Visible;
 
-    internal NativeRemoteHome(DesktopVisionService vision, Func<Task> open, Action prepareInput, Func<Task> stop, Action<bool> saveCpu)
+    internal NativeRemoteHome(DesktopVisionService vision, Func<Task> open, Action prepareInput, Func<Task> stop,
+        Action<bool> saveCpu, Action<string> narrateFocus)
     {
         _vision = vision; _stop = stop; _prepareInput = prepareInput;
         _timer = DispatcherQueue.GetForCurrentThread().CreateTimer();
@@ -48,6 +49,7 @@ internal sealed class NativeRemoteHome
         Button Add(StackPanel group, string text, Func<Task> action, bool emergency = false)
         {
             var button = new Button { Content = text, FontSize = 16 };
+            button.GotFocus += (_, _) => narrateFocus(button.Content as string ?? text);
             button.Click += async (_, _) => await RunAsync(action, emergency);
             group.Children.Add(button);
             return button;
@@ -61,6 +63,7 @@ internal sealed class NativeRemoteHome
         _sign = Add(account, "Sign in", () => vision.PlayerCommandAsync(vision.Player.SignedIn ? "xboxSignOut" : "xboxSignIn"));
         _refresh = Add(account, "Refresh consoles", RefreshAsync);
         AutomationProperties.SetName(_consoles, "Home console");
+        _consoles.GotFocus += (_, _) => narrateFocus("Home console");
         _consoles.SelectionChanged += (_, _) =>
         {
             int index = _consoles.SelectedIndex;
@@ -74,6 +77,7 @@ internal sealed class NativeRemoteHome
         _connect = Add(playback, "Connect", ConnectAsync);
         _controller = Add(playback, "Connect controller", ControllerAsync);
         _player = Add(playback, "Show player", () => vision.PlayerCommandAsync("xboxShowPlayer"));
+        _cpu.GotFocus += (_, _) => narrateFocus($"{_cpu.Content}, {(_cpu.IsChecked == true ? "on" : "off")}.");
         _cpu.Click += async (_, _) => await RunAsync(() =>
         {
             bool enabled = _cpu.IsChecked == true;

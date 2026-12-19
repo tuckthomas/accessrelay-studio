@@ -29,6 +29,7 @@ internal sealed partial class DesktopVisionService
     private DesktopXboxPlayer? _xboxPlayer;
     internal Task XboxShutdown => _playback.Shutdown;
     internal Func<Task>? StopAllFromPlayer { private get; init; }
+    internal DesktopNarration? PlayerNarration { private get; init; }
     internal Action? PreparePlayerInput { private get; init; }
     internal PlayerFeedbackActions? PlayerFeedback { private get; init; }
     internal Action<string>? PlaybackInterrupted { private get; init; }
@@ -127,7 +128,7 @@ internal sealed partial class DesktopVisionService
         DesktopXboxPlayer? window = null;
         XboxRemoteConnection Create()
         {
-            window = new DesktopXboxPlayer(_owner);
+            window = new DesktopXboxPlayer(_owner) { Narration = PlayerNarration };
             try { return new XboxRemoteConnection(service, console, window.VideoHandle, XboxCpuConversion); }
             catch { window.Destroy(); throw; }
         }

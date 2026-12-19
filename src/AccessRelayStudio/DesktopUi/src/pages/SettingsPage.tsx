@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Button, Card, Field, Icon, Notice, SectionHeader, Select, SelectOption, type PageProps } from '../ui';
 import { DiagnosticsPanel } from './DiagnosticsPanel';
 import { AssistantPanel } from './AssistantPanel';
+import { NarrationPanel } from './NarrationPanel';
 
 export function SettingsPage({ state, command, openSwitchNavigation }: PageProps & { openSwitchNavigation?: () => void }) {
   const [result, setResult] = useState(''); const [busy, setBusy] = useState('');
@@ -9,6 +10,7 @@ export function SettingsPage({ state, command, openSwitchNavigation }: PageProps
   const driver = state.driverAvailable ?? state.controller?.driverAvailable;
   return <div className="page-stack">
     <SectionHeader title="Studio settings" />
+    <NarrationPanel initial={state.narration} live={state.narrationStatus} command={command} />
     <div className="split-grid">
       <Card title="Virtual devices" description="Connect your controller and microphone to other Windows applications.">
         <div className="stack"><p className="subtle">{driver ? 'The virtual device driver is installed. Controller and voice output can start from their workspaces.' : 'Install the bundled driver once to enable virtual controller and microphone output. Windows will show its administrator approval prompt.'}</p>

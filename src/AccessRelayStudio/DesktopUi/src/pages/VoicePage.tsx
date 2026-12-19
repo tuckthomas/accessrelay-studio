@@ -161,10 +161,10 @@ export function VoicePage({ state = {}, status: liveStatus, command }: PageProps
       </Card>
     </> : tab === 'library' ? <>
       <Card className="voice-library-intro"><div><h2>Create a voice</h2>
-        <p className="muted">Save a favorite effects mix, or create a reference voice from a short speech clip.</p></div>
+        <p className="muted">Save a favorite effects mix, or create a reference voice from a short speech clip. With both narration packs installed, choose a reference voice in Settings → Studio narration.</p></div>
         <div className="voice-library-actions"><Button variant="primary" onClick={importReference} disabled={blocked}><Icon name="plus" size={17} />Create reference voice</Button>
           <Button onClick={() => openEffects(false)} disabled={blocked}><Icon name="sliders" size={17} />Save an effects voice</Button></div></Card>
-      {!models.some(item => item.usesReference) && <Notice title="Built-in effects are ready">No reference-voice model is installed in this build. You can prepare and save reference clips now; an installed compatible model is needed to use them.</Notice>}
+      {!models.some(item => item.usesReference) && <Notice title="Built-in effects are ready">You can save reference clips now. To use one with a live microphone, install a compatible voice conversion model.</Notice>}
       {profiles.length ? <div className="voice-library-grid">{profiles.map(profile => <Card key={profile.id} className="voice-library-card">
         <div className="voice-library-card-top"><span className={'voice-profile-avatar ' + (profile.kind === 'reference' ? 'reference' : '')}><Icon name={profile.kind === 'reference' ? 'audio' : 'sliders'} size={25} /></span>
           {profile.id === state.selectedProfileId && <span aria-label="Selected voice" role="img"><Icon name="check" size={18} /></span>}</div>
