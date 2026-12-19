@@ -142,7 +142,7 @@ The camera-aware profile fingerprint format is version 3. The legacy-camera assu
 
 Use a separate Python environment with PyTorch, NumPy, ONNX and the matching dependencies. CPU training is supported; CUDA training is optional and distinct from production runtime installation. The current exporter explicitly uses the legacy TorchScript ONNX path (`dynamo=False`, opset 17), which PyTorch deprecates but still supports; a future exporter migration needs parity checks.
 
-`tools/vision/requirements-offline.txt` records the package versions used for the synthetic workflow smoke check on Python 3.11. Choose an appropriate PyTorch CPU/CUDA wheel for the offline environment. The successful smoke check establishes tool operation only; synthetic data is not gameplay training or final evaluation evidence. Training and evaluation require fresh output directories and preserve previous model/report files.
+`tools/vision/requirements-offline.txt` pins the offline dependencies. Upgrade existing environments to the pinned versions using the appropriate PyTorch CPU or CUDA wheel. On Windows with Python 3.11, the CPU build passed a synthetic training step, ONNX export and an inference comparison against ONNX Runtime. These checks cover tool compatibility only. Training and evaluation require fresh output directories and preserve previous model and report files.
 
 ```powershell
 python ./scripts/Train-VisionModel.py `

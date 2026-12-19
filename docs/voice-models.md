@@ -24,7 +24,7 @@ MeanVC2 tries Vulkan and can fall back to CPU. MioCodec V2 requires a Vulkan-cap
 $voiceTools = Join-Path $env:LOCALAPPDATA 'AccessRelayStudio/VoiceTools'
 python -m venv $voiceTools
 $voicePython = Join-Path $voiceTools 'Scripts/python.exe'
-& $voicePython -m pip install --index-url https://download.pytorch.org/whl/cpu torch==2.10.0
+& $voicePython -m pip install --index-url https://download.pytorch.org/whl/cpu torch==2.13.0
 & $voicePython -m pip install safetensors==0.8.0
 ./scripts/Install-VoiceModels.ps1 -PublishDirectory ./artifacts/Run -Model MioCodec -Python $voicePython
 ```
