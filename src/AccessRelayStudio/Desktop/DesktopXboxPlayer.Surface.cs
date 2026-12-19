@@ -9,7 +9,9 @@ namespace EliteScriptStudio.Desktop;
 
 public sealed partial class DesktopXboxPlayer
 {
-    private (uint Id, PointInt32 Cursor)? _dragStart;
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _dragTimer;
+    private (PointInt32 Cursor, PointInt32 Offset)? _dragStart;
+    private int _primaryButton;
     private readonly List<RectInt32> _interactiveAreas = [];
     private bool _dragging, _pointerOnVideo;
     private readonly nint _videoArrow = LoadCursorW(0, 32512 /* IDC_ARROW */);
@@ -34,47 +36,79 @@ public sealed partial class DesktopXboxPlayer
                top >= -8 && top <= WindowControlHotspot.ActualHeight + 16;
     }
 
-    // Let Windows move the frame from the first press over the native video.
-    // The renderer is a separate HWND, so XAML may never receive that press.
-    private bool IsPicture(nint screenPoint)
+    private bool IsPicture(PointInt32 p)
     {
-        var p = new PointInt32(unchecked((short)screenPoint), unchecked((short)(screenPoint >> 16)));
         if (!ScreenToClient(_frame, ref p) || p.X < 0 || p.Y < 0 || p.X >= _videoWidth || p.Y >= _videoHeight) return false;
         foreach (var area in _interactiveAreas)
             if (p.X >= area.X && p.X < area.X + area.Width && p.Y >= area.Y && p.Y < area.Y + area.Height) return false;
         return true;
     }
 
-    // Keep clicks on the six-dot button, but let dragging it move the player.
-    // The same path covers pointer input delivered directly to the XAML surface.
     private void RegisterDrag(UIElement element)
     {
         element.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler((_, e) =>
         {
-            if (!_closing && !FullScreen && e.GetCurrentPoint(element).Properties.IsLeftButtonPressed && GetCursorPos(out var point))
-                _dragStart = (e.Pointer.PointerId, point);
+            if (e.GetCurrentPoint(element).Properties.IsLeftButtonPressed)
+                BeginDrag(fromGrip: element == Grip);
         }), true);
-        element.AddHandler(UIElement.PointerMovedEvent, new PointerEventHandler((_, e) =>
-        {
-            if (element == VideoArea) UpdateVideoCursor();
-            if (_dragStart is not { } start || start.Id != e.Pointer.PointerId || _closing || FullScreen) return;
-            if (!e.GetCurrentPoint(element).Properties.IsLeftButtonPressed) { CancelDrag(); return; }
-            if (!GetCursorPos(out var point) || Math.Max(Math.Abs(point.X - start.Cursor.X), Math.Abs(point.Y - start.Cursor.Y))
-                < 4 * (PlayerRoot.XamlRoot?.RasterizationScale ?? 1)) return;
-            e.Handled = true;
-            CancelDrag();
-            element.ReleasePointerCaptures();
-            ReleaseCapture();
-            SendMessageW(_frame, 0x00A1 /* WM_NCLBUTTONDOWN */, 2 /* HTCAPTION */,
-                (point.Y << 16) | (point.X & 0xffff));
-        }), true);
-        PointerEventHandler end = (_, e) => { if (_dragStart?.Id == e.Pointer.PointerId) CancelDrag(); };
-        element.AddHandler(UIElement.PointerReleasedEvent, end, true);
-        element.AddHandler(UIElement.PointerCanceledEvent, end, true);
-        element.AddHandler(UIElement.PointerCaptureLostEvent, end, true);
     }
 
-    private void CancelDrag() => _dragStart = null;
+    // Both the native video child and XAML can receive the initial press.
+    // Track only that press, even if the renderer takes pointer capture.
+    private void BeginDrag(bool fromGrip = false)
+    {
+        if (_closing || _dragStart != null || !GetCursorPos(out var cursor) || (!fromGrip && !IsPicture(cursor))) return;
+        _primaryButton = GetSystemMetrics(23 /* SM_SWAPBUTTON */) == 0 ? 1 : 2;
+        if (GetAsyncKeyState(_primaryButton) >= 0) return;
+        var origin = AppWindow.Position;
+        _dragStart = (cursor, new PointInt32(cursor.X - origin.X, cursor.Y - origin.Y));
+        if (_dragTimer == null)
+        {
+            _dragTimer = DispatcherQueue.CreateTimer();
+            _dragTimer.Interval = TimeSpan.FromMilliseconds(16);
+            _dragTimer.Tick += (_, _) => MovePlayer();
+        }
+        _dragTimer.Start();
+    }
+
+    private void MovePlayer()
+    {
+        if (_closing || _dragStart is not { } start || GetAsyncKeyState(_primaryButton) >= 0 ||
+            !GetCursorPos(out var cursor)) { CancelDrag(); return; }
+        if (!_dragging)
+        {
+            if (Math.Max(Math.Abs(cursor.X - start.Cursor.X), Math.Abs(cursor.Y - start.Cursor.Y))
+                < 4 * (PlayerRoot.XamlRoot?.RasterizationScale ?? 1)) return;
+            _dragging = true;
+            Grip.ReleasePointerCaptures();
+            VideoArea.ReleasePointerCaptures();
+            // Restore under the pointer when the drag starts on a full-size player.
+            if (FullScreen || _windowed.State == OverlappedPresenterState.Maximized)
+            {
+                var before = AppWindow.Size;
+                if (FullScreen) AppWindow.SetPresenter(_windowed);
+                if (_windowed.State == OverlappedPresenterState.Maximized) _windowed.Restore();
+                if (!_dragging) return;
+                var after = AppWindow.Size;
+                start.Offset = new PointInt32(start.Offset.X * after.Width / Math.Max(1, before.Width),
+                    start.Offset.Y * after.Height / Math.Max(1, before.Height));
+                _dragStart = start;
+            }
+        }
+        int x = cursor.X - start.Offset.X, y = cursor.Y - start.Offset.Y;
+        var origin = AppWindow.Position;
+        if (origin.X != x || origin.Y != y)
+            SetWindowPos(_frame, 0, x, y, 0, 0, 0x15 /* NOSIZE | NOZORDER | NOACTIVATE */);
+    }
+
+    private void CancelDrag()
+    {
+        _dragTimer?.Stop();
+        _dragStart = null;
+        if (!_dragging) return;
+        _dragging = false;
+        LayoutPlayer();
+    }
 
     private void LayoutPlayer()
     {
@@ -170,8 +204,8 @@ public sealed partial class DesktopXboxPlayer
 
     [DllImport("user32.dll", ExactSpelling = true)] private static extern nint LoadCursorW(nint instance, nint name);
     [DllImport("user32.dll")] private static extern nint SetCursor(nint cursor);
-    [DllImport("user32.dll")] private static extern bool ReleaseCapture();
-    [DllImport("user32.dll", ExactSpelling = true)] private static extern nint SendMessageW(nint hwnd, uint message, nuint key, nint data);
+    [DllImport("user32.dll")] private static extern short GetAsyncKeyState(int key);
+    [DllImport("user32.dll")] private static extern int GetSystemMetrics(int index);
     [DllImport("user32.dll")] private static extern bool GetCursorPos(out PointInt32 cursor);
     [DllImport("user32.dll")] private static extern bool ScreenToClient(nint hwnd, ref PointInt32 point);
     [DllImport("gdi32.dll")] private static extern nint CreateRectRgn(int left, int top, int right, int bottom);
