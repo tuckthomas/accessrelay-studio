@@ -61,7 +61,18 @@ internal static class InstallTransaction
         return full;
     }
 
-    internal static void Apply(ZipArchive zip, string root, string cache, string targetVersion, string originalVersion)
+    internal static void Apply(ZipArchive zip, string root, string cache, string targetVersion, string originalVersion) =>
+        ApplyCore(zip, root, cache, targetVersion, originalVersion, null, null);
+
+    internal static void ApplyDevelopment(ZipArchive zip, string root, string cache, string current, string next)
+    {
+        if (!DevelopmentChannel.ValidCommit(current) || !DevelopmentChannel.ValidCommit(next) || current == next)
+            throw new InvalidDataException("Invalid development revisions.");
+        ApplyCore(zip, root, cache, null, VersionOf(root), current, next);
+    }
+
+    private static void ApplyCore(ZipArchive zip, string root, string cache, string? targetVersion, string originalVersion,
+        string? currentCommit, string? nextCommit)
     {
         string work = StudioRelease.DirectoryUnder(cache, "apply-" + Guid.NewGuid().ToString("N").Substring(0, 16));
         string next = StudioRelease.DirectoryUnder(work, "new");
@@ -71,14 +82,27 @@ internal static class InstallTransaction
         try
         {
             var names = Extract(zip, next);
-            if (Required.Any(name => !names.Contains(name)) || VersionOf(next) != targetVersion ||
+            if (Required.Any(name => !names.Contains(name))) throw new InvalidDataException("Incomplete Studio build.");
+            if (nextCommit != null)
+            {
+                // A development commit can share the marketing version of the installed build.
+                // Both the host and its managed entry point must identify the attested source.
+                targetVersion = VersionOf(next);
+                if (DevelopmentChannel.RevisionOf(next) != nextCommit ||
+                    DevelopmentChannel.RevisionOf(next, Host) != nextCommit ||
+                    (targetVersion != originalVersion && !StudioRelease.Newer(targetVersion, originalVersion)))
+                    throw new InvalidDataException("Wrong Studio development build.");
+            }
+            else if (targetVersion == null || VersionOf(next) != targetVersion ||
                 !StudioRelease.Newer(targetVersion, originalVersion)) throw new InvalidDataException("Wrong Studio release.");
             // Keep the executable exclusively locked until all dependencies have been replaced.
             // An already running instance prevents the entire operation, before the first write.
             string host = Destination(root, Host);
             using (var lease = new FileStream(host, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
             {
-                if (VersionOf(root) != originalVersion) throw new InvalidOperationException("Installation changed.");
+                if (VersionOf(root) != originalVersion || (currentCommit != null &&
+                    (DevelopmentChannel.RevisionOf(root) != currentCommit || DevelopmentChannel.Read(root) != DevelopmentMode.Active)))
+                    throw new InvalidOperationException("Installation changed or development updates were paused.");
                 foreach (string name in names)
                 {
                     string target = Destination(root, name);
@@ -107,7 +131,9 @@ internal static class InstallTransaction
                 }
             }
             Replace(Host);
-            if (VersionOf(root) != targetVersion) throw new InvalidDataException("Installed build mismatch.");
+            if (VersionOf(root) != targetVersion || (nextCommit != null &&
+                (DevelopmentChannel.RevisionOf(root) != nextCommit || DevelopmentChannel.RevisionOf(root, Host) != nextCommit)))
+                throw new InvalidDataException("Installed build mismatch.");
         }
         catch
         {

@@ -4,7 +4,7 @@ using EliteScriptStudio.Updates;
 
 namespace EliteScriptStudio.Desktop;
 
-// A normal release checks its own fixed feed. Development, fixture and verification builds never install.
+// Only a locally enrolled installation reads main. Isolated sessions never install updates.
 internal sealed class StudioUpdateService : IDisposable
 {
     private readonly HttpClient _http;
@@ -12,7 +12,12 @@ internal sealed class StudioUpdateService : IDisposable
     private readonly string _root, _installed;
     private readonly Action _changed;
     private string _phase = "waiting", _message = "Studio will check for updates when idle.";
-    private string? _version;
+    private readonly DevelopmentFeed? _development;
+    private readonly string? _commit;
+    private string? _version, _pendingCommit;
+    internal bool Development => _development is not null;
+    internal bool Paused { get; private set; }
+    internal static readonly TimeSpan DevelopmentInterval = TimeSpan.FromMinutes(3);
     internal bool Ready => _phase == "ready";
     internal bool Enabled => _phase != "disabled";
 
@@ -33,6 +38,15 @@ internal sealed class StudioUpdateService : IDisposable
         try
         {
             if (new DirectoryInfo(_root).ResolveLinkTarget(true) is { } resolved) _root = resolved.FullName;
+            var mode = DevelopmentChannel.Read(_root);
+            if (mode != DevelopmentMode.Off)
+            {
+                _development = new DevelopmentFeed(new GitHubClient());
+                _commit = DevelopmentChannel.RevisionOf(_root);
+                Paused = mode == DevelopmentMode.Paused;
+                if (Paused) { _phase = "paused"; _message = PausedMessage; }
+                else _message = "Studio will check main when idle.";
+            }
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or NotSupportedException)
         {
@@ -41,7 +55,22 @@ internal sealed class StudioUpdateService : IDisposable
         }
     }
 
-    internal object State() => new { phase = _phase, message = _message, version = _version };
+    private const string PausedMessage = "Development updates are paused. This build will stay installed until you resume.";
+
+    internal object State() => new
+    {
+        phase = _phase, message = _message, version = _version, development = Development,
+        commit = _commit, paused = Paused
+    };
+
+    internal void SetPaused(bool paused)
+    {
+        if (!Development || !Enabled) throw new InvalidOperationException("This installation uses GitHub Releases.");
+        DevelopmentChannel.SetPaused(_root, paused);
+        Paused = paused;
+        _pendingCommit = null;
+        Set(paused ? "paused" : "waiting", paused ? PausedMessage : "Studio will check main when idle.");
+    }
 
     private void Set(string phase, string message, string? version = null)
     {
@@ -53,13 +82,19 @@ internal sealed class StudioUpdateService : IDisposable
 
     internal void Queue()
     {
-        if (!Enabled || Ready || _phase is "checking" or "downloading") return;
-        Set("waiting", "Studio will check for updates when idle.");
+        if (!Enabled || Paused || Ready || _phase is "checking" or "downloading") return;
+        Set("waiting", Development ? "Studio will check main when idle." : "Studio will check for updates when idle.");
     }
 
     internal void Failed(Exception error)
     {
         Trace.TraceInformation("Studio update check: {0}", error.GetType().Name);
+        if (Paused) return;
+        if (Development)
+        {
+            Set("retry", "Studio couldn’t check or verify a development build. Check your GitHub CLI sign-in. Studio will retry when idle.");
+            return;
+        }
         Set("retry", error is InvalidDataException or System.Security.Cryptography.CryptographicException
             ? "Studio couldn’t verify the update. Your current build is unchanged. Studio will retry when idle."
             : "Studio couldn’t check for or download an update. It will retry when idle.");
@@ -67,12 +102,17 @@ internal sealed class StudioUpdateService : IDisposable
 
     internal async Task CheckAsync(CancellationToken token)
     {
-        if (!Enabled || Ready) return;
-        Set("checking", "Checking for Studio updates…");
+        if (!Enabled || Paused || (Ready && !Development)) return;
+        if (!Ready) Set("checking", Development ? "Checking main for a successful build…" : "Checking for Studio updates…");
         try
         {
             string cache = StudioRelease.DirectoryUnder(_root, StudioRelease.Cache);
             using var lease = new FileStream(Path.Combine(cache, "update.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+            if (_development is not null)
+            {
+                await CheckDevelopmentAsync(_development, cache, token);
+                return;
+            }
             var staged = await ReadPendingAsync(cache, token);
             if (staged is not null)
             {
@@ -91,9 +131,39 @@ internal sealed class StudioUpdateService : IDisposable
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
-            Set("waiting", "The update check will resume when Studio is idle.");
+            if (!Paused && !Ready) Set("waiting", "The update check will resume when Studio is idle.");
             throw;
         }
+    }
+
+    private async Task CheckDevelopmentAsync(DevelopmentFeed feed, string cache, CancellationToken token)
+    {
+        if (_commit is null) throw new InvalidDataException("Development builds must record their source revision.");
+        var build = await feed.FindAsync(cache, _commit, token);
+        token.ThrowIfCancellationRequested();
+        DevelopmentChannel.DiscardSuperseded(cache, build?.Commit);
+        if (build is null)
+        {
+            _pendingCommit = null;
+            Set("current", "No newer successful build is available on main.");
+            return;
+        }
+        if (Ready && _pendingCommit == build.Commit) return;
+        string shortId = build.Commit[..9];
+        Set("downloading", $"Downloading and verifying main build {shortId}…", shortId);
+        await feed.StageAsync(build, cache, token);
+        token.ThrowIfCancellationRequested();
+        if (Paused) return;
+        if (DevelopmentChannel.Read(_root) != DevelopmentMode.Active)
+        {
+            Set("disabled", "The update channel changed. Reopen Studio to use the new setting.");
+            return;
+        }
+        _pendingCommit = build.Commit;
+        var retry = File.Exists(Path.Combine(cache, DevelopmentChannel.Failure));
+        Set("ready", retry
+            ? $"The previous install didn’t finish. Studio will retry main build {shortId} when you close it."
+            : $"Verified main build {shortId} is ready. It will install after you close Studio.", shortId);
     }
 
     private async Task<StudioRelease?> ReadPendingAsync(string cache, CancellationToken token)
@@ -133,7 +203,8 @@ internal sealed class StudioUpdateService : IDisposable
 
     internal void ApplyAfterExit()
     {
-        if (!Ready) return;
+        if (!Ready || Paused) return;
+        if (Development && (_pendingCommit is null || DevelopmentChannel.Read(_root) != DevelopmentMode.Active)) return;
         string cache = StudioRelease.DirectoryUnder(_root, StudioRelease.Cache);
         string original = Path.Combine(_root, StudioRelease.Worker);
         StudioRelease.RejectLink(original);
@@ -148,6 +219,11 @@ internal sealed class StudioUpdateService : IDisposable
                 WorkingDirectory = cache, UseShellExecute = false, CreateNoWindow = true, WindowStyle = ProcessWindowStyle.Hidden
             };
             start.ArgumentList.Add(Environment.ProcessId.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            if (Development)
+            {
+                start.ArgumentList.Add("main");
+                start.ArgumentList.Add(_pendingCommit!);
+            }
             using var worker = Process.Start(start);
         }
         finally { File.Delete(temp); }

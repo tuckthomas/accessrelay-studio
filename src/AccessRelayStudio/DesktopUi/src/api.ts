@@ -3,7 +3,14 @@ export interface SystemStatus { cpuPercent?: number | null; memoryUsedBytes?: nu
   appCpuPercent?: number | null; appMemoryBytes?: number | null; appPrivateBytes?: number | null; appThreadCount?: number | null;
   logicalProcessors?: number; sampledAtUtc?: string | null; samplesCollected?: number; isSampling?: boolean; error?: string | null;
   history?: { atUtc: string; cpuPercent?: number | null; gpuPercent?: number | null; appCpuPercent?: number | null }[] | null }
-export interface StudioUpdateStatus { phase: 'waiting' | 'checking' | 'downloading' | 'ready' | 'current' | 'retry' | 'disabled'; message: string; version?: string }
+export interface StudioUpdateStatus {
+  phase: 'waiting' | 'checking' | 'downloading' | 'ready' | 'current' | 'retry' | 'disabled' | 'paused';
+  message: string;
+  version?: string;
+  development?: boolean;
+  paused?: boolean;
+  commit?: string;
+}
 export interface StudioState { addOnUpdates?: { count: number; key: string; name?: string | null } | null; studioUpdate?: StudioUpdateStatus; preparedPage?: string; version: string; controller: any; vision: any; voice: any; settings: any; marketplace?: any; gamePlugins?: import('./game-plugins/api').GameUiDescriptor[]; system?: SystemStatus; gameplayWindow?: { detached: boolean } }
 export interface StudioStatus { controller?: any; vision?: any; voice?: any; narration?: import('./narration').NarrationStatus; system?: SystemStatus; gameplayWindow?: { detached: boolean }; theme?: 'light' | 'dark' }
 type HostMessage = { type: 'snapshot'; state: StudioState } | { type: 'status'; status: StudioStatus }

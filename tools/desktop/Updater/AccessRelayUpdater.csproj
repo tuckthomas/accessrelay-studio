@@ -13,6 +13,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="Program.cs;InstallTransaction.cs;../../../src/AccessRelayStudio/Updates/StudioRelease.cs" />
+    <Compile Include="../../../src/AccessRelayStudio/Updates/DevelopmentChannel.cs;../../../src/AccessRelayStudio/Updates/MainBuild.cs;../../../src/AccessRelayStudio/Updates/GitHubClient.cs" />
     <Reference Include="System.IO.Compression" />
   </ItemGroup>
 </Project>

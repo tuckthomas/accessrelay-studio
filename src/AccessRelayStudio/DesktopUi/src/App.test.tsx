@@ -319,3 +319,24 @@ it('shows a ready Studio update without interrupting the workspace and checks ag
   fireEvent.click(await screen.findByRole('button', { name: 'Check for Studio updates' }));
   expect(harness.command.mock.calls.some(([m]) => m === 'app.checkStudioUpdate')).toBe(true);
 });
+
+it('shows the installed commit only for a development installation and pauses even a staged update', async () => {
+  state.studioUpdate = { development: true, phase: 'ready', commit: '71da39839' + 'c'.repeat(31),
+    version: 'bb43def62', message: 'Verified main build bb43def62 is ready.' };
+  render(<App />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Settings', exact: true }));
+  expect(await screen.findByText('Development · main')).toBeTruthy();
+  expect(screen.getByText('71da39839')).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Pause development updates' }));
+  await waitFor(() => expect(harness.command).toHaveBeenCalledWith('app.developmentUpdatesPaused', { paused: true }));
+  state.studioUpdate = { ...state.studioUpdate, phase: 'paused', paused: true, message: 'Development updates are paused.' };
+  emit({ type: 'snapshot', state });
+  expect(screen.queryByText('Verified main build bb43def62 is ready.')).toBeNull();
+  expect(screen.getByRole('button', { name: 'Check for Studio updates' }).hasAttribute('disabled')).toBe(true);
+  fireEvent.click(screen.getByRole('button', { name: 'Resume development updates' }));
+  await waitFor(() => expect(harness.command).toHaveBeenCalledWith('app.developmentUpdatesPaused', { paused: false }));
+  state.studioUpdate = { phase: 'current', message: 'Studio is up to date.' };
+  emit({ type: 'snapshot', state });
+  expect(screen.queryByText('Development · main')).toBeNull();
+  expect(screen.queryByRole('button', { name: /development updates/i })).toBeNull();
+});

@@ -23,6 +23,22 @@ internal static class Program
 
     private static async Task Main(string[] args)
     {
+        if (args is ["--stage-main", var currentCommit, var expectedCommit, var target])
+        {
+            string cache = Path.GetFullPath(target);
+            if (!DevelopmentChannel.ValidCommit(currentCommit) || !DevelopmentChannel.ValidCommit(expectedCommit))
+                throw new ArgumentException("Supply both full Studio source revisions.");
+            Directory.CreateDirectory(cache);
+            StudioRelease.RejectLink(cache);
+            var feed = new DevelopmentFeed(new GitHubClient());
+            var build = await feed.FindAsync(cache, currentCommit, default);
+            Require(build?.Commit == expectedCommit, "Unexpected main revision.");
+            Console.WriteLine($"Verified main workflow selection {build!.RunId}, commit {build.Commit}.");
+            await feed.StageAsync(build, cache, default);
+            Require(await feed.FindAsync(cache, expectedCommit, default) is null, "Offered the installed commit.");
+            Console.WriteLine("PASS verified GitHub development artifact, workflow identity, revision and no repeat.");
+            return;
+        }
         if (args is ["--verify", var folder])
         {
             var release = StudioRelease.Verify(File.ReadAllBytes(Path.Combine(folder, StudioRelease.Descriptor)));
@@ -69,6 +85,7 @@ internal static class Program
         try
         {
             CheckSchedule();
+            await DevelopmentChecks.RunAsync(root);
             await CatalogChecks.RunAsync(root);
             await CheckFeedAsync(root);
             CheckArchivePaths(root);
@@ -132,8 +149,16 @@ internal static class Program
         Require(intervals.Last() == IdleUpdateCheck.WhenBusy, "Cancelled check was lost.");
         ticks.Dequeue().SetResult();
         Require(started == 2 && failures == 2, "Cancelled check did not retry.");
+        paused.SetSuspended(true);
+        Require(ticks.Dequeue().Task.IsCanceled, "A background timer survived a user pause.");
+        paused.CheckSoon();
+        Require(ticks.Count == 0, "Manual check bypassed the pause.");
+        paused.SetSuspended(false);
+        Require(intervals.Last() == TimeSpan.Zero, "Resume did not request an immediate idle check.");
+        ticks.Dequeue().SetResult();
+        Require(started == 3, "The development channel did not resume.");
         closing.Cancel();
-        Console.WriteLine("PASS busy, offline, cancellation, backoff, recovery, deduplication and shutdown.");
+        Console.WriteLine("PASS busy, offline, cancellation, backoff, recovery, pause, resume, deduplication and shutdown.");
     }
 
     private static async Task CheckFeedAsync(string root)

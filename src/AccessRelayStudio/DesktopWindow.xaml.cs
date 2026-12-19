@@ -572,7 +572,15 @@ public sealed partial class DesktopWindow : Window
             return await (_assistant ?? throw new InvalidOperationException("The assistant adapter is unavailable.")).InvokeAsync(method[4..], args);
         switch (method)
         {
+            case "app.developmentUpdatesPaused":
+                bool paused = args.GetProperty("paused").GetBoolean();
+                if (_studioUpdates is null || !_studioUpdates.Development)
+                    throw new InvalidOperationException("Development updates are unavailable.");
+                _studioUpdates.SetPaused(paused);
+                _studioCheck?.SetSuspended(paused);
+                return null;
             case "app.checkStudioUpdate":
+                if (_studioUpdates?.Paused == true) return null;
                 _studioUpdates?.Queue();
                 _studioCheck?.CheckSoon();
                 return null;
@@ -780,8 +788,11 @@ public sealed partial class DesktopWindow : Window
         _addOnCheck.Start(TimeSpan.FromSeconds(5));
 
         if (!_studioUpdates.Enabled) return;
-        _studioCheck = new IdleUpdateCheck(IdleForUpdates, _studioUpdates.CheckAsync, _studioUpdates.Failed, _lifetime.Token);
-        _studioCheck.Start(TimeSpan.FromSeconds(10));
+        _studioCheck = new IdleUpdateCheck(() => !_studioUpdates.Paused && IdleForUpdates(),
+            _studioUpdates.CheckAsync, _studioUpdates.Failed, _lifetime.Token,
+            normalInterval: _studioUpdates.Development ? StudioUpdateService.DevelopmentInterval : null);
+        if (_studioUpdates.Paused) _studioCheck.SetSuspended(true);
+        else _studioCheck.Start(TimeSpan.FromSeconds(10));
     }
 
     private void PublishStatus()

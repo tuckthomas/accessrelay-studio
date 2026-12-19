@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Button, Card, Disclosure, Field, Icon, KeyValueList, Notice, SectionHeader, Select, SelectOption, type PageProps } from '../ui';
+import { Button, Card, Disclosure, Field, Icon, KeyValueList, Notice, SectionHeader, Select, SelectOption, StatusText, type PageProps } from '../ui';
 import { DiagnosticsPanel } from './DiagnosticsPanel';
 import { AssistantPanel } from './AssistantPanel';
 import { NarrationPanel } from './NarrationPanel';
@@ -7,6 +7,13 @@ import { NarrationPanel } from './NarrationPanel';
 export function SettingsPage({ state, command, openSwitchNavigation }: PageProps & { openSwitchNavigation?: () => void }) {
   const [result, setResult] = useState(''); const [busy, setBusy] = useState('');
   const run = async (action: string) => { setBusy(action); setResult(''); try { const value = await command(action); setResult(typeof value === 'string' ? value : value?.message || 'Done.'); } catch {} finally { setBusy(''); } };
+  const updates = state.studioUpdate;
+  async function pauseDevelopment(paused: boolean) {
+    setBusy('developmentUpdates');
+    try { await command('developmentUpdatesPaused', { paused }); }
+    catch { /* The shared command handler reports host errors. */ }
+    finally { setBusy(''); }
+  }
   const driver = state.driverAvailable ?? state.controller?.driverAvailable;
   return <div className="page-stack">
     <SectionHeader title="Settings" />
@@ -49,12 +56,25 @@ export function SettingsPage({ state, command, openSwitchNavigation }: PageProps
       <Button onClick={openSwitchNavigation}>Switch navigation</Button>
     </Card>
     <DiagnosticsPanel command={command} />
-    {state.studioUpdate && <Card title="Studio updates" description="Studio checks for signed Windows releases automatically. Updates install after you close Studio.">
+    {updates && <Card title="Studio updates" description={updates.development
+      ? 'This installation follows successful builds from main. Studio verifies each build with GitHub and installs it when you close the app.'
+      : 'Studio checks for signed Windows releases automatically. Updates install after you close Studio.'}>
       <div className="stack">
-        <Notice tone={state.studioUpdate.phase === 'retry' ? 'warning' : 'info'}>{state.studioUpdate.message}</Notice>
-        <div className="row"><Button onClick={() => void command('checkStudioUpdate').catch(() => {})}
-          disabled={['checking', 'downloading', 'ready', 'disabled'].includes(state.studioUpdate.phase)}>
-          <Icon name="refresh" size={16} />Check for Studio updates</Button></div>
+        {updates.development && <KeyValueList items={[
+          { label: 'Update channel', value: 'Development · main' },
+          { label: 'Installed commit', value: updates.commit?.slice(0, 9) || 'Unavailable', mono: true },
+        ]} />}
+        <StatusText live tone={updates.phase === 'retry' ? 'warning' : 'ink'}>{updates.message}</StatusText>
+        <div className="row">
+          <Button onClick={() => void command('checkStudioUpdate').catch(() => {})}
+            disabled={!!updates.paused || ['checking', 'downloading', 'ready', 'disabled', 'paused'].includes(updates.phase)}>
+            <Icon name="refresh" size={16} />Check for Studio updates
+          </Button>
+          {updates.development && <Button busy={busy === 'developmentUpdates'} disabled={!!busy}
+            onClick={() => void pauseDevelopment(!updates.paused)}>
+            {updates.paused ? 'Resume development updates' : 'Pause development updates'}
+          </Button>}
+        </div>
       </div>
     </Card>}
     <Card title="About this Studio" description="A local workspace for controller input, gameplay capture and voice.">

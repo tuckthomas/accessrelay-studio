@@ -3,13 +3,14 @@ namespace EliteScriptStudio.Desktop;
 // One timer and at most one in-flight request per feed. Runs on the window dispatcher.
 // Delays are passive, so a closed, busy or offline workspace never spins or blocks input.
 internal sealed class IdleUpdateCheck(Func<bool> idle, Func<CancellationToken, Task> check,
-    Action<Exception> failed, CancellationToken lifetime, Func<TimeSpan, CancellationToken, Task>? delay = null)
+    Action<Exception> failed, CancellationToken lifetime, Func<TimeSpan, CancellationToken, Task>? delay = null,
+    TimeSpan? normalInterval = null)
 {
     internal static readonly TimeSpan WhenBusy = TimeSpan.FromSeconds(15);
     internal static readonly TimeSpan NormalInterval = TimeSpan.FromHours(6);
     private CancellationTokenSource? _waiting, _running;
     private int _failures;
-    private bool _retry;
+    private bool _retry, _suspended;
 
     internal void Start(TimeSpan first) => Schedule(first);
 
@@ -26,6 +27,16 @@ internal sealed class IdleUpdateCheck(Func<bool> idle, Func<CancellationToken, T
 
     internal void PauseActive() => _running?.Cancel();
 
+    internal void SetSuspended(bool suspended)
+    {
+        _suspended = suspended;
+        if (!suspended) { CheckSoon(); return; }
+        var waiting = _waiting;
+        _waiting = null;
+        waiting?.Cancel();
+        PauseActive();
+    }
+
     private TimeSpan Backoff()
     {
         _failures = Math.Min(_failures + 1, 5);
@@ -34,7 +45,7 @@ internal sealed class IdleUpdateCheck(Func<bool> idle, Func<CancellationToken, T
 
     private void Schedule(TimeSpan after)
     {
-        if (lifetime.IsCancellationRequested || _running is not null) return;
+        if (_suspended || lifetime.IsCancellationRequested || _running is not null) return;
         _waiting?.Cancel();
         _waiting = CancellationTokenSource.CreateLinkedTokenSource(lifetime);
         _ = WaitAndCheckAsync(after, _waiting);
@@ -60,7 +71,7 @@ internal sealed class IdleUpdateCheck(Func<bool> idle, Func<CancellationToken, T
                 await check(source.Token);
                 source.Token.ThrowIfCancellationRequested();
                 _failures = 0;
-                next = NormalInterval;
+                next = normalInterval ?? NormalInterval;
             }
             catch (OperationCanceledException) when (source.IsCancellationRequested) { /* A foreground operation took priority. */ }
             catch (Exception error)
