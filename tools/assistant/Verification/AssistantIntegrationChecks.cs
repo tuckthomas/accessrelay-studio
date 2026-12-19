@@ -63,12 +63,22 @@ static class AssistantIntegrationChecks
         var legacyStatus = await legacy.CallToolAsync("read_studio_status", cancellationToken: timeout.Token);
         Check(legacyStatus.IsError != true, "Legacy client tool-call failed: " + Describe(legacyStatus));
         string cancelPipe = "AccessRelayCancel." + Guid.NewGuid().ToString("N");
+        var requestStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var observedCancellation = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         await using var waitingServer = new AssistantPipeServer(async (request, cancellation) =>
-        { if (request.Operation == "ping") return new { ready = true };
-            try { await Task.Delay(Timeout.Infinite, cancellation); } catch (OperationCanceledException) { observedCancellation.TrySetResult(); throw; } return null; }, cancelPipe);
-        using var abandon = new CancellationTokenSource(TimeSpan.FromMilliseconds(150));
-        try { await AssistantWire.CallAsync("wait", new { }, abandon.Token, cancelPipe); } catch (OperationCanceledException) { }
+        {
+            if (request.Operation == "ping") return new { ready = true };
+            requestStarted.SetResult();
+            try { await Task.Delay(Timeout.Infinite, cancellation); }
+            catch (OperationCanceledException) { observedCancellation.TrySetResult(); throw; }
+            return null;
+        }, cancelPipe);
+        // Cancel an in-flight request. A timer can expire before a busy runner even connects.
+        using var abandon = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token);
+        var pendingCall = AssistantWire.CallAsync("wait", new { }, abandon.Token, cancelPipe);
+        if (await Task.WhenAny(requestStarted.Task, pendingCall) == requestStarted.Task) abandon.Cancel();
+        try { await pendingCall; throw new Exception("The abandoned request returned a reply."); }
+        catch (OperationCanceledException) when (abandon.IsCancellationRequested && !timeout.IsCancellationRequested) { }
         await observedCancellation.Task.WaitAsync(TimeSpan.FromSeconds(3));
         var recovered = await AssistantWire.CallAsync("ping", new { }, timeout.Token, cancelPipe);
         Check(recovered.Ok, "The private endpoint did not recover after an abandoned connection.");

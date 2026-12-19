@@ -22,8 +22,15 @@ public sealed class IsolatedLuaRehearsal(string executable, string? managedAssem
         {
             while (!process.HasExited && !limit.IsCancellationRequested)
             {
-                process.Refresh();
-                if (process.WorkingSet64 > 384L * 1024 * 1024 || process.TotalProcessorTime > TimeSpan.FromSeconds(5)) limit.Cancel();
+                bool overBudget;
+                try
+                {
+                    process.Refresh();
+                    overBudget = process.WorkingSet64 > 384L * 1024 * 1024 || process.TotalProcessorTime > TimeSpan.FromSeconds(5);
+                }
+                // A short rehearsal can exit between the loop check and the resource sample.
+                catch (InvalidOperationException) when (process.HasExited) { return; }
+                if (overBudget) limit.Cancel();
                 await Task.Delay(50, limit.Token);
             }
         }, limit.Token);
