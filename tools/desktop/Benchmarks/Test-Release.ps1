@@ -30,25 +30,23 @@ foreach ($relative in $required) {
 $entry = Get-Content -LiteralPath (Join-Path $root 'DesktopUi/index.html') -Raw
 $assets = Join-Path $root 'DesktopUi/assets'
 $modules = Get-ChildItem -LiteralPath $assets -Filter '*.js' -File
-foreach ($name in 'index','ControllerPage','VoicePage','MarketplacePage','VisionPage','SettingsPage',
-    'TrainingJobsPanel','GameAddonPage','DetachedGameplayView','ControllerTrainer','GameplayPreview') {
+foreach ($name in 'index','ControllerPage','VoicePage','MarketplacePage','SettingsPage',
+    'TrainingJobsPanel','GameAddonPage','DetachedGameplayView','ControllerTrainer') {
     $found = @($modules | Where-Object Name -like "$name-*.js")
     if ($found.Count -ne 1 -or !$found[0].Length) { throw "Missing or stale bundle for $name. Publish to an empty directory." }
     if ($entry.Contains($found[0].Name) -ne ($name -eq 'index')) { throw "Unexpected eager bundle for $name" }
+    if ($name -eq 'index') { $entryBundle = Get-Content -Raw -LiteralPath $found[0].FullName }
+    elseif (!$entryBundle.Contains($found[0].Name)) { throw "Unreferenced bundle for $name." }
 }
 $preferences = Get-Content -LiteralPath (Join-Path $root 'DesktopUi/preferences.html') -Raw
 if ($preferences -match '<script|<iframe|<form|<object|http[s]?://' -or
     !$preferences.Contains("default-src 'none'") -or !$preferences.Contains('<body></body>')) {
     throw 'The migration page must be inert.'
 }
-$homeBundle = Get-Content -Raw -LiteralPath ($modules | Where-Object Name -like 'index-*.js').FullName
-foreach ($eventName in 'accessrelay.theme-imported','accessrelay-switch-navigation-v1-imported') {
-    if (!$homeBundle.Contains($eventName)) { throw "The bundled Home page is missing the upgrade event $eventName." }
-}
-$previewBundle = Get-Content -Raw -LiteralPath ($modules | Where-Object Name -like 'GameplayPreview-*.js').FullName
-if (!$homeBundle.Contains('app.resourceVisibility') -or !$previewBundle.Contains('app.previewFrame') -or
-    !$previewBundle.Contains('sharedbufferreceived') -or !$previewBundle.Contains('releaseBuffer')) {
-    throw 'Rebuild the desktop UI. Required visibility or preview support is missing.'
+# Capture and its preview load with the Dashboard. Old standalone files cannot prove they shipped.
+foreach ($feature in 'accessrelay.theme-imported','accessrelay-switch-navigation-v1-imported',
+    'app.resourceVisibility','sourceRefresh','trainingConfigure','app.previewFrame','sharedbufferreceived','releaseBuffer') {
+    if (!$entryBundle.Contains($feature)) { throw "The Studio entry bundle is missing $feature." }
 }
 if ($ChooserDirectory) {
     foreach ($file in 'AccessRelayChooser.exe','AccessRelayChooser.dll','AccessRelayChooser.runtimeconfig.json') {

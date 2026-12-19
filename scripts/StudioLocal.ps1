@@ -102,6 +102,23 @@ function Get-StudioAppPath([string]$Root, [string]$Name) {
     return $path
 }
 
+function Get-StudioRetiredChunks([string]$Directory, $Files) {
+    $assets = Get-StudioAppPath $Directory 'DesktopUi\assets'
+    if (![IO.Directory]::Exists($assets)) { return }
+    $chunk = '^DesktopUi\\assets\\([a-zA-Z0-9_.-]+)-[a-zA-Z0-9_-]{8}\.(js|css)$'
+    # These Studio modules now ship inside index. Preserve all unknown files and modules.
+    $modules = @('VisionPage.js','GameplayPreview.js','CaptureSourceControls.js')
+    foreach ($name in $Files.Keys) {
+        if ($name -cmatch $chunk) { $modules += "$($Matches[1]).$($Matches[2])" }
+    }
+    foreach ($path in [IO.Directory]::EnumerateFiles($assets)) {
+        $name = [IO.Path]::GetRelativePath($Directory, $path)
+        if (!$Files.Contains($name) -and $name -cmatch $chunk -and "$($Matches[1]).$($Matches[2])" -cin $modules) {
+            $name
+        }
+    }
+}
+
 function Assert-StudioInterface([string]$Directory, $Files) {
     foreach ($page in 'index.html','preferences.html') {
         if (!$Files.Contains("DesktopUi\$page")) { throw "Missing bundled Studio page $page." }
@@ -114,6 +131,9 @@ function Assert-StudioInterface([string]$Directory, $Files) {
     }
     if (!($assets.Value -match '\.js["'']$') -or !($assets.Value -match '\.css["'']$')) {
         throw 'The Studio entry page does not reference a production script and stylesheet.'
+    }
+    foreach ($name in Get-StudioRetiredChunks $Directory $Files) {
+        throw "Obsolete Studio UI asset $name."
     }
 }
 
@@ -220,19 +240,8 @@ function Get-StudioPayload([string]$Stage, [string]$Install) {
             if ($files[$name] -cne $old) { $changes[$name] = $old }
         }
     }
-    # Match the updater's policy for retired Vite chunks. Keep unknown files and modules.
-    $assets = Get-StudioAppPath $Install 'DesktopUi\assets'
-    $chunk = '^DesktopUi\\assets\\([a-zA-Z0-9_.-]+)-[a-zA-Z0-9_-]{8}\.(js|css)$'
-    $modules = foreach ($name in $files.Keys) {
-        if ($name -cmatch $chunk) { "$($Matches[1]).$($Matches[2])" }
-    }
-    if ([IO.Directory]::Exists($assets)) {
-        foreach ($path in [IO.Directory]::EnumerateFiles($assets)) {
-            $name = [IO.Path]::GetRelativePath($Install, $path)
-            if (!$files.Contains($name) -and $name -cmatch $chunk -and "$($Matches[1]).$($Matches[2])" -cin $modules) {
-                $changes[$name] = Get-StudioFileHash (Get-StudioAppPath $Install $name)
-            }
-        }
+    foreach ($name in Get-StudioRetiredChunks $Install $files) {
+        $changes[$name] = Get-StudioFileHash (Get-StudioAppPath $Install $name)
     }
     [pscustomobject]@{ Files = $files; Changes = $changes; Retained = $retained.Count }
 }

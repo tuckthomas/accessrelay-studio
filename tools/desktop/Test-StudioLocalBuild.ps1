@@ -78,6 +78,11 @@ try {
     [void][IO.Directory]::CreateDirectory((Join-Path $install 'DesktopUi/assets'))
     $retired = Join-Path $install 'DesktopUi/assets/index-AAAAAAAA.js'
     Set-Content -LiteralPath $retired 'old'
+    $inlined = foreach ($module in 'VisionPage','GameplayPreview','CaptureSourceControls') {
+        $path = Join-Path $install "DesktopUi/assets/$module-AAAAAAAA.js"
+        Set-Content -LiteralPath $path 'old capture module'
+        $path
+    }
     Set-Content -LiteralPath (Join-Path $stage 'DesktopUi/assets/index-BBBBBBBB.js') 'current'
     Set-Content -LiteralPath (Join-Path $install 'DesktopUi/assets/other-AAAAAAAA.js') 'unrelated'
     Set-Content -LiteralPath $library 'existing'
@@ -96,6 +101,9 @@ try {
     } 'deliberate verification failure'
     if ([IO.File]::Exists($extra) -or ![IO.File]::Exists($retired) -or (Get-StudioFileHash $library) -ne $changes['App.dll'] -or
         (Get-StudioFileHash (Join-Path $install $app)) -ne $changes[$app]) { throw 'Failed to restore original files.' }
+    foreach ($path in $inlined) {
+        if ((Get-Content -LiteralPath $path) -ne 'old capture module') { throw "Rollback lost $path." }
+    }
     $busy = [IO.File]::Open($library,'Open','ReadWrite','None')
     try {
         Assert-Rejected { Install-StudioPayload $install $stage (Join-Path $root 'locked') $payload {} } 'used by another process|being used|access'
@@ -113,6 +121,12 @@ try {
     $receipt = $files | ConvertTo-Json | ConvertFrom-Json -AsHashtable
     $interface = Join-Path $stage 'DesktopUi'
     Assert-StudioFiles $install $receipt $interface
+    foreach ($path in $inlined) {
+        if ([IO.File]::Exists($path)) { throw "Obsolete Capture module survived the install. Check $path." }
+    }
+    Set-Content -LiteralPath $inlined[0] 'stale'
+    Assert-Rejected { Assert-StudioFiles $install $receipt $interface } 'obsolete Studio UI asset'
+    Remove-Item -LiteralPath $inlined[0]
     Set-Content -LiteralPath (Join-Path $install 'DesktopUi/assets/app.js') 'stale'
     Assert-Rejected { Assert-StudioFiles $install $receipt $interface } 'differs from the build'
     Set-Content -LiteralPath (Join-Path $stage 'DesktopUi/assets/style.css') 'edited'
