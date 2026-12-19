@@ -395,6 +395,17 @@ internal sealed class StudioRuntime : IDisposable, IAsyncDisposable
         _releaseScheduler.Signal();
     }
 
+    internal void PauseVisionCapture(VisionSignalContext observed, long? backupAnchor, bool allowTiming)
+    {
+        lock (_sync)
+        {
+            CancelLuaCalibrationLocked("Waiting for fresh capture.");
+            _feedback?.Stop();
+            _vision.PauseCapture(observed, backupAnchor, allowTiming, Stopwatch.GetTimestamp());
+        }
+        _releaseScheduler.Signal();
+    }
+
     public bool SetVisionArmed(bool armed)
     {
         bool accepted;

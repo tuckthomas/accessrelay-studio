@@ -275,9 +275,14 @@ try {
                         Wait-SeparateTaskbarButtons
                     }
                 }
-                foreach ($label in 'Exit full screen','Enter full screen') {
+                foreach ($label in 'Exit full screen','Full screen') {
                     if (![PlayerWindowProbe]::OverlayKey($playerId,$studioProcess.Id,0x7A)) { throw 'Cannot deliver F11.' }
-                    & { $hwnd = $playerId; $null = Wait-NativeButton $label }
+                    & {
+                        $hwnd = $playerId
+                        Invoke-NativeButton 'Show streaming controls'
+                        Invoke-NativeButton 'Streaming options'
+                        $null = Wait-NativeButton $label
+                    }
                     Wait-SeparateTaskbarButtons
                 }
                 if (![PlayerWindowProbe]::Close($playerId,$studioProcess.Id)) { throw 'Player close failed.' }
@@ -363,10 +368,10 @@ try {
                             $x = [int]($box.X + $box.Width/2)
                             $y = [int]($box.Y + $box.Height/2)
                             $id = @{'Show streaming controls'=1; 'Xbox Guide'=2; 'Streaming options'=3; 'Disconnect'=4
-                                'Enter full screen'=6; 'Exit full screen'=6}[$Label]
+                                'Show boundary boxes'=5; 'Hide boundary boxes'=5; 'Full screen'=6; 'Exit full screen'=6}[$Label]
                             [PlayerWindowProbe]::PlayerHit($playerId, $studioProcess.Id, $x, $y, $id)
                         } 4
-                        Write-Output "PASS video clipping and XAML hit target for $Label"
+                        Write-Output "PASS video surface and XAML hit target for $Label"
                     }
                     if (!$CheckOnly) { $button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke() }
                     Write-Output "PASS player control $Label"
@@ -423,9 +428,15 @@ try {
                 $null = Wait-PlayerCondition 'maximized window' { [PlayerWindowProbe]::IsZoomed($playerId) }
                 Invoke-PlayerCaption 'Close' -CheckOnly
                 Save-PlayerPreview 'maximized'
-                Invoke-PlayerControl 'Enter full screen' -Click
+                Invoke-PlayerControl 'Show streaming controls'
+                Invoke-PlayerControl 'Streaming options'
+                Invoke-PlayerControl 'Full screen' -Click
+                Invoke-PlayerControl 'Show streaming controls'
+                Invoke-PlayerControl 'Streaming options'
                 Invoke-PlayerControl 'Exit full screen' -CheckOnly -Click
                 if ([PlayerWindowProbe]::IsZoomed($playerId)) { throw 'Full screen remained maximized.' }
+                Invoke-PlayerControl 'Close streaming options'
+                Invoke-PlayerControl 'Show streaming controls' -CheckOnly
                 if (![PlayerWindowProbe]::OverlayKey($playerId, $studioProcess.Id, 0x1B)) { throw 'Cannot deliver Escape.' }
                 $null = Wait-PlayerCondition 'return to maximized' { [PlayerWindowProbe]::IsZoomed($playerId) }
                 Invoke-PlayerCaption 'Restore'
@@ -442,6 +453,8 @@ try {
                 Invoke-PlayerControl 'Streaming options' -Click
                 Invoke-PlayerControl 'Mute game audio' -CheckOnly
                 Save-PlayerPreview 'options'
+                Invoke-PlayerControl 'Show boundary boxes' -Click
+                Invoke-PlayerControl 'Hide boundary boxes' -Click
                 Invoke-PlayerControl 'Mute game audio'
                 Invoke-PlayerControl 'Unmute game audio'
                 Invoke-PlayerControl 'Settings'
@@ -469,9 +482,13 @@ try {
                     if ($bounds.Width -lt $normal.Width) { return $bounds }
                 }
                 Save-PlayerPreview 'compact'
+                Invoke-PlayerControl 'Show boundary boxes' -Click -CheckOnly
+                Invoke-PlayerControl 'Disconnect' -Click -CheckOnly
                 Invoke-PlayerCaption 'Close' -CheckOnly
                 Invoke-PlayerControl 'Close streaming options'
                 if (![PlayerWindowProbe]::OverlayKey($playerId, $studioProcess.Id, 0x7A)) { throw 'Cannot deliver F11.' }
+                Invoke-PlayerControl 'Show streaming controls'
+                Invoke-PlayerControl 'Streaming options'
                 Invoke-PlayerControl 'Exit full screen' -Click
                 $null = Wait-PlayerCondition 'restore resized window bounds' { (Get-PlayerBounds).Equals($narrow) }
                 Invoke-PlayerCaption 'Maximize' -CheckOnly

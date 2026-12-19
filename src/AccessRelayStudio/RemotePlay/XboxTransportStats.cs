@@ -24,6 +24,8 @@ internal sealed record XboxTransportStats(long Timestamp, double? RttMs, double?
 
 internal sealed class XboxStatsCollector
 {
+    internal readonly record struct VideoInterval(double Fps, double? MaxGapMs, double? LossPercent, long? Lost, double? Mbps);
+
     private readonly object _gate = new();
     private readonly Dictionary<long,long> _decoderInput = [], _decoderOutput = [];
     internal long? DecoderTimestamp(nint buffer)
@@ -37,7 +39,11 @@ internal sealed class XboxStatsCollector
     private string? _streamId;
     private double? _bufferSeconds, _bufferCount;
 
-    private double? _received, _lost;
+    private double? _received, _lost, _bytes;
+    private long _lastDecodedAt, _maxGap, _intervalFrames, _intervalStart = Stopwatch.GetTimestamp();
+    private double _intervalPackets, _intervalLost, _intervalBytes, _byteSeconds;
+    private long _byteTime;
+    internal long LastDecodedAt => Volatile.Read(ref _lastDecodedAt);
     private IPAddress? _probeAddress;
     private Task<double?>? _probe;
     private double? _probeMs;
@@ -98,7 +104,13 @@ internal sealed class XboxStatsCollector
         long pts = PresentationTimestamp(buffer), now = Stopwatch.GetTimestamp();
         lock (_gate)
         {
-            if (decoded) _decoded++;
+            if (decoded)
+            {
+                _decoded++;
+                _intervalFrames++;
+                if (_lastDecodedAt != 0) _maxGap = Math.Max(_maxGap, now - _lastDecodedAt);
+                Volatile.Write(ref _lastDecodedAt, now);
+            }
             if (pts == -1) return;
             if (decoded)
             {
@@ -115,6 +127,25 @@ internal sealed class XboxStatsCollector
         }
     }
     internal void Dimensions(int w, int h) { _width = w; _height = h; }
+
+    // The UI samples once a second. The log needs all ten seconds, including dry spells.
+    internal VideoInterval TakeVideoInterval()
+    {
+        lock (_gate)
+        {
+            long now = Stopwatch.GetTimestamp();
+            if (_lastDecodedAt != 0) _maxGap = Math.Max(_maxGap, now - _lastDecodedAt);
+            var result = new VideoInterval(_intervalFrames / Stopwatch.GetElapsedTime(_intervalStart, now).TotalSeconds,
+                _maxGap > 0 ? _maxGap * 1000d / Stopwatch.Frequency : null,
+                _intervalPackets > 0 ? 100 * _intervalLost / _intervalPackets : null,
+                _intervalPackets > 0 ? (long)_intervalLost : null,
+                _byteSeconds > 0 ? _intervalBytes * 8 / _byteSeconds / 1e6 : null);
+            _intervalStart = now;
+            _intervalFrames = _maxGap = 0;
+            _intervalPackets = _intervalLost = _intervalBytes = _byteSeconds = 0;
+            return result;
+        }
+    }
 
     // The codec report comes from the pad caps. The inbound kind can describe
     // the other transceiver on a bundled transport, just as during pad linking.
@@ -155,7 +186,8 @@ internal sealed class XboxStatsCollector
             if (type != "inbound-rtp") continue;
             string codecId = Text(gst_structure_get_string(report, "codec-id"));
             string mime = reports.TryGetValue(codecId, out var codec) ? Text(gst_structure_get_string(codec, "mime-type")) : "";
-            if (!IsVideo(mime, Text(gst_structure_get_string(report, "kind")))) continue;
+            if (!IsVideo(mime, Text(gst_structure_get_string(report, "kind"))) ||
+                mime.Equals("video/rtx", StringComparison.OrdinalIgnoreCase)) continue;
             jitter = Number(report, "jitter") * 1000;
             lost = (long?)Number(report, "packets-lost"); dropped = (long?)Number(report, "frames-dropped");
             var seconds = Number(report, "jitter-buffer-delay"); var count = Number(report, "jitter-buffer-emitted-count");
@@ -164,9 +196,20 @@ internal sealed class XboxStatsCollector
             var received = Number(report, "packets-received");
             if (_streamId == key && received >= _received && lost >= _lost)
             {
-                double? total = received - _received + lost - _lost;
-                if (total > 0) lossPercent = 100 * (lost - _lost) / total;
+                double missing = lost.Value - _lost.Value;
+                double total = received.Value - _received.Value + missing;
+                if (total > 0) lossPercent = 100 * missing / total;
+                _intervalPackets += total;
+                _intervalLost += missing;
             }
+            var bytes = Number(report, "bytes-received");
+            long now = Stopwatch.GetTimestamp();
+            if (_streamId == key && bytes >= _bytes)
+            {
+                _intervalBytes += bytes.Value - _bytes.Value;
+                _byteSeconds += Stopwatch.GetElapsedTime(_byteTime, now).TotalSeconds;
+            }
+            _bytes = bytes; _byteTime = now;
             _received = received; _lost = lost;
             _streamId = key; _bufferSeconds = seconds; _bufferCount = count;
         }

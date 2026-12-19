@@ -104,6 +104,7 @@ public sealed record VisionActionReceipt(long Id, long SessionGeneration, long S
     public long ActualAnchorTimestamp { get; init; }
     public double? AnchorLatenessMs { get; init; }
     public bool EligibleForFeedback { get; init; }
+    public bool UsedCaptureGapTiming { get; init; }
     public StreamTelemetryAssessment? StreamTelemetry { get; init; }
     public double CorrectionMs { get; init; }
     public double TempoCorrectionMs { get; init; }
@@ -146,4 +147,12 @@ public interface IVisionLivePredictor : IDisposable
     VisionSignalObservation Observe(ReadOnlySpan<byte> bgra, int width, int height, int stride,
         long sequence, long generation, long captureTicks, VisionSignalContext context);
     void Reset();
+}
+
+/// <summary>Optional timing advice for a gap on the same live source. Only the
+/// host can maintain or schedule output for an existing physical attempt.</summary>
+public interface IVisionCaptureGapTiming
+{
+    double MaximumGapMs { get; }
+    long? OnCaptureGap(VisionSignalContext context);
 }

@@ -52,10 +52,11 @@ internal sealed class GStreamerTiming
 
     private readonly Samples _video = new(), _audio = new();
     private readonly long _origin = Stopwatch.GetTimestamp();
-    private readonly List<(string Name, double At)> _stages = [];
+    private readonly Dictionary<string, double> _stages = new(StringComparer.Ordinal);
     internal void Video(nint buffer) => _video.Observe(buffer);
     internal void Audio(nint buffer) => _audio.Observe(buffer);
-    internal void Mark(string name) => _stages.Add((name, Stopwatch.GetElapsedTime(_origin).TotalMilliseconds));
+    // The window fallback can repeat setup. Keep the timestamp of the successful path.
+    internal void Mark(string name) => _stages[name] = Stopwatch.GetElapsedTime(_origin).TotalMilliseconds;
     internal double? FirstRenderedMs { get; private set; }
     internal void CheckFirstRender(GStreamerPeer peer)
     {
@@ -67,7 +68,7 @@ internal sealed class GStreamerTiming
     {
         var video = _video.Read(_origin);
         var audio = _audio.Read(_origin);
-        var stages = _stages.ToDictionary(s => s.Name, s => s.At);
+        var stages = new Dictionary<string, double>(_stages, StringComparer.Ordinal);
         _stages.Clear();
         return new { originTicks = _origin, stages, FirstRenderedMs, video, audio, latestPtsDeltaMs = (video.LatestPtsNs - audio.LatestPtsNs) / 1e6 };
     }

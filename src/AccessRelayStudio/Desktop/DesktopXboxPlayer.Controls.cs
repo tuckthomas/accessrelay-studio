@@ -53,7 +53,7 @@ public sealed partial class DesktopXboxPlayer
         _refresh = DispatcherQueue.CreateTimer();
         _refresh.Interval = TimeSpan.FromSeconds(1);
         _refresh.Tick += (_, _) => { if (!_closing && _panel == Panel.Settings) RefreshStats(); };
-        foreach (var button in new[] { Grip, Overlays, WindowFullScreen, More, Guide, Dismiss, Sound, Expand, Settings, Feedback,
+        foreach (var button in new[] { Grip, More, Guide, Dismiss, Sound, Expand, Overlays, Settings, Feedback,
             Disconnect, Return, Quieter, Louder, Controller, Minimize, Stop, Draft, Save })
         {
             button.Click += (_, _) => OnButton(button, _focused && button.FocusState != FocusState.Pointer);
@@ -92,11 +92,11 @@ public sealed partial class DesktopXboxPlayer
 
     private Button[] Buttons() => _panel switch
     {
-        Panel.Rail => [More, Guide, Grip, Overlays, WindowFullScreen],
-        Panel.Options => [Dismiss, Sound, Expand, Settings, Feedback, Disconnect],
+        Panel.Rail => [More, Guide, Grip],
+        Panel.Options => [Dismiss, Sound, Expand, Overlays, Settings, Feedback, Disconnect],
         Panel.Settings => [Return, Quieter, Louder, Controller, Minimize, Stop],
         Panel.Feedback => [Return, Draft, Save],
-        _ => [Grip, Overlays, WindowFullScreen]
+        _ => [Grip]
     };
 
     private Button? Selected() => Buttons().FirstOrDefault(b => b.FocusState != FocusState.Unfocused && b.IsEnabled);
@@ -176,7 +176,6 @@ public sealed partial class DesktopXboxPlayer
         try
         {
             if (button == Grip) ShowPanel(_panel == Panel.Grip ? Panel.Rail : Panel.Grip, keyboard);
-            else if (button == Overlays) ToggleDetectionBoxes();
             else if (button == More) ShowPanel(Panel.Options, keyboard);
             else if (button == Dismiss) ShowPanel(Panel.Grip, keyboard);
             else if (button == Guide)
@@ -191,7 +190,8 @@ public sealed partial class DesktopXboxPlayer
                 finally { if (!_closing) Guide.IsEnabled = true; }
             }
             else if (button == Sound) SetVolume(_volume == 0 ? 10 : _volume, !_muted);
-            else if (button == Expand || button == WindowFullScreen) ToggleFullScreen();
+            else if (button == Expand) ToggleFullScreen();
+            else if (button == Overlays) ToggleDetectionBoxes();
             else if (button == Settings) ShowPanel(Panel.Settings, keyboard);
             else if (button == Feedback) ShowPanel(Panel.Feedback, keyboard);
             else if (button == Disconnect) CloseRequested?.Invoke();
@@ -229,11 +229,8 @@ public sealed partial class DesktopXboxPlayer
 
     private void UpdateFullScreen()
     {
-        ExpandIcon.Visibility = WindowExpandIcon.Visibility = VisibilityFor(!FullScreen);
-        RestoreIcon.Visibility = WindowRestoreIcon.Visibility = VisibilityFor(FullScreen);
-        string action = FullScreen ? "Exit full screen" : "Enter full screen";
-        AutomationProperties.SetName(WindowFullScreen, action);
-        ToolTipService.SetToolTip(WindowFullScreen, action + " (F11)");
+        ExpandIcon.Visibility = VisibilityFor(!FullScreen);
+        RestoreIcon.Visibility = VisibilityFor(FullScreen);
         ExpandText.Text = FullScreen ? "Exit full screen" : "Full screen";
         AutomationProperties.SetName(Expand, ExpandText.Text);
         ToolTipService.SetToolTip(Expand, ExpandText.Text + " (F11)");
@@ -253,7 +250,7 @@ public sealed partial class DesktopXboxPlayer
         SoundText.Text = muted ? "Unmute game audio" : "Mute game audio";
         AutomationProperties.SetName(Sound, SoundText.Text);
         ToolTipService.SetToolTip(Sound, SoundText.Text);
-        QueueClip();
+        LayoutPlayer();
     }
 
     private void RefreshStats()

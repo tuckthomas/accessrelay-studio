@@ -191,7 +191,8 @@ internal static class XboxHomeServiceChecks
         CheckIceRoutes();
         var store = new Store();
         int polls = 0, lists = 0, states = 0, tickets = 0, offers = 0, icePosts = 0, releases = 0, keepalives = 0;
-        bool failProvision = false, conflict = false, revoke = false, unauthorizedPage = false, empty = false, missingConfiguration = false;
+        object? failedState = null;
+        bool conflict = false, revoke = false, unauthorizedPage = false, empty = false, missingConfiguration = false;
         using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(20));
         using var cancelledDuringCreation = new CancellationTokenSource();
         bool cancelCreation = false;
@@ -235,7 +236,7 @@ internal static class XboxHomeServiceChecks
                 return conflict ? Reply(null, HttpStatusCode.Conflict) : Reply(new { sessionPath = "/v5/sessions/home/abc" });
             }
             Check(path.StartsWith("/v5/sessions/home/abc"), "Unexpected session path.");
-            if (path.EndsWith("/state")) return Reply(new { state = failProvision ? "Error" : ++states == 1 ? "ReadyToConnect" : "Provisioned" });
+            if (path.EndsWith("/state")) return Reply(failedState ?? new { state = ++states <= 2 ? "ReadyToConnect" : "Provisioned" });
             if (path.EndsWith("/connect")) { Check(body.Contains("transfer"), "Missing console transfer token."); return Reply(); }
             if (path.EndsWith("/sdp"))
             {
@@ -263,7 +264,10 @@ internal static class XboxHomeServiceChecks
         Check(lists == 3 && consoles.Single() is { Name: "My Xbox", PowerState: "On" }, "Discovery retry/pagination failed.");
         empty = true;
         Check((await service.ConsolesAsync(stop.Token)).Count == 0, "Empty console list failed.");
-        var session = await service.OpenAsync("home", stop.Token);
+        List<string> trace = [];
+        var session = await service.OpenAsync("home", stop.Token, trace.Add);
+        Check(trace.SequenceEqual(["Home session state: ReadyToConnect.", "Home session state: Provisioned."]),
+            "Home session traces must report transitions only.");
         await using (session)
         {
             Check(await session.ExchangeSdpAsync("offer-sdp", stop.Token) == "answer-sdp", "SDP exchange failed.");
@@ -277,17 +281,35 @@ internal static class XboxHomeServiceChecks
         }
         await session.DisposeAsync();
         Check((tickets, offers, icePosts, keepalives, releases) == (1, 1, 2, 1, 1), "Session messages or idempotent close failed.");
-        failProvision = true;
-        try { await service.OpenAsync("home", stop.Token); throw new Exception("Failed provisioning was accepted."); }
-        catch (InvalidOperationException) { }
+        async Task CheckFailure(object response, string hint, params string[] expected)
+        {
+            failedState = response;
+            trace.Clear();
+            int before = releases;
+            try { await service.OpenAsync("home", stop.Token, trace.Add); throw new Exception("Failed provisioning was accepted."); }
+            catch (InvalidOperationException e)
+            {
+                Check(e.Message.Contains(hint) && !e.Message.Contains("private") && trace.SequenceEqual(expected),
+                    "Provisioning lost the safe reason or disclosed private service details.");
+            }
+            Check(releases == before + 1 && tickets == 1, "Failed session was leaked or retried.");
+        }
+        await CheckFailure(new { state = "Failed", errorDetails = new { code = "ConsoleStreamingDisabled", message = "private console" } },
+            "Enable remote features", "Home session state: Failed.", "Home session error: ConsoleStreamingDisabled.");
+        await CheckFailure(new { state = "Failed", errorDetails = new { code = "Unknown", message = "InternalCode :TransferTokenPackageDecryptFailed : private details" } },
+            "TransferTokenPackageDecryptFailed", "Home session state: Failed.", "Home session error: TransferTokenPackageDecryptFailed.");
+        await CheckFailure(new { state = "Error", errorDetails = new { code = "Bad\nprivate", message = "private" } },
+            "Error", "Home session state: Error.");
+        await CheckFailure(new { state = "Bad/private", errorDetails = "private" }, "Invalid", "Home session state: Invalid.");
+        int beforeCancel = releases;
         cancelCreation = true;
         try { await service.OpenAsync("home", cancelledDuringCreation.Token); throw new Exception("Late allocation survived Stop."); }
         catch (OperationCanceledException) { }
-        Check(releases == 3, "A failed or cancelled allocation was leaked.");
+        Check(releases == beforeCancel + 1, "A cancelled allocation was leaked.");
         conflict = true;
         try { await service.OpenAsync("home", stop.Token); throw new Exception("Session conflict was accepted."); }
         catch (HttpRequestException e) when (e.StatusCode == HttpStatusCode.Conflict) { }
-        Check(releases == 3, "A conflict attempted to release another user's session.");
+        Check(releases == beforeCancel + 1, "A conflict attempted to release another user's session.");
         revoke = true;
         try { await new XboxHomeAccount(http, store).ServiceAsync(stop.Token); throw new Exception("Revoked sign-in was accepted."); }
         catch (InvalidOperationException) { }

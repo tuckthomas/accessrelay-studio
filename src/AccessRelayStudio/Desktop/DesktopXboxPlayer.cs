@@ -9,8 +9,8 @@ using Windows.System;
 
 namespace EliteScriptStudio.Desktop;
 
-// One top-level window for the lifetime of the stream. GStreamer presents directly
-// to a child HWND at full size. The controls never rescale the stream.
+// One top-level window for the lifetime of the stream. Video and controls share
+// the WinUI compositor when the runtime supports a D3D12 composition swap chain.
 public sealed partial class DesktopXboxPlayer : Window
 {
     private const uint StopCommand = 0x6040;
@@ -22,7 +22,7 @@ public sealed partial class DesktopXboxPlayer : Window
     private uint _windowDpi;
     private bool _closing;
     internal event Action? StopRequested;
-    internal nint VideoHandle { get; }
+    private nint _videoWindow;
     internal event Action? CloseRequested;
 
     internal DesktopXboxPlayer(WindowId studio)
@@ -44,15 +44,6 @@ public sealed partial class DesktopXboxPlayer : Window
             _windowed.IsResizable = _windowed.IsMinimizable = _windowed.IsMaximizable = true;
             StyleTitleBar();
             PositionWindow(studio);
-            var client = AppWindow.ClientSize;
-
-            // A disabled surface leaves focus, keyboard shortcuts and pointer
-            // gestures with the player. The renderer still owns its swap chain.
-            const uint child = 0x40000000, visible = 0x10000000, disabled = 0x08000000,
-                clipSiblings = 0x04000000, clipChildren = 0x02000000, blackRect = 4;
-            VideoHandle = CreateWindowExW(0, "STATIC", "", child | visible | disabled | clipSiblings | clipChildren | blackRect,
-                0, 0, client.Width, client.Height, _frame, 0, 0, 0);
-            if (VideoHandle == 0) throw new InvalidOperationException("Studio could not create the playback surface.");
             if (!SetWindowSubclass(_frame, _handleMessage, StopCommand, 0))
                 throw new InvalidOperationException("The player could not register its Stop All shortcut.");
             nint menu = GetSystemMenu(_frame, false);
@@ -185,6 +176,10 @@ public sealed partial class DesktopXboxPlayer : Window
     private nint HandleMessage(nint hwnd, uint message, nuint key, nint data, nuint id, nuint reference)
     {
 #if STUDIO_PLAYBACK_FIXTURE
+        if (message == 0x8033)
+            return _nativePanel != 0 && _videoPanel is { ActualWidth: > 0, ActualHeight: > 0 } &&
+                VideoArea.Children.Count == 1 && VideoArea.Children[0] is Microsoft.UI.Xaml.Controls.Viewbox
+                { IsHitTestVisible: false } view && view.Child == _videoPanel ? 1 : 0;
         if (message == 0x8032 && PlayerRoot.XamlRoot is { } root)
         {
             double scale = root.RasterizationScale;
@@ -192,7 +187,7 @@ public sealed partial class DesktopXboxPlayer : Window
             var hit = Microsoft.UI.Xaml.Media.VisualTreeHelper.FindElementsInHostCoordinates(point, PlayerRoot, false)
                 .OfType<Microsoft.UI.Xaml.Controls.Button>().FirstOrDefault();
             return hit == Grip ? 1 : hit == Guide ? 2 : hit == More ? 3 : hit == Disconnect ? 4 :
-                hit == WindowFullScreen ? 6 : 0;
+                hit == Overlays ? 5 : hit == Expand ? 6 : 0;
         }
         if (message == 0x8031 && PlaybackFixture.TestPad is { } pad)
         {
@@ -203,16 +198,15 @@ public sealed partial class DesktopXboxPlayer : Window
             return 0;
         }
 #endif
-        // GStreamer inserts a native descendant over the player after connection.
-        // WM_PARENTNOTIFY reaches the frame even when XAML misses the press.
-        if (message == 0x0201 /* WM_LBUTTONDOWN */ ||
-            (message == 0x0210 /* WM_PARENTNOTIFY */ && (key & 0xffff) is 0x0201 or 0x0246 /* WM_POINTERDOWN */))
+        // Only the fallback HWND can intercept a press before it reaches VideoArea.
+        if (_videoWindow != 0 && (message == 0x0201 /* WM_LBUTTONDOWN */ ||
+            (message == 0x0210 /* WM_PARENTNOTIFY */ && (key & 0xffff) is 0x0201 or 0x0246 /* WM_POINTERDOWN */)))
             BeginDrag();
         if (message == 0x0202 /* WM_LBUTTONUP */) CancelDrag();
         // The player owns the cursor over the native video surface. Leave
         // non-client resize borders and the XAML overlay buttons to Windows.
         if (message == 0x0020 /* WM_SETCURSOR */ && (data & 0xffff) == 1 /* HTCLIENT */ &&
-            (_pointerOnVideo || _dragging || (nint)key == VideoHandle) && _videoArrow != 0)
+            (_pointerOnVideo || _dragging || (_videoWindow != 0 && (nint)key == _videoWindow)) && _videoArrow != 0)
         {
             SetCursor(_videoArrow);
             return 1;
@@ -250,7 +244,8 @@ public sealed partial class DesktopXboxPlayer : Window
         AppWindow.Closing -= Closing;
         AppWindow.Changed -= WindowChanged;
         RemoveWindowSubclass(_frame, _handleMessage, StopCommand);
-        // The media worker has released its video overlay by this point.
+        // The media worker has finished presenting by this point.
+        DetachVideo();
         if (AppWindow.IsVisible) AppWindow.Hide();
         SetTaskbarProperties(clear: true);
         Close();

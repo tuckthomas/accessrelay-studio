@@ -18,15 +18,18 @@ or **Restore**, and **Close** buttons stay in the upper right. Double-clicking
 the title bar also maximizes or restores the window. Maximizing keeps the
 title bar and taskbar available.
 
-For **Full screen**, use the diagonal arrows beside the dotted grip,
-double-click the picture, or press **F11**. The title bar disappears.
-Use the same control again or press **Esc** with the menus closed to
-return to the previous window size or maximized view.
-
 Press the dotted grip at the upper left of the picture. Choose **…** for
 streaming options or **Xbox Guide** to press and release the Xbox button
 on the remote console. Press the grip again or click the video to hide
 the controls.
+
+In **Streaming options**, choose **Full screen** or **Show boundary boxes**.
+A checkmark on the box icon means outlines will appear when detection
+starts. Choose **Hide boundary boxes** to turn them off.
+
+You can also double-click the picture or press **F11** to toggle full screen.
+Choose **Exit full screen** or press **Esc** with the menus closed to
+return to the previous window size or maximized view.
 
 | Input | Open controls | Move | Select | Go back |
 | --- | --- | --- | --- | --- |
@@ -40,7 +43,7 @@ stick to resume. To distinguish the shortcut from a single button,
 Studio can hold View or Menu for up to 90 ms. Other buttons have no
 chord delay.
 
-Under **…**, mute game audio, toggle full screen, open **Settings**,
+Under **…**, you can also mute game audio, open **Settings**,
 review **Feedback** or **Disconnect**. Settings lets you adjust volume,
 check stream statistics, connect or disconnect controller output,
 minimize the window and choose **Stop All**. Mute affects only game
@@ -108,6 +111,14 @@ check time. **Cancel** stops a pending check.
 
 Direct playback requests 1920 × 1080. Studio displays the actual decoded dimensions and updates statistics about once per second. The attempt diagnostics record the decoder’s factory name. On compatible Windows GPUs, video stays in Direct3D memory for display. Starting an observation opens a separate branch that supplies full-resolution BGRA frames to vision, preview and recording. The D3D12 conversion path converts before download. The CPU path converts in system memory. Windows audio uses the default output device with low-latency WASAPI settings. The internal preview has its own refresh cadence.
 
+On supported Windows systems, Studio attaches a Direct3D 12 swap chain beneath the player controls. It uses the video’s native dimensions and scales the picture to fit the window while preserving its aspect ratio. If the runtime or graphics adapter cannot create or attach the swap chain, Studio uses the native window renderer. This decision happens before Studio opens a console session.
+
+The player schedules video by its presentation timestamps. The display queue holds at most two frames and drops the oldest if it fills. Vision receives the latest decoded frame on a separate path without waiting for display. Studio requests retransmission of missing video packets when the console supports it. After a disruption it requests a clean picture and skips damaged frames. If decoding stalls for 200 milliseconds, Studio can also request a fresh picture over the Xbox control channel, at most twice per interruption and at least a second apart.
+
+`Diagnostics/XboxRemotePlay.log` identifies the renderer and reports the size of the composition surface. Each ten-second sample includes the average decoded and rendered FPS, longest gap between decoded frames, incoming video bitrate, packet loss and the number of times the display queue filled. Bitrate and loss use the available counter changes for that interval. The renderer's drop count excludes frames lost before decoding or discarded by the display queue.
+
+When available, the DXGI counters show submissions, the most recent presentation count and its display refresh number. They are cumulative and can reset when the display changes. A frame submitted to Windows may still be skipped. Neither the renderer’s FPS nor the DXGI counters measure visible tearing.
+
 Add-on replay reports and recorded examples live with their [Marketplace implementations](https://github.com/tuckthomas/accessrelay-marketplace). Use native frame and controller timestamps to compare processing paths.
 With only physical attempt logs available, the portable verifier can also replay
 the recorded predictions with an earlier arrival time. Pass the measured gain in
@@ -144,8 +155,10 @@ resume, reconnect and explicitly enable any capture or output you need.
 
 - **No consoles listed.** Confirm the console has remote features enabled for the signed-in account, then choose **Refresh consoles**.
 - **Another session is active.** End the existing session in the Xbox app, then reconnect from Studio.
+- **Xbox reports `WNSError`.** Xbox had trouble sending the start command to the console. If this happens before console sign-in, Studio releases the failed session, waits three seconds and checks the console list again. It retries once only if the same Xbox is on or in connected standby. Cancel stops the retry. If the error persists, wake the Xbox locally and make sure it is online before reconnecting.
 - **Media runtime unavailable.** Studio recognizes the complete MSVC x64 runtime in `RemotePlay/GStreamer` beside the app, or in the standard Windows installation. A custom installation can supply its absolute root through `GSTREAMER_1_0_ROOT_MSVC_X86_64`.
-- **A connection fails before the picture appears.** The latest attempt is recorded in `Diagnostics/XboxRemotePlay.log` beside Studio. It shows which audio, video and data tracks the Xbox accepted, how many network candidates Studio received, and whether ICE, DTLS and the Xbox channel handshake completed. It also records the first decoded picture and audio.
+- **Xbox can't start the session.** Check the reason shown in Studio. If Xbox reports that streaming is disabled, enable remote features on the console. If it reports a password prompt, finish signing in on the console. Then choose **Connect Xbox** again.
+- **A connection fails before the picture appears.** The latest attempt is recorded in `Diagnostics/XboxRemotePlay.log` beside Studio. Look for `Home session state` and, when available, `Home session error`. Studio leaves out the full service message because it can include private identifiers. After provisioning, the log shows which audio, video and data tracks the Xbox accepted, how many network candidates Studio received, and whether ICE, DTLS and the Xbox channel handshake completed. It also records the first decoded picture and audio.
 - **A connection drops during play.** Studio disarms assistance and ends the old observation. If signaling survives a media interruption, Studio also checks for eight consecutive seconds without audio progress, video decoding or presentation after both tracks have started. A gap in sampling resets this check. Reconnect, start capture and arm again.
 - **Testing scope.** The automated player test exchanges audio, video and controller reports with a second native peer. The Windows loopback checks cover hardware decode, automatic and CPU conversion, player handoff and recovery. Audible playback, actual console sign-in, physical controller behavior and relative shot performance still require a Windows PC and console. Both conversion paths supply BGRA frames to vision.
 

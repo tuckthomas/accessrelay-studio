@@ -118,24 +118,6 @@
                         </Path.Data>
                     </Path>
                 </local:PlayerOverlayButton>
-                <local:PlayerOverlayButton x:Name="Overlays" Width="44" Style="{StaticResource ControlButton}"
-                        AutomationProperties.Name="Show detection boxes" ToolTipService.ToolTip="Show detection boxes">
-                    <Grid>
-                        <Path Style="{StaticResource OverlayStroke}" Data="M1,5 V1 H5 M11,1 H15 V5 M15,11 V15 H11 M5,15 H1 V11"/>
-                        <Path x:Name="OverlayOn" Style="{StaticResource OverlayStroke}" Visibility="Collapsed"
-                              Stroke="{ThemeResource SubjectOutline}" Data="M4,8 L7,11 L12,5"/>
-                    </Grid>
-                </local:PlayerOverlayButton>
-                <local:PlayerOverlayButton x:Name="WindowFullScreen" Width="44" Style="{StaticResource ControlButton}"
-                        AutomationProperties.Name="Enter full screen" AutomationProperties.AcceleratorKey="F11"
-                        ToolTipService.ToolTip="Enter full screen (F11)">
-                    <Grid>
-                        <Path x:Name="WindowExpandIcon" Style="{StaticResource OverlayStroke}"
-                              Data="M2,14 L14,2 M8.5,2 H14 V7.5 M7.5,14 H2 V8.5"/>
-                        <Path x:Name="WindowRestoreIcon" Style="{StaticResource OverlayStroke}" Visibility="Collapsed"
-                              Data="M1,15 L6.5,9.5 M1,9.5 H6.5 V15 M15,1 L9.5,6.5 M9.5,1 V6.5 H15"/>
-                    </Grid>
-                </local:PlayerOverlayButton>
             </StackPanel>
         </Border>
         <StackPanel x:Name="Options" Orientation="Horizontal" Spacing="8" Margin="14,16,14,0"
@@ -165,6 +147,17 @@
                     <Path x:Name="RestoreIcon" Style="{StaticResource OverlayStroke}" Visibility="Collapsed"
                           Data="M1,15 L6.5,9.5 M1,9.5 H6.5 V15 M15,1 L9.5,6.5 M9.5,1 V6.5 H15"/>
                     <TextBlock x:Name="ExpandText" Text="Full screen" VerticalAlignment="Center"/>
+                </StackPanel>
+            </local:PlayerOverlayButton>
+            <local:PlayerOverlayButton x:Name="Overlays" Style="{StaticResource OptionButton}"
+                    AutomationProperties.Name="Show boundary boxes" ToolTipService.ToolTip="Show boundary boxes">
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <Grid VerticalAlignment="Center">
+                        <Path Style="{StaticResource OverlayStroke}" Data="M1,5 V1 H5 M11,1 H15 V5 M15,11 V15 H11 M5,15 H1 V11"/>
+                        <Path x:Name="OverlayOn" Style="{StaticResource OverlayStroke}" Visibility="Collapsed"
+                              Stroke="{ThemeResource SubjectOutline}" Data="M4,8 L7,11 L12,5"/>
+                    </Grid>
+                    <TextBlock x:Name="OverlayText" Text="Show boundary boxes" VerticalAlignment="Center"/>
                 </StackPanel>
             </local:PlayerOverlayButton>
             <local:PlayerOverlayButton x:Name="Settings" Style="{StaticResource OptionButton}"

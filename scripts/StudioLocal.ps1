@@ -293,6 +293,9 @@ function Install-StudioPayload([string]$Install, [string]$Stage, [string]$Work, 
         if ($names.Count) {
             $apps = @(Get-StudioProcesses $Install)
             if ($apps.Count -gt 1) { throw 'Multiple instances of the enrolled Studio app are running.' }
+            if ($apps.Count -and $env:STUDIO_LOCAL_REQUIRE_CLOSED -eq '1') {
+                throw 'Studio reopened during the build. No installed files were changed.'
+            }
             if ($apps.Count) {
                 $app = $apps[0]
                 $null = $app.Handle

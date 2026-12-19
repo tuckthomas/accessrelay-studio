@@ -28,7 +28,7 @@ internal sealed class XboxHomeService(HttpClient http, Uri region, string bearer
         }
     }
 
-    internal async Task<XboxHomeSession> OpenAsync(string console, CancellationToken ct)
+    private async Task<XboxHomeSession> CreateSessionAsync(string console, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         // Finish the creation request so a concurrent Stop can release the allocated session by ID.
@@ -43,17 +43,30 @@ internal sealed class XboxHomeService(HttpClient http, Uri region, string bearer
         string id = response.TryGetProperty("sessionId", out var field) ? field.GetString() ?? "" : "";
         if (id.Length == 0 && response.TryGetProperty("sessionPath", out var p)) id = p.GetString()?.TrimEnd('/').Split('/')[^1] ?? "";
         if (id.Length is 0 or > 128 || id.Any(c => !char.IsAsciiLetterOrDigit(c) && c != '-')) throw new InvalidDataException("Xbox returned an invalid home session ID.");
-        var session = new XboxHomeSession(this, "/v5/sessions/home/" + id);
+        return new XboxHomeSession(this, "/v5/sessions/home/" + id);
+    }
+
+    internal async Task<XboxHomeSession> OpenAsync(string console, CancellationToken ct, Action<string>? trace = null)
+    {
+        var session = await CreateSessionAsync(console, ct);
         try
         {
             ct.ThrowIfCancellationRequested();
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
             timeout.CancelAfter(TimeSpan.FromSeconds(90));
-            bool connected = false;
+            bool connected = false, retried = false;
+            string? previous = null;
             while (true)
             {
+                timeout.Token.ThrowIfCancellationRequested();
                 var state = await RequestAsync(HttpMethod.Get, session.Path + "/state", null, timeout.Token);
-                switch (state.GetProperty("state").GetString())
+                string status = Symbol(state, "state") ?? "Invalid";
+                if (status != previous)
+                {
+                    trace?.Invoke($"Home session state: {status}.");
+                    previous = status;
+                }
+                switch (status)
                 {
                     case "Provisioned": return session;
                     case "ReadyToConnect" when !connected:
@@ -62,7 +75,16 @@ internal sealed class XboxHomeService(HttpClient http, Uri region, string bearer
                         connected = true;
                         break;
                     case "New": case "Provisioning": case "WaitingForResources": case "ReadyToConnect": break;
-                    default: throw new InvalidOperationException("Xbox could not provision the home session.");
+                    default:
+                        var failure = ProvisioningFailure(state, status, trace, out var code);
+                        // A failed wake notification is terminal for this allocation. Only retry
+                        // before sign-in, once, on the same console under the original deadline.
+                        if (retried || connected || status != "Failed" || code != "WNSError" ||
+                            !await CanRetryWakeAsync(session, console, timeout.Token)) throw failure;
+                        retried = true;
+                        previous = null;
+                        session = await CreateSessionAsync(console, timeout.Token);
+                        continue;
                 }
                 await Task.Delay(500, timeout.Token);
             }
@@ -73,6 +95,54 @@ internal sealed class XboxHomeService(HttpClient http, Uri region, string bearer
             catch (Exception e) when (e is HttpRequestException or OperationCanceledException) { /* Preserve the provisioning failure. */ }
             throw;
         }
+    }
+
+    private async Task<bool> CanRetryWakeAsync(XboxHomeSession failed, string console, CancellationToken ct)
+    {
+        try
+        {
+            // Never overlap sessions or retry an ambiguous play request. Dispose is idempotent.
+            await failed.DisposeAsync();
+            await Task.Delay(TimeSpan.FromSeconds(3), ct);
+            var consoles = await ConsolesAsync(ct);
+            return consoles.Any(c => c.Id == console && c.PowerState is "On" or "ConnectedStandby");
+        }
+        catch (Exception e) when (!ct.IsCancellationRequested &&
+            e is HttpRequestException or OperationCanceledException or JsonException or InvalidDataException)
+        {
+            return false;
+        }
+    }
+
+    // Service messages can contain account, console and session identifiers. Never echo that text.
+    private static string? Symbol(JsonElement item, string key)
+    {
+        if (item.ValueKind != JsonValueKind.Object || !item.TryGetProperty(key, out var field) ||
+            field.ValueKind != JsonValueKind.String) return null;
+        string? value = field.GetString();
+        return value is { Length: >= 2 and <= 64 } && value[0] is >= 'A' and <= 'Z' &&
+            value.All(char.IsAsciiLetter) ? value : null;
+    }
+
+    private static InvalidOperationException ProvisioningFailure(JsonElement state, string status, Action<string>? trace, out string? code)
+    {
+        JsonElement details = default;
+        if (state.ValueKind == JsonValueKind.Object) state.TryGetProperty("errorDetails", out details);
+        code = Symbol(details, "code");
+        if (code is null or "Unknown" && details.ValueKind == JsonValueKind.Object &&
+            details.TryGetProperty("message", out var message) && message.ValueKind == JsonValueKind.String &&
+            message.GetString()!.Contains("TransferTokenPackageDecryptFailed", StringComparison.Ordinal))
+            code = "TransferTokenPackageDecryptFailed";
+        if (code != null) trace?.Invoke($"Home session error: {code}.");
+        string reason = code switch
+        {
+            "ConsoleStreamingDisabled" => "Xbox reports that Remote Play is disabled. Enable remote features on the console, then reconnect.",
+            "SigninBlockedByPasswordPrompt" or "SignInBlockedByPasswordPrompt" =>
+                "Xbox is waiting for a password. Finish signing in on the console, then reconnect.",
+            "TransferTokenPackageDecryptFailed" => "Xbox could not complete sign-in on the console. Check your sign-in on the console, then reconnect.",
+            _ => $"Xbox Remote Play could not start (session state: {status})."
+        };
+        return new(code is null ? reason : $"{reason} Xbox code: {code}.");
     }
 
     internal async Task<JsonElement> RequestAsync(HttpMethod method, string path, object? body, CancellationToken ct)

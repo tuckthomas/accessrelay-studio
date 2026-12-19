@@ -90,11 +90,17 @@ public static class PlayerWindowProbe {
         if (!Player(w,host)) return false;
         var video = FindWindowEx(w, IntPtr.Zero, "Static", null);
         var pos = new Point{X=x,Y=y};
-        if (video == IntPtr.Zero || !ScreenToClient(video,ref pos)) return false;
-        var clip = CreateRectRgn(0,0,0,0);
-        try {
-            if (GetWindowRgn(video,clip) <= 1 || PtInRegion(clip,pos.X,pos.Y)) return false;
-        } finally { DeleteObject(clip); }
+        if (video == IntPtr.Zero) {
+            // Require an attached, laid-out WinUI video panel underneath the controls.
+            if (SendMessageTimeoutW(w,0x8033,IntPtr.Zero,IntPtr.Zero,2,1000,out var attached) == IntPtr.Zero
+                || attached.ToInt64() != 1) return false;
+        } else {
+            if (!ScreenToClient(video,ref pos)) return false;
+            var clip = CreateRectRgn(0,0,0,0);
+            try {
+                if (GetWindowRgn(video,clip) <= 1 || PtInRegion(clip,pos.X,pos.Y)) return false;
+            } finally { DeleteObject(clip); }
+        }
         pos = new Point{X=x,Y=y};
         if (!ScreenToClient(w,ref pos)) return false;
         // The hidden fixture intentionally rejects OS pointer input. Verify its

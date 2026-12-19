@@ -30,6 +30,10 @@ internal sealed class XboxMediaProgress
     }
 }
 
+// These are desktop-dispatcher operations. Video frames never cross this boundary.
+internal sealed record XboxVideoTarget(Func<nint, int, int, CancellationToken, Task> AttachSwapChain,
+    Func<CancellationToken, Task<nint>> CreateWindow, Action<int, int> SetSize);
+
 internal sealed class XboxRemoteConnection : IXboxPlayback
 {
     private readonly CancellationTokenSource _stop = new();
@@ -52,12 +56,12 @@ internal sealed class XboxRemoteConnection : IXboxPlayback
     public bool ControllerAttached => Peer?.HasControllerOutput == true;
     public Task Ready => _ready.Task;
 
-    internal XboxRemoteConnection(XboxHomeService service, string console, nint playbackWindow, bool forceCpu)
+    internal XboxRemoteConnection(XboxHomeService service, string console, XboxVideoTarget target, bool forceCpu)
     {
         _worker = Task.Run(async () =>
         {
             Trace("Opening Xbox Remote Play.", start: true);
-            try { await RunAsync(service, console, playbackWindow, forceCpu, _stop.Token).ConfigureAwait(false); }
+            try { await RunAsync(service, console, target, forceCpu, _stop.Token).ConfigureAwait(false); }
             catch (OperationCanceledException) when (_stop.IsCancellationRequested)
             { Trace("Session cancelled."); Volatile.Write(ref _status, "Xbox Remote Play disconnected."); _ready.TrySetCanceled(); }
             catch (Exception e)
@@ -107,12 +111,46 @@ internal sealed class XboxRemoteConnection : IXboxPlayback
         { null => "absent", "0" => "rejected", _ => "accepted" };
     }
 
-    private async Task RunAsync(XboxHomeService service, string console, nint playbackWindow, bool forceCpu, CancellationToken ct)
+    private static async Task<GStreamerPeer> OpenPlayerAsync(XboxVideoTarget target, bool forceCpu,
+        GStreamerTiming? timing, CancellationToken ct)
+    {
+        // Pick the output before allocating an Xbox session. Older runtimes and adapters
+        // without D3D12 keep the existing window renderer without a second connection.
+        if (GStreamerPeer.SupportsComposition())
+        {
+            GStreamerPeer? candidate = null;
+            bool attached = false;
+            try
+            {
+                candidate = new GStreamerPeer(true, message => Trace(message), 0, forceCpu, timing, compose: true);
+                var initial = candidate.CompositionSize();
+                if (initial.Width <= 0 || initial.Height <= 0) throw new InvalidOperationException("The video surface has no size.");
+                await target.AttachSwapChain(candidate.SwapChain, initial.Width, initial.Height, ct);
+                attached = true;
+                Trace("Video output: D3D12 composition swap chain attached to WinUI.");
+                return candidate;
+            }
+            catch (Exception e) when (e is InvalidOperationException or NotSupportedException or NotImplementedException or InvalidCastException
+                or ArgumentException or System.Runtime.InteropServices.ExternalException)
+            {
+                Trace($"Video composition unavailable ({e.GetType().Name}, 0x{e.HResult:X8}).");
+            }
+            finally { if (!attached) candidate?.Dispose(); }
+        }
+
+        ct.ThrowIfCancellationRequested();
+        var window = await target.CreateWindow(ct);
+        Trace("Video output: native window renderer.");
+        return new GStreamerPeer(true, message => Trace(message), window, forceCpu, timing);
+    }
+
+    private async Task RunAsync(XboxHomeService service, string console, XboxVideoTarget target, bool forceCpu, CancellationToken ct)
     {
         var timing = BenchmarkTrace.Enabled ? new GStreamerTiming() : null;
-        using var peer = new GStreamerPeer(true, message => Trace(message), playbackWindow, forceCpu, timing);
+        using var peer = await OpenPlayerAsync(target, forceCpu, timing, ct);
+        ct.ThrowIfCancellationRequested();
         timing?.Mark("receiver");
-        await using var session = await service.OpenAsync(console, ct);
+        await using var session = await service.OpenAsync(console, ct, message => Trace(message));
         timing?.Mark("provisioned");
         Trace("Home session provisioned.");
         Volatile.Write(ref _status, "Negotiating Xbox audio, video and input…");
@@ -146,11 +184,15 @@ internal sealed class XboxRemoteConnection : IXboxPlayback
         Volatile.Write(ref _status, "Xbox Remote Play connected.");
         Volatile.Write(ref _livePeer, peer);
         _ready.TrySetResult(peer);
+        peer.TakeVideoInterval(); // Exclude session allocation and negotiation from the first playback interval.
+        peer.TakeDisplayOverruns();
+        ulong? lastRendered = peer.Presentation().Rendered ?? 0;
         long sample = Stopwatch.GetTimestamp(), keepAlive = sample, lastReport = sample;
         var media = new XboxMediaProgress();
         using var keepAliveStop = CancellationTokenSource.CreateLinkedTokenSource(ct);
         Task? ping = null;
         bool videoStarted = false, audioStarted = false;
+        (int Width, int Height) surface = default;
         try
         {
             while (true)
@@ -159,7 +201,15 @@ internal sealed class XboxRemoteConnection : IXboxPlayback
                 peer.CheckTransport();
                 peer.PullFrame();
                 timing?.CheckFirstRender(peer);
-                if (Stopwatch.GetElapsedTime(sample).TotalSeconds >= 1)
+                bool sampleDue = Stopwatch.GetElapsedTime(sample).TotalSeconds >= 1;
+                if (peer.SwapChain != 0 && (surface == default || sampleDue) &&
+                    peer.CompositionSize(waitForFrame: !sampleDue) is { Width: > 0, Height: > 0 } size && surface != size)
+                {
+                    surface = size;
+                    target.SetSize(size.Width, size.Height);
+                    Trace($"Video surface: {size.Width}x{size.Height}.");
+                }
+                if (sampleDue)
                 {
                     var stats = peer.ReadStats(ct);
                     if (timing != null) BenchmarkTrace.Record("xbox.cadence", timing.Sample());
@@ -172,11 +222,18 @@ internal sealed class XboxRemoteConnection : IXboxPlayback
                     if (Stopwatch.GetElapsedTime(lastReport).TotalSeconds >= 10)
                     {
                         static string Value(double? n) => n?.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture) ?? "unavailable";
+                        var video = peer.TakeVideoInterval();
+                        double? renderFps = stats.RenderedFrames is ulong rendered && lastRendered is ulong previous && rendered >= previous
+                            ? (rendered - previous) / Stopwatch.GetElapsedTime(lastReport, sample).TotalSeconds : null;
+                        lastRendered = stats.RenderedFrames;
                         string input = peer.HasControllerOutput && stats.ControllerWrites is { Samples: > 1 } writes
                             ? $"{writes.Accepted} controller writes, {stats.ControllerStateChanges} state changes, {writes.Rejected} rejected, local handoff p95 {Value(writes.P95Ms)} ms" : "no active controller measurements";
-                        Trace($"Stream sample: {Value(stats.DecodedFps)} FPS, RTT {Value(stats.RttMs)} ms ({stats.RttSource ?? "unavailable"}), " +
+                        Trace($"Stream sample: {Value(video.Fps)} FPS, RTT {Value(stats.RttMs)} ms ({stats.RttSource ?? "unavailable"}), " +
                             $"jitter {Value(stats.JitterMs)} ms, jitter buffer {Value(stats.JitterBufferMs)} ms, decode {Value(stats.DecodeMs)} ms, " +
-                            $"loss {Value(stats.PacketLossPercent)}%, {stats.RenderedFrames?.ToString() ?? "unknown"} frames rendered, " +
+                            $"loss {Value(video.LossPercent)}% ({video.Lost?.ToString() ?? "unknown"} packets), " +
+                            $"video {Value(video.Mbps)} Mbps, longest decode gap {Value(video.MaxGapMs)} ms, " +
+                            $"renderer {Value(renderFps)} FPS, {peer.TakeDisplayOverruns()} display queue overruns, " +
+                            $"{XboxPresentationStats.Read(peer.SwapChain)}, {stats.RenderedFrames?.ToString() ?? "unknown"} frames rendered, " +
                             $"{stats.RenderDroppedFrames?.ToString() ?? "unknown"} dropped by player, capture conversion {stats.ColorConversion ?? "pending"}, {input}.");
                         lastReport = sample;
                     }

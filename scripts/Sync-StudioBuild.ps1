@@ -4,6 +4,7 @@
 param(
     [switch]$VerifyOnly,
     [switch]$Rebuild,
+    [switch]$SkipVirtualDeviceTests,
     [switch]$GuardOnly,
     [string]$InstallDirectory,
     [string]$BuildOutput,
@@ -78,7 +79,7 @@ function Build-StudioPackage([string]$Stage, [string]$Build) {
             [IO.File]::Exists((Join-Path $install 'VirtualMicrophone/AccessRelay.VirtualMicHost.exe')) -or
             [IO.File]::Exists((Join-Path $Stage 'VirtualController/AccessRelay.VirtualXboxHost.exe')) -or
             [IO.File]::Exists((Join-Path $Stage 'VirtualMicrophone/AccessRelay.VirtualMicHost.exe'))) {
-            & (Join-Path $PSScriptRoot 'Build-VirtualDevices.ps1') -LocalStageDirectory $Stage -TargetDirectory (Join-Path $cache 'devices')
+            & (Join-Path $PSScriptRoot 'Build-VirtualDevices.ps1') -LocalStageDirectory $Stage -TargetDirectory (Join-Path $cache 'devices') -SkipVirtualDeviceTests:$SkipVirtualDeviceTests
         }
     } finally { $env:STUDIO_LOCAL_STAGE = $previous }
 }

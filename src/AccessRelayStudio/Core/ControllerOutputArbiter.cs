@@ -12,6 +12,7 @@ internal sealed class ControllerOutputArbiter
     private long _lastSampleAt;
     private long _lastCaptureAt;
     private bool _sourceReady, _armed, _held, _needsPhysicalRelease = true, _eligible, _trainingRecording;
+    private bool _capturePaused, _gapStroke, _usingBackup;
     private ushort _latched;
     private ControllerState _composed;
     private string _message = "Vision is off.";
@@ -133,9 +134,59 @@ internal sealed class ControllerOutputArbiter
 
     public long BeginSession()
     {
+        // Only a transient pause on this source preserves the user's choice.
+        // Stop, disarm, reconfiguration and source changes all clear this flag.
+        if (_capturePaused)
+        {
+            _capturePaused = false;
+            _sourceReady = true;
+            if (_shot == 0) _needsPhysicalRelease = true;
+            _message = _armed ? ArmedMessage : "Observation ready.";
+            return _generation;
+        }
         Invalidate("Observation ready. Release the trigger before arming a new attempt.", disarm: true);
         _sourceReady = true;
         return _generation;
+    }
+
+    internal void PauseCapture(VisionSignalContext observed, long? backupAnchor, bool allowTiming, long now)
+    {
+        if (!_sourceReady) return;
+        _capturePaused = true;
+        _sourceReady = false;
+        _needsPhysicalRelease = true;
+        _message = "Waiting for fresh video.";
+        if (_shot == 0)
+        {
+            if (!_cancelledTriggerHold) _ownsRightStick = false;
+            return;
+        }
+        if (!allowTiming || !_armed || !_eligible || _trainingRecording || !TriggerAllowsOutput ||
+            _action.Kind != VisionActionKind.RightStickStroke || !_action.HasAssignedTrigger)
+        {
+            CancelAttempt("Video paused before the action could finish.", now);
+            return;
+        }
+        // A live deadline takes priority even if a newer frame never arrives.
+        if (_deadline.HasValue)
+        {
+            _gapStroke = true;
+            _message = "Video paused. Keeping this stroke's scheduled timing.";
+            return;
+        }
+        // A press may have changed while the predictor was looking up the
+        // reference. Never transfer its deadline to another press or session.
+        if (observed.SessionGeneration != _generation || observed.ShotToken != _shot ||
+            observed.ShotStartedTimestamp != _shotStarted || backupAnchor is not { } anchor ||
+            anchor <= now || Milliseconds((double)anchor - _shotStarted) > _settings.MaximumShotDurationMs)
+            return;
+        long start = anchor - (long)Math.Round(_action.AnchorTimeFraction * EffectiveStrokeDurationMs * _frequency / 1000);
+        if (start < _shotStarted || Milliseconds((double)now - start) > _settings.MaximumLatenessMs) return;
+        _strokeAnchor = anchor;
+        _deadline = _strokeStart = start;
+        _usingBackup = _gapStroke = _ownsRightStick = true;
+        _rightY = short.MinValue;
+        _message = "Video paused. Using the last confirmed timing for this attempt.";
     }
 
     public bool SetArmed(bool armed)
@@ -171,6 +222,7 @@ internal sealed class ControllerOutputArbiter
     public void Invalidate(string reason, bool sourceLost = false, bool disarm = false)
     {
         if (_shot != 0) RecordCancelled(reason, _lastSampleAt);
+        _capturePaused = _gapStroke = _usingBackup = false;
         if (_shot != 0 && _held && _action.ContinueAfterTriggerRelease && _action.Kind == VisionActionKind.ButtonRelease)
             _latched |= (ushort)_settings.ShootButton;
         if (_nextShotSettings is { } next) { _settings = next; _nextShotSettings = null; }
@@ -253,6 +305,7 @@ internal sealed class ControllerOutputArbiter
         if (qualified && _shot == 0 && readyForTrigger)
         {
             _shot = ++_nextShot;
+            _gapStroke = _usingBackup = false;
             _forecastLimit = null;
             _strokeStart = _strokeAnchor = 0;
             _shotStarted = tap || _action.HoldQualificationMs > 0 || _action.Kind == VisionActionKind.RightStickStroke ? _holdStarted : now;
@@ -270,6 +323,10 @@ internal sealed class ControllerOutputArbiter
 
     public bool Submit(VisionPrediction prediction, long now)
     {
+        // A confirmed live deadline survives a gap. A provisional backup
+        // can yield to a new, fully qualified live forecast before motion.
+        if (_gapStroke && (!_usingBackup || _strokeStarted || prediction.ContinueCommittedAction ||
+            prediction.WithdrawPendingForecast || _deadline <= now)) return false;
         if (_trainingRecording || !_armed || !_sourceReady || !_eligible || !TriggerAllowsOutput || _shot == 0 || _latched != 0
             || prediction.SessionGeneration != _generation || prediction.ShotToken != _shot)
         {
@@ -327,6 +384,7 @@ internal sealed class ControllerOutputArbiter
         if (rejection is not null)
         {
             _rejected++;
+            if (_usingBackup) return false;
             CancelAttempt(rejection, now);
             return false;
         }
@@ -348,7 +406,7 @@ internal sealed class ControllerOutputArbiter
             - age - _settings.EstimatedInputDelayMs + _settings.CorrectionMs;
         // The detector cannot budget the time spent waiting for the output lock.
         // Withhold a first estimate that no longer fits. Never move the start to now.
-        if (_action.Kind == VisionActionKind.RightStickStroke && !_deadline.HasValue &&
+        if (_action.Kind == VisionActionKind.RightStickStroke && (!_deadline.HasValue || _usingBackup) &&
             (waitMs <= 0 || prediction.TimeToReleaseMs < MinimumStrokeLeadMs + age))
         {
             _rejected++;
@@ -384,6 +442,7 @@ internal sealed class ControllerOutputArbiter
             _ownsRightStick = true; _rightY = short.MinValue;
         }
         _lastCaptureAt = prediction.CaptureTimestamp;
+        _usingBackup = false;
         _accepted++;
         _message = "Release scheduled from a current animation prediction.";
         return true;
@@ -450,6 +509,7 @@ internal sealed class ControllerOutputArbiter
     private void CancelAttempt(string message, long now)
     {
         if (_shot != 0) RecordCancelled(message, now);
+        _gapStroke = _usingBackup = false;
         bool preserveDown = !_action.ContinueAfterTriggerRelease && !_strokeStarted && _armed && _eligible && _held
             && _action.Kind == VisionActionKind.RightStickStroke && _action.HasAssignedTrigger
             && Milliseconds((double)now - _holdStarted) <= _settings.MaximumShotDurationMs;
@@ -470,12 +530,13 @@ internal sealed class ControllerOutputArbiter
 
     private bool AdvanceStroke(long now, long deadline)
     {
-        if (_trainingRecording || !_armed || !_sourceReady || !_eligible || !TriggerAllowsOutput || _shot == 0
+        if (_trainingRecording || !_armed || (!_sourceReady && !(_capturePaused && _gapStroke)) ||
+            !_eligible || !TriggerAllowsOutput || _shot == 0
             || Milliseconds((double)now - _lastSampleAt) > 50
             // A forecast already accounts for its target horizon. Enforce the configured
             // freshness bound at stroke start too; a hidden 25 ms cutoff rejected valid
             // forecasts between 30 fps frames without any new negative observation.
-            || (!_strokeStarted && Milliseconds((double)now - _lastCaptureAt) > _settings.MaximumFrameAgeMs)
+            || (!_gapStroke && !_strokeStarted && Milliseconds((double)now - _lastCaptureAt) > _settings.MaximumFrameAgeMs)
             || Milliseconds((double)now - deadline) > _settings.MaximumLatenessMs)
         { _missed++; CancelAttempt("Stick action cancelled: input, capture or scheduler freshness was lost.", now); return true; }
         _strokeStarted = true;
@@ -491,7 +552,9 @@ internal sealed class ControllerOutputArbiter
                 strokeDurationMs, _action.AnchorFraction, _action.ConfigurationKey, _runId)
             { TriggerSample = _press.Timestamp == _shotStarted ? _press : null, CorrectionMs = _settings.CorrectionMs, TempoCorrectionMs = _settings.TempoCorrectionMs, StreamTelemetry = StreamTelemetry(now), ActualStartedTimestamp = _actualStrokeStart, ActualAnchorTimestamp = _actualAnchor,
                 AnchorLatenessMs = _actualAnchor > 0 ? Milliseconds((double)_actualAnchor - _strokeAnchor) : null,
-                EligibleForFeedback = _actualAnchor > 0 && Math.Abs(Milliseconds((double)_actualAnchor - _strokeAnchor)) <= _settings.MaximumLatenessMs };
+                UsedCaptureGapTiming = _gapStroke,
+                EligibleForFeedback = !_gapStroke && _actualAnchor > 0 && Math.Abs(Milliseconds((double)_actualAnchor - _strokeAnchor)) <= _settings.MaximumLatenessMs };
+            _gapStroke = _usingBackup = false;
             _strokeStarted = false; _shot = _shotStarted = _upStarted = 0;
             _message = !_needsPhysicalRelease ? ArmedMessage : _action.HasAssignedTrigger
                 ? "Stick stroke completed. Release the assigned control before another attempt."

@@ -100,28 +100,50 @@ public sealed partial class DesktopXboxPlayer
 
     private void LayoutPlayer()
     {
-        if (_closing || VideoHandle == 0 || PlayerRoot.XamlRoot is not { } root) return;
+        if (_closing || PlayerRoot.XamlRoot is not { } root) return;
         var size = AppWindow.ClientSize;
         if (size.Width <= 0 || size.Height <= 0) return;
         var width = size.Width / root.RasterizationScale;
-        bool compact = width < 810;
-        foreach (var label in new[] { SoundText, ExpandText, SettingsText, FeedbackText, DisconnectText })
-            label.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
-        foreach (var button in new[] { Sound, Expand, Settings, Feedback, Disconnect })
-            button.Padding = compact ? new Thickness(0) : new Thickness(14, 0, 14, 0);
+        if (_panel == Panel.Options) FitOptions(width);
         Details.Width = Math.Clamp(width - 28, 1, _panel == Panel.Feedback ? 520 : 385);
         if (_videoWidth != size.Width || _videoHeight != size.Height)
         {
             _videoWidth = size.Width; _videoHeight = size.Height;
-            SetWindowPos(VideoHandle, 0, 0, 0, size.Width, size.Height, 0x10 /* SWP_NOACTIVATE */);
+            if (_videoWindow != 0)
+                SetWindowPos(_videoWindow, 0, 0, 0, size.Width, size.Height, 0x10 /* SWP_NOACTIVATE */);
         }
         if (_showRegions) RefreshDetectionBoxes();
         QueueClip();
     }
 
+    private void FitOptions(double width)
+    {
+        // Account for the current action labels and Windows text size before hiding text.
+        var labels = new[] { SoundText, ExpandText, OverlayText, SettingsText, FeedbackText, DisconnectText };
+        var buttons = new[] { Sound, Expand, Overlays, Settings, Feedback, Disconnect };
+        foreach (var label in labels) label.Visibility = Visibility.Visible;
+        Options.Spacing = 8;
+        foreach (var inset in new[] { 14, 8 })
+        {
+            var required = Options.Margin.Left + Options.Margin.Right + Dismiss.Width + Options.Spacing * buttons.Length;
+            foreach (var button in buttons)
+            {
+                button.Padding = new Thickness(inset, 0, inset, 0);
+                button.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+                required += button.DesiredSize.Width;
+            }
+            if (required <= width) return;
+        }
+
+        // Seven 44-unit buttons still fit the minimum 380-unit player.
+        Options.Spacing = 6;
+        foreach (var label in labels) label.Visibility = Visibility.Collapsed;
+        foreach (var button in buttons) button.Padding = new Thickness(0);
+    }
+
     private void QueueClip()
     {
-        if (_closing || _layoutPending) return;
+        if (_closing || _videoWindow == 0 || _layoutPending) return;
         _layoutPending = DispatcherQueue.TryEnqueue(() =>
         {
             _layoutPending = false;
@@ -131,7 +153,7 @@ public sealed partial class DesktopXboxPlayer
         });
     }
 
-    // The sink owns a native child HWND above the XAML visual tree. Cut only
+    // The fallback sink owns a native child HWND above the XAML visual tree. Cut only
     // the visible controls and detection outlines out of that HWND. No per-frame readback,
     // second top-level window, resized decoder or permanent letterbox.
     private void ClipVideo(double scale)
@@ -153,7 +175,7 @@ public sealed partial class DesktopXboxPlayer
                 CutOutline(surface, _signalBox);
             }
             // On success Windows takes ownership of the entire region.
-            if (SetWindowRgn(VideoHandle, surface, true) != 0) surface = 0;
+            if (SetWindowRgn(_videoWindow, surface, true) != 0) surface = 0;
         }
         finally { if (surface != 0) DeleteObject(surface); }
 

@@ -6,6 +6,7 @@ param(
     [string]$CudaRuntimeRoot,
     [switch]$CreateDesktopShortcut,
     [switch]$Local,
+    [switch]$SkipVirtualDeviceTests,
     [switch]$VerifyLocal,
     [switch]$Rebuild,
     [switch]$DeferRunActivation,
@@ -16,6 +17,9 @@ $ErrorActionPreference = 'Stop'
 
 . (Join-Path $PSScriptRoot 'StudioLocal.ps1')
 $enrollment = Get-StudioLocalEnrollment
+if ($SkipVirtualDeviceTests -and (!$Local -or !$enrollment -or $VerifyLocal)) {
+    throw 'Skipping virtual device tests is available only for an enrolled -Local build.'
+}
 if (($VerifyLocal -or $Rebuild) -and !$enrollment) { throw 'No Local Studio installation is enrolled on this PC.' }
 if ($VerifyLocal -and $Rebuild) { throw 'Choose verification or a forced rebuild.' }
 if ($enrollment) {
@@ -23,7 +27,7 @@ if ($enrollment) {
         throw 'Local builds preserve the enrolled installation, optional assets and launch shortcuts. Use scripts/Publish-Beta.ps1 -Local.'
     }
     $requested = if ($PSBoundParameters.ContainsKey('InstallDirectory')) { $InstallDirectory } else { $enrollment.Install }
-    & (Join-Path $PSScriptRoot 'Sync-StudioBuild.ps1') -InstallDirectory $requested -VerifyOnly:$VerifyLocal -Rebuild:$Rebuild
+    & (Join-Path $PSScriptRoot 'Sync-StudioBuild.ps1') -InstallDirectory $requested -VerifyOnly:$VerifyLocal -Rebuild:$Rebuild -SkipVirtualDeviceTests:$SkipVirtualDeviceTests
     return
 }
 

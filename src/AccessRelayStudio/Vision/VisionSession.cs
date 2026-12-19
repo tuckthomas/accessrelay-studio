@@ -268,10 +268,29 @@ internal sealed class VisionSession : IDisposable
             int sourceWidth = 0, sourceHeight = 0;
             long frames = 0, predictions = 0, excludedTimingFrames = 0;
             bool sourceReady = false;
+            long lastFreshCapture = 0;
+            var gapTiming = predictor as IVisionCaptureGapTiming;
+            void PauseSameSource(long now)
+            {
+                var observed = _runtime.ReadVisionSignalContext();
+                long? backup = gapTiming?.OnCaptureGap(observed);
+                _runtime.PauseVisionCapture(observed, backup, gapTiming is not null);
+                QueueAttemptDiagnostics(now, "Capture paused while waiting for fresh video.");
+                sourceReady = false;
+                model?.ResetTracking();
+                if (gapTiming is null) predictor?.Reset();
+            }
             WaitHandle[] waits = [cancellation.WaitHandle, capture.FrameReady];
             while (!cancellation.IsCancellationRequested)
             {
-                if (WaitHandle.WaitAny(waits, 100) == 0) break;
+                // A pending backup can need an earlier wake-up than the normal
+                // idle timeout. The predictor updates this budget on each frame.
+                double gapLimit = gapTiming?.MaximumGapMs is > 0 and <= 1000
+                    ? Math.Min(settings.MaximumFrameAgeMs, gapTiming.MaximumGapMs) : settings.MaximumFrameAgeMs;
+                int waitMs = sourceReady && gapTiming is not null && lastFreshCapture > 0
+                    ? (int)Math.Clamp(Math.Ceiling(gapLimit - Stopwatch.GetElapsedTime(lastFreshCapture).TotalMilliseconds), 1, 100)
+                    : 100;
+                if (WaitHandle.WaitAny(waits, waitMs) == 0) break;
                 lock (_gate)
                 {
                     if (_trainingInhibited && _recorder?.IsFinalized == true)
@@ -291,9 +310,18 @@ internal sealed class VisionSession : IDisposable
                 bool fresh = source.IsRunning && source.LatestFrameTicks > 0 &&
                     Stopwatch.GetElapsedTime(source.LatestFrameTicks, now).TotalMilliseconds <= settings.MaximumFrameAgeMs &&
                     source.ContentChangedTicks > 0 && Stopwatch.GetElapsedTime(source.ContentChangedTicks, now).TotalMilliseconds < 500;
-                if (!fresh && sourceReady)
+                // A new frame may already be in the buffer by the time this worker
+                // wakes up. Detect the missing interval before feeding that frame to
+                // the predictor, even when the new frame itself is fresh.
+                bool cadenceGap = gapTiming is not null && lastFreshCapture > 0 &&
+                    Stopwatch.GetElapsedTime(lastFreshCapture, source.LatestFrameTicks > lastFreshCapture
+                        ? source.LatestFrameTicks : now).TotalMilliseconds > gapLimit;
+                if (sourceReady && (!fresh || cadenceGap) && source.IsRunning &&
+                    source.SourceGeneration == sourceGeneration && source.Width == sourceWidth && source.Height == sourceHeight)
+                    PauseSameSource(now);
+                else if (!fresh && sourceReady)
                 {
-                    _runtime.InvalidateVisionSession("Capture is unavailable, stale, or unchanged. Resume observation and rearm.");
+                    _runtime.InvalidateVisionSession("Capture stopped or changed.");
                     QueueAttemptDiagnostics(now, "Capture became unavailable or stale.");
                     sourceReady = false;
                     model?.ResetTracking();
@@ -310,11 +338,9 @@ internal sealed class VisionSession : IDisposable
                             Stopwatch.GetElapsedTime(compositor).TotalMilliseconds > settings.MaximumFrameAgeMs)
                         {
                             fresh = false;
-                            if (sourceReady) _runtime.InvalidateVisionSession("The compositor frame is stale. Resume observation and rearm.");
-                            sourceReady = false;
-                            model?.ResetTracking();
-                            predictor?.Reset();
+                            if (sourceReady) PauseSameSource(now);
                         }
+                        if (fresh) lastFreshCapture = frame.CaptureTicks;
                         var observedStatus = _runtime.VisionStatus;
                         if (sourceReady && !observedStatus.SourceReady)
                         { sourceReady = false; model?.ResetTracking(); predictor?.Reset(); }
@@ -383,7 +409,7 @@ internal sealed class VisionSession : IDisposable
                         var sampled = _runtime.ReadVisionSignalContext();
                         VisionSignalContext? signalContext = sampled with { MinimumStrokeLeadMs = sampled.MinimumStrokeLeadMs
                             + Math.Max(0, Stopwatch.GetElapsedTime(frame.CaptureTicks, Stopwatch.GetTimestamp()).TotalMilliseconds) };
-                        if (predictor is not null)
+                        if (predictor is not null && (fresh || gapTiming is null))
                         {
                             var context = signalContext.Value;
                             var signal = predictor.Observe(frame.Pixels.Span, frame.Width, frame.Height, frame.Stride,
@@ -405,6 +431,7 @@ internal sealed class VisionSession : IDisposable
                                 }
                             }
                         }
+                        else if (gapTiming is not null) Volatile.Write(ref _signal, null);
                         if (model is not null && (regions is null || regions.Valid))
                         {
                             var prediction = model.PushFrame(frame, observedStatus);

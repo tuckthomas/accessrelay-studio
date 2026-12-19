@@ -20,9 +20,9 @@ public sealed partial class DesktopXboxPlayer
     {
         _showRegions = !_showRegions;
         OverlayOn.Visibility = VisibilityFor(_showRegions);
-        var action = _showRegions ? "Hide detection boxes" : "Show detection boxes";
-        AutomationProperties.SetName(Overlays, action);
-        ToolTipService.SetToolTip(Overlays, action);
+        OverlayText.Text = _showRegions ? "Hide boundary boxes" : "Show boundary boxes";
+        AutomationProperties.SetName(Overlays, OverlayText.Text);
+        ToolTipService.SetToolTip(Overlays, OverlayText.Text);
         if (_showRegions)
         {
             if (_overlayTimer is null)
@@ -34,8 +34,12 @@ public sealed partial class DesktopXboxPlayer
             _overlayTimer.Start();
             if (ReadRegions?.Invoke().Width is not > 0) ShowNotice("Boxes will appear when detection starts.");
         }
-        else _overlayTimer?.Stop();
-        RefreshDetectionBoxes();
+        else
+        {
+            _overlayTimer?.Stop();
+            RefreshDetectionBoxes();
+        }
+        LayoutPlayer();
     }
 
     // Sample only normalized coordinates. No video frame, bitmap or second renderer

@@ -10,6 +10,9 @@ param(
     [Parameter(Mandatory, ParameterSetName = 'LocalStage')]
     [string] $LocalStageDirectory,
 
+    [Parameter(ParameterSetName = 'LocalStage')]
+    [switch] $SkipVirtualDeviceTests,
+
     [string] $SignToolPath,
     [string] $TargetDirectory
 )
@@ -100,8 +103,12 @@ try {
         "--remap-path-prefix=$repoRoot=/studio",
         "--remap-path-prefix=$TargetDirectory=/target"
     ) -join [char]0x1f
-    cargo test --locked --manifest-path $manifest --target $target --target-dir $TargetDirectory
-    if ($LASTEXITCODE -ne 0) { throw 'Virtual device tests failed.' }
+    if ($SkipVirtualDeviceTests) {
+        Write-Host 'Skipping virtual device tests for this local build.'
+    } else {
+        cargo test --locked --manifest-path $manifest --target $target --target-dir $TargetDirectory
+        if ($LASTEXITCODE -ne 0) { throw 'Virtual device tests failed.' }
+    }
     cargo build --locked --release --manifest-path $manifest --target $target --target-dir $TargetDirectory
     if ($LASTEXITCODE -ne 0) { throw 'Virtual device release build failed.' }
 }

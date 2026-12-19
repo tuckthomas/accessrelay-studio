@@ -57,16 +57,18 @@ internal static class GStreamerNative
         private uint privateUInt;
         private nint privatePointer;
     }
-    // The public GST_MESSAGE_SRC macro reads this member of GstMessage.
+    // Public GstMessage fields used by GST_MESSAGE_TYPE and GST_MESSAGE_SRC.
     [StructLayout(LayoutKind.Sequential)]
     private struct MessagePrefix
     {
         private MiniObject miniObject;
-        private uint type;
+        public uint Type;
         private ulong timestamp;
         public nint Source;
     }
+    private static readonly int TypeOffset = (int)Marshal.OffsetOf<MessagePrefix>(nameof(MessagePrefix.Type));
     private static readonly int SourceOffset = (int)Marshal.OffsetOf<MessagePrefix>(nameof(MessagePrefix.Source));
+    internal static uint MessageType(nint message) => (uint)Marshal.ReadInt32(message, TypeOffset);
     internal static nint MessageSource(nint message) => Marshal.ReadIntPtr(message, SourceOffset);
     [StructLayout(LayoutKind.Sequential)]
     internal struct Map
@@ -88,6 +90,7 @@ internal static class GStreamerNative
     [DllImport(Gst)] internal static extern nint gst_element_factory_get_metadata(nint factory, string key);
     [DllImport(Gst)] internal static extern nint gst_object_get_name(nint obj);
     [DllImport(Gst)] internal static extern nint gst_bin_get_by_name(nint bin, string name);
+    [DllImport(Gst)] internal static extern int gst_bin_recalculate_latency(nint bin);
     [DllImport(Gst)] internal static extern int gst_element_set_state(nint element, int state);
     [DllImport(Gst)] internal static extern int gst_pad_get_direction(nint pad);
     [DllImport(Gst)] internal static extern int gst_pad_link(nint source, nint sink);
@@ -155,6 +158,7 @@ internal static class GStreamerNative
     [DllImport(Obj, EntryPoint = "g_signal_emit_by_name")] internal static extern void Transceiver(nint obj, string name, int direction, nint caps, out nint result);
     [DllImport(Obj, EntryPoint = "g_signal_emit_by_name")] internal static extern void Channel(nint obj, string name, string label, nint config, out nint result);
     [DllImport(Obj, EntryPoint = "g_signal_emit_by_name")] internal static extern void Candidate(nint obj, string name, uint index, string candidate);
+    [DllImport(Obj, EntryPoint = "g_signal_emit_by_name")] internal static extern void ResizeSwapChain(nint sink, string name, uint width, uint height);
     [DllImport(Obj, EntryPoint = "g_signal_emit_by_name")] private static extern void SignalAddress(nint obj, string name, string address, out int accepted);
 
     // Called by local verification peers only, before either description starts
@@ -177,6 +181,8 @@ internal static class GStreamerNative
     }
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)] internal delegate void MessageHandler(nint channel, nint message, nint state);
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)] internal delegate void ElementHandler(nint bin, nint subBin, nint element, nint data);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] internal delegate void QueueHandler(nint queue, nint data);
+    [DllImport(Obj, EntryPoint = "g_signal_connect_data")] internal static extern nuint ConnectQueue(nint obj, string signal, QueueHandler callback, nint data, nint destroy, int flags);
     [DllImport(Obj, EntryPoint = "g_signal_connect_data")] internal static extern nuint ConnectElement(nint obj, string signal, ElementHandler callback, nint data, nint destroy, int flags);
     [DllImport(Obj)] internal static extern nuint g_signal_connect_data(nint obj, string signal, MessageHandler callback, nint data, nint destroy, int flags);
     [DllImport(Obj)] internal static extern void g_signal_handler_disconnect(nint obj, nuint id);

@@ -146,7 +146,7 @@ internal sealed partial class DesktopVisionService
         XboxRemoteConnection Create()
         {
             window = new DesktopXboxPlayer(_owner) { Narration = PlayerNarration, ReadRegions = GetDetectionRegions };
-            try { return new XboxRemoteConnection(service, console, window.VideoHandle, XboxCpuConversion); }
+            try { return new XboxRemoteConnection(service, console, window.CreateVideoTarget(), XboxCpuConversion); }
             catch { window.Destroy(); throw; }
         }
         void Present(XboxRemoteConnection connection)
