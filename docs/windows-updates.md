@@ -17,7 +17,7 @@ If an update stalls, finish playback, recording, controller output, voice proces
 
 ## Publishing a Windows build
 
-Use an incremented version in `src/AccessRelayStudio/AccessRelayStudio.csproj` and a tested commit on `main`. Build from a clean checkout on the Windows release machine with PowerShell 7.5 or newer. Use new output directories. Never launch the app in the folder you plan to package.
+Use an incremented version in `src/AccessRelayStudio/AccessRelayStudio.csproj` and a tested commit on `main`. Build from a clean checkout on the Windows release machine with PowerShell 7.5 or newer. Use new output directories. Never launch the app in the folder you plan to package. Build the [virtual device helpers](virtual-devices.md) with the default options for public packages. Keep private USB identities out of the release checkout.
 
 ```powershell
 $ErrorActionPreference = 'Stop'
@@ -28,6 +28,7 @@ $output = Join-Path $PWD "artifacts/release-$sha"
 $checks = 'tools/desktop/Updater/Verification/UpdateVerification.csproj'
 pnpm --dir src/AccessRelayStudio/DesktopUi install --frozen-lockfile
 ./scripts/Build-DesktopUi.ps1
+./scripts/Build-VirtualDevices.ps1
 dotnet publish src/AccessRelayStudio/AccessRelayStudio.csproj -c Release -r win-x64 --self-contained true -p:ContinuousIntegrationBuild=true -o $build
 python tools/architecture/check_game_ownership.py --published $build
 dotnet run --project $checks -c Release

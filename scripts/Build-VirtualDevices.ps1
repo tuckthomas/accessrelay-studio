@@ -86,8 +86,17 @@ if (![IO.Path]::IsPathFullyQualified($TargetDirectory)) { throw 'Pass an absolut
 $savedRustFlags = $env:RUSTFLAGS
 $savedEncodedFlags = $env:CARGO_ENCODED_RUSTFLAGS
 try {
-    $env:RUSTFLAGS = '-C target-feature=+crt-static'
-    $env:CARGO_ENCODED_RUSTFLAGS = $null
+    # Panic locations in dependencies can contain the release user's home directory.
+    # Encode whole arguments so build directories with spaces are also remapped.
+    $cargoHome = if ($env:CARGO_HOME) { [IO.Path]::GetFullPath($env:CARGO_HOME) } else { Join-Path $HOME '.cargo' }
+    $env:RUSTFLAGS = $null
+    $env:CARGO_ENCODED_RUSTFLAGS = @(
+        '-C', 'target-feature=+crt-static',
+        "--remap-path-prefix=$HOME=/build",
+        "--remap-path-prefix=$cargoHome=/cargo",
+        "--remap-path-prefix=$repoRoot=/studio",
+        "--remap-path-prefix=$TargetDirectory=/target"
+    ) -join [char]0x1f
     cargo test --locked --manifest-path $manifest --target $target --target-dir $TargetDirectory
     if ($LASTEXITCODE -ne 0) { throw 'Virtual device tests failed.' }
     cargo build --locked --release --manifest-path $manifest --target $target --target-dir $TargetDirectory
