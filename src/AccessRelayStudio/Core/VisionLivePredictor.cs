@@ -91,7 +91,17 @@ public sealed record VisionControllerAction
 
 public enum VisionActionOutcome { Completed, Cancelled }
 
-public readonly record struct VisionTriggerSample(long Timestamp, short LeftX, short LeftY, short ComposedLeftX, short ComposedLeftY);
+/// <summary>Contract 15. Composed movement at one controller poll, in host stopwatch ticks.</summary>
+public readonly record struct VisionMovementSample(long Timestamp, short ComposedLeftX, short ComposedLeftY,
+    byte ComposedLeftTrigger, byte ComposedRightTrigger);
+
+public readonly record struct VisionTriggerSample(long Timestamp, short LeftX, short LeftY, short ComposedLeftX, short ComposedLeftY)
+{
+    // Up to 500 ms, oldest first through the press. Clip reports export this once
+    // at the trigger, without duplicating it in every frame or status update.
+    [System.Text.Json.Serialization.JsonIgnore]
+    public IReadOnlyList<VisionMovementSample>? MovementHistory { get; init; }
+}
 
 public sealed record VisionActionReceipt(long Id, long SessionGeneration, long ShotToken,
     long StartedTimestamp, long AnchorTimestamp, long CompletedTimestamp,

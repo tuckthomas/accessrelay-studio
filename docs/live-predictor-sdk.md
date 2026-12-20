@@ -39,7 +39,16 @@ to `ApplyLiveCalibration`. Failed/disconnected output clears the receipt. A rece
 records local scheduling, not the time Xbox applied the report. Plugin-owned
 validation must distinguish user feedback, measured latency and accuracy evidence.
 
-Studio supports runtime contracts 1 through 8. Contract 7 added a distance field to feedback observations. Contract 8 adds `VisionControllerAction.ContinueAfterTriggerRelease`. When enabled, a fresh press starts one action. Predictors use the host’s `ShotToken` and start timestamp to track it after the control returns to rest. Hold-based actions remain the default.
+Studio supports runtime contracts 1 through 15. Contract 15 adds optional
+`VisionTriggerSample.MovementHistory` to the live context and action receipt.
+Each `VisionMovementSample` contains a host stopwatch `Timestamp`, signed
+`ComposedLeftX` and `ComposedLeftY`, and byte-valued `ComposedLeftTrigger`
+and `ComposedRightTrigger`. Samples cover up to 500 ms, oldest first through
+the press, with a limit of 1,024 polls. The host freezes the list for the
+press. A new session or loss of controller eligibility starts a new history.
+Handle a missing list or a shorter window immediately after reconnecting.
+
+Contract 7 added a distance field to feedback observations. Contract 8 adds `VisionControllerAction.ContinueAfterTriggerRelease`. When enabled, a fresh press starts one action. Predictors use the host’s `ShotToken` and start timestamp to track it after the control returns to rest. Hold-based actions remain the default.
 
 Contract 6 adds
 `VisionSignalContext.MinimumStrokeLeadMs`, the scheduler's current budget for a

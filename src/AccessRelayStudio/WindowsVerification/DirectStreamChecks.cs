@@ -290,6 +290,11 @@ internal static class DirectStreamChecks
             using var report = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(status.DirectoryPath, "shot-00001.json")));
             var root = report.RootElement;
             var attempt = root.GetProperty("attempt");
+            var movement = root.GetProperty("trigger").GetProperty("movementHistory");
+            Check(movement.GetArrayLength() > 0 &&
+                movement[movement.GetArrayLength() - 1].GetProperty("timestamp").GetInt64() == root.GetProperty("shot").GetProperty("pressTicks").GetInt64() &&
+                !attempt.GetProperty("triggerSample").TryGetProperty("movementHistory", out _),
+                "The clip should save composed movement once, through the triggering poll.");
             Check(attempt.GetProperty("id").GetInt64() == runtime.LastVisionAttempt!.Id
                 && root.GetProperty("shot").GetProperty("pressTicks").GetInt64() == attempt.GetProperty("triggerSample").GetProperty("timestamp").GetInt64(),
                 "Trigger and actual cancellation were not paired.");

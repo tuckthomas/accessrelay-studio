@@ -307,9 +307,11 @@ internal sealed class ShotClipRecording : DiagnosticRecording
         }
         var clip = new Clip(shot.Number, shot.Press.Trigger.Timestamp, name + ".json", video,
             samples.Length, shot.Frames.Count - samples.Length, shot.EndReason, shot.FeedbackTicks);
+        var press = shot.Press.Trigger;
         WriteJson(clip.Report, new
         {
-            version = 2, stopwatchFrequency = Stopwatch.Frequency, shot = clip, trigger = shot.Press.Trigger,
+            version = 2, stopwatchFrequency = Stopwatch.Frequency, shot = clip,
+            trigger = new { press.Timestamp, press.LeftX, press.LeftY, press.ComposedLeftX, press.ComposedLeftY, press.MovementHistory },
             sessionGeneration = shot.Press.Generation, attempt = shot.Attempt, feedback = shot.Feedback,
             videoStartTicks = samples.Length == 0 ? (long?)null : samples[0].CaptureTicks,
             frames = shot.Frames.Select(f => f.Entry)

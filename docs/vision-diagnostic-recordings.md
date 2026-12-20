@@ -107,8 +107,12 @@ Studio reserves 512 MiB of free disk space. The final report records the stop
 reason and errors. A crash can leave an incomplete manifest. Each completed
 video clip updates the index before the session ends.
 
-These are observations, not training labels or gameplay acceptance. Controller
-readings are sampled alongside processed video frames, not every output report.
+Each shot clip stores up to 500 ms of composed left-stick and trigger polls in
+`trigger.movementHistory` once per press. The last sample matches the press
+timestamp. Use `stopwatchFrequency` to convert tick differences to seconds.
+Older recordings and presses without eligible input can lack this list.
+Frame-level controller readings remain tied to processed video frames.
+Treat these readings as observations. They cannot verify gameplay results or supply training labels.
 Local receipt timestamps do not measure Xbox rendering or applied input time.
 Recording itself adds work, so compare cadence with unrecorded operation before
 attributing a stall to Remote Play or recommending capture hardware.

@@ -69,6 +69,42 @@ internal sealed class ControllerOutputArbiter
     }
     public VisionControllerAction Action => _action;
     private VisionTriggerSample _press;
+    private readonly VisionMovementSample[] _movement = new VisionMovementSample[1024];
+    private int _movementNext, _movementCount;
+
+    // One bounded write per poll. Only a press copies samples out of the ring.
+    private void RecordMovement(long tick)
+    {
+        var sample = new VisionMovementSample(tick, _composed.LeftX, _composed.LeftY, _composed.LeftTrigger, _composed.RightTrigger);
+        if (_movementCount > 0)
+        {
+            int last = (_movementNext + _movement.Length - 1) % _movement.Length;
+            if (_movement[last].Timestamp == tick) { _movement[last] = sample; return; }
+            if (_movement[last].Timestamp > tick) _movementCount = 0;
+        }
+        _movement[_movementNext] = sample;
+        _movementNext = (_movementNext + 1) % _movement.Length;
+        _movementCount = Math.Min(_movementCount + 1, _movement.Length);
+    }
+
+    private IReadOnlyList<VisionMovementSample>? MovementAtPress(long tick)
+    {
+        if (_movementCount == 0) return null;
+        long earliest = tick - _frequency / 2;
+        int count = _movementCount;
+        int first = (_movementNext + _movement.Length - count) % _movement.Length;
+        while (count > 1 && _movement[first].Timestamp < earliest)
+        {
+            first = (first + 1) % _movement.Length;
+            count--;
+        }
+        var history = new VisionMovementSample[count];
+        int head = Math.Min(count, _movement.Length - first);
+        Array.Copy(_movement, first, history, 0, head);
+        if (head < count) Array.Copy(_movement, 0, history, head, count - head);
+        return Array.AsReadOnly(history);
+    }
+
     public VisionTriggerSample? TriggerSample => _press.Timestamp > 0 &&
         (_press.Timestamp == _shotStarted || _press.Timestamp == HoldStartedTimestamp) ? _press : null;
     public long HoldStartedTimestamp => _held ? _holdStarted : 0;
@@ -276,6 +312,8 @@ internal sealed class ControllerOutputArbiter
             _latched |= (ushort)_settings.ShootButton;
         if (_nextShotSettings is { } next) { _settings = next; _nextShotSettings = null; }
         _cancelledTriggerHold = false;
+        _press = default;
+        _movementCount = 0;
         _generation++;
         _shot = _shotStarted = 0;
         _deadline = null;
@@ -306,16 +344,20 @@ internal sealed class ControllerOutputArbiter
         bool tap = _action.ContinueAfterTriggerRelease;
         bool paddlePulse = tap && connected && (_action.ReservedPaddles & pressedPaddles) != 0;
         bool rising = !_held && (held || paddlePulse);
+        bool eligible = connected && outputAvailable && !conflictingAutomation && !_trainingRecording;
+        long tick = inputTimestamp is > 0 && inputTimestamp <= now ? inputTimestamp.Value : now;
+        if (eligible && (_sourceReady || _capturePaused)) RecordMovement(tick);
+        else _movementCount = 0;
         if (rising)
         {
-            _holdStarted = inputTimestamp is > 0 && inputTimestamp <= now ? inputTimestamp.Value : now;
-            var sample = new VisionTriggerSample(_holdStarted, physical.LeftX, physical.LeftY, _composed.LeftX, _composed.LeftY);
+            _holdStarted = tick;
+            var sample = new VisionTriggerSample(tick, physical.LeftX, physical.LeftY, _composed.LeftX, _composed.LeftY)
+            { MovementHistory = MovementAtPress(tick) };
             if (!tap || _shot == 0) _press = sample;
             // Include brief presses, blocked output and presses during another attempt.
             Diagnostics.Press(_generation, sample);
         }
         _held = held;
-        bool eligible = connected && outputAvailable && !conflictingAutomation && !_trainingRecording;
         if (!eligible)
         {
             if (_eligible || _shot != 0 || _deadline.HasValue)

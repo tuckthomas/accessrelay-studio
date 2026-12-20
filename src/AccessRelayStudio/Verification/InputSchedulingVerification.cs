@@ -6,6 +6,7 @@ internal static class InputSchedulingVerification
     {
         PluginBoundaryVerification.Run();
         AssignedControls();
+        MovementHistory();
         TapActivation();
         FractionalAnchor();
         LateStrokeAndActualHandoff();
@@ -73,6 +74,45 @@ internal static class InputSchedulingVerification
             Check(reachedUp && arbiter.LastAction is { Outcome: VisionActionOutcome.Completed, TriggerSample: { Timestamp: 200 } },
                 "Assigned trigger did not complete its own down-to-up stroke.");
         }
+    }
+
+    private static void MovementHistory()
+    {
+        var a = new ControllerOutputArbiter(1000);
+        a.Configure(VisionSettings.Default, new() { Kind = VisionActionKind.RightStickStroke, TriggerPaddle = PaddleButtons.LargeRight });
+        a.BeginSession();
+        a.Sample(default, default, true, true, false, 1);
+        Check(a.SetArmed(true), "Could not arm for movement history.");
+        VisionTriggerSample logged = default;
+        a.Diagnostics.Pressed += (_, p) => logged = p;
+        var moving = new ControllerState { LeftX = -24000, LeftY = 12000, LeftTrigger = 27, RightTrigger = 255 };
+        // Wrap the ring and stop 50 ms before the press. The host polls 1 ms before composition.
+        for (int t = 2; t < 1500; t++)
+            a.Sample(default, t < 1450 ? moving : default, true, true, false, t + 1, t);
+        a.Sample(default, moving, true, true, false, 1500, 1499);
+        a.Sample(default, default, true, true, false, 1500, 1499);
+        a.Sample(new() { LeftX = 800 }, default, true, true, false, 1501, 1500, PaddleButtons.LargeRight);
+        var history = logged.MovementHistory ?? throw new Exception("Missing movement at the press.");
+        Check(a.TriggerSample == logged && logged.LeftX == 800 && history.Count == 501 &&
+            history.Select((p, i) => p.Timestamp == 1000 + i).All(ordered => ordered) &&
+            history[449] == new VisionMovementSample(1449, -24000, 12000, 27, 255) &&
+            history[450] == new VisionMovementSample(1450, 0, 0, 0, 0) && history[^2].ComposedRightTrigger == 0 &&
+            history[^1] == new VisionMovementSample(logged.Timestamp, 0, 0, 0, 0),
+            "Movement did not use the last 500 ms of distinct composed polls through the original press.");
+        for (int t = 1502; t <= 2550; t++) a.Sample(default, default, true, true, false, t);
+        Check(a.LastAttempt?.TriggerSample == logged && history[449].ComposedRightTrigger == 255,
+            "Later polls changed the saved press.");
+        a.Sample(default, moving, true, true, false, 2551);
+        a.Sample(default, default, false, true, false, 2552);
+        a.Sample(default, default, true, true, false, 2553);
+        a.Sample(default, default, true, true, false, 2554, heldPaddles: PaddleButtons.LargeRight);
+        Check(logged.MovementHistory is { Count: 2 } reconnected && reconnected[0].Timestamp == 2553,
+            "The previous controller's movement survived disconnect.");
+        a.Sample(default, moving, true, true, false, 2555);
+        a.BeginSession();
+        a.Sample(default, default, true, true, false, 2556, heldPaddles: PaddleButtons.LargeRight);
+        Check(logged.MovementHistory is { Count: 1 } restarted && restarted[0].Timestamp == 2556,
+            "A new session retained the previous movement.");
     }
 
     private static void TapActivation()
