@@ -82,7 +82,7 @@ internal sealed record VisionModelManifest
         if (InputRegionPolicy != "fixed-region-v1")
             return "Observation only: visual-anchor tracking has not passed gameplay and hardware acceptance.";
         if (settings.PreprocessingBackend == VisionPreprocessingBackend.D3D11Cuda)
-            return "Observation only: experimental GPU preprocessing has not passed matching hardware acceptance. Existing CPU-preprocessing evidence cannot authorize it.";
+            return "Automatic release is off. The timing checks for CPU image preparation do not cover experimental GPU image preparation.";
         if (settings.CameraView.Length != 0 && settings.CameraView != CameraConfiguration)
             return "The selected camera view does not match the model's camera configuration.";
         if (Validation is not { } evidence)

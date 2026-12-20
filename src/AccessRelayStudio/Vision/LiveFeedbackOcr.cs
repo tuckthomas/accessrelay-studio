@@ -14,6 +14,7 @@ internal sealed class LiveFeedbackOcr(IVisionFeedbackSession policy,
     private long _clearedAt;
     private string _status = "Loading the feedback reader.";
     internal string Status => Volatile.Read(ref _status);
+    internal void FeedbackTuningChanged(VisionSettings settings) => policy.FeedbackTuningChanged(settings);
     private VisionCrop? _searchRegion;
     internal VisionCrop? SearchRegion { get { lock (_gate) return _searchRegion; } }
 

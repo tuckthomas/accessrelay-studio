@@ -123,20 +123,56 @@ internal static class GStreamerLoopbackChecks
         });
     }
 
-    internal static async Task Run(nint window = 0, int renderSeconds = 1, bool forceCpu = false,
-        string? schedule = null, int watchOnlySeconds = 0)
+    // Match the format parameters to the payload in the video section. Never print SDP.
+    private static void CheckVideoSdp(string sdp, string? answerPayload = null)
     {
-        using var client = new GStreamerPeer(window != 0, null, window, forceCpu);
+        var lines = sdp.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries)
+            .SkipWhile(line => !line.StartsWith("m=video ", StringComparison.Ordinal)).ToArray();
+        if (lines.Length == 0) throw new Exception("Missing video media section.");
+        var payloads = lines[0].Split(' ', StringSplitOptions.RemoveEmptyEntries).Skip(3).ToArray();
+        var attributes = lines.Skip(1).TakeWhile(line => !line.StartsWith("m=", StringComparison.Ordinal)).ToArray();
+        bool H264(string pt) => attributes.Contains($"a=rtpmap:{pt} H264/90000", StringComparer.OrdinalIgnoreCase);
+        if (answerPayload != null)
+        {
+            if (payloads.FirstOrDefault() != answerPayload || !H264(answerPayload))
+                throw new Exception($"Local answer did not select H.264 payload {answerPayload}.");
+            return;
+        }
+        if (!attributes.Contains("a=recvonly")) throw new Exception("Video offer must be receive-only.");
+        foreach (var (pt, profile) in new[] { ("96", "42e02a"), ("98", "4d0033") })
+        {
+            string prefix = $"a=fmtp:{pt} ";
+            var parameters = attributes.FirstOrDefault(line => line.StartsWith(prefix, StringComparison.Ordinal))
+                ?[prefix.Length..].Split(';', StringSplitOptions.TrimEntries);
+            if (!payloads.Contains(pt) || !H264(pt) || parameters == null ||
+                !parameters.Contains($"profile-level-id={profile}", StringComparer.OrdinalIgnoreCase) ||
+                !parameters.Contains("packetization-mode=1"))
+                throw new Exception($"Missing H.264 payload {pt} with profile-level-id {profile} and packetization mode 1.");
+        }
+    }
+
+    internal static async Task Run(nint window = 0, int renderSeconds = 1, bool forceCpu = false,
+        string? schedule = null, int watchOnlySeconds = 0, bool main1440p = false, bool preferSoftware = false)
+    {
+        XboxVideoPreferences video = main1440p
+            ? new(XboxVideoResolution.P1440, XboxVideoFrameRate.Fps60, XboxVideoDecoder.Hardware)
+            : preferSoftware ? new(XboxVideoResolution.P720, Decoder: XboxVideoDecoder.Software) : new();
+        using var client = new GStreamerPeer(window != 0, null, window, forceCpu, video: video);
         client.UseLoopbackOnly();
-        (int width, int height) = schedule == null ? (320, 180) : (1920, 1080);
-        var server = gst_parse_launch(LocalPlaybackMedia.Pipeline(schedule != null), out var error);
+        (int width, int height) = main1440p ? (2560, 1440) : schedule == null ? (320, 180) : (1920, 1080);
+        var server = gst_parse_launch(LocalPlaybackMedia.Pipeline(schedule != null, main1440p: main1440p), out var error);
         if (server == 0 || error != 0) throw Error(error, "Install the full GStreamer fixture encoder and audio plugins.");
         var remote = gst_bin_get_by_name(server, "remote");
         ConcurrentQueue<short> received = new();
         ConcurrentQueue<short> buttons = new();
+        int preferences = 0;
         MessageHandler ack = (channel, payload, _) =>
         {
-            if (Text(payload).Contains("\"Handshake\"", StringComparison.Ordinal))
+            int bit;
+            try { bit = LocalPlaybackMedia.ValidateMessage(Text(payload), video); }
+            catch (Exception) { return; }
+            Interlocked.Or(ref preferences, bit);
+            if (bit == 1)
                 gst_webrtc_data_channel_send_string_full(channel, """{"type":"HandshakeAck"}""", 0);
         };
         MessageHandler input = (_, payload, _) =>
@@ -152,7 +188,7 @@ internal static class GStreamerLoopbackChecks
         {
             GetPointer(channel, "label", out var label, 0);
             string name = Text(label); g_free(label);
-            if (name == "message") g_signal_connect_data(channel, "on-message-string", ack, 0, 0, 0);
+            if (name is "message" or "control") g_signal_connect_data(channel, "on-message-string", ack, 0, 0, 0);
             if (name == "input") g_signal_connect_data(channel, "on-message-data", input, 0, 0, 0);
         };
         g_signal_connect_data(remote, "on-data-channel", onChannel, 0, 0, 0);
@@ -166,9 +202,11 @@ internal static class GStreamerLoopbackChecks
             string offer = client.CreateOffer(ct);
             if (!offer.Contains("a=rtpmap:111 OPUS/48000/2\r\n", StringComparison.OrdinalIgnoreCase))
                 throw new Exception("The WebRTC offer must advertise the RFC 7587 Opus channel count.");
+            CheckVideoSdp(offer);
             GStreamerPeer.SetDescription(remote, "set-remote-description", 1, offer, ct);
             string answer = GStreamerPeer.WithPromise(remote, "create-answer", 0, reply =>
                 GStreamerPeer.DescriptionText(g_value_get_boxed(gst_structure_get_value(reply, "answer"))), ct);
+            CheckVideoSdp(answer, main1440p ? "98" : "96");
             GStreamerPeer.SetDescription(remote, "set-local-description", 3, answer, ct);
             client.AcceptAnswer(answer, ct);
             var localIce = LocalPlaybackMedia.RequireLoopback(await client.LocalIceAsync(ct));
@@ -180,6 +218,12 @@ internal static class GStreamerLoopbackChecks
                 .Append(remoteIce[0] with { Candidate = "a=end-of-candidates" });
             client.AddRemoteIce(XboxIceCandidates.ForPeer(xboxIce, []));
             while (!client.AdvanceHandshake()) await Task.Delay(10, ct);
+            int expectedHandshake = LocalPlaybackMedia.HandshakeFor(video);
+            for (int i = 0; i < 200 && Volatile.Read(ref preferences) != expectedHandshake; i++)
+                await Task.Delay(10, ct);
+            if (Volatile.Read(ref preferences) != expectedHandshake)
+                throw new Exception($"Unexpected handshake or video preferences: {preferences}.");
+            Console.WriteLine($"PASS video preferences {video.Resolution}, {video.FrameRate} and matching display dimensions.");
             XboxTransportStats playback;
             do
             {
@@ -239,6 +283,14 @@ internal static class GStreamerLoopbackChecks
                 throw new Exception("The Windows player stopped presenting frames while the decoder was running.");
             if (telemetry.DecodedFps is not > 0 || telemetry.DecodeMs is null || telemetry.JitterMs is null || telemetry.PacketLossPercent is null || telemetry.DecodedAudioBuffers is not > 0 || string.IsNullOrEmpty(telemetry.VideoDecoder))
                 throw new Exception("Missing measured FPS, decoder timing, video RTP jitter, packet counters or decoded Opus audio: " + telemetry);
+            if (main1440p && !client.DecoderSequence.StartsWith("H264 profile=77, level=51,", StringComparison.Ordinal))
+                throw new Exception("Expected Main@5.1 in the received H.264 sequence headers. " + client.DecoderSequence);
+            if (telemetry.VideoMbps is not > 0 || telemetry.VideoCodec is null || Volatile.Read(ref preferences) != expectedHandshake)
+                throw new Exception("Missing live video statistics or unexpected video requests. " + telemetry);
+            if (preferSoftware && GStreamerPeer.IsDirectXDecoder(telemetry.VideoDecoder))
+                throw new Exception("The software decoder fixture selected DirectX.");
+            Console.WriteLine($"PASS {telemetry.VideoCodec}, {telemetry.VideoMbps:0.00} Mbps, {telemetry.VideoDecoder}.");
+            Console.WriteLine($"PASS offered H.264 PT96 and PT98, selected PT{(main1440p ? 98 : 96)}, decoded {width}x{height}.");
             capture.Dispose();
             using (var resumed = new DecodedStreamCapture(client))
             {

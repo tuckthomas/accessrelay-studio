@@ -53,7 +53,7 @@ function StickyInput({ state, status, command }: PageProps) {
       <Disclosure title="How sticky controls work">
         <p className="subtle">These settings apply to this controller profile. Triggers switch between fully pressed and released. Paddles keep their usual mappings.</p>
         <p className="subtle">Stop All, disconnecting, or changing profiles releases held controls. Release a control before pressing it again.</p>
-        <p className="subtle">Scripts can override sticky output. Recordings capture physical input. A sticky activation button prevents arming vision assistance.</p>
+        <p className="subtle">Scripts can override sticky output. Recordings capture physical input. Turn off sticky input for the activation button before turning on vision assistance.</p>
       </Disclosure>
       <DirtyFormFooter
         dirty={dirty}

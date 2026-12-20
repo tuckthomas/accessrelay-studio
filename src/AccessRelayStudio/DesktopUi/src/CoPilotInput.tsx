@@ -65,7 +65,7 @@ export function CoPilotInput({ state, status, command }: PageProps) {
       {status.coPilot?.enabled && (
         <StatusText>Primary: {status.coPilot.primaryConnected ? 'connected' : 'unavailable'}. Companion: {status.coPilot.companionConnected ? 'connected' : 'unavailable'}.</StatusText>
       )}
-      <p className="subtle">Saving pauses scripts, disarms vision, and requires neutral controls. Stop All disconnects output.</p>
+      <p className="subtle">Return the controls to neutral before saving. Saving pauses scripts and turns off vision assistance. Stop All disconnects output.</p>
       <DirtyFormFooter
         dirty={dirty}
         busy={busy}

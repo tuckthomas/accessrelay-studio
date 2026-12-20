@@ -23,6 +23,7 @@ internal sealed partial class GStreamerPeer : IDecodedVideoTrack, IXboxInputChan
     private string? _decoderName;
     private nint _before, _after, _decodedPad, _observationValve, _decodedAudio, _volume;
     private readonly XboxStatsCollector _stats = new();
+    private readonly XboxVideoPreferences _video;
     private readonly QueueHandler _inputDrained;
     private nuint _drainHandler;
     public StreamFrameTiming? TimingAt(long receipt) => _stats.Clock.TimingAt(receipt);
@@ -74,7 +75,7 @@ internal sealed partial class GStreamerPeer : IDecodedVideoTrack, IXboxInputChan
         return true;
     }
 
-    private static string PlaybackPipeline(bool present, string conversion, string caps, bool compose)
+    private static string PlaybackPipeline(bool present, string conversion, string caps, bool compose, bool reserveSlot)
     {
         string screen = compose
             ? "d3d12swapchainsink name=videoDisplay sync=true qos=false max-lateness=-1 processing-deadline=0 enable-last-sample=false"
@@ -85,8 +86,8 @@ internal sealed partial class GStreamerPeer : IDecodedVideoTrack, IXboxInputChan
         return "webrtcbin name=peer bundle-policy=max-bundle latency=25 " +
             // Loss recovery needs complete pictures at the depayloader, before the parser.
             "rtph264depay name=videoInput request-keyframe=true wait-for-keyframe=true ! video/x-h264,alignment=au ! " +
-            GStreamerH264Headers.Parser(SingleSlotDecoderWorkaround) +
-            "identity name=beforedecode ! decodebin ! identity name=afterdecode ! tee name=video " +
+            GStreamerH264Headers.Parser(reserveSlot) +
+            "identity name=beforedecode ! decodebin name=videoDecode ! identity name=afterdecode ! tee name=video " +
             "video. ! queue leaky=downstream max-size-buffers=1 ! valve name=observation drop=true drop-mode=forward-sticky-events ! " +
             $"{conversion} ! {caps} ! appsink name=frames max-buffers=1 drop=true sync=false async=false " +
             // Pace only the display. A two-frame queue absorbs a short burst without backing up capture.
@@ -128,10 +129,12 @@ internal sealed partial class GStreamerPeer : IDecodedVideoTrack, IXboxInputChan
     }
 
     internal GStreamerPeer(bool present, Action<string>? trace, nint playbackWindow, bool forceCpu = false,
-        GStreamerTiming? timing = null, bool compose = false)
+        GStreamerTiming? timing = null, bool compose = false, XboxVideoPreferences? video = null)
     {
         _trace = trace;
         Initialize();
+        _video = video ?? new();
+        bool reserveSlot = SingleSlotDecoderWorkaround && _video.Decoder != XboxVideoDecoder.Software;
         timing?.Mark("initialized");
         _inputDrained = (_, _) => _stats.Clock.Drained(Stopwatch.GetTimestamp());
         _padAdded = (_, pad, _) =>
@@ -179,7 +182,7 @@ internal sealed partial class GStreamerPeer : IDecodedVideoTrack, IXboxInputChan
         _beforeDecode = (_, buffer, _) =>
         {
             _stats.Frame(buffer, false);
-            _headers.Observe(_before, buffer, SingleSlotDecoderWorkaround);
+            _headers.Observe(_before, buffer, reserveSlot && IsDirectXDecoder(Volatile.Read(ref _decoderName)));
         };
         _afterDecode = (_, buffer, _) => { _stats.Frame(buffer, true, _headers.Reserved); timing?.Video(buffer); };
         _messageHandler = (_, text, _) =>
@@ -198,9 +201,10 @@ internal sealed partial class GStreamerPeer : IDecodedVideoTrack, IXboxInputChan
         {
             string conversion = XboxObservationConversion.Select(forceCpu, trace, out _gpuColorRoute, out var caps);
             timing?.Mark("conversion");
-            _pipeline = gst_parse_launch(PlaybackPipeline(present, conversion, caps, compose), out var error);
+            _pipeline = gst_parse_launch(PlaybackPipeline(present, conversion, caps, compose, reserveSlot), out var error);
             timing?.Mark("parsed");
             if (error != 0 || _pipeline == 0) throw Error(error, "GStreamer requires WebRTC, NICE, H.264, Opus, playback and app plugins. Install its complete x64 runtime.");
+            ConfigureDecoderPreference(_pipeline, _video.Decoder);
             _elementHandler = ConnectElement(_pipeline, "deep-element-added", _elementAdded, 0, 0, 0);
             _peer = gst_bin_get_by_name(_pipeline, "peer"); _sink = gst_bin_get_by_name(_pipeline, "frames"); _bus = gst_element_get_bus(_pipeline);
             ConfigureTestIce(_peer);
@@ -254,8 +258,9 @@ internal sealed partial class GStreamerPeer : IDecodedVideoTrack, IXboxInputChan
             timing?.Mark("devices");
             // WebRTC Opus uses a two-channel RTP mapping even when the source plays mono (RFC 7587).
             AddTrack("application/x-rtp,media=audio,encoding-name=OPUS,clock-rate=48000,encoding-params=(string)2,payload=111");
-            AddTrack("application/x-rtp,media=video,encoding-name=H264,clock-rate=90000,payload=96,packetization-mode=(string)1,profile-level-id=(string)42e02a,level-asymmetry-allowed=(string)1",
-                requestRetransmission: true);
+            // Keep the original payload mapping and offer the Main@5.1 stream observed
+            // on Series consoles on the same transceiver. Neither forces a bitrate.
+            AddTrack(H264Format(96, "42e02a") + ";" + H264Format(98, "4d0033"), requestRetransmission: true);
             _control = AddChannel("control", "controlV1");
             _input = AddChannel("input", "1.0");
             _drainHandler = ConnectQueue(_input, "on-buffered-amount-low", _inputDrained, 0, 0, 0);
@@ -272,6 +277,10 @@ internal sealed partial class GStreamerPeer : IDecodedVideoTrack, IXboxInputChan
         try { return gst_element_get_static_pad(element, "sink"); }
         finally { gst_object_unref(element); }
     }
+
+    private static string H264Format(int payload, string profile) =>
+        $"application/x-rtp,media=video,encoding-name=H264,clock-rate=90000,payload={payload}," +
+        $"packetization-mode=(string)1,profile-level-id=(string){profile},level-asymmetry-allowed=(string)1";
 
     private void AddTrack(string format, bool requestRetransmission = false)
     {
@@ -416,7 +425,22 @@ internal sealed partial class GStreamerPeer : IDecodedVideoTrack, IXboxInputChan
             Config("/streaming/characteristics/touchinputenabledchanged", JsonSerializer.Serialize(new TouchConfig(false), json.TouchConfig));
             Config("/streaming/characteristics/clientdevicecapabilities", "{}");
             Config("/streaming/characteristics/dimensionschanged", JsonSerializer.Serialize(
-                new DimensionsConfig(1920, 1080, 1920, 1080, 0, 0, 1920, 1080, true), json.DimensionsConfig));
+                _video.Display, json.DimensionsConfig));
+            // Older consoles may keep their automatic selection. A preference
+            // must not prevent the input and video channels from starting.
+            try
+            {
+                if (_video.Video is { } preference)
+                {
+                    Send(_control, preference, json.VideoPreference);
+                    if (_video.Update is { } update) Send(_control, update, json.ResolutionUpdate);
+                    _trace?.Invoke("Sent Xbox video preferences.");
+                }
+            }
+            catch (IOException)
+            {
+                _trace?.Invoke("Video preference unavailable. Continuing with the console's selection.");
+            }
             _writer = new XboxStreamControllerOutput(this);
             if (!_writer.IsAvailable) throw new IOException("The Xbox input channel rejected setup.");
             RequestKeyframe();
@@ -687,7 +711,8 @@ internal sealed partial class GStreamerPeer : IDecodedVideoTrack, IXboxInputChan
             Get(_colorRoutes, "current-path", out int path, 0);
             conversion = path < 0 ? null : _gpuColorRoute && path == 0 ? "D3D12 GPU" : "CPU";
         }
-        var stats = WithPromise("get-stats", 0, _stats.Sample, ct) with { VideoDecoder = Volatile.Read(ref _decoderName), VideoMemory = videoMemory, ColorConversion = conversion,
+        var stats = WithPromise("get-stats", 0, _stats.Sample, ct) with { VideoDecoder = Volatile.Read(ref _decoderName),
+            VideoCodec = _headers.VideoCodec, VideoMemory = videoMemory, ColorConversion = conversion,
             ControllerStateChanges = _writer?.StateChanges ?? 0 };
         var (rendered, dropped) = Presentation();
         if (rendered.HasValue) stats = stats with { RenderedFrames = rendered, RenderDroppedFrames = dropped };

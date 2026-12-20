@@ -106,6 +106,7 @@ internal sealed partial class DesktopVisionService : IDesktopModule
             selectedProfile = _profile?.ExportProfile(), selectedFingerprint = _profile?.ConfigurationFingerprint,
             xbox = XboxSnapshot(), sources = _sources.Select(s => new { id = SourceId(s), s.Title, s.ProcessId }), selectedSourceId = _selectedSourceId,
             settings = _settings, cameraViews = _plugin?.CameraViews ?? [], supportsProfileControls = true,
+            supportsFeedbackTuning = true,
             assistance = _profile?.DescribeLiveAssistance(_settings),
             luaCalibration = LuaCalibrationSnapshot(),
             models = _models.Select(m => new { id = ModelId(m), name = m.DisplayName, version = m.ModelVersion,
@@ -365,6 +366,26 @@ internal sealed partial class DesktopVisionService : IDesktopModule
                     _settings = edited; _calibration = null; SaveSettings(); _version++;
                     await RefreshModelsAsync(); _notice = "Vision settings saved."; return null;
                 case "settingsExport": return await ExportSettingsAsync();
+                case "feedbackTuningSet":
+                {
+                    bool enabled = args.GetProperty("enabled").GetBoolean();
+                    // Serialize the save with grading. A late result cannot race
+                    // the snapshot, and no controller or capture restart is needed.
+                    lock (_ocrGate)
+                    {
+                        if (_profile is not { } target || target.Id != args.Id("profileId") || target.Id != _settingsProfile)
+                            throw new InvalidOperationException("The selected profile changed. Reopen it before saving.");
+                        bool live = _session?.Status.Running == true && _feedbackOcr is not null;
+                        if (live && _feedbackActionKey != args.Text("configurationKey"))
+                            throw new InvalidOperationException("The active settings changed. Refresh the profile before saving.");
+                        _settings = _settingsStore.SaveFeedbackTuning(target, _settings, enabled,
+                            live ? _runtime()?.VisionStatus.SessionGeneration : null, _feedbackActionKey, _sessionCorrection);
+                        if (live) _feedbackOcr!.FeedbackTuningChanged(_settings);
+                        _version++;
+                        _notice = enabled ? "Automatic timing adjustments are on." : "Timing saved. Automatic adjustments are off.";
+                    }
+                    return null;
+                }
                 case "signalConfigure":
                 {
                     bool restart = args.Flag("restart") && _session?.Status.Running == true;
@@ -403,7 +424,7 @@ internal sealed partial class DesktopVisionService : IDesktopModule
                     RequireStopped();
                     _settings = candidate; SaveSettings(); _version++;
                     if (resume) Start(loadModel: true);
-                    _notice = "Assistance configuration saved. Output remains disarmed."; return null;
+                    _notice = "Settings saved. Assistance is off."; return null;
                 }
                 case "signalFeedback":
                 {
@@ -766,7 +787,7 @@ internal sealed partial class DesktopVisionService : IDesktopModule
         if (loadModel && predictor is not null) StartFeedbackOcr(_session, runtime);
         _lastObservedSourceId = _selectedSourceId;
         _notice = loadModel && (predictor is not null || _settings.ModelManifestPath.Length != 0)
-            ? "Preparing live analysis. Assistance remains disarmed until you arm it."
+            ? "Preparing live analysis. Assistance stays off until you turn it on."
             : "Preview is live. Frames are not being saved.";
     }
     private void UpdatePreview(bool force = false)

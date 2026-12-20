@@ -281,7 +281,7 @@ internal sealed class StudioRuntime : IDisposable, IAsyncDisposable
             if (settings.Bindings.Any(binding => binding.Action == VoiceCommandAction.Sequence && (!_engine.ScriptsEnabled
                 || !_visionProfile.GetBinding(binding.Control).Enabled || _visionProfile.GetBinding(binding.Control).Script == ScriptKind.Passthrough)))
                 throw new InvalidOperationException("Map each sequence command to an enabled sequence/Lua control and enable sequences before listening.");
-            InvalidateVisionLocked("Voice commands enabled. Vision assistance is disarmed.");
+            InvalidateVisionLocked("Voice commands enabled. Vision assistance is off.");
             return _voiceCommands.Activate(settings);
         }
     }
@@ -333,7 +333,7 @@ internal sealed class StudioRuntime : IDisposable, IAsyncDisposable
             _navigationNeedsNeutral |= wasEnabled || settings.Enabled;
             _sticky.Reset(); _smoother.Reset();
             if (settings.Enabled) _engine.SetEnabled(false);
-            InvalidateVisionLocked("Controller navigation changed. Assistance is disarmed.");
+            InvalidateVisionLocked("Controller navigation changed. Assistance is off.");
             _output?.Neutralize();
         }
     }
@@ -416,7 +416,7 @@ internal sealed class StudioRuntime : IDisposable, IAsyncDisposable
             if (armed && (_output?.IsAvailable != true || _latest?.Input.IsConnected != true || _recorder is not null
                 || VisionMacroConflict()))
             {
-                InvalidateVisionLocked("Arming requires available input/output and no recording or conflicting macro.");
+                InvalidateVisionLocked("To turn on assistance, connect a controller, enable output, and stop any recording or conflicting macro.");
                 return false;
             }
             _feedback?.Stop(); accepted = _vision.SetArmed(armed);
@@ -512,7 +512,7 @@ internal sealed class StudioRuntime : IDisposable, IAsyncDisposable
             _smoother.Configure(profile.Smoothing);
             _visionProfile = profile;
             _navigation.ResetInput();
-            InvalidateVisionLocked("Macro profile changed. Arm vision again after releasing the activation button.");
+            InvalidateVisionLocked("Controller profile changed. Release the activation button, then turn vision assistance back on.");
             if (changed) _feedback?.TryPublish(FeedbackCueKind.ProfileChanged, new(0, ++_profileFeedbackToken), _latest?.Input.ConnectionVersion ?? 0);
         }
     }
@@ -523,7 +523,7 @@ internal sealed class StudioRuntime : IDisposable, IAsyncDisposable
         {
             if (enabled) RequireTrainingStoppedLocked("enabling macro scripts");
             _engine.SetEnabled(enabled);
-            InvalidateVisionLocked("Macro script state changed. Arm vision again when there is no conflict.");
+            InvalidateVisionLocked("Macro script state changed. Turn vision assistance back on when the conflict is resolved.");
         }
     }
 
@@ -579,7 +579,7 @@ internal sealed class StudioRuntime : IDisposable, IAsyncDisposable
             _recordingConnection = input.ConnectionVersion;
             _recordingBeganAt = _clock.ElapsedMilliseconds;
             _recordingNote = null;
-            InvalidateVisionLocked("Recording started. Vision release is disarmed.");
+            InvalidateVisionLocked("Recording started. Automatic release is off.");
             _engine.Tick(default, PaddleButtons.None, false, _recordingBeganAt);
         }
     }
@@ -597,7 +597,7 @@ internal sealed class StudioRuntime : IDisposable, IAsyncDisposable
             _recorder = null;
             _pending = null;
             _recordingNote = null;
-            InvalidateVisionLocked("Recording state changed. Vision release is disarmed.");
+            InvalidateVisionLocked("Recording state changed. Automatic release is off.");
         }
     }
 
@@ -607,7 +607,7 @@ internal sealed class StudioRuntime : IDisposable, IAsyncDisposable
             return;
         _pending = _recorder.Stop("Untitled recording", now);
         _recorder = null;
-        InvalidateVisionLocked("Recording finished. Vision release is disarmed.");
+        InvalidateVisionLocked("Recording finished. Automatic release is off.");
         _recordingNote = _pending is not null ? note
             : "No input was captured. Move an included physical control during recording, or choose All inputs and try again.";
     }
@@ -664,7 +664,7 @@ internal sealed class StudioRuntime : IDisposable, IAsyncDisposable
         if (_navigation.Enabled) { _navigation.Stop(); _navigationNeedsNeutral = true; }
         _sticky.Reset();
         _smoother.Reset();
-        InvalidateVisionLocked("Virtual output stopped. Vision release is disarmed.");
+        InvalidateVisionLocked("Virtual output stopped. Automatic release is off.");
         var output = _output;
         _output = null;
         _outputStatus = status;
@@ -796,7 +796,7 @@ internal sealed class StudioRuntime : IDisposable, IAsyncDisposable
                         _sticky.Reset();
                         _smoother.Reset();
                         _engine.Tick(default, PaddleButtons.None, false, now);
-                        InvalidateVisionLocked("Physical controller connection changed. Vision release is disarmed.");
+                        InvalidateVisionLocked("Physical controller connection changed. Automatic release is off.");
                     }
                     bool inPlayerMenu = _playerNavigation?.Sample(ref input, now) == true;
                     if (inPlayerMenu && !_inPlayerMenu)

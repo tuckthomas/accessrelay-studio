@@ -15,6 +15,10 @@ public interface IVisionCaptureProfile : ITrainingCaptureProfile
     void ValidateLiveAssistance(VisionSettings settings) { }
     object? DescribeLiveAssistance(VisionSettings settings) => null;
     JsonElement ConfigureLiveAssistance(VisionSettings current, JsonElement proposed) => proposed.Clone();
+    // A feedback preference can change during play. It must preserve the
+    // predictor, action key and controller configuration of the current run.
+    JsonElement ConfigureFeedbackTuning(VisionSettings current, bool enabled, long? generation) =>
+        throw new NotSupportedException("This add-on does not support separate timing controls.");
     JsonElement ApplyLiveCalibration(VisionSettings settings, JsonElement feedback,
         VisionActionReceipt receipt, VisionSignalObservation observation) => throw new NotSupportedException("This plugin has no live calibration workflow.");
     object ExportProfile();

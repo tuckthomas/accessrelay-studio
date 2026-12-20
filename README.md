@@ -28,15 +28,6 @@ AccessRelay Studio is a Windows accessibility app for players who want more ways
 - **Add-ons and training.** Install game tools from [AccessRelay Marketplace](https://github.com/tuckthomas/accessrelay-marketplace). Studio supplies capture, clip review, inference, and the [training workspace](docs/vision-model-workflow.md). Each add-on supplies its game profiles and detection rules.
 - **Assistant access.** The optional [MCP bridge](docs/mcp-assistant.md) lets a compatible client inspect redacted status, propose controller edits for review, and rehearse Lua against simulated input.
 
-## Privacy and control
-
-Profiles, script files, voice references, and saved clips live on the PC. The installed interface runs from bundled files in WebView2. It needs no local web server or JavaScript development tools.
-
-- Opening a page leaves capture, microphone processing, and controller output off until you start them. Switching pages can leave an active session running.
-- Watching a preview does not save a gameplay clip. Use **Record training clip** or **Record diagnostics** when you want a recording.
-- Xbox sign-in and streaming, release checks, Marketplace downloads, and optional model downloads use the network.
-- [Implementation add-ons](docs/installed-game-plugins.md) run with your Windows permissions. Review the publisher and source before installing one.
-
 ## Architecture
 
 ```mermaid

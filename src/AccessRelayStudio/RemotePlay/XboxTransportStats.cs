@@ -13,6 +13,8 @@ internal sealed record XboxTransportStats(long Timestamp, double? RttMs, double?
     public ulong? DecodedAudioBuffers { get; init; }
     public ulong? RenderedFrames { get; init; }
     public ulong? RenderDroppedFrames { get; init; }
+    public double? VideoMbps { get; init; }
+    public string? VideoCodec { get; init; }
     public string? VideoDecoder { get; init; }
     public string? ColorConversion { get; init; }
     public string? VideoMemory { get; init; }
@@ -187,6 +189,24 @@ internal sealed class XboxStatsCollector
     }
     internal void Dimensions(int w, int h) { _width = w; _height = h; }
 
+    // Use the same byte deltas for the current player reading and the longer log
+    // interval. A new stream or a reset counter has no rate until its next sample.
+    internal double? SampleVideoBytes(bool sameStream, double? bytes, long now)
+    {
+        double? mbps = null;
+        if (sameStream && bytes >= _bytes && now > _byteTime)
+        {
+            double delta = bytes.Value - _bytes.Value;
+            double seconds = Stopwatch.GetElapsedTime(_byteTime, now).TotalSeconds;
+            _intervalBytes += delta;
+            _byteSeconds += seconds;
+            mbps = delta * 8 / seconds / 1e6;
+        }
+        _bytes = bytes;
+        _byteTime = now;
+        return mbps;
+    }
+
     // The UI samples once a second. The log needs all ten seconds, including dry spells.
     internal VideoInterval TakeVideoInterval()
     {
@@ -230,7 +250,7 @@ internal sealed class XboxStatsCollector
             }
         double? rtt = null, jitter = null, bufferMs = null;
         long? lost = null, dropped = null;
-        double? lossPercent = null;
+        double? lossPercent = null, videoMbps = null;
         IPAddress? peer = null;
         foreach (var (key, report) in reports)
         {
@@ -265,14 +285,7 @@ internal sealed class XboxStatsCollector
                 _intervalPackets += total;
                 _intervalLost += missing;
             }
-            var bytes = Number(report, "bytes-received");
-            long now = Stopwatch.GetTimestamp();
-            if (_streamId == key && bytes >= _bytes)
-            {
-                _intervalBytes += bytes.Value - _bytes.Value;
-                _byteSeconds += Stopwatch.GetElapsedTime(_byteTime, now).TotalSeconds;
-            }
-            _bytes = bytes; _byteTime = now;
+            videoMbps = SampleVideoBytes(_streamId == key, Number(report, "bytes-received"), Stopwatch.GetTimestamp());
             _received = received; _lost = lost;
             _streamId = key; _bufferSeconds = seconds; _bufferCount = count;
         }
@@ -284,7 +297,7 @@ internal sealed class XboxStatsCollector
             var result = new XboxTransportStats(now, rtt, jitter, _paired > 0 ? _decodeMs / _paired : null,
                 _decoded / Stopwatch.GetElapsedTime(_last, now).TotalSeconds, _width, _height, bufferMs, lost, dropped, lossPercent, rttSource);
             _last = now; _paired = _decoded = 0; _decodeMs = 0;
-            return result with { Path = Clock.TakeSample() };
+            return result with { Path = Clock.TakeSample(), VideoMbps = videoMbps };
         }
     }
 

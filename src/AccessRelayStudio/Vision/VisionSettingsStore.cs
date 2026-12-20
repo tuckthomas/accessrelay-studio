@@ -56,6 +56,18 @@ internal sealed class VisionSettingsStore
         Export(Path.Combine(_directory, profileId.ToString("N") + ".json"), profileId, settings);
     }
 
+    internal VisionSettings SaveFeedbackTuning(IVisionCaptureProfile profile, VisionSettings current,
+        bool enabled, long? generation, string? key, double? sessionCorrection)
+    {
+        if (!enabled && generation.HasValue && sessionCorrection is { } correction && !string.IsNullOrEmpty(key))
+            current = current.WithFeedbackCorrection(key, correction);
+        var updated = current with { PluginAssistance = profile.ConfigureFeedbackTuning(current, enabled, generation) };
+        updated.Validate();
+        profile.ValidateLiveAssistance(updated);
+        Save(profile.Id, updated);
+        return updated;
+    }
+
     // The plugin owns its profile and selection, while Studio owns the controls.
     // Retain the original draft until the settings file is atomically replaced.
     internal IVisionCaptureProfile SaveWithSettings(IVisionGamePlugin plugin, JsonElement draft,

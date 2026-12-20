@@ -14,7 +14,7 @@ internal sealed record PlayerFeedbackActions(Func<Task<DiagnosticPreview>> Revie
 public sealed partial class DesktopXboxPlayer
 {
     internal DesktopNarration? Narration { private get; init; }
-    private enum Panel { Grip, Rail, Options, Settings, Feedback }
+    private enum Panel { Grip, Rail, Options, Settings, VideoChoices, Feedback }
     private Panel _panel;
     private XboxRemoteConnection? _connection;
     private PlayerFeedbackActions? _feedback;
@@ -27,9 +27,11 @@ public sealed partial class DesktopXboxPlayer
     private int _volume = 100, _notice, _reviewId;
 
     internal void Bind(XboxRemoteConnection connection, StudioRuntime? runtime, PlayerFeedbackActions? feedback,
-        Func<Task> changeController)
+        Func<XboxVideoPreferences, bool> saveVideo, Func<Task> changeController)
     {
         _connection = connection;
+        _savedVideo = connection.Video;
+        _saveVideo = saveVideo;
         _feedback = feedback;
         _runtime = runtime;
         _changeController = changeController;
@@ -43,6 +45,7 @@ public sealed partial class DesktopXboxPlayer
         _refresh?.Stop();
         _overlayTimer?.Stop();
         _changeController = null;
+        _saveVideo = null;
         _navigation?.SetView(false, false);
         _runtime?.SetPlayerNavigation(null);
         _navigation = null; _runtime = null; _feedback = null; _connection = null; _report = null;
@@ -54,7 +57,8 @@ public sealed partial class DesktopXboxPlayer
         _refresh.Interval = TimeSpan.FromSeconds(1);
         _refresh.Tick += (_, _) => { if (!_closing && _panel == Panel.Settings) RefreshStats(); };
         foreach (var button in new[] { Grip, More, Guide, Dismiss, Sound, Expand, Overlays, Settings, Feedback,
-            Disconnect, Return, Quieter, Louder, Controller, Minimize, Stop, Draft, Save })
+            Disconnect, Return, Quieter, Louder, ResolutionPicker, RatePicker, DecoderPicker,
+            Choice0, Choice1, Choice2, Choice3, Controller, Minimize, Stop, Draft, Save })
         {
             button.Click += (_, _) => OnButton(button, _focused && button.FocusState != FocusState.Pointer);
             button.GotFocus += (_, _) =>
@@ -94,7 +98,8 @@ public sealed partial class DesktopXboxPlayer
     {
         Panel.Rail => [More, Guide, Grip],
         Panel.Options => [Dismiss, Sound, Expand, Overlays, Settings, Feedback, Disconnect],
-        Panel.Settings => [Return, Quieter, Louder, Controller, Minimize, Stop],
+        Panel.Settings => [Return, Quieter, Louder, ResolutionPicker, RatePicker, DecoderPicker, Controller, Minimize, Stop],
+        Panel.VideoChoices => [Return, .. ChoiceButtons],
         Panel.Feedback => [Return, Draft, Save],
         _ => [Grip]
     };
@@ -128,6 +133,11 @@ public sealed partial class DesktopXboxPlayer
 
     private void Back(bool keyboard)
     {
+        if (_panel == Panel.VideoChoices)
+        {
+            ShowPanel(Panel.Settings, keyboard, _videoMenu?.Picker);
+            return;
+        }
         var target = _panel switch
         {
             Panel.Feedback => Feedback,
@@ -154,11 +164,18 @@ public sealed partial class DesktopXboxPlayer
         More.Visibility = Guide.Visibility = VisibilityFor(next == Panel.Rail);
         AutomationProperties.SetName(Grip, next == Panel.Grip ? "Show streaming controls" : "Hide streaming controls");
         Options.Visibility = VisibilityFor(next == Panel.Options);
-        Details.Visibility = VisibilityFor(next is Panel.Settings or Panel.Feedback);
+        Details.Visibility = VisibilityFor(next is Panel.Settings or Panel.VideoChoices or Panel.Feedback);
         ContentScroller.Visibility = VisibilityFor(next == Panel.Settings);
+        ChoiceScroller.Visibility = VisibilityFor(next == Panel.VideoChoices);
         FeedbackPanel.Visibility = VisibilityFor(next == Panel.Feedback);
-        Heading.Text = next == Panel.Feedback ? "Streaming feedback" : "Streaming settings";
-        if (next == Panel.Settings) { RefreshStats(); _refresh?.Start(); }
+        AutomationProperties.SetName(Return, next == Panel.VideoChoices ? "Back to streaming settings" : "Back to streaming options");
+        Heading.Text = next switch
+        {
+            Panel.VideoChoices => _videoMenu!.Title,
+            Panel.Feedback => "Streaming feedback",
+            _ => "Streaming settings"
+        };
+        if (next == Panel.Settings) { RefreshVideoSettings(); RefreshStats(); _refresh?.Start(); }
         else _refresh?.Stop();
         _reviewId++;
         _report = null;
@@ -196,6 +213,9 @@ public sealed partial class DesktopXboxPlayer
             else if (button == Feedback) ShowPanel(Panel.Feedback, keyboard);
             else if (button == Disconnect) CloseRequested?.Invoke();
             else if (button == Return) Back(keyboard);
+            else if (_panel == Panel.VideoChoices) SelectVideoOption(button, keyboard);
+            else if (button == ResolutionPicker || button == RatePicker || button == DecoderPicker)
+                ShowVideoChoices(button, keyboard);
             else if (button == Quieter || button == Louder)
             {
                 int volume = Math.Clamp(_volume + (button == Louder ? 10 : -10), 0, 100);
@@ -264,12 +284,7 @@ public sealed partial class DesktopXboxPlayer
         if (_focused && connection != ControllerState.Text && ContentScroller.Visibility == Visibility.Visible)
             Narration?.Announce(input?.NavigationConnected == true ? "Controller connected." : "No gamepad.");
         DesktopAnnouncement.Update(ControllerState, ContentScroller, connection);
-        var data = _connection?.Stats;
-        var values = new List<string>();
-        if (data is { Width: > 0, Height: > 0 }) values.Add($"{data.Width} × {data.Height}");
-        if (data?.DecodedFps is double fps) values.Add($"{fps:0} fps");
-        if (data?.RttMs is double rtt) values.Add($"{rtt:0} ms round trip");
-        Stats.Text = values.Count > 0 ? string.Join("   ·   ", values) : "Waiting for stream statistics";
+        RefreshVideoStats(_connection?.Stats);
     }
 
     private async void LoadFeedback(int id)

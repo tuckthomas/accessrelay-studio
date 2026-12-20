@@ -44,7 +44,7 @@ public sealed class StudioTools
     [McpServerTool(Name = "audit_dataset", OpenWorld = false), Description("Start a bounded local audit of registered sessions with actual provenance validators. Does not edit labels, certify data quality or access held-out sessions for tuning.")]
     public static Task<CallToolResult> Audit(string[] datasetIds, CancellationToken cancellation) => Bridge.Call("auditDataset", new { datasetIds }, cancellation);
 
-    [McpServerTool(Name = "run_vision_experiment", OpenWorld = false), Description("Start a CPU-only, bounded experiment on registered train/validation IDs. Default planOnly=true. Requires registered interpreter/workspace/thresholds. Never evaluates held-out data or promotes/arms a model.")]
+    [McpServerTool(Name = "run_vision_experiment", OpenWorld = false), Description("Start a CPU-only, bounded experiment on registered train/validation IDs. Default planOnly=true. Requires registered interpreter/workspace/thresholds. Never evaluates held-out data, promotes a model or enables assistance.")]
     public static Task<CallToolResult> Experiment(string[] trainingIds, string[] validationIds, string thresholdsId,
         CancellationToken cancellation, bool planOnly = true, int epochs = 1, int seed = 20261112)
         => Bridge.Call("visionExperiment", new { trainingIds, validationIds, thresholdsId, planOnly, epochs, seed }, cancellation);

@@ -138,8 +138,8 @@ internal sealed class ControllerOutputArbiter
     public VisionSettings Settings => _settings;
     private double EffectiveStrokeDurationMs => Math.Clamp(_action.StrokeDurationMs + _settings.TempoCorrectionMs, 8, 500);
     private bool TriggerAllowsOutput => _held || _action.ContinueAfterTriggerRelease;
-    private string ArmedMessage => _action.ContinueAfterTriggerRelease ? "Armed. Activate the assigned control once."
-        : _action.HasAssignedTrigger ? "Armed. Hold the assigned control." : "Armed. Waiting for a fresh physical press.";
+    private string ArmedMessage => _action.ContinueAfterTriggerRelease ? "Assistance is on. Activate the assigned control once."
+        : _action.HasAssignedTrigger ? "Assistance is on. Hold the assigned control." : "Assistance is on. Waiting for a new button press.";
     // The saved delay remains the calibration baseline. Freeze the local
     // decoder improvement per press, for both admission and scheduling.
     private double VideoDelayMs => Math.Max(0, _settings.EstimatedVideoDelayMs - (_shot == 0 ? _recoveredVideoMs : _shotRecoveryMs)
@@ -220,7 +220,7 @@ internal sealed class ControllerOutputArbiter
             _message = _armed ? ArmedMessage : "Observation ready.";
             return _generation;
         }
-        Invalidate("Observation ready. Release the trigger before arming a new attempt.", disarm: true);
+        Invalidate("Observation ready. Release the trigger before turning on assistance.", disarm: true);
         _sourceReady = true;
         return _generation;
     }
@@ -278,7 +278,7 @@ internal sealed class ControllerOutputArbiter
     {
         if (armed && _settings.PreprocessingBackend == VisionPreprocessingBackend.D3D11Cuda)
         {
-            Invalidate("Experimental GPU preprocessing is observation-only until matching hardware acceptance.", disarm: true);
+            Invalidate("Automatic release is unavailable with experimental GPU image preparation. Select CPU image preparation. CUDA inference can stay on.", disarm: true);
             return false;
         }
         if (_trainingRecording)
@@ -288,7 +288,7 @@ internal sealed class ControllerOutputArbiter
         }
         if (armed && (!_sourceReady || !_eligible))
         {
-            _message = "Arming requires a validated source/model, connected physical controller, available output, and no conflicting macro or recording.";
+            _message = "To turn on assistance, validate the source and model, connect a physical controller, enable output, and stop any conflicting macro or recording.";
             return false;
         }
         Invalidate(armed ? ArmedMessage : "Observation only. Automatic release is off.");
@@ -301,7 +301,7 @@ internal sealed class ControllerOutputArbiter
     {
         _trainingRecording = recording;
         Invalidate(recording ? "Training recording is active. Automatic release is inhibited."
-            : "Training recording ended. Release the trigger and arm again.", disarm: true);
+            : "Training recording ended. Release the trigger, then turn assistance back on.", disarm: true);
     }
 
     public void Invalidate(string reason, bool sourceLost = false, bool disarm = false)
@@ -585,7 +585,7 @@ internal sealed class ControllerOutputArbiter
         LastAction = LastAttempt = LastAction with { TriggerSample = _press.Timestamp == _shotStarted ? _press : null, CorrectionMs = _settings.CorrectionMs, TempoCorrectionMs = _settings.TempoCorrectionMs, StreamTelemetry = StreamTelemetry(now),
             DecoderRecoveryMs = _shotRecoveryMs, StreamDelayAdjustmentMs = _shotDelayMs, StreamDelayChanging = _shotDelayChanging };
         _shot = _shotStarted = 0;
-        _message = _needsPhysicalRelease ? "Released. Waiting for physical button release before rearming." : ArmedMessage;
+        _message = _needsPhysicalRelease ? "Released. Let go of the button before the next attempt." : ArmedMessage;
         return true;
     }
 

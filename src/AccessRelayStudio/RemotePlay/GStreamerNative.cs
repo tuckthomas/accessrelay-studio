@@ -176,6 +176,12 @@ internal static class GStreamerNative
     [DllImport(GLib)] internal static extern void g_error_free(nint p);
     [DllImport(GLib)] internal static extern nint g_quark_to_string(uint quark);
     [DllImport(Obj)] internal static extern nint g_value_get_boxed(nint value);
+    // decodebin's autoplug-sort signal uses GValueArray even on recent GLib.
+    [DllImport(Obj)] internal static extern nint g_value_get_object(nint value);
+    [DllImport(Obj)] internal static extern nint g_value_array_get_nth(nint values, uint index);
+    [DllImport(Obj)] internal static extern nint g_value_array_new(uint count);
+    [DllImport(Obj)] internal static extern nint g_value_array_append(nint values, nint value);
+    [DllImport(Obj)] internal static extern void g_value_array_free(nint values);
     [DllImport(Obj)] internal static extern int g_type_check_value_holds(nint value, nint type);
     [DllImport(Obj)] internal static extern int g_type_check_instance_is_a(nint instance, nuint type);
     [DllImport(Obj, EntryPoint = "g_object_get")] internal static extern void Get(nint obj, string name, out int result, nint end);
@@ -208,6 +214,8 @@ internal static class GStreamerNative
     }
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)] internal delegate void MessageHandler(nint channel, nint message, nint state);
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)] internal delegate void ElementHandler(nint bin, nint subBin, nint element, nint data);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] internal delegate nint AutoplugSortHandler(nint bin, nint pad, nint caps, nint factories, nint data);
+    [DllImport(Obj, EntryPoint = "g_signal_connect_data")] internal static extern nuint ConnectAutoplugSort(nint obj, string signal, AutoplugSortHandler callback, nint data, nint destroy, int flags);
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)] internal delegate void QueueHandler(nint queue, nint data);
     [DllImport(Obj, EntryPoint = "g_signal_connect_data")] internal static extern nuint ConnectQueue(nint obj, string signal, QueueHandler callback, nint data, nint destroy, int flags);
     [DllImport(Obj, EntryPoint = "g_signal_connect_data")] internal static extern nuint ConnectElement(nint obj, string signal, ElementHandler callback, nint data, nint destroy, int flags);

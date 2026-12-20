@@ -107,9 +107,27 @@ check time. **Cancel** stops a pending check.
 5. Choose **Start capture** for preview, recording or live analysis. Select the physical controller in Studio and choose **Connect controller** in Capture to send its inputs to the console. If you deliberately disconnect or close the player and reconnect to the same console, Studio can restore the controller output you enabled. After a lost session, Stop All, sign-out or a change of console, choose **Connect controller** again. For optional controls and calibration, open the game card in **Add-Ons** and follow its guide.
 6. Stop capture and finish any recording before changing source. **Disconnect Xbox** ends the native session. **Sign out** also removes the account’s refresh credential from Windows Credential Locker. To resume window capture, select the window title under **Capture source**.
 
+## Choose streaming settings
+
+Open **Settings** in the Xbox player. Press **F10** or **View + Menu** to show the controls. Use the arrow keys or D-pad to move, Enter or A to choose, and Esc or B to go back. Each choice is saved on this PC and takes effect the next time you connect. Changing a preference keeps the current game connected.
+
+| Setting | Choices | How it works |
+| --- | --- | --- |
+| Preferred resolution | Automatic, 720p, 1080p, 1440p | Automatic keeps the original 1920 × 1080 client display declaration and lets Xbox pick the stream size. Selecting a resolution sends matching display dimensions and an explicit request to the console. |
+| Preferred frame rate | Automatic, 60 FPS | Automatic leaves the frame rate up to Xbox. The 60 FPS option requests up to 60 frames per second. |
+| Video decoder | Automatic, Hardware, Software | Automatic uses the default decoder order. Hardware prefers a compatible video chip and Software prefers the CPU. Studio can fall back to another available decoder. |
+
+All three default to **Automatic**. The decoder preference is independent of the color conversion setting for capture. H.264 profile negotiation stays automatic.
+
 ## Interpret the numbers
 
-Direct playback requests 1920 × 1080. Studio displays the actual decoded dimensions and updates statistics about once per second. The attempt diagnostics record the decoder’s factory name. On compatible Windows GPUs, video stays in Direct3D memory for display. Starting an observation opens a separate branch for vision, preview and recording. Windows audio uses the default output device with low-latency WASAPI settings. The internal preview has its own refresh cadence.
+**Current stream** shows what the PC is receiving. The resolution comes from the video decoder and can differ from the preference and the TV output. The player updates the decoded frame rate, received video bitrate, H.264 profile and level, active decoder, decode latency and network round trip about once per second. A dash means the measurement is unavailable. The first bitrate reading needs two samples.
+
+The attempt diagnostics record the decoder’s factory name. On compatible Windows GPUs, video stays in Direct3D memory for display. Starting an observation opens a separate branch for vision, preview and recording. Windows audio uses the default output device with low-latency WASAPI settings. The internal preview has its own refresh cadence.
+
+The video offer retains H.264 Constrained Baseline Level 4.2 on payload 96 and adds Main Level 5.1 on payload 98. Studio sets no fixed video bitrate. In `Diagnostics/XboxRemotePlay.log`, compare the requested size, the H.264 formats in the answer and the decoder’s actual dimensions and stream headers. They can differ. The answer summary includes only known payload numbers and six-digit hexadecimal profile identifiers.
+
+Run `WindowsVerification --direct-stream` to check saved preferences and session requests. Run `WindowsVerification --xbox-webrtc-loopback` to check Automatic, add `--software` for software decoding or add `--main-1440p` on a PC with NVENC for the 1440p60 sender and hardware preference. These checks use local test data without connecting to a console.
 
 With **Automatic** color conversion, Studio probes conversion, texture access, compute and partial readback before connecting. On a compatible D3D12 NV12 stream, a predictor using runtime contract 11 can classify colors across the full image on the GPU. Studio returns four bits per pixel plus a small sample for detecting frozen video. The predictor selects regions for original BGRA detail. Studio combines overlapping requests, reads additional pixels on demand and can fetch the rest of the frame for preview or recording. This works on compatible Direct3D devices without a vendor check. The predictor receives ordinary BGRA frames when the capability check fails or when **CPU** is selected. Window capture follows its own path.
 

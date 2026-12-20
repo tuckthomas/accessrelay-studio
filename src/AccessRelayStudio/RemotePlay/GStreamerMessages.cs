@@ -12,6 +12,12 @@ internal sealed record StreamConfig(string Type, string Target, string Id, strin
 internal sealed record SystemUiConfig(int[] Version, int[] SystemUis);
 internal sealed record OrientationConfig(int Orientation);
 internal sealed record TouchConfig(bool TouchInputEnabled);
+internal sealed record VideoSize(int Width, int Height);
+internal sealed record VideoPreference(string Message, string Type,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] VideoSize? Resolution,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] VideoSize? Dimensions,
+    [property: JsonPropertyName("maxFPS"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? MaxFps);
+internal sealed record ResolutionUpdate(string Message, string ResolutionAlias);
 internal sealed record DimensionsConfig(int Horizontal, int Vertical, int PreferredWidth, int PreferredHeight,
     int SafeAreaLeft, int SafeAreaTop, int SafeAreaRight, int SafeAreaBottom, bool SupportsCustomResolution);
 
@@ -25,4 +31,6 @@ internal sealed record DimensionsConfig(int Horizontal, int Vertical, int Prefer
 [JsonSerializable(typeof(OrientationConfig))]
 [JsonSerializable(typeof(TouchConfig))]
 [JsonSerializable(typeof(DimensionsConfig))]
+[JsonSerializable(typeof(VideoPreference))]
+[JsonSerializable(typeof(ResolutionUpdate))]
 internal sealed partial class GStreamerMessages : JsonSerializerContext;

@@ -6,9 +6,30 @@ using System.Text.Json;
 
 namespace EliteScriptStudio.RemotePlay;
 
-internal sealed class XboxHomeService(HttpClient http, Uri region, string bearer, Func<CancellationToken, Task<string>> transferToken)
+internal sealed class XboxHomeService(HttpClient http, Uri region, string bearer, Func<CancellationToken, Task<string>> transferToken,
+    XboxVideoPreferences? video = null)
 {
-    private const string DeviceInfo = """{"appInfo":{"env":{"clientAppId":"www.xbox.com","clientAppType":"browser","clientAppVersion":"21.1.98","clientSdkVersion":"8.5.3","httpEnvironment":"prod","sdkInstallId":""}},"dev":{"hw":{"make":"Microsoft","model":"unknown","sdktype":"web"},"os":{"name":"windows","platform":"desktop"},"displayInfo":{"dimensions":{"widthInPixels":1920,"heightInPixels":1080},"pixelDensity":{"dpiX":1,"dpiY":1}}}}""";
+    internal XboxVideoPreferences Video { get; } = video ?? new();
+    internal XboxHomeService WithVideo(XboxVideoPreferences preferences) =>
+        new(http, region, bearer, transferToken, preferences);
+
+    private readonly string DeviceInfo = DescribeDevice((video ?? new()).DisplaySize);
+
+    private static string DescribeDevice(VideoSize size) => JsonSerializer.Serialize(new
+    {
+        appInfo = new { env = new { clientAppId = "www.xbox.com", clientAppType = "browser",
+            clientAppVersion = "21.1.98", clientSdkVersion = "8.5.3", httpEnvironment = "prod", sdkInstallId = "" } },
+        dev = new
+        {
+            hw = new { make = "Microsoft", model = "unknown", sdktype = "web" },
+            os = new { name = "windows", platform = "desktop" },
+            displayInfo = new
+            {
+                dimensions = new { widthInPixels = size.Width, heightInPixels = size.Height },
+                pixelDensity = new { dpiX = 1, dpiY = 1 }
+            }
+        }
+    });
 
     internal async Task<IReadOnlyList<XboxConsole>> ConsolesAsync(CancellationToken ct)
     {

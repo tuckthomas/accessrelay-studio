@@ -48,6 +48,7 @@ internal sealed class XboxRemoteConnection : IXboxPlayback
     // The owner reads this once, after awaiting Completion.
     internal string? Interruption { get; private set; }
     internal XboxTransportStats? Stats => Volatile.Read(ref _stats);
+    internal XboxVideoPreferences Video { get; }
     private GStreamerPeer? _livePeer;
     internal GStreamerPeer? Peer => Volatile.Read(ref _livePeer);
     internal bool Ended => _worker.IsCompleted;
@@ -58,6 +59,7 @@ internal sealed class XboxRemoteConnection : IXboxPlayback
 
     internal XboxRemoteConnection(XboxHomeService service, string console, XboxVideoTarget target, bool forceCpu)
     {
+        Video = service.Video;
         _worker = Task.Run(async () =>
         {
             Trace("Opening Xbox Remote Play.", start: true);
@@ -111,7 +113,31 @@ internal sealed class XboxRemoteConnection : IXboxPlayback
         { null => "absent", "0" => "rejected", _ => "accepted" };
     }
 
-    private static async Task<GStreamerPeer> OpenPlayerAsync(XboxVideoTarget target, bool forceCpu,
+    // Report only the two offered H.264 payload numbers and validated hex IDs.
+    // Session descriptions also carry credentials and network addresses.
+    internal static string VideoAnswerSummary(string answer)
+    {
+        var section = answer.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries)
+            .SkipWhile(line => !line.StartsWith("m=video ", StringComparison.Ordinal)).ToArray();
+        if (section.Length == 0) return "absent";
+        var media = section[0].Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        if (media.Length < 4 || media[1] == "0") return "unavailable";
+        var attributes = section.Skip(1).TakeWhile(line => !line.StartsWith("m=", StringComparison.Ordinal)).ToArray();
+        var payloads = new List<string>();
+        foreach (string pt in media.Skip(3).Where(p => p is "96" or "98").Distinct())
+        {
+            if (!attributes.Contains($"a=rtpmap:{pt} H264/90000", StringComparer.OrdinalIgnoreCase)) continue;
+            string prefix = $"a=fmtp:{pt} ";
+            var fmt = attributes.FirstOrDefault(line => line.StartsWith(prefix, StringComparison.OrdinalIgnoreCase));
+            const string profileField = "profile-level-id=";
+            string? id = fmt?[prefix.Length..].Split(';', StringSplitOptions.TrimEntries)
+                .FirstOrDefault(x => x.StartsWith(profileField, StringComparison.OrdinalIgnoreCase))?[profileField.Length..];
+            payloads.Add(id is { Length: 6 } && id.All(char.IsAsciiHexDigit) ? $"PT{pt} {id}" : $"PT{pt}");
+        }
+        return payloads.Count == 0 ? "unspecified" : string.Join(", ", payloads);
+    }
+
+    private static async Task<GStreamerPeer> OpenPlayerAsync(XboxVideoTarget target, bool forceCpu, XboxVideoPreferences video,
         GStreamerTiming? timing, CancellationToken ct)
     {
         // Pick the output before allocating an Xbox session. Older runtimes and adapters
@@ -122,7 +148,7 @@ internal sealed class XboxRemoteConnection : IXboxPlayback
             bool attached = false;
             try
             {
-                candidate = new GStreamerPeer(true, message => Trace(message), 0, forceCpu, timing, compose: true);
+                candidate = new GStreamerPeer(true, message => Trace(message), 0, forceCpu, timing, compose: true, video: video);
                 var initial = candidate.CompositionSize();
                 if (initial.Width <= 0 || initial.Height <= 0) throw new InvalidOperationException("The video surface has no size.");
                 await target.AttachSwapChain(candidate.SwapChain, initial.Width, initial.Height, ct);
@@ -141,13 +167,14 @@ internal sealed class XboxRemoteConnection : IXboxPlayback
         ct.ThrowIfCancellationRequested();
         var window = await target.CreateWindow(ct);
         Trace("Video output: native window renderer.");
-        return new GStreamerPeer(true, message => Trace(message), window, forceCpu, timing);
+        return new GStreamerPeer(true, message => Trace(message), window, forceCpu, timing, video: video);
     }
 
     private async Task RunAsync(XboxHomeService service, string console, XboxVideoTarget target, bool forceCpu, CancellationToken ct)
     {
         var timing = BenchmarkTrace.Enabled ? new GStreamerTiming() : null;
-        using var peer = await OpenPlayerAsync(target, forceCpu, timing, ct);
+        Trace($"Video preferences: resolution {Video.Resolution}, frame rate {Video.FrameRate}, decoder {Video.Decoder}.");
+        using var peer = await OpenPlayerAsync(target, forceCpu, Video, timing, ct);
         ct.ThrowIfCancellationRequested();
         timing?.Mark("receiver");
         await using var session = await service.OpenAsync(console, ct, message => Trace(message));
@@ -158,6 +185,7 @@ internal sealed class XboxRemoteConnection : IXboxPlayback
         timing?.Mark("offer");
         string answer = await session.ExchangeSdpAsync(offer, ct);
         Trace($"SDP answer: audio {AnswerMedia(answer, "audio")}, video {AnswerMedia(answer, "video")}, data {AnswerMedia(answer, "application")}.");
+        Trace($"H264 answer formats: {VideoAnswerSummary(answer)}.");
         peer.AcceptAnswer(answer, ct);
         timing?.Mark("answer");
         var local = await peer.LocalIceAsync(ct);

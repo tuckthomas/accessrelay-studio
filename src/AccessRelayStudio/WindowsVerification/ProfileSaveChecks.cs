@@ -66,10 +66,68 @@ internal static class ProfileSaveChecks
                 reopened.Load(selected.Id).CorrectionMs == -11 && reopened.Load(original.Id).CorrectionMs == 7,
                 "The saved controls did not follow the new profile or altered another profile.");
             Console.WriteLine("PASS profile edits and creation roll back on failure and keep settings separate.");
+            CheckFeedbackTuning(directory);
 
             string SettingsPath(Guid id) => Path.Combine(directory.FullName, $"{id:N}.json");
         }
         finally { directory.Delete(recursive: true); }
+    }
+
+    private static void CheckFeedbackTuning(DirectoryInfo directory)
+    {
+        var profile = new TestCaptureProfile();
+        var other = new TestCaptureProfile();
+        var store = new VisionSettingsStore(directory.FullName);
+        var initial = (VisionSettings.Default with { CorrectionMs = 3, TempoCorrectionMs = 6, ShootButton = ControlId.Y })
+            .WithFeedbackCorrection("active", -1.5).WithFeedbackCorrection("other", -2.25);
+        store.Save(profile.Id, initial);
+        store.Save(other.Id, initial);
+
+        var frozen = store.SaveFeedbackTuning(profile, initial, enabled: false, generation: 7,
+            key: "active", sessionCorrection: 12.625);
+        var reopened = new VisionSettingsStore(directory.FullName);
+        var saved = reopened.Load(profile.Id);
+        Check(frozen.FeedbackCorrection("active", true) == 12.625 &&
+            saved.FeedbackCorrection("active", true) == 12.625 &&
+            saved.PluginAssistance is { } disabled && !disabled.GetProperty("enabled").GetBoolean() &&
+            disabled.GetProperty("generation").GetInt64() == 7,
+            "Disabling tuning did not persist the precise live correction and session preference.");
+        Check(saved is { CorrectionMs: 3, TempoCorrectionMs: 6, ShootButton: ControlId.Y } &&
+            saved.FeedbackCorrection("other", true) == -2.25 && initial.FeedbackCorrection("active", true) == -1.5 &&
+            reopened.Load(other.Id).FeedbackCorrection("active", true) == -1.5,
+            "Disabling tuning changed another setup, profile, control or the original settings.");
+
+        reopened.SaveFeedbackTuning(profile, saved, enabled: true, generation: 7,
+            key: "active", sessionCorrection: -4.25);
+        var resumed = reopened.Load(profile.Id);
+        Check(resumed.PluginAssistance is { } enabled && enabled.GetProperty("enabled").GetBoolean() &&
+            resumed.FeedbackCorrection("active", true) == 12.625,
+            "Re-enabling tuning replaced the saved correction.");
+
+        var path = Path.Combine(directory.FullName, $"{profile.Id:N}.json");
+        var before = File.ReadAllBytes(path);
+        // Deny replacement of the existing settings file while the temporary write can still succeed.
+        using (File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            try
+            {
+                reopened.SaveFeedbackTuning(profile, resumed, enabled: false, generation: 7,
+                    key: "active", sessionCorrection: 13.875);
+                throw new InvalidOperationException("A blocked tuning write reported success.");
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+        }
+        Check(before.SequenceEqual(File.ReadAllBytes(path)) && resumed.FeedbackCorrection("active", true) == 12.625 &&
+            !directory.EnumerateFiles("*.tmp").Any(), "Failed tuning save changed settings or left a temporary file.");
+
+        reopened.SaveFeedbackTuning(profile, resumed, enabled: false, generation: null,
+            key: "active", sessionCorrection: -19.75);
+        var idle = reopened.Load(profile.Id);
+        Check(idle.PluginAssistance is { } stopped && !stopped.GetProperty("enabled").GetBoolean() &&
+            stopped.GetProperty("generation").ValueKind == JsonValueKind.Null &&
+            idle.FeedbackCorrection("active", true) == 12.625,
+            "Changing tuning while idle reused a correction from a previous session.");
+        Console.WriteLine("PASS feedback tuning preserves precise corrections per setup across toggles and failed writes.");
     }
 
     private static JsonElement Draft(Guid id, string name) => JsonSerializer.SerializeToElement(new { id, name });

@@ -278,7 +278,7 @@ internal sealed class VisionTrainingRecorder : IDisposable
                 droppedControllerSamples = _controllerTrace?.DroppedSamples ?? 0,
                 maximumVisualBytes = _byteLimit,
                 labelStatus = "Raw synchronized evidence only. Overlay, timing and feedback labels still require extraction and review. The trainer consumes reviewed, integrity-bound converted player crops; pose and HUD streams are retained for audit and future supervision.",
-                shotTokenScope = "Diagnostic arbiter token, normally zero while manual training disarms assistance; not a gameplay shot identifier."
+                shotTokenScope = "This diagnostic token is normally zero because manual training turns off assistance. It cannot identify a gameplay shot."
             } : null
         };
         WriteJson("session.json", metadata);

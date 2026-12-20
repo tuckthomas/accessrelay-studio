@@ -168,7 +168,7 @@ function InfoTip({ info, title }: { info: ReactNode; title?: string }) {
       onFocus={() => setOpen(true)} onBlur={() => setOpen(false)}
       onClick={() => setOpen(value => !value)}
       onKeyDown={event => { if (event.key === 'Escape') setOpen(false); }}>
-      <Icon name="info" size={14} />
+      <Icon name="info" size={16} />
     </button>
     {open && <span id={tipId} role="tooltip" className="info-tip-popover">{info}</span>}
   </span>;

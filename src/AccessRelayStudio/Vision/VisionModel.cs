@@ -48,7 +48,7 @@ internal sealed class VisionModel : IDisposable
         _inputNames = [manifest.InputName];
         _outputNames = [manifest.OutputName];
         CanArm = blocker.Length == 0;
-        ValidationSummary = CanArm ? $"Validation gates pass for {manifest.AnimationProfile}; {manifest.GameVersion}; {manifest.CameraConfiguration}; {ExecutionProvider}. Confirm this source configuration and calibration before arming." : blocker;
+        ValidationSummary = CanArm ? $"Validation gates pass for {manifest.AnimationProfile}; {manifest.GameVersion}; {manifest.CameraConfiguration}; {ExecutionProvider}. Confirm this source configuration and calibration before turning on assistance." : blocker;
         _tracker = new ShotTracker(manifest, settings, _input, RunInference, Diagnostics, input: deviceInput);
     }
 

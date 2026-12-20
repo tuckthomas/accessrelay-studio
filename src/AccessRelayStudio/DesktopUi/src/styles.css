@@ -405,13 +405,14 @@ option { background: var(--surface-raised); }
   width: 28px;
   height: 28px;
   padding: 0;
-  border: 1px solid var(--line-strong);
+  border: 1px solid transparent;
   border-radius: var(--radius-pill);
-  background: var(--surface-raised);
+  background: transparent;
   color: var(--muted);
   cursor: help;
+  transition: color 120ms ease, background 120ms ease, border-color 120ms ease;
 }
-.info-tip-trigger:hover, .info-tip-trigger:focus-visible { border-color: var(--accent); color: var(--ink); background: var(--surface); }
+.info-tip-trigger:hover, .info-tip-trigger:focus-visible { border-color: var(--accent); color: var(--ink); background: var(--surface-raised); }
 .info-tip-popover {
   position: absolute;
   bottom: calc(100% + 8px);

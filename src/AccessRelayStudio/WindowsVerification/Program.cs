@@ -79,12 +79,13 @@ if (args is ["--xbox-webrtc-schedule", "auto" or "cpu", var schedule])
     return;
 }
 
-if (args is ["--xbox-webrtc-loopback"] or ["--xbox-webrtc-loopback", "--cpu-color" or "--watch-only"])
+if (args is ["--xbox-webrtc-loopback"] or ["--xbox-webrtc-loopback", "--cpu-color" or "--watch-only" or "--main-1440p" or "--software"])
 {
     try
     {
         GStreamerLoopbackChecks.Run(forceCpu: args.Contains("--cpu-color"),
-            watchOnlySeconds: args.Contains("--watch-only") ? 75 : 0).GetAwaiter().GetResult();
+            watchOnlySeconds: args.Contains("--watch-only") ? 75 : 0, main1440p: args.Contains("--main-1440p"),
+            preferSoftware: args.Contains("--software")).GetAwaiter().GetResult();
     }
     catch (Exception error) { Console.Error.WriteLine(error); Environment.ExitCode = 1; }
     return;
@@ -101,7 +102,14 @@ if (args is ["--xbox-decoder-buffering"]) { XboxDecoderBenchmark.Run(buffering: 
 if (args is ["--decoder-checks"]) { DirectStreamChecks.CheckDecoderBuffering(); return; }
 if (args is ["--xbox-gpu-regions"]) { XboxTextureChecks.Run(); return; }
 
-if (args is ["--direct-stream"]) { DirectStreamChecks.Run(); XboxHomeServiceChecks.Run().GetAwaiter().GetResult(); return; }
+if (args is ["--direct-stream"])
+{
+    XboxDecoderSelectionChecks.Run();
+    XboxStreamReadingChecks.Run();
+    DirectStreamChecks.Run();
+    XboxHomeServiceChecks.Run().GetAwaiter().GetResult();
+    return;
+}
 
 if (args is ["--input-lifetime"]) { InputLifetimeChecks.Run(); return; }
 if (args is ["--idle-wake"]) { RuntimeAccessibilityChecks.CheckIdleWake(); return; }

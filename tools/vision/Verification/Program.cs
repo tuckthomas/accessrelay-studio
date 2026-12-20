@@ -223,7 +223,7 @@ static void ExecutionProviders()
     gpuPreprocessing.Validate();
     Throws(() => (gpuPreprocessing with { ExecutionProvider = VisionExecutionProvider.Cpu }).Validate());
     Throws(() => (gpuPreprocessing with { PreprocessingBackend = (VisionPreprocessingBackend)99 }).Validate());
-    Require(Manifest().CheckArmingEvidence("unused.json", gpuPreprocessing).Contains("GPU preprocessing"), "Existing evidence authorized experimental preprocessing.");
+    Require(Manifest().CheckArmingEvidence("unused.json", gpuPreprocessing).Contains("experimental GPU image preparation"), "Existing evidence authorized experimental preprocessing.");
     var experimental = new ControllerOutputArbiter(1000);
     experimental.Configure(gpuPreprocessing); experimental.BeginSession(); experimental.Sample(default, default, true, true, false, 1);
     Require(!experimental.SetArmed(true) && !experimental.Status.Armed, "The host arbiter armed experimental GPU preprocessing.");

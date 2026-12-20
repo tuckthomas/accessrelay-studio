@@ -208,7 +208,51 @@
                                 <Path Style="{StaticResource OverlayStroke}" StrokeThickness="2" Data="M2,8 H14 M8,2 V14"/>
                             </local:PlayerOverlayButton>
                         </Grid>
-                        <TextBlock x:Name="Stats" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                        <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto,Auto" RowSpacing="6" ColumnSpacing="8">
+                            <TextBlock Grid.Row="0" Text="Preferred resolution" VerticalAlignment="Center" TextWrapping="Wrap"/>
+                            <local:PlayerOverlayButton x:Name="ResolutionPicker" Grid.Row="0" Grid.Column="1" Style="{StaticResource OptionButton}"
+                                    HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Padding="12,0" MinWidth="138">
+                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                                    <TextBlock x:Name="ResolutionValue" VerticalAlignment="Center" Text="Automatic"/>
+                                    <Path Grid.Column="1" Style="{StaticResource OverlayStroke}" Data="M6,3 L11,8 L6,13"/>
+                                </Grid>
+                            </local:PlayerOverlayButton>
+                            <TextBlock Grid.Row="1" Text="Preferred frame rate" VerticalAlignment="Center" TextWrapping="Wrap"/>
+                            <local:PlayerOverlayButton x:Name="RatePicker" Grid.Row="1" Grid.Column="1" Style="{StaticResource OptionButton}"
+                                    HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Padding="12,0" MinWidth="138">
+                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                                    <TextBlock x:Name="RateValue" VerticalAlignment="Center" Text="Automatic"/>
+                                    <Path Grid.Column="1" Style="{StaticResource OverlayStroke}" Data="M6,3 L11,8 L6,13"/>
+                                </Grid>
+                            </local:PlayerOverlayButton>
+                            <TextBlock Grid.Row="2" Text="Video decoder" VerticalAlignment="Center" TextWrapping="Wrap"/>
+                            <local:PlayerOverlayButton x:Name="DecoderPicker" Grid.Row="2" Grid.Column="1" Style="{StaticResource OptionButton}"
+                                    HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Padding="12,0" MinWidth="138">
+                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                                    <TextBlock x:Name="DecoderValue" VerticalAlignment="Center" Text="Automatic"/>
+                                    <Path Grid.Column="1" Style="{StaticResource OverlayStroke}" Data="M6,3 L11,8 L6,13"/>
+                                </Grid>
+                            </local:PlayerOverlayButton>
+                        </Grid>
+                        <TextBlock x:Name="VideoHint" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"
+                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                        <TextBlock Text="Current stream" FontWeight="SemiBold" Margin="0,4,0,0"/>
+                        <Grid ColumnDefinitions="*,1.4*" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto" RowSpacing="5" ColumnSpacing="10">
+                            <TextBlock Grid.Row="0" Text="Received resolution" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                            <TextBlock x:Name="StreamSize" Grid.Row="0" Grid.Column="1" TextWrapping="Wrap" TextAlignment="Right"/>
+                            <TextBlock Grid.Row="1" Text="Frame rate" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                            <TextBlock x:Name="StreamFps" Grid.Row="1" Grid.Column="1" TextWrapping="Wrap" TextAlignment="Right"/>
+                            <TextBlock Grid.Row="2" Text="Video bitrate" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                            <TextBlock x:Name="StreamBitrate" Grid.Row="2" Grid.Column="1" TextWrapping="Wrap" TextAlignment="Right"/>
+                            <TextBlock Grid.Row="3" Text="Codec" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                            <TextBlock x:Name="StreamCodec" Grid.Row="3" Grid.Column="1" TextWrapping="Wrap" TextAlignment="Right"/>
+                            <TextBlock Grid.Row="4" Text="Decoder" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                            <TextBlock x:Name="StreamDecoder" Grid.Row="4" Grid.Column="1" TextWrapping="Wrap" TextAlignment="Right"/>
+                            <TextBlock Grid.Row="5" Text="Decode latency" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                            <TextBlock x:Name="StreamDecodeTime" Grid.Row="5" Grid.Column="1" TextWrapping="Wrap" TextAlignment="Right"/>
+                            <TextBlock Grid.Row="6" Text="Network round trip" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                            <TextBlock x:Name="StreamRoundTrip" Grid.Row="6" Grid.Column="1" TextWrapping="Wrap" TextAlignment="Right"/>
+                        </Grid>
                         <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
                             <local:PlayerOverlayButton x:Name="Controller" Style="{StaticResource OptionButton}" Content="Connect controller"/>
                             <TextBlock x:Name="ControllerState" Grid.Column="1" VerticalAlignment="Center" TextWrapping="Wrap"
@@ -221,6 +265,16 @@
                         </StackPanel>
                         <TextBlock Text="View + Menu or F10 opens the controls. Use the D-pad or left stick to move, A to select and B to go back."
                                    TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                    </StackPanel>
+                </ScrollViewer>
+                <ScrollViewer x:Name="ChoiceScroller" Grid.Row="1" HorizontalScrollMode="Disabled" IsTabStop="False" Visibility="Collapsed">
+                    <StackPanel Spacing="8">
+                        <local:PlayerOverlayButton x:Name="Choice0" Style="{StaticResource OptionButton}" HorizontalAlignment="Stretch"/>
+                        <local:PlayerOverlayButton x:Name="Choice1" Style="{StaticResource OptionButton}" HorizontalAlignment="Stretch"/>
+                        <local:PlayerOverlayButton x:Name="Choice2" Style="{StaticResource OptionButton}" HorizontalAlignment="Stretch"/>
+                        <local:PlayerOverlayButton x:Name="Choice3" Style="{StaticResource OptionButton}" HorizontalAlignment="Stretch"/>
+                        <TextBlock x:Name="ChoiceHint" TextWrapping="Wrap" Margin="0,4,0,0"
+                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
                     </StackPanel>
                 </ScrollViewer>
                 <ScrollViewer x:Name="FeedbackPanel" Visibility="Collapsed" Grid.Row="1" HorizontalScrollMode="Disabled" IsTabStop="False">

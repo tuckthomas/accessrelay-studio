@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useState } from 'react';
 import { defaultNarration, focusPhrase, useNarration, type NarrationSettings, type NarrationState } from './narration';
@@ -23,6 +23,16 @@ function Fixture({ settings, connected = false, error = '', phase = '' }:
 const spoken = () => send.mock.calls.filter(([method]) => method === 'app.narration.speak').map(([, args]) => args);
 
 describe('Studio narration', () => {
+  it('announces vision assistance turning on and off in the live region and narration', () => {
+    const { result, rerender } = renderHook((armed: boolean) =>
+      useStatusAnnouncements(true, {}, {}, { output: { armed } }, ''), { initialProps: false });
+    expect(result.current.polite).toBe('');
+    rerender(true);
+    expect(result.current).toMatchObject({ polite: 'Vision assistance is on.', narration: 'Vision assistance is on.' });
+    rerender(false);
+    expect(result.current).toMatchObject({ polite: 'Vision assistance is off.', narration: 'Vision assistance is off.' });
+  });
+
   it('does no voice discovery or bridge work when off', () => {
     vi.useFakeTimers();
     const view = render(<Fixture settings={defaultNarration} />);

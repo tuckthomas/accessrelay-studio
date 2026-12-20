@@ -80,6 +80,12 @@ internal static class XboxHomeServiceChecks
 
     private static void CheckMediaProgress()
     {
+        const string answer = "m=video 9 UDP/TLS/RTP/SAVPF 98 96 99\r\na=rtpmap:98 H264/90000\r\n" +
+            "a=fmtp:98 packetization-mode=1; profile-level-id=4d0033;level-asymmetry-allowed=1\r\n" +
+            "a=rtpmap:96 H264/90000\r\na=fmtp:96 profile-level-id=invalid\r\na=ice-pwd:private\r\n" +
+            "m=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=fmtp:96 profile-level-id=ffffff\r\n";
+        Check(XboxRemoteConnection.VideoAnswerSummary(answer) == "PT98 4d0033, PT96",
+            "Keep the video negotiation summary limited to validated formats.");
         var channel = new XboxPlaybackFault(XboxPlaybackFault.ChannelCategory("Failed to send data (private)"), "private");
         Check(XboxPlaybackFault.Interruption(channel, true, false) == "channelSend"
             && XboxPlaybackFault.ChannelCategory("SCTP association went into error state (private)") == "channelAssociation"
@@ -183,8 +189,62 @@ internal static class XboxHomeServiceChecks
         finally { File.Delete(file); File.Delete(source); Directory.Delete(directory); }
     }
 
+    private static async Task CheckVideoPreferencesAsync()
+    {
+        string directory = Path.Combine(Path.GetTempPath(), "studio-video-" + Guid.NewGuid().ToString("N"));
+        string file = Path.Combine(directory, "xbox-video.json");
+        var selection = new XboxConsoleSelection(directory);
+        Check(selection.LoadVideo() == new XboxVideoPreferences(), "Missing video settings were not automatic.");
+        try
+        {
+            foreach (var (resolution, width, height) in new[]
+            {
+                (XboxVideoResolution.Automatic, 1920, 1080), (XboxVideoResolution.P720, 1280, 720),
+                (XboxVideoResolution.P1080, 1920, 1080), (XboxVideoResolution.P1440, 2560, 1440)
+            })
+            {
+                using var http = new HttpClient(new ServiceHandler((request, _) =>
+                {
+                    using var info = JsonDocument.Parse(request.Headers.GetValues("X-MS-Device-Info").Single());
+                    var display = info.RootElement.GetProperty("dev").GetProperty("displayInfo").GetProperty("dimensions");
+                    Check(display.GetProperty("widthInPixels").GetInt32() == width &&
+                        display.GetProperty("heightInPixels").GetInt32() == height, "Incorrect session display size.");
+                    if (request.RequestUri!.AbsolutePath.EndsWith("/play")) return Reply(new { sessionId = "test" });
+                    return Reply(new { state = "Provisioned" });
+                }));
+                var service = new XboxHomeService(http, new Uri("https://example.test"), "test", _ => Task.FromResult(""));
+                await using var session = await service.WithVideo(new(resolution)).OpenAsync("home", CancellationToken.None);
+                Check(service.Video == new XboxVideoPreferences(), "A connection changed another session's settings.");
+                foreach (var fps in Enum.GetValues<XboxVideoFrameRate>())
+                foreach (var decoder in Enum.GetValues<XboxVideoDecoder>())
+                {
+                    var p = new XboxVideoPreferences(resolution, fps, decoder);
+                    Check(selection.SaveVideo(p) && new XboxConsoleSelection(directory).LoadVideo() == p, "Video settings did not persist.");
+                    Check(p.Display == new DimensionsConfig(width, height, width, height, 0, 0, width, height, true),
+                        "Player dimensions disagree with the client display.");
+                    int flags = LocalPlaybackMedia.ExpectedHandshake;
+                    var json = GStreamerMessages.Default;
+                    if (p.Video is { } video)
+                        flags |= LocalPlaybackMedia.ValidateMessage(JsonSerializer.Serialize(video, json.VideoPreference), p);
+                    if (p.Update is { } update)
+                        flags |= LocalPlaybackMedia.ValidateMessage(JsonSerializer.Serialize(update, json.ResolutionUpdate), p);
+                    Check(flags == LocalPlaybackMedia.HandshakeFor(p), "A video setting overrode an independent preference.");
+                }
+            }
+            Check(!new XboxConsoleSelection(file).SaveVideo(new()), "An unwritable folder reported success.");
+            foreach (string invalid in new[] { "invalid", "null", """{"Resolution":999}""", """{"Decoder":-1}""" })
+            {
+                File.WriteAllText(file, invalid);
+                Check(selection.LoadVideo() == new XboxVideoPreferences(), "Invalid settings did not recover.");
+            }
+            Console.WriteLine("PASS 24 saved video preferences, connection headers, independent requests and damaged settings.");
+        }
+        finally { File.Delete(file); if (Directory.Exists(directory)) Directory.Delete(directory); }
+    }
+
     internal static async Task Run()
     {
+        await CheckVideoPreferencesAsync();
         CheckConsoleSelection();
         CheckMediaProgress();
         await CheckPlaybackOwnerAsync();
@@ -231,6 +291,10 @@ internal static class XboxHomeServiceChecks
             }
             if (path.EndsWith("/play"))
             {
+                using var device = JsonDocument.Parse(request.Headers.GetValues("X-MS-Device-Info").Single());
+                var dimensions = device.RootElement.GetProperty("dev").GetProperty("displayInfo").GetProperty("dimensions");
+                Check(dimensions.GetProperty("widthInPixels").GetInt32() == 1920 &&
+                    dimensions.GetProperty("heightInPixels").GetInt32() == 1080, "The automatic client display changed.");
                 Check(body.Contains("\"serverId\":\"home\""), "Missing selected console.");
                 if (cancelCreation) cancelledDuringCreation.Cancel();
                 return conflict ? Reply(null, HttpStatusCode.Conflict) : Reply(new { sessionPath = "/v5/sessions/home/abc" });

@@ -15,11 +15,13 @@ internal sealed class GStreamerH264Headers
 
     private const int Limit = 4096;
     private const uint DeltaUnit = 1u << 13;
-    private string _description = "SPS unavailable";
+    internal sealed record SequenceInfo(string Description, string VideoCodec);
+    private SequenceInfo? _sequence;
     private bool _unsupported;
     private volatile bool _reserved;
     internal bool Reserved => _reserved;
-    internal string Description => Volatile.Read(ref _description);
+    internal string Description => Volatile.Read(ref _sequence)?.Description ?? "SPS unavailable";
+    internal string? VideoCodec => Volatile.Read(ref _sequence)?.VideoCodec;
 
     internal void Observe(nint beforeDecode, nint buffer, bool reserveSlot = false)
     {
@@ -37,7 +39,7 @@ internal sealed class GStreamerH264Headers
                 {
                     var st = gst_caps_get_structure(caps, 0);
                     var data = gst_structure_get_value(st, "codec_data");
-                    string? summary = null;
+                    SequenceInfo? summary = null;
                     Edit? edit = null;
                     if (data != 0 && g_type_check_value_holds(data, gst_buffer_get_type()) != 0)
                         summary = Inspect(g_value_get_boxed(data), true, out _);
@@ -49,10 +51,11 @@ internal sealed class GStreamerH264Headers
                     {
                         byte value = change.Value;
                         _reserved = gst_buffer_fill(buffer, (nuint)change.Offset, in value, 1) == 1;
-                        if (_reserved) summary += ", local decoder capacity=2";
+                        if (_reserved && summary != null)
+                            summary = summary with { Description = summary.Description + ", local decoder capacity=2" };
                     }
                     else _reserved = false;
-                    Volatile.Write(ref _description, summary ?? "SPS unavailable");
+                    Volatile.Write(ref _sequence, summary);
                 }
                 finally { gst_mini_object_unref(caps); }
             }
@@ -62,13 +65,13 @@ internal sealed class GStreamerH264Headers
         {
             _unsupported = true;
             _reserved = false;
-            Volatile.Write(ref _description, "SPS unavailable");
+            Volatile.Write(ref _sequence, null);
         }
     }
 
     internal readonly record struct Edit(int Offset, byte Value);
 
-    private static string? Inspect(nint buffer, bool avc, out Edit? edit)
+    private static SequenceInfo? Inspect(nint buffer, bool avc, out Edit? edit)
     {
         edit = null;
         if (buffer == 0 || gst_buffer_map(buffer, out var map, 1) == 0) return null;
@@ -80,7 +83,7 @@ internal sealed class GStreamerH264Headers
             try
             {
                 Marshal.Copy(map.Data, bytes, 0, size);
-                return Parse(bytes.AsSpan(0, size), avc, out edit);
+                return ParseSequence(bytes.AsSpan(0, size), avc, out edit);
             }
             finally { ArrayPool<byte>.Shared.Return(bytes, clearArray: true); }
         }
@@ -89,7 +92,10 @@ internal sealed class GStreamerH264Headers
 
     internal static string? Parse(ReadOnlySpan<byte> bytes, bool avc) => Parse(bytes, avc, out _);
 
-    internal static string? Parse(ReadOnlySpan<byte> bytes, bool avc, out Edit? edit)
+    internal static string? Parse(ReadOnlySpan<byte> bytes, bool avc, out Edit? edit) =>
+        ParseSequence(bytes, avc, out edit)?.Description;
+
+    internal static SequenceInfo? ParseSequence(ReadOnlySpan<byte> bytes, bool avc, out Edit? edit)
     {
         edit = null;
         if (bytes.Length > Limit) return null;
@@ -103,7 +109,7 @@ internal sealed class GStreamerH264Headers
         }
         ReadOnlySpan<byte> start = [0, 0, 1];
         int sizeBefore = bytes.Length;
-        string? description = null;
+        SequenceInfo? description = null;
         Edit? candidate = null;
         while (bytes.Length >= 4)
         {
@@ -128,7 +134,28 @@ internal sealed class GStreamerH264Headers
         return description;
     }
 
-    private static string? Sequence(ReadOnlySpan<byte> nal, out Edit? edit)
+    // Match the profile and constraint bits from the received SPS (RFC 6184,
+    // section 8.1, table 5). The session offer can differ from this stream.
+    private static string CodecName(int profile, int constraints, int level)
+    {
+        string name = profile switch
+        {
+            66 when (constraints & 0x4f) == 0x40 => "Constrained Baseline",
+            77 when (constraints & 0x8f) == 0x80 => "Constrained Baseline",
+            88 when (constraints & 0xcf) == 0xc0 => "Constrained Baseline",
+            66 when (constraints & 0x4f) == 0 => "Baseline",
+            88 when (constraints & 0xcf) == 0x80 => "Baseline",
+            77 when (constraints & 0xaf) == 0 => "Main",
+            88 when (constraints & 0xcf) == 0 => "Extended",
+            100 when constraints == 0 => "High",
+            _ => $"0x{profile:X2}{constraints:X2}"
+        };
+        bool level1b = profile is 66 or 77 or 88 ? level == 11 && (constraints & 0x10) != 0 : level == 9;
+        string version = level1b ? "1b" : $"{level / 10}.{level % 10}";
+        return $"H.264 {name} Profile {version}";
+    }
+
+    private static SequenceInfo? Sequence(ReadOnlySpan<byte> nal, out Edit? edit)
     {
         edit = null;
         Span<byte> rbsp = stackalloc byte[nal.Length];
@@ -142,7 +169,7 @@ internal sealed class GStreamerH264Headers
         {
             var r = new Bits(rbsp[..n]);
             int profile = r.Read(8);
-            r.Skip(8);
+            int constraints = r.Read(8);
             int level = r.Read(8);
             r.Ue(31);
             if (profile is 100 or 110 or 122 or 244 or 44 or 83 or 86 or 118 or 128 or 138 or 139 or 134 or 135)
@@ -209,10 +236,11 @@ internal sealed class GStreamerH264Headers
                         if (nal[index] == rbsp[bit >> 3] && value > 3)
                             edit = new(index, value);
                     }
-                    return $"{prefix}, max_num_reorder_frames={reorder}, max_dec_frame_buffering={capacity}";
+                    return new($"{prefix}, max_num_reorder_frames={reorder}, max_dec_frame_buffering={capacity}",
+                        CodecName(profile, constraints, level));
                 }
             }
-            return r.Flag() ? prefix + ", buffer and reorder limits unspecified" : null;
+            return r.Flag() ? new(prefix + ", buffer and reorder limits unspecified", CodecName(profile, constraints, level)) : null;
         }
         catch (InvalidDataException) { return null; }
     }

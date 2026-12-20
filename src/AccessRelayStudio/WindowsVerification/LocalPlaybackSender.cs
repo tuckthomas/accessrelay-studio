@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
-using System.Text.Json;
 using EliteScriptStudio.Core;
 using EliteScriptStudio.RemotePlay;
 using static EliteScriptStudio.RemotePlay.GStreamerNative;
@@ -18,36 +17,7 @@ internal sealed class LocalPlaybackSender : IDisposable
     private readonly long[] _actions = new long[30];
     private int _actionCount;
     private nint _marker, _tone;
-    internal bool CompleteHandshake => Volatile.Read(ref _messages) == 511;
-
-    // Check the actual wire data on the receiving peer, without recording payloads.
-    private static int ValidateMessage(string payload)
-    {
-        using var doc = JsonDocument.Parse(payload);
-        var root = doc.RootElement;
-        if (root.TryGetProperty("message", out var control))
-            return control.GetString() switch
-            {
-                "authorizationRequest" when Guid.TryParse(root.GetProperty("accessKey").GetString(), out _) => 2,
-                "gamepadChanged" when root.GetProperty("gamepadIndex").GetInt32() == 0 && !root.GetProperty("wasAdded").GetBoolean() => 4,
-                "videoKeyframeRequested" when root.GetProperty("ifrRequested").GetBoolean() => 8,
-                _ => 0
-            };
-        if (!Guid.TryParse(root.GetProperty("id").GetString(), out _)) return 0;
-        string? type = root.GetProperty("type").GetString(), cv = root.GetProperty("cv").GetString();
-        if (type == "Handshake" && cv == "0" && root.GetProperty("version").GetString() == "messageV1") return 1;
-        if (type != "Message" || cv != "") return 0;
-        var text = root.GetProperty("content").GetString();
-        return root.GetProperty("target").GetString() switch
-        {
-            "/streaming/systemUi/configuration" when text == """{"version":[0,2,0],"systemUis":[]}""" => 16,
-            "/streaming/characteristics/orientationchanged" when text == """{"orientation":0}""" => 32,
-            "/streaming/characteristics/touchinputenabledchanged" when text == """{"touchInputEnabled":false}""" => 64,
-            "/streaming/characteristics/clientdevicecapabilities" when text == "{}" => 128,
-            "/streaming/characteristics/dimensionschanged" when text == """{"horizontal":1920,"vertical":1080,"preferredWidth":1920,"preferredHeight":1080,"safeAreaLeft":0,"safeAreaTop":0,"safeAreaRight":1920,"safeAreaBottom":1080,"supportsCustomResolution":true}""" => 256,
-            _ => 0
-        };
-    }
+    internal bool CompleteHandshake => Volatile.Read(ref _messages) == LocalPlaybackMedia.ExpectedHandshake;
 
     internal LocalPlaybackSender(bool highDefinition = false, string? responseFolder = null)
     {
@@ -77,7 +47,7 @@ internal sealed class LocalPlaybackSender : IDisposable
         _ack = (channel, message, _) =>
         {
             int bit;
-            try { bit = ValidateMessage(Text(message)); }
+            try { bit = LocalPlaybackMedia.ValidateMessage(Text(message)); }
             catch (Exception) { return; } // Never throw across a native callback.
             Interlocked.Or(ref _messages, bit);
             if (bit == 1)

@@ -85,7 +85,7 @@ public sealed partial class StudioAssistantService(IStudioApplicationContext con
         Add(status.Recording, "recordingActive", "A clip or controller sequence is recording or awaiting review.", "Finish and save or discard the recording before editing.");
         Add(!status.VisionRunning, "visionOff", "Vision observation is off.", "Choose and review a source in Remote Play.");
         Add(!status.ModelReady, "modelUnavailable", "No model is ready for this vision session.", "Inspect model compatibility and provider status in Remote Play.");
-        Add(!status.VisionCanArm, "visionEvidenceUnavailable", "This session cannot currently arm automatic assistance.", "Inspect matching model, profile/camera, crop, provider, held-out and hardware evidence in Remote Play; do not bypass its gates.");
+        Add(!status.VisionCanArm, "visionEvidenceUnavailable", "Automatic assistance is currently unavailable in this session.", "Inspect matching model, profile/camera, crop, provider, held-out and hardware evidence in Remote Play; do not bypass its gates.");
         Add(status.NavigationActive, "navigationActive", "Physical controls are navigating Studio.", "Exit navigation and release controls before gameplay.");
         Add(status.HasUnsavedChanges, "unsavedChanges", "The interface has unsaved edits.", "Save or discard them before applying an assistant draft.");
         Add(status.ProcessingTransition, "processingTransition", "A processing or import transition is finishing.", "Wait for completion or use Stop before applying a draft.");
@@ -101,7 +101,7 @@ public sealed partial class StudioAssistantService(IStudioApplicationContext con
         ["diagnose_studio"] = "Read Studio status and use returned blocker codes as evidence. Distinguish disabled output, stale/context mismatches, missing model evidence, recording and navigation. Ask for the exact action when evidence is missing. Never manufacture a root cause from a screenshot or recommend bypassing model gates.",
         ["dataset_coverage_coach"] = "Audit explicitly registered training/validation sessions. Suggest the next useful independently recorded session based on missing camera/build/scene coverage and user effort. Preserve held-out isolation. AI labels and user corrections are review candidates, not measured timing or ground truth.",
         ["personal_sound_coach"] = "Ask about intended clicks/hums/phrases, comfortable effort and microphone conditions. Suggest a small repeatable trial and the smallest useful additional sample for confused commands. Existing DTW scores are not probabilities; no diagnostic/accuracy claim. Do not request or transmit raw audio through this release.",
-        ["review_model_experiment"] = "Compare reproducible validation results for the same corpus and thresholds. Explain timing-error/coverage/false-release/resource tradeoffs and missing evidence. Keep candidates observation-only, never tune on held-out results or certify hardware timing, and never promote/arm a model."
+        ["review_model_experiment"] = "Compare reproducible validation results for the same corpus and thresholds. Explain timing-error/coverage/false-release/resource tradeoffs and missing evidence. Keep candidates observation-only, never tune on held-out results or certify hardware timing, and never promote a model or enable assistance."
     };
     public static string LuaContract()
     {

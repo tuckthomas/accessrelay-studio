@@ -146,7 +146,7 @@ internal sealed partial class DesktopVisionService
         XboxRemoteConnection Create()
         {
             window = new DesktopXboxPlayer(_owner) { Narration = PlayerNarration, ReadRegions = GetDetectionRegions };
-            try { return new XboxRemoteConnection(service, console, window.CreateVideoTarget(), XboxCpuConversion); }
+            try { return new XboxRemoteConnection(service.WithVideo(_selection.LoadVideo()), console, window.CreateVideoTarget(), XboxCpuConversion); }
             catch { window.Destroy(); throw; }
         }
         void Present(XboxRemoteConnection connection)
@@ -158,7 +158,7 @@ internal sealed partial class DesktopVisionService
             if (PlaybackFixture.MonitorController)
 #endif
                 PreparePlayerInput?.Invoke();
-            window.Bind(connection, _runtime(), PlayerFeedback, async () =>
+            window.Bind(connection, _runtime(), PlayerFeedback, _selection.SaveVideo, async () =>
             {
                 if (_disposed || !_direct || _xbox != connection || connection.Stopping || connection.Peer == null) return;
                 await PlayerCommandAsync(connection.ControllerAttached ? "xboxControllerDisconnect" : "connectOutput");

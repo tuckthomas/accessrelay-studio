@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 
 namespace EliteScriptStudio.RemotePlay;
 
@@ -11,6 +12,7 @@ internal sealed class XboxConsoleSelection(string? directory = null)
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AccessRelayStudio", "Preferences");
     private string ConsoleFile => Path.Combine(_directory, "last-xbox-console.sha256");
     private string SourceFile => Path.Combine(_directory, "capture-source.txt");
+    private string VideoFile => Path.Combine(_directory, "xbox-video.json");
     private string? _preferred, _requested;
     private bool _loaded;
     internal IReadOnlyList<XboxConsole> Items { get; private set; } = [];
@@ -24,11 +26,25 @@ internal sealed class XboxConsoleSelection(string? directory = null)
     private static string Key(string id) => Convert.ToHexStringLower(
         SHA256.HashData(Encoding.UTF8.GetBytes("AccessRelayStudio.XboxHome.selection.v1\n" + id)));
 
-    private static string? Read(string path)
+    private static string? Read(string path, int limit = 64)
     {
-        try { return File.Exists(path) && new FileInfo(path).Length <= 64 ? File.ReadAllText(path) : null; }
+        try { return File.Exists(path) && new FileInfo(path).Length <= limit ? File.ReadAllText(path) : null; }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
     }
+
+    internal XboxVideoPreferences LoadVideo()
+    {
+        try
+        {
+            if (Read(VideoFile, 1024) is { } json &&
+                JsonSerializer.Deserialize<XboxVideoPreferences>(json) is { Valid: true } saved) return saved;
+        }
+        catch (JsonException) { /* Fall back to automatic selection for damaged settings. */ }
+        return new();
+    }
+
+    internal bool SaveVideo(XboxVideoPreferences value) =>
+        value.Valid && Write(VideoFile, JsonSerializer.Serialize(value));
 
     private void LoadChoice()
     {

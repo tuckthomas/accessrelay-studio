@@ -10,6 +10,8 @@ public interface IVisionFeedbackSession
     VisionCrop SearchRegion(TimeSpan? elapsed);
     FeedbackObservation Observe(VisionCrop crop, VisionTextRegion[] regions, long captureTicks, long lastClearTicks);
     FeedbackDecision Evaluate(FeedbackContext context);
+    // Serialized with Evaluate, only after the new preference was saved.
+    void FeedbackTuningChanged(VisionSettings settings) { }
 }
 
 public sealed record FeedbackObservation(long StartedAt, object? Result, VisionTextRegion? Heading = null);
