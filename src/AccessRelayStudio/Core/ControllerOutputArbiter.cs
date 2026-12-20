@@ -111,6 +111,9 @@ internal sealed class ControllerOutputArbiter
     public double MinimumStrokeLeadMs => VideoDelayMs + _settings.EstimatedInputDelayMs
         - _settings.CorrectionMs + _action.AnchorTimeFraction * EffectiveStrokeDurationMs - _settings.MaximumLatenessMs;
     public long? DeadlineTimestamp => _deadline;
+    internal ReleaseDeadline? ScheduledRelease => _deadline is { } next
+        ? new(next, _action.Kind == VisionActionKind.RightStickStroke && next <= _strokeAnchor ? _strokeAnchor : null)
+        : null;
     internal bool StrokeStartDue(long now) => _action.Kind == VisionActionKind.RightStickStroke && !_strokeStarted && _deadline is { } due && due <= now;
     public ControllerState Output
     {
@@ -552,8 +555,8 @@ internal sealed class ControllerOutputArbiter
             // The first report can land at phase zero and still be fully down.
             // Preserve the receipt time, but require real travel for dropout protection.
             if (submitted.RightY > short.MinValue) _submittedMotion = true;
-            double travel = ((double)submitted.RightY - short.MinValue) / 65535;
-            if (_actualAnchor == 0 && travel + 1d / 65535 >= _action.AnchorFraction) _actualAnchor = timestamp;
+            if (_actualAnchor == 0 && timestamp >= _strokeAnchor &&
+                submitted.RightY - short.MinValue >= AnchorUnits) _actualAnchor = timestamp;
         }
         else if (_action.Kind == VisionActionKind.ButtonRelease && LastAction is { ActualAnchorTimestamp: 0 } receipt
             && (submitted.Buttons & (ushort)_settings.ShootButton) == 0 && receipt.SessionGeneration == _generation
@@ -599,6 +602,9 @@ internal sealed class ControllerOutputArbiter
 
     private double Milliseconds(double ticks) => ticks * 1000.0 / _frequency;
 
+    // The first representable stick position at or above the requested travel.
+    private int AnchorUnits => (int)Math.Ceiling(ushort.MaxValue * _action.AnchorFraction);
+
     private bool AdvanceStroke(long now, long deadline)
     {
         if (_trainingRecording || !_armed || (!_sourceReady && !(_capturePaused && _gapStroke)) ||
@@ -637,7 +643,12 @@ internal sealed class ControllerOutputArbiter
         }
         double phase = Math.Clamp(elapsed / strokeDurationMs, 0, 1);
         if (_action.Curve == VisionStrokeCurve.Smoothstep) phase = phase * phase * (3 - 2 * phase);
-        _rightY = (short)Math.Clamp(Math.Round(short.MinValue + phase * 65535), short.MinValue, short.MaxValue);
+        // Quantization must neither cross the anchor early nor defer a fractional
+        // threshold to the following motion sample. A late wake still uses the
+        // current phase, never a replay of a missed intermediate position.
+        int travel = (int)Math.Round(phase * ushort.MaxValue);
+        travel = now < _strokeAnchor ? Math.Min(travel, Math.Max(0, AnchorUnits - 1)) : Math.Max(travel, AnchorUnits);
+        _rightY = (short)(short.MinValue + travel);
         if (phase >= 1)
         {
             _upStarted = now;
@@ -645,7 +656,13 @@ internal sealed class ControllerOutputArbiter
             // before a later report returns neutral; late wakes cannot skip it.
             _deadline = _upStarted + (long)Math.Ceiling(Math.Max(2, _action.EndHoldMs) * _frequency / 1000);
         }
-        else _deadline = _strokeStart + (long)Math.Ceiling(Math.Min(elapsed + 2, strokeDurationMs) * _frequency / 1000);
+        else
+        {
+            long next = _strokeStart + (long)Math.Ceiling(Math.Min(elapsed + 2, strokeDurationMs) * _frequency / 1000);
+            // Wake at the anchor itself even when it falls between the regular
+            // 2 ms output reports. Never schedule another wake in the past.
+            _deadline = now < _strokeAnchor ? Math.Min(next, _strokeAnchor) : next;
+        }
         _message = elapsed < strokeDurationMs ? "Executing the calibrated stick stroke." : "Completing the calibrated up hold.";
         return true;
     }

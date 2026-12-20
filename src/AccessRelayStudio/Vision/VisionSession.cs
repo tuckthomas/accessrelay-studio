@@ -165,20 +165,21 @@ internal sealed class VisionSession : IDisposable
         return await tcs.Task.ConfigureAwait(false);
     }
 
-    internal void Start(nint hwnd, VisionSettings settings, bool loadModel = true, IVisionRegionTracker? regionTracker = null, IVisionLivePredictor? predictor = null)
+    internal void Start(nint hwnd, VisionSettings settings, bool loadModel = true, IVisionRegionTracker? regionTracker = null,
+        IVisionLivePredictor? predictor = null, string? poseRoot = null)
     {
         bool gpuFrames = predictor is null && loadModel && !string.IsNullOrWhiteSpace(settings.ModelManifestPath)
             && settings.PreprocessingBackend == VisionPreprocessingBackend.D3D11Cuda;
-        Start(() => RemotePlayCapture.Open(hwnd, gpuFrames), "Starting window capture…", settings, loadModel, regionTracker, predictor);
+        Start(() => RemotePlayCapture.Open(hwnd, gpuFrames), "Starting window capture…", settings, loadModel, regionTracker, predictor, poseRoot);
     }
 
     internal void StartDirect(IDecodedVideoTrack track, VisionSettings settings, bool loadModel = true,
-        IVisionRegionTracker? regionTracker = null, IVisionLivePredictor? predictor = null) =>
+        IVisionRegionTracker? regionTracker = null, IVisionLivePredictor? predictor = null, string? poseRoot = null) =>
         Start(() => new DecodedStreamCapture(track, (predictor as IVisionClassifiedPredictor)?.ColorRules),
-            "Waiting for Xbox video…", settings, loadModel, regionTracker, predictor);
+            "Waiting for Xbox video…", settings, loadModel, regionTracker, predictor, poseRoot);
 
     private void Start(Func<IVisionFrameSource> openSource, string startingMessage, VisionSettings settings, bool loadModel,
-        IVisionRegionTracker? regionTracker, IVisionLivePredictor? predictor)
+        IVisionRegionTracker? regionTracker, IVisionLivePredictor? predictor, string? poseRoot)
     {
         settings.Validate();
         lock (_gate)
@@ -209,7 +210,7 @@ internal sealed class VisionSession : IDisposable
             _modelHash = null; _lastModelEvents = [];
             _preview?.Dispose(); _preview = null;
             _regionTracker = regionTracker;
-            _worker = new Thread(() => Run(openSource, settings, cancellation, loadModel, regionTracker, predictor))
+            _worker = new Thread(() => Run(openSource, settings, cancellation, loadModel, regionTracker, predictor, poseRoot))
                 { IsBackground = true, Name = "AccessRelay vision" };
             try { _worker.Start(); }
             catch
@@ -221,7 +222,8 @@ internal sealed class VisionSession : IDisposable
         }
     }
 
-    private void Run(Func<IVisionFrameSource> openSource, VisionSettings settings, CancellationToken cancellation, bool loadModel, IVisionRegionTracker? regionTracker, IVisionLivePredictor? predictor)
+    private void Run(Func<IVisionFrameSource> openSource, VisionSettings settings, CancellationToken cancellation, bool loadModel,
+        IVisionRegionTracker? regionTracker, IVisionLivePredictor? predictor, string? poseRoot)
     {
         VisionModel? model = null;
         // Capture-only automatic sessions retain the full scene. Analysis samples independently;
@@ -234,6 +236,9 @@ internal sealed class VisionSession : IDisposable
         try
         {
             using var capture = openSource();
+            var posePredictor = predictor as IVisionPosePredictor;
+            using var poses = posePredictor is not null && poseRoot is not null && loadModel
+                ? new VisionPoseWorker(posePredictor.PoseModels, settings.ExecutionProvider, poseRoot) : null;
             var window = capture as RemotePlayCapture;
             _directTelemetry = capture is DecodedStreamCapture;
             if (window is not null)
@@ -403,6 +408,8 @@ internal sealed class VisionSession : IDisposable
                         bool submitted = false;
                         bool hasDecision = false;
                         var sampled = _runtime.ReadVisionSignalContext();
+                        if (!fresh) poses?.Cancel();
+                        else if (poses?.Take(frame, sampled) is { } pose) sampled = sampled with { Pose = pose };
                         VisionSignalContext? signalContext = sampled with { MinimumStrokeLeadMs = sampled.MinimumStrokeLeadMs
                             + Math.Max(0, Stopwatch.GetElapsedTime(frame.CaptureTicks, Stopwatch.GetTimestamp()).TotalMilliseconds) };
                         if (predictor is not null && (fresh || gapTiming is null))
@@ -413,6 +420,12 @@ internal sealed class VisionSession : IDisposable
                                     frame.SourceGeneration, frame.CaptureTicks, context)
                                 : predictor.Observe(frame.Pixels.Span, frame.Width, frame.Height, frame.Stride,
                                     frame.Sequence, frame.SourceGeneration, frame.CaptureTicks, context);
+                            if (poses is not null)
+                            {
+                                if (fresh && !signal.HasDecision)
+                                    poses.Offer(frame, context, posePredictor!.PoseRequest);
+                                else poses.Cancel();
+                            }
                             Volatile.Write(ref _signal, signal); modelMessage = predictor.Status;
                             if (context.ShotToken != 0 && signal.ForecastLimit is { } limit)
                                 _runtime.NoteVisionForecastLimit(context.SessionGeneration, context.ShotToken, limit);

@@ -119,6 +119,10 @@ public sealed record VisionActionReceipt(long Id, long SessionGeneration, long S
 public readonly record struct VisionSignalContext(ControllerState? Physical, long InputTimestamp,
     long SessionGeneration, long ShotToken, long ShotStartedTimestamp, bool Armed)
 {
+    // Optional, single-use evidence from an earlier frame of this exact press.
+    // Plugins select the shooter and retain only relevant measurements.
+    [System.Text.Json.Serialization.JsonIgnore]
+    public VisionPoseSample? Pose { get; init; }
     public VisionTriggerSample? TriggerSample { get; init; }
     // Host poll transition, including observation-only holds before qualification opens a shot.
     public long HoldStartedTimestamp { get; init; }
@@ -165,6 +169,19 @@ public interface IVisionClassifiedPredictor : IVisionLivePredictor
     VisionSignalObservation ObserveClassified(IVisionClassifiedFrame frame, int width, int height,
         long sequence, long generation, long captureTicks, VisionSignalContext context);
 }
+
+/// <summary>Contract 14. A predictor can request asynchronous pose samples while
+/// acquiring a target. Returning null cancels outstanding work. The capture
+/// worker never waits for a result or exposes input or output to a model.</summary>
+public interface IVisionPosePredictor
+{
+    VisionCaptureModelSet PoseModels { get; }
+    VisionPoseRequest? PoseRequest { get; }
+}
+
+public readonly record struct VisionPoseRequest(VisionCrop Region, long UntilTicks);
+public sealed record VisionPoseSample(long SessionGeneration, long ShotToken, long CaptureTicks,
+    VisionPersonPose[] People, double AnalysisMs, string Provider);
 
 /// <summary>Optional timing advice for a gap on the same live source. Only the
 /// host can maintain or schedule output for an existing physical attempt.</summary>

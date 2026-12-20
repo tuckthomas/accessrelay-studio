@@ -63,7 +63,7 @@ internal static class XboxTextureChecks
         {
             gst_element_set_state(pipe, 1); gst_object_unref(sink); gst_object_unref(pipe);
         }
-        Console.WriteLine("PASS full-screen color classes, GPU edge, contrast and fill checks, sparse detail, crop, frame reuse, preview and CPU fallback.");
+        Console.WriteLine("PASS full-screen color classes, GPU edge, contrast and fill checks, sparse detail, crop, pose thumbnail, frame reuse, preview and CPU fallback.");
     }
 
     private sealed class Track : IDecodedVideoTrack, IDisposable
@@ -138,7 +138,16 @@ internal static class XboxTextureChecks
         for (int row = 0; row < 23; row++)
             if (!crop.AsSpan(row * 43 * 4, 43 * 4).SequenceEqual(p.Slice((121 + row) * frame.Stride + 117 * 4, 43 * 4)))
                 throw new Exception("The non-aligned crop changed pixels.");
+        var region = new VisionCrop(.125, .25, .65, .5);
+        var cpu = new byte[VisionPoseWorker.Size * VisionPoseWorker.Size * 4];
+        var thumbnail = new byte[cpu.Length];
+        var (w, h) = VisionPoseWorker.Prepare(frame, region, cpu);
+        long before = texture.CpuReadbackBytes;
+        texture.CopyThumbnail(region, w, h, thumbnail);
+        if (w != 416 || h != 180 || texture.CpuReadbackBytes != before + w * h * 4 ||
+            !thumbnail.AsSpan(0, w * h * 4).SequenceEqual(cpu.AsSpan(0, w * h * 4)))
+            throw new Exception("GPU pose input differed from CPU sampling or downloaded excess data.");
         if (!texture.ReadPixels().AsSpan().SequenceEqual(p)) throw new Exception("Preview differed from full readback.");
-        if (texture.CpuReadbackBytes != p.Length) throw new Exception("Repeated readback of the same pixels.");
+        if (texture.CpuReadbackBytes != p.Length + w * h * 4) throw new Exception("Repeated readback of the same pixels.");
     }
 }

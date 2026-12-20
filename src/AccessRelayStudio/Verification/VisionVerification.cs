@@ -211,7 +211,7 @@ internal static class VisionVerification
             int releases = 0;
             long deliveredAt = -1;
             using (var scheduler = new ReleaseScheduler(
-                () => Volatile.Read(ref clock.Deadline) is long deadline && deadline >= 0 ? deadline : null,
+                () => Volatile.Read(ref clock.Deadline) is long deadline && deadline >= 0 ? new(deadline) : null,
                 now =>
                 {
                     Interlocked.Exchange(ref clock.Deadline, -1);
@@ -241,7 +241,7 @@ internal static class VisionVerification
         var cancelledTimer = new FakeDeadlineTimer();
         int cancelledReleases = 0;
         using (var scheduler = new ReleaseScheduler(
-            () => Volatile.Read(ref cancelledClock.Deadline) is long deadline && deadline >= 0 ? deadline : null,
+            () => Volatile.Read(ref cancelledClock.Deadline) is long deadline && deadline >= 0 ? new(deadline) : null,
             _ => Interlocked.Increment(ref cancelledReleases), cancelledTimer,
             () => Volatile.Read(ref cancelledClock.Now), 1000))
         {
@@ -254,6 +254,36 @@ internal static class VisionVerification
         }
         Equal(0, Volatile.Read(ref cancelledReleases));
         Check(cancelledTimer.Disposed, "Cancelled adapter is released on shutdown.");
+
+        var precise = new SchedulerClock { Now = 100_000, Deadline = 120_000 };
+        var adapter = new FakeDeadlineTimer();
+        using var finished = new ManualResetEventSlim();
+        long observed = 0;
+        using (var scheduler = new ReleaseScheduler(
+            () => Volatile.Read(ref precise.Deadline) is long due && due >= 0 ? new(due, due) : null,
+            now =>
+            {
+                Interlocked.Exchange(ref precise.Deadline, -1);
+                Interlocked.Exchange(ref observed, now);
+                finished.Set();
+            }, adapter, () => Volatile.Read(ref precise.Now), 1_000_000))
+        {
+            Check(adapter.Scheduled.WaitOne(5000), "A stroke reserves a precision wait.");
+            Equal(119_200L, adapter.Wake);
+            Volatile.Write(ref precise.Now, 119_500);
+            adapter.Pulse.Set();
+            Check(!finished.Wait(5), "A precision wake must not submit an early report.");
+            Volatile.Write(ref precise.Deadline, 140_000);
+            scheduler.Signal();
+            Check(adapter.Scheduled.WaitOne(5000), "A replacement interrupts the precision wait.");
+            Equal(139_200L, adapter.Wake);
+            Volatile.Write(ref precise.Now, 139_600);
+            adapter.Pulse.Set();
+            Check(!finished.Wait(5), "Replaced anchor was submitted prematurely.");
+            Volatile.Write(ref precise.Now, 140_000);
+            Check(finished.Wait(5000), "Anchor was not delivered.");
+            Equal(140_000L, Interlocked.Read(ref observed));
+        }
     }
 
     private sealed class SchedulerClock { internal long Now, Deadline; }
@@ -262,7 +292,8 @@ internal static class VisionVerification
         internal readonly AutoResetEvent Pulse = new(false), Scheduled = new(false), Cancelled = new(false);
         internal bool FailScheduling, Disposed;
         public WaitHandle WaitHandle => Pulse;
-        public bool TrySchedule(long deadlineTimestamp) { Scheduled.Set(); return !FailScheduling; }
+        public long Wake;
+        public bool TrySchedule(long deadlineTimestamp) { Wake = deadlineTimestamp; Scheduled.Set(); return !FailScheduling; }
         public void Cancel() => Cancelled.Set();
         public void Dispose() { Disposed = true; Pulse.Dispose(); Scheduled.Dispose(); Cancelled.Dispose(); }
     }

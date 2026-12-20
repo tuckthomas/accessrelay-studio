@@ -34,6 +34,23 @@ The diagnostics report the controller forecast and the adjustments used on
 each attempt. A plugin can request a session-only change with runtime
 contract 13. Saving requires a separate accepted request.
 
+## Optional pose samples and stroke anchors
+
+Runtime contract 14 lets a live predictor request a cropped pose sample
+with a deadline. Studio verifies the installed pose model and runs inference
+on a separate worker. It holds at most one thumbnail and never queues a
+second frame. A missing model or stale result leaves frame analysis running.
+Cancelling a request terminates outstanding inference. Results belong to
+one source, capture size, session and press. Raw keypoints are excluded
+from the diagnostic input context. A plugin can attach derived measurements
+to its own feedback entry without starting a video recording.
+
+Stick output schedules the configured travel anchor even between 2 ms
+motion reports. The deadline worker can wake up to 0.8 ms before the anchor
+and recheck the monotonic clock without holding the runtime lock. A changed
+deadline interrupts that wait. The receipt records the actual local handoff
+separately from the scheduled time. It cannot measure console receipt.
+
 ## Triggered video (version 2)
 
 For a configured live predictor, each physical press saves a separate silent

@@ -9,12 +9,13 @@ namespace EliteScriptStudio.Vision;
 internal sealed class VisionAnalysisModels : IVisionAnalysisModels
 {
     private readonly Runner? _pose;
-    private readonly Runner _detector, _recognizer;
-    private readonly string[] _characters;
+    private readonly Runner? _detector, _recognizer;
+    private readonly string[] _characters = [];
     private bool[] _visited = [];
     private int[] _queue = [];
     public string ExecutionProvider { get; }
-    internal VisionAnalysisModels(VisionCaptureModelSet models, VisionExecutionProvider provider, string? assetRoot = null, bool loadPose = true)
+    internal VisionAnalysisModels(VisionCaptureModelSet models, VisionExecutionProvider provider, string? assetRoot = null,
+        bool loadPose = true, bool poseOnly = false)
     {
         ExecutionProvider = provider == VisionExecutionProvider.Cuda ? "CUDAExecutionProvider+CPU-operators" : "CPUExecutionProvider";
         if (models.Id.Any(c => !char.IsAsciiLetterOrDigit(c) && c != '-')) throw new InvalidDataException("Invalid capture model set.");
@@ -31,6 +32,7 @@ internal sealed class VisionAnalysisModels : IVisionAnalysisModels
         }
         if (provider == VisionExecutionProvider.Cuda) VisionModel.PrepareLocalCudaRuntime();
         _pose = loadPose ? new(Verified("pose.onnx", models.PoseSha256), provider) : null;
+        if (poseOnly) return;
         try
         {
             _detector = new(Verified("text-det.onnx", models.TextDetectorSha256), provider);
@@ -80,6 +82,20 @@ internal sealed class VisionAnalysisModels : IVisionAnalysisModels
         return kept.ToArray();
     }
 
+    // Live acquisition owns its own runner and never shares it with OCR.
+    // Unregister the cancellation callback before reusing it on the next press.
+    internal VisionPersonPose[] DetectLive(ReadOnlySpan<byte> bgra, int width, int height, CancellationToken stop)
+    {
+        if (_pose is null) throw new InvalidOperationException("Missing pose model.");
+        try
+        {
+            using var registration = stop.Register(_pose.Stop);
+            stop.ThrowIfCancellationRequested();
+            return DetectPeople(bgra, width, height, width * 4, new(0, 0, 1, 1));
+        }
+        finally { _pose.Resume(); }
+    }
+
     // A raised-arm detection can have a very different box from another detection of
     // that same skeleton. Supplement the existing box suppression with conservative
     // joint agreement before the plugin checks identity ambiguity.
@@ -104,6 +120,7 @@ internal sealed class VisionAnalysisModels : IVisionAnalysisModels
     }
     public VisionTextRegion[] ReadText(ReadOnlySpan<byte> bgra, int width, int height, int stride)
     {
+        if (_detector is null || _recognizer is null) throw new InvalidOperationException("Text detection was not loaded.");
         double scale = Math.Min(1, 1536d / Math.Max(width, height));
         int tw = Math.Max(32, (int)Math.Round(width * scale / 32) * 32), th = Math.Max(32, (int)Math.Round(height * scale / 32) * 32);
         var input = _detector.Input(tw, th);
@@ -228,8 +245,9 @@ internal sealed class VisionAnalysisModels : IVisionAnalysisModels
         }
         internal IDisposableReadOnlyCollection<OrtValue> Run() => Session.Run(_run, _inputs, [_input!], _outputs);
         internal void Stop() { try { _run.Terminate = true; } catch (ObjectDisposedException) { } }
+        internal void Resume() => _run.Terminate = false;
         public void Dispose() { _input?.Dispose(); _run.Dispose(); Session.Dispose(); }
     }
-    public void RequestStop() { _pose?.Stop(); _detector.Stop(); _recognizer.Stop(); }
-    public void Dispose() { _recognizer.Dispose(); _detector.Dispose(); _pose?.Dispose(); }
+    public void RequestStop() { _pose?.Stop(); _detector?.Stop(); _recognizer?.Stop(); }
+    public void Dispose() { _recognizer?.Dispose(); _detector?.Dispose(); _pose?.Dispose(); }
 }

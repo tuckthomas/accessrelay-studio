@@ -7,6 +7,7 @@ internal static class InputSchedulingVerification
         PluginBoundaryVerification.Run();
         AssignedControls();
         TapActivation();
+        FractionalAnchor();
         LateStrokeAndActualHandoff();
         CancelledPaddleHold();
         StreamStatistics();
@@ -222,6 +223,44 @@ internal static class InputSchedulingVerification
     }
     private static VisionPrediction Prediction(ControllerOutputArbiter a, long seq, long t, double tau) =>
         new(a.Status.SessionGeneration, a.Status.ShotToken, seq, t, t, tau, .95, 2, true);
+    private static void FractionalAnchor()
+    {
+        const long frequency = 10_000_000, press = 1_000_000;
+        foreach (var curve in new[] { VisionStrokeCurve.Linear, VisionStrokeCurve.Smoothstep })
+        foreach (var fraction in new[] { 0, .5, .85, 1 })
+        foreach (var delay in new[] { 0L, 1351L })
+        {
+            var action = new VisionControllerAction { Kind = VisionActionKind.RightStickStroke,
+                TriggerPaddle = PaddleButtons.LargeRight, StrokeDurationMs = 54, AnchorFraction = fraction,
+                EndHoldMs = 6, Curve = curve };
+            var a = new ControllerOutputArbiter(frequency);
+            a.Configure(VisionSettings.Default with { MaximumFrameAgeMs = 200, CorrectionMs = -.125 }, action);
+            a.BeginSession();
+            a.Sample(default, default, true, true, false, 1);
+            Check(a.SetArmed(true), "Anchor fixture did not arm.");
+            a.Sample(default, default, true, true, false, press, heldPaddles: PaddleButtons.LargeRight);
+            Check(a.Submit(Prediction(a, 1, press, 65), press), "Fractional deadline was rejected.");
+            const long anchor = press + 648750;
+            int anchorWakes = 0;
+            long previous = press;
+            for (int i = 0; i < 60 && a.DeadlineTimestamp is { } due; i++)
+            {
+                Check(due > previous, "Motion deadline did not advance.");
+                if (due == anchor) anchorWakes++;
+                long now = due == anchor ? due + delay : due;
+                a.Sample(default, default, true, true, false, now, heldPaddles: PaddleButtons.LargeRight);
+                int units = a.Output.RightY - short.MinValue;
+                if (now < anchor) Check(units < fraction * ushort.MaxValue, "Anchor position submitted early.");
+                if (due == anchor) Check(units >= fraction * ushort.MaxValue, "Anchor report missed its threshold.");
+                a.RecordOutputSubmitted(a.Output, now + 53);
+                previous = now;
+            }
+            Check(anchorWakes == 1 && a.LastAction is { EligibleForFeedback: true } receipt &&
+                receipt.AnchorTimestamp == anchor && receipt.ActualAnchorTimestamp == anchor + delay + 53 &&
+                a.Output.RightY == 0, "The anchor must get its own deadline and record the actual handoff.");
+        }
+    }
+
     private static void LateStrokeAndActualHandoff()
     {
         var late = Paddle();

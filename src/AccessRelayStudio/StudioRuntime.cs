@@ -985,9 +985,9 @@ internal sealed class StudioRuntime : IDisposable, IAsyncDisposable
         _releaseScheduler.Signal();
     }
 
-    private long? GetReleaseDeadline()
+    private ReleaseDeadline? GetReleaseDeadline()
     {
-        lock (_sync) return _stop.IsCancellationRequested ? null : _vision.DeadlineTimestamp;
+        lock (_sync) return _stop.IsCancellationRequested ? null : _vision.ScheduledRelease;
     }
 
     private void AdvanceReleaseDeadline(long callbackTimestamp)

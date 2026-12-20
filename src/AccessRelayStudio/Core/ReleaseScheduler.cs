@@ -10,11 +10,13 @@ internal interface IReleaseDeadlineTimer : IDisposable
     void Cancel();
 }
 
+internal readonly record struct ReleaseDeadline(long Timestamp, long? StrokeAnchor = null);
+
 /// <summary>A deadline wake-up source, never an independent controller-output writer.
 /// Actual lateness is validated by the arbiter after reacquiring the runtime lock.</summary>
 internal sealed class ReleaseScheduler : IDisposable
 {
-    private readonly Func<long?> _getDeadline;
+    private readonly Func<ReleaseDeadline?> _getDeadline;
     private readonly Action<long> _onDeadline;
     private readonly AutoResetEvent _changed = new(false);
     private readonly Thread _worker;
@@ -26,7 +28,7 @@ internal sealed class ReleaseScheduler : IDisposable
     private int _disposeRequested;
     private bool _disposeOnWorkerExit;
 
-    public ReleaseScheduler(Func<long?> getDeadline, Action<long> onDeadline,
+    public ReleaseScheduler(Func<ReleaseDeadline?> getDeadline, Action<long> onDeadline,
         IReleaseDeadlineTimer? timer = null, Func<long>? timestamp = null, long timestampFrequency = 0)
     {
         _getDeadline = getDeadline;
@@ -53,21 +55,33 @@ internal sealed class ReleaseScheduler : IDisposable
         {
             while (!_stopping)
             {
-                long? deadline = _getDeadline();
-                if (deadline is null)
+                if (_getDeadline() is not { } deadline)
                 {
                     _timer?.Cancel();
                     _changed.WaitOne();
                     continue;
                 }
-                double remainingMs = ((double)deadline.Value - _timestamp()) * 1000 / _frequency;
-                if (remainingMs > 0)
+                long now = _timestamp();
+                if (deadline.Timestamp > now)
                 {
-                    if (_timer is not null && _timer.TrySchedule(deadline.Value))
+                    // A Windows timer can resume several tenths of a millisecond
+                    // late. Reserve at most 0.8 ms per stroke for the final wait,
+                    // including any intervening motion report. Hold no runtime
+                    // lock here and abandon the wait on any replacement or stop.
+                    long wake = deadline.Timestamp;
+                    if (deadline.StrokeAnchor is { } anchor && anchor >= wake)
+                        wake = Math.Min(wake, anchor - _frequency / 1250);
+                    if (wake <= now)
+                    {
+                        while (!_stopping && _timestamp() < deadline.Timestamp && !_changed.WaitOne(0))
+                            Thread.SpinWait(16);
+                    }
+                    else if (_timer is not null && _timer.TrySchedule(wake))
                         WaitHandle.WaitAny(_timerWaits!);
                     else
                     {
                         _timer?.Cancel();
+                        double remainingMs = ((double)wake - now) * 1000 / _frequency;
                         _changed.WaitOne((int)Math.Clamp(Math.Ceiling(remainingMs), 1, 1000));
                     }
                     // An event, cancellation, replacement, or early timer signal always rechecks QPC.

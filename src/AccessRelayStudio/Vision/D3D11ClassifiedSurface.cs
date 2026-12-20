@@ -251,6 +251,8 @@ internal sealed partial class D3D11ClassifiedSurface : ICapturedFrameSurface, IV
 
     public void Dispose()
     {
+        _thumbnail?.Dispose();
+        _thumbnail = null;
         _bands?.Dispose();
         _bands = null;
         Release(ref _constants); Release(ref _outputs[0]); Release(ref _flagsReadback);
