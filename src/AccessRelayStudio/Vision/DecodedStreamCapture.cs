@@ -10,6 +10,7 @@ internal sealed class DecodedStreamCapture : IVisionFrameSource
     private readonly IDisposable _subscription;
     private readonly IDecodedVideoTrack _track;
     internal EliteScriptStudio.Core.DirectStreamMetrics? LatestTelemetry => _track.LatestTelemetry;
+    internal StreamFrameTiming? TimingAt(long receipt) => _track.TimingAt(receipt);
     private bool _running = true;
     private bool _disposed;
     private long _generation, _callbacks, _published, _latestTicks, _changedTicks;

@@ -23,6 +23,9 @@ internal sealed partial class GStreamerPeer : IDecodedVideoTrack, IXboxInputChan
     private string? _decoderName;
     private nint _before, _after, _decodedPad, _observationValve, _decodedAudio, _volume;
     private readonly XboxStatsCollector _stats = new();
+    private readonly QueueHandler _inputDrained;
+    private nuint _drainHandler;
+    public StreamFrameTiming? TimingAt(long receipt) => _stats.Clock.TimingAt(receipt);
     private readonly MessageHandler _beforeDecode, _afterDecode;
     private readonly MessageHandler? _audioTiming;
     private nuint _audioHandler;
@@ -98,7 +101,7 @@ internal sealed partial class GStreamerPeer : IDecodedVideoTrack, IXboxInputChan
     internal static int TrackKind(string? media, int fallback) =>
         media switch { "audio" => 1, "video" => 2, null or "" => fallback, _ => 0 };
 
-    private static int IncomingKind(nint pad)
+    private int IncomingKind(nint pad)
     {
         string? media = null;
         var caps = gst_pad_get_current_caps(pad);
@@ -108,6 +111,8 @@ internal sealed partial class GStreamerPeer : IDecodedVideoTrack, IXboxInputChan
             {
                 var info = gst_caps_get_structure(caps, 0);
                 if (info != 0) media = Text(gst_structure_get_string(info, "media"));
+                if (media == "video" && gst_structure_get_int(info, "payload", out int payload) != 0 && payload is >= 0 and <= 127)
+                    _stats.Clock.Payload = payload;
             }
             finally { gst_mini_object_unref(caps); }
         }
@@ -128,6 +133,7 @@ internal sealed partial class GStreamerPeer : IDecodedVideoTrack, IXboxInputChan
         _trace = trace;
         Initialize();
         timing?.Mark("initialized");
+        _inputDrained = (_, _) => _stats.Clock.Drained(Stopwatch.GetTimestamp());
         _padAdded = (_, pad, _) =>
         {
             if (gst_pad_get_direction(pad) != 1) return;
@@ -143,12 +149,12 @@ internal sealed partial class GStreamerPeer : IDecodedVideoTrack, IXboxInputChan
             if (factory == 0) return;
             string kind = Text(gst_element_factory_get_metadata(factory, "klass"));
             bool decoder = kind.Contains("Decoder/Video", StringComparison.Ordinal) || kind.Contains("Decoder/Image", StringComparison.Ordinal);
-            if (!decoder && !kind.Contains("Sink/Audio", StringComparison.Ordinal) && !kind.Contains("Sink/Video", StringComparison.Ordinal)) return;
             var name = gst_object_get_name(factory);
             try
             {
                 string plugin = Text(name);
-                if (decoder)
+                if (plugin == "rtpjitterbuffer") _stats.Clock.Attach(element);
+                else if (decoder)
                 {
                     Volatile.Write(ref _decoderName, plugin);
                     gst_util_set_object_arg(element, "discard-corrupted-frames", "true");
@@ -252,6 +258,7 @@ internal sealed partial class GStreamerPeer : IDecodedVideoTrack, IXboxInputChan
                 requestRetransmission: true);
             _control = AddChannel("control", "controlV1");
             _input = AddChannel("input", "1.0");
+            _drainHandler = ConnectQueue(_input, "on-buffered-amount-low", _inputDrained, 0, 0, 0);
             _message = AddChannel("message", "messageV1");
             _handler = g_signal_connect_data(_message, "on-message-string", _messageHandler, 0, 0, 0);
             if (gst_element_set_state(_pipeline, 4) == 0) throw new InvalidOperationException("The WebRTC pipeline could not start.");
@@ -632,7 +639,11 @@ internal sealed partial class GStreamerPeer : IDecodedVideoTrack, IXboxInputChan
             GetSize(_input, "buffered-amount", out ulong pending, 0);
             if (pending > 4096) return false;
             var bytes = g_bytes_new(in MemoryMarshal.GetReference(report), (nuint)report.Length);
-            try { return accepted = gst_webrtc_data_channel_send_data_full(_input, bytes, 0) != 0; }
+            try
+            {
+                if (pending == 0) _stats.Clock.Sending(Stopwatch.GetTimestamp());
+                return accepted = gst_webrtc_data_channel_send_data_full(_input, bytes, 0) != 0;
+            }
             finally { g_bytes_unref(bytes); }
         }
         finally
@@ -829,6 +840,8 @@ internal sealed partial class GStreamerPeer : IDecodedVideoTrack, IXboxInputChan
         if (_pipeline != 0) gst_element_set_state(_pipeline, 1);
         if (_windowHandler is not null && _bus != 0) gst_bus_set_sync_handler(_bus, null, 0, 0);
         if (_elementHandler != 0) g_signal_handler_disconnect(_pipeline, _elementHandler);
+        if (_drainHandler != 0) g_signal_handler_disconnect(_input, _drainHandler);
+        _stats.Clock.Dispose();
         if (_padHandler != 0) g_signal_handler_disconnect(_peer, _padHandler);
         if (_beforeHandler != 0) g_signal_handler_disconnect(_before, _beforeHandler);
         if (_afterHandler != 0) g_signal_handler_disconnect(_after, _afterHandler);

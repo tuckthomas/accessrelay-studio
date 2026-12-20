@@ -7,6 +7,12 @@ public sealed record DirectStreamMetrics(long CaptureTimestamp, double? RttMs, s
     public string? VideoDecoder { get; init; }
     public double RecoveredVideoDelayMs { get; init; }
     public ControllerHandoffStats? ControllerWrites { get; init; }
+    public StreamPathSample? Path { get; init; }
 }
+
+// The video interval starts at the incoming frame marker, ends at decoder
+// output and includes the jitter buffer. Never add its components again.
+public sealed record StreamPathSample(int Frames, double? MarkerToDecodeMs, double? BufferResidenceMs,
+    double? BeforeDecodeMs, double? DecodeMs, int QueueSamples, double? InputDrainMs);
 
 public sealed record ControllerHandoffStats(long Accepted, long Rejected, int Samples, double MedianMs, double P95Ms);

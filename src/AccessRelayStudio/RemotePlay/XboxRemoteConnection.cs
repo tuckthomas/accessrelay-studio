@@ -224,6 +224,10 @@ internal sealed class XboxRemoteConnection : IXboxPlayback
                         static string Value(double? n) => n?.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture) ?? "unavailable";
                         var video = peer.TakeVideoInterval();
                         Trace($"Decoder buffering: {peer.DecoderSequence}, {video.Buffering}.");
+                        if (stats.Path is { } path)
+                            Trace($"Local timing: {path.Frames} frames, marker to decode {Value(path.MarkerToDecodeMs)} ms, " +
+                                $"buffer residence {Value(path.BufferResidenceMs)} ms, after buffer to decoder {Value(path.BeforeDecodeMs)} ms, " +
+                                $"decode median {Value(path.DecodeMs)} ms, local input drain {Value(path.InputDrainMs)} ms ({path.QueueSamples} samples).");
                         double? renderFps = stats.RenderedFrames is ulong rendered && lastRendered is ulong previous && rendered >= previous
                             ? (rendered - previous) / Stopwatch.GetElapsedTime(lastReport, sample).TotalSeconds : null;
                         lastRendered = stats.RenderedFrames;

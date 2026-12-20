@@ -16,6 +16,7 @@ public sealed record VisionControllerAction
     public ControlId? TriggerControl { get; init; }
     public StickDirection? TriggerDirection { get; init; }
     public bool ContinueAfterTriggerRelease { get; init; }
+    public bool AdaptStreamDelay { get; init; }
     public bool HasAssignedTrigger => TriggerControl.HasValue || TriggerDirection.HasValue || TriggerPaddle != PaddleButtons.None;
     internal PaddleButtons ReservedPaddles => TriggerPaddle | (PaddleButtons)(((uint)(TriggerControl ?? 0) >> 18) & 15);
 
@@ -107,6 +108,10 @@ public sealed record VisionActionReceipt(long Id, long SessionGeneration, long S
     public bool UsedCaptureGapTiming { get; init; }
     public bool UsedTimingBackup { get; init; }
     public StreamTelemetryAssessment? StreamTelemetry { get; init; }
+    public double DecoderRecoveryMs { get; init; }
+    public long? ForecastTargetTimestamp { get; init; }
+    public double StreamDelayAdjustmentMs { get; init; }
+    public bool StreamDelayChanging { get; init; }
     public double CorrectionMs { get; init; }
     public double TempoCorrectionMs { get; init; }
 }

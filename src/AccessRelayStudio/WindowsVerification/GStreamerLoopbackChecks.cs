@@ -291,6 +291,9 @@ internal static class GStreamerLoopbackChecks
                     || runtime.Latest?.Input is not { State.RightX: 0, State.RightY: 0, HeldPaddles: PaddleButtons.LargeRight }) throw new Exception("Peer missed the P4 down/up/neutral sequence.");
             }
             var afterShot = client.ReadStats(ct);
+            if (schedule is null && afterShot.Path is not { Frames: > 0, MarkerToDecodeMs: >= 0,
+                BufferResidenceMs: >= 0, BeforeDecodeMs: >= 0, DecodeMs: >= 0, InputDrainMs: >= 0 })
+                throw new Exception($"Missing paired frame or queue measurements: {afterShot.Path}");
             if (afterShot.ControllerWrites is not { Accepted: > 3, Rejected: 0, Samples: > 3 })
                 throw new Exception("Native controller handoff counters missed the shot.");
             runtime.StopOutput(stopScripts: true);

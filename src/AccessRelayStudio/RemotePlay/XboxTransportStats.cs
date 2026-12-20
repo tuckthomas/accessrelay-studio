@@ -17,13 +17,15 @@ internal sealed record XboxTransportStats(long Timestamp, double? RttMs, double?
     public string? ColorConversion { get; init; }
     public string? VideoMemory { get; init; }
     public ControllerHandoffStats? ControllerWrites { get; init; }
+    public StreamPathSample? Path { get; init; }
     public long ControllerStateChanges { get; init; }
     internal DirectStreamMetrics Reading => new(Timestamp, RttMs, RttSource, JitterMs, DecodeMs, DecodedFps,
-        PacketLossPercent, JitterBufferMs, PacketsLost, FramesDropped, Width, Height) { ControllerWrites = ControllerWrites, VideoDecoder = VideoDecoder };
+        PacketLossPercent, JitterBufferMs, PacketsLost, FramesDropped, Width, Height) { ControllerWrites = ControllerWrites, VideoDecoder = VideoDecoder, Path = Path };
 }
 
 internal sealed class XboxStatsCollector
 {
+    internal XboxFrameClock Clock { get; } = new();
     // Estimate the part of a 60 Hz frame the one-slot decoder used to wait
     // after completing its work. Use matched presentation timestamps and
     // the median decode time, independent of the wall-clock UI sample rate.
@@ -161,6 +163,7 @@ internal sealed class XboxStatsCollector
                     _paired++;
                     double elapsedMs = Stopwatch.GetElapsedTime(input.At, now).TotalMilliseconds;
                     _decodeMs += elapsedMs;
+                    Clock.Decoded(pts, input.At, now);
                     if (reserved) ObserveRecovery(pts, _inputOrdinal == input.Ordinal, elapsedMs);
                     // Input order and PTS pairing are independent. Keep these counters
                     // across one-second UI samples, including pairs spanning a boundary.
@@ -281,7 +284,7 @@ internal sealed class XboxStatsCollector
             var result = new XboxTransportStats(now, rtt, jitter, _paired > 0 ? _decodeMs / _paired : null,
                 _decoded / Stopwatch.GetElapsedTime(_last, now).TotalSeconds, _width, _height, bufferMs, lost, dropped, lossPercent, rttSource);
             _last = now; _paired = _decoded = 0; _decodeMs = 0;
-            return result;
+            return result with { Path = Clock.TakeSample() };
         }
     }
 

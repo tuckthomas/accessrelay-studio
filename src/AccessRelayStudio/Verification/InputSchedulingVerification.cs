@@ -11,6 +11,7 @@ internal static class InputSchedulingVerification
         CancelledPaddleHold();
         StreamStatistics();
         DecoderDelay();
+        StreamDelay();
         Console.WriteLine("SUCCESS input scheduling, actual handoffs, cancellations and stream health.");
     }
     private static void AssignedControls()
@@ -157,6 +158,51 @@ internal static class InputSchedulingVerification
         var recovered = Schedule(13);
         Check(recovered.Deadline == baseline.Deadline + 13 && recovered.Lead == baseline.Lead - 13 &&
             Schedule(double.NaN) == baseline && Schedule(40) == baseline, "Incorrect sign, bounds or duplicate decoder compensation.");
+    }
+
+    private static void StreamDelay()
+    {
+        static DirectStreamMetrics Reading(int second, double video, double input = 1, double recovery = 13) =>
+            new(second * 1000L, 4, "local", .1, 3, 60, 0, 5, 0, null, 2560, 1440)
+            { RecoveredVideoDelayMs = recovery, Path = new(60, video, 5, 2, 3, 100, input) };
+        var delay = new StreamDelayTracker(1000);
+        void Feed(DirectStreamMetrics sample) => delay.Observe(sample, sample.RecoveredVideoDelayMs);
+        for (int i = 1; i <= 3; i++) Feed(Reading(i, 10));
+        Feed(Reading(4, 40));
+        Feed(Reading(5, 10) with { RttMs = 40 });
+        for (int i = 6; i <= 8; i++) Feed(Reading(i, 23, recovery: 0));
+        Check(delay.At(8001) == (0, false), "A ping, transient or decoder mode transition counted twice.");
+        for (int i = 9; i <= 11; i++) Feed(Reading(i, 12));
+        Check(delay.At(11001) == (1, true), "Persistent extra video latency was not applied gradually.");
+        Feed(Reading(12, 12));
+        Feed(Reading(13, 12));
+        Check(delay.At(13001) == (2, false), "A steady two-millisecond change failed to converge.");
+        for (int i = 14; i <= 16; i++) Feed(Reading(i, 12, 3));
+        Check(delay.At(16001) == (3, true), "Input drainage did not contribute its own delay.");
+        for (int i = 17; i <= 35; i++) Feed(Reading(i, 35, 9));
+        Check(delay.At(35001).Offset == 8 && delay.At(39000).Offset == 0, "Bound or expiry failed.");
+        for (int i = 36; i <= 40; i++) Feed(Reading(i, 12) with { PacketLossPercent = 4 });
+        Check(delay.At(40001).Offset == 0, "Unstable samples created new evidence.");
+
+        static long Scheduled(bool enabled, double extra)
+        {
+            var a = new ControllerOutputArbiter(1000);
+            a.Configure(VisionSettings.Default with { EstimatedVideoDelayMs = 60, EstimatedInputDelayMs = 15 },
+                new() { Kind = VisionActionKind.RightStickStroke, TriggerPaddle = PaddleButtons.LargeRight,
+                    StrokeDurationMs = 56, AnchorFraction = .85, AdaptStreamDelay = enabled });
+            a.BeginSession(); Poll(a, 10, false); Check(a.SetArmed(true), "Arming failed.");
+            for (int i = 1; i <= 8; i++) a.ObserveStreamTelemetry(Reading(i, i <= 3 ? 10 : 10 + extra));
+            Poll(a, 8050);
+            var lead = a.MinimumStrokeLeadMs;
+            Check(a.Submit(Prediction(a, 1, 8052, 150), 8052), "Stable prediction was rejected.");
+            var due = a.DeadlineTimestamp!.Value;
+            a.ObserveStreamTelemetry(Reading(9, 28));
+            Check(a.MinimumStrokeLeadMs == lead && a.DeadlineTimestamp == due, "Live deadline changed.");
+            return due;
+        }
+        long baseline = Scheduled(false, 3);
+        Check(Scheduled(true, 3) == baseline - 3 && Scheduled(true, -3) == baseline + 3,
+            "Adaptive stream correction had the wrong sign or was applied more than once.");
     }
 
     private static ControllerOutputArbiter Paddle(double maxDuration = 5000)

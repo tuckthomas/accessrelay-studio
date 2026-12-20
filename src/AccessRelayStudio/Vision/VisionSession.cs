@@ -456,7 +456,9 @@ internal sealed class VisionSession : IDisposable
                         if (diagnostic is { AcceptingFrames: true })
                             diagnostic.Capture(frame, completed, processingMs, predictor is null ? null : _signal,
                                 signalContext, _runtime.Latest?.Output, _runtime.VisionStatus, _runtime.LastVisionAction,
-                                fresh, submitted, accepted, source.Pipeline, _runtime.LastVisionAttempt, _runtime.VisionStreamTelemetry);
+                                fresh, submitted, accepted, source.Pipeline is { } pipeline && capture is DecodedStreamCapture directCapture
+                                    ? pipeline with { FrameTiming = directCapture.TimingAt(frame.CaptureTicks) } : source.Pipeline,
+                                _runtime.LastVisionAttempt, _runtime.VisionStreamTelemetry);
                         double? preprocessingMs = null, inferenceMs = null;
                         model?.Diagnostics.FrameTimings(frame.Sequence, out preprocessingMs, out inferenceMs);
                         if (predictor is not null) { preprocessingMs = _signal?.ProcessingMs; inferenceMs = 0; }

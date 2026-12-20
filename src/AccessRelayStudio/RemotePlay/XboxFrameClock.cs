@@ -1,0 +1,146 @@
+using System.Buffers.Binary;
+using System.Diagnostics;
+using EliteScriptStudio.Core;
+using EliteScriptStudio.Vision;
+using static EliteScriptStudio.RemotePlay.GStreamerNative;
+
+namespace EliteScriptStudio.RemotePlay;
+
+// Pair the video marker across the jitter buffer by SSRC, RTP timestamp and
+// sequence, then follow the presentation timestamp through the decoder.
+// No packet payloads, remote addresses or identifiers go into diagnostics.
+internal sealed class XboxFrameClock : IDisposable
+{
+    private readonly record struct Marker(uint Source, uint Time, ushort Sequence);
+    private readonly Dictionary<Marker, long> _arrivals = [];
+    private readonly Dictionary<long, (long Arrival, long Exit)> _departures = [];
+    private readonly StreamFrameTiming[] _ring = new StreamFrameTiming[240];
+    private readonly double[] _decode = new double[180], _buffer = new double[180],
+        _pre = new double[180], _total = new double[180], _drain = new double[512];
+    private int _frames, _matched, _drains, _position;
+    private long _queued;
+    private readonly BufferProbe _probe;
+    private readonly List<(nint Pad, uint Id)> _pads = [];
+    private readonly object _gate = new();
+    internal volatile int Payload = 96;
+    internal XboxFrameClock() => _probe = Probe;
+
+    internal void Attach(nint element)
+    {
+        foreach (var name in new[] { "sink", "src" })
+        {
+            nint pad = gst_element_get_static_pad(element, name);
+            if (pad == 0) continue;
+            uint id = gst_pad_add_probe(pad, 1u << 4, _probe, name == "sink" ? 0 : 1, 0);
+            if (id == 0) gst_object_unref(pad);
+            else lock (_pads) _pads.Add((pad, id));
+        }
+    }
+
+    private int Probe(nint pad, nint info, nint outgoing)
+    {
+        const int ok = 1; // GST_PAD_PROBE_OK
+        nint buffer = gst_pad_probe_info_get_buffer(info);
+        Span<byte> header = stackalloc byte[12];
+        if (buffer == 0 || gst_buffer_extract(buffer, 0, ref header[0], 12) != 12 ||
+            (header[0] >> 6) != 2 || header[1] != (128 | Payload)) return ok;
+        long at = Stopwatch.GetTimestamp();
+        MarkerAt(BinaryPrimitives.ReadUInt32BigEndian(header[8..]), BinaryPrimitives.ReadUInt32BigEndian(header[4..]),
+            BinaryPrimitives.ReadUInt16BigEndian(header[2..]), at, outgoing == 0 ? null : XboxStatsCollector.PresentationTimestamp(buffer));
+        return ok;
+    }
+
+    internal void MarkerAt(uint source, uint time, ushort sequence, long now, long? outputPts)
+    {
+        lock (_gate)
+        {
+            var key = new Marker(source, time, sequence);
+            if (outputPts is not { } pts)
+            {
+                if (_arrivals.Count >= 256) _arrivals.Clear();
+                _arrivals.TryAdd(key, now);
+            }
+            else if (_arrivals.Remove(key, out long arrival) && pts >= 0 && now >= arrival &&
+                     now - arrival < Stopwatch.Frequency)
+            {
+                if (_departures.Count >= 128) _departures.Clear();
+                if (!_departures.TryAdd(pts, (arrival, now))) _departures[pts] = default;
+            }
+        }
+    }
+
+    internal void Decoded(long pts, long input, long output)
+    {
+        lock (_gate)
+        {
+            double decode = Ms(input, output);
+            _decode[_frames++ % _decode.Length] = decode;
+            StreamFrameTiming frame = new(null, null, input, output);
+            if (_departures.Remove(pts, out var packet) && packet.Arrival > 0 && packet.Exit <= input &&
+                input - packet.Arrival < Stopwatch.Frequency)
+            {
+                int index = _matched++ % _total.Length;
+                _total[index] = Ms(packet.Arrival, output);
+                _pre[index] = Ms(packet.Exit, input);
+                _buffer[index] = Ms(packet.Arrival, packet.Exit);
+                frame = new(packet.Arrival, packet.Exit, input, output);
+            }
+            _ring[_position] = frame;
+            _position = (_position + 1) % _ring.Length;
+        }
+    }
+
+    internal StreamFrameTiming? TimingAt(long ticks)
+    {
+        lock (_gate)
+            for (int i = 1; ticks > 0 && i <= _ring.Length; i++)
+            {
+                var frame = _ring[(_position + _ring.Length - i) % _ring.Length];
+                if (frame.DecoderOutputTicks == ticks) return frame;
+            }
+        return null;
+    }
+
+    // Start only on an empty queue. A low-water event ends the local burst.
+    // This measures local drainage, never remote controller receipt.
+    internal void Sending(long ticks) => Interlocked.Exchange(ref _queued, ticks);
+    internal void Drained(long ticks)
+    {
+        long start = Interlocked.Exchange(ref _queued, 0);
+        if (start <= 0 || ticks < start || ticks - start >= Stopwatch.Frequency) return;
+        lock (_gate) _drain[_drains++ % _drain.Length] = Ms(start, ticks);
+    }
+
+    private static double Ms(long a, long b) => (b - a) * 1000d / Stopwatch.Frequency;
+    internal StreamPathSample TakeSample()
+    {
+        static double? Median(double[] values, int count)
+        {
+            count = Math.Min(count, values.Length);
+            if (count == 0) return null;
+            Array.Sort(values, 0, count);
+            return values[count / 2];
+        }
+        lock (_gate)
+        {
+            bool paired = _matched > 0 && _matched >= .8 * _frames;
+            var sample = new StreamPathSample(_frames, paired ? Median(_total, _matched) : null,
+                Median(_buffer, _matched), Median(_pre, _matched), Median(_decode, _frames), _drains, Median(_drain, _drains));
+            _frames = _matched = _drains = 0;
+            return sample;
+        }
+    }
+
+    public void Dispose()
+    {
+        lock (_pads)
+        {
+            foreach (var (pad, id) in _pads)
+            {
+                gst_pad_remove_probe(pad, id);
+                gst_object_unref(pad);
+            }
+            _pads.Clear();
+        }
+    }
+}

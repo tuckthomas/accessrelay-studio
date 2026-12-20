@@ -80,13 +80,21 @@ internal sealed class ControllerOutputArbiter
         if (timestampFrequency <= 0) throw new ArgumentOutOfRangeException(nameof(timestampFrequency));
         _frequency = timestampFrequency;
         _telemetry = new(timestampFrequency);
+        _delay = new(timestampFrequency);
     }
 
-    private double _recoveredVideoMs, _shotRecoveryMs;
+    private StreamDelayTracker _delay;
+    private double _recoveredVideoMs, _shotRecoveryMs, _shotDelayMs;
+    private bool _shotDelayChanging;
+    private long? _forecastTarget;
     public void ObserveStreamTelemetry(DirectStreamMetrics reading)
     {
         _recoveredVideoMs = reading.RecoveredVideoDelayMs is > 0 and <= 17 ? reading.RecoveredVideoDelayMs : 0;
-        if (_settings.StreamTelemetry.Enabled) _telemetry.Add(reading);
+        if (_settings.StreamTelemetry.Enabled)
+        {
+            _telemetry.Add(reading);
+            if (_action.AdaptStreamDelay) _delay.Observe(reading, _recoveredVideoMs);
+        }
     }
     public void ObserveStreamTelemetry(StreamTelemetryReading reading) => _telemetry.Add(reading);
     public StreamTelemetryAssessment StreamTelemetry(long now) => _telemetry.Assess(_shotStarted > 0 ? _shotStarted : now, now,
@@ -98,7 +106,8 @@ internal sealed class ControllerOutputArbiter
         : _action.HasAssignedTrigger ? "Armed. Hold the assigned control." : "Armed. Waiting for a fresh physical press.";
     // The saved delay remains the calibration baseline. Freeze the local
     // decoder improvement per press, for both admission and scheduling.
-    private double VideoDelayMs => Math.Max(0, _settings.EstimatedVideoDelayMs - (_shot == 0 ? _recoveredVideoMs : _shotRecoveryMs));
+    private double VideoDelayMs => Math.Max(0, _settings.EstimatedVideoDelayMs - (_shot == 0 ? _recoveredVideoMs : _shotRecoveryMs)
+        + (_shot == 0 ? 0 : _shotDelayMs));
     public double MinimumStrokeLeadMs => VideoDelayMs + _settings.EstimatedInputDelayMs
         - _settings.CorrectionMs + _action.AnchorTimeFraction * EffectiveStrokeDurationMs - _settings.MaximumLatenessMs;
     public long? DeadlineTimestamp => _deadline;
@@ -133,6 +142,7 @@ internal sealed class ControllerOutputArbiter
         _action = action ?? new();
         _settings = settings;
         _recoveredVideoMs = _shotRecoveryMs = 0;
+        _delay = new(_frequency);
         _telemetry.Reset();
     }
 
@@ -344,6 +354,8 @@ internal sealed class ControllerOutputArbiter
         {
             _shot = ++_nextShot;
             _shotRecoveryMs = _recoveredVideoMs;
+            (_shotDelayMs, _shotDelayChanging) = _action.AdaptStreamDelay && _settings.StreamTelemetry.Enabled ? _delay.At(now) : default;
+            _forecastTarget = null;
             _gapStroke = _usingBackup = false;
             _forecastLimit = null;
             _strokeStart = _strokeAnchor = 0;
@@ -499,6 +511,7 @@ internal sealed class ControllerOutputArbiter
         }
         _lastCaptureAt = prediction.CaptureTimestamp;
         _usingBackup = false;
+        _forecastTarget = prediction.CaptureTimestamp + (long)Math.Round(prediction.TimeToReleaseMs * _frequency / 1000);
         _accepted++;
         _message = "Release scheduled from a current animation prediction.";
         return true;
@@ -524,7 +537,8 @@ internal sealed class ControllerOutputArbiter
         _needsPhysicalRelease = !_action.ContinueAfterTriggerRelease || _held;
         _releases++;
         LastAction = LastAttempt = new(++_receiptId, _generation, _shot, now, deadline, now, 0, 0, _action.ConfigurationKey, _runId);
-        LastAction = LastAttempt = LastAction with { TriggerSample = _press.Timestamp == _shotStarted ? _press : null, CorrectionMs = _settings.CorrectionMs, TempoCorrectionMs = _settings.TempoCorrectionMs, StreamTelemetry = StreamTelemetry(now) };
+        LastAction = LastAttempt = LastAction with { TriggerSample = _press.Timestamp == _shotStarted ? _press : null, CorrectionMs = _settings.CorrectionMs, TempoCorrectionMs = _settings.TempoCorrectionMs, StreamTelemetry = StreamTelemetry(now),
+            DecoderRecoveryMs = _shotRecoveryMs, StreamDelayAdjustmentMs = _shotDelayMs, StreamDelayChanging = _shotDelayChanging };
         _shot = _shotStarted = 0;
         _message = _needsPhysicalRelease ? "Released. Waiting for physical button release before rearming." : ArmedMessage;
         return true;
@@ -559,7 +573,8 @@ internal sealed class ControllerOutputArbiter
             _action.Kind == VisionActionKind.RightStickStroke ? EffectiveStrokeDurationMs : 0,
             _action.AnchorFraction, _action.ConfigurationKey, _runId)
         { TriggerSample = _press.Timestamp == _shotStarted ? _press : null, CorrectionMs = _settings.CorrectionMs, TempoCorrectionMs = _settings.TempoCorrectionMs, Outcome = VisionActionOutcome.Cancelled, CancellationReason = message,
-            ActualStartedTimestamp = _actualStrokeStart, ActualAnchorTimestamp = _actualAnchor, StreamTelemetry = StreamTelemetry(now) };
+            ActualStartedTimestamp = _actualStrokeStart, ActualAnchorTimestamp = _actualAnchor, StreamTelemetry = StreamTelemetry(now),
+            DecoderRecoveryMs = _shotRecoveryMs, StreamDelayAdjustmentMs = _shotDelayMs, StreamDelayChanging = _shotDelayChanging };
     }
 
     private void CancelAttempt(string message, long now)
@@ -607,6 +622,8 @@ internal sealed class ControllerOutputArbiter
             LastAction = LastAttempt = new(++_receiptId, _generation, _shot, _strokeStart, _strokeAnchor, now,
                 strokeDurationMs, _action.AnchorFraction, _action.ConfigurationKey, _runId)
             { TriggerSample = _press.Timestamp == _shotStarted ? _press : null, CorrectionMs = _settings.CorrectionMs, TempoCorrectionMs = _settings.TempoCorrectionMs, StreamTelemetry = StreamTelemetry(now), ActualStartedTimestamp = _actualStrokeStart, ActualAnchorTimestamp = _actualAnchor,
+                DecoderRecoveryMs = _shotRecoveryMs, StreamDelayAdjustmentMs = _shotDelayMs, StreamDelayChanging = _shotDelayChanging,
+                ForecastTargetTimestamp = _usingBackup ? null : _forecastTarget,
                 AnchorLatenessMs = _actualAnchor > 0 ? Milliseconds((double)_actualAnchor - _strokeAnchor) : null,
                 UsedCaptureGapTiming = _gapStroke, UsedTimingBackup = _usingBackup,
                 EligibleForFeedback = !_gapStroke && !_usingBackup && _actualAnchor > 0 &&

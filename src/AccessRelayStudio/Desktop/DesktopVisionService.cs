@@ -45,6 +45,7 @@ internal sealed partial class DesktopVisionService : IDesktopModule
     private LiveFeedbackOcr? _feedbackOcr;
     private object? _lastOcrFeedback;
     private string? _feedbackActionKey;
+    private double? _sessionCorrection;
     private readonly List<object> _ocrHistory = [];
     private static readonly string OcrHistoryPath = Path.Combine(DesktopEnvironment.DataDirectory("Vision") ?? AppContext.BaseDirectory, "ShotFeedbackHistory.jsonl");
     private readonly object _ocrGate = new();
@@ -701,6 +702,7 @@ internal sealed partial class DesktopVisionService : IDesktopModule
             if (manifest.OutputContract != plugin.OutputContract) throw new InvalidDataException("The model does not match this game plugin's vision contract.");
         }
         _feedbackOcr?.Dispose(); _feedbackOcr = null;
+        _sessionCorrection = null;
         _feedbackActionKey = predictor?.Action.ConfigurationKey;
         var captureSettings = _settings with { CorrectionMs = EffectiveCorrection() };
         Volatile.Write(ref _lastOcrFeedback, null);
@@ -1166,8 +1168,12 @@ internal sealed partial class DesktopVisionService : IDesktopModule
         catch { /* History logging is optional */ }
     }
 
-    private double EffectiveCorrection() =>
-        _settings.FeedbackCorrection(_feedbackActionKey, _plugin?.UseSavedFeedback(_settings) == true);
+    private double EffectiveCorrection()
+    {
+        lock (_ocrGate)
+            return _session?.Status.Running == true && _sessionCorrection is { } current ? current
+                : _settings.FeedbackCorrection(_feedbackActionKey, _plugin?.UseSavedFeedback(_settings) == true);
+    }
 
     private void HandleOcrFeedback(IVisionFeedbackSession policy, VisionActionReceipt receipt,
         object? result, long captured, double processingMs, string? disposition)
@@ -1192,10 +1198,14 @@ internal sealed partial class DesktopVisionService : IDesktopModule
                 else
                 {
                     applied = value;
-                    _settings = _settings.WithFeedbackCorrection(_feedbackActionKey, value);
-                    try { _settingsStore.Save(_settingsProfile, _settings); }
-                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-                    { message += " Applied for this session. Saving the correction failed. " + ex.Message; }
+                    _sessionCorrection = value;
+                    if (!plan.SessionOnly)
+                    {
+                        var saved = _settings.WithFeedbackCorrection(_feedbackActionKey, value);
+                        try { _settingsStore.Save(_settingsProfile, saved); _settings = saved; }
+                        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                        { message += " Applied for this session. Saving the correction failed. " + ex.Message; }
+                    }
                     _version++;
                     _notice = message;
                 }

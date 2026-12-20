@@ -98,6 +98,11 @@ internal static class GStreamerNative
     [DllImport(Gst)] internal static extern int gst_pad_get_direction(nint pad);
     [DllImport(Gst)] internal static extern int gst_pad_link(nint source, nint sink);
     [DllImport(Gst)] internal static extern nint gst_element_get_static_pad(nint element, string name);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] internal delegate int BufferProbe(nint pad, nint info, nint data);
+    [DllImport(Gst)] internal static extern uint gst_pad_add_probe(nint pad, uint mask, BufferProbe probe, nint data, nint destroy);
+    [DllImport(Gst)] internal static extern void gst_pad_remove_probe(nint pad, uint id);
+    [DllImport(Gst)] internal static extern nint gst_pad_probe_info_get_buffer(nint info);
+    [DllImport(Gst)] internal static extern nuint gst_buffer_extract(nint buffer, nuint offset, ref byte dest, nuint size);
     [DllImport(Gst)] internal static extern nint gst_pad_get_current_caps(nint pad);
     [DllImport(Gst)] internal static extern nint gst_element_get_bus(nint pipeline);
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)] internal delegate int BusSyncHandler(nint bus, nint message, nint data);

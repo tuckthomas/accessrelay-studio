@@ -10,6 +10,7 @@ internal interface IDecodedVideoTrack
 {
     // An observation owns only its subscription. A new connection supplies a new track.
     EliteScriptStudio.Core.DirectStreamMetrics? LatestTelemetry => null;
+    StreamFrameTiming? TimingAt(long receipt) => null;
     IDisposable Subscribe(Action<DecodedBgraFrame> onFrame, Action onEnded);
     IDisposable SubscribeTextures(Action<DecodedBgraFrame> onFrame, Action onEnded, TryPublishTexture onTexture)
         => Subscribe(onFrame, onEnded);

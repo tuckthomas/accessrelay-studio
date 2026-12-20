@@ -62,6 +62,23 @@ internal static class DirectStreamChecks
         Unchanged(local);
         var stats = new XboxStatsCollector();
         long t = Stopwatch.GetTimestamp() - Stopwatch.Frequency, ms = Stopwatch.Frequency / 1000;
+        using (var clock = new XboxFrameClock())
+        {
+            clock.MarkerAt(2, 700, 1, t, null);
+            clock.MarkerAt(3, 700, 1, t + ms, 89);
+            clock.MarkerAt(2, 700, 1, t + 4 * ms, 90);
+            clock.Decoded(90, t + 5 * ms, t + 8 * ms);
+            clock.Sending(t + ms); clock.Drained(t + 3 * ms);
+            var pair = clock.TimingAt(t + 8 * ms);
+            var measured = clock.TakeSample();
+            Check(pair?.MarkerArrivalTicks == t && pair?.BufferExitTicks == t + 4 * ms &&
+                measured is { Frames: 1, MarkerToDecodeMs: 8, BufferResidenceMs: 4,
+                    BeforeDecodeMs: 1, DecodeMs: 3, QueueSamples: 1, InputDrainMs: 2 },
+                "Frame and queue intervals do not match the input/output observations.");
+            clock.Decoded(89, t + 9 * ms, t + 11 * ms);
+            Check(clock.TakeSample() is { MarkerToDecodeMs: null, DecodeMs: 2, InputDrainMs: null } &&
+                clock.TimingAt(t + 10 * ms) is null, "A different stream or output inherited an arrival or drain.");
+        }
         stats.FrameAt(0, false, t);
         stats.FrameAt(0, true, t + 3 * ms);
         stats.FrameAt(1, false, t + 16 * ms);

@@ -23,14 +23,19 @@ public sealed record FeedbackContext(VisionActionReceipt Receipt, object? Result
         && Receipt.Id > 0 && Receipt.ShotToken > 0 && !string.IsNullOrWhiteSpace(Receipt.RunId)
         && CaptureTicks >= Receipt.CompletedTimestamp && Receipt.CompletedTimestamp > 0
         && Receipt.Outcome == VisionActionOutcome.Completed && Receipt.EligibleForFeedback
-        && Receipt.StreamTelemetry?.CanAdapt == true && Receipt.CorrectionMs == CurrentCorrectionMs
+        && Receipt.StreamTelemetry?.CanAdapt == true && !Receipt.StreamDelayChanging && Receipt.CorrectionMs == CurrentCorrectionMs
         && Receipt.TempoCorrectionMs == Settings.TempoCorrectionMs
         && double.IsFinite(proposed) && proposed is >= -1000 and <= 1000;
 }
 
 /// <summary>Propose an adjustment. The host validates the receipt and commits it at a safe boundary.
 /// Describe receives the value actually applied and the final status, including any storage failure.</summary>
-public sealed record FeedbackDecision(double? ProposedCorrectionMs, string Message, Func<double, string, object> Describe);
+public sealed record FeedbackDecision(double? ProposedCorrectionMs, string Message, Func<double, string, object> Describe)
+{
+    // Existing policies retain their save-on-accept behavior. Contract 13
+    // policies may stage a value and later confirm that same value for storage.
+    public bool SessionOnly { get; init; }
+}
 
 /// <summary>Installed policies can tune a bound replay. They cannot arm, inject input, or save a profile.</summary>
 public interface IReplayPractice

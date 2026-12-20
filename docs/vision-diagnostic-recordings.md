@@ -10,6 +10,30 @@ Open `review.html`, then select the recording folder. The offline viewer shows
 the fill graph, region outline, forecast and output decisions, controller axes
 and frame timing.
 
+## Local stream timing
+
+Direct streaming reports local Stopwatch ticks in
+`capturePipeline.frameTiming` when a decoded frame can be matched. The
+four timestamps follow the frame marker entering and exiting the jitter
+buffer, decoder input and decoder output. An unmatched stage stays empty.
+The video timestamp used by the predictor remains decoder output.
+
+`streamTelemetry.direct.path` summarizes each sampling interval. The median
+marker-to-decode duration already includes buffer residence, work before
+decode and decoding. Input drain measures the local channel returning to
+an empty queue. It cannot show when a console processed the input.
+
+For actions opting into adaptation, three stable intervals establish a
+reference. Three intervals agreeing on a change of at least 1 ms allow a
+step of up to 1 ms per component per sample, with a combined limit of
+8 ms either way. Decoder-only measurements provide a fallback when marker
+matching is unavailable. The reference accounts for the existing decoder
+saving. Missing data expires after three seconds. The adjustment is fixed
+at the press, applies to live forecasts and never modifies a saved delay.
+The diagnostics report the controller forecast and the adjustments used on
+each attempt. A plugin can request a session-only change with runtime
+contract 13. Saving requires a separate accepted request.
+
 ## Triggered video (version 2)
 
 For a configured live predictor, each physical press saves a separate silent
