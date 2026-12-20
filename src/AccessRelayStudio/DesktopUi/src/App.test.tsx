@@ -320,7 +320,30 @@ it('shows a ready Studio update without interrupting the workspace and checks ag
   expect(harness.command.mock.calls.some(([m]) => m === 'app.checkStudioUpdate')).toBe(true);
 });
 
-it('shows the installed commit only for a development installation and pauses even a staged update', async () => {
+it('updates a local installation only on request and keeps the update button busy during the build', async () => {
+  state.studioUpdate = { phase: 'local', commit: 'e32a18dc9' + 'c'.repeat(31), message: 'Save your work first.' };
+  render(<App />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Settings' }));
+  const button = await screen.findByRole('button', { name: 'Update and restart Studio' });
+  expect(screen.getByText('e32a18dc9')).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'Check for Studio updates' })).toBeNull();
+  const requests = () => harness.command.mock.calls.filter(([m]) => m === 'app.updateLocalStudio').length;
+  expect(requests()).toBe(0);
+  fireEvent.click(button);
+  expect(requests()).toBe(1);
+  state.studioUpdate = { ...state.studioUpdate, localUpdating: true, message: 'Checking local files.' };
+  emit({ type: 'snapshot', state });
+  expect(await screen.findByText('Checking local files.')).toBeTruthy();
+  expect(button.getAttribute('aria-busy')).toBe('true');
+  fireEvent.click(button);
+  expect(requests()).toBe(1);
+  state.studioUpdate = { ...state.studioUpdate, localUpdating: false, message: 'Studio is current.' };
+  emit({ type: 'snapshot', state });
+  expect(await screen.findByText('Studio is current.')).toBeTruthy();
+  expect(button.hasAttribute('disabled')).toBe(false);
+});
+
+it('shows the installed commit for a development installation and pauses even a staged update', async () => {
   state.studioUpdate = { development: true, phase: 'ready', commit: '71da39839' + 'c'.repeat(31),
     version: 'bb43def62', message: 'Verified main build bb43def62 is ready.' };
   render(<App />);

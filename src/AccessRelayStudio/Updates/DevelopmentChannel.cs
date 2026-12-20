@@ -39,6 +39,18 @@ internal static class DevelopmentChannel
         string.Equals(key.GetValue("Machine") as string, Environment.MachineName, StringComparison.OrdinalIgnoreCase) &&
         string.Equals(key.GetValue("Directory") as string, root, StringComparison.OrdinalIgnoreCase);
 
+    internal static string LocalSource(string root)
+    {
+        using var key = Registry.CurrentUser.OpenSubKey(Key);
+        if (!Matches(key, root) || key!.GetValue("Channel") is not "Local")
+            throw new InvalidOperationException("The local build setting changed. Reopen Studio and try again.");
+        var source = key.GetValue("SourceDirectory") as string;
+        // Match Get-StudioLocalEnrollment for older checkouts enrolled before SourceDirectory.
+        if (string.IsNullOrEmpty(source) && string.Equals(Path.GetFileName(root), "AccessRelayStudio-Beta", StringComparison.OrdinalIgnoreCase))
+            source = Path.GetDirectoryName(root);
+        return source ?? "";
+    }
+
     // The UI can pause a locally enrolled installation but cannot enroll a new one.
     internal static void SetPaused(string root, bool paused)
     {

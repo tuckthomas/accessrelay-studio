@@ -27,7 +27,11 @@ internal static class D3D11ComputeNative
     [UnmanagedFunctionPointer(CallingConvention.StdCall)] internal delegate void SetShader(nint self, nint shader, nint instances, uint count);
     [UnmanagedFunctionPointer(CallingConvention.StdCall)] internal delegate void Dispatch(nint self, uint x, uint y, uint z);
     [UnmanagedFunctionPointer(CallingConvention.StdCall)] internal delegate void CopyResource(nint self, nint destination, nint source);
+    [StructLayout(LayoutKind.Sequential)] internal struct Box { internal uint Left, Top, Front, Right, Bottom, Back; }
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)] internal delegate void CopyRegion(nint self, nint destination,
+        uint destinationIndex, uint x, uint y, uint z, nint source, uint sourceIndex, ref Box box);
     [UnmanagedFunctionPointer(CallingConvention.StdCall)] internal delegate void Update(nint self, nint destination, uint subresource, nint box, nint source, uint rowPitch, uint depthPitch);
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)] internal delegate void UpdateRegion(nint self, nint destination, uint subresource, ref Box box, nint source, uint rowPitch, uint depthPitch);
     [UnmanagedFunctionPointer(CallingConvention.StdCall)] internal delegate void ClearUint(nint self, nint view, [In] uint[] values);
     [UnmanagedFunctionPointer(CallingConvention.StdCall)] internal delegate int Map(nint self, nint resource, uint subresource, uint type, uint flags, out Mapped mapped);
     [UnmanagedFunctionPointer(CallingConvention.StdCall)] internal delegate void Unmap(nint self, nint resource, uint subresource);
@@ -72,7 +76,9 @@ internal static class D3D11ComputeNative
         finally { Marshal.FreeHGlobal(description); }
     }
 
-    internal static nint Compile(nint device, string source)
+    internal static nint Compile(nint device, string source) => CreateShader(device, CompileBytecode(source));
+
+    internal static byte[] CompileBytecode(string source)
     {
         byte[] bytes = System.Text.Encoding.UTF8.GetBytes(source); nint code = 0, errors = 0;
         try
@@ -84,10 +90,22 @@ internal static class D3D11ComputeNative
                     checked((int)Math.Min(Method<BlobSize>(errors, 4)(errors), 8192))) ?? "" : "";
                 throw new InvalidOperationException("The built-in RGB compute shader failed to compile: " + detail, Marshal.GetExceptionForHR(result));
             }
-            Marshal.ThrowExceptionForHR(Method<CreateComputeShader>(device, 18)(device, Method<BlobPointer>(code, 3)(code),
-                Method<BlobSize>(code, 4)(code), 0, out var shader));
-            return shader;
+            byte[] compiled = new byte[checked((int)Method<BlobSize>(code, 4)(code))];
+            Marshal.Copy(Method<BlobPointer>(code, 3)(code), compiled, 0, compiled.Length);
+            return compiled;
         }
         finally { Release(ref errors); Release(ref code); }
+    }
+
+    internal static nint CreateShader(nint device, byte[] compiled)
+    {
+        var pin = GCHandle.Alloc(compiled, GCHandleType.Pinned);
+        try
+        {
+            Marshal.ThrowExceptionForHR(Method<CreateComputeShader>(device, 18)(device, pin.AddrOfPinnedObject(),
+                (nuint)compiled.Length, 0, out var shader));
+            return shader;
+        }
+        finally { pin.Free(); }
     }
 }

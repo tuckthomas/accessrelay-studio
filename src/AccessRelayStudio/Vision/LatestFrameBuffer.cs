@@ -8,6 +8,7 @@ namespace EliteScriptStudio.Vision;
 internal sealed class LatestFrameBuffer : IDisposable
 {
     internal const int MaximumFrameBytes = 3840 * 2160 * 4;
+    internal delegate ulong TextureScanner(ref ICapturedFrameSurface? surface, nint buffer, int width, int height);
     private readonly object _gate = new();
     private readonly Slot[] _slots;
     private Slot? _pending;
@@ -27,10 +28,11 @@ internal sealed class LatestFrameBuffer : IDisposable
     internal void NoteDroppedFrame() => Interlocked.Increment(ref _dropped);
 
     internal bool PublishMapped(nint pixels, uint rowPitch, int width, int height,
-        long captureTicks, long sequence, long sourceGeneration, long? readbackStartedTicks = null, long? compositorTicks = null)
+        long captureTicks, long sequence, long sourceGeneration, long? readbackStartedTicks = null, long? compositorTicks = null,
+        TextureScanner? scan = null)
     {
         int stride = checked(width * 4), bytes = checked(stride * height);
-        if (width <= 0 || height <= 0 || bytes > MaximumFrameBytes || rowPitch < stride || pixels == 0)
+        if (width <= 0 || height <= 0 || bytes > MaximumFrameBytes || (scan == null && rowPitch < stride) || pixels == 0)
             throw new InvalidDataException("The capture frame has an unsupported size or row layout. Resize the source window to 4K or smaller.");
         if (readbackStartedTicks is { } begin && (begin <= 0 || begin > Stopwatch.GetTimestamp()))
             throw new InvalidDataException("Readback measurement must start on the current QPC timeline.");
@@ -61,28 +63,17 @@ internal sealed class LatestFrameBuffer : IDisposable
 
         try
         {
-            if (slot.Buffer.Length != bytes)
-                slot.Buffer = GC.AllocateUninitializedArray<byte>(bytes);
-            if (rowPitch == stride) Marshal.Copy(pixels, slot.Buffer, 0, bytes);
-            else for (int row = 0; row < height; row++)
-                Marshal.Copy(pixels + checked((nint)((long)row * rowPitch)), slot.Buffer, row * stride, stride);
-            // Sparse window-image fingerprint is a freeze hint, not proof that gameplay advanced.
-            ulong fingerprint = 14695981039346656037;
-            for (int row = 0; row < height; row += Math.Max(1, height / 36))
-                for (int column = 0; column < width; column += Math.Max(1, width / 64))
-                {
-                    int offset = row * stride + column * 4;
-                    fingerprint = unchecked((fingerprint ^ slot.Buffer[offset]) * 1099511628211);
-                    fingerprint = unchecked((fingerprint ^ slot.Buffer[offset + 1]) * 1099511628211);
-                    fingerprint = unchecked((fingerprint ^ slot.Buffer[offset + 2]) * 1099511628211);
-                }
+            slot.Classified = scan != null;
+            ulong fingerprint = scan != null
+                ? scan(ref slot.Surface, pixels, width, height)
+                : CopyPixels(slot, pixels, rowPitch, width, height, stride, bytes);
 
             lock (_gate)
             {
                 if (_disposed)
                 {
                     slot.State = SlotState.Free;
-                    slot.Buffer = [];
+                    slot.Clear();
                     return false;
                 }
                 if (_pending is { } previous)
@@ -106,9 +97,25 @@ internal sealed class LatestFrameBuffer : IDisposable
         }
         catch
         {
-            lock (_gate) slot.State = SlotState.Free;
+            lock (_gate) { slot.State = SlotState.Free; slot.Clear(); }
             throw;
         }
+    }
+
+    private static ulong CopyPixels(Slot slot, nint pixels, uint rowPitch, int width, int height, int stride, int bytes)
+    {
+        if (slot.Buffer.Length != bytes) slot.Buffer = GC.AllocateUninitializedArray<byte>(bytes);
+        if (rowPitch == stride) Marshal.Copy(pixels, slot.Buffer, 0, bytes);
+        else for (int row = 0; row < height; row++)
+            Marshal.Copy(pixels + checked((nint)((long)row * rowPitch)), slot.Buffer, row * stride, stride);
+        ulong fingerprint = 14695981039346656037;
+        for (int row = 0; row < height; row += Math.Max(1, height / 36))
+            for (int column = 0; column < width; column += Math.Max(1, width / 64))
+            {
+                int offset = row * stride + column * 4;
+                for (int c = 0; c < 3; c++) fingerprint = unchecked((fingerprint ^ slot.Buffer[offset + c]) * 1099511628211);
+            }
+        return fingerprint;
     }
 
     public bool TryAcquireLatest(out CapturedVisionFrame? frame)
@@ -122,8 +129,11 @@ internal sealed class LatestFrameBuffer : IDisposable
             }
             _pending = null;
             slot.State = SlotState.Leased;
-            frame = new(slot.Buffer, slot.Width, slot.Height, slot.CaptureTicks,
-                slot.Sequence, slot.Generation, slot.Release, slot.ReadbackMs, slot.CompositorTicks);
+            frame = slot.Classified
+                ? new(slot.Surface!, slot.Width, slot.Height, slot.CaptureTicks, slot.Sequence, slot.Generation, slot.Release,
+                    slot.CompositorTicks, slot.ReadbackMs)
+                : new(slot.Buffer, slot.Width, slot.Height, slot.CaptureTicks,
+                    slot.Sequence, slot.Generation, slot.Release, slot.ReadbackMs, slot.CompositorTicks);
             return true;
         }
     }
@@ -150,7 +160,7 @@ internal sealed class LatestFrameBuffer : IDisposable
                 if (slot.State is SlotState.Free or SlotState.Pending)
                 {
                     slot.State = SlotState.Free;
-                    slot.Buffer = [];
+                    slot.Clear();
                 }
         }
     }
@@ -161,7 +171,7 @@ internal sealed class LatestFrameBuffer : IDisposable
         {
             slot.State = SlotState.Free;
             if (_disposed)
-                slot.Buffer = [];
+                slot.Clear();
         }
     }
 
@@ -170,6 +180,9 @@ internal sealed class LatestFrameBuffer : IDisposable
     {
         internal Slot(LatestFrameBuffer owner) => Release = () => owner.Release(this);
         internal byte[] Buffer = [];
+        internal bool Classified;
+        internal ICapturedFrameSurface? Surface;
+        internal void Clear() { Buffer = []; (Surface as IDisposable)?.Dispose(); Surface = null; }
         internal SlotState State;
         internal int Width, Height;
         internal long CaptureTicks, Sequence, Generation;

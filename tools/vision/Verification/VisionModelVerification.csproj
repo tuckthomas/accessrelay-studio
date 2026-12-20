@@ -8,6 +8,7 @@
   <ItemGroup>
     <PackageReference Include="Microsoft.ML.OnnxRuntime.Managed" Version="1.31.1" />
     <Compile Include="../../../src/AccessRelayStudio/Vision/CapturedVisionFrame.cs" Link="Vision/CapturedVisionFrame.cs" />
+    <Compile Include="../../../src/AccessRelayStudio/Vision/ICapturedFrameSurface.cs" Link="Vision/ICapturedFrameSurface.cs" />
     <Compile Include="../../../src/AccessRelayStudio/Vision/LatestFrameBuffer.cs" Link="Vision/LatestFrameBuffer.cs" />
     <Compile Include="../../../src/AccessRelayStudio/Vision/FramePreprocessor.cs" Link="Vision/FramePreprocessor.cs" />
     <Compile Include="../../../src/AccessRelayStudio/Vision/RgbSamplingPlan.cs" Link="Vision/RgbSamplingPlan.cs" />

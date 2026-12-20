@@ -37,7 +37,7 @@ internal static class XboxColorConversionBenchmark
         finally { File.Delete(clip); }
     }
 
-    private static nint Parse(string description)
+    internal static nint Parse(string description)
     {
         nint pipeline = gst_parse_launch(description, out var error);
         if (error == 0 && pipeline != 0) return pipeline;
@@ -161,7 +161,7 @@ internal static class XboxColorConversionBenchmark
         }
     }
 
-    private static long Publish(LatestFrameBuffer pool, nint buffer, long start, int sequence, int width, int height)
+    internal static long Publish(LatestFrameBuffer pool, nint buffer, long start, int sequence, int width, int height)
     {
         nint meta = gst_buffer_get_video_meta(buffer), pixels;
         Map map; int stride;

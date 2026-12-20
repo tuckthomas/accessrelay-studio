@@ -223,6 +223,7 @@ internal sealed class XboxRemoteConnection : IXboxPlayback
                     {
                         static string Value(double? n) => n?.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture) ?? "unavailable";
                         var video = peer.TakeVideoInterval();
+                        Trace($"Decoder buffering: {peer.DecoderSequence}, {video.Buffering}.");
                         double? renderFps = stats.RenderedFrames is ulong rendered && lastRendered is ulong previous && rendered >= previous
                             ? (rendered - previous) / Stopwatch.GetElapsedTime(lastReport, sample).TotalSeconds : null;
                         lastRendered = stats.RenderedFrames;

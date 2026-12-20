@@ -41,6 +41,7 @@ try {
     $states = $initial, $staged, $first, $second, $untracked, $removed
     if (($states.Hash | Sort-Object -Unique).Count -ne $states.Count) { throw 'Missed a source change.' }
     Assert-Rejected { Assert-StudioUnchanged $source $untracked } 'changed during'
+    Assert-Rejected { Confirm-StudioRestart "StudioUpdate-100-$([guid]::NewGuid().ToString('N'))" 101 } 'original Studio window'
     Write-Host 'Verified committed, staged, unstaged, repeated, new and deleted inputs.'
 
     $app = 'AccessRelayStudio.exe'

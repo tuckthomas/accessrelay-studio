@@ -45,8 +45,17 @@ internal static class InstalledPluginVerification
         var empty = loader.Reload();
         Check(empty.Packs.IsEmpty && empty.Errors.IsEmpty && loader.Plugins.Count == 0, "An absent plugin exposed an implementation.");
         var imported = new GamePackLibrary(library).Import(Path.GetFullPath(manifest), CancellationToken.None);
+        const int futureContract = GamePackManifest.MaximumRuntimeContract + 1;
+        var future = imported.Manifest with { Runtime = imported.Manifest.Runtime! with { ContractVersion = futureContract } };
+        Check(!InstalledGamePlugins.Supports(future), "The loader accepted a newer runtime contract.");
+        try { future.Validate(); throw new Exception("An unsupported runtime contract was accepted."); }
+        catch (InvalidDataException error)
+        {
+            Check(error.Message.Contains($"contract {futureContract}") && error.Message.Contains($"up to {GamePackManifest.MaximumRuntimeContract}")
+                && error.Message.Contains("Update Studio in Settings"), "A newer runtime did not explain how to update Studio.");
+        }
         foreach (var invalid in new[] {
-            imported.Manifest with { Runtime = imported.Manifest.Runtime! with { ContractVersion = 11 } },
+            imported.Manifest with { Runtime = imported.Manifest.Runtime! with { ContractVersion = 0 } },
             imported.Manifest with { Runtime = imported.Manifest.Runtime! with { AuditEntry = null! } },
             imported.Manifest with { Runtime = imported.Manifest.Runtime! with { Assembly = "runtime/CON.dll" },
                 Assets = imported.Manifest.Assets.Select(a => a.Path == imported.Manifest.Runtime!.Assembly ? a with { Path = "runtime/CON.dll" } : a).ToImmutableArray() }

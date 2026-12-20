@@ -9,6 +9,12 @@ Starting with **1.9.0-beta.54**, the Windows x64 app checks for [published relea
 - Checks normally start within ten seconds of opening the workspace. Busy checks wait 15 seconds and try again. Network failures retry after 1, 2, 4, 8 and then 16 minutes while idle. After a successful check, the next one is due in six hours. An active task can interrupt a background download. The next check starts the download again.
 - Beta builds accept newer betas and stable releases. Stable builds accept newer stable releases. Pushing source code alone does not trigger a download.
 
+### Local builds
+
+If **Settings → Studio updates** shows **Local build**, save your work, stop active sessions and select **Update and restart Studio**. Studio checks the enrolled working folder on this PC, including staged edits, unstaged edits and new source files. It leaves Git and the update channel unchanged. It only restarts when files need replacing. If you start a session while the build runs, finish the session and try again.
+
+If an add-on requires a newer runtime contract, update Studio first, then retry the add-on in **Add-Ons**. The local source folder must already contain support for that contract.
+
 ### First installation and recovery
 
 Builds through **beta 53** need one manual upgrade. For an existing Windows installation with the [prerequisites](windows-setup.md) in place, download `AccessRelayStudio-win-x64.zip` from the Studio release and extract it into a new writable folder. Close the old app and open `AccessRelayStudio.exe` in the new folder. Keep the previous folder if it holds local add-ons or optional components. Point shortcuts to the new app. New PCs should use [Windows Setup](windows-setup.md) for prerequisites. The release ZIP is the application payload. The `.update` file is used by the updater.

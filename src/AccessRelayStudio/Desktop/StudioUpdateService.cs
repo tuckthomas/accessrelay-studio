@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.IO.Pipes;
 using System.Net.Http;
 using EliteScriptStudio.Updates;
 
@@ -15,6 +16,7 @@ internal sealed class StudioUpdateService : IDisposable
     private readonly DevelopmentFeed? _development;
     private readonly string? _commit;
     private string? _version, _pendingCommit;
+    private bool _localUpdating;
     internal bool Development => _development is not null;
     internal bool Paused { get; private set; }
     internal static readonly TimeSpan DevelopmentInterval = TimeSpan.FromMinutes(3);
@@ -42,7 +44,7 @@ internal sealed class StudioUpdateService : IDisposable
             if (mode == DevelopmentMode.Local)
             {
                 _phase = "local";
-                _message = "Studio uses builds from this PC.";
+                _message = "Save your work first. Studio restarts only if files need replacing.";
                 _commit = DevelopmentChannel.RevisionOf(_root);
                 return;
             }
@@ -67,8 +69,79 @@ internal sealed class StudioUpdateService : IDisposable
     internal object State() => new
     {
         phase = _phase, message = _message, version = _version, development = Development,
-        commit = _commit, paused = Paused
+        commit = _commit, paused = Paused, localUpdating = _localUpdating
     };
+
+    internal void StartLocalUpdate(Func<bool> idle, CancellationToken token)
+    {
+        if (_phase != "local") throw new InvalidOperationException("This installation does not use local builds.");
+        if (_localUpdating || token.IsCancellationRequested) return;
+        if (!idle()) { Set("local", LocalBusy); return; }
+        var start = LocalPublisher(DevelopmentChannel.LocalSource(_root), _root);
+        _localUpdating = true;
+        Set("local", "Checking local files and building any changes. Keep Studio idle until the update finishes.");
+        _ = RunLocalUpdateAsync(start, idle, token);
+    }
+
+    private const string LocalBusy = "Save your work and stop any active sessions before updating Studio. Then try again.";
+
+    internal static ProcessStartInfo LocalPublisher(string source, string install)
+    {
+        if (!Path.IsPathFullyQualified(source) || source.StartsWith(@"\\", StringComparison.Ordinal))
+            throw new InvalidOperationException("Studio needs a local source folder to build updates.");
+        var script = Path.Combine(Path.GetFullPath(source), "scripts", "Publish-Beta.ps1");
+        if (!File.Exists(script)) throw new FileNotFoundException("Studio couldn’t find the local build script. Check the enrolled source folder.");
+        for (string? path = script; path != null; path = Path.GetDirectoryName(path)) StudioRelease.RejectLink(path);
+        string shell = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "PowerShell", "7", "pwsh.exe");
+        if (!File.Exists(shell)) throw new FileNotFoundException("Install PowerShell 7.5 or newer to update this local build.");
+        var start = new ProcessStartInfo(shell)
+        {
+            WorkingDirectory = source, UseShellExecute = false, CreateNoWindow = true, WindowStyle = ProcessWindowStyle.Hidden,
+            ArgumentList = { "-NoProfile", "-NonInteractive", "-File", script, "-Local", "-SkipVirtualDeviceTests", "-InstallDirectory", install }
+        };
+        start.Environment["GIT_TERMINAL_PROMPT"] = "0";
+        return start;
+    }
+
+    private async Task RunLocalUpdateAsync(ProcessStartInfo start, Func<bool> idle, CancellationToken token)
+    {
+        string result;
+        try
+        {
+            result = await PublishLocalAsync(start, idle, token);
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { return; }
+        catch (Exception error)
+        {
+            Trace.TraceError("Local Studio update: {0}", error.GetType().Name);
+            result = "Studio couldn’t start or finish the local build. Check the local build tools and try again.";
+        }
+        _localUpdating = false;
+        if (!token.IsCancellationRequested) Set("local", result);
+    }
+
+    internal static async Task<string> PublishLocalAsync(ProcessStartInfo start, Func<bool> idle, CancellationToken token)
+    {
+        // Recheck on the window dispatcher just before replacement. Gameplay may have started during compilation.
+        string name = $"StudioUpdate-{Environment.ProcessId}-{Guid.NewGuid():N}";
+        using var restart = new NamedPipeServerStream(name, PipeDirection.Out, 1, PipeTransmissionMode.Byte,
+            PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+        start.Environment["STUDIO_LOCAL_RESTART_PIPE"] = name;
+        using var worker = Process.Start(start) ?? throw new IOException("Could not start the local publisher.");
+        var exited = worker.WaitForExitAsync(token);
+        var request = restart.WaitForConnectionAsync(token);
+        bool blocked = false;
+        if (await Task.WhenAny(exited, request) == request)
+        {
+            await request;
+            blocked = !idle();
+            await restart.WriteAsync(new byte[] { blocked ? (byte)0 : (byte)1 }, token);
+        }
+        await exited;
+        if (blocked) return LocalBusy;
+        return worker.ExitCode == 0 ? "Studio matches the saved source files on this PC."
+            : "The local update failed. Check the build with scripts/Publish-Beta.ps1 -Local in the Studio source folder.";
+    }
 
     internal void SetPaused(bool paused)
     {

@@ -2,13 +2,6 @@ using EliteScriptStudio.Core;
 
 namespace EliteScriptStudio.Vision;
 
-internal interface ICapturedFrameSurface
-{
-    byte[] ReadPixels();
-    long CpuReadbackBytes { get; }
-    double CpuReadbackMs { get; }
-}
-
 /// <summary>An exclusive lease over CPU or GPU BGRA8 pixels. GPU CPU-access is lazy and measured.
 /// CaptureTicks marks local source callback receipt before image copies, on the PC QPC clock.
 /// CompositorTicks preserves WGC's separate presentation metadata; neither is Xbox render time.</summary>
@@ -35,11 +28,12 @@ internal sealed class CapturedVisionFrame : IDisposable
     }
 
     internal CapturedVisionFrame(ICapturedFrameSurface surface, int width, int height, long captureTicks,
-        long sequence, long sourceGeneration, Action release, long? compositorTicks = null)
+        long sequence, long sourceGeneration, Action release, long? compositorTicks = null, double? captureReadbackMs = null)
     {
         _surface = surface; Width = width; Height = height; CaptureTicks = captureTicks;
         Sequence = sequence; SourceGeneration = sourceGeneration; _release = release;
         CompositorTicks = compositorTicks;
+        CaptureReadbackMs = captureReadbackMs;
     }
 
     public int Width { get; }

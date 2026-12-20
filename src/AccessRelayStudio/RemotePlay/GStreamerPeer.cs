@@ -31,6 +31,8 @@ internal sealed partial class GStreamerPeer : IDecodedVideoTrack, IXboxInputChan
     private readonly double[] _writeMs = new double[256];
     private bool _disposed;
     private Action<DecodedBgraFrame>? _frame;
+    private TryPublishTexture? _texture;
+    private bool? _classified;
     private Action? _ended;
     private XboxStreamControllerOutput? _writer;
     private OutputLease? _output;
@@ -69,7 +71,7 @@ internal sealed partial class GStreamerPeer : IDecodedVideoTrack, IXboxInputChan
         return true;
     }
 
-    private static string PlaybackPipeline(bool present, string conversion, bool compose)
+    private static string PlaybackPipeline(bool present, string conversion, string caps, bool compose)
     {
         string screen = compose
             ? "d3d12swapchainsink name=videoDisplay sync=true qos=false max-lateness=-1 processing-deadline=0 enable-last-sample=false"
@@ -82,7 +84,7 @@ internal sealed partial class GStreamerPeer : IDecodedVideoTrack, IXboxInputChan
             "rtph264depay name=videoInput request-keyframe=true wait-for-keyframe=true ! video/x-h264,alignment=au ! " +
             "h264parse ! video/x-h264,alignment=au ! identity name=beforedecode ! decodebin ! identity name=afterdecode ! tee name=video " +
             "video. ! queue leaky=downstream max-size-buffers=1 ! valve name=observation drop=true drop-mode=forward-sticky-events ! " +
-            conversion + " ! video/x-raw,format=BGRA ! appsink name=frames max-buffers=1 drop=true sync=false async=false " +
+            $"{conversion} ! {caps} ! appsink name=frames max-buffers=1 drop=true sync=false async=false " +
             // Pace only the display. A two-frame queue absorbs a short burst without backing up capture.
             $"video. ! queue name=displayQueue leaky=downstream max-size-buffers=2 max-size-bytes=0 max-size-time=0 ! videoconvert ! {screen} " +
             $"rtpopusdepay name=audioInput ! {opus} ! identity name=decodedAudio signal-handoffs=false ! audioconvert ! audioresample ! volume name=playerVolume ! {audio} name=speakers sync=false";
@@ -167,7 +169,11 @@ internal sealed partial class GStreamerPeer : IDecodedVideoTrack, IXboxInputChan
             }
             finally { g_free(name); }
         };
-        _beforeDecode = (_, buffer, _) => _stats.Frame(buffer, false);
+        _beforeDecode = (_, buffer, _) =>
+        {
+            _stats.Frame(buffer, false);
+            _headers.Observe(_before, buffer);
+        };
         _afterDecode = (_, buffer, _) => { _stats.Frame(buffer, true); timing?.Video(buffer); };
         _messageHandler = (_, text, _) =>
         {
@@ -183,9 +189,9 @@ internal sealed partial class GStreamerPeer : IDecodedVideoTrack, IXboxInputChan
         };
         try
         {
-            string conversion = XboxObservationConversion.Select(forceCpu, trace, out _gpuColorRoute);
+            string conversion = XboxObservationConversion.Select(forceCpu, trace, out _gpuColorRoute, out var caps);
             timing?.Mark("conversion");
-            _pipeline = gst_parse_launch(PlaybackPipeline(present, conversion, compose), out var error);
+            _pipeline = gst_parse_launch(PlaybackPipeline(present, conversion, caps, compose), out var error);
             timing?.Mark("parsed");
             if (error != 0 || _pipeline == 0) throw Error(error, "GStreamer requires WebRTC, NICE, H.264, Opus, playback and app plugins. Install its complete x64 runtime.");
             _elementHandler = ConnectElement(_pipeline, "deep-element-added", _elementAdded, 0, 0, 0);
@@ -641,6 +647,8 @@ internal sealed partial class GStreamerPeer : IDecodedVideoTrack, IXboxInputChan
     private DirectStreamMetrics? _latest;
     public DirectStreamMetrics? LatestTelemetry => Volatile.Read(ref _latest);
     internal XboxStatsCollector.VideoInterval TakeVideoInterval() => _stats.TakeVideoInterval();
+    private readonly GStreamerH264Headers _headers = new();
+    internal string DecoderSequence => _headers.Description;
     internal long TakeDisplayOverruns() => Interlocked.Exchange(ref _displayOverruns, 0);
     internal XboxTransportStats ReadStats(CancellationToken ct)
     {
@@ -729,9 +737,22 @@ internal sealed partial class GStreamerPeer : IDecodedVideoTrack, IXboxInputChan
             _stats.Dimensions(w, h);
             var buffer = gst_sample_get_buffer(sample);
             Action<DecodedBgraFrame>? callback;
-            lock (_gate) callback = _frame;
+            TryPublishTexture? texture;
+            lock (_gate) { callback = _frame; texture = _texture; }
             if (callback is null) return;
             long? receipt = _stats.DecoderTimestamp(buffer);
+            if (texture is not null)
+            {
+                bool classified = gst_caps_features_contains(gst_caps_get_features(gst_sample_get_caps(sample), 0), "memory:D3D11Memory") != 0 &&
+                    texture(buffer, w, h, receipt);
+                if (classified != _classified)
+                {
+                    _classified = classified;
+                    _trace?.Invoke(classified ? "Vision using GPU color classification and region readback."
+                        : "Vision using full-frame CPU analysis.");
+                }
+                if (classified) return;
+            }
             nint meta = gst_buffer_get_video_meta(buffer), pixels;
             Map map;
             int stride;
@@ -762,12 +783,18 @@ internal sealed partial class GStreamerPeer : IDecodedVideoTrack, IXboxInputChan
     }
 
     public IDisposable Subscribe(Action<DecodedBgraFrame> frame, Action ended)
+        => SubscribeCore(frame, ended, null);
+
+    public IDisposable SubscribeTextures(Action<DecodedBgraFrame> frame, Action ended, TryPublishTexture onTexture)
+        => SubscribeCore(frame, ended, onTexture);
+
+    private IDisposable SubscribeCore(Action<DecodedBgraFrame> frame, Action ended, TryPublishTexture? texture)
     {
         lock (_gate)
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
             if (_frame is not null) throw new InvalidOperationException("An Xbox observation is already active.");
-            _frame = frame; _ended = ended;
+            _frame = frame; _ended = ended; _texture = texture; _classified = null;
             gst_util_set_object_arg(_observationValve, "drop", "false");
             return new Subscription(this, frame);
         }
@@ -779,7 +806,7 @@ internal sealed partial class GStreamerPeer : IDecodedVideoTrack, IXboxInputChan
             lock (owner._gate) if (owner._frame == frame)
             {
                 gst_util_set_object_arg(owner._observationValve, "drop", "true");
-                owner._frame = null; owner._ended = null;
+                owner._frame = null; owner._ended = null; owner._texture = null;
             }
         }
     }
@@ -794,7 +821,7 @@ internal sealed partial class GStreamerPeer : IDecodedVideoTrack, IXboxInputChan
             if (_disposed) return;
             ReleaseGuide();
             _output?.Dispose(); _disposed = true;
-            ended = _ended; _frame = null; _ended = null;
+            ended = _ended; _frame = null; _ended = null; _texture = null;
         }
         ended?.Invoke();
         if (_pipeline != 0) gst_element_set_state(_pipeline, 1);

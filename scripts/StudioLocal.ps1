@@ -274,7 +274,20 @@ function Start-InstalledStudio([string]$Install) {
     throw "The installed Studio app did not reopen normally. Check $Install."
 }
 
-function Install-StudioPayload([string]$Install, [string]$Stage, [string]$Work, $Payload, [scriptblock]$Verify) {
+function Confirm-StudioRestart([string]$Pipe, [int]$ProcessId) {
+    if ($Pipe -cnotmatch "^StudioUpdate-$ProcessId-[0-9a-f]{32}$") {
+        throw 'The original Studio window has closed. Leave the new session running.'
+    }
+    $client = [IO.Pipes.NamedPipeClientStream]::new('.', $Pipe, 'In', 'Asynchronous')
+    try {
+        $client.Connect(5000)
+        $reply = [byte[]]::new(1)
+        $read = $client.ReadAsync($reply, 0, 1).WaitAsync([TimeSpan]::FromSeconds(5)).GetAwaiter().GetResult()
+        if ($read -ne 1 -or $reply[0] -ne 1) { throw 'Studio is busy. No installed files were changed.' }
+    } finally { $client.Dispose() }
+}
+
+function Install-StudioPayload([string]$Install, [string]$Stage, [string]$Work, $Payload, [scriptblock]$Verify, [string]$RestartPipe) {
     # Prepare replacements on the target volume before asking the app to close.
     $names = @($Payload.Changes.Keys | Sort-Object {
         if ($_ -eq 'AccessRelayStudio.exe') { 2 } elseif ($_ -eq 'DesktopUi\index.html') { 1 } else { 0 }
@@ -299,6 +312,7 @@ function Install-StudioPayload([string]$Install, [string]$Stage, [string]$Work, 
             if ($apps.Count) {
                 $app = $apps[0]
                 $null = $app.Handle
+                if ($RestartPipe) { Confirm-StudioRestart $RestartPipe $app.Id }
                 if (!$app.CloseMainWindow() -or !$app.WaitForExit(30000)) {
                     throw 'Studio did not close normally. No installed files were changed.'
                 }

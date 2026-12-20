@@ -12,6 +12,10 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+# Only the in-app publisher may ask the requesting Studio window to restart.
+# Do not pass this one-time request to build tools or the replacement app.
+$restartPipe = $env:STUDIO_LOCAL_RESTART_PIPE
+$env:STUDIO_LOCAL_RESTART_PIPE = $null
 . (Join-Path $PSScriptRoot 'StudioLocal.ps1')
 $enrollment = Get-StudioLocalEnrollment
 if (!$enrollment) {
@@ -62,18 +66,19 @@ function Remove-StudioScratch([string]$Parent, [string]$Path) {
 
 function Build-StudioPackage([string]$Stage, [string]$Build) {
     $viewer = Join-Path $project 'Viewer'
+    $pnpmScript = Join-Path $PSScriptRoot 'Invoke-StudioPnpm.ps1'
     $previous = $env:STUDIO_LOCAL_STAGE
     try {
         $env:STUDIO_LOCAL_STAGE = '1'
         foreach ($folder in (Join-Path $project 'DesktopUi'), $viewer) {
-            & pnpm --dir $folder install --frozen-lockfile
+            & $pnpmScript --dir $folder install --frozen-lockfile
             if ($LASTEXITCODE) { throw "Cannot restore dependencies in $folder." }
         }
         & (Join-Path $PSScriptRoot 'Build-DesktopUi.ps1')
         # Vite must finish before MSBuild evaluates the bundle glob. Never reuse intermediate assemblies.
         & dotnet publish (Join-Path $project 'AccessRelayStudio.csproj') -c Release --artifacts-path $Build -o $Stage -v:minimal -p:StudioLocalStage=true -p:RequireVirtualMicrophone=false
         if ($LASTEXITCODE) { throw 'The local Studio publish failed.' }
-        & pnpm --dir $viewer run bundle "--outfile=$(Join-Path $Stage 'Scene/Viewer/viewer.bundle.js')"
+        & $pnpmScript --dir $viewer run bundle "--outfile=$(Join-Path $Stage 'Scene/Viewer/viewer.bundle.js')"
         if ($LASTEXITCODE) { throw 'The controller viewer build failed.' }
         if ([IO.File]::Exists((Join-Path $install 'VirtualController/AccessRelay.VirtualXboxHost.exe')) -or
             [IO.File]::Exists((Join-Path $install 'VirtualMicrophone/AccessRelay.VirtualMicHost.exe')) -or
@@ -115,7 +120,7 @@ function Publish-StudioWorkingTree($State, [int]$Attempt) {
             Assert-StudioFiles $install $payload.Files $interface
             Assert-StudioUnchanged $source $state
             Assert-StudioTarget (Get-StudioLocalEnrollment) $source $install @()
-        }
+        } -RestartPipe $restartPipe
         $record = [ordered]@{
             Source = $source; Install = $install; Commit = $state.Commit; Hash = $state.Hash
             UpdatedUtc = [datetime]::UtcNow; Files = $payload.Files

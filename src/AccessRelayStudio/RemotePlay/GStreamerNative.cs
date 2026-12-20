@@ -9,6 +9,7 @@ namespace EliteScriptStudio.RemotePlay;
 internal static class GStreamerNative
 {
     private const string Gst = "relay:gst", Sdp = "relay:sdp", Web = "relay:webrtc", App = "relay:app", Video = "relay:video", GLib = "relay:glib", Obj = "relay:object";
+    private const string D3D11 = "relay:d3d11";
     private static string? _windowsBin;
     private static readonly Lazy<bool> Initialized = new(() =>
     {
@@ -34,7 +35,7 @@ internal static class GStreamerNative
     private static nint Resolve(string library, Assembly assembly, DllImportSearchPath? search)
     {
         string? stem = library switch { Gst => "gstreamer-1.0", Web => "gstwebrtc-1.0", Sdp => "gstsdp-1.0",
-            App => "gstapp-1.0", Video => "gstvideo-1.0", GLib => "glib-2.0", Obj => "gobject-2.0", _ => null };
+            App => "gstapp-1.0", Video => "gstvideo-1.0", D3D11 => "gstd3d11-1.0", GLib => "glib-2.0", Obj => "gobject-2.0", _ => null };
         if (stem is null) return 0;
         if (!OperatingSystem.IsWindows()) return NativeLibrary.Load("lib" + stem + ".so.0");
         return NativeLibrary.Load(Path.Combine(_windowsBin!, stem + "-0.dll"), assembly,
@@ -126,12 +127,23 @@ internal static class GStreamerNative
     [DllImport(Gst)] internal static extern void gst_promise_interrupt(nint promise);
     [DllImport(Gst)] internal static extern nint gst_promise_get_reply(nint promise);
     [DllImport(Gst)] internal static extern nint gst_sample_get_buffer(nint sample);
+    [DllImport(Gst)] internal static extern nint gst_buffer_get_type();
+    [DllImport(Gst)] internal static extern uint gst_buffer_get_flags(nint buffer);
+    [DllImport(Gst)] internal static extern nint gst_buffer_peek_memory(nint buffer, uint index);
+    [DllImport(D3D11)] internal static extern int gst_is_d3d11_memory(nint memory);
+    [DllImport(D3D11)] internal static extern int gst_d3d11_memory_get_texture_desc(nint memory, out Vision.D3D11ComputeNative.TextureDescription description);
+    [DllImport(D3D11)] internal static extern uint gst_d3d11_memory_get_subresource_index(nint memory);
+    [DllImport(D3D11)] internal static extern nint gst_d3d11_device_get_device_handle(nint device);
+    [DllImport(D3D11)] internal static extern nint gst_d3d11_device_get_device_context_handle(nint device);
+    [DllImport(D3D11)] internal static extern void gst_d3d11_device_lock(nint device);
+    [DllImport(D3D11)] internal static extern void gst_d3d11_device_unlock(nint device);
     [DllImport(Gst)] internal static extern nint gst_buffer_new_allocate(nint allocator, nuint size, nint parameters);
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)] internal delegate void ReleaseBuffer(nint handle);
     [DllImport(Gst)] internal static extern nint gst_buffer_new_wrapped_full(uint flags, nint data, nuint maxSize,
         nuint offset, nuint size, nint handle, ReleaseBuffer notify);
     [DllImport(Gst)] internal static extern nuint gst_buffer_fill(nint buffer, nuint offset, in byte data, nuint size);
     [DllImport(App)] internal static extern int gst_app_src_push_buffer(nint source, nint buffer);
+    [DllImport(App)] internal static extern int gst_app_src_push_sample(nint source, nint sample);
     [DllImport(App)] internal static extern int gst_app_src_end_of_stream(nint source);
     [DllImport(Gst)] internal static extern nint gst_sample_get_caps(nint sample);
     [DllImport(Gst)] internal static extern int gst_buffer_map(nint buffer, out Map map, int flags);

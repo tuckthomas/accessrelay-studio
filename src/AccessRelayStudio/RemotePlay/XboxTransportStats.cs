@@ -24,10 +24,17 @@ internal sealed record XboxTransportStats(long Timestamp, double? RttMs, double?
 
 internal sealed class XboxStatsCollector
 {
-    internal readonly record struct VideoInterval(double Fps, double? MaxGapMs, double? LossPercent, long? Lost, double? Mbps);
+    internal readonly record struct VideoInterval(double Fps, double? MaxGapMs, double? LossPercent, long? Lost, double? Mbps,
+        long SameInput, long NextInput, long LaterInput, long Unmatched, double? NextGapMs, double? AfterNextMs)
+    {
+        internal string Buffering => $"later inputs at output 0={SameInput}, 1={NextInput}, 2+={LaterInput}, unmatched={Unmatched}" +
+            (NextInput > 0 ? FormattableString.Invariant($", mean time to next input {NextGapMs:0.000} ms, mean output after next input {AfterNextMs:0.000} ms") : "");
+    }
 
     private readonly object _gate = new();
-    private readonly Dictionary<long,long> _decoderInput = [], _decoderOutput = [];
+    private readonly Dictionary<long,(long At, long Ordinal)> _decoderInput = [];
+    private readonly Dictionary<long,long> _decoderOutput = [];
+    private long _inputOrdinal, _lastInputAt, _sameInput, _nextInput, _laterInput, _nextGapTicks, _afterNextTicks;
     internal long? DecoderTimestamp(nint buffer)
     {
         long pts = PresentationTimestamp(buffer);
@@ -99,9 +106,11 @@ internal sealed class XboxStatsCollector
     private static readonly int PtsOffset = checked((int)Marshal.OffsetOf<BufferPrefix>(nameof(BufferPrefix.Pts)));
     internal static long PresentationTimestamp(nint buffer) => Marshal.ReadInt64(buffer, PtsOffset);
 
-    internal void Frame(nint buffer, bool decoded)
+    internal void Frame(nint buffer, bool decoded) =>
+        FrameAt(PresentationTimestamp(buffer), decoded, Stopwatch.GetTimestamp());
+
+    internal void FrameAt(long pts, bool decoded, long now)
     {
-        long pts = PresentationTimestamp(buffer), now = Stopwatch.GetTimestamp();
         lock (_gate)
         {
             if (decoded)
@@ -111,18 +120,33 @@ internal sealed class XboxStatsCollector
                 if (_lastDecodedAt != 0) _maxGap = Math.Max(_maxGap, now - _lastDecodedAt);
                 Volatile.Write(ref _lastDecodedAt, now);
             }
+            else { _lastInputAt = now; _inputOrdinal++; }
             if (pts == -1) return;
             if (decoded)
             {
                 if (_decoderOutput.Count >= 128) _decoderOutput.Clear();
                 _decoderOutput[pts] = now;
-                if (_decoderInput.Remove(pts, out long start))
-                { _paired++; _decodeMs += Stopwatch.GetElapsedTime(start, now).TotalMilliseconds; }
+                if (_decoderInput.Remove(pts, out var input) && input.Ordinal > 0 && now >= input.At)
+                {
+                    _paired++;
+                    _decodeMs += Stopwatch.GetElapsedTime(input.At, now).TotalMilliseconds;
+                    // Input order and PTS pairing are independent. Keep these counters
+                    // across one-second UI samples, including pairs spanning a boundary.
+                    if (_inputOrdinal == input.Ordinal) _sameInput++;
+                    else if (_inputOrdinal == input.Ordinal + 1 && _lastInputAt >= input.At && _lastInputAt <= now)
+                    {
+                        _nextInput++;
+                        _nextGapTicks += _lastInputAt - input.At;
+                        _afterNextTicks += now - _lastInputAt;
+                    }
+                    else if (_lastInputAt <= now) _laterInput++;
+                }
             }
             else
             {
                 if (_decoderInput.Count >= 128) _decoderInput.Clear();
-                _decoderInput[pts] = now;
+                // A repeated outstanding timestamp cannot identify either picture.
+                if (!_decoderInput.TryAdd(pts, (now, _inputOrdinal))) _decoderInput[pts] = default;
             }
         }
     }
@@ -139,7 +163,11 @@ internal sealed class XboxStatsCollector
                 _maxGap > 0 ? _maxGap * 1000d / Stopwatch.Frequency : null,
                 _intervalPackets > 0 ? 100 * _intervalLost / _intervalPackets : null,
                 _intervalPackets > 0 ? (long)_intervalLost : null,
-                _byteSeconds > 0 ? _intervalBytes * 8 / _byteSeconds / 1e6 : null);
+                _byteSeconds > 0 ? _intervalBytes * 8 / _byteSeconds / 1e6 : null,
+                _sameInput, _nextInput, _laterInput, _intervalFrames - _sameInput - _nextInput - _laterInput,
+                _nextInput > 0 ? _nextGapTicks * 1000d / Stopwatch.Frequency / _nextInput : null,
+                _nextInput > 0 ? _afterNextTicks * 1000d / Stopwatch.Frequency / _nextInput : null);
+            _sameInput = _nextInput = _laterInput = _nextGapTicks = _afterNextTicks = 0;
             _intervalStart = now;
             _intervalFrames = _maxGap = 0;
             _intervalPackets = _intervalLost = _intervalBytes = _byteSeconds = 0;

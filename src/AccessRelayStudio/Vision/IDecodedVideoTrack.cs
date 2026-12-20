@@ -3,9 +3,14 @@ namespace EliteScriptStudio.Vision;
 /// <summary>The decoder owns the mapped BGRA memory until the synchronous callback returns.</summary>
 internal readonly record struct DecodedBgraFrame(nint Pixels, int ByteLength, int RowPitch, int Width, int Height, long? DecoderReceiptTicks = null);
 
+// The subscriber must copy while the sample is valid. False requests the same frame on the CPU.
+internal delegate bool TryPublishTexture(nint buffer, int width, int height, long? receipt);
+
 internal interface IDecodedVideoTrack
 {
     // An observation owns only its subscription. A new connection supplies a new track.
     EliteScriptStudio.Core.DirectStreamMetrics? LatestTelemetry => null;
     IDisposable Subscribe(Action<DecodedBgraFrame> onFrame, Action onEnded);
+    IDisposable SubscribeTextures(Action<DecodedBgraFrame> onFrame, Action onEnded, TryPublishTexture onTexture)
+        => Subscribe(onFrame, onEnded);
 }

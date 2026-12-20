@@ -109,7 +109,33 @@ check time. **Cancel** stops a pending check.
 
 ## Interpret the numbers
 
-Direct playback requests 1920 × 1080. Studio displays the actual decoded dimensions and updates statistics about once per second. The attempt diagnostics record the decoder’s factory name. On compatible Windows GPUs, video stays in Direct3D memory for display. Starting an observation opens a separate branch that supplies full-resolution BGRA frames to vision, preview and recording. The D3D12 conversion path converts before download. The CPU path converts in system memory. Windows audio uses the default output device with low-latency WASAPI settings. The internal preview has its own refresh cadence.
+Direct playback requests 1920 × 1080. Studio displays the actual decoded dimensions and updates statistics about once per second. The attempt diagnostics record the decoder’s factory name. On compatible Windows GPUs, video stays in Direct3D memory for display. Starting an observation opens a separate branch for vision, preview and recording. Windows audio uses the default output device with low-latency WASAPI settings. The internal preview has its own refresh cadence.
+
+With **Automatic** color conversion, Studio probes conversion, texture access, compute and partial readback before connecting. On a compatible D3D12 NV12 stream, a predictor using runtime contract 11 can classify colors across the full image on the GPU. Studio returns four bits per pixel plus a small sample for detecting frozen video. The predictor selects regions for original BGRA detail. Studio combines overlapping requests, reads additional pixels on demand and can fetch the rest of the frame for preview or recording. This works on compatible Direct3D devices without a vendor check. The predictor receives ordinary BGRA frames when the capability check fails or when **CPU** is selected. Window capture follows its own path.
+
+### Checking decoder buffering during play
+
+After ten seconds of video, look for `Decoder buffering` in `Run/Diagnostics/XboxRemotePlay.log`. Studio reads the H.264 sequence parameters and counts how many later compressed pictures have arrived when a decoded picture leaves the decoder. It pairs pictures by presentation timestamp. Only the numeric fields and aggregate timing counts go into the log. This works without recording a diagnostic clip.
+
+* A high count in `0` means pictures usually leave before the next input arrives.
+* A high count in `1` and a short mean time after the next input are evidence of a one-picture delay. At 60 FPS that can account for about 16.7 ms. Check whether the stream also declares `max_num_reorder_frames=0` and `max_dec_frame_buffering=1`. The header values alone do not establish the cause.
+* `2+` includes longer waits or reordering. `unmatched` counts outputs that could not be paired reliably. An unavailable or unspecified header field is unknown.
+
+The probe leaves the stream and decoder settings unchanged. It measures the time between software callbacks and cannot isolate time spent by the hardware decoder.
+
+### Offline decoder comparison
+
+On an NVIDIA machine with the GStreamer encoders and decoders installed, run `dotnet run --project src/AccessRelayStudio/WindowsVerification -c Release -- --xbox-decoder-benchmark`. The benchmark replays one 240-frame H.264 test card at 2560 × 1440 and 60 FPS, with no B-frames. Each route runs three times in rotating order, dropping the first 60 samples per pass from latency statistics. Presentation timestamps pair input, decoded output and publication. The display branch uses an offscreen sink. No network, console, controller or game is involved.
+
+| RTX 2070, GStreamer 1.26.10 | Decoder median | Input to Vision publication, median / p95 | Delivered including warmup |
+| --- | ---: | ---: | ---: |
+| Automatic (D3D12), full BGRA | 3.46 ms | 7.95 / 9.42 ms | 718/720 |
+| D3D12, full BGRA | 3.43 ms | 7.93 / 8.93 ms | 720/720 |
+| NVIDIA with `max-display-delay=0`, full BGRA | 3.47 ms | 7.96 / 9.22 ms | 720/720 |
+| D3D11 with CPU conversion, full BGRA | 0.29 ms | 13.90 / 14.92 ms | 711/720 |
+| Automatic (D3D12), GPU color mask | 3.40 ms | 4.89 / 6.20 ms | 705/720 |
+
+Every route published all 540 timed frames. A decoded surface may still require synchronization before its pixels are usable. The mask measurement ends before the predictor requests detail pixels or evaluates geometry. These timings exclude live transport, display and game response. Use `--xbox-gpu-regions` to check the mask, exact pixels, preview and fallback against a full download.
 
 On supported Windows systems, Studio attaches a Direct3D 12 swap chain beneath the player controls. It uses the video’s native dimensions and scales the picture to fit the window while preserving its aspect ratio. If the runtime or graphics adapter cannot create or attach the swap chain, Studio uses the native window renderer. This decision happens before Studio opens a console session.
 

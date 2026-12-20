@@ -68,11 +68,19 @@ export function SettingsPage({ state, command, openSwitchNavigation }: PageProps
     </div>
     <AssistantPanel initial={state.assistant} command={command} />
     <DiagnosticsPanel command={command} />
-    {updates?.phase === 'local' ? <Card title="Studio updates" description={updates.message}>
-      <KeyValueList items={[
-        { label: 'Update channel', value: 'Local build' },
-        { label: 'Installed commit', value: updates.commit?.slice(0, 9) || 'Local changes', mono: true },
-      ]} />
+    {updates?.phase === 'local' ? <Card title="Studio updates" description="Builds from the source files saved on this PC, including uncommitted changes.">
+      <div className="stack">
+        <KeyValueList items={[
+          { label: 'Update channel', value: 'Local build' },
+          { label: 'Installed commit', value: updates.commit?.slice(0, 9) || 'Local changes', mono: true },
+        ]} />
+        <StatusText live>{updates.message}</StatusText>
+        <div className="row">
+          <Button busy={updates.localUpdating} onClick={() => void command('updateLocalStudio').catch(() => {})}>
+            {!updates.localUpdating && <Icon name="refresh" size={16} />}Update and restart Studio
+          </Button>
+        </div>
+      </div>
     </Card> : updates && <Card title="Studio updates" description={updates.development
       ? 'This installation follows successful builds from main. Studio verifies each build with GitHub and installs it when you close the app.'
       : 'Studio checks for signed Windows releases automatically. Updates install after you close Studio.'}>

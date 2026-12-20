@@ -22,20 +22,6 @@ internal sealed class VisionPreview(byte[] pixels, int width, int height, int st
     public VisionRegionObservation? Tracking { get; } = tracking;
     public VisionSignalObservation? Signal { get; } = signal;
     public int Length => checked(Stride * Height);
-    private static CapturedCropFrame? SliceCrop(CapturedVisionFrame frame, VisionCrop crop)
-    {
-        if (frame.Width <= 0 || frame.Height <= 0) return null;
-        int x0 = Math.Clamp((int)Math.Floor(crop.Left * frame.Width), 0, frame.Width - 1);
-        int y0 = Math.Clamp((int)Math.Floor(crop.Top * frame.Height), 0, frame.Height - 1);
-        int x1 = Math.Clamp((int)Math.Ceiling((crop.Left + crop.Width) * frame.Width), x0 + 1, frame.Width);
-        int y1 = Math.Clamp((int)Math.Ceiling((crop.Top + crop.Height) * frame.Height), y0 + 1, frame.Height);
-        int cw = x1 - x0, ch = y1 - y0, cStride = cw * 4;
-        byte[] pixels = new byte[checked(cStride * ch)];
-        var src = frame.Pixels.Span;
-        for (int y = 0; y < ch; y++)
-            src.Slice((y0 + y) * frame.Stride + x0 * 4, cStride).CopyTo(pixels.AsSpan(y * cStride, cStride));
-        return new(pixels, cw, ch, cStride, frame.CaptureTicks);
-    }
 
     public void Dispose() => ArrayPool<byte>.Shared.Return(Pixels);
 }
@@ -188,7 +174,8 @@ internal sealed class VisionSession : IDisposable
 
     internal void StartDirect(IDecodedVideoTrack track, VisionSettings settings, bool loadModel = true,
         IVisionRegionTracker? regionTracker = null, IVisionLivePredictor? predictor = null) =>
-        Start(() => new DecodedStreamCapture(track), "Waiting for Xbox video…", settings, loadModel, regionTracker, predictor);
+        Start(() => new DecodedStreamCapture(track, (predictor as IVisionClassifiedPredictor)?.ColorRules),
+            "Waiting for Xbox video…", settings, loadModel, regionTracker, predictor);
 
     private void Start(Func<IVisionFrameSource> openSource, string startingMessage, VisionSettings settings, bool loadModel,
         IVisionRegionTracker? regionTracker, IVisionLivePredictor? predictor)
@@ -421,8 +408,11 @@ internal sealed class VisionSession : IDisposable
                         if (predictor is not null && (fresh || gapTiming is null))
                         {
                             var context = signalContext.Value;
-                            var signal = predictor.Observe(frame.Pixels.Span, frame.Width, frame.Height, frame.Stride,
-                                frame.Sequence, frame.SourceGeneration, frame.CaptureTicks, context);
+                            var signal = predictor is IVisionClassifiedPredictor accelerated && frame.Surface is IVisionClassifiedFrame classified
+                                ? accelerated.ObserveClassified(classified, frame.Width, frame.Height, frame.Sequence,
+                                    frame.SourceGeneration, frame.CaptureTicks, context)
+                                : predictor.Observe(frame.Pixels.Span, frame.Width, frame.Height, frame.Stride,
+                                    frame.Sequence, frame.SourceGeneration, frame.CaptureTicks, context);
                             Volatile.Write(ref _signal, signal); modelMessage = predictor.Status;
                             if (context.ShotToken != 0 && signal.ForecastLimit is { } limit)
                                 _runtime.NoteVisionForecastLimit(context.SessionGeneration, context.ShotToken, limit);
@@ -792,6 +782,11 @@ internal sealed class VisionSession : IDisposable
         int y1 = Math.Clamp((int)Math.Ceiling((crop.Top + crop.Height) * frame.Height), y0 + 1, frame.Height);
         int cw = x1 - x0, ch = y1 - y0, cStride = cw * 4;
         byte[] pixels = new byte[checked(cStride * ch)];
+        if (frame.Surface is D3D11ClassifiedSurface gpu)
+        {
+            gpu.CopyCrop(x0, y0, cw, ch, pixels);
+            return new(pixels, cw, ch, cStride, frame.CaptureTicks);
+        }
         var src = frame.Pixels.Span;
         for (int y = 0; y < ch; y++)
             src.Slice((y0 + y) * frame.Stride + x0 * 4, cStride).CopyTo(pixels.AsSpan(y * cStride, cStride));

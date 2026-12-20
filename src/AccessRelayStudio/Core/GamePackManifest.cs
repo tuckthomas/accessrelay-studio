@@ -49,6 +49,8 @@ public sealed record GamePackReference(string Id, string Version, string Manifes
 }
 public sealed record GamePackManifest
 {
+    internal const int MaximumRuntimeContract = 12;
+
     public int SchemaVersion { get; init; } = 1;
     public int ApiVersion { get; init; } = 1;
     public string Id { get; init; } = "";
@@ -117,7 +119,9 @@ public sealed record GamePackManifest
             || Assets.Count(asset => asset.Kind == GamePackAssetKind.CaptureModel) > 8
             || (VisionAdapter == "none" && Assets.Any(asset => asset.Kind is GamePackAssetKind.Model or GamePackAssetKind.VisionManifest or GamePackAssetKind.CaptureModel)))
             throw new InvalidDataException("Game pack exceeds resource limits or supplies models without a vision adapter.");
-        if (Runtime is { } runtime && (runtime.ContractVersion is < 1 or > 10 || !Text(runtime.Factory, 240)
+        if (Runtime is { ContractVersion: > MaximumRuntimeContract } newer)
+            throw new InvalidDataException($"This add-on needs runtime contract {newer.ContractVersion}. This version of Studio supports up to {MaximumRuntimeContract}. Update Studio in Settings, then try again.");
+        if (Runtime is { } runtime && (runtime.ContractVersion < 1 || !Text(runtime.Factory, 240)
             || runtime.Factory.Split('.').Any(part => part.Length == 0 || !part.All(c => char.IsAsciiLetterOrDigit(c) || c == '_'))
             || !Assets.Any(a => a.Kind == GamePackAssetKind.Runtime && a.Path == runtime.Assembly)
             || !Assets.Any(a => a.Kind == GamePackAssetKind.Ui && a.Path == runtime.UiEntry)

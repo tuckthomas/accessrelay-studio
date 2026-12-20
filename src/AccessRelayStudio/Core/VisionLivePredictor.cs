@@ -154,6 +154,13 @@ public interface IVisionLivePredictor : IDisposable
     void Reset();
 }
 
+public interface IVisionClassifiedPredictor : IVisionLivePredictor
+{
+    VisionColorRules ColorRules { get; }
+    VisionSignalObservation ObserveClassified(IVisionClassifiedFrame frame, int width, int height,
+        long sequence, long generation, long captureTicks, VisionSignalContext context);
+}
+
 /// <summary>Optional timing advice for a gap on the same live source. Only the
 /// host can maintain or schedule output for an existing physical attempt.</summary>
 public interface IVisionCaptureGapTiming

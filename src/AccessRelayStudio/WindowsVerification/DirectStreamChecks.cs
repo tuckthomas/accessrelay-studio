@@ -13,6 +13,7 @@ internal static class DirectStreamChecks
 {
     internal static void Run()
     {
+        CheckDecoderBuffering();
         CheckCapture();
         CheckVisionSession();
         CheckWriter();
@@ -20,6 +21,46 @@ internal static class DirectStreamChecks
         CheckRuntimeOutput(tap: false);
         CheckRuntimeOutput(tap: true);
         Console.WriteLine("PASS direct Xbox capture leases, vision preview, upstream gamepad reports and runtime output routing");
+    }
+
+    private static void CheckDecoderBuffering()
+    {
+        // Local constrained-baseline test cards, differing only in signalled DPB capacity.
+        byte[] bytes = Convert.FromHexString("000000010910000000016742C033DA00A002D6C05A808080A0000003002000000F11E306540000000168CE3C80");
+        var first = GStreamerH264Headers.Parse(bytes, false);
+        if (first?.Contains("max_num_reorder_frames=0, max_dec_frame_buffering=1") != true)
+            throw new Exception("Unexpected Annex B buffer limits.");
+        byte[] avc = [1, 66, 192, 51, 255, 225, 0, 27, ..bytes[10..37]];
+        if (GStreamerH264Headers.Parse(avc, true) != first) throw new Exception("AVC and Annex B disagree.");
+        avc[^1] = 0x5c;
+        if (GStreamerH264Headers.Parse(avc, true)?.EndsWith("max_dec_frame_buffering=2") != true)
+            throw new Exception("A change in picture buffer capacity was missed.");
+        for (int i = 0; i < avc.Length; i++)
+            if (GStreamerH264Headers.Parse(avc.AsSpan(0, i), true) != null) throw new Exception("Truncated AVC accepted.");
+        var stats = new XboxStatsCollector();
+        long t = Stopwatch.GetTimestamp() - Stopwatch.Frequency, ms = Stopwatch.Frequency / 1000;
+        stats.FrameAt(0, false, t);
+        stats.FrameAt(0, true, t + 3 * ms);
+        stats.FrameAt(1, false, t + 16 * ms);
+        stats.FrameAt(2, false, t + 32 * ms);
+        stats.FrameAt(1, true, t + 33 * ms);
+        stats.FrameAt(3, false, t + 48 * ms);
+        stats.FrameAt(4, false, t + 64 * ms);
+        stats.FrameAt(2, true, t + 65 * ms);
+        stats.FrameAt(-1, true, t + 66 * ms);
+        var v = stats.TakeVideoInterval();
+        Check(v is { SameInput: 1, NextInput: 1, LaterInput: 1, Unmatched: 1,
+            NextGapMs: >= 15.99 and <= 16.01, AfterNextMs: >= .99 and <= 1.01 },
+            "Incorrect decoder input/output ordering counts.");
+        stats.FrameAt(4, true, t + 67 * ms);
+        Check(stats.TakeVideoInterval() is { SameInput: 1, NextInput: 0, LaterInput: 0, Unmatched: 0, NextGapMs: null, AfterNextMs: null },
+            "Interval reset dropped an in-flight input or retained old counts.");
+        stats.FrameAt(5, false, t + 68 * ms);
+        stats.FrameAt(5, false, t + 69 * ms);
+        stats.FrameAt(5, true, t + 70 * ms);
+        Check(stats.TakeVideoInterval() is { Unmatched: 1, NextInput: 0, SameInput: 0 },
+            "Duplicate presentation timestamps must not imply a buffered picture.");
+        Console.WriteLine("PASS AVC / Annex B sequence limits and decoder output ordering.");
     }
 
     private static void CheckCapture()

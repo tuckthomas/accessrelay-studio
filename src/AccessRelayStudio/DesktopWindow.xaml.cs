@@ -578,6 +578,10 @@ public sealed partial class DesktopWindow : Window
                 _studioUpdates.SetPaused(paused);
                 _studioCheck?.SetSuspended(paused);
                 return null;
+            case "app.updateLocalStudio":
+                if (_studioUpdates is null) throw new InvalidOperationException("Studio updates are unavailable.");
+                _studioUpdates.StartLocalUpdate(() => !_hasUnsavedChanges && IdleForUpdates(), _lifetime.Token);
+                return null;
             case "app.checkStudioUpdate":
                 if (_studioUpdates?.Paused == true) return null;
                 _studioUpdates?.Queue();

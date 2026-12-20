@@ -88,6 +88,7 @@ internal static class Program
             await DevelopmentChecks.RunAsync(root);
             await CatalogChecks.RunAsync(root);
             await CheckFeedAsync(root);
+            await CheckLocalAsync(root);
             CheckArchivePaths(root);
             TransactionChecks.Run(root);
         }
@@ -185,7 +186,45 @@ internal static class Program
         using var isolated = new StudioUpdateService(root, "1.9.0-beta.8", true, () => { }, http);
         await isolated.CheckAsync(default);
         Require(!isolated.Enabled && fake.Requests.Count == count, "Test sessions attempted a self-update.");
+        await Throws<InvalidOperationException>(() =>
+        {
+            isolated.StartLocalUpdate(() => true, default);
+            return Task.CompletedTask;
+        });
         Console.WriteLine("PASS channel ordering, draft filtering, signature rejection, redirects and isolated launches.");
+    }
+
+    private static async Task CheckLocalAsync(string root)
+    {
+        // Exercise the real restart check against a disposable publisher. Never start or close Studio.
+        string source = Directory.CreateDirectory(Path.Combine(root, "working copy")).FullName;
+        string install = Directory.CreateDirectory(Path.Combine(root, "local installation")).FullName;
+        string scripts = Directory.CreateDirectory(Path.Combine(source, "scripts")).FullName;
+        File.Copy(Path.Combine(AppContext.BaseDirectory, "StudioLocal.ps1"), Path.Combine(scripts, "StudioLocal.ps1"));
+        File.WriteAllText(Path.Combine(scripts, "Publish-Beta.ps1"), $$"""
+            param([switch]$Local, [switch]$SkipVirtualDeviceTests, [string]$InstallDirectory)
+            $ErrorActionPreference = 'Stop'
+            if (!$Local -or !$SkipVirtualDeviceTests -or $InstallDirectory -ne (Join-Path $PWD.Path '..\local installation' -Resolve)) { exit 9 }
+            . (Join-Path $PSScriptRoot 'StudioLocal.ps1')
+            if (Test-Path -LiteralPath (Join-Path $InstallDirectory 'current')) { exit 0 }
+            try { Confirm-StudioRestart $env:STUDIO_LOCAL_RESTART_PIPE {{Environment.ProcessId}} }
+            catch { exit 1 }
+            Set-Content -LiteralPath (Join-Path $InstallDirectory 'approved') 'yes'
+            """);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        int checks = 0;
+        async Task<string> Run(bool idle)
+        {
+            var start = StudioUpdateService.LocalPublisher(source, install);
+            Require(!start.UseShellExecute && start.CreateNoWindow, "Publisher would open a console.");
+            return await StudioUpdateService.PublishLocalAsync(start, () => { checks++; return idle; }, timeout.Token);
+        }
+        string approval = Path.Combine(install, "approved");
+        Require((await Run(false)).Contains("active sessions") && checks == 1 && !File.Exists(approval), "A busy session approved restart.");
+        Require((await Run(true)).Contains("matches") && checks == 2 && File.Exists(approval), "Idle restart was not approved.");
+        File.WriteAllText(Path.Combine(install, "current"), "");
+        Require((await Run(true)).Contains("matches") && checks == 2, "A current installation requested a restart.");
+        Console.WriteLine("PASS local publisher paths, busy session protection, idle restart approval and unchanged builds.");
     }
 
     private static void CheckArchivePaths(string root)

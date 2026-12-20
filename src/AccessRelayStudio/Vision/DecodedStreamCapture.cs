@@ -17,10 +17,15 @@ internal sealed class DecodedStreamCapture : IVisionFrameSource
     private ulong _fingerprint;
     private string _message = "Waiting for the first decoded Xbox frame.";
 
-    internal DecodedStreamCapture(IDecodedVideoTrack track)
+    private LatestFrameBuffer.TextureScanner? _scan;
+    internal DecodedStreamCapture(IDecodedVideoTrack track, Core.VisionColorRules? rules = null)
     {
         _track = track;
-        try { _subscription = track.Subscribe(Publish, () => End("The Xbox video track ended.")); }
+        if (rules is { } filters)
+            _scan = (ref ICapturedFrameSurface? surface, nint buffer, int w, int h) =>
+                D3D11ClassifiedSurface.Scan(ref surface, buffer, w, h, filters);
+        void Ended() => End("The Xbox video track ended.");
+        try { _subscription = rules.HasValue ? track.SubscribeTextures(Publish, Ended, PublishTexture) : track.Subscribe(Publish, Ended); }
         catch
         {
             lock (_gate)
@@ -47,17 +52,34 @@ internal sealed class DecodedStreamCapture : IVisionFrameSource
         }
     }
 
-    private void Publish(DecodedBgraFrame frame)
+    private void Publish(DecodedBgraFrame frame) => Publish(frame, null);
+
+    private bool PublishTexture(nint buffer, int width, int height, long? receipt)
+    {
+        if (_scan is not { } scan) return false;
+        try
+        {
+            Publish(new(buffer, 0, 0, width, height, receipt), scan);
+            return true;
+        }
+        catch (Exception ex) when (D3D11ClassifiedSurface.Unavailable(ex))
+        {
+            Trace.TraceWarning("GPU classification unavailable, using full pixels: {0}", ex.GetType().Name);
+            _scan = null;
+            return false;
+        }
+    }
+
+    private void Publish(DecodedBgraFrame frame, LatestFrameBuffer.TextureScanner? scan)
     {
         long copyStarted = Stopwatch.GetTimestamp();
         long receipt = frame.DecoderReceiptTicks is > 0 && frame.DecoderReceiptTicks <= copyStarted ? frame.DecoderReceiptTicks.Value : copyStarted;
         lock (_gate)
         {
             if (!_running) return;
-            _callbacks++;
             if (frame.Width is <= 0 or > 3840 || frame.Height is <= 0 or > 2160 || frame.Pixels == 0
-                || frame.RowPitch < frame.Width * 4
-                || (long)(frame.Height - 1) * frame.RowPitch + frame.Width * 4 > frame.ByteLength)
+                || (scan == null && (frame.RowPitch < frame.Width * 4
+                || (long)(frame.Height - 1) * frame.RowPitch + frame.Width * 4 > frame.ByteLength)))
             {
                 End("The Xbox decoder supplied an unsupported BGRA frame layout.");
                 return;
@@ -71,15 +93,17 @@ internal sealed class DecodedStreamCapture : IVisionFrameSource
                 _height = frame.Height;
                 _latestTicks = _changedTicks = 0;
             }
-            if (!_frames.PublishMapped(frame.Pixels, (uint)frame.RowPitch, _width, _height, receipt,
-                _published + 1, _generation, readbackStartedTicks: copyStarted)) return;
+            bool published = _frames.PublishMapped(frame.Pixels, (uint)frame.RowPitch, _width, _height, receipt,
+                _published + 1, _generation, readbackStartedTicks: copyStarted, scan: scan);
+            _callbacks++;
+            if (!published) return;
 
             _latestTicks = receipt;
             _published++;
             ulong fingerprint = _frames.LatestFingerprint;
             if (_changedTicks == 0 || _fingerprint != fingerprint) _changedTicks = receipt;
             _fingerprint = fingerprint;
-            _message = "Receiving decoded Xbox frames.";
+            _message = scan != null ? "Receiving GPU-classified Xbox frames." : "Receiving decoded Xbox frames.";
             _ready.Set();
         }
     }
