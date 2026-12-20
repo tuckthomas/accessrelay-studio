@@ -249,10 +249,12 @@ internal sealed partial class D3D11ClassifiedSurface : ICapturedFrameSurface, IV
         CpuReadbackMs += Stopwatch.GetElapsedTime(start).TotalMilliseconds;
     }
 
+    // The playback measurement project compiles the surface without pose support.
+    partial void DisposeThumbnail();
+
     public void Dispose()
     {
-        _thumbnail?.Dispose();
-        _thumbnail = null;
+        DisposeThumbnail();
         _bands?.Dispose();
         _bands = null;
         Release(ref _constants); Release(ref _outputs[0]); Release(ref _flagsReadback);

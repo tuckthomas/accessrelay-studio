@@ -9,6 +9,13 @@ namespace EliteScriptStudio.Vision;
 internal sealed partial class D3D11ClassifiedSurface
 {
     private ThumbnailPass? _thumbnail;
+
+    partial void DisposeThumbnail()
+    {
+        _thumbnail?.Dispose();
+        _thumbnail = null;
+    }
+
     private static readonly Lazy<byte[]> ThumbnailShader = new(() => CompileBytecode("""
 Texture2D<float4> Tex : register(t0);
 StructuredBuffer<float> P : register(t1);
