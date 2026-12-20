@@ -82,7 +82,8 @@ internal sealed partial class GStreamerPeer : IDecodedVideoTrack, IXboxInputChan
         return "webrtcbin name=peer bundle-policy=max-bundle latency=25 " +
             // Loss recovery needs complete pictures at the depayloader, before the parser.
             "rtph264depay name=videoInput request-keyframe=true wait-for-keyframe=true ! video/x-h264,alignment=au ! " +
-            "h264parse ! video/x-h264,alignment=au ! identity name=beforedecode ! decodebin ! identity name=afterdecode ! tee name=video " +
+            GStreamerH264Headers.Parser(SingleSlotDecoderWorkaround) +
+            "identity name=beforedecode ! decodebin ! identity name=afterdecode ! tee name=video " +
             "video. ! queue leaky=downstream max-size-buffers=1 ! valve name=observation drop=true drop-mode=forward-sticky-events ! " +
             $"{conversion} ! {caps} ! appsink name=frames max-buffers=1 drop=true sync=false async=false " +
             // Pace only the display. A two-frame queue absorbs a short burst without backing up capture.
@@ -172,9 +173,9 @@ internal sealed partial class GStreamerPeer : IDecodedVideoTrack, IXboxInputChan
         _beforeDecode = (_, buffer, _) =>
         {
             _stats.Frame(buffer, false);
-            _headers.Observe(_before, buffer);
+            _headers.Observe(_before, buffer, SingleSlotDecoderWorkaround);
         };
-        _afterDecode = (_, buffer, _) => { _stats.Frame(buffer, true); timing?.Video(buffer); };
+        _afterDecode = (_, buffer, _) => { _stats.Frame(buffer, true, _headers.Reserved); timing?.Video(buffer); };
         _messageHandler = (_, text, _) =>
         {
             try
@@ -648,7 +649,8 @@ internal sealed partial class GStreamerPeer : IDecodedVideoTrack, IXboxInputChan
     public DirectStreamMetrics? LatestTelemetry => Volatile.Read(ref _latest);
     internal XboxStatsCollector.VideoInterval TakeVideoInterval() => _stats.TakeVideoInterval();
     private readonly GStreamerH264Headers _headers = new();
-    internal string DecoderSequence => _headers.Description;
+    internal string DecoderSequence => _headers.Description +
+        FormattableString.Invariant($", recovered video delay {_stats.RecoveredVideoDelayMs:0.0} ms");
     internal long TakeDisplayOverruns() => Interlocked.Exchange(ref _displayOverruns, 0);
     internal XboxTransportStats ReadStats(CancellationToken ct)
     {
@@ -697,7 +699,7 @@ internal sealed partial class GStreamerPeer : IDecodedVideoTrack, IXboxInputChan
             stats = stats with { ControllerWrites = new(accepted, rejected, timings.Length,
                 timings[(timings.Length - 1) / 2], timings[(int)Math.Ceiling(timings.Length * .95) - 1]) };
         }
-        Volatile.Write(ref _latest, stats.Reading);
+        Volatile.Write(ref _latest, stats.Reading with { RecoveredVideoDelayMs = _stats.RecoveredVideoDelayMs });
         return stats;
     }
 

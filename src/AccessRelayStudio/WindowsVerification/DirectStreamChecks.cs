@@ -23,7 +23,7 @@ internal static class DirectStreamChecks
         Console.WriteLine("PASS direct Xbox capture leases, vision preview, upstream gamepad reports and runtime output routing");
     }
 
-    private static void CheckDecoderBuffering()
+    internal static void CheckDecoderBuffering()
     {
         // Local constrained-baseline test cards, differing only in signalled DPB capacity.
         byte[] bytes = Convert.FromHexString("000000010910000000016742C033DA00A002D6C05A808080A0000003002000000F11E306540000000168CE3C80");
@@ -37,6 +37,29 @@ internal static class DirectStreamChecks
             throw new Exception("A change in picture buffer capacity was missed.");
         for (int i = 0; i < avc.Length; i++)
             if (GStreamerH264Headers.Parse(avc.AsSpan(0, i), true) != null) throw new Exception("Truncated AVC accepted.");
+        // Main@5.1, one reference, no reordering, access unit produced by the
+        // offline RTP fixture. Only the last bit of the capacity may change.
+        byte[] main = [..bytes, 0, 0, 1, 0x65, 0x88, 0x84];
+        main[11] = 77; main[12] = 0x40;
+        var source = GStreamerH264Headers.Parse(main, false, out var change);
+        if (change is not { Offset: 36, Value: 0x5c } patch || main[36] != 0x54 ||
+            source?.EndsWith("max_num_reorder_frames=0, max_dec_frame_buffering=1") != true)
+            throw new Exception("Single-slot decoder configuration not identified.");
+        static void Unchanged(byte[] packet, bool avc = false)
+        {
+            GStreamerH264Headers.Parse(packet, avc, out var edit);
+            if (edit != null) throw new Exception("Unexpected decoder header edit.");
+        }
+        Unchanged([..bytes, 0, 0, 1, 0x65]);
+        Unchanged([..main[..37], ..main]);
+        Unchanged([..main[..^3], 0x41, 0x88, 0x84]);
+        Unchanged([..avc[..^1], 0x54], true);
+        for (int length = 0; length < main.Length - 2; length++) Unchanged(main[..length]);
+        byte[] local = (byte[])main.Clone();
+        local[patch.Offset] = patch.Value;
+        if (GStreamerH264Headers.Parse(local, false)?.EndsWith("max_num_reorder_frames=0, max_dec_frame_buffering=2") != true)
+            throw new Exception("Local decoder capacity was not increased.");
+        Unchanged(local);
         var stats = new XboxStatsCollector();
         long t = Stopwatch.GetTimestamp() - Stopwatch.Frequency, ms = Stopwatch.Frequency / 1000;
         stats.FrameAt(0, false, t);
@@ -60,6 +83,21 @@ internal static class DirectStreamChecks
         stats.FrameAt(5, true, t + 70 * ms);
         Check(stats.TakeVideoInterval() is { Unmatched: 1, NextInput: 0, SameInput: 0 },
             "Duplicate presentation timestamps must not imply a buffered picture.");
+        foreach (var (hz, reserved, wait) in new[] { (60, true, false), (60, true, true), (30, true, false), (60, false, false) })
+        {
+            var clock = new XboxStatsCollector();
+            for (int i = 0; i <= 60; i++)
+            {
+                long now = t + i * Stopwatch.Frequency / hz;
+                clock.FrameAt(i * 1_000_000_000L / hz, false, now);
+                int index = wait ? i - 1 : i;
+                if (index >= 0) clock.FrameAt(index * 1_000_000_000L / hz, true, now + 4 * ms, reserved);
+            }
+            Check(clock.RecoveredVideoDelayMs == (hz == 60 && reserved && !wait ? 12.7 : 0),
+                "Only a confirmed reduction on a 60 Hz stream can change the delay estimate.");
+            clock.FrameAt(-1, true, t + 3000 * ms);
+            Check(clock.RecoveredVideoDelayMs == 0, "The original decoder path inherited the optimized delay.");
+        }
         Console.WriteLine("PASS AVC / Annex B sequence limits and decoder output ordering.");
     }
 

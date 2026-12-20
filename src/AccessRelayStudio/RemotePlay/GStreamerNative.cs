@@ -11,6 +11,7 @@ internal static class GStreamerNative
     private const string Gst = "relay:gst", Sdp = "relay:sdp", Web = "relay:webrtc", App = "relay:app", Video = "relay:video", GLib = "relay:glib", Obj = "relay:object";
     private const string D3D11 = "relay:d3d11";
     private static string? _windowsBin;
+    internal static bool SingleSlotDecoderWorkaround { get; private set; }
     private static readonly Lazy<bool> Initialized = new(() =>
     {
         if (OperatingSystem.IsWindows())
@@ -23,6 +24,7 @@ internal static class GStreamerNative
         NativeLibrary.SetDllImportResolver(typeof(GStreamerNative).Assembly, Resolve);
         if (gst_init_check(0, 0, out var error) == 0) throw Error(error, "GStreamer could not initialize.");
         gst_version(out uint major, out uint minor, out _, out _);
+        SingleSlotDecoderWorkaround = major == 1 && minor == 26;
         if (major != 1 || minor < 24) throw new NotSupportedException("Direct Xbox capture requires 64-bit GStreamer 1.24 or newer.");
         return true;
     });
@@ -105,6 +107,7 @@ internal static class GStreamerNative
     [DllImport(Gst)] internal static extern void gst_object_unref(nint obj);
     [DllImport(Gst)] internal static extern nint gst_object_ref(nint obj);
     [DllImport(Gst)] internal static extern void gst_mini_object_unref(nint obj);
+    [DllImport(Gst)] internal static extern int gst_mini_object_is_writable(nint obj);
     [DllImport(Gst)] internal static extern nint gst_structure_from_string(string value, nint end);
     [DllImport(Gst)] internal static extern void gst_structure_free(nint structure);
     [DllImport(Gst)] internal static extern nint gst_caps_from_string(string caps);

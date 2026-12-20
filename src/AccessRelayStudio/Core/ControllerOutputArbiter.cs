@@ -82,7 +82,12 @@ internal sealed class ControllerOutputArbiter
         _telemetry = new(timestampFrequency);
     }
 
-    public void ObserveStreamTelemetry(DirectStreamMetrics reading) => _telemetry.Add(reading);
+    private double _recoveredVideoMs, _shotRecoveryMs;
+    public void ObserveStreamTelemetry(DirectStreamMetrics reading)
+    {
+        _recoveredVideoMs = reading.RecoveredVideoDelayMs is > 0 and <= 17 ? reading.RecoveredVideoDelayMs : 0;
+        if (_settings.StreamTelemetry.Enabled) _telemetry.Add(reading);
+    }
     public void ObserveStreamTelemetry(StreamTelemetryReading reading) => _telemetry.Add(reading);
     public StreamTelemetryAssessment StreamTelemetry(long now) => _telemetry.Assess(_shotStarted > 0 ? _shotStarted : now, now,
         _settings.MaximumUncertaintyMs, _settings.StreamTelemetry.Enabled);
@@ -91,7 +96,10 @@ internal sealed class ControllerOutputArbiter
     private bool TriggerAllowsOutput => _held || _action.ContinueAfterTriggerRelease;
     private string ArmedMessage => _action.ContinueAfterTriggerRelease ? "Armed. Activate the assigned control once."
         : _action.HasAssignedTrigger ? "Armed. Hold the assigned control." : "Armed. Waiting for a fresh physical press.";
-    public double MinimumStrokeLeadMs => _settings.EstimatedVideoDelayMs + _settings.EstimatedInputDelayMs
+    // The saved delay remains the calibration baseline. Freeze the local
+    // decoder improvement per press, for both admission and scheduling.
+    private double VideoDelayMs => Math.Max(0, _settings.EstimatedVideoDelayMs - (_shot == 0 ? _recoveredVideoMs : _shotRecoveryMs));
+    public double MinimumStrokeLeadMs => VideoDelayMs + _settings.EstimatedInputDelayMs
         - _settings.CorrectionMs + _action.AnchorTimeFraction * EffectiveStrokeDurationMs - _settings.MaximumLatenessMs;
     public long? DeadlineTimestamp => _deadline;
     internal bool StrokeStartDue(long now) => _action.Kind == VisionActionKind.RightStickStroke && !_strokeStarted && _deadline is { } due && due <= now;
@@ -124,6 +132,7 @@ internal sealed class ControllerOutputArbiter
         Invalidate("Vision configuration changed. Validate the source and model again.", sourceLost: true, disarm: true);
         _action = action ?? new();
         _settings = settings;
+        _recoveredVideoMs = _shotRecoveryMs = 0;
         _telemetry.Reset();
     }
 
@@ -334,6 +343,7 @@ internal sealed class ControllerOutputArbiter
         if (qualified && _shot == 0 && readyForTrigger)
         {
             _shot = ++_nextShot;
+            _shotRecoveryMs = _recoveredVideoMs;
             _gapStroke = _usingBackup = false;
             _forecastLimit = null;
             _strokeStart = _strokeAnchor = 0;
@@ -446,7 +456,7 @@ internal sealed class ControllerOutputArbiter
         // that ramp's start late. Tracking/input/freshness failures above still cancel.
         if (_action.Kind == VisionActionKind.RightStickStroke && _strokeStarted)
         { _lastCaptureAt = prediction.CaptureTimestamp; _accepted++; return true; }
-        double waitMs = prediction.TimeToReleaseMs - _settings.EstimatedVideoDelayMs
+        double waitMs = prediction.TimeToReleaseMs - VideoDelayMs
             - age - _settings.EstimatedInputDelayMs + _settings.CorrectionMs;
         // The detector cannot budget the time spent waiting for the output lock.
         // An infeasible revision must not erase a still-valid start. Explicit

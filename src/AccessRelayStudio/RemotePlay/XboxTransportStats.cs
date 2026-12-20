@@ -24,6 +24,35 @@ internal sealed record XboxTransportStats(long Timestamp, double? RttMs, double?
 
 internal sealed class XboxStatsCollector
 {
+    // Estimate the part of a 60 Hz frame the one-slot decoder used to wait
+    // after completing its work. Use matched presentation timestamps and
+    // the median decode time, independent of the wall-clock UI sample rate.
+    private readonly double[] _immediateMs = new double[60];
+    private int _window, _immediate;
+    private long _firstPts;
+    private double _recoveredMs;
+    internal double RecoveredVideoDelayMs { get { lock (_gate) return _recoveredMs; } }
+
+    private void ObserveRecovery(long pts, bool immediate, double elapsedMs)
+    {
+        if (_window++ == 0) _firstPts = pts;
+        if (immediate) _immediateMs[_immediate++] = elapsedMs;
+        if (_window < _immediateMs.Length) return;
+        double cadence = (pts - (double)_firstPts) / 1_000_000 / (_window - 1);
+        // Keep a stable estimate through occasional gaps. Never infer a saving
+        // merely from a header change or apply a one-frame shift on a slow decoder.
+        if (_immediate >= _window * .80 && cadence is >= 16 and <= 17.5)
+        {
+            if (_recoveredMs == 0)
+            {
+                Array.Sort(_immediateMs, 0, _immediate);
+                _recoveredMs = Math.Max(0, Math.Round(1000d / 60 - _immediateMs[_immediate / 2], 1));
+            }
+        }
+        else if (_immediate < _window / 2) _recoveredMs = 0;
+        _window = _immediate = 0;
+    }
+
     internal readonly record struct VideoInterval(double Fps, double? MaxGapMs, double? LossPercent, long? Lost, double? Mbps,
         long SameInput, long NextInput, long LaterInput, long Unmatched, double? NextGapMs, double? AfterNextMs)
     {
@@ -106,15 +135,16 @@ internal sealed class XboxStatsCollector
     private static readonly int PtsOffset = checked((int)Marshal.OffsetOf<BufferPrefix>(nameof(BufferPrefix.Pts)));
     internal static long PresentationTimestamp(nint buffer) => Marshal.ReadInt64(buffer, PtsOffset);
 
-    internal void Frame(nint buffer, bool decoded) =>
-        FrameAt(PresentationTimestamp(buffer), decoded, Stopwatch.GetTimestamp());
+    internal void Frame(nint buffer, bool decoded, bool reserved = false) =>
+        FrameAt(PresentationTimestamp(buffer), decoded, Stopwatch.GetTimestamp(), reserved);
 
-    internal void FrameAt(long pts, bool decoded, long now)
+    internal void FrameAt(long pts, bool decoded, long now, bool reserved = false)
     {
         lock (_gate)
         {
             if (decoded)
             {
+                if (!reserved) { _window = _immediate = 0; _recoveredMs = 0; }
                 _decoded++;
                 _intervalFrames++;
                 if (_lastDecodedAt != 0) _maxGap = Math.Max(_maxGap, now - _lastDecodedAt);
@@ -129,7 +159,9 @@ internal sealed class XboxStatsCollector
                 if (_decoderInput.Remove(pts, out var input) && input.Ordinal > 0 && now >= input.At)
                 {
                     _paired++;
-                    _decodeMs += Stopwatch.GetElapsedTime(input.At, now).TotalMilliseconds;
+                    double elapsedMs = Stopwatch.GetElapsedTime(input.At, now).TotalMilliseconds;
+                    _decodeMs += elapsedMs;
+                    if (reserved) ObserveRecovery(pts, _inputOrdinal == input.Ordinal, elapsedMs);
                     // Input order and PTS pairing are independent. Keep these counters
                     // across one-second UI samples, including pairs spanning a boundary.
                     if (_inputOrdinal == input.Ordinal) _sameInput++;

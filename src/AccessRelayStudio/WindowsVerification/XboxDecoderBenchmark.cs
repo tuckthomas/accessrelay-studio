@@ -9,23 +9,26 @@ using static XboxColorConversionBenchmark;
 internal static class XboxDecoderBenchmark
 {
     private const int Width = 2560, Height = 1440, Count = 240, Warmup = 60;
-    private sealed record Trial(string Decoder, string Memory, string Conversion)
+    private sealed record Trial(string Decoder, string Memory, string Conversion, bool Rtp = false, bool ReserveSlot = false)
     {
         internal bool Classified => Conversion == XboxObservationConversion.Texture;
-        internal string Label => Classified ? Decoder + " GPU mask" : Decoder;
+        internal string Label => Rtp ? Decoder + (ReserveSlot ? " spare slot" : " original") : Classified ? Decoder + " GPU mask" : Decoder;
         internal readonly List<double> Decode = [], Ready = [];
         internal int Received;
     }
 
-    internal static void Run()
+    internal static void Run(bool buffering = false)
     {
         Initialize();
         var samples = new List<nint>();
         try
         {
-            Encode(samples);
+            Encode(samples, buffering);
             const string d12 = "D3D12Memory";
-            Trial[] trials = [
+            Trial[] trials = buffering ? [
+                new("decodebin", d12, XboxObservationConversion.Texture, Rtp: true),
+                new("decodebin", d12, XboxObservationConversion.Texture, Rtp: true, ReserveSlot: true)
+            ] : [
                 new("decodebin", d12, XboxObservationConversion.Gpu),
                 new("d3d12h264dec", d12, XboxObservationConversion.Gpu),
                 new("nvh264dec max-display-delay=0", d12, XboxObservationConversion.Gpu),
@@ -52,11 +55,15 @@ internal static class XboxDecoderBenchmark
         return $"n={sorted.Length} p50/p95/p99 {P(.5):F2}/{P(.95):F2}/{P(.99):F2} ms";
     }
 
-    private static void Encode(List<nint> samples)
+    private static void Encode(List<nint> samples, bool buffering)
     {
+        string encoder = buffering
+            ? "x264enc bitrate=27000 speed-preset=veryfast tune=zerolatency bframes=0 ref=1 key-int-max=60 cabac=true " +
+              "option-string=level=5.1:scenecut=0 ! video/x-h264,profile=main"
+            : "nvh264enc bitrate=27000 bframes=0 gop-size=60 zerolatency=true";
         nint pipeline = Parse($"videotestsrc pattern=smpte num-buffers={Count} ! " +
             $"video/x-raw,format=NV12,width={Width},height={Height},framerate=60/1,colorimetry=bt709 ! " +
-            "nvh264enc bitrate=27000 bframes=0 gop-size=60 zerolatency=true ! h264parse ! " +
+            encoder + " ! h264parse ! " +
             "video/x-h264,stream-format=byte-stream,alignment=au ! identity single-segment=true ! appsink name=fixture sync=false");
         nint sink = gst_bin_get_by_name(pipeline, "fixture");
         try
@@ -79,13 +86,13 @@ internal static class XboxDecoderBenchmark
         MessageHandler before = (element, b, _) =>
         {
             ordering.Frame(b, false);
-            observation.Observe(element, b);
+            observation.Observe(element, b, trial.ReserveSlot);
             long pts = XboxStatsCollector.PresentationTimestamp(b);
             if (++input > Warmup) times[pts] = (Stopwatch.GetTimestamp(), 0);
         };
         MessageHandler after = (_, b, _) =>
         {
-            ordering.Frame(b, true);
+            ordering.Frame(b, true, observation.Reserved);
             long pts = XboxStatsCollector.PresentationTimestamp(b);
             if (times.TryGetValue(pts, out var pair)) times[pts] = (pair.Start, Stopwatch.GetTimestamp());
         };
@@ -101,8 +108,10 @@ internal static class XboxDecoderBenchmark
             finally { g_free(name); }
         };
         string caps = trial.Classified ? XboxObservationConversion.TextureCaps : XboxObservationConversion.CpuCaps;
+        string transport = trial.Rtp
+            ? "rtph264pay ! rtph264depay request-keyframe=true wait-for-keyframe=true ! video/x-h264,alignment=au ! " : "";
         nint pipeline = Parse("appsrc name=source format=time is-live=true ! clocksync sync-to-first=true ! " +
-            $"h264parse ! video/x-h264,alignment=au ! identity name=before ! {decoder} ! " +
+            transport + GStreamerH264Headers.Parser(trial.Rtp) + $"identity name=before ! {decoder} ! " +
             $"video/x-raw(memory:{trial.Memory}),format=NV12 ! identity name=after ! tee name=video " +
             "video. ! queue leaky=downstream max-size-buffers=2 max-size-bytes=0 max-size-time=0 ! fakesink sync=false async=false " +
             $"video. ! queue leaky=downstream max-size-buffers=1 ! {trial.Conversion} ! {caps} ! " +
@@ -145,7 +154,11 @@ internal static class XboxDecoderBenchmark
                 throw new IOException($"{trial.Decoder}: bad cadence or incomplete PTS pairs ({decoded} timed, {received} frames).");
             foreach (var pair in times.Values) trial.Decode.Add(Stopwatch.GetElapsedTime(pair.Start, pair.End).TotalMilliseconds);
             trial.Received += received;
-            Console.WriteLine($"{observation.Description}, {ordering.TakeVideoInterval().Buffering}");
+            var interval = ordering.TakeVideoInterval();
+            Console.WriteLine($"{observation.Description}, {interval.Buffering}, recovered {ordering.RecoveredVideoDelayMs:F1} ms");
+            if (trial.Rtp && (!observation.Description.Contains("max_num_reorder_frames=0, max_dec_frame_buffering=1") ||
+                observation.Reserved != trial.ReserveSlot || interval.Unmatched != 0))
+                throw new IOException("The offline stream did not exercise the requested buffer layout.");
             Console.WriteLine($"{factory} {trial.Label}: {received}/{Count} in {Stopwatch.GetElapsedTime(began).TotalSeconds:F2}s");
         }
         finally

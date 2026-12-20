@@ -295,7 +295,7 @@ internal sealed class VisionSession : IDisposable
                         _trainingInhibited = false;
                     }
                 }
-                if (settings.StreamTelemetry.Enabled && capture is DecodedStreamCapture { LatestTelemetry: { } measurement }
+                if (capture is DecodedStreamCapture { LatestTelemetry: { } measurement }
                     && measurement.CaptureTimestamp > lastTransportSample)
                 {
                     _runtime.ObserveVisionStreamTelemetry(measurement);

@@ -5,17 +5,23 @@ using static EliteScriptStudio.RemotePlay.GStreamerNative;
 
 namespace EliteScriptStudio.RemotePlay;
 
-// Observe the parsed stream, never change caps, timestamps, or picture data.
+// The original stream limits and the local decoder setting are reported separately.
 // Only numeric SPS fields survive the keyframe callback.
 internal sealed class GStreamerH264Headers
 {
+    internal static string Parser(bool reserveSlot) => reserveSlot
+        ? "h264parse config-interval=-1 ! video/x-h264,alignment=au,stream-format=byte-stream ! "
+        : "h264parse ! video/x-h264,alignment=au ! ";
+
     private const int Limit = 4096;
     private const uint DeltaUnit = 1u << 13;
     private string _description = "SPS unavailable";
     private bool _unsupported;
+    private volatile bool _reserved;
+    internal bool Reserved => _reserved;
     internal string Description => Volatile.Read(ref _description);
 
-    internal void Observe(nint beforeDecode, nint buffer)
+    internal void Observe(nint beforeDecode, nint buffer, bool reserveSlot = false)
     {
         if (_unsupported) return;
         try
@@ -32,10 +38,20 @@ internal sealed class GStreamerH264Headers
                     var st = gst_caps_get_structure(caps, 0);
                     var data = gst_structure_get_value(st, "codec_data");
                     string? summary = null;
+                    Edit? edit = null;
                     if (data != 0 && g_type_check_value_holds(data, gst_buffer_get_type()) != 0)
-                        summary = Inspect(g_value_get_boxed(data), true);
+                        summary = Inspect(g_value_get_boxed(data), true, out _);
                     if (summary == null && Text(gst_structure_get_string(st, "stream-format")) == "byte-stream")
-                        summary = Inspect(buffer, false);
+                        summary = Inspect(buffer, false, out edit);
+                    // This access unit is local to the decoder. Never write into shared
+                    // buffers, codec_data, slices, or an active read mapping.
+                    if (reserveSlot && edit is { } change && gst_mini_object_is_writable(buffer) != 0)
+                    {
+                        byte value = change.Value;
+                        _reserved = gst_buffer_fill(buffer, (nuint)change.Offset, in value, 1) == 1;
+                        if (_reserved) summary += ", local decoder capacity=2";
+                    }
+                    else _reserved = false;
                     Volatile.Write(ref _description, summary ?? "SPS unavailable");
                 }
                 finally { gst_mini_object_unref(caps); }
@@ -45,12 +61,16 @@ internal sealed class GStreamerH264Headers
         catch (Exception e) when (e is EntryPointNotFoundException or DllNotFoundException or ArgumentException)
         {
             _unsupported = true;
+            _reserved = false;
             Volatile.Write(ref _description, "SPS unavailable");
         }
     }
 
-    private static string? Inspect(nint buffer, bool avc)
+    internal readonly record struct Edit(int Offset, byte Value);
+
+    private static string? Inspect(nint buffer, bool avc, out Edit? edit)
     {
+        edit = null;
         if (buffer == 0 || gst_buffer_map(buffer, out var map, 1) == 0) return null;
         try
         {
@@ -60,15 +80,18 @@ internal sealed class GStreamerH264Headers
             try
             {
                 Marshal.Copy(map.Data, bytes, 0, size);
-                return Parse(bytes.AsSpan(0, size), avc);
+                return Parse(bytes.AsSpan(0, size), avc, out edit);
             }
             finally { ArrayPool<byte>.Shared.Return(bytes, clearArray: true); }
         }
         finally { gst_buffer_unmap(buffer, ref map); }
     }
 
-    internal static string? Parse(ReadOnlySpan<byte> bytes, bool avc)
+    internal static string? Parse(ReadOnlySpan<byte> bytes, bool avc) => Parse(bytes, avc, out _);
+
+    internal static string? Parse(ReadOnlySpan<byte> bytes, bool avc, out Edit? edit)
     {
+        edit = null;
         if (bytes.Length > Limit) return null;
         if (avc)
         {
@@ -76,23 +99,38 @@ internal sealed class GStreamerH264Headers
             if (bytes.Length < 9 || bytes[0] != 1 || (bytes[5] & 31) != 1) return null;
             int size = BinaryPrimitives.ReadUInt16BigEndian(bytes[6..]);
             if (size < 2 || size > bytes.Length - 8 || (bytes[8] & 31) != 7) return null;
-            return Sequence(bytes.Slice(9, size - 1));
+            return Sequence(bytes.Slice(9, size - 1), out _);
         }
         ReadOnlySpan<byte> start = [0, 0, 1];
+        int sizeBefore = bytes.Length;
+        string? description = null;
+        Edit? candidate = null;
         while (bytes.Length >= 4)
         {
             int at = bytes.IndexOf(start);
             if (at < 0 || at + 3 >= bytes.Length) break;
             bytes = bytes[(at + 3)..];
-            if ((bytes[0] & 31) != 7) continue;
+            int type = bytes[0] & 31;
+            if (type is >= 1 and <= 5)
+            {
+                if (type == 5 && (bytes[0] & 0x80) == 0) edit = candidate;
+                break;
+            }
+            if (type != 7) continue;
+            if (description != null) return null;
             int end = bytes.IndexOf(start);
-            return Sequence(bytes[1..(end < 0 ? bytes.Length : end)]);
+            var nal = bytes[1..(end < 0 ? bytes.Length : end)].TrimEnd((byte)0);
+            description = Sequence(nal, out var local);
+            if (description == null) return null;
+            if (end > 0 && bytes[0] == 0x67 && local is { } patch)
+                candidate = patch with { Offset = sizeBefore - bytes.Length + 1 + patch.Offset };
         }
-        return null;
+        return description;
     }
 
-    private static string? Sequence(ReadOnlySpan<byte> nal)
+    private static string? Sequence(ReadOnlySpan<byte> nal, out Edit? edit)
     {
+        edit = null;
         Span<byte> rbsp = stackalloc byte[nal.Length];
         int n = 0;
         for (int i = 0; i < nal.Length; i++)
@@ -127,7 +165,8 @@ internal sealed class GStreamerH264Headers
                 for (int i = 0; i < offsets; i++) r.Ue();
             }
             int refs = r.Ue(16);
-            r.Skip(1); r.Ue(); r.Ue();
+            r.Skip(1);
+            int widthMbs = r.Ue(65535) + 1, heightMbs = r.Ue(65535) + 1;
             bool progressive = r.Flag();
             if (!progressive) r.Skip(1);
             r.Skip(1);
@@ -150,7 +189,26 @@ internal sealed class GStreamerH264Headers
                 {
                     r.Skip(1); r.Ue(); r.Ue(); r.Ue(); r.Ue();
                     int reorder = r.Ue(16), capacity = r.Ue(16);
+                    int bit = r.Position - 1;
                     if (!r.Flag() || reorder > capacity || refs > capacity) return null;
+                    // In 1.26 gst_h264_dpb_needs_bump checks for a spare slot BEFORE
+                    // it checks POC type 2. A single reference in a one-slot DPB
+                    // consequently waits for the next input even with zero reorder.
+                    // Only widen the final VUI capacity on the Xbox Main@5.1 stream.
+                    // ue(1) = 010 and ue(2) = 011 have the same length. Level 5.1
+                    // permits 184320 macroblocks in the DPB. Never change references.
+                    if (profile == 77 && level == 51 && progressive && poc == 2 && refs == 1 &&
+                        reorder == 0 && capacity == 1 && !nalHrd && !vclHrd &&
+                        2L * widthMbs * heightMbs <= 184320 && r.Position > 8 * (n - 1) &&
+                        r.Read(8 * n - r.Position) == 0)
+                    {
+                        int index = nal.Length - n + (bit >> 3);
+                        byte value = (byte)(nal[index] | (1 << (7 - (bit & 7))));
+                        // Leave escaped byte sequences unchanged. Changing the low
+                        // bit of the penultimate byte must not create a start code.
+                        if (nal[index] == rbsp[bit >> 3] && value > 3)
+                            edit = new(index, value);
+                    }
                     return $"{prefix}, max_num_reorder_frames={reorder}, max_dec_frame_buffering={capacity}";
                 }
             }
@@ -163,6 +221,7 @@ internal sealed class GStreamerH264Headers
     {
         private readonly ReadOnlySpan<byte> bytes = data;
         private int _at;
+        internal readonly int Position => _at;
         internal void Skip(int n)
         {
             if (n > bytes.Length * 8 - _at) throw new InvalidDataException();

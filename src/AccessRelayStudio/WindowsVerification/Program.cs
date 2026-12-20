@@ -97,6 +97,8 @@ if (args is ["--xbox-player-reconnect"] or ["--xbox-player-reconnect", "--rapid"
 }
 if (args is ["--xbox-color-benchmark"]) { XboxColorConversionBenchmark.Run(); return; }
 if (args is ["--xbox-decoder-benchmark"]) { XboxDecoderBenchmark.Run(); return; }
+if (args is ["--xbox-decoder-buffering"]) { XboxDecoderBenchmark.Run(buffering: true); return; }
+if (args is ["--decoder-checks"]) { DirectStreamChecks.CheckDecoderBuffering(); return; }
 if (args is ["--xbox-gpu-regions"]) { XboxTextureChecks.Run(); return; }
 
 if (args is ["--direct-stream"]) { DirectStreamChecks.Run(); XboxHomeServiceChecks.Run().GetAwaiter().GetResult(); return; }

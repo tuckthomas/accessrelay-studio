@@ -5,6 +5,7 @@ public sealed record DirectStreamMetrics(long CaptureTimestamp, double? RttMs, s
     long? FramesDropped, int Width, int Height)
 {
     public string? VideoDecoder { get; init; }
+    public double RecoveredVideoDelayMs { get; init; }
     public ControllerHandoffStats? ControllerWrites { get; init; }
 }
 

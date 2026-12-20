@@ -10,6 +10,7 @@ internal static class InputSchedulingVerification
         LateStrokeAndActualHandoff();
         CancelledPaddleHold();
         StreamStatistics();
+        DecoderDelay();
         Console.WriteLine("SUCCESS input scheduling, actual handoffs, cancellations and stream health.");
     }
     private static void AssignedControls()
@@ -125,6 +126,37 @@ internal static class InputSchedulingVerification
             a.Sample(default, default, false, false, false, 274);
             Check(a.LastAttempt is { Id: 4, Outcome: VisionActionOutcome.Cancelled } && a.Output == default, "Disconnected tap retained output.");
         }
+    }
+
+    private static void DecoderDelay()
+    {
+        static (long Deadline, double Lead) Schedule(double gain)
+        {
+            var a = new ControllerOutputArbiter(1000);
+            var settings = VisionSettings.Default with { EstimatedVideoDelayMs = 60, EstimatedInputDelayMs = 15, CorrectionMs = -2 };
+            var action = new VisionControllerAction { Kind = VisionActionKind.RightStickStroke, TriggerPaddle = PaddleButtons.LargeRight,
+                StrokeDurationMs = 56, AnchorFraction = .85, EndHoldMs = 48 };
+            a.Configure(settings, action);
+            a.BeginSession();
+            Poll(a, 1, false);
+            Check(a.SetArmed(true), "Could not arm delay fixture.");
+            double original = a.MinimumStrokeLeadMs;
+            var sample = new DirectStreamMetrics(10, null, null, 1, 4, 60, null, null, 0, null, 2560, 1440);
+            a.ObserveStreamTelemetry(sample with { RecoveredVideoDelayMs = gain });
+            Poll(a, 100);
+            double lead = a.MinimumStrokeLeadMs;
+            a.ObserveStreamTelemetry(sample with { CaptureTimestamp = 101 });
+            Check(lead == a.MinimumStrokeLeadMs && a.Submit(Prediction(a, 1, 102, 150), 102), "Mid-shot delay change affected scheduling.");
+            var deadline = a.DeadlineTimestamp!.Value;
+            Check(a.Settings == settings, "Decoder recovery changed the saved timing.");
+            a.Configure(settings, action);
+            Check(a.MinimumStrokeLeadMs == original, "A different capture source inherited a decoder offset.");
+            return (deadline, lead);
+        }
+        var baseline = Schedule(0);
+        var recovered = Schedule(13);
+        Check(recovered.Deadline == baseline.Deadline + 13 && recovered.Lead == baseline.Lead - 13 &&
+            Schedule(double.NaN) == baseline && Schedule(40) == baseline, "Incorrect sign, bounds or duplicate decoder compensation.");
     }
 
     private static ControllerOutputArbiter Paddle(double maxDuration = 5000)
