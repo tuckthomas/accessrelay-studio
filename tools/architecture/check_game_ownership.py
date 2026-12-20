@@ -47,7 +47,7 @@ PACKAGE = re.compile(r"(?:^|/)(?:games|game[-_]?packs|installedpacks|capture-mod
 IMPLEMENTATION = re.compile(
     r"\b(?:class|record|struct)\s+\w+[^{;]{0,640}:\s*[^{;]{0,460}\b(?:IGamePluginFactory|IVisionGamePlugin"
     r"|IGameControllerPlugin|IVisionFeedbackSession|IReplayPractice|IVisionCaptureProfile"
-    r"|IVisionLivePredictor|IVisionRegionTracker)\b")
+    r"|IVisionLivePredictor|IVisionClassifiedPredictor|IVisionPosePredictor|IVisionCaptureGapTiming|IVisionRegionTracker)\b")
 # Detect accidental dependencies even for a title not known to this checker.
 LINK = re.compile(r"accessrelaymarketplace[-_]source|accessrelay-marketplace/(?:plugins|packages)/"
                   r"|(?:^|[./'\"\s])(?:games|plugins|gamepacks|installedpacks)/[a-z0-9_-]+/"

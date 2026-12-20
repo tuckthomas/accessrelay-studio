@@ -39,7 +39,8 @@ class GameOwnership(unittest.TestCase):
     def test_rejects_any_game_service_implementation(self):
         for service in ("IVisionGamePlugin", "IGamePluginFactory", "IVisionCaptureProfile",
                         "IVisionFeedbackSession", "IGameControllerPlugin", "IReplayPractice",
-                        "IVisionLivePredictor", "IVisionRegionTracker"):
+                        "IVisionLivePredictor", "IVisionClassifiedPredictor", "IVisionPosePredictor",
+                        "IVisionCaptureGapTiming", "IVisionRegionTracker"):
             with self.subTest(service=service):
                 self.assertTrue(self.scan("src/Linked/Extension.cs",
                                           f"sealed class Arbitrary(int id)\n  : IDisposable, Contracts.{service} {{ }}"))
@@ -60,6 +61,7 @@ class GameOwnership(unittest.TestCase):
     def test_keeps_shared_contracts_compatibility_and_neutral_tests(self):
         for name, content in (
             ("src/Host/API.cs", "public interface IVisionFeedbackSession { }"),
+            ("src/Host/Extension.cs", "public interface IVisionClassifiedPredictor : IVisionLivePredictor { }"),
             ("src/Host/Load.cs", "public class Loader(IGamePluginFactory factory) { }"),
             ("src/AccessRelayStudio/Core/LegacyInputFormat.cs", "public enum ScriptKind { Rhythm, Stepback }"),
             ("src/AccessRelayStudio/WindowsVerification/Fake.cs", "sealed class Fake : IVisionLivePredictor { }"),

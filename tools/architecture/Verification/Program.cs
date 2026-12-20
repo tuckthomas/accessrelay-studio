@@ -1,3 +1,4 @@
+using System.Reflection;
 using System.Reflection.Metadata;
 using System.Reflection.PortableExecutable;
 
@@ -81,6 +82,9 @@ static AssemblyShape Read(string path, string expectedName)
         var ns = metadata.GetString(type.Namespace);
         Require(!ns.StartsWith("EliteScriptStudio.Packs.", StringComparison.Ordinal),
             $"{expectedName} compiled a package type {ns}.{name}.");
+        // InterfaceImpl also describes inheritance between SDK contracts.
+        // Keep checking every class and value type, including abstract bases.
+        if ((type.Attributes & TypeAttributes.Interface) != 0) continue;
         foreach (var handle in type.GetInterfaceImplementations())
         {
             var contract = metadata.GetInterfaceImplementation(handle).Interface;
@@ -92,7 +96,8 @@ static AssemblyShape Read(string path, string expectedName)
             };
             Require(service is not ("IGamePluginFactory" or "IVisionGamePlugin" or "IGameControllerPlugin"
                 or "IVisionFeedbackSession" or "IReplayPractice" or "IVisionCaptureProfile"
-                or "IVisionRegionTracker" or "IVisionLivePredictor"),
+                or "IVisionRegionTracker" or "IVisionLivePredictor" or "IVisionClassifiedPredictor"
+                or "IVisionPosePredictor" or "IVisionCaptureGapTiming"),
                 $"{expectedName} compiled {ns}.{name}, an implementation of {service}. Move it to Marketplace.");
         }
     }
