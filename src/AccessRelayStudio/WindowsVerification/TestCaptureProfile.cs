@@ -3,8 +3,8 @@ using EliteScriptStudio.Core;
 /// <summary>Game-independent recorder fixture; contains no game policy.</summary>
 internal sealed class TestCaptureProfile : IVisionCaptureProfile
 {
-    public Guid Id { get; } = Guid.NewGuid();
-    public string Name => "Preview fixture";
+    public Guid Id { get; init; } = Guid.NewGuid();
+    public string Name { get; init; } = "Preview fixture";
     public string CameraView => "Fixture camera";
     public string ConfigurationFingerprint => new('a', 64);
     public string AnimationProfile => "preview-fixture";

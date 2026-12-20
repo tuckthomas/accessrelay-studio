@@ -105,7 +105,7 @@ internal sealed partial class DesktopVisionService : IDesktopModule
             profiles = _plugin?.Profiles.Select(profile => profile.ExportProfile()) ?? [],
             selectedProfile = _profile?.ExportProfile(), selectedFingerprint = _profile?.ConfigurationFingerprint,
             xbox = XboxSnapshot(), sources = _sources.Select(s => new { id = SourceId(s), s.Title, s.ProcessId }), selectedSourceId = _selectedSourceId,
-            settings = _settings, cameraViews = _plugin?.CameraViews ?? [],
+            settings = _settings, cameraViews = _plugin?.CameraViews ?? [], supportsProfileControls = true,
             assistance = _profile?.DescribeLiveAssistance(_settings),
             luaCalibration = LuaCalibrationSnapshot(),
             models = _models.Select(m => new { id = ModelId(m), name = m.DisplayName, version = m.ModelVersion,
@@ -311,7 +311,13 @@ internal sealed partial class DesktopVisionService : IDesktopModule
                         version, true, "Finish the recording before saving the profile.", cancellation);
                     RequireStopped();
                     IVisionCaptureProfile profile;
-                    try { profile = plugin.SaveProfile(draft, expected); }
+                    try
+                    {
+                        profile = args.TryGetProperty("controls", out var controls)
+                            ? _settingsStore.SaveWithSettings(plugin, draft, expected, (saved, current) =>
+                                ApplyProfileControls(saved, SettingsForProfile(saved, current), controls))
+                            : plugin.SaveProfile(draft, expected);
+                    }
                     catch
                     {
                         // A rejected draft stays open. Restore the previous preview
@@ -320,6 +326,7 @@ internal sealed partial class DesktopVisionService : IDesktopModule
                         throw;
                     }
                     SelectProfile(profile.Id); ClearPreview(); _calibration = null;
+                    if (args.TryGetProperty("controls", out _)) _runtime()?.ConfigureVision(_settings);
                     int selectedVersion = _version;
                     _notice = "Game plugin profile saved.";
                     await RefreshModelsAsync(background: true);
@@ -362,6 +369,20 @@ internal sealed partial class DesktopVisionService : IDesktopModule
                 {
                     bool restart = args.Flag("restart") && _session?.Status.Running == true;
                     if (!restart) RequireStopped();
+                    if (args.Flag("controlsOnly"))
+                    {
+                        RequireStopped();
+                        var target = _profile ?? throw new InvalidOperationException("Choose a saved game profile first.");
+                        if (target.Id != args.Id("profileId"))
+                            throw new InvalidOperationException("The selected profile changed. Reopen it before saving.");
+                        var editedControls = ApplyProfileControls(target, _settings, args);
+                        target.ValidateLiveAssistance(editedControls);
+                        _settingsStore.Save(target.Id, editedControls);
+                        _settings = editedControls; _version++;
+                        _runtime()?.ConfigureVision(_settings);
+                        _notice = "Profile controls saved.";
+                        return null;
+                    }
                     var candidate = _settings with { PluginAssistance = (_profile ?? throw new InvalidOperationException("Choose a saved game profile first."))
                             .ConfigureLiveAssistance(_settings, args.GetProperty("configuration")),
                         PreprocessingBackend = VisionPreprocessingBackend.Cpu,
@@ -556,18 +577,41 @@ internal sealed partial class DesktopVisionService : IDesktopModule
         if (previous != _profile?.ConfigurationFingerprint) { ClearPreview(); _calibration = null; }
         _version++;
     }
+    private static VisionSettings ApplyProfileControls(IVisionCaptureProfile profile, VisionSettings current, JsonElement args)
+    {
+        // An edit to the input binding must not import another profile's timing
+        // or replace the current model's preprocessing and calibration settings.
+        var updated = current with
+        {
+            PluginAssistance = profile.ConfigureLiveAssistance(current, args.GetProperty("configuration")),
+            ShootButton = args.GetProperty("shootButton").Read<ControlId>()
+        };
+        if (!current.PluginAssistance.HasValue && args.Flag("initialize"))
+            updated = updated with
+            {
+                EstimatedVideoDelayMs = args.GetProperty("videoDelayMs").GetDouble(),
+                EstimatedInputDelayMs = args.GetProperty("inputDelayMs").GetDouble(),
+                MinimumConfidence = args.GetProperty("minimumConfidence").GetDouble(),
+                MaximumUncertaintyMs = args.GetProperty("maximumUncertaintyMs").GetDouble()
+            };
+        return updated;
+    }
+
+    private static VisionSettings SettingsForProfile(IVisionCaptureProfile profile, VisionSettings loaded)
+    {
+        string animation = profile.AnimationProfile;
+        if (loaded.CameraView != profile.CameraView)
+            loaded = loaded with { TrainingCapture = loaded.TrainingCapture with { Configured = false } };
+        if (loaded.AnimationProfile != animation) loaded = loaded with { ModelManifestPath = "", CorrectionMs = 0 };
+        return loaded with { AnimationProfile = animation, CameraView = profile.CameraView };
+    }
+
     private void LoadSettings()
     {
         _settingsProfile = _profile?.Id ?? _activeProfile().Id;
         var loaded = _settingsStore.Load(_settingsProfile);
         if (_profile is { } profile)
-        {
-            string animation = profile.AnimationProfile;
-            if (loaded.CameraView != profile.CameraView)
-                loaded = loaded with { TrainingCapture = loaded.TrainingCapture with { Configured = false } };
-            if (loaded.AnimationProfile != animation) loaded = loaded with { ModelManifestPath = "", CorrectionMs = 0 };
-            loaded = loaded with { AnimationProfile = animation, CameraView = profile.CameraView };
-        }
+            loaded = SettingsForProfile(profile, loaded);
         else
             loaded = loaded with { AnimationProfile = "Default", CameraView = "", ModelManifestPath = "", CorrectionMs = 0,
                 Crop = new VisionCrop(0, 0, 1, 1), TrainingCapture = new VisionTrainingCaptureSettings() };

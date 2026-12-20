@@ -7,6 +7,21 @@ region, optional target interval, quality/uncertainty and explicit invalidation.
 Game rules and opaque `PluginAssistance` settings remain in the package.
 Source-window selection, capture, device lifecycle and output remain in Studio.
 
+### Saving a profile with its controls
+
+From beta.58, `supportsProfileControls` in the Vision state lets a plugin send
+an optional `controls` object with `profileSave`. Supply a stable `profile.id`,
+`controls.configuration` and `controls.shootButton`. Studio configures the
+saved profile against its own Vision settings. If validation or writing those
+settings fails, Studio restores the previous profile and selection. For a new
+profile with no assistance settings, `initialize: true` also applies the supplied
+`videoDelayMs`, `inputDelayMs`, `minimumConfidence` and `maximumUncertaintyMs`.
+
+For a controls-only edit, send `signalConfigure` with `controlsOnly: true`,
+the selected `profileId` and the same controls fields at the top level. Studio
+checks the selection and requires detection to be stopped. This path preserves
+the model preprocessing backend, calibration and stream telemetry.
+
 This path bypasses ONNX loading, player-region tracking, OCR and GPU preprocessing.
 It runs in the existing native capture worker, not the WebView or a Python process.
 Preview images carry the matching observation rather than drawing current regions

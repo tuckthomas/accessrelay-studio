@@ -56,6 +56,45 @@ internal sealed class VisionSettingsStore
         Export(Path.Combine(_directory, profileId.ToString("N") + ".json"), profileId, settings);
     }
 
+    // The plugin owns its profile and selection, while Studio owns the controls.
+    // Retain the original draft until the settings file is atomically replaced.
+    internal IVisionCaptureProfile SaveWithSettings(IVisionGamePlugin plugin, JsonElement draft,
+        string expectedFingerprint, Func<IVisionCaptureProfile, VisionSettings, VisionSettings> configure)
+    {
+        if (!draft.TryGetProperty("id", out var value) || value.ValueKind != JsonValueKind.String ||
+            !value.TryGetGuid(out var id) || id == Guid.Empty)
+            throw new InvalidDataException("The profile needs an ID before saving its controls.");
+        var selected = plugin.SelectedProfile?.Id;
+        var previous = plugin.Profiles.SingleOrDefault(item => item.Id == id);
+        JsonElement? original = previous is null ? null :
+            JsonSerializer.SerializeToElement(previous.ExportProfile(), JsonSerializerOptions.Web);
+        var settings = Load(id);
+        var saved = plugin.SaveProfile(draft, expectedFingerprint);
+        try
+        {
+            if (saved.Id != id) throw new InvalidDataException("The plugin changed the profile ID during save.");
+            var candidate = configure(saved, settings);
+            saved.ValidateLiveAssistance(candidate);
+            Save(id, candidate);
+            return saved;
+        }
+        catch (Exception failure)
+        {
+            try
+            {
+                if (original is { } prior) plugin.SaveProfile(prior, saved.ConfigurationFingerprint);
+                else plugin.DeleteProfile(saved.Id);
+                if (selected.HasValue && plugin.SelectedProfile?.Id != selected) plugin.SelectProfile(selected.Value);
+            }
+            catch (Exception rollback)
+            {
+                throw new AggregateException("The controls could not be saved and the previous profile could not be restored.",
+                    failure, rollback);
+            }
+            throw;
+        }
+    }
+
     internal void Export(string path, Guid profileId, VisionSettings settings)
     {
         settings.Validate();

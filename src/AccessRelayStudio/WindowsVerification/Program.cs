@@ -106,6 +106,7 @@ if (args is ["--direct-stream"]) { DirectStreamChecks.Run(); XboxHomeServiceChec
 if (args is ["--input-lifetime"]) { InputLifetimeChecks.Run(); return; }
 if (args is ["--idle-wake"]) { RuntimeAccessibilityChecks.CheckIdleWake(); return; }
 if (args is ["--shot-trainer"]) { RuntimeShotTrainerChecks.Run(); return; }
+if (args is ["--profile-save-checks"]) { ProfileSaveChecks.Run(); return; }
 
 if (args is ["--signal-context"])
 {

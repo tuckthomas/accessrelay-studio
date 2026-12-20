@@ -29,6 +29,7 @@
     <Compile Include="PlayerFrameObserver.cs" />
     <Compile Include="RuntimeShotTrainerChecks.cs" />
     <Compile Include="PreviewSessionChecks.cs" />
+    <Compile Include="ProfileSaveChecks.cs" />
     <Compile Include="TestCaptureProfile.cs" />
     <Compile Include="VoiceEffectsChecks.cs" />
     <Compile Include="NarrationChecks.cs" />
