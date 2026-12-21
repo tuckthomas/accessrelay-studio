@@ -112,13 +112,23 @@
                 </Style>
             </ResourceDictionary>
         </Grid.Resources>
-        <Border x:Name="CollapsedPill" Width="48" Height="48" CornerRadius="10"
+        <Border x:Name="CollapsedPill" MinWidth="48" Height="48" CornerRadius="10"
                 Background="{ThemeResource RailBrush}" BorderBrush="{ThemeResource OptionBrush}" BorderThickness="1"
                 HorizontalAlignment="Left" VerticalAlignment="Top">
-            <local:PlayerOverlayButton x:Name="CollapsedToggle" Width="46" Height="46" Style="{StaticResource ControlButton}"
-                    AutomationProperties.Name="Plugin controls" ToolTipService.ToolTip="Click to expand or drag to move/redock">
-                <Viewbox x:Name="CollapsedIconHost" Width="22" Height="22" Stretch="Uniform"/>
-            </local:PlayerOverlayButton>
+            <StackPanel Orientation="Horizontal" Spacing="0">
+                <local:PlayerOverlayButton x:Name="CollapsedToggle" Width="46" Height="46" Style="{StaticResource ControlButton}"
+                        CornerRadius="9,0,0,9"
+                        AutomationProperties.Name="Plugin controls" ToolTipService.ToolTip="Click to expand or drag to move/redock">
+                    <Viewbox x:Name="CollapsedIconHost" Width="22" Height="22" Stretch="Uniform"/>
+                </local:PlayerOverlayButton>
+                <Border x:Name="CollapsedQuickDivider" Width="1" Height="24" Margin="0,11"
+                        Background="{ThemeResource OptionBrush}" Visibility="Collapsed"/>
+                <local:PlayerOverlayButton x:Name="CollapsedQuickButton" Width="44" Height="46" Style="{StaticResource ControlButton}"
+                        CornerRadius="0,9,9,0" Visibility="Collapsed"
+                        AutomationProperties.Name="Quick option selector" ToolTipService.ToolTip="Click to switch or drag to move/redock">
+                    <Viewbox x:Name="CollapsedQuickIconHost" Width="20" Height="20" Stretch="Uniform"/>
+                </local:PlayerOverlayButton>
+            </StackPanel>
         </Border>
         <Border x:Name="ExpandedCard" CornerRadius="12" Padding="14" Width="328"
                 Background="{ThemeResource RailBrush}" BorderBrush="{ThemeResource OptionBrush}" BorderThickness="1"

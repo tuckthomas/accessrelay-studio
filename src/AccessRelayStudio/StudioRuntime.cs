@@ -413,13 +413,13 @@ internal sealed class StudioRuntime : IDisposable, IAsyncDisposable
         lock (_sync)
         {
             if (armed) CancelLuaCalibrationLocked("Physical-stick assistance selected.");
-            if (armed && (_output?.IsAvailable != true || _latest?.Input.IsConnected != true || _recorder is not null
-                || VisionMacroConflict()))
+            if (armed && VisionArmBlockerLocked() is { } blocker)
             {
-                InvalidateVisionLocked("To turn on assistance, connect a controller, enable output, and stop any recording or conflicting macro.");
+                InvalidateVisionLocked(blocker);
                 return false;
             }
-            _feedback?.Stop(); accepted = _vision.SetArmed(armed);
+            _feedback?.Stop();
+            accepted = _vision.SetArmed(armed, suspendedByOverlay: armed && _inPlayerMenu);
         }
         _releaseScheduler.Signal();
         return accepted;
@@ -957,9 +957,28 @@ internal sealed class StudioRuntime : IDisposable, IAsyncDisposable
         }
     }
 
-    private bool VisionMacroConflict()
+    private string? VisionArmBlockerLocked()
     {
-        if (_inPlayerMenu || _navigation.Enabled || _navigationNeedsNeutral || _configuringInput || _inputNeedsNeutral || _voiceCommands.Enabled) return true;
+        if (_latest?.Input.IsConnected != true)
+            return "Connect your physical controller before turning on assistance.";
+        if (_output?.IsAvailable != true)
+            return "Connect controller output before turning on assistance.";
+        if (_recorder is not null)
+            return "Stop macro recording before turning on assistance.";
+        if (_navigation.Enabled || _navigationNeedsNeutral)
+            return "Turn off controller switch navigation and release controls before turning on assistance.";
+        if (_voiceCommands.Enabled)
+            return "Stop voice commands before turning on assistance.";
+        if (_configuringInput || _inputNeedsNeutral)
+            return "Release controller controls before turning on assistance.";
+        if (VisionMacroConflict(includePlayerMenu: false))
+            return "Disable conflicting macro scripts or sticky controls before turning on assistance.";
+        return null;
+    }
+
+    private bool VisionMacroConflict(bool includePlayerMenu = true)
+    {
+        if ((includePlayerMenu && _inPlayerMenu) || _navigation.Enabled || _navigationNeedsNeutral || _configuringInput || _inputNeedsNeutral || _voiceCommands.Enabled) return true;
         // Right-axis input does not activate an idle digital-button binding. Any
         // running sequence still suspends the vision owner before output composition.
         if (_vision.Action.Kind == VisionActionKind.RightStickStroke) return _engine.Status.IsActive;

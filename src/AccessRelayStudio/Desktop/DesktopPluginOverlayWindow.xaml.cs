@@ -29,8 +29,12 @@ public sealed partial class DesktopPluginOverlayWindow : Window
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _dragTimer;
     private (PointInt32 Cursor, PointInt32 Offset, bool Moved)? _drag;
     private int _primaryButton;
-    private bool _expanded, _suppressNextClick, _closing;
+    private bool _expanded, _suppressNextClick, _closing, _hasQuickChoice;
     private string _iconGeometry = "";
+    private string _quickIconGeometry = "";
+    private VisionPlayerMenu? _currentMenu;
+    private Flyout? _quickFlyout;
+    private readonly Func<string, JsonElement, Task> _applyControl;
 
     internal DesktopPluginOverlayWindow(
         Func<string, JsonElement, Task> applyControl,
@@ -47,6 +51,7 @@ public sealed partial class DesktopPluginOverlayWindow : Window
         _onRedockRequested = onRedockRequested;
         _onDragMoved = onDragMoved;
         _onDragReleased = onDragReleased;
+        _applyControl = applyControl;
 
         InitializeComponent();
         _hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
@@ -75,7 +80,14 @@ public sealed partial class DesktopPluginOverlayWindow : Window
         CollapsedToggle.Click += (_, _) =>
         {
             if (_suppressNextClick) { _suppressNextClick = false; return; }
+            _quickFlyout?.Hide();
+            _quickFlyout = null;
             SetExpanded(true);
+        };
+        CollapsedQuickButton.Click += (_, _) =>
+        {
+            if (_suppressNextClick) { _suppressNextClick = false; return; }
+            OpenQuickChoiceDropdown();
         };
         ExpandedIconButton.Click += (_, _) =>
         {
@@ -87,6 +99,7 @@ public sealed partial class DesktopPluginOverlayWindow : Window
         PoseOverlayButton.Click += (_, _) => { _onTogglePose(); SyncOverlayButtons(); };
 
         AttachDrag(CollapsedToggle);
+        AttachDrag(CollapsedQuickButton);
         AttachDrag(ExpandedIconButton);
         AttachDrag(DragHeader);
 
@@ -109,11 +122,19 @@ public sealed partial class DesktopPluginOverlayWindow : Window
     internal void UpdateMenu(VisionPlayerMenu? menu)
     {
         if (_closing) return;
+        _currentMenu = menu;
         if (menu is null)
         {
             Title = "Plugin Overlay";
+            _quickFlyout?.Hide();
+            _quickFlyout = null;
+            _hasQuickChoice = false;
+            CollapsedQuickDivider.Visibility = Visibility.Collapsed;
+            CollapsedQuickButton.Visibility = Visibility.Collapsed;
+            CollapsedToggle.CornerRadius = new CornerRadius(9);
             _renderer.RenderMenu(null);
             SyncOverlayButtons();
+            if (!_expanded) UpdateWindowSize();
             return;
         }
         Title = $"{menu.Title} Overlay";
@@ -125,8 +146,64 @@ public sealed partial class DesktopPluginOverlayWindow : Window
             CollapsedIconHost.Child = DesktopPluginMenuRenderer.CreateIcon(menu.IconGeometry, ink, 22);
             ExpandedIconHost.Child = DesktopPluginMenuRenderer.CreateIcon(menu.IconGeometry, ink, 18);
         }
+        var (quickControl, quickSelected) = DesktopXboxPlayer.ResolveQuickChoice(menu);
+        bool hasQuick = quickControl is not null && quickSelected is not null;
+        _hasQuickChoice = hasQuick;
+        string quickGeom = quickSelected?.IconGeometry ?? "";
+        if (!string.Equals(_quickIconGeometry, quickGeom, StringComparison.Ordinal))
+        {
+            _quickIconGeometry = quickGeom;
+            CollapsedQuickIconHost.Child = !string.IsNullOrWhiteSpace(quickGeom)
+                ? DesktopPluginMenuRenderer.CreateIcon(quickGeom, (Brush)OverlayRoot.Resources["PlayerInk"], 20)
+                : null;
+        }
+        CollapsedToggle.CornerRadius = hasQuick ? new CornerRadius(9, 0, 0, 9) : new CornerRadius(9);
+        CollapsedQuickDivider.Visibility = hasQuick ? Visibility.Visible : Visibility.Collapsed;
+        CollapsedQuickButton.Visibility = hasQuick ? Visibility.Visible : Visibility.Collapsed;
+        if (hasQuick)
+        {
+            AutomationProperties.SetName(CollapsedQuickButton, $"{quickControl!.Label}: {quickSelected!.Label}");
+            ToolTipService.SetToolTip(CollapsedQuickButton, $"{quickControl.Label}: {quickSelected.Label} (click to switch or drag to move/redock)");
+            CollapsedQuickButton.IsEnabled = quickControl.Enabled;
+        }
         _renderer.RenderMenu(menu);
         SyncOverlayButtons();
+        if (!_expanded) UpdateWindowSize();
+    }
+
+    private void OpenQuickChoiceDropdown()
+    {
+        if (_closing) return;
+        var (control, _) = DesktopXboxPlayer.ResolveQuickChoice(_currentMenu);
+        if (control?.Options is not { Count: > 0 }) return;
+        if (_quickFlyout is { } openFlyout)
+        {
+            openFlyout.Hide();
+            _quickFlyout = null;
+            return;
+        }
+        var ink = (Brush)OverlayRoot.Resources["PlayerInk"];
+        var railBrush = (Brush)OverlayRoot.Resources["RailBrush"];
+        var optionBrush = (Brush)OverlayRoot.Resources["OptionBrush"];
+        var actionBrush = (Brush)OverlayRoot.Resources["PlayerActionBrush"];
+        var optionStyle = (Style)OverlayRoot.Resources["OptionButton"];
+        var flyout = DesktopPluginMenuRenderer.BuildQuickIconFlyout(
+            control,
+            optionStyle,
+            railBrush,
+            optionBrush,
+            actionBrush,
+            ink,
+            async (id, val) =>
+            {
+                _renderer.ShowStatus(null);
+                try { await _applyControl(id, val); }
+                catch (Exception ex) { _renderer.ShowStatus(ex.Message); }
+            },
+            f => _quickFlyout = f,
+            msg => _renderer.ShowStatus(msg));
+        _quickFlyout = flyout;
+        flyout.ShowAt(CollapsedQuickButton);
     }
 
     internal void SyncOverlayButtons()
@@ -233,7 +310,10 @@ public sealed partial class DesktopPluginOverlayWindow : Window
             state.Moved = true;
             _drag = state;
             _suppressNextClick = true;
+            _quickFlyout?.Hide();
+            _quickFlyout = null;
             CollapsedToggle.ReleasePointerCaptures();
+            CollapsedQuickButton.ReleasePointerCaptures();
             ExpandedIconButton.ReleasePointerCaptures();
         }
         int x = cursor.X - state.Offset.X, y = cursor.Y - state.Offset.Y;
@@ -256,8 +336,9 @@ public sealed partial class DesktopPluginOverlayWindow : Window
         double scale = dpi / 96d;
         if (!_expanded)
         {
-            int px = Math.Max(36, (int)Math.Ceiling(48 * scale));
-            AppWindow.Resize(new SizeInt32(px, px));
+            int pw = Math.Max(36, (int)Math.Ceiling((_hasQuickChoice ? 93d : 48d) * scale));
+            int ph = Math.Max(36, (int)Math.Ceiling(48d * scale));
+            AppWindow.Resize(new SizeInt32(pw, ph));
             return;
         }
         var area = DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Nearest).WorkArea;

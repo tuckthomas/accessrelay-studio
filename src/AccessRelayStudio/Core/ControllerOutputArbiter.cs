@@ -25,7 +25,7 @@ internal sealed class ControllerOutputArbiter
     private long? _deadline;
     private long _lastSampleAt;
     private long _lastCaptureAt;
-    private bool _sourceReady, _armed, _held, _needsPhysicalRelease = true, _eligible, _trainingRecording;
+    private bool _sourceReady, _armed, _held, _needsPhysicalRelease = true, _eligible, _hardwareReady, _trainingRecording;
     private bool _capturePaused, _gapStroke, _usingBackup;
     private ushort _latched;
     private ControllerState _composed;
@@ -274,7 +274,7 @@ internal sealed class ControllerOutputArbiter
         return true;
     }
 
-    public bool SetArmed(bool armed)
+    public bool SetArmed(bool armed, bool suspendedByOverlay = false)
     {
         if (armed && _settings.PreprocessingBackend == VisionPreprocessingBackend.D3D11Cuda)
         {
@@ -286,12 +286,15 @@ internal sealed class ControllerOutputArbiter
             Invalidate("Training recording is active. Automatic release is inhibited.", disarm: true);
             return false;
         }
-        if (armed && (!_sourceReady || !_eligible))
+        bool readyToArm = _sourceReady && (_eligible || (suspendedByOverlay && _hardwareReady));
+        if (armed && !readyToArm)
         {
             _message = "To turn on assistance, validate the source and model, connect a physical controller, enable output, and stop any conflicting macro or recording.";
             return false;
         }
-        Invalidate(armed ? ArmedMessage : "Observation only. Automatic release is off.");
+        Invalidate(!armed ? "Observation only. Automatic release is off."
+            : suspendedByOverlay && !_eligible ? "Assistance is on. Close player controls to resume gameplay."
+            : ArmedMessage);
         _armed = armed;
         _needsPhysicalRelease = _held || (_action.Kind == VisionActionKind.RightStickStroke && !_physicalNeutral);
         return true;
@@ -344,7 +347,9 @@ internal sealed class ControllerOutputArbiter
         bool tap = _action.ContinueAfterTriggerRelease;
         bool paddlePulse = tap && connected && (_action.ReservedPaddles & pressedPaddles) != 0;
         bool rising = !_held && (held || paddlePulse);
-        bool eligible = connected && outputAvailable && !conflictingAutomation && !_trainingRecording;
+        bool hardwareReady = connected && outputAvailable && !_trainingRecording;
+        _hardwareReady = hardwareReady;
+        bool eligible = hardwareReady && !conflictingAutomation;
         long tick = inputTimestamp is > 0 && inputTimestamp <= now ? inputTimestamp.Value : now;
         if (eligible && (_sourceReady || _capturePaused)) RecordMovement(tick);
         else _movementCount = 0;

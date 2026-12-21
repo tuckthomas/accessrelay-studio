@@ -110,7 +110,7 @@ public sealed partial class DesktopXboxPlayer
         var height = size.Height / root.RasterizationScale;
         PluginMenu.Width = Math.Clamp(width - 28, 220, 328);
         PluginMenu.MaxHeight = Math.Max(160, height - 84);
-        if (PluginButton.Visibility == Visibility.Visible && PluginButton.ActualWidth > 0)
+        if (PluginDockUnit.Visibility == Visibility.Visible && PluginButton.ActualWidth > 0)
         {
             double anchorLeft = PluginButton.TransformToVisual(PlayerRoot).TransformPoint(default).X;
             double menuLeft = Math.Clamp(anchorLeft - 6, 14, Math.Max(14, width - PluginMenu.Width - 14));

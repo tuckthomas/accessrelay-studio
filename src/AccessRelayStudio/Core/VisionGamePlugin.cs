@@ -45,7 +45,7 @@ public interface IVisionCaptureProfile : ITrainingCaptureProfile
 
 public enum VisionPlayerControlKind { Toggle, Choice, Stepper }
 
-public sealed record VisionPlayerControlOption(string Id, string Label);
+public sealed record VisionPlayerControlOption(string Id, string Label, string? IconGeometry = null);
 
 public sealed record VisionPlayerControl(
     string Id,
@@ -62,7 +62,8 @@ public sealed record VisionPlayerControl(
 public sealed record VisionPlayerMenu(
     string Title,
     string IconGeometry,
-    IReadOnlyList<VisionPlayerControl> Controls);
+    IReadOnlyList<VisionPlayerControl> Controls,
+    string? QuickChoiceControlId = null);
 
 public sealed record VisionEvidenceRegion(string Name, string File, int Width, int Height, VisionCrop Crop);
 
@@ -74,10 +75,13 @@ public interface IVisionGamePlugin
     string OutputContract { get; }
     // Older packages remain loadable. Optional services are created only by an installed implementation.
     IVisionFeedbackSession? CreateFeedbackSession(VisionSettings settings) => null;
+    IVisionEnvironmentMonitor? CreateEnvironmentMonitor(VisionSettings settings) => null;
     bool UseSavedFeedback(VisionSettings settings) => false;
     IReplayPractice? ReplayPractice => null;
     VisionPlayerMenu? DescribePlayerMenu(VisionSettings settings, bool outputArmed = false) => null;
+    bool PlayerControlRequiresRestart(string controlId) => false;
     JsonElement? PreparePlayerControlPreferences(string controlId, JsonElement value) => null;
+    double? InitialFeedbackCorrection(VisionSettings settings, string actionKey) => null;
     JsonElement? EnablePlayerAssistance(VisionSettings settings) => null;
     string? AcquisitionInstructions => null;
     string? ReviewInstructions => null;

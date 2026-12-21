@@ -46,6 +46,18 @@ public sealed record FeedbackDecision(double? ProposedCorrectionMs, string Messa
     public Func<JsonElement?>? AcceptTimingSettings { get; init; }
 }
 
+/// <summary>Periodic idle check that lets an add-on report a changed player control (e.g. venue or mode).</summary>
+public sealed record VisionEnvironmentUpdate(string ControlId, string OptionId, int RequiredConfirmations = 2);
+
+public interface IVisionEnvironmentMonitor
+{
+    VisionCrop SearchRegion { get; }
+    TimeSpan CheckInterval { get; }
+    bool UsesTextRecognition => true;
+    VisionEnvironmentUpdate? Observe(VisionCrop crop, ReadOnlySpan<byte> pixels, int width, int height,
+        int stride, VisionTextRegion[]? text, StreamTelemetryAssessment? telemetry);
+}
+
 /// <summary>Installed policies can tune a bound replay. They cannot arm, inject input, or save a profile.</summary>
 public interface IReplayPractice
 {

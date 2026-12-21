@@ -73,7 +73,7 @@ internal sealed class DesktopPluginMenuRenderer
         _onLayoutChanged?.Invoke();
     }
 
-    internal static UIElement CreateIcon(string geometryData, Brush stroke, double size = 24)
+    internal static FrameworkElement CreateIcon(string geometryData, Brush stroke, double size = 24)
     {
         if (string.IsNullOrWhiteSpace(geometryData))
         {
@@ -142,17 +142,29 @@ internal sealed class DesktopPluginMenuRenderer
         });
 
         var options = control.Options ?? [];
-        var selected = options.FirstOrDefault(o => o.Id == control.SelectedOptionId)?.Label ?? "Select…";
+        var selectedOption = options.FirstOrDefault(o => o.Id == control.SelectedOptionId);
+        var selected = selectedOption?.Label ?? "Select…";
 
         var triggerContent = new Grid { ColumnSpacing = 8 };
+        bool hasSelectedIcon = !string.IsNullOrWhiteSpace(selectedOption?.IconGeometry);
+        if (hasSelectedIcon)
+            triggerContent.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         triggerContent.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         triggerContent.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        if (hasSelectedIcon)
+        {
+            var triggerIcon = CreateIcon(selectedOption!.IconGeometry!, _inkBrush, 16);
+            triggerIcon.VerticalAlignment = VerticalAlignment.Center;
+            Grid.SetColumn(triggerIcon, 0);
+            triggerContent.Children.Add(triggerIcon);
+        }
         var labelText = new TextBlock
         {
             Text = selected,
             VerticalAlignment = VerticalAlignment.Center,
             TextTrimming = TextTrimming.CharacterEllipsis
         };
+        Grid.SetColumn(labelText, hasSelectedIcon ? 1 : 0);
         var chevron = new ShapesPath
         {
             Width = 14,
@@ -166,7 +178,7 @@ internal sealed class DesktopPluginMenuRenderer
             StrokeLineJoin = PenLineJoin.Round,
             Data = GeometryFromData("M2,5 L7,10 L12,5")
         };
-        Grid.SetColumn(chevron, 1);
+        Grid.SetColumn(chevron, hasSelectedIcon ? 2 : 1);
         triggerContent.Children.Add(labelText);
         triggerContent.Children.Add(chevron);
 
@@ -204,6 +216,35 @@ internal sealed class DesktopPluginMenuRenderer
             foreach (var option in options)
             {
                 bool active = option.Id == control.SelectedOptionId;
+                UIElement itemContent;
+                if (!string.IsNullOrWhiteSpace(option.IconGeometry))
+                {
+                    var row = new Grid { ColumnSpacing = 8 };
+                    row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                    row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                    var optionIcon = CreateIcon(option.IconGeometry, _inkBrush, 16);
+                    optionIcon.VerticalAlignment = VerticalAlignment.Center;
+                    Grid.SetColumn(optionIcon, 0);
+                    var optionText = new TextBlock
+                    {
+                        Text = option.Label,
+                        TextTrimming = TextTrimming.CharacterEllipsis,
+                        VerticalAlignment = VerticalAlignment.Center
+                    };
+                    Grid.SetColumn(optionText, 1);
+                    row.Children.Add(optionIcon);
+                    row.Children.Add(optionText);
+                    itemContent = row;
+                }
+                else
+                {
+                    itemContent = new TextBlock
+                    {
+                        Text = option.Label,
+                        TextTrimming = TextTrimming.CharacterEllipsis,
+                        VerticalAlignment = VerticalAlignment.Center
+                    };
+                }
                 var item = new PlayerOverlayButton
                 {
                     Style = _optionButtonStyle,
@@ -212,12 +253,7 @@ internal sealed class DesktopPluginMenuRenderer
                     HorizontalAlignment = HorizontalAlignment.Stretch,
                     HorizontalContentAlignment = HorizontalAlignment.Left,
                     Background = active ? _actionBrush : _optionBrush,
-                    Content = new TextBlock
-                    {
-                        Text = option.Label,
-                        TextTrimming = TextTrimming.CharacterEllipsis,
-                        VerticalAlignment = VerticalAlignment.Center
-                    },
+                    Content = itemContent,
                     IsEnabled = control.Enabled && !_busy
                 };
                 AutomationProperties.SetName(item, $"{option.Label}" + (active ? ", selected" : ""));
@@ -255,6 +291,86 @@ internal sealed class DesktopPluginMenuRenderer
         container.Children.Add(trigger);
         FocusTargets.Add(trigger);
         return container;
+    }
+
+    internal static Flyout BuildQuickIconFlyout(
+        VisionPlayerControl control,
+        Style optionButtonStyle,
+        Brush railBrush,
+        Brush optionBrush,
+        Brush actionBrush,
+        Brush inkBrush,
+        Func<string, JsonElement, Task> applyControl,
+        Action<Flyout?>? onFlyoutChanged = null,
+        Action<string>? onError = null)
+    {
+        var options = control.Options ?? [];
+        var column = new StackPanel { Spacing = 4, Width = 44 };
+        Button? initialFocus = null;
+        var flyout = new Flyout
+        {
+            Placement = FlyoutPlacementMode.BottomEdgeAlignedLeft,
+            ShouldConstrainToRootBounds = false,
+            FlyoutPresenterStyle = BuildQuickPopoverStyle(railBrush, optionBrush),
+            Content = new ScrollViewer
+            {
+                MaxHeight = 320,
+                HorizontalScrollMode = ScrollMode.Disabled,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                Content = column
+            }
+        };
+
+        foreach (var option in options)
+        {
+            bool active = option.Id == control.SelectedOptionId;
+            var icon = CreateIcon(option.IconGeometry ?? "", inkBrush, 20);
+            var item = new PlayerOverlayButton
+            {
+                Style = optionButtonStyle,
+                Width = 40,
+                Height = 40,
+                Padding = new Thickness(0),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                HorizontalContentAlignment = HorizontalAlignment.Center,
+                VerticalContentAlignment = VerticalAlignment.Center,
+                Background = active ? actionBrush : optionBrush,
+                Content = icon,
+                IsEnabled = control.Enabled
+            };
+            AutomationProperties.SetName(item, $"{option.Label}" + (active ? ", selected" : ""));
+            ToolTipService.SetToolTip(item, option.Label);
+            item.Click += async (_, _) =>
+            {
+                flyout.Hide();
+                try { await applyControl(control.Id, JsonSerializer.SerializeToElement(option.Id)); }
+                catch (Exception ex) { onError?.Invoke(ex.Message); }
+            };
+            column.Children.Add(item);
+            if (active) initialFocus = item;
+        }
+        initialFocus ??= column.Children.OfType<Button>().FirstOrDefault();
+        flyout.Opened += (_, _) =>
+        {
+            onFlyoutChanged?.Invoke(flyout);
+            initialFocus?.Focus(FocusState.Programmatic);
+        };
+        flyout.Closed += (_, _) => onFlyoutChanged?.Invoke(null);
+        return flyout;
+    }
+
+    private static Style BuildQuickPopoverStyle(Brush railBrush, Brush optionBrush)
+    {
+        var style = new Style(typeof(FlyoutPresenter));
+        style.Setters.Add(new Setter(Control.PaddingProperty, new Thickness(4)));
+        style.Setters.Add(new Setter(Control.BackgroundProperty, railBrush));
+        style.Setters.Add(new Setter(Control.BorderBrushProperty, optionBrush));
+        style.Setters.Add(new Setter(Control.BorderThicknessProperty, new Thickness(1)));
+        style.Setters.Add(new Setter(Control.CornerRadiusProperty, new CornerRadius(10)));
+        style.Setters.Add(new Setter(FrameworkElement.MinWidthProperty, 54d));
+        style.Setters.Add(new Setter(FrameworkElement.MaxWidthProperty, 68d));
+        return style;
     }
 
     private Style BuildPopoverStyle()

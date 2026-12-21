@@ -17,6 +17,7 @@ internal sealed partial class DesktopVisionService : IDesktopModule
     private sealed record CalibrationProposal(string Token, VisionCalibrationImport Import, VisionCalibrationEstimate Estimate,
         VisionSettings Settings, string ManifestHash, VisionModelManifest Manifest, string SourceId, int Width, int Height);
     private readonly WindowId _owner;
+    private readonly Microsoft.UI.Dispatching.DispatcherQueue? _dispatcher = Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread();
     private readonly Func<StudioRuntime?> _runtime;
     private readonly Func<StudioProfile> _activeProfile;
     private readonly Func<Task> _connectOutput;
@@ -638,8 +639,35 @@ internal sealed partial class DesktopVisionService : IDesktopModule
             }
             default:
             {
-                var preferences = RequirePlugin().PreparePlayerControlPreferences(controlId, value)
+                var plugin = RequirePlugin();
+                var preferences = plugin.PreparePlayerControlPreferences(controlId, value)
                     ?? throw new InvalidDataException("This plugin control is not supported.");
+                if (plugin.PlayerControlRequiresRestart(controlId))
+                {
+                    bool wasArmed = _runtime()?.VisionStatus.Armed == true;
+                    if (wasArmed) _runtime()?.SetVisionArmed(false);
+                    var (resume, resumeModel) = await PrepareRestartIfRunningAsync(
+                        version, _session?.Status.Running == true, "Finish the recording before changing controls.", cancellation);
+                    RequireStopped();
+                    lock (_ocrGate)
+                    {
+                        var target = _profile ?? throw new InvalidOperationException("Choose a saved profile first.");
+                        _settings = _settingsStore.SaveFeedbackPreferences(target, _settings, preferences);
+                        _sessionCorrection = null;
+                        _version++;
+                    }
+                    if (resume)
+                    {
+                        CheckOperation(version, cancellation);
+                        Start(loadModel: resumeModel, resumingProfile: true);
+                        if (wasArmed && _runtime()?.HasOutput == true)
+                        {
+                            CheckOperation(version, cancellation);
+                            await ArmWhenReadyAsync(cancellation);
+                        }
+                    }
+                    return;
+                }
                 lock (_ocrGate)
                 {
                     var target = _profile ?? throw new InvalidOperationException("Choose a saved profile first.");
@@ -1346,14 +1374,44 @@ internal sealed partial class DesktopVisionService : IDesktopModule
     {
         var plugins = _installedPlugins;
         var id = _plugin?.Id;
-        if (_plugin?.CreateFeedbackSession(_settings) is not { } policy) return;
-        _feedbackOcr = new(policy, HandleOcrFeedback);
+        var policy = _plugin?.CreateFeedbackSession(_settings);
+        var monitor = _plugin?.CreateEnvironmentMonitor(_settings);
+        if (policy is null && monitor is null) return;
+        _feedbackOcr = new(policy, HandleOcrFeedback, monitor, QueueEnvironmentUpdate);
         _feedbackOcr.Start(session, runtime, () =>
         {
             if (plugins is null || id is null || plugins.FeedbackModels(id) is not { } set)
                 throw new InvalidDataException("The installed add-on does not declare its feedback model assets.");
             return new(set, VisionExecutionProvider.Cpu, plugins.ModelDirectory(id), loadPose: false);
         });
+    }
+
+    private void QueueEnvironmentUpdate(VisionEnvironmentUpdate update)
+    {
+        if (_disposed) return;
+        if (_dispatcher is { } dispatcher)
+            dispatcher.TryEnqueue(() => _ = ApplyEnvironmentUpdateAsync(update));
+        else
+            _ = Task.Run(() => ApplyEnvironmentUpdateAsync(update));
+    }
+
+    private async Task ApplyEnvironmentUpdateAsync(VisionEnvironmentUpdate update)
+    {
+        if (_disposed || _session?.Status.Running != true || Volatile.Read(ref _busy) != 0) return;
+        var runtime = _runtime();
+        if (runtime is null || !runtime.VisionStatus.Armed || runtime.VisionStatus.ShotToken != 0) return;
+        try
+        {
+            await InvokeAsync("playerControlSet", JsonSerializer.SerializeToElement(new
+            {
+                controlId = update.ControlId,
+                value = update.OptionId
+            }));
+        }
+        catch
+        {
+            // Transient UI/capture races will naturally be re-verified on the next polling interval.
+        }
     }
 
     private object[] SnapshotOcrHistory() { lock (_ocrGate) return [.. _ocrHistory]; }
@@ -1374,8 +1432,16 @@ internal sealed partial class DesktopVisionService : IDesktopModule
     private double EffectiveCorrection()
     {
         lock (_ocrGate)
-            return _session?.Status.Running == true && _sessionCorrection is { } current ? current
-                : _settings.FeedbackCorrection(_feedbackActionKey, _plugin?.UseSavedFeedback(_settings) == true);
+        {
+            if (_session?.Status.Running == true && _sessionCorrection is { } current)
+                return current;
+            bool useSaved = _plugin?.UseSavedFeedback(_settings) == true;
+            if (!useSaved || string.IsNullOrEmpty(_feedbackActionKey))
+                return 0;
+            if (_settings.FeedbackTimingCorrections?.ContainsKey(_feedbackActionKey) == true)
+                return _settings.FeedbackCorrection(_feedbackActionKey, true);
+            return _plugin?.InitialFeedbackCorrection(_settings, _feedbackActionKey) ?? 0;
+        }
     }
 
     private void HandleOcrFeedback(IVisionFeedbackSession policy, VisionActionReceipt receipt,

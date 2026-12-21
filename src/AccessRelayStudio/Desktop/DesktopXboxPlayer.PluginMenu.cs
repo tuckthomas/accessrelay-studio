@@ -19,9 +19,12 @@ public sealed partial class DesktopXboxPlayer
     private VisionPlayerMenu? _currentPluginMenu;
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _pluginDragTimer;
     private (PointInt32 Cursor, bool Moved)? _pluginDrag;
+    private Button? _pluginDragSource;
+    private Flyout? _quickFlyout;
     private int _pluginDragButton;
-    private bool _pluginUndocked, _suppressPluginClick, _dockPreviewActive;
+    private bool _pluginUndocked, _suppressPluginClick, _suppressQuickClick, _dockPreviewActive;
     private string _pluginIconGeometry = "";
+    private string _pluginQuickIconGeometry = "";
 
     private void InitializePluginMenu()
     {
@@ -44,13 +47,57 @@ public sealed partial class DesktopXboxPlayer
         PluginButton.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler((_, e) =>
         {
             if (!_closing && e.GetCurrentPoint(PluginButton).Properties.IsLeftButtonPressed)
-                BeginPluginButtonDrag();
+                BeginPluginButtonDrag(PluginButton);
+        }), true);
+        PluginQuickButton.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler((_, e) =>
+        {
+            if (!_closing && e.GetCurrentPoint(PluginQuickButton).Properties.IsLeftButtonPressed)
+                BeginPluginButtonDrag(PluginQuickButton);
         }), true);
         PluginMenuBody.SizeChanged += (_, _) => { if (_panel == Panel.PluginMenu) QueueClip(); };
     }
 
     private Button[] PluginMenuFocusTargets() =>
         _pluginMenuRenderer is { } r ? [.. r.FocusTargets] : [];
+
+    internal static (VisionPlayerControl? Control, VisionPlayerControlOption? Selected) ResolveQuickChoice(VisionPlayerMenu? menu)
+    {
+        if (menu is null || string.IsNullOrWhiteSpace(menu.QuickChoiceControlId)) return (null, null);
+        var control = menu.Controls.FirstOrDefault(c => c.Id == menu.QuickChoiceControlId);
+        if (control?.Options is not { Count: > 0 } options) return (control, null);
+        var selected = options.FirstOrDefault(o => o.Id == control.SelectedOptionId) ?? options[0];
+        return (control, selected);
+    }
+
+    private void OpenQuickChoiceDropdown()
+    {
+        if (_closing) return;
+        var (control, _) = ResolveQuickChoice(_currentPluginMenu);
+        if (control?.Options is not { Count: > 0 }) return;
+        if (_quickFlyout is { } openFlyout)
+        {
+            openFlyout.Hide();
+            _quickFlyout = null;
+            return;
+        }
+        var ink = (Brush)PlayerRoot.Resources["PlayerInk"];
+        var railBrush = (Brush)PlayerRoot.Resources["RailBrush"];
+        var optionBrush = (Brush)PlayerRoot.Resources["OptionBrush"];
+        var actionBrush = (Brush)PlayerRoot.Resources["PlayerActionBrush"];
+        var optionStyle = (Style)PlayerRoot.Resources["OptionButton"];
+        var flyout = DesktopPluginMenuRenderer.BuildQuickIconFlyout(
+            control,
+            optionStyle,
+            railBrush,
+            optionBrush,
+            actionBrush,
+            ink,
+            ApplyPluginControlFromMenuAsync,
+            f => _quickFlyout = f,
+            ShowNotice);
+        _quickFlyout = flyout;
+        flyout.ShowAt(PluginQuickButton);
+    }
 
     private void RefreshPluginMenuState(bool forceRender = false)
     {
@@ -59,7 +106,12 @@ public sealed partial class DesktopXboxPlayer
         _currentPluginMenu = menu;
         if (menu is null)
         {
-            PluginButton.Visibility = Visibility.Collapsed;
+            _quickFlyout?.Hide();
+            _quickFlyout = null;
+            PluginDockUnit.Visibility = Visibility.Collapsed;
+            PluginQuickDivider.Visibility = Visibility.Collapsed;
+            PluginQuickButton.Visibility = Visibility.Collapsed;
+            PluginDockQuickGhostIcon.Visibility = Visibility.Collapsed;
             PluginDockTarget.Visibility = Visibility.Collapsed;
             if (_panel == Panel.PluginMenu) ShowPanel(Panel.Grip);
             if (_floatingPlugin is not null)
@@ -80,10 +132,39 @@ public sealed partial class DesktopXboxPlayer
             PluginDockGhostIcon.Child = DesktopPluginMenuRenderer.CreateIcon(menu.IconGeometry, ink, 18);
         }
 
+        var (quickControl, quickSelected) = ResolveQuickChoice(menu);
+        bool hasQuick = quickControl is not null && quickSelected is not null;
+        string quickGeom = quickSelected?.IconGeometry ?? "";
+        if (!string.Equals(_pluginQuickIconGeometry, quickGeom, StringComparison.Ordinal))
+        {
+            _pluginQuickIconGeometry = quickGeom;
+            if (!string.IsNullOrWhiteSpace(quickGeom))
+            {
+                var ink = (Brush)PlayerRoot.Resources["PlayerInk"];
+                PluginQuickIconHost.Child = DesktopPluginMenuRenderer.CreateIcon(quickGeom, ink, 20);
+                PluginDockQuickGhostIcon.Child = DesktopPluginMenuRenderer.CreateIcon(quickGeom, ink, 18);
+            }
+            else
+            {
+                PluginQuickIconHost.Child = null;
+                PluginDockQuickGhostIcon.Child = null;
+            }
+        }
+
         PluginMenuTitle.Text = menu.Title;
         AutomationProperties.SetName(PluginButton, $"{menu.Title} controls");
         ToolTipService.SetToolTip(PluginButton, $"{menu.Title} controls (click to toggle, drag to undock)");
-        PluginButton.Visibility = VisibilityFor(!_pluginUndocked);
+        PluginButton.CornerRadius = hasQuick ? new CornerRadius(7, 0, 0, 7) : new CornerRadius(7);
+        PluginQuickDivider.Visibility = VisibilityFor(hasQuick);
+        PluginQuickButton.Visibility = VisibilityFor(hasQuick);
+        PluginDockQuickGhostIcon.Visibility = VisibilityFor(hasQuick);
+        if (hasQuick)
+        {
+            AutomationProperties.SetName(PluginQuickButton, $"{quickControl!.Label}: {quickSelected!.Label}");
+            ToolTipService.SetToolTip(PluginQuickButton, $"{quickControl.Label}: {quickSelected.Label} (click to switch, drag to undock)");
+            PluginQuickButton.IsEnabled = quickControl.Enabled;
+        }
+        PluginDockUnit.Visibility = VisibilityFor(!_pluginUndocked);
 
         if (!changed) return;
         if (_pluginUndocked && _floatingPlugin is not null)
@@ -96,7 +177,7 @@ public sealed partial class DesktopXboxPlayer
     {
         if (ReferenceEquals(a, b)) return true;
         if (a is null || b is null) return false;
-        if (a.Title != b.Title || a.IconGeometry != b.IconGeometry || a.Controls.Count != b.Controls.Count) return false;
+        if (a.Title != b.Title || a.IconGeometry != b.IconGeometry || a.QuickChoiceControlId != b.QuickChoiceControlId || a.Controls.Count != b.Controls.Count) return false;
         for (int i = 0; i < a.Controls.Count; i++)
         {
             var ca = a.Controls[i];
@@ -142,11 +223,12 @@ public sealed partial class DesktopXboxPlayer
         }
     }
 
-    private void BeginPluginButtonDrag()
+    private void BeginPluginButtonDrag(Button source)
     {
         if (_closing || _pluginUndocked || _pluginDrag is not null || !GetCursorPos(out var cursor)) return;
         _pluginDragButton = GetSystemMetrics(23 /* SM_SWAPBUTTON */) == 0 ? 1 : 2;
         if (GetAsyncKeyState(_pluginDragButton) >= 0) return;
+        _pluginDragSource = source;
         _pluginDrag = (cursor, false);
         if (_pluginDragTimer is null)
         {
@@ -173,9 +255,13 @@ public sealed partial class DesktopXboxPlayer
         if (Math.Max(Math.Abs(cursor.X - state.Cursor.X), Math.Abs(cursor.Y - state.Cursor.Y)) < 6 * scale)
             return;
 
+        var source = _pluginDragSource;
         CancelPluginDrag();
-        _suppressPluginClick = true;
-        PluginButton.ReleasePointerCaptures();
+        if (source == PluginQuickButton) _suppressQuickClick = true;
+        else _suppressPluginClick = true;
+        source?.ReleasePointerCaptures();
+        _quickFlyout?.Hide();
+        _quickFlyout = null;
         DetachPluginToFloating(cursor);
     }
 
@@ -183,13 +269,14 @@ public sealed partial class DesktopXboxPlayer
     {
         _pluginDragTimer?.Stop();
         _pluginDrag = null;
+        _pluginDragSource = null;
     }
 
     private void DetachPluginToFloating(PointInt32 cursor)
     {
         if (_closing || _currentPluginMenu is null) return;
         _pluginUndocked = true;
-        PluginButton.Visibility = Visibility.Collapsed;
+        PluginDockUnit.Visibility = Visibility.Collapsed;
         if (_panel == Panel.PluginMenu) ShowPanel(Panel.Grip);
         else LayoutPlayer();
 
@@ -226,8 +313,11 @@ public sealed partial class DesktopXboxPlayer
 
         floating.UpdateMenu(_currentPluginMenu);
         double scale = PlayerRoot.XamlRoot?.RasterizationScale ?? 1d;
-        int half = (int)Math.Round(24 * scale);
-        floating.PresentAt(cursor.X - half, cursor.Y - half);
+        var (quickControl, quickSelected) = ResolveQuickChoice(_currentPluginMenu);
+        bool hasQuick = quickControl is not null && quickSelected is not null;
+        int halfWidth = (int)Math.Round((hasQuick ? 46 : 24) * scale);
+        int halfHeight = (int)Math.Round(24 * scale);
+        floating.PresentAt(cursor.X - halfWidth, cursor.Y - halfHeight);
         floating.ContinueExternalDrag(cursor);
         SetDockPreview(IsNearPluginDock(cursor));
     }
@@ -267,9 +357,9 @@ public sealed partial class DesktopXboxPlayer
         var topLeft = new PointInt32((int)Math.Floor(railOrigin.X * scale), (int)Math.Floor(railOrigin.Y * scale));
         if (!ClientToScreen(_frame, ref topLeft)) return false;
 
-        int width = Math.Max((int)Math.Ceiling(Math.Max(Rail.ActualWidth, 88) * scale), (int)Math.Round(88 * scale));
+        int width = Math.Max((int)Math.Ceiling(Math.Max(Rail.ActualWidth, 128) * scale), (int)Math.Round(128 * scale));
         int height = Math.Max((int)Math.Ceiling(Math.Max(Rail.ActualHeight, 48) * scale), (int)Math.Round(48 * scale));
-        int margin = (int)Math.Round(52 * scale);
+        int margin = (int)Math.Round(56 * scale);
 
         return cursor.X >= topLeft.X - margin && cursor.X <= topLeft.X + width + margin &&
                cursor.Y >= topLeft.Y - margin && cursor.Y <= topLeft.Y + height + margin;

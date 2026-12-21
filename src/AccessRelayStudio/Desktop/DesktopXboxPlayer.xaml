@@ -217,14 +217,29 @@
                         </Path.Data>
                     </Path>
                 </local:PlayerOverlayButton>
-                <local:PlayerOverlayButton x:Name="PluginButton" Width="44" Style="{StaticResource ControlButton}" Visibility="Collapsed"
-                        AutomationProperties.Name="Plugin controls" ToolTipService.ToolTip="Click for controls or drag to undock">
-                    <Viewbox x:Name="PluginIconHost" Width="20" Height="20" Stretch="Uniform"/>
-                </local:PlayerOverlayButton>
-                <Border x:Name="PluginDockTarget" Width="40" Height="40" Margin="2,0,2,0" CornerRadius="7"
+                <Border x:Name="PluginDockUnit" CornerRadius="7" Visibility="Collapsed">
+                    <StackPanel Orientation="Horizontal" Spacing="0">
+                        <local:PlayerOverlayButton x:Name="PluginButton" Width="42" Style="{StaticResource ControlButton}"
+                                CornerRadius="7,0,0,7"
+                                AutomationProperties.Name="Plugin controls" ToolTipService.ToolTip="Click for controls or drag to undock">
+                            <Viewbox x:Name="PluginIconHost" Width="20" Height="20" Stretch="Uniform"/>
+                        </local:PlayerOverlayButton>
+                        <Border x:Name="PluginQuickDivider" Width="1" Height="22" Margin="0,11"
+                                Background="{ThemeResource OptionBrush}" Visibility="Collapsed"/>
+                        <local:PlayerOverlayButton x:Name="PluginQuickButton" Width="42" Style="{StaticResource ControlButton}"
+                                CornerRadius="0,7,7,0" Visibility="Collapsed"
+                                AutomationProperties.Name="Quick option selector" ToolTipService.ToolTip="Click to switch or drag to undock">
+                            <Viewbox x:Name="PluginQuickIconHost" Width="20" Height="20" Stretch="Uniform"/>
+                        </local:PlayerOverlayButton>
+                    </StackPanel>
+                </Border>
+                <Border x:Name="PluginDockTarget" MinWidth="42" Height="40" Margin="2,0,2,0" Padding="8,0" CornerRadius="7"
                         Background="#66276C55" BorderBrush="{ThemeResource SubjectOutline}" BorderThickness="1.5"
                         Visibility="Collapsed" IsHitTestVisible="False">
-                    <Viewbox x:Name="PluginDockGhostIcon" Width="18" Height="18" Opacity="0.7" Stretch="Uniform"/>
+                    <StackPanel Orientation="Horizontal" Spacing="10" HorizontalAlignment="Center" VerticalAlignment="Center">
+                        <Viewbox x:Name="PluginDockGhostIcon" Width="18" Height="18" Opacity="0.7" Stretch="Uniform"/>
+                        <Viewbox x:Name="PluginDockQuickGhostIcon" Width="18" Height="18" Opacity="0.7" Stretch="Uniform" Visibility="Collapsed"/>
+                    </StackPanel>
                 </Border>
             </StackPanel>
         </Border>

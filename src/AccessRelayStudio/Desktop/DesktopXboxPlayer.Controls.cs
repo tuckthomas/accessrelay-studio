@@ -71,7 +71,7 @@ public sealed partial class DesktopXboxPlayer
         _refresh.Interval = TimeSpan.FromSeconds(1);
         _refresh.Tick += (_, _) => { if (!_closing) RefreshPlayerState(); };
         InitializePluginMenu();
-        foreach (var button in new[] { Grip, PluginButton, PluginMenuClose, More, Guide, Dismiss, Sound, Expand, Overlays, PoseOverlays, Settings, Feedback,
+        foreach (var button in new[] { Grip, PluginButton, PluginQuickButton, PluginMenuClose, More, Guide, Dismiss, Sound, Expand, Overlays, PoseOverlays, Settings, Feedback,
             Disconnect, Return, Quieter, Louder, ResolutionPicker, RatePicker, DecoderPicker,
             Choice0, Choice1, Choice2, Choice3, Controller, ConnectController, Minimize, Stop, Draft, Save,
             PoseModalCancel, PoseModalEnable })
@@ -112,14 +112,14 @@ public sealed partial class DesktopXboxPlayer
 
     private Button[] Buttons() => _panel switch
     {
-        Panel.Rail => [More, Guide, Grip, PluginButton, ConnectController],
+        Panel.Rail => [More, Guide, Grip, PluginButton, PluginQuickButton, ConnectController],
         Panel.Options => [Dismiss, Sound, Expand, Settings, Feedback, Disconnect],
-        Panel.PluginMenu => [PluginButton, Grip, PluginMenuClose, Overlays, PoseOverlays, .. PluginMenuFocusTargets()],
+        Panel.PluginMenu => [PluginButton, PluginQuickButton, Grip, PluginMenuClose, Overlays, PoseOverlays, .. PluginMenuFocusTargets()],
         Panel.Settings => [Return, Quieter, Louder, ResolutionPicker, RatePicker, DecoderPicker, Controller, Minimize, Stop],
         Panel.VideoChoices => [Return, .. ChoiceButtons],
         Panel.Feedback => [Return, Draft, Save],
         Panel.PosePrompt => [PoseModalCancel, PoseModalEnable],
-        _ => [Grip, PluginButton]
+        _ => [Grip, PluginButton, PluginQuickButton]
     };
 
     private Button? Selected() => Buttons().FirstOrDefault(b => b.FocusState != FocusState.Unfocused && b.IsEnabled);
@@ -234,6 +234,11 @@ public sealed partial class DesktopXboxPlayer
             {
                 if (_suppressPluginClick) { _suppressPluginClick = false; return; }
                 ShowPanel(_panel == Panel.PluginMenu ? Panel.Grip : Panel.PluginMenu, keyboard);
+            }
+            else if (button == PluginQuickButton)
+            {
+                if (_suppressQuickClick) { _suppressQuickClick = false; return; }
+                OpenQuickChoiceDropdown();
             }
             else if (button == PluginMenuClose) ShowPanel(Panel.Grip, keyboard, PluginButton);
             else if (button == More) ShowPanel(Panel.Options, keyboard);

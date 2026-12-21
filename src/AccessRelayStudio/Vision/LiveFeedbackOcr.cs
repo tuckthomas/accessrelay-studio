@@ -3,8 +3,10 @@ using EliteScriptStudio.Core;
 
 namespace EliteScriptStudio.Vision;
 
-internal sealed class LiveFeedbackOcr(IVisionFeedbackSession policy,
-    Action<IVisionFeedbackSession, VisionActionReceipt, object?, long, double, string?> onFeedback) : IDisposable
+internal sealed class LiveFeedbackOcr(IVisionFeedbackSession? policy,
+    Action<IVisionFeedbackSession, VisionActionReceipt, object?, long, double, string?> onFeedback,
+    IVisionEnvironmentMonitor? environmentMonitor = null,
+    Action<VisionEnvironmentUpdate>? onEnvironmentChange = null) : IDisposable
 {
     private readonly CancellationTokenSource _stop = new();
     private readonly object _gate = new();
@@ -14,7 +16,7 @@ internal sealed class LiveFeedbackOcr(IVisionFeedbackSession policy,
     private long _clearedAt;
     private string _status = "Loading the feedback reader.";
     internal string Status => Volatile.Read(ref _status);
-    internal void FeedbackTuningChanged(VisionSettings settings) => policy.FeedbackTuningChanged(settings);
+    internal void FeedbackTuningChanged(VisionSettings settings) => policy?.FeedbackTuningChanged(settings);
     private VisionCrop? _searchRegion;
     internal VisionCrop? SearchRegion { get { lock (_gate) return _searchRegion; } }
 
@@ -29,14 +31,21 @@ internal sealed class LiveFeedbackOcr(IVisionFeedbackSession policy,
         Func<VisionAnalysisModels> loadModels, long cursor, CancellationToken ct)
     {
         string? unavailable = null;
+        string? envUnavailable = null;
         VisionActionReceipt? pending = null;
         long after = 0;
         bool firstRead = false;
+        long nextEnvCheckAt = 0;
+        long lastEnvCheckAt = 0;
+        string? lastTelemetrySignature = null;
+        string? pendingEnvKey = null;
+        int pendingEnvCount = 0;
+        bool wasArmed = false;
         Task? probeWorker = null;
         using var probeStop = CancellationTokenSource.CreateLinkedTokenSource(ct);
         void Finish(string reason)
         {
-            if (pending is not { } attempt) return;
+            if (pending is not { } attempt || policy is null) return;
             pending = null;
             onFeedback(policy, attempt, null, 0, 0, reason);
         }
@@ -53,19 +62,27 @@ internal sealed class LiveFeedbackOcr(IVisionFeedbackSession policy,
         }
         try
         {
-            if (!policy.Enabled)
+            bool feedbackEnabled = policy?.Enabled == true;
+            bool needModels = feedbackEnabled || (environmentMonitor is { UsesTextRecognition: true });
+            if (!feedbackEnabled)
                 unavailable = "Automatic feedback is turned off.";
-            else
+            if (needModels)
             {
                 try { var models = loadModels(); lock (_gate) _models = models; }
-                catch (Exception ex) { unavailable = "Feedback reader unavailable. " + ex.GetBaseException().Message; }
+                catch (Exception ex)
+                {
+                    string reason = "Feedback reader unavailable. " + ex.GetBaseException().Message;
+                    if (feedbackEnabled) unavailable = reason;
+                    envUnavailable = reason;
+                }
             }
             Volatile.Write(ref _status, unavailable ?? "Feedback reader ready.");
             if (unavailable is null) probeWorker = WatchHeadingAsync(session, probeStop.Token);
             while (!ct.IsCancellationRequested)
             {
                 Collect(Stopwatch.GetTimestamp());
-                if (unavailable is not null)
+                await TryCheckEnvironmentAsync(session, runtime, ct).ConfigureAwait(false);
+                if (unavailable is not null || policy is null)
                 { await Task.Delay(80, ct).ConfigureAwait(false); continue; }
                 if (pending is { Outcome: VisionActionOutcome.Cancelled } && runtime.VisionStatus.HoldingCancelledTriggerShot)
                     after = Stopwatch.GetTimestamp();
@@ -101,7 +118,12 @@ internal sealed class LiveFeedbackOcr(IVisionFeedbackSession policy,
             Finish(unavailable);
             try
             {
-                while (!ct.IsCancellationRequested) { Collect(Stopwatch.GetTimestamp()); await Task.Delay(80, ct).ConfigureAwait(false); }
+                while (!ct.IsCancellationRequested)
+                {
+                    Collect(Stopwatch.GetTimestamp());
+                    await TryCheckEnvironmentAsync(session, runtime, ct).ConfigureAwait(false);
+                    await Task.Delay(80, ct).ConfigureAwait(false);
+                }
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
         }
@@ -114,6 +136,85 @@ internal sealed class LiveFeedbackOcr(IVisionFeedbackSession policy,
             Collect(Stopwatch.GetTimestamp());
             Finish("Gameplay capture ended before a fresh recognition result was confirmed.");
             lock (_gate) { _models?.Dispose(); _models = null; }
+        }
+
+        async Task TryCheckEnvironmentAsync(VisionSession activeSession, StudioRuntime activeRuntime, CancellationToken token)
+        {
+            if (environmentMonitor is null || (environmentMonitor.UsesTextRecognition && envUnavailable is not null)) return;
+            var status = activeRuntime.VisionStatus;
+            long now = Stopwatch.GetTimestamp();
+            if (!status.Armed)
+            {
+                wasArmed = false;
+                pendingEnvKey = null;
+                pendingEnvCount = 0;
+                return;
+            }
+            var telemetry = activeRuntime.VisionStreamTelemetry;
+            string telemetrySignature = telemetry is null ? "" : $"{telemetry.State}:{Math.Round(telemetry.AdditionalUncertaintyMs, 0)}:{telemetry.CanAdapt}";
+            if (!wasArmed)
+            {
+                wasArmed = true;
+                lastTelemetrySignature = telemetrySignature;
+                nextEnvCheckAt = now + (long)(Stopwatch.Frequency * 1.5);
+                return;
+            }
+            if (telemetrySignature != lastTelemetrySignature)
+            {
+                lastTelemetrySignature = telemetrySignature;
+                long minCooldown = lastEnvCheckAt == 0 ? 0 : lastEnvCheckAt + Stopwatch.Frequency * 4L;
+                long telemetryAt = Math.Max(now + Stopwatch.Frequency * 2L, minCooldown);
+                if (nextEnvCheckAt == 0 || telemetryAt < nextEnvCheckAt)
+                    nextEnvCheckAt = telemetryAt;
+            }
+            if (now < nextEnvCheckAt || pending is not null || status.ShotToken != 0 || status.HoldingCancelledTriggerShot)
+                return;
+
+            var envCrop = environmentMonitor.SearchRegion;
+            envCrop.Validate();
+            var frame = await activeSession.CaptureRegionOnceAsync(envCrop, token).ConfigureAwait(false);
+            if (frame is null)
+            {
+                nextEnvCheckAt = Stopwatch.GetTimestamp() + Stopwatch.Frequency * 2L;
+                return;
+            }
+            VisionTextRegion[]? text = null;
+            if (environmentMonitor.UsesTextRecognition && _models is { } models)
+                text = models.ReadText(frame.Pixels, frame.Width, frame.Height, frame.Stride);
+
+            var observedStatus = activeRuntime.VisionStatus;
+            if (!observedStatus.Armed || observedStatus.ShotToken != 0 || observedStatus.HoldingCancelledTriggerShot)
+            {
+                nextEnvCheckAt = Stopwatch.GetTimestamp() + Stopwatch.Frequency * 2L;
+                return;
+            }
+
+            long doneAt = Stopwatch.GetTimestamp();
+            lastEnvCheckAt = doneAt;
+            var update = environmentMonitor.Observe(envCrop, frame.Pixels, frame.Width, frame.Height, frame.Stride,
+                text, activeRuntime.VisionStreamTelemetry);
+            long intervalTicks = Math.Max(Stopwatch.Frequency, (long)Math.Round(environmentMonitor.CheckInterval.TotalSeconds * Stopwatch.Frequency));
+            if (update is null)
+            {
+                pendingEnvKey = null;
+                pendingEnvCount = 0;
+                nextEnvCheckAt = doneAt + intervalTicks;
+                return;
+            }
+
+            string candidateKey = $"{update.ControlId}\n{update.OptionId}";
+            if (candidateKey == pendingEnvKey) pendingEnvCount++;
+            else { pendingEnvKey = candidateKey; pendingEnvCount = 1; }
+            int required = Math.Max(1, update.RequiredConfirmations);
+            if (pendingEnvCount >= required)
+            {
+                pendingEnvKey = null;
+                pendingEnvCount = 0;
+                nextEnvCheckAt = doneAt + intervalTicks;
+                onEnvironmentChange?.Invoke(update);
+                return;
+            }
+            nextEnvCheckAt = doneAt + (long)Math.Round(Stopwatch.Frequency * 0.65);
         }
     }
 

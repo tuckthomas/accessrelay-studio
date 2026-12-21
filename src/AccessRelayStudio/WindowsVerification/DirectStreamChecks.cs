@@ -435,6 +435,16 @@ internal static class DirectStreamChecks
         int first = channel.Snapshot().Length;
         Hold(ControlId.B);
         Check(channel.Snapshot().Skip(first).All(IsNeutral), "Mouse-opened controls sent B to the game.");
+        runtime.ConfigureVision(VisionSettings.Default with { MaximumFrameAgeMs = 1000, MaximumLatenessMs = 100 });
+        runtime.BeginVisionSession();
+        Wait(() => runtime.VisionStatus.SourceReady, "Vision source did not become ready.");
+        Hold(0);
+        Check(runtime.SetVisionArmed(true) && runtime.VisionStatus.Armed,
+            "Arming assistance from the open player plugin menu failed: " + runtime.VisionStatus.Message);
+        menu.SetView(false, false);
+        Hold(0);
+        Check(runtime.VisionStatus.Armed, "Closing player controls disarmed assistance.");
+        runtime.SetVisionArmed(false);
         runtime.SetPlayerNavigation(null);
         Console.WriteLine("PASS isolated player chord, tap/hold, menu actions, neutral gate and resumed gameplay");
     }
