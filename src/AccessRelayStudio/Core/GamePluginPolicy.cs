@@ -27,7 +27,7 @@ public sealed record FeedbackContext(VisionActionReceipt Receipt, object? Result
         && Receipt.Outcome == VisionActionOutcome.Completed && Receipt.EligibleForFeedback
         && Receipt.StreamTelemetry?.CanAdapt == true && !Receipt.StreamDelayChanging && Receipt.CorrectionMs == CurrentCorrectionMs
         && Receipt.TempoCorrectionMs == Settings.TempoCorrectionMs
-        && double.IsFinite(proposed) && proposed is >= -1000 and <= 1000;
+        && VisionSettings.CanStoreCorrection(Receipt.ConfigurationKey, proposed);
 }
 
 /// <summary>Propose an adjustment. The host validates the receipt and commits it at a safe boundary.

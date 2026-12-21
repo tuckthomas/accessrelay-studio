@@ -10,16 +10,22 @@ internal static class GStreamerNative
 {
     private const string Gst = "relay:gst", Sdp = "relay:sdp", Web = "relay:webrtc", App = "relay:app", Video = "relay:video", GLib = "relay:glib", Obj = "relay:object";
     private const string D3D11 = "relay:d3d11";
-    private static string? _windowsBin;
+    private const string MissingRuntime = "Install the complete GStreamer MSVC x86_64 runtime and restart Studio to use direct Xbox capture.";
+    private static readonly Lazy<string> WindowsBin = new(() =>
+        WindowsMediaRuntime.FindBin(Path.Combine(AppContext.BaseDirectory, "RemotePlay", "GStreamer"))
+            ?? throw new InvalidOperationException(MissingRuntime));
+
+    internal static void CheckInstallation()
+    {
+        if (OperatingSystem.IsWindows()) _ = WindowsBin.Value;
+    }
     internal static bool SingleSlotDecoderWorkaround { get; private set; }
     private static readonly Lazy<bool> Initialized = new(() =>
     {
         if (OperatingSystem.IsWindows())
         {
-            _windowsBin = WindowsMediaRuntime.FindBin(Path.Combine(AppContext.BaseDirectory, "RemotePlay", "GStreamer"))
-                ?? throw new DllNotFoundException();
             // The out-of-process plugin scanner and dynamically loaded codecs also resolve transitive DLLs here.
-            Environment.SetEnvironmentVariable("PATH", _windowsBin + Path.PathSeparator + Environment.GetEnvironmentVariable("PATH"));
+            Environment.SetEnvironmentVariable("PATH", WindowsBin.Value + Path.PathSeparator + Environment.GetEnvironmentVariable("PATH"));
         }
         NativeLibrary.SetDllImportResolver(typeof(GStreamerNative).Assembly, Resolve);
         if (gst_init_check(0, 0, out var error) == 0) throw Error(error, "GStreamer could not initialize.");
@@ -31,7 +37,7 @@ internal static class GStreamerNative
     internal static void Initialize()
     {
         try { _ = Initialized.Value; }
-        catch (DllNotFoundException) { throw new InvalidOperationException("Install the complete GStreamer MSVC x86_64 runtime and restart Studio to use direct Xbox capture."); }
+        catch (DllNotFoundException) { throw new InvalidOperationException(MissingRuntime); }
     }
 
     private static nint Resolve(string library, Assembly assembly, DllImportSearchPath? search)
@@ -40,7 +46,7 @@ internal static class GStreamerNative
             App => "gstapp-1.0", Video => "gstvideo-1.0", D3D11 => "gstd3d11-1.0", GLib => "glib-2.0", Obj => "gobject-2.0", _ => null };
         if (stem is null) return 0;
         if (!OperatingSystem.IsWindows()) return NativeLibrary.Load("lib" + stem + ".so.0");
-        return NativeLibrary.Load(Path.Combine(_windowsBin!, stem + "-0.dll"), assembly,
+        return NativeLibrary.Load(Path.Combine(WindowsBin.Value, stem + "-0.dll"), assembly,
             DllImportSearchPath.UseDllDirectoryForDependencies | DllImportSearchPath.SafeDirectories);
     }
 

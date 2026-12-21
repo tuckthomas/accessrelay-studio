@@ -2,7 +2,7 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:local="using:EliteScriptStudio.Desktop"
-        Title="Xbox Remote Play — F9 to Stop All">
+        Title="AccessRelay Remote Play">
     <Grid x:Name="PlayerRoot" RequestedTheme="Dark" Background="Black">
         <Grid.Resources>
             <ResourceDictionary>
@@ -16,6 +16,11 @@
                         <SolidColorBrush x:Key="SubjectOutline" Color="#87DFB8"/>
                         <SolidColorBrush x:Key="SignalOutline" Color="#F0CD80"/>
                         <SolidColorBrush x:Key="FeedbackOutline" Color="#C4A3DF"/>
+                        <SolidColorBrush x:Key="PoseOutline" Color="#7AD4FF"/>
+                        <SolidColorBrush x:Key="PlayerButtonHoverBrush" Color="#24FFFFFF"/>
+                        <SolidColorBrush x:Key="PlayerButtonPressedBrush" Color="#14FFFFFF"/>
+                        <SolidColorBrush x:Key="PlayerModalBackdropBrush" Color="#99080D12"/>
+                        <SolidColorBrush x:Key="PlayerActionBrush" Color="#276C55"/>
                     </ResourceDictionary>
 <!-- END GENERATED TOKENS -->
                     <ResourceDictionary x:Key="HighContrast">
@@ -26,10 +31,19 @@
                         <SolidColorBrush x:Key="SubjectOutline" Color="{ThemeResource SystemColorButtonTextColor}"/>
                         <SolidColorBrush x:Key="SignalOutline" Color="{ThemeResource SystemColorButtonTextColor}"/>
                         <SolidColorBrush x:Key="FeedbackOutline" Color="{ThemeResource SystemColorButtonTextColor}"/>
+                        <SolidColorBrush x:Key="PoseOutline" Color="{ThemeResource SystemColorButtonTextColor}"/>
+                        <SolidColorBrush x:Key="PlayerButtonHoverBrush" Color="#28808080"/>
+                        <SolidColorBrush x:Key="PlayerButtonPressedBrush" Color="#40808080"/>
+                        <SolidColorBrush x:Key="PlayerModalBackdropBrush" Color="#99000000"/>
+                        <SolidColorBrush x:Key="PlayerActionBrush" Color="{ThemeResource SystemColorHighlightColor}"/>
                     </ResourceDictionary>
                 </ResourceDictionary.ThemeDictionaries>
-                <Style x:Key="ControlButton" TargetType="Button" BasedOn="{StaticResource SubtleButtonStyle}">
+                <Style x:Key="ControlButton" TargetType="Button">
                     <Setter Property="UseLayoutRounding" Value="True"/>
+                    <Setter Property="UseSystemFocusVisuals" Value="True"/>
+                    <Setter Property="Background" Value="Transparent"/>
+                    <Setter Property="BorderBrush" Value="Transparent"/>
+                    <Setter Property="BorderThickness" Value="0"/>
                     <Setter Property="HorizontalContentAlignment" Value="Center"/>
                     <Setter Property="VerticalContentAlignment" Value="Center"/>
                     <Setter Property="Foreground" Value="{ThemeResource PlayerInk}"/>
@@ -40,6 +54,50 @@
                     <Setter Property="FocusVisualMargin" Value="-3"/>
                     <Setter Property="FontWeight" Value="SemiBold"/>
                     <Setter Property="FontSize" Value="14"/>
+                    <Setter Property="Template">
+                        <Setter.Value>
+                            <ControlTemplate TargetType="Button">
+                                <Grid x:Name="RootGrid">
+                                    <Border x:Name="ButtonPlate"
+                                            Background="{TemplateBinding Background}"
+                                            BorderBrush="{TemplateBinding BorderBrush}"
+                                            BorderThickness="{TemplateBinding BorderThickness}"
+                                            CornerRadius="{TemplateBinding CornerRadius}"/>
+                                    <Border x:Name="StateOverlay"
+                                            CornerRadius="{TemplateBinding CornerRadius}"
+                                            IsHitTestVisible="False"/>
+                                    <ContentPresenter x:Name="ContentPresenter"
+                                                      Content="{TemplateBinding Content}"
+                                                      ContentTemplate="{TemplateBinding ContentTemplate}"
+                                                      ContentTransitions="{TemplateBinding ContentTransitions}"
+                                                      Padding="{TemplateBinding Padding}"
+                                                      HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                                      VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}"
+                                                      AutomationProperties.AccessibilityView="Raw"/>
+                                    <VisualStateManager.VisualStateGroups>
+                                        <VisualStateGroup x:Name="CommonStates">
+                                            <VisualState x:Name="Normal"/>
+                                            <VisualState x:Name="PointerOver">
+                                                <VisualState.Setters>
+                                                    <Setter Target="StateOverlay.Background" Value="{ThemeResource PlayerButtonHoverBrush}"/>
+                                                </VisualState.Setters>
+                                            </VisualState>
+                                            <VisualState x:Name="Pressed">
+                                                <VisualState.Setters>
+                                                    <Setter Target="StateOverlay.Background" Value="{ThemeResource PlayerButtonPressedBrush}"/>
+                                                </VisualState.Setters>
+                                            </VisualState>
+                                            <VisualState x:Name="Disabled">
+                                                <VisualState.Setters>
+                                                    <Setter Target="RootGrid.Opacity" Value="0.48"/>
+                                                </VisualState.Setters>
+                                            </VisualState>
+                                        </VisualStateGroup>
+                                    </VisualStateManager.VisualStateGroups>
+                                </Grid>
+                            </ControlTemplate>
+                        </Setter.Value>
+                    </Setter>
                 </Style>
                 <Style x:Key="OptionButton" TargetType="Button" BasedOn="{StaticResource ControlButton}">
                     <Setter Property="Background" Value="{ThemeResource OptionBrush}"/>
@@ -66,6 +124,36 @@
             </ResourceDictionary>
         </Grid.Resources>
         <Grid x:Name="VideoArea" Background="Black" />
+        <Grid x:Name="SplashOverlay" Background="#0D1319" IsHitTestVisible="False">
+            <Ellipse x:Name="SplashGlow" Width="180" Height="180" Fill="#1E87DFB8"
+                     HorizontalAlignment="Center" VerticalAlignment="Center"
+                     RenderTransformOrigin="0.5,0.5" Margin="0,0,0,76">
+                <Ellipse.RenderTransform>
+                    <ScaleTransform x:Name="SplashGlowScale" ScaleX="1" ScaleY="1"/>
+                </Ellipse.RenderTransform>
+            </Ellipse>
+            <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="16" MaxWidth="360">
+                <Grid Width="92" Height="92" HorizontalAlignment="Center">
+                    <Border Width="92" Height="92" CornerRadius="46" BorderBrush="#2687DFB8" BorderThickness="1.5"
+                            Background="#141C23"/>
+                    <Image x:Name="SplashIcon" Width="64" Height="64" Stretch="Uniform"
+                           HorizontalAlignment="Center" VerticalAlignment="Center"
+                           RenderTransformOrigin="0.5,0.5">
+                        <Image.RenderTransform>
+                            <CompositeTransform x:Name="SplashIconTransform"/>
+                        </Image.RenderTransform>
+                    </Image>
+                </Grid>
+                <TextBlock Text="AccessRelay Remote Play" FontSize="20" FontWeight="SemiBold"
+                           Foreground="{ThemeResource PlayerInk}" HorizontalAlignment="Center"/>
+                <Border Width="248" Height="5" CornerRadius="2.5" Background="#202A34" HorizontalAlignment="Center">
+                    <Border x:Name="SplashProgressFill" Width="20" Height="5" CornerRadius="2.5"
+                            HorizontalAlignment="Left" Background="{ThemeResource SubjectOutline}"/>
+                </Border>
+                <TextBlock x:Name="SplashStatusText" Text="Opening AccessRelay Remote Play…" FontSize="13"
+                           Foreground="#B3BEC8" HorizontalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+            </StackPanel>
+        </Grid>
         <Grid IsHitTestVisible="False">
             <Border x:Name="SubjectBox" BorderBrush="{ThemeResource SubjectOutline}" Visibility="Collapsed"
                     HorizontalAlignment="Left" VerticalAlignment="Top"/>
@@ -73,7 +161,18 @@
                     HorizontalAlignment="Left" VerticalAlignment="Top"/>
             <Border x:Name="SignalBox" BorderBrush="{ThemeResource SignalOutline}" Visibility="Collapsed"
                     HorizontalAlignment="Left" VerticalAlignment="Top"/>
+            <Canvas x:Name="PoseCanvas" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" Visibility="Collapsed"/>
         </Grid>
+        <Border x:Name="ControllerPrompt" Margin="14,0,14,16" Padding="14,8" CornerRadius="9"
+                Background="{ThemeResource RailBrush}" HorizontalAlignment="Center" VerticalAlignment="Bottom"
+                Visibility="Collapsed">
+            <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto">
+                <TextBlock x:Name="ControllerPromptText" Foreground="{ThemeResource PlayerInk}" FontSize="14"
+                           VerticalAlignment="Center" TextWrapping="Wrap" TextAlignment="Center" AutomationProperties.LiveSetting="Polite"/>
+                <local:PlayerOverlayButton x:Name="ConnectController" Grid.Column="1" Style="{StaticResource OptionButton}"
+                        HorizontalAlignment="Center" Content="Connect controller" Visibility="Collapsed"/>
+            </Grid>
+        </Border>
         <Border x:Name="Rail" Margin="0,16,0,0" Background="{ThemeResource RailBrush}"
                 HorizontalAlignment="Left" VerticalAlignment="Top" CornerRadius="0,9,9,0" Padding="1,2,1,2">
             <StackPanel Orientation="Horizontal">
@@ -158,6 +257,18 @@
                               Stroke="{ThemeResource SubjectOutline}" Data="M4,8 L7,11 L12,5"/>
                     </Grid>
                     <TextBlock x:Name="OverlayText" Text="Show boundary boxes" VerticalAlignment="Center"/>
+                </StackPanel>
+            </local:PlayerOverlayButton>
+            <local:PlayerOverlayButton x:Name="PoseOverlays" Style="{StaticResource OptionButton}"
+                    AutomationProperties.Name="Show pose overlay" ToolTipService.ToolTip="Show pose overlay">
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <Grid VerticalAlignment="Center">
+                        <Path Style="{StaticResource OverlayStroke}"
+                              Data="M8,4.2 A1.7,1.7 0 1 1 7.99,4.2 Z M8,6.2 V10.2 M4.5,7.8 L8,6.8 L11.5,7.8 M5.5,14.5 L8,10.2 L10.5,14.5"/>
+                        <Path x:Name="PoseOverlayOn" Style="{StaticResource OverlayStroke}" Visibility="Collapsed"
+                              Stroke="{ThemeResource PoseOutline}" Data="M11,2 L12.5,3.5 L15,1"/>
+                    </Grid>
+                    <TextBlock x:Name="PoseOverlayText" Text="Show pose overlay" VerticalAlignment="Center"/>
                 </StackPanel>
             </local:PlayerOverlayButton>
             <local:PlayerOverlayButton x:Name="Settings" Style="{StaticResource OptionButton}"
@@ -295,5 +406,25 @@
                 Background="{ThemeResource RailBrush}" HorizontalAlignment="Left" VerticalAlignment="Top" Visibility="Collapsed">
             <TextBlock x:Name="StatusText" AutomationProperties.LiveSetting="Polite" TextWrapping="Wrap"/>
         </Border>
+        <Grid x:Name="PoseModal" Background="{ThemeResource PlayerModalBackdropBrush}" Visibility="Collapsed">
+            <Border x:Name="PoseModalCard" Background="{ThemeResource RailBrush}" BorderBrush="{ThemeResource OptionBrush}"
+                    BorderThickness="1" CornerRadius="12" Padding="20" MaxWidth="380" Margin="20"
+                    HorizontalAlignment="Center" VerticalAlignment="Center">
+                <StackPanel Spacing="14">
+                    <TextBlock Text="Pose detection is off" Style="{StaticResource PanelHeading}"
+                               Foreground="{ThemeResource PlayerInk}"/>
+                    <TextBlock x:Name="PoseModalMessage" Text="Pose detection is currently turned off in the active game plugin. Turn it on to display the pose overlay?"
+                               TextWrapping="Wrap" FontSize="14" Foreground="{ThemeResource PlayerInk}"
+                               AutomationProperties.LiveSetting="Polite"/>
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
+                        <local:PlayerOverlayButton x:Name="PoseModalCancel" Style="{StaticResource OptionButton}" Content="Cancel"
+                                AutomationProperties.Name="Cancel"/>
+                        <local:PlayerOverlayButton x:Name="PoseModalEnable" Style="{StaticResource OptionButton}"
+                                Background="{ThemeResource PlayerActionBrush}" Content="Enable pose detection"
+                                AutomationProperties.Name="Enable pose detection"/>
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+        </Grid>
     </Grid>
 </Window>

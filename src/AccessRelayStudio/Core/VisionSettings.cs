@@ -51,6 +51,21 @@ public sealed record VisionSettings
     public double EstimatedVideoDelayMs { get; init; }
     public double EstimatedInputDelayMs { get; init; }
     public double CorrectionMs { get; init; }
+    // Only the runtime copy carries the active feedback value. The profile's
+    // manual input stays separate from corrections saved under action keys.
+    private double? ActiveFeedbackMs { get; init; }
+    internal static bool ValidFeedbackCorrection(double ms) =>
+        double.IsFinite(ms) && Math.Abs(ms) * System.Diagnostics.Stopwatch.Frequency / 1000 < long.MaxValue;
+    // A legacy action without a key writes the manual field directly.
+    // Validate that destination before staging the runtime update.
+    internal static bool CanStoreCorrection(string? key, double ms) =>
+        string.IsNullOrEmpty(key) ? ms is >= -1000 and <= 1000 : ValidFeedbackCorrection(ms);
+    internal VisionSettings WithActiveFeedback(double ms)
+    {
+        if (!ValidFeedbackCorrection(ms))
+            throw new InvalidDataException("The timing correction cannot be represented on the playback clock.");
+        return this with { CorrectionMs = ms, ActiveFeedbackMs = ms };
+    }
     public double TempoCorrectionMs { get; init; }
     // Preserve beta.50's range-specific history when rewriting an existing profile.
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -62,8 +77,10 @@ public sealed record VisionSettings
             ? value : CorrectionMs;
     public VisionSettings WithFeedbackCorrection(string? key, double value)
     {
-        Check(value, -1000, 1000, "Timing correction");
-        if (string.IsNullOrEmpty(key)) return this with { CorrectionMs = value };
+        if (!CanStoreCorrection(key, value))
+            throw new InvalidDataException("The timing correction cannot be stored for this action.");
+        if (string.IsNullOrEmpty(key))
+            return this with { CorrectionMs = value, ActiveFeedbackMs = null };
         var saved = FeedbackTimingCorrections is { } prior ? new Dictionary<string, double>(prior) : [];
         saved[key] = value;
         return this with { FeedbackTimingCorrections = saved };
@@ -99,10 +116,10 @@ public sealed record VisionSettings
         Check(MaximumFrameAgeMs, 1, 1000, "Frame age");
         Check(EstimatedVideoDelayMs, 0, 1000, "Estimated video delay");
         Check(EstimatedInputDelayMs, 0, 1000, "Estimated input delay");
-        Check(CorrectionMs, -1000, 1000, "Timing correction");
+        if (CorrectionMs != ActiveFeedbackMs) Check(CorrectionMs, -1000, 1000, "Timing correction");
         Check(TempoCorrectionMs, -200, 200, "Tempo correction");
         if (FeedbackTimingCorrections?.Any(p => p.Key.Length is 0 or > 128 || p.Key.Any(char.IsControl)
-            || !double.IsFinite(p.Value) || Math.Abs(p.Value) > 1000) == true)
+            || !ValidFeedbackCorrection(p.Value)) == true)
             throw new InvalidDataException("The saved feedback timing corrections are invalid.");
         // Opaque legacy plugin history is retained for profile round trips.
         if (PracticeTimingCorrections?.Any(p => p.Key.Length is 0 or > 128 || p.Key.Any(char.IsControl)

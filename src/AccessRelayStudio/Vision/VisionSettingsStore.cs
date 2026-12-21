@@ -61,7 +61,20 @@ internal sealed class VisionSettingsStore
     {
         if (!enabled && generation.HasValue && sessionCorrection is { } correction && !string.IsNullOrEmpty(key))
             current = current.WithFeedbackCorrection(key, correction);
-        var updated = current with { PluginAssistance = profile.ConfigureFeedbackTuning(current, enabled, generation) };
+        return SaveFeedback(profile, current, profile.ConfigureFeedbackTuning(current, enabled, generation));
+    }
+
+    internal VisionSettings SaveFeedbackPreferences(IVisionCaptureProfile profile, VisionSettings current,
+        JsonElement preferences)
+    {
+        if (preferences.ValueKind != JsonValueKind.Object)
+            throw new InvalidDataException("Feedback preferences must be an object.");
+        return SaveFeedback(profile, current, profile.ConfigureFeedbackPreferences(current, preferences));
+    }
+
+    private VisionSettings SaveFeedback(IVisionCaptureProfile profile, VisionSettings current, JsonElement assistance)
+    {
+        var updated = current with { PluginAssistance = assistance };
         updated.Validate();
         profile.ValidateLiveAssistance(updated);
         Save(profile.Id, updated);

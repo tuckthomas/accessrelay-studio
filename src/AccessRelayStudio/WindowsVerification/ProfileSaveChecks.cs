@@ -97,6 +97,21 @@ internal static class ProfileSaveChecks
             reopened.Load(other.Id).FeedbackCorrection("active", true) == -1.5,
             "Disabling tuning changed another setup, profile, control or the original settings.");
 
+        reopened.SaveFeedbackPreferences(profile, saved, JsonSerializer.SerializeToElement(new { count = 1 }));
+        saved = reopened.Load(profile.Id);
+        Check(saved.PluginAssistance is { } prefs && prefs.GetProperty("count").GetInt32() == 1 &&
+            !prefs.GetProperty("enabled").GetBoolean() && prefs.GetProperty("generation").GetInt64() == 7 &&
+            saved.FeedbackCorrection("active", true) == 12.625 && saved.FeedbackCorrection("other", true) == -2.25,
+            "A preference edit lost the tuning toggle, session or corrections.");
+        try
+        {
+            reopened.SaveFeedbackPreferences(profile, saved, JsonSerializer.SerializeToElement(new { count = 0 }));
+            throw new InvalidOperationException("An invalid feedback preference was accepted.");
+        }
+        catch (InvalidDataException) { }
+        Check(reopened.Load(profile.Id).PluginAssistance is { } prior && prior.GetProperty("count").GetInt32() == 1,
+            "An invalid preference replaced the saved preference.");
+
         reopened.SaveFeedbackTuning(profile, saved, enabled: true, generation: 7,
             key: "active", sessionCorrection: -4.25);
         var resumed = reopened.Load(profile.Id);

@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Globalization;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
@@ -69,6 +70,7 @@ internal sealed class XboxHomeService(HttpClient http, Uri region, string bearer
 
     internal async Task<XboxHomeSession> OpenAsync(string console, CancellationToken ct, Action<string>? trace = null)
     {
+        long started = Stopwatch.GetTimestamp();
         var session = await CreateSessionAsync(console, ct);
         try
         {
@@ -89,7 +91,9 @@ internal sealed class XboxHomeService(HttpClient http, Uri region, string bearer
                 }
                 switch (status)
                 {
-                    case "Provisioned": return session;
+                    case "Provisioned":
+                        trace?.Invoke($"Home session ready in {Stopwatch.GetElapsedTime(started).TotalMilliseconds:F0} ms.");
+                        return session;
                     case "ReadyToConnect" when !connected:
                         string ticket = await transferToken(timeout.Token);
                         await RequestAsync(HttpMethod.Post, session.Path + "/connect", new { userToken = ticket }, timeout.Token);
@@ -195,6 +199,17 @@ internal sealed class XboxHomeSession(XboxHomeService service, string path) : IA
     private int _closed;
     internal string Path { get; } = path;
 
+    // Local startup failed or was cancelled. OpenAsync cleans up a pending
+    // allocation, but an already provisioned session belongs to us.
+    internal static async Task ReleaseUnclaimedAsync(Task<XboxHomeSession> opening, CancellationTokenSource provisioning)
+    {
+        provisioning.Cancel();
+        await ((Task)opening).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        if (!opening.IsCompletedSuccessfully) return;
+        try { await opening.Result.DisposeAsync(); }
+        catch (Exception error) when (error is HttpRequestException or OperationCanceledException) { }
+    }
+
     internal async Task<string> ExchangeSdpAsync(string offer, CancellationToken ct)
     {
         var v1 = new { minVersion = 1, maxVersion = 1 };
@@ -207,8 +222,8 @@ internal sealed class XboxHomeSession(XboxHomeService service, string path) : IA
 
     internal async Task<XboxIce[]> ExchangeIceAsync(IReadOnlyList<XboxIce> candidates, CancellationToken ct, Action<string>? trace = null)
     {
-        var exchange = ExchangeAsync("ice", new { messageType = "iceCandidate", candidate = candidates }, ct);
-        var configuration = ConsoleEndpointsAsync(ct);
+        var exchange = Timed("Xbox ICE response", () => ExchangeAsync("ice", new { messageType = "iceCandidate", candidate = candidates }, ct));
+        var configuration = Timed("Console endpoint lookup", () => ConsoleEndpointsAsync(ct));
         await Task.WhenAll(exchange, configuration);
         var result = await exchange;
         var remote = result.EnumerateArray().Where(v => v.ValueKind == JsonValueKind.Object && v.TryGetProperty("candidate", out var s) && s.ValueKind == JsonValueKind.String)
@@ -218,6 +233,13 @@ internal sealed class XboxHomeSession(XboxHomeService service, string path) : IA
         var routes = XboxIceCandidates.ForPeer(remote, endpoints);
         trace?.Invoke($"ICE exchange: {candidates.Count} local entries, {remote.Length} Xbox entries, {endpoints.Count} configured endpoints, {routes.Count(c => c.Candidate.Length != 0)} remote candidates.");
         return routes;
+
+        async Task<T> Timed<T>(string label, Func<Task<T>> operation)
+        {
+            long started = Stopwatch.GetTimestamp();
+            try { return await operation(); }
+            finally { trace?.Invoke($"{label} in {Stopwatch.GetElapsedTime(started).TotalMilliseconds:F0} ms."); }
+        }
     }
 
     private async Task<IReadOnlyList<System.Net.IPEndPoint>> ConsoleEndpointsAsync(CancellationToken ct)

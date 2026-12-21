@@ -54,7 +54,16 @@ to `ApplyLiveCalibration`. Failed/disconnected output clears the receipt. A rece
 records local scheduling, not the time Xbox applied the report. Plugin-owned
 validation must distinguish user feedback, measured latency and accuracy evidence.
 
-Studio supports runtime contracts 1 through 15. Contract 15 adds optional
+Studio supports runtime contracts 1 through 16. Contract 16 adds per-profile
+feedback preferences and pose controls. A plugin can implement
+`IVisionCaptureProfile.ConfigureFeedbackPreferences` to save preferences
+without changing the selected assistance setup or its learned timing.
+`IsPoseDetectionEnabled` and `ConfigurePoseDetection` expose the profile's
+pose setting. `IVisionPosePredictor.PoseDetectionEnabled` lets the host
+skip the pose worker while detection is disabled. Older predictors default
+to their existing behavior.
+
+Contract 15 adds optional
 `VisionTriggerSample.MovementHistory` to the live context and action receipt.
 Each `VisionMovementSample` contains a host stopwatch `Timestamp`, signed
 `ComposedLeftX` and `ComposedLeftY`, and byte-valued `ComposedLeftTrigger`

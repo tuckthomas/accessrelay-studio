@@ -14,8 +14,9 @@ internal sealed class VisionPoseWorker : IDisposable
     private readonly Task<VisionAnalysisModels?> _loaded;
     private Task<VisionPoseSample?>? _pending;
     private CancellationTokenSource? _stop;
-    private long _session, _token, _source, _sampleTicks, _until;
+    private long _session, _token, _source, _sampleTicks, _until, _lastOverlayTicks;
     private int _width, _height;
+    private bool _overlayJob;
     private volatile bool _disabled;
 
     internal VisionPoseWorker(VisionCaptureModelSet set, VisionExecutionProvider provider, string root)
@@ -47,7 +48,7 @@ internal sealed class VisionPoseWorker : IDisposable
 
     internal VisionPoseSample? Take(CapturedVisionFrame frame, VisionSignalContext context)
     {
-        if (_pending is null) return null;
+        if (_pending is null || _overlayJob) return null;
         bool current = context.Armed && context.ShotToken == _token && context.SessionGeneration == _session &&
             context.StrokeAnchorTimestamp == 0 && _source == frame.SourceGeneration &&
             frame.Width == _width && frame.Height == _height && frame.CaptureTicks <= _until &&
@@ -63,14 +64,36 @@ internal sealed class VisionPoseWorker : IDisposable
         return current && !cancelled ? result : null;
     }
 
+    internal VisionPoseSample? TakeOverlay()
+    {
+        if (_pending is null || !_overlayJob) return null;
+        if (!_pending.IsCompleted)
+        {
+            if (Stopwatch.GetTimestamp() > _until) Cancel();
+            return null;
+        }
+        var result = _pending.GetAwaiter().GetResult();
+        bool cancelled = _stop!.IsCancellationRequested;
+        _pending = null;
+        _overlayJob = false;
+        _stop.Dispose();
+        _stop = null;
+        return !cancelled ? result : null;
+    }
+
     internal void Offer(CapturedVisionFrame frame, VisionSignalContext context, VisionPoseRequest? request)
     {
         long ticks = frame.CaptureTicks;
         if (request is not { } r || !context.Armed || context.ShotToken <= 0 || context.StrokeAnchorTimestamp != 0 ||
             ticks < context.ShotStartedTimestamp || ticks >= r.UntilTicks)
         {
-            Cancel();
+            if (!_overlayJob) Cancel();
             return;
+        }
+        if (_pending is not null && _overlayJob)
+        {
+            if (!_pending.IsCompleted) { Cancel(); return; }
+            _ = TakeOverlay();
         }
         if (!Ready || _pending is not null ||
             _token == context.ShotToken && _session == context.SessionGeneration && _source == frame.SourceGeneration &&
@@ -91,9 +114,11 @@ internal sealed class VisionPoseWorker : IDisposable
             _session = context.SessionGeneration;
             _sampleTicks = ticks;
             _until = r.UntilTicks;
+            _overlayJob = false;
             _stop = new CancellationTokenSource(TimeSpan.FromMilliseconds(Math.Min(105, leftMs)));
             var stop = _stop.Token;
-            _pending = Task.Run(() => Infer(crop, w, h, stop));
+            long session = _session, token = _token;
+            _pending = Task.Run(() => Infer(crop, w, h, session, token, ticks, stop));
         }
         catch (Exception e) when (D3D11ClassifiedSurface.Unavailable(e))
         {
@@ -102,7 +127,31 @@ internal sealed class VisionPoseWorker : IDisposable
         }
     }
 
-    private VisionPoseSample? Infer(VisionCrop crop, int w, int h, CancellationToken stop)
+    internal void OfferOverlay(CapturedVisionFrame frame)
+    {
+        long ticks = frame.CaptureTicks;
+        if (!Ready || _pending is not null) return;
+        if (_lastOverlayTicks > 0 && ticks > _lastOverlayTicks &&
+            Stopwatch.GetElapsedTime(_lastOverlayTicks, ticks).TotalMilliseconds < 80) return;
+        try
+        {
+            var crop = new VisionCrop(0, 0, 1, 1);
+            var (w, h) = Prepare(frame, crop, _image);
+            _lastOverlayTicks = ticks;
+            _until = Stopwatch.GetTimestamp() + Stopwatch.Frequency / 4;
+            _overlayJob = true;
+            _stop = new CancellationTokenSource(250);
+            var stop = _stop.Token;
+            _pending = Task.Run(() => Infer(crop, w, h, 0, 0, ticks, stop));
+        }
+        catch (Exception e) when (D3D11ClassifiedSurface.Unavailable(e))
+        {
+            _disabled = true;
+            Trace.TraceWarning("Pose thumbnail unavailable ({0}). Continuing acquisition.", e.GetType().Name);
+        }
+    }
+
+    private VisionPoseSample? Infer(VisionCrop crop, int w, int h, long session, long token, long sampleTicks, CancellationToken stop)
     {
         try
         {
@@ -111,7 +160,7 @@ internal sealed class VisionPoseWorker : IDisposable
             var model = _loaded.Result!;
             var people = Analyze(model, _image, w, h, crop, stop);
             if (stop.IsCancellationRequested || Stopwatch.GetTimestamp() >= _until) return null;
-            return new(_session, _token, _sampleTicks, people, Stopwatch.GetElapsedTime(start).TotalMilliseconds, model.ExecutionProvider);
+            return new(session, token, sampleTicks, people, Stopwatch.GetElapsedTime(start).TotalMilliseconds, model.ExecutionProvider);
         }
         catch (Exception) when (stop.IsCancellationRequested) { return null; }
         catch (Exception e)

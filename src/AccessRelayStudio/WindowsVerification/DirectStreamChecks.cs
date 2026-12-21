@@ -377,6 +377,16 @@ internal static class DirectStreamChecks
 
     private static void CheckOverlay()
     {
+        Check(new XboxPlayerControllerState(false, true, false) is { ShowPrompt: false, CanConnect: false },
+            "The controller prompt appeared before the stream was ready.");
+        Check(new XboxPlayerControllerState(true, false, false) is { ShowPrompt: true, CanConnect: false },
+            "A missing physical controller must show a notice without a connection action.");
+        Check(new XboxPlayerControllerState(true, true, false) is { ShowPrompt: true, CanConnect: true },
+            "A detected controller without Xbox output must offer Connect controller.");
+        Check(new XboxPlayerControllerState(true, true, true) is { ShowPrompt: false, CanConnect: false },
+            "The controller prompt remained after Xbox output connected.");
+        Check(new XboxPlayerControllerState(true, false, true) is { ShowPrompt: true, CanConnect: false },
+            "An output lease must not hide an unplugged controller.");
         using var input = new FakeControllerInput();
         var commands = new System.Collections.Concurrent.ConcurrentQueue<PlayerCommand>();
         var menu = new XboxOverlayNavigation(commands.Enqueue);

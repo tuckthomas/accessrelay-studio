@@ -12,16 +12,65 @@ internal static class XboxHomeServiceChecks
         public void Save(string token) => _token = token;
         public void Clear() => _token = null;
     }
-    private sealed class ServiceHandler(Func<HttpRequestMessage, string, HttpResponseMessage> serve) : HttpMessageHandler
+    private sealed class ServiceHandler(Func<HttpRequestMessage, string, HttpResponseMessage> serve, Task? allocation = null) : HttpMessageHandler
     {
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
-            => serve(request, request.Content is null ? "" : await request.Content.ReadAsStringAsync(ct));
+        {
+            if (allocation is not null && request.RequestUri!.AbsolutePath.EndsWith("/play"))
+                await allocation.WaitAsync(ct);
+            return serve(request, request.Content is null ? "" : await request.Content.ReadAsStringAsync(ct));
+        }
     }
     private static HttpResponseMessage Reply(object? body = null, HttpStatusCode code = HttpStatusCode.OK)
         => new(code) { Content = body is null ? new ByteArrayContent([]) : JsonContent.Create(body) };
     private static void Check(bool condition, string message)
     {
         if (!condition) throw new InvalidOperationException(message);
+    }
+
+    private static bool Timed(string line, string label)
+    {
+        string prefix = label + " in ";
+        return line.StartsWith(prefix, StringComparison.Ordinal) && line.EndsWith(" ms.", StringComparison.Ordinal)
+            && line.Length > prefix.Length + 4 && line[prefix.Length..^4].All(char.IsAsciiDigit);
+    }
+
+    private static async Task CheckUnclaimedAsync()
+    {
+        foreach (bool pending in new[] { false, true })
+        {
+            int releases = 0;
+            var allocation = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            using var http = new HttpClient(new ServiceHandler((request, _) =>
+            {
+                string path = request.RequestUri!.AbsolutePath;
+                if (path.EndsWith("/play")) return Reply(new { sessionId = "unclaimed" });
+                if (!pending && path.EndsWith("/state")) return Reply(new { state = "Provisioned" });
+                Check(request.Method == HttpMethod.Delete && path == "/v5/sessions/home/unclaimed",
+                    "Unexpected request while releasing a session after local startup failed.");
+                releases++;
+                return Reply();
+            }, allocation.Task));
+            var service = new XboxHomeService(http, new Uri("https://example.test"), "test", _ => Task.FromResult(""));
+            using var provisioning = new CancellationTokenSource();
+            if (!pending) allocation.SetResult();
+            var opening = service.OpenAsync("home", provisioning.Token);
+            if (!pending) await opening;
+            var cleanup = XboxHomeSession.ReleaseUnclaimedAsync(opening, provisioning);
+            Check(provisioning.IsCancellationRequested, "Local failure did not stop provisioning.");
+            if (pending)
+            {
+                // The play request must finish so OpenAsync can release the newly allocated ID.
+                Check(!cleanup.IsCompleted && releases == 0, "Cleanup abandoned a pending allocation.");
+                allocation.SetResult();
+            }
+            await cleanup.WaitAsync(TimeSpan.FromSeconds(5));
+            Check((pending ? opening.IsCanceled : opening.IsCompletedSuccessfully) && releases == 1,
+                "An unclaimed allocation was leaked or released twice.");
+            await XboxHomeSession.ReleaseUnclaimedAsync(opening, provisioning);
+            Check(releases == 1, "Repeated cleanup released an unclaimed allocation twice.");
+        }
+        Console.WriteLine("PASS local startup failure releases completed and pending Xbox sessions exactly once.");
     }
 
     private sealed class TestPlayback : IXboxPlayback
@@ -245,6 +294,7 @@ internal static class XboxHomeServiceChecks
     internal static async Task Run()
     {
         await CheckVideoPreferencesAsync();
+        await CheckUnclaimedAsync();
         CheckConsoleSelection();
         CheckMediaProgress();
         await CheckPlaybackOwnerAsync();
@@ -330,12 +380,19 @@ internal static class XboxHomeServiceChecks
         Check((await service.ConsolesAsync(stop.Token)).Count == 0, "Empty console list failed.");
         List<string> trace = [];
         var session = await service.OpenAsync("home", stop.Token, trace.Add);
-        Check(trace.SequenceEqual(["Home session state: ReadyToConnect.", "Home session state: Provisioned."]),
-            "Home session traces must report transitions only.");
+        Check(trace.Count == 3 && trace[0] == "Home session state: ReadyToConnect." &&
+            trace[1] == "Home session state: Provisioned." && Timed(trace[2], "Home session ready"),
+            "Home session traces must report each transition once and the elapsed time.");
         await using (session)
         {
             Check(await session.ExchangeSdpAsync("offer-sdp", stop.Token) == "answer-sdp", "SDP exchange failed.");
-            var routes = await session.ExchangeIceAsync([new("candidate:local", 0, "audio0")], stop.Token);
+            var iceTrace = new System.Collections.Concurrent.ConcurrentQueue<string>();
+            var routes = await session.ExchangeIceAsync([new("candidate:local", 0, "audio0")], stop.Token, iceTrace.Enqueue);
+            string[] messages = iceTrace.ToArray();
+            Check(messages.Length == 3 && messages.Count(line => Timed(line, "Xbox ICE response")) == 1 &&
+                messages.Count(line => Timed(line, "Console endpoint lookup")) == 1 &&
+                messages[2] == "ICE exchange: 1 local entries, 2 Xbox entries, 1 configured endpoints, 2 remote candidates.",
+                "ICE traces must contain both elapsed times and the final candidate counts only.");
             Check(routes.Length == 3 && routes[0].SdpMid == "0" && routes[1].Candidate.Contains("192.0.2.5 9002")
                 && routes[2].Candidate == "", "Configured console address or end-of-candidates was lost.");
             missingConfiguration = true;

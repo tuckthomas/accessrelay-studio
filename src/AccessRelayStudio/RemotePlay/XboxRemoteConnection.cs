@@ -41,10 +41,14 @@ internal sealed class XboxRemoteConnection : IXboxPlayback
     private readonly Task _worker;
     private readonly object _cancelGate = new();
     private bool _finished;
-    private string _status = "Opening Xbox Remote Play…";
+    private string _status = "Opening AccessRelay Remote Play…";
     private string? _playbackFault;
     private XboxTransportStats? _stats;
+    private double _progress = 0.08;
+    private bool _videoStarted;
     internal string Status => Volatile.Read(ref _status);
+    internal double Progress => Volatile.Read(ref _progress);
+    internal bool VideoStarted => Volatile.Read(ref _videoStarted);
     // The owner reads this once, after awaiting Completion.
     internal string? Interruption { get; private set; }
     internal XboxTransportStats? Stats => Volatile.Read(ref _stats);
@@ -87,7 +91,14 @@ internal sealed class XboxRemoteConnection : IXboxPlayback
         });
     }
 
+    private static readonly object TraceGate = new();
     private static void Trace(string message, bool start = false)
+    {
+        // Provisioning and local media initialization can both report progress.
+        lock (TraceGate) WriteTrace(message, start);
+    }
+
+    private static void WriteTrace(string message, bool start)
     {
         // Only callers' stage names, states and counters belong here. SDP, addresses and sign-in data stay out of the log.
         try
@@ -140,9 +151,12 @@ internal sealed class XboxRemoteConnection : IXboxPlayback
     private static async Task<GStreamerPeer> OpenPlayerAsync(XboxVideoTarget target, bool forceCpu, XboxVideoPreferences video,
         GStreamerTiming? timing, CancellationToken ct)
     {
-        // Pick the output before allocating an Xbox session. Older runtimes and adapters
-        // without D3D12 keep the existing window renderer without a second connection.
-        if (GStreamerPeer.SupportsComposition())
+        // Both render paths share the same in-flight home session.
+        long started = Stopwatch.GetTimestamp();
+        bool compose = GStreamerPeer.SupportsComposition();
+        Trace($"Media runtime ready in {Stopwatch.GetElapsedTime(started).TotalMilliseconds:F0} ms.");
+        ct.ThrowIfCancellationRequested();
+        if (compose)
         {
             GStreamerPeer? candidate = null;
             bool attached = false;
@@ -174,23 +188,57 @@ internal sealed class XboxRemoteConnection : IXboxPlayback
     {
         var timing = BenchmarkTrace.Enabled ? new GStreamerTiming() : null;
         Trace($"Video preferences: resolution {Video.Resolution}, frame rate {Video.FrameRate}, decoder {Video.Decoder}.");
-        using var peer = await OpenPlayerAsync(target, forceCpu, Video, timing, ct);
+        // Check the local installation before asking Xbox to wake. Native plugin
+        // discovery, GPU checks and swap-chain setup can run while Xbox provisions.
+        GStreamerNative.CheckInstallation();
+        using var provisioning = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var opening = service.OpenAsync(console, provisioning.Token, message => Trace(message));
+        GStreamerPeer? receiver = null;
+        string offer;
+        try
+        {
+            ct.ThrowIfCancellationRequested();
+            Volatile.Write(ref _progress, 0.14);
+            Volatile.Write(ref _status, "Preparing video surface…");
+            receiver = await OpenPlayerAsync(target, forceCpu, Video, timing, ct);
+            timing?.Mark("receiver");
+            // Setting the local description starts ICE gathering. Only send the
+            // offer after provisioning, retaining the full set of candidates.
+            Volatile.Write(ref _progress, 0.28);
+            Volatile.Write(ref _status, "Connecting to console…");
+            offer = receiver.CreateOffer(ct);
+            timing?.Mark("offer");
+            Trace("Local offer prepared. Gathering connection candidates.");
+        }
+        catch
+        {
+            try { receiver?.Dispose(); }
+            finally { await XboxHomeSession.ReleaseUnclaimedAsync(opening, provisioning); }
+            throw;
+        }
+        using var peer = receiver;
+        await using var session = await opening;
         ct.ThrowIfCancellationRequested();
-        timing?.Mark("receiver");
-        await using var session = await service.OpenAsync(console, ct, message => Trace(message));
         timing?.Mark("provisioned");
         Trace("Home session provisioned.");
+        Volatile.Write(ref _progress, 0.48);
         Volatile.Write(ref _status, "Negotiating Xbox audio, video and input…");
-        string offer = peer.CreateOffer(ct);
-        timing?.Mark("offer");
         string answer = await session.ExchangeSdpAsync(offer, ct);
         Trace($"SDP answer: audio {AnswerMedia(answer, "audio")}, video {AnswerMedia(answer, "video")}, data {AnswerMedia(answer, "application")}.");
         Trace($"H264 answer formats: {VideoAnswerSummary(answer)}.");
+        long accepting = Stopwatch.GetTimestamp();
         peer.AcceptAnswer(answer, ct);
         timing?.Mark("answer");
+        long gathering = Stopwatch.GetTimestamp();
         var local = await peer.LocalIceAsync(ct);
+        Trace($"SDP answer applied in {Stopwatch.GetElapsedTime(accepting, gathering).TotalMilliseconds:F0} ms. " +
+            $"Local ICE wait {Stopwatch.GetElapsedTime(gathering).TotalMilliseconds:F0} ms.");
+        Volatile.Write(ref _progress, 0.65);
+        Volatile.Write(ref _status, "Exchanging connection candidates…");
         peer.AddRemoteIce(await session.ExchangeIceAsync(local, ct, message => Trace(message)));
         timing?.Mark("candidates");
+        Volatile.Write(ref _progress, 0.80);
+        Volatile.Write(ref _status, "Authorizing Xbox stream channels…");
         using var connecting = CancellationTokenSource.CreateLinkedTokenSource(ct);
         connecting.CancelAfter(TimeSpan.FromSeconds(25));
         try
@@ -209,7 +257,8 @@ internal sealed class XboxRemoteConnection : IXboxPlayback
         }
         timing?.Mark("authorized");
         Trace("Xbox data channels connected and authorized.");
-        Volatile.Write(ref _status, "Xbox Remote Play connected.");
+        Volatile.Write(ref _progress, 0.92);
+        Volatile.Write(ref _status, "Waiting for Xbox video…");
         Volatile.Write(ref _livePeer, peer);
         _ready.TrySetResult(peer);
         peer.TakeVideoInterval(); // Exclude session allocation and negotiation from the first playback interval.
@@ -229,6 +278,12 @@ internal sealed class XboxRemoteConnection : IXboxPlayback
                 peer.CheckTransport();
                 peer.PullFrame();
                 timing?.CheckFirstRender(peer);
+                if (!Volatile.Read(ref _videoStarted) && peer.Presentation().Rendered is > 0)
+                {
+                    Volatile.Write(ref _progress, 1.0);
+                    Volatile.Write(ref _videoStarted, true);
+                    Volatile.Write(ref _status, "AccessRelay Remote Play connected.");
+                }
                 bool sampleDue = Stopwatch.GetElapsedTime(sample).TotalSeconds >= 1;
                 if (peer.SwapChain != 0 && (surface == default || sampleDue) &&
                     peer.CompositionSize(waitForFrame: !sampleDue) is { Width: > 0, Height: > 0 } size && surface != size)
@@ -245,7 +300,13 @@ internal sealed class XboxRemoteConnection : IXboxPlayback
                     if (media.Stalled(stats))
                         throw new XboxPlaybackFault("mediaStalled", "Xbox audio and video stopped arriving.");
                     if (!videoStarted && stats.Width > 0 && stats.Height > 0)
-                    { Trace($"Received video: {stats.Width}x{stats.Height}, decoder {stats.VideoDecoder}, {stats.VideoMemory} memory."); videoStarted = true; }
+                    {
+                        Trace($"Received video: {stats.Width}x{stats.Height}, decoder {stats.VideoDecoder}, {stats.VideoMemory} memory.");
+                        videoStarted = true;
+                        Volatile.Write(ref _progress, 1.0);
+                        Volatile.Write(ref _videoStarted, true);
+                        Volatile.Write(ref _status, "AccessRelay Remote Play connected.");
+                    }
                     if (!audioStarted && stats.DecodedAudioBuffers > 0) { Trace("Received decoded Xbox audio."); audioStarted = true; }
                     if (Stopwatch.GetElapsedTime(lastReport).TotalSeconds >= 10)
                     {

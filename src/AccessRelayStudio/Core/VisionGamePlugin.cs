@@ -12,6 +12,10 @@ public interface IVisionCaptureProfile : ITrainingCaptureProfile
     string AnimationProfile { get; }
     string AnalysisPolicy => "plugin-regions-v1";
     IVisionLivePredictor? CreateLivePredictor(VisionSettings settings) => null;
+    VisionCaptureModelSet? PoseModels => null;
+    bool? IsPoseDetectionEnabled(VisionSettings settings) => null;
+    JsonElement ConfigurePoseDetection(VisionSettings current, bool enabled) =>
+        throw new NotSupportedException("This add-on does not support pose detection settings.");
     void ValidateLiveAssistance(VisionSettings settings) { }
     object? DescribeLiveAssistance(VisionSettings settings) => null;
     JsonElement ConfigureLiveAssistance(VisionSettings current, JsonElement proposed) => proposed.Clone();
@@ -19,6 +23,10 @@ public interface IVisionCaptureProfile : ITrainingCaptureProfile
     // predictor, action key and controller configuration of the current run.
     JsonElement ConfigureFeedbackTuning(VisionSettings current, bool enabled, long? generation) =>
         throw new NotSupportedException("This add-on does not support separate timing controls.");
+    // Only the plugin can validate its feedback preferences. A live edit
+    // preserves the tuning toggle, action key and current timing corrections.
+    JsonElement ConfigureFeedbackPreferences(VisionSettings current, JsonElement preferences) =>
+        throw new NotSupportedException("This add-on does not support live feedback preferences.");
     JsonElement ApplyLiveCalibration(VisionSettings settings, JsonElement feedback,
         VisionActionReceipt receipt, VisionSignalObservation observation) => throw new NotSupportedException("This plugin has no live calibration workflow.");
     object ExportProfile();

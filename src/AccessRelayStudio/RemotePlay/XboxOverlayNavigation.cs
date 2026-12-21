@@ -5,6 +5,13 @@ namespace EliteScriptStudio.RemotePlay;
 
 internal enum PlayerCommand { Open, Previous, Next, Select, Back }
 
+// The stream can retain its output while the physical controller is unplugged.
+internal readonly record struct XboxPlayerControllerState(bool Streaming, bool Detected, bool Attached)
+{
+    internal bool ShowPrompt => Streaming && (!Detected || !Attached);
+    internal bool CanConnect => Streaming && Detected && !Attached;
+}
+
 /// <summary>Shares the runtime's physical sample. Only the player dispatcher
 /// touches XAML. The polling thread owns edge detection and the release gate.</summary>
 internal sealed class XboxOverlayNavigation(Action<PlayerCommand> post)

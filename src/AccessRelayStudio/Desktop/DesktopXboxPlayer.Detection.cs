@@ -3,18 +3,49 @@ using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Shapes;
+using Windows.Graphics;
 
 namespace EliteScriptStudio.Desktop;
 
 public sealed partial class DesktopXboxPlayer
 {
     internal readonly record struct DetectionRegions(int Width, int Height, VisionCrop? Subject, VisionCrop? Signal, VisionCrop? Feedback);
+    internal readonly record struct PoseOverlayStatus(bool Supported, bool EnabledInPlugin, string Reason);
+    internal readonly record struct PoseOverlayData(int Width, int Height, VisionPersonPose[]? People,
+        VisionKeypoint[]? TrackedKeypoints, bool CaptureRunning, bool PoseAllowed);
     internal Func<DetectionRegions>? ReadRegions { private get; init; }
+    internal Func<PoseOverlayStatus>? ReadPoseStatus { private get; init; }
+    internal Func<Task<bool>>? EnablePluginPose { private get; init; }
+    internal Func<PoseOverlayData>? ReadPoseData { private get; init; }
+    internal Action<bool>? PoseOverlayToggled { private get; init; }
     private readonly record struct Outline(int Left, int Top, int Right, int Bottom, int Stroke);
+    private readonly record struct BoneSegment(double X1, double Y1, double X2, double Y2);
+    private readonly record struct JointDot(double X, double Y, double Radius);
+    private static readonly (int A, int B)[] PoseBones =
+    [
+        (0, 1), (0, 2), (1, 3), (2, 4),
+        (5, 6), (5, 7), (7, 9), (6, 8), (8, 10),
+        (5, 11), (6, 12), (11, 12),
+        (11, 13), (13, 15), (12, 14), (14, 16)
+    ];
     private Outline _subjectBox, _signalBox, _feedbackBox;
+    private readonly List<BoneSegment> _poseBones = [];
+    private readonly List<JointDot> _poseJoints = [];
+    private readonly List<Line> _poseLinePool = [];
+    private readonly List<Ellipse> _poseJointPool = [];
     private double _outlineScale;
-    private bool _showRegions;
+    private bool _showRegions, _showPose;
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _overlayTimer;
+
+    private void EnsureOverlayTimer()
+    {
+        if (_overlayTimer is not null) return;
+        _overlayTimer = DispatcherQueue.CreateTimer();
+        _overlayTimer.Interval = TimeSpan.FromMilliseconds(33);
+        _overlayTimer.Tick += (_, _) => RefreshDetectionBoxes();
+    }
 
     private void ToggleDetectionBoxes()
     {
@@ -25,21 +56,62 @@ public sealed partial class DesktopXboxPlayer
         ToolTipService.SetToolTip(Overlays, OverlayText.Text);
         if (_showRegions)
         {
-            if (_overlayTimer is null)
-            {
-                _overlayTimer = DispatcherQueue.CreateTimer();
-                _overlayTimer.Interval = TimeSpan.FromMilliseconds(33);
-                _overlayTimer.Tick += (_, _) => RefreshDetectionBoxes();
-            }
-            _overlayTimer.Start();
+            EnsureOverlayTimer();
+            _overlayTimer!.Start();
             if (ReadRegions?.Invoke().Width is not > 0) ShowNotice("Boxes will appear when detection starts.");
         }
         else
         {
-            _overlayTimer?.Stop();
+            if (!_showPose) _overlayTimer?.Stop();
             RefreshDetectionBoxes();
         }
         LayoutPlayer();
+    }
+
+    private void TogglePoseOverlay(bool keyboard)
+    {
+        if (_showPose)
+        {
+            SetPoseOverlayVisualState(false);
+            if (!_showRegions) _overlayTimer?.Stop();
+            RefreshDetectionBoxes();
+            LayoutPlayer();
+            return;
+        }
+        var status = ReadPoseStatus?.Invoke() ?? new(false, false, "Pose detection is unavailable until capture starts.");
+        if (!status.Supported)
+        {
+            ShowNotice(status.Reason);
+            return;
+        }
+        if (!status.EnabledInPlugin)
+        {
+            ShowPanel(Panel.PosePrompt, keyboard, PoseModalEnable);
+            return;
+        }
+        ActivatePoseOverlay();
+    }
+
+    private void ActivatePoseOverlay()
+    {
+        SetPoseOverlayVisualState(true);
+        EnsureOverlayTimer();
+        _overlayTimer!.Start();
+        if (ReadPoseData?.Invoke().CaptureRunning != true)
+            ShowNotice("Pose overlay will appear when stream capture starts.");
+        RefreshDetectionBoxes();
+        LayoutPlayer();
+    }
+
+    private void SetPoseOverlayVisualState(bool enabled)
+    {
+        _showPose = enabled;
+        PoseOverlayOn.Visibility = VisibilityFor(enabled);
+        PoseOverlayText.Text = enabled ? "Hide pose overlay" : "Show pose overlay";
+        AutomationProperties.SetName(PoseOverlays, PoseOverlayText.Text);
+        ToolTipService.SetToolTip(PoseOverlays, PoseOverlayText.Text);
+        PoseCanvas.Visibility = VisibilityFor(enabled);
+        PoseOverlayToggled?.Invoke(enabled);
     }
 
     // Sample only normalized coordinates. No video frame, bitmap or second renderer
@@ -61,6 +133,7 @@ public sealed partial class DesktopXboxPlayer
         bool changed = Apply(SubjectBox, regions.Subject, ref _subjectBox);
         changed |= Apply(SignalBox, regions.Signal, ref _signalBox);
         changed |= Apply(FeedbackBox, regions.Feedback, ref _feedbackBox);
+        changed |= RefreshPoseOverlay(dpi);
         if (changed) QueueClip();
 
         bool Apply(Border border, VisionCrop? region, ref Outline previous)
@@ -88,6 +161,134 @@ public sealed partial class DesktopXboxPlayer
                 border.BorderThickness = new Thickness(next.Stroke / dpi);
             }
             return true;
+        }
+    }
+
+    private bool RefreshPoseOverlay(double dpi)
+    {
+        var previousBones = _poseBones.ToArray();
+        var previousJoints = _poseJoints.ToArray();
+        _poseBones.Clear();
+        _poseJoints.Clear();
+        if (_showPose && ReadPoseData?.Invoke() is { CaptureRunning: true, PoseAllowed: true, Width: > 0, Height: > 0 } data)
+        {
+            double fit = Math.Min((double)_videoWidth / data.Width, (double)_videoHeight / data.Height);
+            double width = data.Width * fit, height = data.Height * fit;
+            double offsetX = (_videoWidth - width) / 2, offsetY = (_videoHeight - height) / 2;
+            const double minConfidence = 0.25;
+            double radius = 3.5;
+
+            void AddPerson(VisionKeypoint[] keypoints)
+            {
+                if (keypoints.Length != 17) return;
+                foreach (var (a, b) in PoseBones)
+                {
+                    var pa = keypoints[a];
+                    var pb = keypoints[b];
+                    if (pa.Confidence < minConfidence || pb.Confidence < minConfidence ||
+                        !double.IsFinite(pa.X + pa.Y + pb.X + pb.Y)) continue;
+                    double x1 = (offsetX + Math.Clamp(pa.X, 0, 1) * width) / dpi;
+                    double y1 = (offsetY + Math.Clamp(pa.Y, 0, 1) * height) / dpi;
+                    double x2 = (offsetX + Math.Clamp(pb.X, 0, 1) * width) / dpi;
+                    double y2 = (offsetY + Math.Clamp(pb.Y, 0, 1) * height) / dpi;
+                    _poseBones.Add(new(x1, y1, x2, y2));
+                }
+                foreach (var pt in keypoints)
+                {
+                    if (pt.Confidence < minConfidence || !double.IsFinite(pt.X + pt.Y)) continue;
+                    double cx = (offsetX + Math.Clamp(pt.X, 0, 1) * width) / dpi;
+                    double cy = (offsetY + Math.Clamp(pt.Y, 0, 1) * height) / dpi;
+                    _poseJoints.Add(new(cx, cy, radius));
+                }
+            }
+
+            if (data.TrackedKeypoints is { Length: 17 } tracked) AddPerson(tracked);
+            else if (data.People is { Length: > 0 } people)
+            {
+                foreach (var person in people) AddPerson(person.Keypoints);
+            }
+        }
+
+        bool changed = previousBones.Length != _poseBones.Count || previousJoints.Length != _poseJoints.Count;
+        if (!changed)
+        {
+            for (int i = 0; i < _poseBones.Count && !changed; i++) changed = previousBones[i] != _poseBones[i];
+            for (int i = 0; i < _poseJoints.Count && !changed; i++) changed = previousJoints[i] != _poseJoints[i];
+        }
+        if (!changed) return false;
+
+        var brush = PlayerRoot.Resources["PoseOutline"] as Brush ?? PoseOverlayOn.Stroke;
+        while (_poseLinePool.Count < _poseBones.Count)
+        {
+            var line = new Line { Stroke = brush, StrokeThickness = 2, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round };
+            _poseLinePool.Add(line);
+            PoseCanvas.Children.Add(line);
+        }
+        for (int i = 0; i < _poseLinePool.Count; i++)
+        {
+            var line = _poseLinePool[i];
+            if (i < _poseBones.Count)
+            {
+                var b = _poseBones[i];
+                line.X1 = b.X1; line.Y1 = b.Y1; line.X2 = b.X2; line.Y2 = b.Y2;
+                line.Visibility = Visibility.Visible;
+            }
+            else line.Visibility = Visibility.Collapsed;
+        }
+
+        while (_poseJointPool.Count < _poseJoints.Count)
+        {
+            var dot = new Ellipse { Fill = brush };
+            _poseJointPool.Add(dot);
+            PoseCanvas.Children.Add(dot);
+        }
+        for (int i = 0; i < _poseJointPool.Count; i++)
+        {
+            var dot = _poseJointPool[i];
+            if (i < _poseJoints.Count)
+            {
+                var j = _poseJoints[i];
+                dot.Width = dot.Height = j.Radius * 2;
+                Canvas.SetLeft(dot, j.X - j.Radius);
+                Canvas.SetTop(dot, j.Y - j.Radius);
+                dot.Visibility = Visibility.Visible;
+            }
+            else dot.Visibility = Visibility.Collapsed;
+        }
+        return true;
+    }
+
+    private void CutPose(nint surface, double scale)
+    {
+        const int difference = 4; // RGN_DIFF
+        int halfStroke = Math.Max(2, (int)Math.Ceiling(1.5 * scale));
+        foreach (var b in _poseBones)
+        {
+            double x1 = b.X1 * scale, y1 = b.Y1 * scale, x2 = b.X2 * scale, y2 = b.Y2 * scale;
+            double dx = x2 - x1, dy = y2 - y1;
+            double len = Math.Sqrt(dx * dx + dy * dy);
+            if (len < 1) continue;
+            double nx = -dy / len * halfStroke, ny = dx / len * halfStroke;
+            PointInt32[] quad =
+            [
+                new((int)Math.Round(x1 + nx), (int)Math.Round(y1 + ny)),
+                new((int)Math.Round(x1 - nx), (int)Math.Round(y1 - ny)),
+                new((int)Math.Round(x2 - nx), (int)Math.Round(y2 - ny)),
+                new((int)Math.Round(x2 + nx), (int)Math.Round(y2 + ny)),
+            ];
+            var poly = CreatePolygonRgn(quad, 4, 2 /* WINDING */);
+            if (poly == 0) continue;
+            try { CombineRgn(surface, surface, poly, difference); }
+            finally { DeleteObject(poly); }
+        }
+        foreach (var j in _poseJoints)
+        {
+            int cx = (int)Math.Round(j.X * scale), cy = (int)Math.Round(j.Y * scale);
+            int r = Math.Max(2, (int)Math.Ceiling(j.Radius * scale));
+            var hole = CreateRectRgn(cx - r, cy - r, cx + r, cy + r);
+            if (hole == 0) continue;
+            try { CombineRgn(surface, surface, hole, difference); }
+            finally { DeleteObject(hole); }
         }
     }
 

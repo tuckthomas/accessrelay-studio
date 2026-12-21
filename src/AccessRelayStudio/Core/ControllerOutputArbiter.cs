@@ -200,8 +200,8 @@ internal sealed class ControllerOutputArbiter
         if (receipt.Outcome != VisionActionOutcome.Completed || !receipt.EligibleForFeedback
             || receipt.RunId != _runId || LastAttempt?.Id != receipt.Id || receipt.SessionGeneration != _generation
             || receipt.CorrectionMs != _settings.CorrectionMs || receipt.TempoCorrectionMs != _settings.TempoCorrectionMs
-            || _nextShotSettings is not null) return false;
-        var next = _settings with { CorrectionMs = timing };
+            || _nextShotSettings is not null || !VisionSettings.ValidFeedbackCorrection(timing)) return false;
+        var next = _settings.WithActiveFeedback(timing);
         next.Validate();
         if (!_held && _shot == 0 && !_strokeStarted && !_deadline.HasValue) _settings = next;
         else _nextShotSettings = next;

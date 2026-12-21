@@ -23,7 +23,7 @@ public sealed partial class DesktopXboxPlayer
             // Relaunching a pinned player opens the console picker without connecting.
             Set(2, $"\"{Environment.ProcessPath}\" --native-home"); // RelaunchCommand
             Set(3, $"{PlayerIcon},0");                             // RelaunchIconResource
-            Set(4, "Xbox Remote Play");                            // RelaunchDisplayNameResource
+            Set(4, "AccessRelay Remote Play");                       // RelaunchDisplayNameResource
             Set(5, "AccessRelay.Studio.RemotePlay");               // ID
         }
         finally { Marshal.ReleaseComObject(store); }

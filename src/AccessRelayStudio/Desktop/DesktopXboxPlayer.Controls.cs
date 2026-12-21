@@ -1,9 +1,11 @@
+using System.Diagnostics;
 using EliteScriptStudio.Diagnostics;
 using EliteScriptStudio.RemotePlay;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media.Imaging;
 using Windows.System;
 
 namespace EliteScriptStudio.Desktop;
@@ -14,20 +16,23 @@ internal sealed record PlayerFeedbackActions(Func<Task<DiagnosticPreview>> Revie
 public sealed partial class DesktopXboxPlayer
 {
     internal DesktopNarration? Narration { private get; init; }
-    private enum Panel { Grip, Rail, Options, Settings, VideoChoices, Feedback }
+    private enum Panel { Grip, Rail, Options, Settings, VideoChoices, Feedback, PosePrompt }
     private Panel _panel;
     private XboxRemoteConnection? _connection;
     private PlayerFeedbackActions? _feedback;
     private DiagnosticPreview? _report;
     private StudioRuntime? _runtime;
     private XboxOverlayNavigation? _navigation;
-    private Func<Task>? _changeController;
-    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _refresh;
+    private Func<bool, Task>? _changeController;
+    private bool _changingController, _settingsConnect;
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _refresh, _splashTimer;
+    private long _splashStartedAt;
+    private double _splashFillProgress = 0.08;
     private bool _focused, _muted;
     private int _volume = 100, _notice, _reviewId;
 
     internal void Bind(XboxRemoteConnection connection, StudioRuntime? runtime, PlayerFeedbackActions? feedback,
-        Func<XboxVideoPreferences, bool> saveVideo, Func<Task> changeController)
+        Func<XboxVideoPreferences, bool> saveVideo, Func<bool, Task> changeController)
     {
         _connection = connection;
         _savedVideo = connection.Video;
@@ -38,12 +43,17 @@ public sealed partial class DesktopXboxPlayer
         var dispatcher = DispatcherQueue;
         _navigation = new(command => dispatcher.TryEnqueue(() => OnController(command)));
         _runtime?.SetPlayerNavigation(_navigation);
+        StartSplash();
+        RefreshPlayerState();
+        _refresh?.Start();
     }
 
     private void Unbind()
     {
         _refresh?.Stop();
+        _splashTimer?.Stop();
         _overlayTimer?.Stop();
+        PoseOverlayToggled?.Invoke(false);
         _changeController = null;
         _saveVideo = null;
         _navigation?.SetView(false, false);
@@ -53,12 +63,15 @@ public sealed partial class DesktopXboxPlayer
 
     private void InitializeControls()
     {
+        var iconPath = Path.Combine(AppContext.BaseDirectory, "Assets", "AccessRelayStudio.png");
+        if (File.Exists(iconPath)) SplashIcon.Source = new BitmapImage(new Uri(iconPath));
         _refresh = DispatcherQueue.CreateTimer();
         _refresh.Interval = TimeSpan.FromSeconds(1);
-        _refresh.Tick += (_, _) => { if (!_closing && _panel == Panel.Settings) RefreshStats(); };
-        foreach (var button in new[] { Grip, More, Guide, Dismiss, Sound, Expand, Overlays, Settings, Feedback,
+        _refresh.Tick += (_, _) => { if (!_closing) RefreshPlayerState(); };
+        foreach (var button in new[] { Grip, More, Guide, Dismiss, Sound, Expand, Overlays, PoseOverlays, Settings, Feedback,
             Disconnect, Return, Quieter, Louder, ResolutionPicker, RatePicker, DecoderPicker,
-            Choice0, Choice1, Choice2, Choice3, Controller, Minimize, Stop, Draft, Save })
+            Choice0, Choice1, Choice2, Choice3, Controller, ConnectController, Minimize, Stop, Draft, Save,
+            PoseModalCancel, PoseModalEnable })
         {
             button.Click += (_, _) => OnButton(button, _focused && button.FocusState != FocusState.Pointer);
             button.GotFocus += (_, _) =>
@@ -68,7 +81,7 @@ public sealed partial class DesktopXboxPlayer
                 Narration.Focus(string.IsNullOrWhiteSpace(name) ? button.Content as string ?? "" : name);
             };
         }
-        foreach (var element in new FrameworkElement[] { Rail, Options, Details, StatusPanel })
+        foreach (var element in new FrameworkElement[] { Rail, Options, Details, StatusPanel, ControllerPrompt, PoseModalCard, SplashOverlay })
             element.SizeChanged += (_, _) => QueueClip();
         PlayerRoot.PreviewKeyDown += (_, e) =>
         {
@@ -96,11 +109,12 @@ public sealed partial class DesktopXboxPlayer
 
     private Button[] Buttons() => _panel switch
     {
-        Panel.Rail => [More, Guide, Grip],
-        Panel.Options => [Dismiss, Sound, Expand, Overlays, Settings, Feedback, Disconnect],
+        Panel.Rail => [More, Guide, Grip, ConnectController],
+        Panel.Options => [Dismiss, Sound, Expand, Overlays, PoseOverlays, Settings, Feedback, Disconnect],
         Panel.Settings => [Return, Quieter, Louder, ResolutionPicker, RatePicker, DecoderPicker, Controller, Minimize, Stop],
         Panel.VideoChoices => [Return, .. ChoiceButtons],
         Panel.Feedback => [Return, Draft, Save],
+        Panel.PosePrompt => [PoseModalCancel, PoseModalEnable],
         _ => [Grip]
     };
 
@@ -138,6 +152,11 @@ public sealed partial class DesktopXboxPlayer
             ShowPanel(Panel.Settings, keyboard, _videoMenu?.Picker);
             return;
         }
+        if (_panel == Panel.PosePrompt)
+        {
+            ShowPanel(Panel.Options, keyboard, PoseOverlays);
+            return;
+        }
         var target = _panel switch
         {
             Panel.Feedback => Feedback,
@@ -163,7 +182,8 @@ public sealed partial class DesktopXboxPlayer
         Rail.Visibility = VisibilityFor(next is Panel.Grip or Panel.Rail);
         More.Visibility = Guide.Visibility = VisibilityFor(next == Panel.Rail);
         AutomationProperties.SetName(Grip, next == Panel.Grip ? "Show streaming controls" : "Hide streaming controls");
-        Options.Visibility = VisibilityFor(next == Panel.Options);
+        Options.Visibility = VisibilityFor(next is Panel.Options or Panel.PosePrompt);
+        PoseModal.Visibility = VisibilityFor(next == Panel.PosePrompt);
         Details.Visibility = VisibilityFor(next is Panel.Settings or Panel.VideoChoices or Panel.Feedback);
         ContentScroller.Visibility = VisibilityFor(next == Panel.Settings);
         ChoiceScroller.Visibility = VisibilityFor(next == Panel.VideoChoices);
@@ -175,8 +195,8 @@ public sealed partial class DesktopXboxPlayer
             Panel.Feedback => "Streaming feedback",
             _ => "Streaming settings"
         };
-        if (next == Panel.Settings) { RefreshVideoSettings(); RefreshStats(); _refresh?.Start(); }
-        else _refresh?.Stop();
+        if (next == Panel.Settings) RefreshVideoSettings();
+        RefreshPlayerState();
         _reviewId++;
         _report = null;
         Report.Text = "";
@@ -209,6 +229,9 @@ public sealed partial class DesktopXboxPlayer
             else if (button == Sound) SetVolume(_volume == 0 ? 10 : _volume, !_muted);
             else if (button == Expand) ToggleFullScreen();
             else if (button == Overlays) ToggleDetectionBoxes();
+            else if (button == PoseOverlays) TogglePoseOverlay(keyboard);
+            else if (button == PoseModalCancel) Back(keyboard);
+            else if (button == PoseModalEnable) await ConfirmEnablePoseAsync(keyboard);
             else if (button == Settings) ShowPanel(Panel.Settings, keyboard);
             else if (button == Feedback) ShowPanel(Panel.Feedback, keyboard);
             else if (button == Disconnect) CloseRequested?.Invoke();
@@ -221,10 +244,20 @@ public sealed partial class DesktopXboxPlayer
                 int volume = Math.Clamp(_volume + (button == Louder ? 10 : -10), 0, 100);
                 SetVolume(volume, volume == 0);
             }
-            else if (button == Controller && _changeController != null)
+            else if (button == Controller || button == ConnectController)
             {
-                await _changeController();
-                if (!_closing) RefreshStats();
+                if (_changingController || _changeController is not { } change) return;
+                bool connect = button == ConnectController || _settingsConnect;
+                _changingController = true;
+                RefreshPlayerState();
+                try { await change(connect); }
+                finally
+                {
+                    _changingController = false;
+                    if (!_closing) RefreshPlayerState();
+                }
+                if (!_closing && button == ConnectController && _connection?.ControllerAttached == true && _panel == Panel.Rail)
+                    ShowPanel(Panel.Grip, keyboard);
             }
             else if (button == Minimize)
             {
@@ -245,6 +278,108 @@ public sealed partial class DesktopXboxPlayer
             ShowNotice(button == Save || button == Draft ? "Could not share this report. Review a fresh copy and try again."
                 : "Could not complete the action. Check the stream and try again.");
         }
+    }
+
+    private async Task ConfirmEnablePoseAsync(bool keyboard)
+    {
+        if (EnablePluginPose is not { } enable)
+        {
+            ShowPanel(Panel.Options, keyboard, PoseOverlays);
+            ShowNotice("Pose detection cannot be changed from this player.");
+            return;
+        }
+        PoseModalEnable.IsEnabled = PoseModalCancel.IsEnabled = false;
+        bool enabled;
+        try { enabled = await enable(); }
+        catch { enabled = false; }
+        finally
+        {
+            if (!_closing) PoseModalEnable.IsEnabled = PoseModalCancel.IsEnabled = true;
+        }
+        if (_closing) return;
+        ShowPanel(Panel.Options, keyboard, PoseOverlays);
+        if (enabled) ActivatePoseOverlay();
+        else ShowNotice("Could not enable pose detection in the game plugin.");
+    }
+
+    private void LockSettingsControllerWidth()
+    {
+        if (!double.IsNaN(Controller.Width)) return;
+        var current = Controller.Content;
+        double widest = 0;
+        foreach (var label in new[] { "Connect controller", "Disconnect controller" })
+        {
+            Controller.Content = label;
+            Controller.Measure(new Windows.Foundation.Size(double.PositiveInfinity, double.PositiveInfinity));
+            widest = Math.Max(widest, Controller.DesiredSize.Width);
+        }
+        Controller.Content = current;
+        if (widest > 0) Controller.Width = Math.Ceiling(widest);
+    }
+
+    private void StartSplash()
+    {
+        if (_closing || _connection?.VideoStarted == true)
+        {
+            SplashOverlay.Visibility = Visibility.Collapsed;
+            return;
+        }
+        _splashStartedAt = Stopwatch.GetTimestamp();
+        _splashFillProgress = Math.Max(0.08, _connection?.Progress ?? 0.08);
+        SplashOverlay.Opacity = 1;
+        SplashOverlay.Visibility = Visibility.Visible;
+        SplashProgressFill.Width = Math.Clamp(248 * _splashFillProgress, 12, 248);
+        SplashStatusText.Text = _connection?.Status ?? "Opening AccessRelay Remote Play…";
+        if (_splashTimer is null)
+        {
+            _splashTimer = DispatcherQueue.CreateTimer();
+            _splashTimer.Interval = TimeSpan.FromMilliseconds(16);
+            _splashTimer.Tick += (_, _) => AdvanceSplash();
+        }
+        _splashTimer.Start();
+        QueueClip();
+    }
+
+    private void AdvanceSplash()
+    {
+        if (_closing || SplashOverlay.Visibility != Visibility.Visible)
+        {
+            _splashTimer?.Stop();
+            return;
+        }
+        double elapsed = Stopwatch.GetElapsedTime(_splashStartedAt).TotalSeconds;
+        double pulse = 0.5 + 0.5 * Math.Sin(elapsed * 2.8);
+        SplashGlowScale.ScaleX = SplashGlowScale.ScaleY = 0.92 + 0.16 * pulse;
+        SplashGlow.Opacity = 0.35 + 0.40 * pulse;
+        SplashIconTransform.TranslateY = -2.5 * Math.Sin(elapsed * 2.2);
+
+        bool ready = _connection?.VideoStarted == true;
+        if (ready)
+        {
+            _splashFillProgress += (1.0 - _splashFillProgress) * 0.28;
+            if (_splashFillProgress >= 0.992)
+            {
+                _splashFillProgress = 1.0;
+                SplashOverlay.Opacity = Math.Max(0, SplashOverlay.Opacity - 0.11);
+                if (SplashOverlay.Opacity <= 0.01)
+                {
+                    SplashOverlay.Visibility = Visibility.Collapsed;
+                    _splashTimer?.Stop();
+                    QueueClip();
+                    return;
+                }
+            }
+        }
+        else
+        {
+            double stage = _connection?.Progress ?? 0.10;
+            double driftCeiling = Math.Min(0.95, stage + 0.12);
+            double target = Math.Max(stage, _splashFillProgress + (driftCeiling - _splashFillProgress) * 0.014);
+            _splashFillProgress += (target - _splashFillProgress) * 0.22;
+        }
+
+        SplashProgressFill.Width = Math.Clamp(248 * _splashFillProgress, 12, 248);
+        SplashStatusText.Text = _connection?.Status ?? "Connecting to Xbox…";
     }
 
     private void UpdateFullScreen()
@@ -273,16 +408,35 @@ public sealed partial class DesktopXboxPlayer
         LayoutPlayer();
     }
 
-    private void RefreshStats()
+    private void RefreshPlayerState()
     {
-        bool attached = _connection?.ControllerAttached == true;
         var input = _runtime?.Latest?.Input;
-        var action = attached ? "Disconnect controller" : "Connect controller";
+        var state = new XboxPlayerControllerState(_connection is { Stopping: false, Peer: not null },
+            input?.IsConnected == true, _connection?.ControllerAttached == true);
+        // A passive prompt must never switch navigation into menu mode or capture game input.
+        bool show = state.ShowPrompt && (_panel is Panel.Grip or Panel.Rail);
+        bool changed = ControllerPrompt.Visibility != VisibilityFor(show);
+        bool buttonChanged = ConnectController.Visibility != VisibilityFor(show && state.CanConnect);
+        ControllerPrompt.Visibility = VisibilityFor(show);
+        ConnectController.Visibility = VisibilityFor(show && state.CanConnect);
+        ConnectController.IsEnabled = show && state.CanConnect && !_changingController;
+        if (show)
+        {
+            var message = state.Detected ? "Controller not connected to Xbox" : "No controller detected. Connect one to this PC.";
+            if (_focused && (changed || ControllerPromptText.Text != message)) Narration?.Announce(message);
+            DesktopAnnouncement.Update(ControllerPromptText, ControllerPrompt, message, repeat: changed);
+        }
+        if (changed || buttonChanged) LayoutPlayer();
+
+        if (_panel != Panel.Settings) return;
+        _settingsConnect = !state.Attached;
+        LockSettingsControllerWidth();
+        var action = _settingsConnect ? "Connect controller" : "Disconnect controller";
         if (!Equals(Controller.Content, action)) Controller.Content = action;
-        Controller.IsEnabled = attached || (input?.NavigationConnected == true && _connection?.Peer != null);
-        var connection = input?.NavigationConnected == true ? input?.Device?.Transport ?? "Ready" : "No gamepad";
+        Controller.IsEnabled = !_changingController && state.Streaming && (state.Attached || state.Detected);
+        var connection = state.Detected ? input?.Device?.Transport ?? "Ready" : "No gamepad";
         if (_focused && connection != ControllerState.Text && ContentScroller.Visibility == Visibility.Visible)
-            Narration?.Announce(input?.NavigationConnected == true ? "Controller connected." : "No gamepad.");
+            Narration?.Announce(state.Detected ? "Controller detected." : "No gamepad.");
         DesktopAnnouncement.Update(ControllerState, ContentScroller, connection);
         RefreshVideoStats(_connection?.Stats);
     }

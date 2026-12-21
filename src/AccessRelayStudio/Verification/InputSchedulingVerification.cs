@@ -318,9 +318,10 @@ internal static class InputSchedulingVerification
         Check(receipt.AnchorTimestamp == 148 && receipt.ActualAnchorTimestamp == 149 && receipt.ActualStartedTimestamp == 101
             && receipt.AnchorLatenessMs == 1 && receipt.EligibleForFeedback, "Receipt did not distinguish planned anchor from successful output handoff.");
         double previousLead = valid.MinimumStrokeLeadMs;
-        Check(valid.StageFeedbackTiming(receipt, -4) && valid.MinimumStrokeLeadMs == previousLead, "Feedback moved a held shot.");
+        Check(!valid.StageFeedbackTiming(receipt, double.NaN), "Nonfinite feedback was staged.");
+        Check(valid.StageFeedbackTiming(receipt, -1020.125) && valid.MinimumStrokeLeadMs == previousLead, "Feedback moved a held shot.");
         Poll(valid, 210, false);
-        Check(valid.MinimumStrokeLeadMs == previousLead + 4, "The next press did not receive the scheduler's new lead.");
+        Check(Math.Abs(valid.MinimumStrokeLeadMs - (previousLead + 1020.125)) < 1e-9, "The next press did not receive the full correction.");
         Poll(valid, 215); Poll(valid, 225, false);
         Check(valid.LastAttempt is { Outcome: VisionActionOutcome.Cancelled, AnchorTimestamp: 0, ActualStartedTimestamp: 0, ActualAnchorTimestamp: 0 },
             "A cancelled press inherited its predecessor's planned or actual anchor.");

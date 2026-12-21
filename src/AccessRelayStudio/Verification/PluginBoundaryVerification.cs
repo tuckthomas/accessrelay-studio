@@ -16,9 +16,22 @@ internal static class PluginBoundaryVerification
             EligibleForFeedback = true, StreamTelemetry = new("stable", "", true, 1, null, 2)
         };
         var context = new FeedbackContext(receipt, new object(), 40, 1, null, settings, 0, true, true, null, null);
-        if (!context.CanAdjust(4)) throw new Exception("A current result should allow a bounded correction.");
-        foreach (var value in new[] { double.NaN, double.PositiveInfinity, -1001, 1001 })
+        foreach (var value in new[] { 4, -120.125, 120.125, -1020.125, 1020.125 })
+        {
+            if (!context.CanAdjust(value)) throw new Exception("A qualified correction was blocked by its size.");
+            var stored = settings.WithFeedbackCorrection("action", value);
+            var restored = JsonSerializer.Deserialize<VisionSettings>(JsonSerializer.Serialize(stored))!;
+            restored.Validate();
+            var active = restored.WithActiveFeedback(restored.FeedbackCorrection("action", true));
+            active.Validate();
+            if (active.CorrectionMs != value || restored.CorrectionMs != settings.CorrectionMs)
+                throw new Exception("Reopening the profile clipped the correction or overwrote manual timing.");
+        }
+        foreach (var value in new[] { double.NaN, double.PositiveInfinity, double.NegativeInfinity, double.MaxValue, double.MinValue })
             if (context.CanAdjust(value)) throw new Exception("An invalid timing adjustment was accepted.");
+        var unkeyed = context with { Receipt = receipt with { ConfigurationKey = "" } };
+        if (unkeyed.CanAdjust(1020) || !unkeyed.CanAdjust(120))
+            throw new Exception("Legacy actions that write manual settings lost their input validation.");
         foreach (var invalid in new[]
         {
             context with { Current = false }, context with { AssignedTrigger = false },

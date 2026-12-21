@@ -185,6 +185,7 @@ public interface IVisionClassifiedPredictor : IVisionLivePredictor
 /// worker never waits for a result or exposes input or output to a model.</summary>
 public interface IVisionPosePredictor
 {
+    bool PoseDetectionEnabled => true;
     VisionCaptureModelSet PoseModels { get; }
     VisionPoseRequest? PoseRequest { get; }
 }

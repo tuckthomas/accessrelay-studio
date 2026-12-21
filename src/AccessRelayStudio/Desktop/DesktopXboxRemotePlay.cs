@@ -140,12 +140,68 @@ internal sealed partial class DesktopVisionService
             _feedbackOcr?.SearchRegion ?? tracked?.Feedback ?? (useLayout ? layout.FeedbackRegion : null));
     }
 
+    private DesktopXboxPlayer.PoseOverlayStatus GetPoseOverlayStatus()
+    {
+        if (_disposed) return new(false, false, "Pose detection is unavailable.");
+        if (_profile is not { } profile) return new(false, false, "Choose a saved game profile first.");
+        bool? enabled = profile.IsPoseDetectionEnabled(_settings);
+        if (enabled is null) return new(false, false, "The active game plugin has no pose detection setting.");
+        return new(true, enabled.Value, "");
+    }
+
+    private Task<bool> EnablePluginPoseAsync()
+    {
+        if (_disposed) return Task.FromResult(false);
+        lock (_ocrGate)
+        {
+            if (_profile is not { } target) return Task.FromResult(false);
+            var updated = _settings with { PluginAssistance = target.ConfigurePoseDetection(_settings, true) };
+            updated.Validate();
+            _settingsStore.Save(_settingsProfile, updated);
+            _settings = updated;
+            _feedbackOcr?.FeedbackTuningChanged(_settings);
+            _session?.SetPoseEnabled(true);
+            _version++;
+            _notice = "Pose detection enabled.";
+        }
+        return Task.FromResult(true);
+    }
+
+    private DesktopXboxPlayer.PoseOverlayData GetPoseOverlayData()
+    {
+        if (_disposed || !_direct || _session is not { } session) return default;
+        var status = session.Status;
+        if (!status.Running || status.SourceStale || status.CaptureFailed || status.CaptureWidth <= 0 || status.CaptureHeight <= 0)
+            return default;
+        var tracked = session.Tracking;
+        var pose = session.Pose;
+        var people = pose is { } sample && sample.CaptureTicks > 0 &&
+            System.Diagnostics.Stopwatch.GetElapsedTime(sample.CaptureTicks, System.Diagnostics.Stopwatch.GetTimestamp()).TotalMilliseconds <= 1200
+            ? sample.People : null;
+        return new(status.CaptureWidth, status.CaptureHeight, people, tracked?.Keypoints, true,
+            _profile?.IsPoseDetectionEnabled(_settings) ?? false);
+    }
+
+    private void SetPoseOverlayActive(bool active)
+    {
+        _poseOverlayDesired = active;
+        _session?.SetPoseOverlayActive(active);
+    }
+
     private Task<bool> OpenXboxPlayerAsync(XboxHomeService service, string console, CancellationToken ct)
     {
         DesktopXboxPlayer? window = null;
         XboxRemoteConnection Create()
         {
-            window = new DesktopXboxPlayer(_owner) { Narration = PlayerNarration, ReadRegions = GetDetectionRegions };
+            window = new DesktopXboxPlayer(_owner)
+            {
+                Narration = PlayerNarration,
+                ReadRegions = GetDetectionRegions,
+                ReadPoseStatus = GetPoseOverlayStatus,
+                EnablePluginPose = EnablePluginPoseAsync,
+                ReadPoseData = GetPoseOverlayData,
+                PoseOverlayToggled = SetPoseOverlayActive
+            };
             try { return new XboxRemoteConnection(service.WithVideo(_selection.LoadVideo()), console, window.CreateVideoTarget(), XboxCpuConversion); }
             catch { window.Destroy(); throw; }
         }
@@ -158,10 +214,12 @@ internal sealed partial class DesktopVisionService
             if (PlaybackFixture.MonitorController)
 #endif
                 PreparePlayerInput?.Invoke();
-            window.Bind(connection, _runtime(), PlayerFeedback, _selection.SaveVideo, async () =>
+            window.Bind(connection, _runtime(), PlayerFeedback, _selection.SaveVideo, async connect =>
             {
                 if (_disposed || !_direct || _xbox != connection || connection.Stopping || connection.Peer == null) return;
-                await PlayerCommandAsync(connection.ControllerAttached ? "xboxControllerDisconnect" : "connectOutput");
+                // A reconnect or hot-plug can finish between drawing the button and clicking it.
+                if (connection.ControllerAttached == connect || (connect && _runtime()?.Latest?.Input.IsConnected != true)) return;
+                await PlayerCommandAsync(connect ? "connectOutput" : "xboxControllerDisconnect");
             });
 #if STUDIO_PLAYBACK_FIXTURE
             PlaybackFixture.ObserveConnection(connection);

@@ -45,6 +45,7 @@ internal sealed partial class DesktopVisionService : IDesktopModule
     private LiveFeedbackOcr? _feedbackOcr;
     private object? _lastOcrFeedback;
     private string? _feedbackActionKey;
+    private volatile bool _poseOverlayDesired;
     private double? _sessionCorrection;
     private readonly List<object> _ocrHistory = [];
     private static readonly string OcrHistoryPath = Path.Combine(DesktopEnvironment.DataDirectory("Vision") ?? AppContext.BaseDirectory, "ShotFeedbackHistory.jsonl");
@@ -106,7 +107,7 @@ internal sealed partial class DesktopVisionService : IDesktopModule
             selectedProfile = _profile?.ExportProfile(), selectedFingerprint = _profile?.ConfigurationFingerprint,
             xbox = XboxSnapshot(), sources = _sources.Select(s => new { id = SourceId(s), s.Title, s.ProcessId }), selectedSourceId = _selectedSourceId,
             settings = _settings, cameraViews = _plugin?.CameraViews ?? [], supportsProfileControls = true,
-            supportsFeedbackTuning = true,
+            supportsFeedbackTuning = true, supportsFeedbackPreferences = true,
             assistance = _profile?.DescribeLiveAssistance(_settings),
             luaCalibration = LuaCalibrationSnapshot(),
             models = _models.Select(m => new { id = ModelId(m), name = m.DisplayName, version = m.ModelVersion,
@@ -368,7 +369,9 @@ internal sealed partial class DesktopVisionService : IDesktopModule
                 case "settingsExport": return await ExportSettingsAsync();
                 case "feedbackTuningSet":
                 {
-                    bool enabled = args.GetProperty("enabled").GetBoolean();
+                    bool? enabled = args.TryGetProperty("enabled", out var toggle) ? toggle.GetBoolean() : null;
+                    if (args.TryGetProperty("preferences", out var preferences) == enabled.HasValue)
+                        throw new InvalidDataException("Send either the tuning toggle or feedback preferences.");
                     // Serialize the save with grading. A late result cannot race
                     // the snapshot, and no controller or capture restart is needed.
                     lock (_ocrGate)
@@ -378,11 +381,18 @@ internal sealed partial class DesktopVisionService : IDesktopModule
                         bool live = _session?.Status.Running == true && _feedbackOcr is not null;
                         if (live && _feedbackActionKey != args.Text("configurationKey"))
                             throw new InvalidOperationException("The active settings changed. Refresh the profile before saving.");
-                        _settings = _settingsStore.SaveFeedbackTuning(target, _settings, enabled,
-                            live ? _runtime()?.VisionStatus.SessionGeneration : null, _feedbackActionKey, _sessionCorrection);
+                        _settings = enabled is { } value
+                            ? _settingsStore.SaveFeedbackTuning(target, _settings, value,
+                                live ? _runtime()?.VisionStatus.SessionGeneration : null, _feedbackActionKey, _sessionCorrection)
+                            : _settingsStore.SaveFeedbackPreferences(target, _settings, preferences);
                         if (live) _feedbackOcr!.FeedbackTuningChanged(_settings);
                         _version++;
-                        _notice = enabled ? "Automatic timing adjustments are on." : "Timing saved. Automatic adjustments are off.";
+                        _notice = enabled switch
+                        {
+                            true => "Automatic timing adjustments are on.",
+                            false => "Timing saved. Automatic adjustments are off.",
+                            null => "Feedback preferences saved."
+                        };
                     }
                     return null;
                 }
@@ -769,19 +779,23 @@ internal sealed partial class DesktopVisionService : IDesktopModule
         _feedbackOcr?.Dispose(); _feedbackOcr = null;
         _sessionCorrection = null;
         _feedbackActionKey = predictor?.Action.ConfigurationKey;
-        var captureSettings = _settings with { CorrectionMs = EffectiveCorrection() };
+        var captureSettings = _settings.WithActiveFeedback(EffectiveCorrection());
         Volatile.Write(ref _lastOcrFeedback, null);
         var runtime = _runtime() ?? throw new InvalidOperationException("The controller engine is unavailable.");
         SaveSettings(); ClearPreview();
+        var poseProfile = _profile;
+        var poseModels = poseProfile?.PoseModels;
+        var poseRoot = _installedPlugins is not null && _plugin is { } activePlugin ? _installedPlugins.ModelDirectory(activePlugin.Id) : null;
+        bool poseEnabled = poseProfile?.IsPoseDetectionEnabled(_settings) ?? false;
         _session ??= new VisionSession(runtime); _session.SetPreviewEnabled(PresentPreview);
+        _session.SetPoseOverlayActive(_poseOverlayDesired);
         var captureProvider = _settings.ExecutionProvider;
         try
         {
             var tracker = predictor is null ? _profile?.CreateRegionTracker(_settings,
                 models => new VisionAnalysisModels(models, captureProvider, _installedPlugins?.ModelDirectory(RequirePlugin().Id))) : null;
-            var poseRoot = loadModel && predictor is IVisionPosePredictor ? _installedPlugins?.ModelDirectory(RequirePlugin().Id) : null;
-            if (peer is not null) _session.StartDirect(peer, captureSettings, loadModel, tracker, predictor, poseRoot);
-            else _session.Start(source!.Hwnd, captureSettings, loadModel, tracker, predictor, poseRoot);
+            if (peer is not null) _session.StartDirect(peer, captureSettings, loadModel, tracker, predictor, poseRoot, poseModels, poseEnabled);
+            else _session.Start(source!.Hwnd, captureSettings, loadModel, tracker, predictor, poseRoot, poseModels, poseEnabled);
         }
         catch { predictor?.Dispose(); throw; }
         if (loadModel && predictor is not null) StartFeedbackOcr(_session, runtime);

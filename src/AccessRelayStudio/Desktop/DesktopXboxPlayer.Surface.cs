@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Windows.Foundation;
 using Windows.Graphics;
@@ -105,6 +106,7 @@ public sealed partial class DesktopXboxPlayer
         if (size.Width <= 0 || size.Height <= 0) return;
         var width = size.Width / root.RasterizationScale;
         if (_panel == Panel.Options) FitOptions(width);
+        if (ConnectController.Visibility == Visibility.Visible) FitControllerPrompt(width);
         Details.Width = Math.Clamp(width - 28, 1, _panel == Panel.Feedback ? 520 : 385);
         if (_videoWidth != size.Width || _videoHeight != size.Height)
         {
@@ -112,33 +114,80 @@ public sealed partial class DesktopXboxPlayer
             if (_videoWindow != 0)
                 SetWindowPos(_videoWindow, 0, 0, 0, size.Width, size.Height, 0x10 /* SWP_NOACTIVATE */);
         }
-        if (_showRegions) RefreshDetectionBoxes();
+        if (_showRegions || _showPose) RefreshDetectionBoxes();
         QueueClip();
+    }
+
+    private void FitControllerPrompt(double width)
+    {
+        // Stack the action in a narrow window or at large Windows text sizes.
+        var available = width - ControllerPrompt.Margin.Left - ControllerPrompt.Margin.Right
+            - ControllerPrompt.Padding.Left - ControllerPrompt.Padding.Right;
+        var space = new Size(double.PositiveInfinity, double.PositiveInfinity);
+        ControllerPromptText.Measure(space);
+        ConnectController.Measure(space);
+        bool stack = ControllerPromptText.DesiredSize.Width + ConnectController.DesiredSize.Width
+            - ConnectController.Margin.Left + 10 > available;
+        Grid.SetColumn(ConnectController, stack ? 0 : 1);
+        Grid.SetRow(ConnectController, stack ? 1 : 0);
+        ConnectController.Margin = stack ? new Thickness(0, 8, 0, 0) : new Thickness(10, 0, 0, 0);
     }
 
     private void FitOptions(double width)
     {
-        // Account for the current action labels and Windows text size before hiding text.
-        var labels = new[] { SoundText, ExpandText, OverlayText, SettingsText, FeedbackText, DisconnectText };
-        var buttons = new[] { Sound, Expand, Overlays, Settings, Feedback, Disconnect };
-        foreach (var label in labels) label.Visibility = Visibility.Visible;
+        // Measure every toggle button against its widest label so toggling never shifts neighboring buttons.
+        (PlayerOverlayButton Button, TextBlock Label, string[] Variants)[] items =
+        [
+            (Sound, SoundText, ["Mute game audio", "Unmute game audio"]),
+            (Expand, ExpandText, ["Full screen", "Exit full screen"]),
+            (Overlays, OverlayText, ["Show boundary boxes", "Hide boundary boxes"]),
+            (PoseOverlays, PoseOverlayText, ["Show pose overlay", "Hide pose overlay"]),
+            (Settings, SettingsText, ["Settings"]),
+            (Feedback, FeedbackText, ["Feedback"]),
+            (Disconnect, DisconnectText, ["Disconnect"]),
+        ];
+        foreach (var (_, label, _) in items) label.Visibility = Visibility.Visible;
+        Dismiss.Width = 44;
         Options.Spacing = 8;
         foreach (var inset in new[] { 14, 8 })
         {
-            var required = Options.Margin.Left + Options.Margin.Right + Dismiss.Width + Options.Spacing * buttons.Length;
-            foreach (var button in buttons)
+            var widths = new double[items.Length];
+            var required = Options.Margin.Left + Options.Margin.Right + Dismiss.Width + Options.Spacing * items.Length;
+            for (int i = 0; i < items.Length; i++)
             {
+                var (button, label, variants) = items[i];
+                button.Width = double.NaN;
                 button.Padding = new Thickness(inset, 0, inset, 0);
-                button.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
-                required += button.DesiredSize.Width;
+                string current = label.Text;
+                double widest = 0;
+                foreach (var text in variants)
+                {
+                    label.Text = text;
+                    button.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+                    widest = Math.Max(widest, button.DesiredSize.Width);
+                }
+                label.Text = current;
+                widths[i] = Math.Ceiling(widest);
+                required += widths[i];
             }
-            if (required <= width) return;
+            if (required <= width)
+            {
+                for (int i = 0; i < items.Length; i++) items[i].Button.Width = widths[i];
+                return;
+            }
         }
 
-        // Seven 44-unit buttons still fit the minimum 380-unit player.
-        Options.Spacing = 6;
-        foreach (var label in labels) label.Visibility = Visibility.Collapsed;
-        foreach (var button in buttons) button.Padding = new Thickness(0);
+        // Eight 40-unit icon buttons fit cleanly down to the minimum 380-unit player.
+        bool compact = Options.Margin.Left + Options.Margin.Right + 44 * (items.Length + 1) + 6 * items.Length > width;
+        double iconWidth = compact ? 40 : 44;
+        Options.Spacing = compact ? 4 : 6;
+        Dismiss.Width = iconWidth;
+        foreach (var (button, label, _) in items)
+        {
+            label.Visibility = Visibility.Collapsed;
+            button.Padding = new Thickness(0);
+            button.Width = iconWidth;
+        }
     }
 
     private void QueueClip()
@@ -166,25 +215,30 @@ public sealed partial class DesktopXboxPlayer
             if (_panel is Panel.Grip or Panel.Rail) Cut(Rail, 9, flushLeft: true);
             else if (_panel == Panel.Options)
                 foreach (FrameworkElement button in Options.Children) Cut(button, 7);
+            else if (_panel == Panel.PosePrompt) Cut(PoseModalCard, 12);
             else Cut(Details, 12);
             if (StatusPanel.Visibility == Visibility.Visible) Cut(StatusPanel, 9);
+            if (ControllerPrompt.Visibility == Visibility.Visible) Cut(ControllerPrompt, 9);
+            if (SplashOverlay.Visibility == Visibility.Visible) Cut(SplashOverlay, 0, interactive: false);
             if (_showRegions)
             {
                 CutOutline(surface, _subjectBox);
                 CutOutline(surface, _feedbackBox);
                 CutOutline(surface, _signalBox);
             }
+            if (_showPose) CutPose(surface, scale);
             // On success Windows takes ownership of the entire region.
             if (SetWindowRgn(_videoWindow, surface, true) != 0) surface = 0;
         }
         finally { if (surface != 0) DeleteObject(surface); }
 
-        void Cut(FrameworkElement element, int radius, bool flushLeft = false)
+        void Cut(FrameworkElement element, int radius, bool flushLeft = false, bool interactive = true)
         {
             if (element.ActualWidth <= 0 || element.ActualHeight <= 0) return;
             Point origin = element.TransformToVisual(PlayerRoot).TransformPoint(default);
-            _interactiveAreas.Add(new RectInt32((int)Math.Floor(origin.X * scale), (int)Math.Floor(origin.Y * scale),
-                (int)Math.Ceiling(element.ActualWidth * scale) + 1, (int)Math.Ceiling(element.ActualHeight * scale) + 1));
+            if (interactive)
+                _interactiveAreas.Add(new RectInt32((int)Math.Floor(origin.X * scale), (int)Math.Floor(origin.Y * scale),
+                    (int)Math.Ceiling(element.ActualWidth * scale) + 1, (int)Math.Ceiling(element.ActualHeight * scale) + 1));
             int diameter = (int)Math.Round(radius * 2 * scale);
             var hole = CreateRoundRectRgn(flushLeft ? -diameter : (int)Math.Round(origin.X * scale),
                 (int)Math.Round(origin.Y * scale),
@@ -203,6 +257,7 @@ public sealed partial class DesktopXboxPlayer
     [DllImport("user32.dll")] private static extern bool GetCursorPos(out PointInt32 cursor);
     [DllImport("user32.dll")] private static extern bool ScreenToClient(nint hwnd, ref PointInt32 point);
     [DllImport("gdi32.dll")] private static extern nint CreateRectRgn(int left, int top, int right, int bottom);
+    [DllImport("gdi32.dll")] private static extern nint CreatePolygonRgn(PointInt32[] points, int count, int mode);
     [DllImport("gdi32.dll")] private static extern nint CreateRoundRectRgn(int left, int top, int right, int bottom, int width, int height);
     [DllImport("gdi32.dll")] private static extern int CombineRgn(nint result, nint first, nint second, int operation);
     [DllImport("gdi32.dll")] private static extern bool DeleteObject(nint obj);
