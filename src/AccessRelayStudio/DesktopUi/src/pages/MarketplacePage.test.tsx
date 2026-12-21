@@ -10,7 +10,7 @@ const entries = [
   { id: 'switch-kit', name: 'Switch plugin', description: 'A plugin', author: 'Example author', version: '1.0.0', kind: 'plugin', license: '0BSD', tags: ['switch'], installed: true }
 ];
 
-it('loads Add-Ons on opening and requests only the chosen package for installation', async () => {
+it('loads Marketplace on opening and requests only the chosen package for installation', async () => {
   const command = vi.fn().mockImplementation(async action => ({ loaded: true, entries: entries.map(entry => ({ ...entry, installed: action === 'install' || entry.installed })) }));
   render(<MarketplacePage state={{ loaded: false }} command={command} />);
   await screen.findByRole('heading', { name: 'Pulse script' });

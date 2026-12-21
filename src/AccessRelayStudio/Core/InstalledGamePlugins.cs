@@ -13,6 +13,35 @@ internal sealed class InstalledGamePlugins(string directory, Func<string, string
     internal IReadOnlyList<IVisionGamePlugin> Plugins => _active.Select(item => item.Vision).ToArray();
     internal IReadOnlyList<IGameControllerPlugin> ControllerAdapters => _active.Select(item => item.Vision).OfType<IGameControllerPlugin>().ToArray();
     internal string[] Errors { get; private set; } = [];
+    internal IVisionGamePlugin? MatchXboxTitle(uint id)
+    {
+        IVisionGamePlugin? match = null;
+        foreach (var item in _active)
+        {
+            if (!TitleIds(item.Pack).Contains(id)) continue;
+            if (match is not null) return null;
+            match = item.Vision;
+        }
+        return match;
+    }
+
+    private uint[] TitleIds(GamePackDefinition pack)
+    {
+        try
+        {
+            var asset = pack.Manifest.Assets.FirstOrDefault(a =>
+                a.Kind == GamePackAssetKind.Data && a.Path == "data/xbox-title-ids.json");
+            if (asset is not null)
+                return asset.Bytes <= 4096 ? System.Text.Json.JsonSerializer.Deserialize<uint[]>(ReadChecked(pack, asset)) ?? [] : [];
+            // Local compatibility metadata for existing installations. Never edit a signed package.
+            var path = Path.Combine(directory, pack.Manifest.Id + ".xbox-title-ids.json");
+            if (new FileInfo(path) is { Exists: true, Length: <= 4096 })
+                return System.Text.Json.JsonSerializer.Deserialize<uint[]>(File.ReadAllText(path)) ?? [];
+        }
+        catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException or System.Text.Json.JsonException) { }
+        return [];
+    }
+
     internal object Presentations => _active.Select(item => new {
         id = item.Vision.Id, packageId = item.Pack.Manifest.Id, version = item.Pack.Manifest.Version,
         uiModule = BaseUrl(item.Pack) + item.Pack.Manifest.Runtime!.UiEntry,
@@ -52,8 +81,10 @@ internal sealed class InstalledGamePlugins(string directory, Func<string, string
 
     internal GamePackInventory Reload() => Activate(new GamePackLibrary(directory).Scan());
 
+    internal bool HasInventory { get; private set; }
     internal GamePackInventory Activate(GamePackInventory inventory)
     {
+        HasInventory = true;
         using var timing = BenchmarkTrace.Measure("plugins.activate");
         var errors = inventory.Errors.ToList(); var active = new List<Loaded>();
         foreach (var group in inventory.Packs.Where(pack => Supports(pack.Manifest)).GroupBy(pack => pack.Manifest.GameId))

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { desktop, isDesignPreview } from './api';
 import type { StudioState, StudioStatus } from './api';
 import { Button, DiscardDialog, Disclosure, Icon, Modal, NavItem, Notice, Toast, hasUnsavedChanges, subscribeUnsavedChanges } from './ui';
@@ -18,16 +18,18 @@ const SettingsPage = workspaceModule(() => import('./pages/SettingsPage').then(m
 const VoicePage = workspaceModule(() => import('./pages/VoicePage').then(module => module.VoicePage), 'Voice');
 const VisionPage = workspaceModule({ default: GameplayPage }, 'Capture');
 const TrainingJobsPanel = workspaceModule(() => import('./pages/TrainingJobsPanel').then(module => module.TrainingJobsPanel), 'Model Training');
-const MarketplacePage = workspaceModule(() => import('./pages/MarketplacePage').then(module => module.MarketplacePage), 'Add-Ons');
-const GameAddonPage = workspaceModule(() => import('./pages/GameAddonPage').then(module => module.GameAddonPage), 'Game Add-On');
+const PluginsPage = workspaceModule(() => import('./pages/PluginsPage').then(module => module.PluginsPage), 'Plugins');
+const MarketplacePage = workspaceModule(() => import('./pages/MarketplacePage').then(module => module.MarketplacePage), 'Marketplace');
+const GameAddonPage = workspaceModule(() => import('./pages/GameAddonPage').then(module => module.GameAddonPage), 'Game Plugin');
 
-type Page = 'dashboard' | 'controller' | 'vision' | 'training' | 'voice' | 'marketplace' | 'gameAddon' | 'settings';
+type Page = 'dashboard' | 'controller' | 'vision' | 'training' | 'voice' | 'plugins' | 'marketplace' | 'gameAddon' | 'settings';
 function preloadPage(next: Page) {
   switch (next) {
     case 'controller': ControllerPage.preload(); break;
     case 'settings': SettingsPage.preload(); break;
     case 'voice': VoicePage.preload(); break;
     case 'training': TrainingJobsPanel.preload(); break;
+    case 'plugins': PluginsPage.preload(); break;
     case 'marketplace': MarketplacePage.preload(); break;
     case 'gameAddon': GameAddonPage.preload(); break;
     default: break;
@@ -39,7 +41,8 @@ const navigation: { id: Page; label: string; icon: string }[] = [
   { id: 'vision', label: 'Capture', icon: 'camera' },
   { id: 'training', label: 'Model Training', icon: 'book' },
   { id: 'voice', label: 'Voice', icon: 'audio' },
-  { id: 'marketplace', label: 'Add-Ons', icon: 'store' }
+  { id: 'plugins', label: 'Plugins', icon: 'plugins' },
+  { id: 'marketplace', label: 'Marketplace', icon: 'store' }
 ];
 // Only mounted by opt-in verification runs. Keep render counting off the native message bridge.
 function TraceCommit() {
@@ -258,6 +261,17 @@ export function App() {
   const captureWindow = { detached: (status.gameplayWindow || state?.gameplayWindow)?.detached ?? false,
     detach: () => appCommand('gameplayDetach'), attach: () => appCommand('gameplayAttach') };
   const xbox = visionStatus.xbox ?? state?.vision?.xbox;
+  const lastActivation = useRef('');
+  const automatic = xbox?.automaticPlugin;
+  useEffect(() => {
+    if (!automatic?.activation || automatic.activation === lastActivation.current) return;
+    lastActivation.current = automatic.activation;
+    if (hasUnsavedChanges()) return;
+    const descriptor = state?.gamePlugins?.find((plugin: any) => plugin.id === automatic.id);
+    const addon = { pluginId: automatic.id, gameId: automatic.id, title: automatic.name, coverUrl: descriptor?.coverUrl };
+    preloadPage('gameAddon');
+    applyPendingNavigation({ page: 'gameAddon', addon });
+  }, [automatic, applyPendingNavigation, state?.gamePlugins]);
   const recentSourceId = visionStatus.selectedSourceId ?? state?.vision?.selectedSourceId;
   const visionRunning = !!(visionStatus.session?.running || visionStatus.running || visionStatus.training?.isRecording || visionStatus.recording?.isRecording);
   const savingClip = !!(visionStatus.training?.hasTake && !visionStatus.training?.isRecording && !visionStatus.training?.isFinalized);
@@ -315,7 +329,7 @@ export function App() {
       <div className="brand"><img src="./brand.svg" alt="" /><div className="brand-name">AccessRelay<span>Studio</span></div></div>
       <nav className="primary-nav" aria-label="Studio pages">{navigation.map(item =>
         <NavItem key={item.id} label={item.label} icon={item.icon}
-          active={page === item.id || (item.id === 'marketplace' && page === 'gameAddon')}
+          active={page === item.id || (item.id === 'plugins' && page === 'gameAddon')}
           collapsed={collapsedNav} onClick={() => navigate(item.id)} />
       )}</nav>
       <div className="sidebar-bottom">
@@ -356,7 +370,7 @@ export function App() {
             </div>;
           })}
         </nav> : <div className="topbar-breadcrumb"><span>Studio</span>
-          {page === 'gameAddon' && <><Icon name="chevronRight" size={15} /><span>Add-Ons</span></>}
+          {page === 'gameAddon' && <><Icon name="chevronRight" size={15} /><span>Plugins</span></>}
           <Icon name="chevronRight" size={15} /><strong>{currentLabel}</strong></div>}
         <div className="topbar-actions">
           <Button
@@ -409,6 +423,19 @@ export function App() {
           <Disclosure title="Assistant offline workflows"><TrainingJobsPanel initial={state.settings?.assistant} command={appCommand} /></Disclosure>
         </div>}
         {page === 'voice' && <VoicePage state={state.voice || {}} status={voiceStatus} command={voiceCommand} />}
+        {page === 'plugins' && <PluginsPage
+          marketplace={state.marketplace || {}}
+          installedPlugins={state.vision?.plugins || []}
+          gameDescriptors={state.gamePlugins || []}
+          controllerPacks={state.controller?.gamePacks || []}
+          runningPluginId={runningPluginId}
+          openGameAddon={addon => openPluginTab(addon)}
+          openTraining={async pluginId => {
+            if (state.vision?.selectedPluginId !== pluginId) await visionCommand('pluginSelect', { id: pluginId });
+            navigate('training');
+          }}
+          openControllerPacks={() => navigate('controller')}
+          openMarketplace={() => navigate('marketplace')} />}
         {page === 'marketplace' && <MarketplacePage state={state.marketplace || {}} installedPlugins={state.vision?.plugins || []} gameDescriptors={state.gamePlugins || []} command={marketplaceCommand}
           openGameAddon={addon => openPluginTab(addon)}
           openTraining={async pluginId => {
@@ -417,7 +444,9 @@ export function App() {
           }} />}
         {page === 'gameAddon' && activeGameAddon && <GameAddonPage state={state.vision || {}} status={visionStatus} command={visionCommand}
           controller={{ state: state.controller || {}, status: controllerStatus, command: controllerCommand }}
-          addon={activeGameAddon} gameDescriptors={state.gamePlugins || []} captureWindow={captureWindow} onBack={() => navigate('marketplace')}
+          addon={activeGameAddon} gameDescriptors={state.gamePlugins || []} captureWindow={captureWindow}
+          onBack={() => navigate('plugins')}
+          openMarketplace={() => navigate('marketplace')}
           openTraining={async pluginId => {
             if (state.vision?.selectedPluginId !== pluginId) await visionCommand('pluginSelect', { id: pluginId });
             navigate('training');

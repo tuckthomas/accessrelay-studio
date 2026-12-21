@@ -103,8 +103,8 @@ export function MarketplacePage({
       if (action === 'install') {
         const entry = result?.entries?.find((item: Entry) => item.id === args.id);
         setMessage(updates.some(item => item.id === args.id) ? 'Updated ' + (entry?.name ?? args.id) + '.' : entry?.kind === 'training-plugin'
-          ? 'Add-on installed. Open it from the game card below when ready.'
-          : 'Package installed. Open Controller → Plugins to use controller scripts.');
+          ? 'Plugin installed. Open it from Plugins or the game card below.'
+          : 'Package installed. Open Controller → Packs or Plugins to use it.');
       }
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : String(reason));
@@ -193,8 +193,8 @@ export function MarketplacePage({
 
   return <div className="page-stack">
     <SectionHeader
-      title="Add-Ons"
-      description="Game-specific workspaces, vision add-ons, and controller packs."
+      title="Marketplace"
+      description="Game-specific workspaces, vision plugins, and controller packs."
       actions={<>
         <Button disabled={!!busy} onClick={() => void run('refresh')}><Icon name="refresh" size={17} />Refresh</Button>
         <Button onClick={() => openSource()}><Icon name="code" size={17} />Community repository</Button>
@@ -241,7 +241,7 @@ export function MarketplacePage({
 
     <div className="marketplace-filters">
       <Field label="Search">
-        <Input type="search" placeholder="Search Add-Ons" value={query} onChange={event => setQuery(event.target.value)} />
+        <Input type="search" placeholder="Search Marketplace" value={query} onChange={event => setQuery(event.target.value)} />
       </Field>
       <Field label="Content type">
         <Select value={kind} onValueChange={setKind}>

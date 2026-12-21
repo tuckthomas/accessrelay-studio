@@ -111,6 +111,7 @@ internal sealed partial class DesktopVisionService
         var state = Player;
         return new
         {
+            automaticPlugin = state.Connected && _plugin?.Id == _automaticPlugin?.Id ? _automaticPlugin : null,
             direct = state.Direct, signedIn = state.SignedIn, consoles = state.Consoles, consoleId = state.Selected,
             hasSavedConsole = _selection.HasSavedChoice,
             discovering = state.Discovering, lastDiscovery = state.LastDiscovery?.ToString("g"),
@@ -194,6 +195,65 @@ internal sealed partial class DesktopVisionService
         _session?.SetPoseOverlayActive(active);
     }
 
+    internal Func<Task>? ShowPluginWorkspace { private get; init; }
+    internal Func<bool>? HasPendingEdits { private get; init; }
+    private sealed record AutomaticPlugin(string Id, string Name, Guid Activation);
+    private AutomaticPlugin? _automaticPlugin;
+    private XboxTitleInfo? _observedTitle;
+    private XboxRemoteConnection? _observedConnection;
+    private bool _activatingTitle;
+
+    private async Task ObserveTitleAsync()
+    {
+        if (_disposed || _activatingTitle || _xbox is not { Stopping: false, Peer: { } peer } connection
+            || _xboxPlayer is not { IsClosing: false } player) return;
+        var title = peer.Title;
+        if (_observedConnection == connection && title == _observedTitle) return;
+        if (AssistantBusy) return;
+        _observedConnection = connection;
+        _observedTitle = title;
+        _automaticPlugin = null;
+        player.HideAutomaticMenu();
+        if (title is not { Focused: true, Id: > 0 }) return;
+
+        _activatingTitle = true;
+        try
+        {
+            // Native Remote Play can start before the Studio workspace has loaded the add-ons.
+            if (_installedPlugins is { HasInventory: false } plugins)
+            {
+                var inventory = await Task.Run(() => new GamePackLibrary(DesktopEnvironment.GamePackDirectory).ScanPreferred());
+                if (_disposed || connection != _xbox || connection.Stopping || connection.Peer?.Title != title) return;
+                if (!plugins.HasInventory) plugins.Activate(inventory);
+            }
+            var match = _installedPlugins?.MatchXboxTitle(title.Id);
+            if (match is null)
+            {
+                XboxRemoteConnection.Trace($"Xbox title {title.Id}: no unique installed plugin.");
+                return;
+            }
+            if (HasPendingEdits?.Invoke() == true || (_plugin != match &&
+                (_session?.Status.Running == true || _runtime()?.VisionStatus.Armed == true || HasActiveTrainingRecording)))
+            {
+                XboxRemoteConnection.Trace($"Xbox title {title.Id}: skipped while editing or running another plugin.");
+                return;
+            }
+            if (_plugin != match)
+                await InvokeAsync("pluginSelect", System.Text.Json.JsonSerializer.SerializeToElement(new { id = match.Id }));
+            if (_disposed || connection != _xbox || connection.Stopping || connection.Peer?.Title != title
+                || player != _xboxPlayer || player.IsClosing || _plugin != match) return;
+            _automaticPlugin = new(match.Id, match.Name, Guid.NewGuid());
+            bool shown = player.ShowAutomaticMenu();
+            XboxRemoteConnection.Trace($"Xbox title {title.Id}: selected {match.Id}, overlay shown={shown}.");
+            if (ShowPluginWorkspace is { } show) await show();
+        }
+        catch (Exception e)
+        {
+            XboxRemoteConnection.Trace($"Xbox title {title.Id}: activation failed ({e.GetType().Name}).");
+        }
+        finally { _activatingTitle = false; }
+    }
+
     private VisionPlayerMenu? GetPlayerMenu()
     {
         if (_disposed || _plugin is not { } plugin) return null;
@@ -243,6 +303,7 @@ internal sealed partial class DesktopVisionService
                     EnablePluginPose = EnablePluginPoseAsync,
                     ReadPoseData = GetPoseOverlayData,
                     PoseOverlayToggled = SetPoseOverlayActive,
+                    ObserveTitle = ObserveTitleAsync,
                     ReadPluginMenu = GetPlayerMenu,
                     ApplyPluginControl = ApplyPlayerControlFromPlayerAsync,
                     ReconnectRequested = ReconnectPlayerAsync
@@ -291,6 +352,12 @@ internal sealed partial class DesktopVisionService
         }
         void Release(XboxRemoteConnection connection)
         {
+            if (_observedConnection == connection)
+            {
+                _observedConnection = null;
+                _observedTitle = null;
+                _automaticPlugin = null;
+            }
             _consoleMessage = _notice = connection.Status;
             bool keepOpen = !_disposed && _direct && !_playerClosedByUser && !window!.IsClosing &&
                 (connection.Interruption != null || reused);

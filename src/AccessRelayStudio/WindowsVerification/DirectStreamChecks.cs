@@ -389,6 +389,13 @@ internal static class DirectStreamChecks
             "An output lease must not hide an unplugged controller.");
         using var input = new FakeControllerInput();
         var commands = new System.Collections.Concurrent.ConcurrentQueue<PlayerCommand>();
+        using var title = System.Text.Json.JsonDocument.Parse("""{"target":"/streaming/titleinfo","content":"{\"titleid\":\"FF003ABC\",\"focused\":true}"}""");
+        Check(XboxTitleInfo.IsTitleMessage(title.RootElement)
+            && XboxTitleInfo.Read(title.RootElement) == new XboxTitleInfo(0xFF003ABC, true), "Nested Xbox title ID lost.");
+        using var blur = System.Text.Json.JsonDocument.Parse("""{"content":{"titleid":123,"focused":false}}""");
+        Check(XboxTitleInfo.Read(blur.RootElement) == new XboxTitleInfo(123, false), "Xbox title blur lost.");
+        using var malformed = System.Text.Json.JsonDocument.Parse("""{"content":"invalid"}""");
+        Check(XboxTitleInfo.Read(malformed.RootElement) is null, "Invalid title message accepted.");
         var menu = new XboxOverlayNavigation(commands.Enqueue);
         ControllerState Sample(ControlId key, long now, short x = 0)
         {
@@ -399,6 +406,13 @@ internal static class DirectStreamChecks
         const ControlId chord = ControlId.View | ControlId.Menu;
         Check(Sample(chord, 0).Buttons == (ushort)chord && commands.IsEmpty, "Inactive player intercepted input.");
         menu.SetView(true, false);
+        const ControlId guide = (ControlId)0x0400;
+        Sample(guide, 1); Sample(guide, 2); Sample(0, 3); Sample(guide, 4);
+        Check(commands.SequenceEqual(new[] { PlayerCommand.ToggleGuide, PlayerCommand.ToggleGuide }),
+            "Guide should open and dismiss once per press.");
+        menu.SetView(true, false);
+        Sample(0, 5);
+        commands.Clear();
         Check(Sample(ControlId.View, 10) == default && Sample(0, 55).Buttons == (ushort)ControlId.View
             && Sample(0, 56) == default, "Single View tap lost.");
         Check(Sample(ControlId.Menu, 100) == default && Sample(ControlId.Menu, 201).Buttons == (ushort)ControlId.Menu

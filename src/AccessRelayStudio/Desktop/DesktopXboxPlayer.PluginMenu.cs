@@ -399,19 +399,34 @@ public sealed partial class DesktopXboxPlayer
         _quickFlyoutButtons = null;
     }
 
+    private (PointInt32 Original, PointInt32 Target)? _guideCursor;
+    private int _guideHoverRequest;
+
+    private void RestoreGuideCursor()
+    {
+        _guideHoverRequest++;
+        var saved = _guideCursor;
+        _guideCursor = null;
+        if (saved is { } cursor && GetCursorPos(out var current)
+            && current.X == cursor.Target.X && current.Y == cursor.Target.Y)
+            SetCursorPos(cursor.Original.X, cursor.Original.Y);
+    }
+
     private void HoverElementCenter(FrameworkElement element)
     {
+        int request = ++_guideHoverRequest;
         DispatcherQueue.TryEnqueue(() =>
         {
-            if (_closing || !_focused || PlayerRoot.XamlRoot is not { } root ||
+            if (request != _guideHoverRequest || _panel != Panel.Rail || Selected() != Guide ||
+                _closing || !_focused || PlayerRoot.XamlRoot is not { } root ||
                 element.Visibility != Visibility.Visible || element.ActualWidth <= 0 || element.ActualHeight <= 0)
                 return;
             double scale = root.RasterizationScale;
             Point center = element.TransformToVisual(PlayerRoot).TransformPoint(
                 new Point(element.ActualWidth * 0.5, element.ActualHeight * 0.5));
             var screen = new PointInt32((int)Math.Round(center.X * scale), (int)Math.Round(center.Y * scale));
-            if (ClientToScreen(_frame, ref screen))
-                SetCursorPos(screen.X, screen.Y);
+            if (ClientToScreen(_frame, ref screen) && GetCursorPos(out var original) && SetCursorPos(screen.X, screen.Y))
+                _guideCursor = (original, screen);
         });
     }
 

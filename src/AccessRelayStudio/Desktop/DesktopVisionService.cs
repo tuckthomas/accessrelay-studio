@@ -525,6 +525,7 @@ internal sealed partial class DesktopVisionService : IDesktopModule
                 case "diagnosticStart":
                 {
                     var session = _session ?? throw new InvalidOperationException("Start the preview before recording diagnostics.");
+                    await session.WaitForCaptureReadyAsync(cancellation);
                     string destination = DesktopEnvironment.DataDirectory("VisionDiagnostics")
                         ?? Path.Combine(AppContext.BaseDirectory, "Diagnostics", "VisionRecordings");
                     var context = new { pluginId = _plugin?.Id, profile = _profile?.ExportProfile(), source = SelectedSourceTitle };

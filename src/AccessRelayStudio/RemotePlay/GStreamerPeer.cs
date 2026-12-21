@@ -11,6 +11,8 @@ namespace AccessRelayStudio.RemotePlay;
 
 internal sealed partial class GStreamerPeer : IDecodedVideoTrack, IXboxInputChannel
 {
+    private XboxTitleInfo? _title;
+    internal XboxTitleInfo? Title => Volatile.Read(ref _title);
     private readonly object _gate = new();
     private readonly MessageHandler _messageHandler;
     private nint _pipeline, _peer, _sink, _bus, _control, _input, _message;
@@ -192,6 +194,13 @@ internal sealed partial class GStreamerPeer : IDecodedVideoTrack, IXboxInputChan
                 string message = Text(text);
                 if (message.Length > 16384) return;
                 using var json = JsonDocument.Parse(message);
+                if (XboxTitleInfo.IsTitleMessage(json.RootElement))
+                {
+                    var title = XboxTitleInfo.Read(json.RootElement);
+                    if (title is null) _trace?.Invoke("Xbox titleinfo ignored: invalid ID or focus.");
+                    else if (Interlocked.Exchange(ref _title, title) != title)
+                        _trace?.Invoke($"Xbox title ID={title.Id} hex=0x{title.Id:X8} focused={title.Focused}");
+                }
                 if (json.RootElement.TryGetProperty("type", out var type) && type.GetString() == "HandshakeAck") Volatile.Write(ref _ack, 1);
             }
             catch (JsonException) { }

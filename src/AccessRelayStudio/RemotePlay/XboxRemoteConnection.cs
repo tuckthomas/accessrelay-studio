@@ -92,7 +92,7 @@ internal sealed class XboxRemoteConnection : IXboxPlayback
     }
 
     private static readonly object TraceGate = new();
-    private static void Trace(string message, bool start = false)
+    internal static void Trace(string message, bool start = false)
     {
         // Provisioning and local media initialization can both report progress.
         lock (TraceGate) WriteTrace(message, start);

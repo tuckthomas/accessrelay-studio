@@ -153,6 +153,23 @@ internal sealed class VisionSession : IDisposable
                 : status.Message);
     }
 
+    internal async Task WaitForCaptureReadyAsync(CancellationToken cancellation)
+    {
+        long started = Stopwatch.GetTimestamp();
+        var status = Status;
+        while (status.Running && status.CaptureWidth <= 0 && !status.CaptureFailed &&
+            Stopwatch.GetElapsedTime(started).TotalSeconds < 3)
+        {
+            await Task.Delay(25, cancellation).ConfigureAwait(false);
+            status = Status;
+        }
+        cancellation.ThrowIfCancellationRequested();
+        if (!status.Running || status.CaptureWidth <= 0)
+            throw new InvalidOperationException(status.Running && !status.CaptureFailed
+                ? "Waiting for gameplay frames. Start diagnostics again when the picture is moving."
+                : status.CaptureFailed ? status.Message : "Start the preview and wait for gameplay before recording diagnostics.");
+    }
+
     // Presentation is optional. Hiding a tab must not stop observation, recording or controller output.
     internal void SetPreviewEnabled(bool enabled)
     {

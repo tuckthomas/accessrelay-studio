@@ -228,6 +228,8 @@ public sealed partial class DesktopWindow : Window
             {
                 XboxCpuConversion = _preferences.LoadXboxCpuConversion(),
                 StopAllFromPlayer = StopAllAsync,
+                HasPendingEdits = () => _hasUnsavedChanges,
+                ShowPluginWorkspace = () => _nativeHome?.Visible == true ? OpenStudioAsync() : Task.CompletedTask,
                 PlayerNarration = _narration,
                 PreparePlayerInput = PrepareInput,
                 PlayerFeedback = new(async () => DiagnosticPreview.Create(
@@ -656,12 +658,12 @@ public sealed partial class DesktopWindow : Window
                 await OpenNativeHomeAsync(); return null;
             case "app.page":
                 string page = args.Text("page", "dashboard");
-                if (page is not ("dashboard" or "controller" or "vision" or "training" or "voice" or "marketplace" or "gameAddon" or "settings")) throw new InvalidDataException("Choose an available page.");
+                if (page is not ("dashboard" or "controller" or "vision" or "training" or "voice" or "plugins" or "marketplace" or "gameAddon" or "settings")) throw new InvalidDataException("Choose an available page.");
                 bool resuming = !_clientVisible || page != _page;
                 _page = page; _clientVisible = args.Flag("visible", true); UpdatePresentation();
                 int request = ++_pageRequest;
                 if (!_clientVisible) return null;
-                if (resuming && page == "marketplace" && _marketplace?.RefreshOnReturn == true)
+                if (resuming && page is ("marketplace" or "plugins") && _marketplace?.RefreshOnReturn == true)
                     _addOnCheck?.CheckSoon();
                 if (resuming && page is ("vision" or "training" or "gameAddon") && !_vision!.AssistantBusy)
                     _vision.DiscoverXboxIfNeeded();

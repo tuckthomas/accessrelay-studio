@@ -22,6 +22,7 @@ export function GameAddonPage({
   gameDescriptors = [],
   captureWindow,
   onBack,
+  openMarketplace,
   openTraining,
 }: {
   state?: any;
@@ -32,6 +33,7 @@ export function GameAddonPage({
   gameDescriptors?: { id: string; coverUrl?: string | null; replayPracticeAvailable?: boolean | null }[];
   captureWindow?: GameplayWindowControls;
   onBack: () => void;
+  openMarketplace?: () => void;
   openTraining?: (pluginId: string) => Promise<any>;
 }) {
   const [busy, setBusy] = useState('');
@@ -70,7 +72,7 @@ export function GameAddonPage({
 
   return <div className="page-stack">
     <div className="game-addon-nav">
-      <Button variant="ghost" onClick={onBack}><Icon name="arrowLeft" size={17} />Back to Add-Ons</Button>
+      <Button variant="ghost" onClick={onBack}><Icon name="arrowLeft" size={17} />Back to Plugins</Button>
       <div className="button-group">
         {installed && openTraining && (
           <Button disabled={locked || working} onClick={() => void openTraining(pluginId)}>
@@ -93,7 +95,7 @@ export function GameAddonPage({
     </section>
 
     {installed && descriptor?.replayPracticeAvailable === false && (
-      <Notice>This version supports saved recordings without guided replay practice. Check Add-Ons for an update.</Notice>
+      <Notice>This version supports saved recordings without guided replay practice. Check Marketplace for an update.</Notice>
     )}
     {error && <Notice tone="danger">{error}</Notice>}
     {(state.pluginErrors ?? []).map((message: string) => <Notice key={message} tone="danger">{message}</Notice>)}
@@ -110,8 +112,8 @@ export function GameAddonPage({
         ? <Card>{pluginError ? <Notice tone="danger"><p>{pluginError}</p><div className="row"><Button variant="primary" onClick={retryPlugin}>Try loading the add-on again</Button></div></Notice> : <StatusText live>Loading {title} add-on…</StatusText>}</Card>
         : <Card title={`${title} is not installed`}>
             <div className="stack">
-              <p className="subtle">Install this game add-on from Add-Ons before opening its workspace.</p>
-              <Button variant="primary" onClick={onBack}><Icon name="store" size={17} />Go to Add-Ons</Button>
+              <p className="subtle">Install this game plugin from Marketplace before opening its workspace.</p>
+              <Button variant="primary" onClick={openMarketplace ?? onBack}><Icon name="store" size={17} />Go to Marketplace</Button>
             </div>
           </Card>}
 

@@ -81,8 +81,26 @@ public sealed partial class DesktopXboxPlayer
         if (_focused) ReconnectPlayer.Focus(FocusState.Keyboard);
     }
 
+    internal Func<Task>? ObserveTitle { private get; init; }
+    private bool _automaticMenu;
+
+    internal bool ShowAutomaticMenu()
+    {
+        if (_closing || _disconnected || _panel != Panel.Grip || ReadPluginMenu?.Invoke() is null) return false;
+        if (_pluginUndocked) { RefreshPluginMenuState(); return true; }
+        // An automatically displayed menu must not consume the game's controller input.
+        ShowPanel(Panel.PluginMenu, automatic: true);
+        return _automaticMenu;
+    }
+
+    internal void HideAutomaticMenu()
+    {
+        if (_automaticMenu) ShowPanel(Panel.Grip);
+    }
+
     private void Unbind()
     {
+        RestoreGuideCursor();
         _refresh?.Stop();
         _splashTimer?.Stop();
         _overlayTimer?.Stop();
@@ -101,8 +119,9 @@ public sealed partial class DesktopXboxPlayer
         if (File.Exists(iconPath)) SplashIcon.Source = new BitmapImage(new Uri(iconPath));
         _refresh = DispatcherQueue.CreateTimer();
         _refresh.Interval = TimeSpan.FromSeconds(1);
-        _refresh.Tick += (_, _) => { if (!_closing) RefreshPlayerState(); };
+        _refresh.Tick += (_, _) => { if (!_closing) { RefreshPlayerState(); _ = ObserveTitle?.Invoke(); } };
         InitializePluginMenu();
+        Guide.LostFocus += (_, _) => RestoreGuideCursor();
         foreach (var button in new[] { Grip, PluginButton, PluginQuickButton, PluginMenuClose, More, Guide, Dismiss, Sound, Expand, Overlays, PoseOverlays, Settings, Feedback,
             Disconnect, Return, Quieter, Louder, ResolutionPicker, RatePicker, DecoderPicker,
             Choice0, Choice1, Choice2, Choice3, Controller, ConnectController, Minimize, Stop, Draft, Save,
@@ -137,10 +156,11 @@ public sealed partial class DesktopXboxPlayer
         _focused = focused;
         if (!focused && !HasActiveFlyout)
         {
+            RestoreGuideCursor();
             Narration?.Interrupt();
             CancelDrag();
         }
-        _navigation?.SetView(_focused || HasActiveFlyout, _panel != Panel.Grip);
+        _navigation?.SetView(_focused || HasActiveFlyout, _panel != Panel.Grip && !_automaticMenu);
         if (_focused) LayoutPlayer();
     }
 
@@ -161,6 +181,7 @@ public sealed partial class DesktopXboxPlayer
     private void MoveFocus(int step)
     {
         var buttons = Buttons().Where(b => b.IsEnabled && b.Visibility == Visibility.Visible).ToArray();
+        RestoreGuideCursor();
         if (buttons.Length == 0) return;
         int index = Array.IndexOf(buttons, Selected());
         buttons[index < 0 ? 0 : (index + step + buttons.Length) % buttons.Length].Focus(FocusState.Keyboard);
@@ -171,7 +192,7 @@ public sealed partial class DesktopXboxPlayer
         if (_closing || (!_focused && !HasActiveFlyout)) return;
         if (command == PlayerCommand.ToggleGuide)
         {
-            if (_panel == Panel.Grip)
+            if (_panel == Panel.Grip || _automaticMenu)
             {
                 ShowPanel(Panel.Rail, true, Guide);
                 HoverElementCenter(Guide);
@@ -266,11 +287,13 @@ public sealed partial class DesktopXboxPlayer
         }, keyboard, target);
     }
 
-    private void ShowPanel(Panel next, bool keyboard = false, Button? target = null)
+    private void ShowPanel(Panel next, bool keyboard = false, Button? target = null, bool automatic = false)
     {
         if (_closing || _disconnected) return;
+        RestoreGuideCursor();
         _panel = next;
-        _navigation?.SetView(_focused, next != Panel.Grip);
+        _automaticMenu = automatic;
+        _navigation?.SetView(_focused, next != Panel.Grip && !automatic);
         _notice++;
         StatusPanel.Visibility = Visibility.Collapsed;
         Rail.Visibility = VisibilityFor(next is Panel.Grip or Panel.Rail or Panel.PluginMenu);

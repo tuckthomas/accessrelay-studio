@@ -98,8 +98,8 @@ export function VisionPage({ state = {}, status, command, mode = 'live', capture
         : installed ? <Card>{pluginError ? <Notice tone="danger"><p>{pluginError}</p><div className="row"><Button variant="primary" onClick={retryPlugin}>Try loading the add-on again</Button></div></Notice> : <StatusText live>Loading plugin…</StatusText>}</Card>
         : <Card title={plugins.length ? 'Choose a training plugin' : 'No training plugins installed'}>
             <div className="stack">
-              <p className="subtle">{plugins.length ? 'Select an installed plugin above.' : 'Install a game add-on from Add-Ons.'}</p>
-              {openMarketplace && <Button variant="primary" onClick={openMarketplace}><Icon name="store" size={17} />Browse Add-Ons</Button>}
+              <p className="subtle">{plugins.length ? 'Select an installed plugin above.' : 'Install a game plugin from Marketplace.'}</p>
+              {openMarketplace && <Button variant="primary" onClick={openMarketplace}><Icon name="store" size={17} />Browse Marketplace</Button>}
             </div>
           </Card>
     ) : (

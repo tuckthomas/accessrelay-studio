@@ -333,7 +333,7 @@ it('notifies without navigating or installing, remembers Later and reopens for a
   emit({ type: 'snapshot', state });
   expect(screen.getByText('2 add-on updates are available.')).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: 'Review updates' }));
-  await screen.findByRole('heading', { name: 'Add-Ons' });
+  await screen.findByRole('heading', { name: 'Marketplace' });
   expect(harness.command.mock.calls.some(([m]) => m === 'app.marketplace.install')).toBe(false);
 });
 
@@ -395,6 +395,16 @@ it('shows the installed commit for a development installation and pauses even a 
 });
 
 describe('topbar plugin tabs', () => {
+  it('opens the detected Xbox plugin once without starting assistance', async () => {
+    state.vision.selectedPluginId = 'test-game';
+    state.vision.status = { xbox: { automaticPlugin: { id: 'test-game', name: 'Test Game', activation: 'one' } } };
+    state.gamePlugins = [{ id: 'test-game', packageId: 'test-game', version: '1.0.0', uiModule: '' }];
+    render(<App />);
+    const nav = await screen.findByRole('navigation', { name: 'Workspace tabs' });
+    fireEvent.click(within(nav).getByRole('button', { name: 'Close Test Game tab' }));
+    await waitFor(() => expect(screen.queryByRole('navigation', { name: 'Workspace tabs' })).toBeNull());
+  });
+
   it('shows opened plugins in the topbar for switching between plugins and main pages and closes on x', async () => {
     state.vision.plugins = [{ id: 'test-game', name: 'Test Game' }];
     state.vision.selectedPluginId = 'test-game';
@@ -405,7 +415,7 @@ describe('topbar plugin tabs', () => {
     };
     render(<App />);
     await screen.findByRole('heading', { name: 'Dashboard' });
-    fireEvent.click(screen.getByRole('button', { name: 'Add-Ons' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Marketplace' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Open Test Game' }));
     await screen.findByRole('heading', { name: 'Test Game' });
 
