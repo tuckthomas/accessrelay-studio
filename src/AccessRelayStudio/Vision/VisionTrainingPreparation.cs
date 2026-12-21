@@ -3,9 +3,9 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
-using EliteScriptStudio.Core;
+using AccessRelayStudio.Core;
 
-namespace EliteScriptStudio.Vision;
+namespace AccessRelayStudio.Vision;
 
 /// <summary>Offline exact-frame annotation. Original scene/controller evidence is never overwritten.</summary>
 internal static class VisionTrainingPreparation

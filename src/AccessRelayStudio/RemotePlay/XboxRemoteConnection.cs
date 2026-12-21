@@ -1,7 +1,7 @@
 using System.Diagnostics;
-using EliteScriptStudio.Core;
+using AccessRelayStudio.Core;
 
-namespace EliteScriptStudio.RemotePlay;
+namespace AccessRelayStudio.RemotePlay;
 
 // A sender can stop both media tracks while signaling and the ICE connection
 // still look healthy. Only count continuous samples after both tracks started.

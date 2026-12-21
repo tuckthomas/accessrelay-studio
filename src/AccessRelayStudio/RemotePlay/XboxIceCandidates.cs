@@ -2,7 +2,7 @@ using System.Buffers.Binary;
 using System.Net;
 using System.Text.Json;
 
-namespace EliteScriptStudio.RemotePlay;
+namespace AccessRelayStudio.RemotePlay;
 
 internal static class XboxIceCandidates
 {

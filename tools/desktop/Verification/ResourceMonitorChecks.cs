@@ -1,7 +1,7 @@
 using System.Runtime.InteropServices;
 using System.Text;
-using EliteScriptStudio.Desktop;
-using EliteScriptStudio.Diagnostics;
+using AccessRelayStudio.Desktop;
+using AccessRelayStudio.Diagnostics;
 
 internal static class ResourceMonitorChecks
 {

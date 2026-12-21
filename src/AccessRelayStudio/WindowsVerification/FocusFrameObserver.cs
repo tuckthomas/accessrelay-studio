@@ -1,6 +1,6 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
-using EliteScriptStudio.Vision;
+using AccessRelayStudio.Vision;
 
 internal static class FocusFrameObserver
 {

@@ -1,8 +1,8 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using EliteScriptStudio.Core;
+using AccessRelayStudio.Core;
 
-namespace EliteScriptStudio.Vision;
+namespace AccessRelayStudio.Vision;
 
 /// <summary>Vision preferences are separate from legacy macro profiles and never contain an armed flag.</summary>
 internal sealed class VisionSettingsStore

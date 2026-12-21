@@ -1,7 +1,7 @@
 using System.Buffers.Binary;
 using System.Text.Json;
-using EliteScriptStudio.Application;
-using EliteScriptStudio.Core;
+using AccessRelayStudio.Application;
+using AccessRelayStudio.Core;
 using ModelContextProtocol.Client;
 using ModelContextProtocol.Protocol;
 

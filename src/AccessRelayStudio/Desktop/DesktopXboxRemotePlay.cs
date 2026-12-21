@@ -1,11 +1,11 @@
 using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text;
-using EliteScriptStudio.Core;
-using EliteScriptStudio.RemotePlay;
+using AccessRelayStudio.Core;
+using AccessRelayStudio.RemotePlay;
 using Windows.Security.Credentials;
 
-namespace EliteScriptStudio.Desktop;
+namespace AccessRelayStudio.Desktop;
 
 internal sealed partial class DesktopVisionService
 {
@@ -28,6 +28,8 @@ internal sealed partial class DesktopVisionService
     private readonly XboxPlaybackOwner<XboxRemoteConnection> _playback = new();
     private XboxRemoteConnection? _xbox => _playback.Current;
     private DesktopXboxPlayer? _xboxPlayer;
+    private string? _activeConsole, _disconnectedConsole;
+    private bool _disconnectedResumeController, _playerClosedByUser;
     internal Task XboxShutdown => _playback.Shutdown;
     internal Func<Task>? StopAllFromPlayer { private get; init; }
     internal DesktopNarration? PlayerNarration { private get; init; }
@@ -37,7 +39,9 @@ internal sealed partial class DesktopVisionService
 
     internal Task StopPlayerAsync()
     {
+        _playerClosedByUser = true;
         _playback.ForgetController();
+        CloseDisconnectedPlayer();
         return DisconnectXboxAsync();
     }
 
@@ -176,11 +180,12 @@ internal sealed partial class DesktopVisionService
             return default;
         var tracked = session.Tracking;
         var pose = session.Pose;
-        var people = pose is { } sample && sample.CaptureTicks > 0 &&
-            System.Diagnostics.Stopwatch.GetElapsedTime(sample.CaptureTicks, System.Diagnostics.Stopwatch.GetTimestamp()).TotalMilliseconds <= 1200
-            ? sample.People : null;
+        bool freshPose = pose is { } sample && sample.CaptureTicks > 0 &&
+            System.Diagnostics.Stopwatch.GetElapsedTime(sample.CaptureTicks, System.Diagnostics.Stopwatch.GetTimestamp()).TotalMilliseconds <= 1200;
+        var people = freshPose ? pose!.People : null;
+        var hands = freshPose ? pose!.Hands : null;
         return new(status.CaptureWidth, status.CaptureHeight, people, tracked?.Keypoints, true,
-            _profile?.IsPoseDetectionEnabled(_settings) ?? false);
+            _profile?.IsPoseDetectionEnabled(_settings) ?? false, hands);
     }
 
     private void SetPoseOverlayActive(bool active)
@@ -207,35 +212,72 @@ internal sealed partial class DesktopVisionService
         }
     }
 
+    private void CloseDisconnectedPlayer()
+    {
+        _disconnectedConsole = null;
+        _disconnectedResumeController = false;
+        if (_xboxPlayer is { } player)
+        {
+            _xboxPlayer = null;
+            player.Destroy();
+        }
+    }
+
+    private Task ReconnectPlayerAsync() =>
+        _disposed ? Task.CompletedTask : InvokeAsync("xboxConnect", default);
+
     private Task<bool> OpenXboxPlayerAsync(XboxHomeService service, string console, CancellationToken ct)
     {
-        DesktopXboxPlayer? window = null;
+        _playerClosedByUser = false;
+        bool reused = _xboxPlayer is { IsClosing: false };
+        DesktopXboxPlayer? window = reused ? _xboxPlayer : null;
         XboxRemoteConnection Create()
         {
-            window = new DesktopXboxPlayer(_owner)
+            if (window is null)
             {
-                Narration = PlayerNarration,
-                ReadRegions = GetDetectionRegions,
-                ReadPoseStatus = GetPoseOverlayStatus,
-                EnablePluginPose = EnablePluginPoseAsync,
-                ReadPoseData = GetPoseOverlayData,
-                PoseOverlayToggled = SetPoseOverlayActive,
-                ReadPluginMenu = GetPlayerMenu,
-                ApplyPluginControl = ApplyPlayerControlFromPlayerAsync
-            };
+                window = new DesktopXboxPlayer(_owner)
+                {
+                    Narration = PlayerNarration,
+                    ReadRegions = GetDetectionRegions,
+                    ReadPoseStatus = GetPoseOverlayStatus,
+                    EnablePluginPose = EnablePluginPoseAsync,
+                    ReadPoseData = GetPoseOverlayData,
+                    PoseOverlayToggled = SetPoseOverlayActive,
+                    ReadPluginMenu = GetPlayerMenu,
+                    ApplyPluginControl = ApplyPlayerControlFromPlayerAsync,
+                    ReconnectRequested = ReconnectPlayerAsync
+                };
+                window.CloseRequested += () =>
+                {
+                    _playerClosedByUser = true;
+                    if (_xbox is { } active && _activeConsole is { } targetConsole)
+                        _playback.Stop(active, targetConsole);
+                    else
+                        CloseDisconnectedPlayer();
+                };
+                window.StopRequested += () =>
+                {
+                    if (_xbox is { } active) StopFromPlayer(active);
+                    else _ = StopAllFromPlayer?.Invoke();
+                };
+            }
+            _activeConsole = console;
             try { return new XboxRemoteConnection(service.WithVideo(_selection.LoadVideo()), console, window.CreateVideoTarget(), XboxCpuConversion); }
-            catch { window.Destroy(); throw; }
+            catch
+            {
+                if (!reused) window.Destroy();
+                else window.ShowDisconnected("Could not start AccessRelay Remote Play.");
+                throw;
+            }
         }
         void Present(XboxRemoteConnection connection)
         {
             _xboxPlayer = window!;
-            window!.CloseRequested += () => _playback.Stop(connection, console);
-            window.StopRequested += () => StopFromPlayer(connection);
 #if STUDIO_PLAYBACK_FIXTURE
             if (PlaybackFixture.MonitorController)
 #endif
                 PreparePlayerInput?.Invoke();
-            window.Bind(connection, _runtime(), PlayerFeedback, _selection.SaveVideo, async connect =>
+            window!.Bind(connection, _runtime(), PlayerFeedback, _selection.SaveVideo, async connect =>
             {
                 if (_disposed || !_direct || _xbox != connection || connection.Stopping || connection.Peer == null) return;
                 // A reconnect or hot-plug can finish between drawing the button and clicking it.
@@ -249,8 +291,27 @@ internal sealed partial class DesktopVisionService
         }
         void Release(XboxRemoteConnection connection)
         {
-            _xboxPlayer = null;
             _consoleMessage = _notice = connection.Status;
+            bool keepOpen = !_disposed && _direct && !_playerClosedByUser && !window!.IsClosing &&
+                (connection.Interruption != null || reused);
+            if (keepOpen)
+            {
+                if (connection.Interruption != null && connection.ControllerAttached)
+                {
+                    _disconnectedConsole = console;
+                    _disconnectedResumeController = true;
+                }
+                try { window!.ShowDisconnected(connection.Status); }
+                finally
+                {
+                    if (!_disposed && _direct && _selectedSourceId.Length != 0) InvalidateSource("");
+                    if (!_disposed && connection.Interruption is { } category) PlaybackInterrupted?.Invoke(category);
+                }
+                return;
+            }
+            if (_xboxPlayer == window) _xboxPlayer = null;
+            _disconnectedConsole = null;
+            _disconnectedResumeController = false;
             try { window!.Destroy(); }
             finally
             {
@@ -396,7 +457,7 @@ internal sealed partial class DesktopVisionService
                 _windowSelection = _selectedSourceId; _consoleMessage = "";
                 _luaController?.StopOutput();
             }
-            else { await CancelDiscoveryAsync(); await DisconnectXboxAsync(); _playback.ForgetController(); }
+            else { _playerClosedByUser = true; CloseDisconnectedPlayer(); await CancelDiscoveryAsync(); await DisconnectXboxAsync(); _playback.ForgetController(); }
             _direct = direct; InvalidateSource(direct ? "" : _windowSelection);
             _selection.RememberSource(direct);
             if (!direct) RefreshSources();
@@ -408,7 +469,7 @@ internal sealed partial class DesktopVisionService
         switch (action)
         {
             case "xboxSignIn":
-                await CancelDiscoveryAsync();
+                _playerClosedByUser = true; CloseDisconnectedPlayer(); await CancelDiscoveryAsync();
                 if (_xbox is not null) await DisconnectXboxAsync();
                 ClearConsoles();
                 await _xboxAccount.SignInAsync(prompt =>
@@ -430,6 +491,7 @@ internal sealed partial class DesktopVisionService
                 if (_xbox is { Stopping: false, Peer: not null } && _xboxPlayer is { } current) { current.Show(); return; }
                 if (!_signedIn) throw new InvalidOperationException("Sign in to Xbox in Capture first.");
                 string? prior = _console?.Id;
+                _playerClosedByUser = true;
                 await DisconnectXboxAsync();
                 if (!FreshList) await RefreshConsolesAsync(ct);
                 ct.ThrowIfCancellationRequested();
@@ -440,14 +502,17 @@ internal sealed partial class DesktopVisionService
                         : "Choose a console in Capture first."));
                 var client = await XboxServiceAsync(ct);
                 ct.ThrowIfCancellationRequested();
-                bool resumeController = await OpenXboxPlayerAsync(client, selected, ct);
+                bool restoreFaultController = _disconnectedResumeController && string.Equals(_disconnectedConsole, selected, StringComparison.Ordinal);
+                _disconnectedConsole = null;
+                _disconnectedResumeController = false;
+                bool resumeController = await OpenXboxPlayerAsync(client, selected, ct) || restoreFaultController;
                 _selection.RememberChoice();
                 InvalidateSource(DirectSourceId); _notice = "Xbox connected. Start capture to observe the stream.";
-                if (resumeController) await _connectOutput();
+                if (resumeController && _runtime()?.Latest?.Input.IsConnected == true) await _connectOutput();
                 break;
-            case "xboxDisconnect": await _playback.DisconnectAsync(_console?.Id); _consoleMessage = _notice = "Xbox disconnected."; break;
+            case "xboxDisconnect": _playerClosedByUser = true; CloseDisconnectedPlayer(); await _playback.DisconnectAsync(_console?.Id); _consoleMessage = _notice = "Xbox disconnected."; break;
             case "xboxSignOut":
-                await CancelDiscoveryAsync(); await DisconnectXboxAsync(); ClearConsoles(); _xboxAccount.SignOut(); _signedIn = false; InvalidateSource("");
+                _playerClosedByUser = true; CloseDisconnectedPlayer(); await CancelDiscoveryAsync(); await DisconnectXboxAsync(); ClearConsoles(); _xboxAccount.SignOut(); _signedIn = false; InvalidateSource("");
                 _consoleMessage = _notice = "Signed out of Xbox."; break;
             default: throw new InvalidDataException("Unknown Xbox Remote Play command.");
         }

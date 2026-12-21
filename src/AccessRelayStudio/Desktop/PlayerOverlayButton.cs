@@ -1,7 +1,7 @@
 using Microsoft.UI.Input;
 using Microsoft.UI.Xaml.Controls;
 
-namespace EliteScriptStudio.Desktop;
+namespace AccessRelayStudio.Desktop;
 
 public sealed partial class PlayerOverlayButton : Button
 {

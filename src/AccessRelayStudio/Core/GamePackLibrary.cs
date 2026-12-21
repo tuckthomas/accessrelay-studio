@@ -4,7 +4,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
-namespace EliteScriptStudio.Core;
+namespace AccessRelayStudio.Core;
 
 internal sealed record GamePackDefinition(string DirectoryPath, GamePackManifest Manifest, string ManifestSha256, ImmutableArray<byte> ManifestBytes)
 {

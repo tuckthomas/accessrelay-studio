@@ -1,8 +1,8 @@
 using System.Buffers.Binary;
 using System.Diagnostics;
-using EliteScriptStudio.Core;
+using AccessRelayStudio.Core;
 
-namespace EliteScriptStudio.Output;
+namespace AccessRelayStudio.Output;
 
 /// <summary>An open, ordered WebRTC 'input' channel with protocol 1.0. TrySend must copy
 /// or accept the bytes before returning and report backpressure without blocking the arbiter.

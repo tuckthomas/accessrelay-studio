@@ -2,7 +2,7 @@ using System.Runtime.InteropServices;
 using Microsoft.UI;
 using Microsoft.UI.Xaml;
 
-namespace EliteScriptStudio.Desktop;
+namespace AccessRelayStudio.Desktop;
 
 internal static class DesktopEnvironment
 {

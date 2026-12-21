@@ -2,7 +2,7 @@ using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Text;
 
-namespace EliteScriptStudio.Audio;
+namespace AccessRelayStudio.Audio;
 
 internal static class VirtualMicDeviceIdentity
 {

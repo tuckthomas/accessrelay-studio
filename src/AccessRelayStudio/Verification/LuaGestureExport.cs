@@ -1,7 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
-using EliteScriptStudio.Core;
+using AccessRelayStudio.Core;
 
 internal static class LuaGestureExport
 {

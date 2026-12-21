@@ -1,6 +1,6 @@
 using System.Threading;
 
-namespace EliteScriptStudio.Core;
+namespace AccessRelayStudio.Core;
 
 internal enum VisionTrainingTraceKind { Poll, DeadlineOutput }
 

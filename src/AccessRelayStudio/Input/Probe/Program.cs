@@ -3,8 +3,8 @@ using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
-using EliteScriptStudio.Core;
-using EliteScriptStudio.Input;
+using AccessRelayStudio.Core;
+using AccessRelayStudio.Input;
 using Windows.Gaming.Input;
 
 if (args.Length >= 2 && args[0] == "--lifecycle-json")
@@ -65,7 +65,7 @@ if (args.Length >= 2 && args[0] == "--lifecycle-json")
 }
 
 const int MessageOnlyWindow = -3;
-var hwnd = CreateWindowExW(0, "STATIC", "Elite Script Studio input probe", 0, 0, 0, 0, 0,
+var hwnd = CreateWindowExW(0, "STATIC", "AccessRelay Studio input probe", 0, 0, 0, 0, 0,
     MessageOnlyWindow, 0, 0, 0);
 if (hwnd == 0)
     throw new InvalidOperationException($"Could not create the diagnostic message window ({Marshal.GetLastPInvokeError()}).");

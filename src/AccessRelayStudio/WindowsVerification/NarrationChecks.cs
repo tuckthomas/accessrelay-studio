@@ -1,5 +1,5 @@
 using System.Diagnostics;
-using EliteScriptStudio.Audio;
+using AccessRelayStudio.Audio;
 using NAudio.Wave;
 
 internal static class NarrationChecks

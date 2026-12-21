@@ -1,7 +1,7 @@
 using System.Collections.Immutable;
 using System.IO;
 
-namespace EliteScriptStudio.Core;
+namespace AccessRelayStudio.Core;
 
 public sealed record ScriptBinding(ScriptKind Script, bool Enabled = true, bool Consume = false, Guid? RecordingId = null,
     Guid? LuaScriptId = null);

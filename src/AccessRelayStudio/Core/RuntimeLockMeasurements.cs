@@ -1,6 +1,6 @@
 using System.Buffers;
 
-namespace EliteScriptStudio.Core;
+namespace AccessRelayStudio.Core;
 
 internal enum RuntimeLockPath { InputPoll, VisionRead, VisionSubmission, ReleaseDeadline }
 internal readonly record struct RuntimeLockStatistics(int Samples, long TotalSamples, double WindowSpanMs,

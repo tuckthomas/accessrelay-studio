@@ -2,7 +2,7 @@ using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text.Json;
 
-namespace EliteScriptStudio.Application;
+namespace AccessRelayStudio.Application;
 
 public sealed record RegisteredTrainingInput(string Id, string Kind, string Label);
 public sealed record OfflineJobView(string Id, string Kind, string State, DateTimeOffset StartedAtUtc, int? ExitCode,

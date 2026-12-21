@@ -1,6 +1,6 @@
 using System.Diagnostics;
 
-namespace EliteScriptStudio.Core;
+namespace AccessRelayStudio.Core;
 
 /// <summary>Optional platform adapter owned by the scheduler. Deadlines use its injected clock.</summary>
 internal interface IReleaseDeadlineTimer : IDisposable

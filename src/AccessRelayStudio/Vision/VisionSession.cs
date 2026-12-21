@@ -1,9 +1,9 @@
 using System.Diagnostics;
 using System.Buffers;
 using System.Text.Json;
-using EliteScriptStudio.Core;
+using AccessRelayStudio.Core;
 
-namespace EliteScriptStudio.Vision;
+namespace AccessRelayStudio.Vision;
 
 internal readonly record struct VisionSessionStatus(bool Running, bool ModelReady, bool CanArm, string Message,
     long Frames, long Predictions, long DroppedFrames, double LastProcessingMs, long LatestCaptureTicks,

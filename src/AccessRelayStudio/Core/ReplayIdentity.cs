@@ -1,7 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 
-namespace EliteScriptStudio.Core;
+namespace AccessRelayStudio.Core;
 
 public static class ReplayIdentity
 {

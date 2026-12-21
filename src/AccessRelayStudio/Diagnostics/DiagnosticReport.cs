@@ -2,7 +2,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 
-namespace EliteScriptStudio.Diagnostics;
+namespace AccessRelayStudio.Diagnostics;
 
 // This is the entire wire format. Never serialize an application snapshot or a log.
 internal sealed record DiagnosticReport(

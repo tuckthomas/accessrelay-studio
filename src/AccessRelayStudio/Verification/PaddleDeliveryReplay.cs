@@ -1,6 +1,6 @@
 using System.Globalization;
 using System.Text.Json;
-using EliteScriptStudio.Core;
+using AccessRelayStudio.Core;
 
 // Sensitivity check for a physical P4 attempt whose images are unavailable. The
 // recorded visual decisions stay fixed. Only their delivery to the native arbiter moves.

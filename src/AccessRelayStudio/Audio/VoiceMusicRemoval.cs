@@ -1,7 +1,7 @@
 using NAudio.Wave;
 using NAudio.Wave.SampleProviders;
 
-namespace EliteScriptStudio.Audio;
+namespace AccessRelayStudio.Audio;
 
 internal static class VoiceMusicRemoval
 {

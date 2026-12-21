@@ -1,4 +1,4 @@
-namespace EliteScriptStudio.Core;
+namespace AccessRelayStudio.Core;
 
 // Observers only enqueue immutable samples. Never wait for video or disk on a controller poll.
 internal sealed class VisionDiagnosticEvents

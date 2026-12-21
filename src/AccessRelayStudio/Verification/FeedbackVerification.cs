@@ -1,5 +1,5 @@
 using System.Diagnostics;
-using EliteScriptStudio.Core;
+using AccessRelayStudio.Core;
 
 internal static class FeedbackVerification
 {

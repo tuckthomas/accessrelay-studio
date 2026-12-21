@@ -3,7 +3,7 @@ using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text.RegularExpressions;
 
-namespace EliteScriptStudio.Updates;
+namespace AccessRelayStudio.Updates;
 
 internal sealed class DevelopmentFeed(IGitHubClient client)
 {

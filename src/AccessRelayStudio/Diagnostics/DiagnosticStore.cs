@@ -1,7 +1,7 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
 
-namespace EliteScriptStudio.Diagnostics;
+namespace AccessRelayStudio.Diagnostics;
 
 // Consent to keep reports is local only. No queued uploads, even if a later build adds a server.
 internal sealed class DiagnosticStore(string directory)

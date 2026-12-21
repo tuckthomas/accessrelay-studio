@@ -1,4 +1,4 @@
-namespace EliteScriptStudio.Core;
+namespace AccessRelayStudio.Core;
 
 public readonly record struct VisionPoint(double X, double Y);
 public readonly record struct VisionKeypoint(double X, double Y, double Confidence, double Z = 0);

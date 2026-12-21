@@ -1,6 +1,6 @@
 using System.Runtime.InteropServices;
 using System.Text.Json;
-using EliteScriptStudio.Core;
+using AccessRelayStudio.Core;
 using Microsoft.UI;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
@@ -11,7 +11,7 @@ using Microsoft.UI.Xaml.Media;
 using Windows.Foundation;
 using Windows.Graphics;
 
-namespace EliteScriptStudio.Desktop;
+namespace AccessRelayStudio.Desktop;
 
 public sealed partial class DesktopPluginOverlayWindow : Window
 {

@@ -1,6 +1,6 @@
 using System.Diagnostics;
 
-namespace EliteScriptStudio.Vision;
+namespace AccessRelayStudio.Vision;
 
 internal enum VisionDiagnosticKind { HistoryReset, Preprocessed, InferenceCompleted, ObservationRejected, PredictionReady, Stopped }
 internal readonly record struct VisionDiagnosticEvent(long Timestamp, VisionDiagnosticKind Kind, long FrameSequence,

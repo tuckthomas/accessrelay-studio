@@ -1,4 +1,4 @@
-namespace EliteScriptStudio.Vision;
+namespace AccessRelayStudio.Vision;
 
 internal interface ICapturedFrameSurface
 {

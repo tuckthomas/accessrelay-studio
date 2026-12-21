@@ -1,12 +1,12 @@
 using System.Runtime.InteropServices;
-using EliteScriptStudio.RemotePlay;
+using AccessRelayStudio.RemotePlay;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
 
-namespace EliteScriptStudio.Desktop;
+namespace AccessRelayStudio.Desktop;
 
 /// <summary>Optional native surface. The desktop host remains the sole owner of playback and input.</summary>
 internal sealed class NativeRemoteHome

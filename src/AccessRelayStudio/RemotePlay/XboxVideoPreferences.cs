@@ -1,6 +1,6 @@
 using System.Globalization;
 
-namespace EliteScriptStudio.RemotePlay;
+namespace AccessRelayStudio.RemotePlay;
 
 internal enum XboxVideoResolution { Automatic, P720 = 720, P1080 = 1080, P1440 = 1440 }
 internal enum XboxVideoFrameRate { Automatic, Fps60 = 60 }

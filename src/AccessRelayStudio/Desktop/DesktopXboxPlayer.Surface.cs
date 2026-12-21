@@ -6,7 +6,7 @@ using Microsoft.UI.Xaml.Input;
 using Windows.Foundation;
 using Windows.Graphics;
 
-namespace EliteScriptStudio.Desktop;
+namespace AccessRelayStudio.Desktop;
 
 public sealed partial class DesktopXboxPlayer
 {
@@ -225,6 +225,7 @@ public sealed partial class DesktopXboxPlayer
             else if (_panel == Panel.PosePrompt) Cut(PoseModalCard, 12);
             else Cut(Details, 12);
             if (_panel == Panel.PluginMenu) Cut(PluginMenu, 12);
+            if (DisconnectedModal.Visibility == Visibility.Visible) Cut(DisconnectedModalCard, 12);
             if (StatusPanel.Visibility == Visibility.Visible) Cut(StatusPanel, 9);
             if (ControllerPrompt.Visibility == Visibility.Visible) Cut(ControllerPrompt, 9);
             if (SplashOverlay.Visibility == Visibility.Visible) Cut(SplashOverlay, 0, interactive: false);

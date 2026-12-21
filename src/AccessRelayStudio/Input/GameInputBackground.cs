@@ -1,8 +1,8 @@
 using System.Runtime.InteropServices;
-using EliteScriptStudio.Core;
+using AccessRelayStudio.Core;
 using Windows.Gaming.Input;
 
-namespace EliteScriptStudio.Input;
+namespace AccessRelayStudio.Input;
 
 /// <summary>Reads a uniquely matched gamepad through the Windows GameInput runtime.</summary>
 /// <remarks>Create, bind, read and dispose on the same polling thread after the last read.</remarks>

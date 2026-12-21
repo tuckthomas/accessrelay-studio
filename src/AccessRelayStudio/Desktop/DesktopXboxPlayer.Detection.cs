@@ -1,4 +1,4 @@
-using EliteScriptStudio.Core;
+using AccessRelayStudio.Core;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
@@ -7,14 +7,15 @@ using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Shapes;
 using Windows.Graphics;
 
-namespace EliteScriptStudio.Desktop;
+namespace AccessRelayStudio.Desktop;
 
 public sealed partial class DesktopXboxPlayer
 {
     internal readonly record struct DetectionRegions(int Width, int Height, VisionCrop? Subject, VisionCrop? Signal, VisionCrop? Feedback);
     internal readonly record struct PoseOverlayStatus(bool Supported, bool EnabledInPlugin, string Reason);
     internal readonly record struct PoseOverlayData(int Width, int Height, VisionPersonPose[]? People,
-        VisionKeypoint[]? TrackedKeypoints, bool CaptureRunning, bool PoseAllowed);
+        VisionKeypoint[]? TrackedKeypoints, bool CaptureRunning, bool PoseAllowed,
+        VisionHandPose[]? Hands = null);
     internal Func<DetectionRegions>? ReadRegions { private get; init; }
     internal Func<PoseOverlayStatus>? ReadPoseStatus { private get; init; }
     internal Func<Task<bool>>? EnablePluginPose { private get; init; }
@@ -31,6 +32,15 @@ public sealed partial class DesktopXboxPlayer
         (5, 6), (5, 7), (7, 9), (6, 8), (8, 10),
         (5, 11), (6, 12), (11, 12),
         (11, 13), (13, 15), (12, 14), (14, 16)
+    ];
+    private static readonly (int A, int B)[] HandBones =
+    [
+        (0, 1), (1, 2), (2, 3), (3, 4),
+        (0, 5), (5, 6), (6, 7), (7, 8),
+        (0, 9), (9, 10), (10, 11), (11, 12),
+        (0, 13), (13, 14), (14, 15), (15, 16),
+        (0, 17), (17, 18), (18, 19), (19, 20),
+        (5, 9), (9, 13), (13, 17)
     ];
     private Outline _subjectBox, _signalBox, _feedbackBox;
     private readonly List<BoneSegment> _poseBones = [];
@@ -212,6 +222,49 @@ public sealed partial class DesktopXboxPlayer
             else if (data.People is { Length: > 0 } people)
             {
                 foreach (var person in people) AddPerson(person.Keypoints);
+            }
+
+            if (data.Hands is { Length: > 0 } hands)
+            {
+                const double handMinScore = 0.25;
+                foreach (var hand in hands)
+                {
+                    if (hand.Score < handMinScore || hand.Keypoints.Length != 21) continue;
+                    foreach (var (a, b) in HandBones)
+                    {
+                        var pa = hand.Keypoints[a];
+                        var pb = hand.Keypoints[b];
+                        if (!double.IsFinite(pa.X + pa.Y + pb.X + pb.Y)) continue;
+                        double x1 = (offsetX + Math.Clamp(pa.X, 0, 1) * width) / dpi;
+                        double y1 = (offsetY + Math.Clamp(pa.Y, 0, 1) * height) / dpi;
+                        double x2 = (offsetX + Math.Clamp(pb.X, 0, 1) * width) / dpi;
+                        double y2 = (offsetY + Math.Clamp(pb.Y, 0, 1) * height) / dpi;
+                        _poseBones.Add(new(x1, y1, x2, y2));
+                    }
+                    foreach (var pt in hand.Keypoints)
+                    {
+                        if (!double.IsFinite(pt.X + pt.Y)) continue;
+                        double cx = (offsetX + Math.Clamp(pt.X, 0, 1) * width) / dpi;
+                        double cy = (offsetY + Math.Clamp(pt.Y, 0, 1) * height) / dpi;
+                        _poseJoints.Add(new(cx, cy, 2.0));
+                    }
+                    if (hand.Ball is { Radius: > 0 } ball &&
+                        double.IsFinite(ball.CenterX + ball.CenterY + ball.Radius))
+                    {
+                        double bcx = (offsetX + Math.Clamp(ball.CenterX, 0, 1) * width) / dpi;
+                        double bcy = (offsetY + Math.Clamp(ball.CenterY, 0, 1) * height) / dpi;
+                        double br = (ball.Radius * width) / dpi;
+                        const int segs = 12;
+                        for (int s = 0; s < segs; s++)
+                        {
+                            double a1 = s * 2 * Math.PI / segs;
+                            double a2 = (s + 1) * 2 * Math.PI / segs;
+                            _poseBones.Add(new(
+                                bcx + Math.Cos(a1) * br, bcy + Math.Sin(a1) * br,
+                                bcx + Math.Cos(a2) * br, bcy + Math.Sin(a2) * br));
+                        }
+                    }
+                }
             }
         }
 

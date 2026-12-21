@@ -1,6 +1,6 @@
 using System.Text.Json;
 
-namespace EliteScriptStudio.Desktop;
+namespace AccessRelayStudio.Desktop;
 
 internal sealed class DesktopPreferenceStore
 {

@@ -1,8 +1,8 @@
-using EliteScriptStudio.RemotePlay;
+using AccessRelayStudio.RemotePlay;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 
-namespace EliteScriptStudio.Desktop;
+namespace AccessRelayStudio.Desktop;
 
 public sealed partial class DesktopXboxPlayer
 {

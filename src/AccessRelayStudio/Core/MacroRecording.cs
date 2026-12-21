@@ -1,7 +1,7 @@
 using System.Collections.Immutable;
 using System.IO;
 
-namespace EliteScriptStudio.Core;
+namespace AccessRelayStudio.Core;
 
 [Flags]
 public enum RecordingChannels : uint

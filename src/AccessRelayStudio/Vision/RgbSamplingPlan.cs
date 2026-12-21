@@ -1,7 +1,7 @@
 using System.Runtime.InteropServices;
-using EliteScriptStudio.Core;
+using AccessRelayStudio.Core;
 
-namespace EliteScriptStudio.Vision;
+namespace AccessRelayStudio.Vision;
 
 // This layout is shared with the compute shader. Source indices are computed in
 // double precision here, rather than relying on optional shader double support.

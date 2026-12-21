@@ -1,7 +1,7 @@
 using System.Diagnostics;
 using System.Text.Json;
 
-namespace EliteScriptStudio.Core;
+namespace AccessRelayStudio.Core;
 
 /// <summary>Opt-in local phase timings. Only fixed stage names, counts and versions belong here.</summary>
 internal static class BenchmarkTrace

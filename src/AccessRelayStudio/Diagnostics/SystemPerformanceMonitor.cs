@@ -1,7 +1,7 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 
-namespace EliteScriptStudio.Diagnostics;
+namespace AccessRelayStudio.Diagnostics;
 
 internal sealed record SystemPerformanceSnapshot(
     double? CpuPercent = null, ulong? MemoryUsedBytes = null, ulong? MemoryTotalBytes = null,

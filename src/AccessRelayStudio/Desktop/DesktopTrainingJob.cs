@@ -1,8 +1,8 @@
 using System.Diagnostics;
 using System.Text.Json;
-using EliteScriptStudio.Core;
+using AccessRelayStudio.Core;
 
-namespace EliteScriptStudio.Desktop;
+namespace AccessRelayStudio.Desktop;
 
 /// <summary>Host-owned local worker lifecycle. Reviewed game adapters choose the workflow.</summary>
 internal sealed class DesktopTrainingJob : IDisposable

@@ -1,8 +1,8 @@
 using System.Diagnostics;
-using EliteScriptStudio;
-using EliteScriptStudio.Core;
-using EliteScriptStudio.Input;
-using EliteScriptStudio.Output;
+using AccessRelayStudio;
+using AccessRelayStudio.Core;
+using AccessRelayStudio.Input;
+using AccessRelayStudio.Output;
 using Windows.Gaming.Input;
 
 internal static class InputLifetimeChecks

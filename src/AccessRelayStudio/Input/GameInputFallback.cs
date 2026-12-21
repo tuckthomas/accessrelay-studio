@@ -1,7 +1,7 @@
 using System.Diagnostics;
 using Windows.Gaming.Input;
 
-namespace EliteScriptStudio.Input;
+namespace AccessRelayStudio.Input;
 
 internal interface IGameInputReader : IDisposable
 {

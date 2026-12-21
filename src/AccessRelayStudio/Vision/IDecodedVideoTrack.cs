@@ -1,4 +1,4 @@
-namespace EliteScriptStudio.Vision;
+namespace AccessRelayStudio.Vision;
 
 /// <summary>The decoder owns the mapped BGRA memory until the synchronous callback returns.</summary>
 internal readonly record struct DecodedBgraFrame(nint Pixels, int ByteLength, int RowPitch, int Width, int Height, long? DecoderReceiptTicks = null);
@@ -9,7 +9,7 @@ internal delegate bool TryPublishTexture(nint buffer, int width, int height, lon
 internal interface IDecodedVideoTrack
 {
     // An observation owns only its subscription. A new connection supplies a new track.
-    EliteScriptStudio.Core.DirectStreamMetrics? LatestTelemetry => null;
+    AccessRelayStudio.Core.DirectStreamMetrics? LatestTelemetry => null;
     StreamFrameTiming? TimingAt(long receipt) => null;
     IDisposable Subscribe(Action<DecodedBgraFrame> onFrame, Action onEnded);
     IDisposable SubscribeTextures(Action<DecodedBgraFrame> onFrame, Action onEnded, TryPublishTexture onTexture)

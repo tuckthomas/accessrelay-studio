@@ -2,12 +2,12 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
-using EliteScriptStudio.Core;
-using EliteScriptStudio.Output;
-using EliteScriptStudio.Vision;
-using static EliteScriptStudio.RemotePlay.GStreamerNative;
+using AccessRelayStudio.Core;
+using AccessRelayStudio.Output;
+using AccessRelayStudio.Vision;
+using static AccessRelayStudio.RemotePlay.GStreamerNative;
 
-namespace EliteScriptStudio.RemotePlay;
+namespace AccessRelayStudio.RemotePlay;
 
 internal sealed partial class GStreamerPeer : IDecodedVideoTrack, IXboxInputChannel
 {

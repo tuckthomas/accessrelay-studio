@@ -1,7 +1,7 @@
 using System.Runtime.InteropServices;
 using System.Diagnostics;
 
-namespace EliteScriptStudio.Vision;
+namespace AccessRelayStudio.Vision;
 
 /// <summary>Three reusable pixel slots: at most one pending frame, with outstanding consumers
 /// retaining exclusive slots. A slow consumer causes drops rather than unbounded allocations.</summary>

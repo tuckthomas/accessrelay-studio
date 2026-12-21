@@ -1,7 +1,7 @@
 using Microsoft.Web.WebView2.Core;
 using Windows.Storage.Streams;
 
-namespace EliteScriptStudio.Desktop;
+namespace AccessRelayStudio.Desktop;
 
 internal static class DesktopMediaResponse
 {

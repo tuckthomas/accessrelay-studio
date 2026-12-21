@@ -1,6 +1,6 @@
 using System.Diagnostics;
 
-namespace EliteScriptStudio.Vision;
+namespace AccessRelayStudio.Vision;
 
 internal sealed class DecodedStreamCapture : IVisionFrameSource
 {
@@ -9,7 +9,7 @@ internal sealed class DecodedStreamCapture : IVisionFrameSource
     private readonly AutoResetEvent _ready = new(false);
     private readonly IDisposable _subscription;
     private readonly IDecodedVideoTrack _track;
-    internal EliteScriptStudio.Core.DirectStreamMetrics? LatestTelemetry => _track.LatestTelemetry;
+    internal AccessRelayStudio.Core.DirectStreamMetrics? LatestTelemetry => _track.LatestTelemetry;
     internal StreamFrameTiming? TimingAt(long receipt) => _track.TimingAt(receipt);
     private bool _running = true;
     private bool _disposed;

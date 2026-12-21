@@ -1,6 +1,6 @@
-using EliteScriptStudio.Core;
+using AccessRelayStudio.Core;
 
-namespace EliteScriptStudio.Input;
+namespace AccessRelayStudio.Input;
 
 internal interface IControllerInput : IDisposable
 {

@@ -93,7 +93,7 @@ def png(width, height, pixels):
 class Model:
     def __init__(self):
         self.binary = bytearray()
-        self.doc = {"asset": {"version": "2.0", "generator": "Elite Script Studio original parametric model"},
+        self.doc = {"asset": {"version": "2.0", "generator": "AccessRelay Studio original parametric model"},
                     "scene": 0, "scenes": [{"name": "Elite Series 2", "nodes": []}],
                     "nodes": [], "meshes": [], "materials": [], "buffers": [],
                     "bufferViews": [], "accessors": [], "images": [], "textures": [],

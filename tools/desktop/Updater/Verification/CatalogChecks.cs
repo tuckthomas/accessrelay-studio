@@ -1,8 +1,8 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
-using EliteScriptStudio.Core;
-using EliteScriptStudio.Desktop;
+using AccessRelayStudio.Core;
+using AccessRelayStudio.Desktop;
 using static Program;
 
 // The real catalog, download and pack validation run against an isolated controller library.

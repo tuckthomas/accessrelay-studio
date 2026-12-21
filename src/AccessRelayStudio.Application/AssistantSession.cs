@@ -1,6 +1,6 @@
 using System.Text.Json;
 
-namespace EliteScriptStudio.Application;
+namespace AccessRelayStudio.Application;
 
 public sealed record AssistantPermissions(bool Enabled = false, bool Drafts = false, bool Offline = false, int Minutes = 15);
 public sealed record AssistantGrant(long Generation, CancellationToken Cancellation, bool Drafts, bool Offline);

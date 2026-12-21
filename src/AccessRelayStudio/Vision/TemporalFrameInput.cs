@@ -1,7 +1,7 @@
-using EliteScriptStudio.Core;
+using AccessRelayStudio.Core;
 using Microsoft.ML.OnnxRuntime;
 
-namespace EliteScriptStudio.Vision;
+namespace AccessRelayStudio.Vision;
 
 /// <summary>Tracking owns sample admission and history indices. Implementations
 /// own tensor storage and exact selected-player content comparison.</summary>

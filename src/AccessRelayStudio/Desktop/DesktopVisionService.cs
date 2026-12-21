@@ -1,12 +1,12 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text.Json;
-using EliteScriptStudio.Core;
-using EliteScriptStudio.Vision;
+using AccessRelayStudio.Core;
+using AccessRelayStudio.Vision;
 using Microsoft.UI;
 using Microsoft.Windows.Storage.Pickers;
 
-namespace EliteScriptStudio.Desktop;
+namespace AccessRelayStudio.Desktop;
 
 /// <summary>Desktop presentation adapter. Capture, inference and controller arbitration remain in their native workers.</summary>
 internal sealed partial class DesktopVisionService : IDesktopModule
@@ -1524,7 +1524,9 @@ internal sealed partial class DesktopVisionService : IDesktopModule
         if (_disposed) return; _disposed = true; CancelOperation();
         if (_luaController is not null) _luaController.DirectOutput = null;
         _playback.ForgetController();
-        _xbox?.Cancel();
+        _playerClosedByUser = true;
+        if (_xbox is null) CloseDisconnectedPlayer();
+        else _xbox.Cancel();
         _feedbackOcr?.Dispose();
         _trainingJob.Dispose();
         _session?.Dispose(); _review?.Dispose(); _operation.Dispose(); ClearPreview();

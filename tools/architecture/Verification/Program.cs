@@ -10,13 +10,13 @@ var runtime = Read(args[1], "AccessRelayStudio.Runtime");
 Require(engine.References.All(name => name.StartsWith("System.", StringComparison.Ordinal)
     || name is "System" or "netstandard" or "mscorlib" or "Microsoft.CSharp" or "MoonSharp.Interpreter"),
     "The portable engine acquired a dependency outside the BCL and Lua interpreter.");
-Require(engine.Types.All(type => type.Namespace.StartsWith("EliteScriptStudio.Core", StringComparison.Ordinal)),
+Require(engine.Types.All(type => type.Namespace.StartsWith("AccessRelayStudio.Core", StringComparison.Ordinal)),
     "The engine contains platform or presentation implementation types.");
 Require(runtime.References.Contains("AccessRelayStudio.Engine"), "The runtime must reference the compiled engine.");
 Require(runtime.References.All(name => name is not ("AccessRelayStudio" or "AccessRelayStudio.Application" or "AccessRelayStudio.Mcp") && !name.StartsWith("Microsoft.UI", StringComparison.Ordinal)
     && !name.StartsWith("Microsoft.WindowsAppSDK", StringComparison.Ordinal)), "The runtime acquired a host/WinUI dependency.");
 Require(runtime.TypeReferences.All(type => !Presentation(type.Namespace)), "The runtime references presentation types.");
-Require(runtime.Types.All(type => !Presentation(type.Namespace) && !type.Namespace.StartsWith("EliteScriptStudio.Core", StringComparison.Ordinal)),
+Require(runtime.Types.All(type => !Presentation(type.Namespace) && !type.Namespace.StartsWith("AccessRelayStudio.Core", StringComparison.Ordinal)),
     "The runtime contains presentation code or duplicate engine types.");
 Require(runtime.Types.Any(type => type.Name == "StudioRuntime"), "The runtime does not own StudioRuntime.");
 Console.WriteLine("PASS portable engine and Windows runtime assembly boundaries (metadata inspection; no native code executed).");
@@ -30,12 +30,12 @@ if (args.Length >= 3)
         "The desktop host must launch only the current window implementation.");
     Require(runtime.Types.Count(type => type.Name == "XboxPlaybackOwner`1") == 1,
         "The runtime must own the shared Xbox playback lifecycle.");
-    Require(host.Types.Count(type => type is { Namespace: "EliteScriptStudio.Desktop", Name: "NativeRemoteHome" }) == 1
+    Require(host.Types.Count(type => type is { Namespace: "AccessRelayStudio.Desktop", Name: "NativeRemoteHome" }) == 1
         && host.Types.Count(type => type.Name == "DesktopVisionService") == 1
         && host.Types.All(type => type.Name is not ("XboxRemoteConnection" or "GStreamerPeer" or "XboxPlaybackOwner`1")),
         "Keep Native Home and Studio on one desktop service and the runtime's shared player.");
-    Require(host.Types.All(type => !new[] { "EliteScriptStudio.Core", "EliteScriptStudio.Audio", "EliteScriptStudio.Input",
-        "EliteScriptStudio.Output", "EliteScriptStudio.Vision", "EliteScriptStudio.Packs" }.Any(prefix => type.Namespace.StartsWith(prefix, StringComparison.Ordinal))
+    Require(host.Types.All(type => !new[] { "AccessRelayStudio.Core", "AccessRelayStudio.Audio", "AccessRelayStudio.Input",
+        "AccessRelayStudio.Output", "AccessRelayStudio.Vision", "AccessRelayStudio.Packs" }.Any(prefix => type.Namespace.StartsWith(prefix, StringComparison.Ordinal))
         && type.Name is not ("StudioRuntime" or "PrecisionTimer" or "HighResolutionReleaseTimer")),
         "The desktop host compiled engine/runtime implementation sources.");
     Console.WriteLine("PASS published desktop host references the libraries and contains no legacy screen or duplicate worker types.");
@@ -49,7 +49,7 @@ if (args.Length >= 4)
         || name.StartsWith("System.", StringComparison.Ordinal) || name is "System" or "netstandard" or "mscorlib"),
         "Application use cases acquired a runtime, MCP SDK or presentation dependency.");
     Require(application.TypeReferences.All(type => !Presentation(type.Namespace)), "Application use cases reference presentation types.");
-    Require(application.Types.All(type => type.Namespace.StartsWith("EliteScriptStudio.Application", StringComparison.Ordinal)), "Application contains implementation types outside its boundary.");
+    Require(application.Types.All(type => type.Namespace.StartsWith("AccessRelayStudio.Application", StringComparison.Ordinal)), "Application contains implementation types outside its boundary.");
     Console.WriteLine("PASS shared Application references only the portable engine/BCL; runtime remains independent of application/MCP adapters.");
 }
 
@@ -65,7 +65,7 @@ if (args.Length == 5)
 static bool Presentation(string ns) => ns.StartsWith("Microsoft.UI", StringComparison.Ordinal)
     || ns.StartsWith("Microsoft.Windows.Storage.Pickers", StringComparison.Ordinal)
     || ns.StartsWith("Windows.UI.Xaml", StringComparison.Ordinal)
-    || ns.StartsWith("EliteScriptStudio.Desktop", StringComparison.Ordinal);
+    || ns.StartsWith("AccessRelayStudio.Desktop", StringComparison.Ordinal);
 
 static AssemblyShape Read(string path, string expectedName)
 {
@@ -80,7 +80,7 @@ static AssemblyShape Read(string path, string expectedName)
         var type = metadata.GetTypeDefinition(typeHandle);
         var name = metadata.GetString(type.Name);
         var ns = metadata.GetString(type.Namespace);
-        Require(!ns.StartsWith("EliteScriptStudio.Packs.", StringComparison.Ordinal),
+        Require(!ns.StartsWith("AccessRelayStudio.Packs.", StringComparison.Ordinal),
             $"{expectedName} compiled a package type {ns}.{name}.");
         // InterfaceImpl also describes inheritance between SDK contracts.
         // Keep checking every class and value type, including abstract bases.
@@ -104,7 +104,7 @@ static AssemblyShape Read(string path, string expectedName)
     var references = metadata.AssemblyReferences.Select(handle => metadata.GetString(metadata.GetAssemblyReference(handle).Name)).ToHashSet(StringComparer.Ordinal);
     var types = metadata.TypeDefinitions.Select(handle => metadata.GetTypeDefinition(handle))
         .Select(type => new TypeShape(metadata.GetString(type.Namespace), metadata.GetString(type.Name)))
-        .Where(type => expectedName == "AccessRelayChooser" || type.Namespace.StartsWith("EliteScriptStudio", StringComparison.Ordinal)).ToArray();
+        .Where(type => expectedName == "AccessRelayChooser" || type.Namespace.StartsWith("AccessRelayStudio", StringComparison.Ordinal)).ToArray();
     var typeReferences = metadata.TypeReferences.Select(handle => metadata.GetTypeReference(handle))
         .Select(type => new TypeShape(metadata.GetString(type.Namespace), metadata.GetString(type.Name))).ToArray();
     Require(types.Length != 0, "Expected implementation types were not found: " + path);

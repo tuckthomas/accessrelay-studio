@@ -1,12 +1,12 @@
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using EliteScriptStudio.Audio;
-using EliteScriptStudio.Core;
+using AccessRelayStudio.Audio;
+using AccessRelayStudio.Core;
 using Microsoft.UI;
 using Microsoft.Windows.Storage.Pickers;
 
-namespace EliteScriptStudio.Desktop;
+namespace AccessRelayStudio.Desktop;
 
 /// <summary>UI-independent voice routes and local profile preparation. No browser audio processing.</summary>
 internal sealed class DesktopVoiceService : IDesktopModule

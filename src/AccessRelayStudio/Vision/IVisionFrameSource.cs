@@ -1,4 +1,4 @@
-namespace EliteScriptStudio.Vision;
+namespace AccessRelayStudio.Vision;
 
 internal readonly record struct CaptureStatus(bool IsRunning, string Message, long SourceGeneration,
     long LatestFrameTicks, long LatestSequence, long ContentChangedTicks, int Width, int Height, long DroppedFrames,

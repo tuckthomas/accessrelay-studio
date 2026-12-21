@@ -1,4 +1,4 @@
-using EliteScriptStudio.Application;
+using AccessRelayStudio.Application;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;

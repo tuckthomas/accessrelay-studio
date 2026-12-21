@@ -59,7 +59,7 @@ internal static class AccountCompatibility
         if (!oldKeys[0].SequenceEqual(newKeys[0]) || !oldKeys[1].SequenceEqual(newKeys[1]))
             throw new InvalidDataException("The two releases do not address the same account storage entry.");
 
-        const string prefix = "EliteScriptStudio.RemotePlay.";
+        const string prefix = "AccessRelayStudio.RemotePlay.";
         const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public;
         using var http = new HttpClient(new Offline());
         // Run in a fresh verifier for every visit. Equal assembly names from

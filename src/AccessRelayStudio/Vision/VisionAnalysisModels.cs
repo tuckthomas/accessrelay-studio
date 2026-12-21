@@ -1,10 +1,10 @@
 using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text;
-using EliteScriptStudio.Core;
+using AccessRelayStudio.Core;
 using Microsoft.ML.OnnxRuntime;
 
-namespace EliteScriptStudio.Vision;
+namespace AccessRelayStudio.Vision;
 
 /// <summary>Native ONNX person/pose, hand-landmark and horizontal-text inference. Game adapters own association and region policy.</summary>
 internal sealed class VisionAnalysisModels : IVisionAnalysisModels

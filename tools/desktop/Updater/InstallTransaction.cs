@@ -6,7 +6,7 @@ using System.IO;
 using System.IO.Compression;
 using System.Linq;
 using System.Text.RegularExpressions;
-using EliteScriptStudio.Updates;
+using AccessRelayStudio.Updates;
 
 internal static class InstallTransaction
 {

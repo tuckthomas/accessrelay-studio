@@ -4,7 +4,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading.Channels;
 
-namespace EliteScriptStudio.Audio;
+namespace AccessRelayStudio.Audio;
 
 internal sealed record VoiceModelOption(string Name, string Description, string? Package = null, string? Executable = null,
     int OutputPrimeMilliseconds = 20, string? ModelFile = null, string? Variant = null)

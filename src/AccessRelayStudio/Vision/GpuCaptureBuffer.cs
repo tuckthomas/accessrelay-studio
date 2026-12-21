@@ -1,8 +1,8 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
-using static EliteScriptStudio.Vision.D3D11ComputeNative;
+using static AccessRelayStudio.Vision.D3D11ComputeNative;
 
-namespace EliteScriptStudio.Vision;
+namespace AccessRelayStudio.Vision;
 
 /// <summary>Three owned GPU textures; pending replacement cannot overwrite a
 /// consumer. Device references survive capture shutdown until leases are released.</summary>

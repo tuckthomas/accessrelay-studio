@@ -2,12 +2,12 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
-using EliteScriptStudio.Audio;
-using EliteScriptStudio.Core;
-using EliteScriptStudio.Desktop;
-using EliteScriptStudio.Diagnostics;
-using EliteScriptStudio.Input;
-using EliteScriptStudio.Output;
+using AccessRelayStudio.Audio;
+using AccessRelayStudio.Core;
+using AccessRelayStudio.Desktop;
+using AccessRelayStudio.Diagnostics;
+using AccessRelayStudio.Input;
+using AccessRelayStudio.Output;
 using Microsoft.UI;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Windowing;
@@ -17,7 +17,7 @@ using Microsoft.Web.WebView2.Core;
 using Windows.Graphics;
 using WinRT.Interop;
 
-namespace EliteScriptStudio;
+namespace AccessRelayStudio;
 
 /// <summary>Thin local desktop host. Web content never owns input polling, DSP, inference or release deadlines.</summary>
 public sealed partial class DesktopWindow : Window

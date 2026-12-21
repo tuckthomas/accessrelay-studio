@@ -1,6 +1,6 @@
 using System.Text.Json;
 
-namespace EliteScriptStudio.RemotePlay;
+namespace AccessRelayStudio.RemotePlay;
 
 // Shared by the verification-only host, scheduling checks and both minimal players.
 // Keep geometry, encoder and packetization identical across conversion routes.

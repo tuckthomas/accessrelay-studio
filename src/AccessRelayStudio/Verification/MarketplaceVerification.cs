@@ -1,7 +1,7 @@
 using System.Collections.Immutable;
 using System.Net;
 using System.Text;
-using EliteScriptStudio.Core;
+using AccessRelayStudio.Core;
 
 internal static class MarketplaceVerification
 {

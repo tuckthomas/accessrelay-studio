@@ -1,4 +1,4 @@
-using EliteScriptStudio.RemotePlay;
+using AccessRelayStudio.RemotePlay;
 using Microsoft.Win32;
 using System;
 using System.Diagnostics;

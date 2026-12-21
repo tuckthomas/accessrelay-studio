@@ -1,5 +1,5 @@
 using System.Collections.Immutable;
-using EliteScriptStudio.Core;
+using AccessRelayStudio.Core;
 
 // Historical fixtures exercise old profile playback/import compatibility.
 // Production CreateDefault creates an empty Lua-only controller profile.

@@ -1,6 +1,6 @@
-using EliteScriptStudio.Core;
+using AccessRelayStudio.Core;
 
-namespace EliteScriptStudio.Vision;
+namespace AccessRelayStudio.Vision;
 
 /// <summary>Allocation-free BGRA8 to planar RGB preprocessing over an explicitly selected player region.</summary>
 internal static class FramePreprocessor

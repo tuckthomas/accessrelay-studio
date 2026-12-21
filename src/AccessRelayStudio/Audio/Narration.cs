@@ -2,7 +2,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Threading.Channels;
 
-namespace EliteScriptStudio.Audio;
+namespace AccessRelayStudio.Audio;
 
 internal enum NarrationMode { Off, OnDemand, Ready }
 internal enum NarrationCue { Focus, Status, Preview }

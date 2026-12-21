@@ -1,9 +1,9 @@
 using System.Collections.Immutable;
 using System.Diagnostics;
-using EliteScriptStudio;
-using EliteScriptStudio.Core;
-using EliteScriptStudio.Input;
-using EliteScriptStudio.Output;
+using AccessRelayStudio;
+using AccessRelayStudio.Core;
+using AccessRelayStudio.Input;
+using AccessRelayStudio.Output;
 
 internal static class RuntimeAccessibilityChecks
 {

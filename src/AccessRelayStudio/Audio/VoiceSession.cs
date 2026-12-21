@@ -2,7 +2,7 @@ using System.Runtime.InteropServices;
 using NAudio.CoreAudioApi;
 using NAudio.Wave;
 
-namespace EliteScriptStudio.Audio;
+namespace AccessRelayStudio.Audio;
 
 public enum VoicePreset { Clean, Warm, Bright, Deep, Radio }
 

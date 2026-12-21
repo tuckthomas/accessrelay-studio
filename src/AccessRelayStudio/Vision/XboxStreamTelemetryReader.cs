@@ -1,10 +1,10 @@
-using EliteScriptStudio.Core;
+using AccessRelayStudio.Core;
 using Windows.Globalization;
 using Windows.Graphics.Imaging;
 using Windows.Media.Ocr;
 using Windows.Security.Cryptography;
 
-namespace EliteScriptStudio.Vision;
+namespace AccessRelayStudio.Vision;
 
 /// <summary>Optional background observer of the selected window's visible statistics.
 /// Does not create a second capture session or load the game's OCR models.</summary>

@@ -1,4 +1,4 @@
-namespace EliteScriptStudio.Core;
+namespace AccessRelayStudio.Core;
 
 // Compare the same measured stages within one capture session. Positive
 // deltas mean less time remains to send the next controller action.

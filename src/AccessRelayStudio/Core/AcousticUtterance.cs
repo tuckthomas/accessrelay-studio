@@ -1,4 +1,4 @@
-namespace EliteScriptStudio.Core;
+namespace AccessRelayStudio.Core;
 
 internal sealed record AcousticUtterance(short[] Pcm, long OnsetTicks, long EndTicks);
 /// <summary>20 ms PCM16/16 kHz framing, bounded 1.5 s utterances and 120 ms end silence.</summary>

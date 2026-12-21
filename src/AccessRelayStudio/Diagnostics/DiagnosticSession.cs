@@ -1,6 +1,6 @@
 using System.Diagnostics;
 
-namespace EliteScriptStudio.Diagnostics;
+namespace AccessRelayStudio.Diagnostics;
 
 // Accessed on the desktop dispatcher. Sample only for a preview or an opted-in report.
 internal sealed class DiagnosticSession(Func<int[]> webViewProcesses)

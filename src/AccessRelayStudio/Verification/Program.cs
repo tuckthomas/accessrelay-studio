@@ -1,4 +1,4 @@
-using EliteScriptStudio.Core;
+using AccessRelayStudio.Core;
 using System.Text.Json.Nodes;
 
 
@@ -456,7 +456,7 @@ static void SingleAxisRecording()
 
 static void RecordingPersistence()
 {
-    string directory = Path.Combine(Path.GetTempPath(), $"EliteScriptStudio.Recordings.Verify.{Guid.NewGuid():N}");
+    string directory = Path.Combine(Path.GetTempPath(), $"AccessRelayStudio.Recordings.Verify.{Guid.NewGuid():N}");
     try
     {
         var store = new ProfileStore(directory);
@@ -766,7 +766,7 @@ static void RecordedRightStickPhases()
 
 static void LegacyRecordingMasks()
 {
-    string directory = Path.Combine(Path.GetTempPath(), $"EliteScriptStudio.LegacyMasks.Verify.{Guid.NewGuid():N}");
+    string directory = Path.Combine(Path.GetTempPath(), $"AccessRelayStudio.LegacyMasks.Verify.{Guid.NewGuid():N}");
     try
     {
         var store = new ProfileStore(directory);
@@ -817,7 +817,7 @@ static void LegacyRecordingMasks()
 
 static void Persistence()
 {
-    string directory = Path.Combine(Path.GetTempPath(), $"EliteScriptStudio.Verify.{Guid.NewGuid():N}");
+    string directory = Path.Combine(Path.GetTempPath(), $"AccessRelayStudio.Verify.{Guid.NewGuid():N}");
     string exported = Path.Combine(directory, "copy.json");
     try
     {

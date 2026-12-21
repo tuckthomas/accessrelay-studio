@@ -3,7 +3,7 @@ using System.Diagnostics;
 using System.Text;
 using NAudio.Wave;
 
-namespace EliteScriptStudio.Audio;
+namespace AccessRelayStudio.Audio;
 
 /// <summary>The optional pack owns its CPU runtime. Only bounded PCM and
 /// plain text cross the process boundary. No profile paths or command shell.</summary>

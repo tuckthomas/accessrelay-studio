@@ -1,7 +1,7 @@
 using System.Runtime.InteropServices;
-using EliteScriptStudio.Core;
+using AccessRelayStudio.Core;
 
-namespace EliteScriptStudio.Vision;
+namespace AccessRelayStudio.Vision;
 
 /// <summary>Exact nearest-neighbour crop with cached source indices. Does not change pixel policy.</summary>
 internal sealed class BgraCropResizer(int targetWidth, int targetHeight)

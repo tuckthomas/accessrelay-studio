@@ -1,7 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
-namespace EliteScriptStudio.Core;
+namespace AccessRelayStudio.Core;
 
 internal sealed class VoiceCommandStore(string directory)
 {

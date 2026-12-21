@@ -2,10 +2,10 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
-using EliteScriptStudio.Core;
-using EliteScriptStudio.RemotePlay;
+using AccessRelayStudio.Core;
+using AccessRelayStudio.RemotePlay;
 
-namespace EliteScriptStudio.Desktop;
+namespace AccessRelayStudio.Desktop;
 
 /// <summary>Test-only xHome signaling plus a second, local WebRTC peer. No network
 /// HTTP handler, user credential store, physical controller or microphone.</summary>

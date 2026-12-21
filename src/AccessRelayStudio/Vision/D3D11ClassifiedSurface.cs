@@ -1,10 +1,10 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
-using EliteScriptStudio.Core;
-using static EliteScriptStudio.RemotePlay.GStreamerNative;
-using static EliteScriptStudio.Vision.D3D11ComputeNative;
+using AccessRelayStudio.Core;
+using static AccessRelayStudio.RemotePlay.GStreamerNative;
+using static AccessRelayStudio.Vision.D3D11ComputeNative;
 
-namespace EliteScriptStudio.Vision;
+namespace AccessRelayStudio.Vision;
 
 // One slot owns its texture until the vision worker releases it. No borrowed GstBuffer
 // or mapped pointer survives the synchronous capture callback.

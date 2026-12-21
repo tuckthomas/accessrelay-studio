@@ -1,14 +1,16 @@
 using System.Diagnostics;
-using EliteScriptStudio.Diagnostics;
-using EliteScriptStudio.RemotePlay;
+using AccessRelayStudio.Diagnostics;
+using AccessRelayStudio.RemotePlay;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Automation.Peers;
+using Microsoft.UI.Xaml.Automation.Provider;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Windows.System;
 
-namespace EliteScriptStudio.Desktop;
+namespace AccessRelayStudio.Desktop;
 
 internal sealed record PlayerFeedbackActions(Func<Task<DiagnosticPreview>> Review, Action<string> Draft,
     Func<DiagnosticPreview, Task<string>> Save);
@@ -16,6 +18,7 @@ internal sealed record PlayerFeedbackActions(Func<Task<DiagnosticPreview>> Revie
 public sealed partial class DesktopXboxPlayer
 {
     internal DesktopNarration? Narration { private get; init; }
+    internal Func<Task>? ReconnectRequested { private get; init; }
     private enum Panel { Grip, Rail, Options, Settings, VideoChoices, Feedback, PosePrompt, PluginMenu }
     private Panel _panel, _returnPanelFromModal = Panel.PluginMenu;
     private XboxRemoteConnection? _connection;
@@ -24,7 +27,7 @@ public sealed partial class DesktopXboxPlayer
     private StudioRuntime? _runtime;
     private XboxOverlayNavigation? _navigation;
     private Func<bool, Task>? _changeController;
-    private bool _changingController, _settingsConnect;
+    private bool _changingController, _settingsConnect, _disconnected, _reconnecting;
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _refresh, _splashTimer;
     private long _splashStartedAt;
     private double _splashFillProgress = 0.08;
@@ -34,6 +37,9 @@ public sealed partial class DesktopXboxPlayer
     internal void Bind(XboxRemoteConnection connection, StudioRuntime? runtime, PlayerFeedbackActions? feedback,
         Func<XboxVideoPreferences, bool> saveVideo, Func<bool, Task> changeController)
     {
+        _disconnected = false;
+        _reconnecting = false;
+        DisconnectedModal.Visibility = Visibility.Collapsed;
         _connection = connection;
         _savedVideo = connection.Video;
         _saveVideo = saveVideo;
@@ -43,10 +49,36 @@ public sealed partial class DesktopXboxPlayer
         var dispatcher = DispatcherQueue;
         _navigation = new(command => dispatcher.TryEnqueue(() => OnController(command)));
         _runtime?.SetPlayerNavigation(_navigation);
+        ShowPanel(Panel.Grip);
         StartSplash();
         RefreshPluginMenuState();
         RefreshPlayerState();
         _refresh?.Start();
+    }
+
+    internal void ShowDisconnected(string? message)
+    {
+        if (_closing) return;
+        _reconnecting = false;
+        _disconnected = true;
+        Unbind();
+        DetachVideo();
+        _videoWidth = _videoHeight = 0;
+        _showRegions = _showPose = false;
+        SubjectBox.Visibility = FeedbackBox.Visibility = SignalBox.Visibility = PoseCanvas.Visibility = Visibility.Collapsed;
+        OverlayOn.Visibility = PoseOverlayOn.Visibility = Visibility.Collapsed;
+        OverlayText.Text = "Show boundary boxes";
+        PoseOverlayText.Text = "Show pose overlay";
+        SplashOverlay.Visibility = Visibility.Collapsed;
+        Rail.Visibility = Options.Visibility = Details.Visibility = PluginMenu.Visibility =
+            PoseModal.Visibility = ControllerPrompt.Visibility = StatusPanel.Visibility = Visibility.Collapsed;
+        DisconnectedMessage.Text = string.IsNullOrWhiteSpace(message)
+            ? "Xbox Remote Play ended unexpectedly. Choose Reconnect to start a new session."
+            : message;
+        ReconnectPlayer.IsEnabled = CloseDisconnected.IsEnabled = true;
+        DisconnectedModal.Visibility = Visibility.Visible;
+        LayoutPlayer();
+        if (_focused) ReconnectPlayer.Focus(FocusState.Keyboard);
     }
 
     private void Unbind()
@@ -74,7 +106,7 @@ public sealed partial class DesktopXboxPlayer
         foreach (var button in new[] { Grip, PluginButton, PluginQuickButton, PluginMenuClose, More, Guide, Dismiss, Sound, Expand, Overlays, PoseOverlays, Settings, Feedback,
             Disconnect, Return, Quieter, Louder, ResolutionPicker, RatePicker, DecoderPicker,
             Choice0, Choice1, Choice2, Choice3, Controller, ConnectController, Minimize, Stop, Draft, Save,
-            PoseModalCancel, PoseModalEnable })
+            PoseModalCancel, PoseModalEnable, CloseDisconnected, ReconnectPlayer })
         {
             button.Click += (_, _) => OnButton(button, _focused && button.FocusState != FocusState.Pointer);
             button.GotFocus += (_, _) =>
@@ -84,7 +116,7 @@ public sealed partial class DesktopXboxPlayer
                 Narration.Focus(string.IsNullOrWhiteSpace(name) ? button.Content as string ?? "" : name);
             };
         }
-        foreach (var element in new FrameworkElement[] { Rail, Options, Details, PluginMenu, StatusPanel, ControllerPrompt, PoseModalCard, SplashOverlay })
+        foreach (var element in new FrameworkElement[] { Rail, Options, Details, PluginMenu, StatusPanel, ControllerPrompt, PoseModalCard, DisconnectedModalCard, SplashOverlay })
             element.SizeChanged += (_, _) => QueueClip();
         PlayerRoot.PreviewKeyDown += (_, e) =>
         {
@@ -98,19 +130,21 @@ public sealed partial class DesktopXboxPlayer
     private void PlayerActivated(object sender, WindowActivatedEventArgs args)
         => SetPlayerFocus(args.WindowActivationState != WindowActivationState.Deactivated);
 
+    private bool HasActiveFlyout => (_quickFlyoutButtons ?? _pluginMenuRenderer?.ActiveFlyoutButtons) is { Count: > 0 };
+
     private void SetPlayerFocus(bool focused)
     {
         _focused = focused;
-        if (!focused)
+        if (!focused && !HasActiveFlyout)
         {
             Narration?.Interrupt();
             CancelDrag();
         }
-        _navigation?.SetView(_focused, _panel != Panel.Grip);
+        _navigation?.SetView(_focused || HasActiveFlyout, _panel != Panel.Grip);
         if (_focused) LayoutPlayer();
     }
 
-    private Button[] Buttons() => _panel switch
+    private Button[] Buttons() => _disconnected ? [CloseDisconnected, ReconnectPlayer] : _panel switch
     {
         Panel.Rail => [More, Guide, Grip, PluginButton, PluginQuickButton, ConnectController],
         Panel.Options => [Dismiss, Sound, Expand, Settings, Feedback, Disconnect],
@@ -134,9 +168,53 @@ public sealed partial class DesktopXboxPlayer
 
     private void OnController(PlayerCommand command)
     {
-        if (_closing || !_focused) return;
+        if (_closing || (!_focused && !HasActiveFlyout)) return;
+        if (command == PlayerCommand.ToggleGuide)
+        {
+            if (_panel == Panel.Grip)
+            {
+                ShowPanel(Panel.Rail, true, Guide);
+                HoverElementCenter(Guide);
+            }
+            else
+            {
+                _pluginMenuRenderer?.CollapseDropdowns();
+                CloseQuickChoiceDropdown();
+                ShowPanel(Panel.Grip, true);
+            }
+            return;
+        }
         if (command == PlayerCommand.Open) { ShowPanel(Panel.Rail, true); return; }
         if (_panel == Panel.Grip) return;
+
+        IReadOnlyList<Button>? flyoutButtons = _quickFlyoutButtons ?? _pluginMenuRenderer?.ActiveFlyoutButtons;
+        if (flyoutButtons is { Count: > 0 })
+        {
+            var enabledItems = flyoutButtons.Where(b => b.IsEnabled && b.Visibility == Visibility.Visible).ToArray();
+            var focusedItem = enabledItems.FirstOrDefault(b => b.FocusState != FocusState.Unfocused);
+            switch (command)
+            {
+                case PlayerCommand.Previous:
+                case PlayerCommand.Next:
+                    if (enabledItems.Length > 0)
+                    {
+                        int step = command == PlayerCommand.Next ? 1 : -1;
+                        int idx = focusedItem is null ? -1 : Array.IndexOf(enabledItems, focusedItem);
+                        enabledItems[idx < 0 ? 0 : (idx + step + enabledItems.Length) % enabledItems.Length].Focus(FocusState.Keyboard);
+                    }
+                    return;
+                case PlayerCommand.Select:
+                    if ((focusedItem ?? enabledItems.FirstOrDefault()) is { } pick) InvokeButton(pick);
+                    return;
+                case PlayerCommand.Back:
+                    Button? returnTrigger = _quickFlyoutButtons is not null ? PluginQuickButton : _pluginMenuRenderer?.ActiveFlyoutTrigger;
+                    CloseQuickChoiceDropdown();
+                    _pluginMenuRenderer?.CollapseDropdowns();
+                    returnTrigger?.Focus(FocusState.Keyboard);
+                    return;
+            }
+        }
+
         switch (command)
         {
             case PlayerCommand.Previous: MoveFocus(-1); break;
@@ -147,6 +225,12 @@ public sealed partial class DesktopXboxPlayer
                 else MoveFocus(1);
                 break;
         }
+    }
+
+    private static void InvokeButton(Button button)
+    {
+        if (FrameworkElementAutomationPeer.CreatePeerForElement(button) is IInvokeProvider invoker)
+            invoker.Invoke();
     }
 
     private void Back(bool keyboard)
@@ -184,7 +268,7 @@ public sealed partial class DesktopXboxPlayer
 
     private void ShowPanel(Panel next, bool keyboard = false, Button? target = null)
     {
-        if (_closing) return;
+        if (_closing || _disconnected) return;
         _panel = next;
         _navigation?.SetView(_focused, next != Panel.Grip);
         _notice++;
@@ -260,6 +344,26 @@ public sealed partial class DesktopXboxPlayer
             else if (button == PoseOverlays) TogglePoseOverlay(keyboard);
             else if (button == PoseModalCancel) Back(keyboard);
             else if (button == PoseModalEnable) await ConfirmEnablePoseAsync(keyboard);
+            else if (button == CloseDisconnected) CloseRequested?.Invoke();
+            else if (button == ReconnectPlayer)
+            {
+                if (_reconnecting || ReconnectRequested is not { } reconnect) return;
+                _reconnecting = true;
+                _disconnected = false;
+                DisconnectedModal.Visibility = Visibility.Collapsed;
+                ReconnectPlayer.IsEnabled = CloseDisconnected.IsEnabled = false;
+                StartSplash("Reconnecting to AccessRelay Remote Play…");
+                try { await reconnect(); }
+                catch (OperationCanceledException)
+                {
+                    if (!_closing && _connection is null) CloseRequested?.Invoke();
+                }
+                catch (Exception error)
+                {
+                    if (!_closing && _connection is null) ShowDisconnected(error.Message);
+                }
+                finally { _reconnecting = false; }
+            }
             else if (button == Settings) ShowPanel(Panel.Settings, keyboard);
             else if (button == Feedback) ShowPanel(Panel.Feedback, keyboard);
             else if (button == Disconnect) CloseRequested?.Invoke();
@@ -300,6 +404,7 @@ public sealed partial class DesktopXboxPlayer
                 if (button == Draft) feedback.Draft(report.Draft(report.Id, consent: true));
                 else if (button == Save) ShowNotice(await feedback.Save(report));
             }
+            else InvokeButton(button);
         }
         catch (Exception)
         {
@@ -349,7 +454,7 @@ public sealed partial class DesktopXboxPlayer
         if (widest > 0) Controller.Width = Math.Ceiling(widest);
     }
 
-    private void StartSplash()
+    private void StartSplash(string? initialStatus = null)
     {
         if (_closing || _connection?.VideoStarted == true)
         {
@@ -361,7 +466,7 @@ public sealed partial class DesktopXboxPlayer
         SplashOverlay.Opacity = 1;
         SplashOverlay.Visibility = Visibility.Visible;
         SplashProgressFill.Width = Math.Clamp(248 * _splashFillProgress, 12, 248);
-        SplashStatusText.Text = _connection?.Status ?? "Opening AccessRelay Remote Play…";
+        SplashStatusText.Text = _connection?.Status ?? initialStatus ?? "Opening AccessRelay Remote Play…";
         if (_splashTimer is null)
         {
             _splashTimer = DispatcherQueue.CreateTimer();
@@ -411,7 +516,7 @@ public sealed partial class DesktopXboxPlayer
         }
 
         SplashProgressFill.Width = Math.Clamp(248 * _splashFillProgress, 12, 248);
-        SplashStatusText.Text = _connection?.Status ?? "Connecting to Xbox…";
+        SplashStatusText.Text = _connection?.Status ?? (_reconnecting ? "Reconnecting to AccessRelay Remote Play…" : "Connecting to Xbox…");
     }
 
     private void UpdateFullScreen()

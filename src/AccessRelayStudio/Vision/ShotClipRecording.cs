@@ -2,9 +2,9 @@ using System.Buffers;
 using System.Diagnostics;
 using System.Text.Json;
 using System.Threading.Channels;
-using EliteScriptStudio.Core;
+using AccessRelayStudio.Core;
 
-namespace EliteScriptStudio.Vision;
+namespace AccessRelayStudio.Vision;
 
 // Input, OCR and capture producers never wait for encoding or file I/O. Only the encoder
 // worker owns the rolling window. The disk worker sees finished, immutable cuts.

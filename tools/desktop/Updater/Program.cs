@@ -3,7 +3,7 @@ using System.Diagnostics;
 using System.IO;
 using System.IO.Compression;
 using System.Threading;
-using EliteScriptStudio.Updates;
+using AccessRelayStudio.Updates;
 
 internal static class Program
 {

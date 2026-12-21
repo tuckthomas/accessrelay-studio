@@ -2,11 +2,11 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Speech.AudioFormat;
 using System.Speech.Recognition;
-using EliteScriptStudio.Core;
+using AccessRelayStudio.Core;
 using NAudio.CoreAudioApi;
 using NAudio.Wave;
 
-namespace EliteScriptStudio.Audio;
+namespace AccessRelayStudio.Audio;
 
 internal sealed record LocalSpeechEngine(string Id, string Name, string Culture);
 

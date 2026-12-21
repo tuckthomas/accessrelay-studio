@@ -2,7 +2,7 @@ using NAudio.Dsp;
 using NAudio.Wave;
 using System.Threading.Channels;
 
-namespace EliteScriptStudio.Audio;
+namespace AccessRelayStudio.Audio;
 
 internal sealed class VoiceSignal(VoiceSettings settings, int bufferMilliseconds = 60, int primeMilliseconds = 20) : ISampleProvider
 {

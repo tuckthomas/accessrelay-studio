@@ -4,9 +4,9 @@ using System.IO.Compression;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Threading.Channels;
-using EliteScriptStudio.Core;
+using AccessRelayStudio.Core;
 
-namespace EliteScriptStudio.Vision;
+namespace AccessRelayStudio.Vision;
 
 internal sealed record VisionDiagnosticStatus(bool IsRecording, bool IsFinalized, bool Failed,
     string DirectoryPath, long ObservedFrames, long StoredFrames, long DroppedFrames, string Message)

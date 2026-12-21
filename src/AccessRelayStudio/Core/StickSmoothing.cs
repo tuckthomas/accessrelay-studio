@@ -1,4 +1,4 @@
-namespace EliteScriptStudio.Core;
+namespace AccessRelayStudio.Core;
 
 public sealed record StickSmoothing(double LeftTimeConstantMs = 0, double RightTimeConstantMs = 0)
 {

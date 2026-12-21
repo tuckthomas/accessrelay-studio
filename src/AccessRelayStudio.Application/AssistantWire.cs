@@ -6,7 +6,7 @@ using System.Text.Json;
 using System.Runtime.InteropServices;
 using Microsoft.Win32.SafeHandles;
 
-namespace EliteScriptStudio.Application;
+namespace AccessRelayStudio.Application;
 
 public sealed record AssistantRequest(string Operation, JsonElement Arguments, int SchemaVersion = 1);
 public sealed record AssistantReply(bool Ok, JsonElement? Result, string? Code = null, string? Message = null, int SchemaVersion = 1);

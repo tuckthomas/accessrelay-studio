@@ -1,8 +1,8 @@
 using System.Diagnostics;
-using EliteScriptStudio.Core;
-using EliteScriptStudio.RemotePlay;
-using EliteScriptStudio.Vision;
-using static EliteScriptStudio.RemotePlay.GStreamerNative;
+using AccessRelayStudio.Core;
+using AccessRelayStudio.RemotePlay;
+using AccessRelayStudio.Vision;
+using static AccessRelayStudio.RemotePlay.GStreamerNative;
 
 internal static class XboxTextureChecks
 {

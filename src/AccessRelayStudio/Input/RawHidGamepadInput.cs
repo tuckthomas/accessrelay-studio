@@ -1,8 +1,8 @@
 using System.Runtime.InteropServices;
-using EliteScriptStudio.Core;
+using AccessRelayStudio.Core;
 using Microsoft.Win32.SafeHandles;
 
-namespace EliteScriptStudio.Input;
+namespace AccessRelayStudio.Input;
 
 /// <summary>Reads a physical Xbox HID gamepad interface directly over USB/HID for background isolation.</summary>
 internal sealed class RawHidGamepadInput : IDisposable

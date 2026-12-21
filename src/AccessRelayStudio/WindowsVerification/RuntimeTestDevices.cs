@@ -1,8 +1,8 @@
-using EliteScriptStudio.Core;
+using AccessRelayStudio.Core;
 
 // These fake devices implement the actual runtime library contracts. Tests use the
 // same compiled StudioRuntime, engine, arbiter and timers as the application.
-namespace EliteScriptStudio.Input
+namespace AccessRelayStudio.Input
 {
     internal sealed class FakeControllerInput : IControllerInput
     {
@@ -48,7 +48,7 @@ namespace EliteScriptStudio.Input
     }
 }
 
-namespace EliteScriptStudio.Output
+namespace AccessRelayStudio.Output
 {
     internal sealed class FakeControllerOutput : IControllerOutput
     {

@@ -1,6 +1,6 @@
 using System.Diagnostics;
 
-namespace EliteScriptStudio.RemotePlay;
+namespace AccessRelayStudio.RemotePlay;
 
 // Only attached for a local benchmark trace. Decode callbacks record numeric
 // intervals in fixed storage. They never serialize data or call the dispatcher.

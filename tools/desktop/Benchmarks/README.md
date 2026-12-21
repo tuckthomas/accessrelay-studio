@@ -29,7 +29,7 @@ $profiles = Join-Path $fixture 'ControllerProfiles'
 if (Test-Path -LiteralPath $fixture) { throw 'Pick a fresh fixture for setup.' }
 New-Item -ItemType Directory -Path $profiles | Out-Null
 Copy-Item -LiteralPath "$release/InstalledPacks" -Destination "$fixture/GamePacks" -Recurse
-Get-ChildItem "$env:LOCALAPPDATA/EliteScriptStudio/Profiles" -File |
+Get-ChildItem "$env:LOCALAPPDATA/AccessRelayStudio/Profiles" -File |
   Where-Object Name -Match '^[a-f0-9]{32}\.json$|^active-macro-profile\.txt$|^stick-deadzones\.json$' |
   Copy-Item -Destination $profiles
 dotnet build tools/desktop/Benchmarks -c Release

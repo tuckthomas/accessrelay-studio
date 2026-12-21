@@ -1,4 +1,4 @@
-namespace EliteScriptStudio.RemotePlay;
+namespace AccessRelayStudio.RemotePlay;
 
 internal interface IXboxPlayback
 {

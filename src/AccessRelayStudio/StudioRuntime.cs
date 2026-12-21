@@ -1,11 +1,11 @@
 using System.Diagnostics;
 using System.Buffers;
-using EliteScriptStudio.Core;
-using EliteScriptStudio.Input;
-using EliteScriptStudio.Output;
-using EliteScriptStudio.RemotePlay;
+using AccessRelayStudio.Core;
+using AccessRelayStudio.Input;
+using AccessRelayStudio.Output;
+using AccessRelayStudio.RemotePlay;
 
-namespace EliteScriptStudio;
+namespace AccessRelayStudio;
 
 internal sealed record RuntimeSample(ControllerSample Input, ControllerState Output, bool OutputActive,
     string OutputStatus, MacroStatus Macro, double MeanPollMs, double P95PollMs, double P99PollMs,

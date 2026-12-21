@@ -1,9 +1,9 @@
 using System.Buffers;
 using System.Security.Cryptography;
 using System.Text.Json;
-using EliteScriptStudio.Core;
+using AccessRelayStudio.Core;
 
-namespace EliteScriptStudio.Vision;
+namespace AccessRelayStudio.Vision;
 
 internal sealed record VisionModelLibraryEntry(string ManifestPath, string DisplayName, string ModelVersion,
     string AnimationProfile, string CameraConfiguration, bool IsCompatible, bool EvidenceAccepted, string Status);

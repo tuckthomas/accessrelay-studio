@@ -2,7 +2,7 @@ using System.Reflection;
 using System.Runtime.Loader;
 using System.Security.Cryptography;
 
-namespace EliteScriptStudio.Core;
+namespace AccessRelayStudio.Core;
 
 /// <summary>Loads checked, installed extensions. Native/.NET plugins are trusted code, not a sandbox.</summary>
 internal sealed class InstalledGamePlugins(string directory, Func<string, string?> dataDirectory)

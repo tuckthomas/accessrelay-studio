@@ -1,8 +1,8 @@
 using System.Text.Json.Nodes;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
-using EliteScriptStudio.Core;
-using EliteScriptStudio.Vision;
+using AccessRelayStudio.Core;
+using AccessRelayStudio.Vision;
 
 internal static class PerformanceVerification
 {

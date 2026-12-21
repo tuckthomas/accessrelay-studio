@@ -1,10 +1,10 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
-using EliteScriptStudio.Core;
-using EliteScriptStudio.RemotePlay;
-using static EliteScriptStudio.RemotePlay.GStreamerNative;
+using AccessRelayStudio.Core;
+using AccessRelayStudio.RemotePlay;
+using static AccessRelayStudio.RemotePlay.GStreamerNative;
 
-namespace EliteScriptStudio.Desktop;
+namespace AccessRelayStudio.Desktop;
 
 // Synthetic test media for the offline host and the isolated compilation experiment.
 internal sealed class LocalPlaybackSender : IDisposable

@@ -5,7 +5,7 @@ using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
 
-namespace EliteScriptStudio.RemotePlay;
+namespace AccessRelayStudio.RemotePlay;
 
 internal sealed class XboxHomeService(HttpClient http, Uri region, string bearer, Func<CancellationToken, Task<string>> transferToken,
     XboxVideoPreferences? video = null)

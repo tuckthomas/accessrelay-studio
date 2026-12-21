@@ -1,4 +1,4 @@
-namespace EliteScriptStudio.Vision;
+namespace AccessRelayStudio.Vision;
 
 // All times share the local Stopwatch clock. The marker is the last RTP
 // packet of the picture at the jitter buffer, not the remote render time.

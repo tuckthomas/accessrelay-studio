@@ -1,4 +1,4 @@
-namespace EliteScriptStudio.Audio;
+namespace AccessRelayStudio.Audio;
 
 public sealed record VoiceEffects
 {

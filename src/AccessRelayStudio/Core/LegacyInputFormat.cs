@@ -1,6 +1,6 @@
 using System.Text;
 
-namespace EliteScriptStudio.Core;
+namespace AccessRelayStudio.Core;
 
 // Persisted version 1-5 names and public signatures are also used by previously installed
 // extensions. They decode saved inputs only. New controller profiles have no timing table.

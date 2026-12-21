@@ -1,6 +1,6 @@
 using System.Text.Json;
 
-namespace EliteScriptStudio.Core;
+namespace AccessRelayStudio.Core;
 
 /// <summary>Game-owned configuration consumed by host-owned capture and scheduling.</summary>
 public interface IVisionCaptureProfile : ITrainingCaptureProfile

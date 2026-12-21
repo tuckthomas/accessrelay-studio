@@ -1,6 +1,6 @@
 using System.Runtime.InteropServices;
 
-namespace EliteScriptStudio.Vision;
+namespace AccessRelayStudio.Vision;
 
 /// <summary>NVIDIA driver API only: no CUDA toolkit compiler or custom native DLL.
 /// All allocations belong to CUDA device 0's retained primary context, also used by ORT.</summary>

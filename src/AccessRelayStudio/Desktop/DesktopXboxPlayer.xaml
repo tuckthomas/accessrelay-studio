@@ -1,7 +1,7 @@
-<Window x:Class="EliteScriptStudio.Desktop.DesktopXboxPlayer"
+<Window x:Class="AccessRelayStudio.Desktop.DesktopXboxPlayer"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        xmlns:local="using:EliteScriptStudio.Desktop"
+        xmlns:local="using:AccessRelayStudio.Desktop"
         Title="AccessRelay Remote Play">
     <Grid x:Name="PlayerRoot" RequestedTheme="Dark" Background="Black">
         <Grid.Resources>
@@ -474,6 +474,26 @@
                         <local:PlayerOverlayButton x:Name="PoseModalEnable" Style="{StaticResource OptionButton}"
                                 Background="{ThemeResource PlayerActionBrush}" Content="Enable pose detection"
                                 AutomationProperties.Name="Enable pose detection"/>
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+        </Grid>
+        <Grid x:Name="DisconnectedModal" Background="{ThemeResource PlayerModalBackdropBrush}" Visibility="Collapsed">
+            <Border x:Name="DisconnectedModalCard" Background="{ThemeResource RailBrush}" BorderBrush="{ThemeResource OptionBrush}"
+                    BorderThickness="1" CornerRadius="12" Padding="20" MaxWidth="420" Margin="20"
+                    HorizontalAlignment="Center" VerticalAlignment="Center">
+                <StackPanel Spacing="14">
+                    <TextBlock Text="Remote Play disconnected" Style="{StaticResource PanelHeading}"
+                               Foreground="{ThemeResource PlayerInk}"/>
+                    <TextBlock x:Name="DisconnectedMessage" Text="Xbox Remote Play ended unexpectedly."
+                               TextWrapping="Wrap" FontSize="14" Foreground="{ThemeResource PlayerInk}"
+                               AutomationProperties.LiveSetting="Polite"/>
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
+                        <local:PlayerOverlayButton x:Name="CloseDisconnected" Style="{StaticResource OptionButton}" Content="Close"
+                                AutomationProperties.Name="Close player"/>
+                        <local:PlayerOverlayButton x:Name="ReconnectPlayer" Style="{StaticResource OptionButton}"
+                                Background="{ThemeResource PlayerActionBrush}" Content="Reconnect"
+                                AutomationProperties.Name="Reconnect to Xbox"/>
                     </StackPanel>
                 </StackPanel>
             </Border>

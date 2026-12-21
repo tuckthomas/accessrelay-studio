@@ -3,7 +3,7 @@ using System.Globalization;
 using System.IO;
 using System.Text;
 
-namespace EliteScriptStudio.Core;
+namespace AccessRelayStudio.Core;
 
 /// <summary>Lua is the editable source; raw capture values live inside that source.</summary>
 public static class RecordedLua

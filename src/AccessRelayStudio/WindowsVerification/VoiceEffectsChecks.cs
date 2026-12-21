@@ -1,5 +1,5 @@
 using System.Text.Json;
-using EliteScriptStudio.Audio;
+using AccessRelayStudio.Audio;
 
 internal static class VoiceEffectsChecks
 {

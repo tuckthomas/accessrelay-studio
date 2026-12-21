@@ -1,7 +1,7 @@
 using System.Diagnostics;
 using System.IO.Compression;
-using EliteScriptStudio.Core;
-using EliteScriptStudio.Updates;
+using AccessRelayStudio.Core;
+using AccessRelayStudio.Updates;
 using static Program;
 
 internal static class TransactionChecks

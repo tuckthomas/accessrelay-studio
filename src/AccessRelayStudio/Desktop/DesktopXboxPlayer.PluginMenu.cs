@@ -1,6 +1,6 @@
 using System.Runtime.InteropServices;
 using System.Text.Json;
-using EliteScriptStudio.Core;
+using AccessRelayStudio.Core;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
@@ -10,7 +10,7 @@ using Microsoft.UI.Xaml.Media;
 using Windows.Foundation;
 using Windows.Graphics;
 
-namespace EliteScriptStudio.Desktop;
+namespace AccessRelayStudio.Desktop;
 
 public sealed partial class DesktopXboxPlayer
 {
@@ -21,6 +21,7 @@ public sealed partial class DesktopXboxPlayer
     private (PointInt32 Cursor, bool Moved)? _pluginDrag;
     private Button? _pluginDragSource;
     private Flyout? _quickFlyout;
+    private IReadOnlyList<Button>? _quickFlyoutButtons;
     private int _pluginDragButton;
     private bool _pluginUndocked, _suppressPluginClick, _suppressQuickClick, _dockPreviewActive;
     private string _pluginIconGeometry = "";
@@ -94,7 +95,8 @@ public sealed partial class DesktopXboxPlayer
             ink,
             ApplyPluginControlFromMenuAsync,
             f => _quickFlyout = f,
-            ShowNotice);
+            ShowNotice,
+            buttons => _quickFlyoutButtons = buttons);
         _quickFlyout = flyout;
         flyout.ShowAt(PluginQuickButton);
     }
@@ -379,6 +381,9 @@ public sealed partial class DesktopXboxPlayer
     private void DisposePluginMenu()
     {
         CancelPluginDrag();
+        CloseQuickChoiceDropdown();
+        _pluginMenuRenderer?.CollapseDropdowns();
+        _pluginUndocked = false;
         SetDockPreview(false);
         if (_floatingPlugin is { } floating)
         {
@@ -387,6 +392,32 @@ public sealed partial class DesktopXboxPlayer
         }
     }
 
+    private void CloseQuickChoiceDropdown()
+    {
+        _quickFlyout?.Hide();
+        _quickFlyout = null;
+        _quickFlyoutButtons = null;
+    }
+
+    private void HoverElementCenter(FrameworkElement element)
+    {
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (_closing || !_focused || PlayerRoot.XamlRoot is not { } root ||
+                element.Visibility != Visibility.Visible || element.ActualWidth <= 0 || element.ActualHeight <= 0)
+                return;
+            double scale = root.RasterizationScale;
+            Point center = element.TransformToVisual(PlayerRoot).TransformPoint(
+                new Point(element.ActualWidth * 0.5, element.ActualHeight * 0.5));
+            var screen = new PointInt32((int)Math.Round(center.X * scale), (int)Math.Round(center.Y * scale));
+            if (ClientToScreen(_frame, ref screen))
+                SetCursorPos(screen.X, screen.Y);
+        });
+    }
+
     [DllImport("user32.dll")]
     private static extern bool ClientToScreen(nint hwnd, ref PointInt32 point);
+
+    [DllImport("user32.dll")]
+    private static extern bool SetCursorPos(int x, int y);
 }

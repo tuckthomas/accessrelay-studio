@@ -1,7 +1,7 @@
 using System.Buffers.Binary;
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using EliteScriptStudio.Desktop;
+using AccessRelayStudio.Desktop;
 
 if (args is ["--rollback-account", var previousFolder, var currentFolder, var rollbackFixture])
 {

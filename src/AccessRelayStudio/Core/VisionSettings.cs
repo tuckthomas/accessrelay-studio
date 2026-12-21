@@ -2,7 +2,7 @@ using System.IO;
 using System.Text.Json.Serialization;
 using System.Text.Json;
 
-namespace EliteScriptStudio.Core;
+namespace AccessRelayStudio.Core;
 
 public enum VisionExecutionProvider { Cpu, Cuda }
 public enum VisionPreprocessingBackend { Cpu, D3D11Cuda }

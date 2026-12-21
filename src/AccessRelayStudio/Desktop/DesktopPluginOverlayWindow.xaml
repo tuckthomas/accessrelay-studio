@@ -1,7 +1,7 @@
-<Window x:Class="EliteScriptStudio.Desktop.DesktopPluginOverlayWindow"
+<Window x:Class="AccessRelayStudio.Desktop.DesktopPluginOverlayWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        xmlns:local="using:EliteScriptStudio.Desktop"
+        xmlns:local="using:AccessRelayStudio.Desktop"
         Title="Plugin Overlay">
     <Grid x:Name="OverlayRoot" RequestedTheme="Dark" Background="Transparent">
         <Grid.Resources>

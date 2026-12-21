@@ -1,7 +1,7 @@
 using System.Diagnostics;
-using EliteScriptStudio.RemotePlay;
-using EliteScriptStudio.Vision;
-using static EliteScriptStudio.RemotePlay.GStreamerNative;
+using AccessRelayStudio.RemotePlay;
+using AccessRelayStudio.Vision;
+using static AccessRelayStudio.RemotePlay.GStreamerNative;
 
 internal static class XboxColorConversionBenchmark
 {

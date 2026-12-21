@@ -1,8 +1,8 @@
 using System.Diagnostics;
 using System.IO.Compression;
 using System.Text.Json;
-using EliteScriptStudio.Core;
-using EliteScriptStudio.Vision;
+using AccessRelayStudio.Core;
+using AccessRelayStudio.Vision;
 
 // No capture session, device, window or network. Only synthetic samples or saved BGRA input.
 internal static class ShotClipChecks

@@ -1,6 +1,6 @@
 using System.ComponentModel;
 using System.Text.Json;
-using EliteScriptStudio.Application;
+using AccessRelayStudio.Application;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 

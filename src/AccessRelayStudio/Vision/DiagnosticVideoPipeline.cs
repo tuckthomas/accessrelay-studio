@@ -1,9 +1,9 @@
 using System.Buffers;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
-using static EliteScriptStudio.RemotePlay.GStreamerNative;
+using static AccessRelayStudio.RemotePlay.GStreamerNative;
 
-namespace EliteScriptStudio.Vision;
+namespace AccessRelayStudio.Vision;
 
 // Used only by the background diagnostic workers. Each encoded buffer is a self-contained
 // IDR with headers, so every cut can start on its first captured frame, even during a pan.

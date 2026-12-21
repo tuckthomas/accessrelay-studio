@@ -3,9 +3,9 @@ using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using EliteScriptStudio.Core;
+using AccessRelayStudio.Core;
 
-namespace EliteScriptStudio.Vision;
+namespace AccessRelayStudio.Vision;
 
 internal readonly record struct VisionLatencyStatistics(int Samples, double? LatestMs, double? P50Ms,
     double? P95Ms, double? P99Ms, double? MaximumMs);

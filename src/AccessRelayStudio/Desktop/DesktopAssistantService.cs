@@ -1,11 +1,11 @@
 using System.Text.Json;
-using EliteScriptStudio.Application;
-using EliteScriptStudio.Core;
+using AccessRelayStudio.Application;
+using AccessRelayStudio.Core;
 using Microsoft.UI;
 using Microsoft.UI.Dispatching;
 using Microsoft.Windows.Storage.Pickers;
 
-namespace EliteScriptStudio.Desktop;
+namespace AccessRelayStudio.Desktop;
 
 /// <summary>UI ownership and native pickers only. Shared application services own assistant use cases.</summary>
 internal sealed class DesktopAssistantService : IStudioApplicationContext, IAsyncDisposable

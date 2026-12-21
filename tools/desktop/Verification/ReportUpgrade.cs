@@ -25,7 +25,7 @@ internal static class ReportUpgrade
     }
 
     private static object Create(Assembly build, string name, object input) =>
-        build.GetType("EliteScriptStudio.Diagnostics." + name, throwOnError: true)!
+        build.GetType("AccessRelayStudio.Diagnostics." + name, throwOnError: true)!
             .GetConstructors(Flags).Single().Invoke([input]);
     private static object? Call(object instance, string name, params object[] args) =>
         instance.GetType().GetMethod(name, Flags)!.Invoke(instance, args);

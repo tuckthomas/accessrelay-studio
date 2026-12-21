@@ -5,7 +5,7 @@ using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 
-namespace EliteScriptStudio.Updates;
+namespace AccessRelayStudio.Updates;
 
 // Only the opted-in developer installation uses the official GitHub CLI.
 // Use an absolute path and the CLI's own authentication, never a shell, PATH

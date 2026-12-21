@@ -1,6 +1,6 @@
 using System.Collections.Immutable;
 
-namespace EliteScriptStudio.Core;
+namespace AccessRelayStudio.Core;
 
 public enum CoPilotAxisOwner { Primary, Companion, Strongest }
 public enum CoPilotButtonOwner { Shared, Primary, Companion }

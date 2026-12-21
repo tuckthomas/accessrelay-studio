@@ -1,6 +1,6 @@
 using System.Text.Json;
-using EliteScriptStudio.Application;
-using EliteScriptStudio.Core;
+using AccessRelayStudio.Application;
+using AccessRelayStudio.Core;
 
 var clock = new TestClock();
 using var access = new AssistantSession(clock);

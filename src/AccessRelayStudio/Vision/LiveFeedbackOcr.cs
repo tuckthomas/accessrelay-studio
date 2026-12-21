@@ -1,7 +1,7 @@
 using System.Diagnostics;
-using EliteScriptStudio.Core;
+using AccessRelayStudio.Core;
 
-namespace EliteScriptStudio.Vision;
+namespace AccessRelayStudio.Vision;
 
 internal sealed class LiveFeedbackOcr(IVisionFeedbackSession? policy,
     Action<IVisionFeedbackSession, VisionActionReceipt, object?, long, double, string?> onFeedback,

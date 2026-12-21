@@ -1,4 +1,4 @@
-namespace EliteScriptStudio.RemotePlay;
+namespace AccessRelayStudio.RemotePlay;
 
 // Only this fixed category crosses the player boundary into a report.
 // Exception messages and native transport details stay out of the report.

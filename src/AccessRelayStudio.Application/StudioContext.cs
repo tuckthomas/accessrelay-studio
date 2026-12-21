@@ -2,9 +2,9 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
-using EliteScriptStudio.Core;
+using AccessRelayStudio.Core;
 
-namespace EliteScriptStudio.Application;
+namespace AccessRelayStudio.Application;
 
 public sealed record StudioContextToken(Guid InstanceId, Guid ProfileId, long Revision, string ProfileSha256, long InputGeneration);
 public sealed record StudioRuntimeFacts(bool ControllerConnected, bool OutputActive, bool ScriptsEnabled,

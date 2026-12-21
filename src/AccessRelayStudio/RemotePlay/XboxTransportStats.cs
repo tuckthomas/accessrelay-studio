@@ -2,10 +2,10 @@ using System.Diagnostics;
 using System.Net;
 using System.Net.NetworkInformation;
 using System.Runtime.InteropServices;
-using EliteScriptStudio.Core;
-using static EliteScriptStudio.RemotePlay.GStreamerNative;
+using AccessRelayStudio.Core;
+using static AccessRelayStudio.RemotePlay.GStreamerNative;
 
-namespace EliteScriptStudio.RemotePlay;
+namespace AccessRelayStudio.RemotePlay;
 
 internal sealed record XboxTransportStats(long Timestamp, double? RttMs, double? JitterMs, double? DecodeMs,
     double? DecodedFps, int Width, int Height, double? JitterBufferMs, long? PacketsLost, long? FramesDropped, double? PacketLossPercent, string? RttSource)

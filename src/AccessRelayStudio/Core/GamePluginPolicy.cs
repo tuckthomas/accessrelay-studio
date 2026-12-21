@@ -1,6 +1,6 @@
 using System.Text.Json;
 
-namespace EliteScriptStudio.Core;
+namespace AccessRelayStudio.Core;
 
 /// <summary>One session per active predictor. Only the host owns capture, inference and controller output.</summary>
 public interface IVisionFeedbackSession

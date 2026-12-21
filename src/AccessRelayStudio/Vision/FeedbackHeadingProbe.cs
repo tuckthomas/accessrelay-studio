@@ -1,6 +1,6 @@
-using EliteScriptStudio.Core;
+using AccessRelayStudio.Core;
 
-namespace EliteScriptStudio.Vision;
+namespace AccessRelayStudio.Vision;
 
 // Compare the ink edges of a recognized heading. A small crop can observe the HUD
 // wipe between two slower ONNX reads, even when the next grade and distance repeat.

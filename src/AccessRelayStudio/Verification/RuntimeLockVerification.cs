@@ -1,4 +1,4 @@
-using EliteScriptStudio.Core;
+using AccessRelayStudio.Core;
 using System.Runtime.CompilerServices;
 
 internal static class RuntimeLockVerification

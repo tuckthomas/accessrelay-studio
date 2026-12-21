@@ -2,8 +2,8 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text.Json;
-using EliteScriptStudio.Core;
-using EliteScriptStudio.Vision;
+using AccessRelayStudio.Core;
+using AccessRelayStudio.Vision;
 using Microsoft.ML.OnnxRuntime;
 
 internal static class RecordedWindowProbe

@@ -1,4 +1,4 @@
-namespace EliteScriptStudio.Core;
+namespace AccessRelayStudio.Core;
 
 public readonly record struct ControllerState(
     ushort Buttons, byte LeftTrigger, byte RightTrigger,

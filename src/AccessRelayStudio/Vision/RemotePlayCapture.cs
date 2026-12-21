@@ -6,7 +6,7 @@ using Windows.Graphics.Capture;
 using Windows.Graphics.DirectX;
 using Windows.Foundation.Metadata;
 
-namespace EliteScriptStudio.Vision;
+namespace AccessRelayStudio.Vision;
 
 internal sealed record CaptureSource(nint Hwnd, string Title, uint ProcessId)
 {

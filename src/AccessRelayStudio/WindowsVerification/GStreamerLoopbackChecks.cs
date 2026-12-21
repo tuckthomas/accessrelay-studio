@@ -1,12 +1,12 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
-using EliteScriptStudio;
-using EliteScriptStudio.Core;
-using EliteScriptStudio.Input;
-using EliteScriptStudio.RemotePlay;
-using EliteScriptStudio.Vision;
-using static EliteScriptStudio.RemotePlay.GStreamerNative;
+using AccessRelayStudio;
+using AccessRelayStudio.Core;
+using AccessRelayStudio.Input;
+using AccessRelayStudio.RemotePlay;
+using AccessRelayStudio.Vision;
+using static AccessRelayStudio.RemotePlay.GStreamerNative;
 
 internal static class GStreamerLoopbackChecks
 {

@@ -1,7 +1,7 @@
 using System.Collections.Immutable;
-using EliteScriptStudio.Core;
+using AccessRelayStudio.Core;
 
-namespace EliteScriptStudio.Application;
+namespace AccessRelayStudio.Application;
 
 public sealed record SimulationEvent(int TimeMs, ControllerState Input, PaddleButtons Paddles = PaddleButtons.None, bool Connected = true);
 public sealed record LuaSimulationRequest(string Source, ControlId Trigger = ControlId.A, int DurationMs = 1000, SimulationEvent[]? Events = null);

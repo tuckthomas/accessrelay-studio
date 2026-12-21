@@ -1,5 +1,5 @@
 using System.Text.Json;
-using EliteScriptStudio.Diagnostics;
+using AccessRelayStudio.Diagnostics;
 
 internal static class DiagnosticReportChecks
 {

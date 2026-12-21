@@ -1,9 +1,9 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
-using EliteScriptStudio.Core;
+using AccessRelayStudio.Core;
 using Microsoft.Win32.SafeHandles;
 
-namespace EliteScriptStudio;
+namespace AccessRelayStudio;
 
 /// <summary>Windows high-resolution one-shot timer. It improves the wait source, not the
 /// scheduling guarantee; the arbiter still checks actual QPC lateness before releasing.</summary>

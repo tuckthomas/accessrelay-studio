@@ -1,6 +1,6 @@
 using System.Collections.Immutable;
 
-namespace EliteScriptStudio.Core;
+namespace AccessRelayStudio.Core;
 
 /// <summary>Personalized local spectral templates, not a universal phoneme or dysarthria model.</summary>
 public sealed record AcousticTemplate(int Version, int DurationMs, ImmutableArray<ImmutableArray<float>> Frames)

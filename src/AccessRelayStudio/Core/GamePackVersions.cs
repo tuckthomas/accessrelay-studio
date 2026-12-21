@@ -1,7 +1,7 @@
 using System.Globalization;
 using System.Numerics;
 
-namespace EliteScriptStudio.Core;
+namespace AccessRelayStudio.Core;
 
 internal static class GamePackVersions
 {

@@ -5,9 +5,9 @@ using System.IO;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
-using static EliteScriptStudio.Updates.DevelopmentChannel;
+using static AccessRelayStudio.Updates.DevelopmentChannel;
 
-namespace EliteScriptStudio.Updates;
+namespace AccessRelayStudio.Updates;
 
 internal sealed class MainBuild
 {

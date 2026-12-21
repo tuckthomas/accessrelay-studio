@@ -1,6 +1,6 @@
 using System.Runtime.InteropServices;
 
-namespace EliteScriptStudio.RemotePlay;
+namespace AccessRelayStudio.RemotePlay;
 
 // Read only on the session worker while the sink still owns the swap chain.
 // Keep the raw DXGI counters separate from GStreamer's count of rendered buffers.

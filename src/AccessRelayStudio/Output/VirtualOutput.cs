@@ -1,8 +1,8 @@
 using System.Runtime.InteropServices;
-using EliteScriptStudio.Audio;
-using EliteScriptStudio.Core;
+using AccessRelayStudio.Audio;
+using AccessRelayStudio.Core;
 
-namespace EliteScriptStudio.Output;
+namespace AccessRelayStudio.Output;
 
 public static class VirtualOutput
 {

@@ -1,6 +1,6 @@
 using System.Diagnostics;
 using System.Text.Json;
-using EliteScriptStudio.Desktop;
+using AccessRelayStudio.Desktop;
 using Microsoft.UI;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Windowing;
@@ -10,7 +10,7 @@ using Microsoft.UI.Xaml.Media;
 using Microsoft.Web.WebView2.Core;
 using Windows.Graphics;
 
-namespace EliteScriptStudio.Desktop;
+namespace AccessRelayStudio.Desktop;
 
 /// <summary>A movable view of the owner's session. Owns no capture, inference or controller worker.</summary>
 internal sealed class DesktopGameplayWindow : Window

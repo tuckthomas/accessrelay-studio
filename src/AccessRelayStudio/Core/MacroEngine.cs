@@ -1,4 +1,4 @@
-namespace EliteScriptStudio.Core;
+namespace AccessRelayStudio.Core;
 
 public readonly record struct MacroStatus(
     ScriptKind Script, ControlId? Control, bool LateMiss, int PhaseIndex,

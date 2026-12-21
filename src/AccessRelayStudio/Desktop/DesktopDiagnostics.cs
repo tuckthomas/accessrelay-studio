@@ -1,12 +1,12 @@
 using System.Diagnostics;
 using System.Text.Json;
-using EliteScriptStudio.Desktop;
-using EliteScriptStudio.Diagnostics;
+using AccessRelayStudio.Desktop;
+using AccessRelayStudio.Diagnostics;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.Windows.Storage.Pickers;
 
-namespace EliteScriptStudio;
+namespace AccessRelayStudio;
 
 public sealed partial class DesktopWindow
 {

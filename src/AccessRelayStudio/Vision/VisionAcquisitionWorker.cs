@@ -1,7 +1,7 @@
 using System.Buffers;
-using EliteScriptStudio.Core;
+using AccessRelayStudio.Core;
 
-namespace EliteScriptStudio.Vision;
+namespace AccessRelayStudio.Vision;
 
 /// <summary>One in-flight setup analysis. Raw recording never waits for OCR/pose inference.</summary>
 internal sealed class VisionAcquisitionWorker(IVisionRegionTracker tracker, CancellationToken stopping = default) : IDisposable

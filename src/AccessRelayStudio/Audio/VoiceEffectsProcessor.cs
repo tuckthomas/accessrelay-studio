@@ -1,6 +1,6 @@
 using NAudio.Dsp;
 
-namespace EliteScriptStudio.Audio;
+namespace AccessRelayStudio.Audio;
 
 /// <summary>Stateful mono DSP, owned exclusively by the audio render thread.</summary>
 internal sealed class VoiceEffectsProcessor

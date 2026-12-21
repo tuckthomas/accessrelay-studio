@@ -3,7 +3,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
-namespace EliteScriptStudio.Core;
+namespace AccessRelayStudio.Core;
 
 public sealed class ProfileStore
 {
@@ -39,7 +39,7 @@ public sealed class ProfileStore
     public ProfileStore(string? directory = null)
     {
         DirectoryPath = Path.GetFullPath(directory ?? Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "EliteScriptStudio", "Profiles"));
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AccessRelayStudio", "Profiles"));
     }
 
     public string DirectoryPath { get; }

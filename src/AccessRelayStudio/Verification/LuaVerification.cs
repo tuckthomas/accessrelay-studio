@@ -1,7 +1,7 @@
 using System.Collections.Immutable;
 using System.Diagnostics;
 using System.Text.Json.Nodes;
-using EliteScriptStudio.Core;
+using AccessRelayStudio.Core;
 
 internal static class LuaVerification
 {

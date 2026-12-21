@@ -1,4 +1,4 @@
-namespace EliteScriptStudio.Desktop;
+namespace AccessRelayStudio.Desktop;
 
 // One timer and at most one in-flight request per feed. Runs on the window dispatcher.
 // Delays are passive, so a closed, busy or offline workspace never spins or blocks input.

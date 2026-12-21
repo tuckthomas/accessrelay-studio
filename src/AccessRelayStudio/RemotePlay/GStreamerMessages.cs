@@ -1,6 +1,6 @@
 using System.Text.Json.Serialization;
 
-namespace EliteScriptStudio.RemotePlay;
+namespace AccessRelayStudio.RemotePlay;
 
 // The control channel and the nested JSON strings have fixed wire shapes.
 // Keep them statically discoverable in the trimmed local player as well.

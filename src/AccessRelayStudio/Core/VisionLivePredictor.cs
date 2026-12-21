@@ -1,6 +1,6 @@
 using System.Text.Json;
 
-namespace EliteScriptStudio.Core;
+namespace AccessRelayStudio.Core;
 
 public enum VisionActionKind { ButtonRelease, RightStickStroke }
 public enum StickDirection { LeftUp, LeftDown, LeftLeft, LeftRight, RightUp, RightDown, RightLeft, RightRight }

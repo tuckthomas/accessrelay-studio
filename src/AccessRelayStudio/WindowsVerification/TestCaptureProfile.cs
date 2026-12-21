@@ -1,5 +1,5 @@
 using System.Text.Json;
-using EliteScriptStudio.Core;
+using AccessRelayStudio.Core;
 
 /// <summary>Game-independent recorder fixture; contains no game policy.</summary>
 internal sealed class TestCaptureProfile : IVisionCaptureProfile

@@ -3,9 +3,9 @@ using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
-using EliteScriptStudio.Core;
-using EliteScriptStudio.Desktop;
-using EliteScriptStudio.Updates;
+using AccessRelayStudio.Core;
+using AccessRelayStudio.Desktop;
+using AccessRelayStudio.Updates;
 
 internal static class Program
 {

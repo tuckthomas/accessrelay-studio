@@ -1,5 +1,5 @@
 using System.Diagnostics;
-using EliteScriptStudio.Vision;
+using AccessRelayStudio.Vision;
 using System.Runtime.InteropServices;
 using System.Text;
 

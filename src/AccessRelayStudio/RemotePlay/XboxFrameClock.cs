@@ -1,10 +1,10 @@
 using System.Buffers.Binary;
 using System.Diagnostics;
-using EliteScriptStudio.Core;
-using EliteScriptStudio.Vision;
-using static EliteScriptStudio.RemotePlay.GStreamerNative;
+using AccessRelayStudio.Core;
+using AccessRelayStudio.Vision;
+using static AccessRelayStudio.RemotePlay.GStreamerNative;
 
-namespace EliteScriptStudio.RemotePlay;
+namespace AccessRelayStudio.RemotePlay;
 
 // Pair the video marker across the jitter buffer by SSRC, RTP timestamp and
 // sequence, then follow the presentation timestamp through the decoder.

@@ -1,6 +1,6 @@
-using EliteScriptStudio.Core;
+using AccessRelayStudio.Core;
 
-namespace EliteScriptStudio.Input;
+namespace AccessRelayStudio.Input;
 
 /// <summary>Two independently verified physical readers. Configuration/disposal is
 /// on the HWND thread; polling owns the readers between configuration transactions.</summary>
@@ -87,7 +87,7 @@ internal sealed class CoPilotInputMonitor(EliteInputMonitor primary, Func<GameIn
                 Source = _source,
                 DeviceId = settings.PrimaryDeviceId, Device = first.Device ?? second.Device, Devices = _devices,
                 PrimaryConnected = first.IsConnected, CompanionConnected = second.IsConnected, CompanionDeviceId = settings.CompanionDeviceId,
-                NavigationState = first.State, NavigationConnected = first.IsConnected,
+                NavigationState = first.NavigationState, NavigationConnected = first.IsConnected,
                 SupportsBackgroundInput = (!first.IsConnected || first.SupportsBackgroundInput) && (!second.IsConnected || second.SupportsBackgroundInput)
             };
         }

@@ -5,7 +5,7 @@ using NAudio.CoreAudioApi;
 using NAudio.Wave;
 using NAudio.Wave.SampleProviders;
 
-namespace EliteScriptStudio.Audio;
+namespace AccessRelayStudio.Audio;
 
 internal sealed record NarrationChoice(string Id, string Label);
 internal sealed record NarrationChoices(NarrationChoice[] Voices, bool PackInstalled, bool ProfilesInstalled, string? Warning);

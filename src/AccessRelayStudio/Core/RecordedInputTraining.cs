@@ -1,6 +1,6 @@
 using System.IO;
 
-namespace EliteScriptStudio.Core;
+namespace AccessRelayStudio.Core;
 
 /// <summary>Immutable physical evidence and editable phase durations for a generated Lua replay.</summary>
 public sealed record RecordedInputTraining(string PackId, string ShotId, string ShotInput, MacroRecording Baseline,

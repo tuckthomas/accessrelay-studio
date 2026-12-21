@@ -1,8 +1,8 @@
-using EliteScriptStudio.Core;
+using AccessRelayStudio.Core;
 using Microsoft.ML.OnnxRuntime;
 using Microsoft.ML.OnnxRuntime.Tensors;
 
-namespace EliteScriptStudio.Vision;
+namespace AccessRelayStudio.Vision;
 
 internal sealed class CudaTemporalFrameInput : IDeviceTemporalFrameInput
 {

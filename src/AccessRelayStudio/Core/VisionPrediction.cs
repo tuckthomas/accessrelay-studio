@@ -1,4 +1,4 @@
-namespace EliteScriptStudio.Core;
+namespace AccessRelayStudio.Core;
 
 /// <summary>All timestamps use the same monotonic Stopwatch clock. Tokens belong to the
 /// observation, not to whichever session happens to be current when inference finishes.</summary>

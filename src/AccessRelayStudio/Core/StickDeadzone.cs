@@ -1,4 +1,4 @@
-namespace EliteScriptStudio.Core;
+namespace AccessRelayStudio.Core;
 
 internal readonly record struct StickDeadzone(double LeftPercent, double RightPercent)
 {

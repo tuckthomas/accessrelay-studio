@@ -1,9 +1,9 @@
 using System.Diagnostics;
-using EliteScriptStudio;
-using EliteScriptStudio.Core;
-using EliteScriptStudio.Input;
-using EliteScriptStudio.Output;
-using EliteScriptStudio.Vision;
+using AccessRelayStudio;
+using AccessRelayStudio.Core;
+using AccessRelayStudio.Input;
+using AccessRelayStudio.Output;
+using AccessRelayStudio.Vision;
 
 internal static class RuntimeSignalContextChecks
 {

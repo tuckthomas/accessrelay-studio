@@ -1,6 +1,6 @@
 using System.Text.Json;
-using EliteScriptStudio.Core;
-using EliteScriptStudio.Vision;
+using AccessRelayStudio.Core;
+using AccessRelayStudio.Vision;
 
 internal static class ProfileSaveChecks
 {

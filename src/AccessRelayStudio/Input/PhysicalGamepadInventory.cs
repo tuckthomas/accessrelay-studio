@@ -3,7 +3,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
 
-namespace EliteScriptStudio.Input;
+namespace AccessRelayStudio.Input;
 
 internal readonly record struct HardwareId(ushort Vendor, ushort Product);
 

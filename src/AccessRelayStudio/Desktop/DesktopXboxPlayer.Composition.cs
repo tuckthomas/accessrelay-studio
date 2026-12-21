@@ -1,9 +1,9 @@
 using System.Runtime.InteropServices;
-using EliteScriptStudio.RemotePlay;
+using AccessRelayStudio.RemotePlay;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 
-namespace EliteScriptStudio.Desktop;
+namespace AccessRelayStudio.Desktop;
 
 public sealed partial class DesktopXboxPlayer
 {
@@ -80,15 +80,26 @@ public sealed partial class DesktopXboxPlayer
 
     private void DetachVideo()
     {
-        if (_nativePanel == 0) return;
-        try { ConnectPanel(_nativePanel, 0); }
-        finally
+        if (_nativePanel != 0)
         {
-            Marshal.Release(_nativePanel);
-            _nativePanel = 0;
-            _videoPanel = null;
+            try { ConnectPanel(_nativePanel, 0); }
+            finally
+            {
+                Marshal.Release(_nativePanel);
+                _nativePanel = 0;
+                _videoPanel = null;
+            }
+        }
+        VideoArea.Children.Clear();
+        if (_videoWindow != 0)
+        {
+            DestroyWindow(_videoWindow);
+            _videoWindow = 0;
         }
     }
+
+    [DllImport("user32.dll", ExactSpelling = true)]
+    private static extern bool DestroyWindow(nint hwnd);
 
     private nint CreateVideoWindow()
     {

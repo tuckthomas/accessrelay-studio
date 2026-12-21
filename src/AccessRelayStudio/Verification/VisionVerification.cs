@@ -1,5 +1,5 @@
 using System.IO;
-using EliteScriptStudio.Core;
+using AccessRelayStudio.Core;
 
 internal static class VisionVerification
 {

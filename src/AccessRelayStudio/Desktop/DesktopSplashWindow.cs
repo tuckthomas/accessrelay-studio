@@ -5,7 +5,7 @@ using Microsoft.UI.Windowing;
 using Windows.Graphics.Imaging;
 using Windows.Storage.Streams;
 
-namespace EliteScriptStudio.Desktop;
+namespace AccessRelayStudio.Desktop;
 
 /// <summary>Frameless, per-pixel alpha splash displaying only the glowing AccessRelay icon while Studio starts.</summary>
 internal sealed class DesktopSplashWindow : IDisposable

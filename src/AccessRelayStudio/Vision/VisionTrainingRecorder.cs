@@ -3,9 +3,9 @@ using System.Diagnostics;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Threading.Channels;
-using EliteScriptStudio.Core;
+using AccessRelayStudio.Core;
 
-namespace EliteScriptStudio.Vision;
+namespace AccessRelayStudio.Vision;
 
 internal readonly record struct VisionTrainingStatus(bool HasTake, bool IsRecording, bool IsFinalized,
     bool IsComplete, string DirectoryPath, long StoredFrames, long DroppedFrames, string Message, bool AcquisitionOnly = false);

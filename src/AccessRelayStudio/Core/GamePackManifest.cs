@@ -1,6 +1,6 @@
 using System.Collections.Immutable;
 
-namespace EliteScriptStudio.Core;
+namespace AccessRelayStudio.Core;
 
 public enum GamePackAssetKind { Lua, Model, VisionManifest, Runtime, Ui, Workflow, CaptureModel, Data }
 public enum GamePackTuningKind { Range, Choice }

@@ -1,7 +1,7 @@
 using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text;
-using EliteScriptStudio.Updates;
+using AccessRelayStudio.Updates;
 using static Program;
 
 internal static class DevelopmentChecks

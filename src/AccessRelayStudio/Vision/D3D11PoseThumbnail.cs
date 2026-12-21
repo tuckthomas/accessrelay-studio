@@ -1,10 +1,10 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
-using EliteScriptStudio.Core;
-using static EliteScriptStudio.RemotePlay.GStreamerNative;
-using static EliteScriptStudio.Vision.D3D11ComputeNative;
+using AccessRelayStudio.Core;
+using static AccessRelayStudio.RemotePlay.GStreamerNative;
+using static AccessRelayStudio.Vision.D3D11ComputeNative;
 
-namespace EliteScriptStudio.Vision;
+namespace AccessRelayStudio.Vision;
 
 internal sealed partial class D3D11ClassifiedSurface
 {

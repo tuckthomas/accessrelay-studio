@@ -1,6 +1,6 @@
 using Microsoft.UI.Xaml;
 
-namespace EliteScriptStudio;
+namespace AccessRelayStudio;
 
 public partial class App : Microsoft.UI.Xaml.Application
 {

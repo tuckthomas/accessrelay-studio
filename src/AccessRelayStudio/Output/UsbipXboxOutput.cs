@@ -3,9 +3,9 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Text;
 using System.Threading.Channels;
-using EliteScriptStudio.Core;
+using AccessRelayStudio.Core;
 
-namespace EliteScriptStudio.Output;
+namespace AccessRelayStudio.Output;
 
 internal sealed class UsbipXboxOutput : IControllerOutput
 {

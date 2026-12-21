@@ -1,9 +1,9 @@
 using System.Buffers.Binary;
 using System.Security.Cryptography;
 using System.Text.Json;
-using EliteScriptStudio.Core;
+using AccessRelayStudio.Core;
 
-namespace EliteScriptStudio.Desktop;
+namespace AccessRelayStudio.Desktop;
 
 /// <summary>UI-independent, bounded local clip reader. No paths supplied by browser media URLs are opened.</summary>
 internal sealed class DesktopVisionDataset : IDisposable

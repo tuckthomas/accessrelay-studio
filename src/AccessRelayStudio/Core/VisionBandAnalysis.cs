@@ -1,4 +1,4 @@
-namespace EliteScriptStudio.Core;
+namespace AccessRelayStudio.Core;
 
 /// <summary>Optional full-resolution color tests for a live predictor. Channel values are in 0..255.</summary>
 public readonly record struct VisionColorRules(double HueDegrees, double ToleranceDegrees, int MinimumPeak,

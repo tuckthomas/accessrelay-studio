@@ -3,7 +3,7 @@ using System;
 using System.IO;
 using System.Linq;
 
-namespace EliteScriptStudio.RemotePlay;
+namespace AccessRelayStudio.RemotePlay;
 
 // Shared between the .NET Framework bootstrapper and the self-contained Studio runtime.
 // A just-finished MSI can update Windows without updating the parent setup process.

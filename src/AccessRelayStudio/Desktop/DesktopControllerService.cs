@@ -1,12 +1,12 @@
 using System.Collections.Immutable;
 using System.Text.Json;
-using EliteScriptStudio.Audio;
-using EliteScriptStudio.Core;
-using EliteScriptStudio.Output;
+using AccessRelayStudio.Audio;
+using AccessRelayStudio.Core;
+using AccessRelayStudio.Output;
 using Microsoft.UI;
 using Microsoft.Windows.Storage.Pickers;
 
-namespace EliteScriptStudio.Desktop;
+namespace AccessRelayStudio.Desktop;
 
 /// <summary>Application commands for the web interface; real-time input stays in StudioRuntime.</summary>
 internal sealed class DesktopControllerService : IDesktopModule, IMarketplaceInstallation
@@ -85,7 +85,7 @@ internal sealed class DesktopControllerService : IDesktopModule, IMarketplaceIns
                 if (entry.Kind == "training-plugin" && !InstalledGamePlugins.Supports(pack.Manifest))
                     throw new InvalidOperationException("This package has no compatible game implementation. Choose an updated implementation plugin.");
                 foreach (var asset in pack.Manifest.Assets.Where(asset => asset.Kind == GamePackAssetKind.VisionManifest))
-                    _ = EliteScriptStudio.Vision.VisionModelManifest.Read(pack.ResourcePath(asset));
+                    _ = AccessRelayStudio.Vision.VisionModelManifest.Read(pack.ResourcePath(asset));
                 _packLibrary.Import(pack, operation.Token);
                 return _packLibrary.Refresh(pin, (entry.Id, entry.Version), operation.Token);
             }, operation.Token);
@@ -350,7 +350,7 @@ internal sealed class DesktopControllerService : IDesktopModule, IMarketplaceIns
                             return current;
                         }
                         foreach (var asset in validated.Manifest.Assets.Where(asset => asset.Kind == GamePackAssetKind.VisionManifest))
-                            _ = EliteScriptStudio.Vision.VisionModelManifest.Read(validated.ResourcePath(asset));
+                            _ = AccessRelayStudio.Vision.VisionModelManifest.Read(validated.ResourcePath(asset));
                         return _packLibrary.Import(validated, packCancellation.Token);
                     }, packCancellation.Token);
                     CheckRevision(packRevision); packCancellation.Token.ThrowIfCancellationRequested();

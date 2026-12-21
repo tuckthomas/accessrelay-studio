@@ -5,7 +5,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
 
-namespace EliteScriptStudio.Updates;
+namespace AccessRelayStudio.Updates;
 
 // Built into Studio and the independent Windows update worker. Only the public key is distributed.
 internal sealed class StudioRelease

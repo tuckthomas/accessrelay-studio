@@ -3,7 +3,7 @@ using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Text.Json;
 
-namespace EliteScriptStudio.Updates;
+namespace AccessRelayStudio.Updates;
 
 internal sealed class ReleaseFeed(HttpClient http)
 {

@@ -1,9 +1,9 @@
 using System.ComponentModel;
 using System.Runtime.InteropServices;
 using System.Text;
-using EliteScriptStudio.Core;
+using AccessRelayStudio.Core;
 
-namespace EliteScriptStudio.Input;
+namespace AccessRelayStudio.Input;
 
 internal readonly record struct PaddleSample(
     bool IsPresent, string Source, PaddleButtons Held, PaddleButtons Pressed, long Version);

@@ -1,9 +1,9 @@
 using System.Buffers;
 using System.Buffers.Binary;
 using System.Runtime.InteropServices;
-using static EliteScriptStudio.RemotePlay.GStreamerNative;
+using static AccessRelayStudio.RemotePlay.GStreamerNative;
 
-namespace EliteScriptStudio.RemotePlay;
+namespace AccessRelayStudio.RemotePlay;
 
 // The original stream limits and the local decoder setting are reported separately.
 // Only numeric SPS fields survive the keyframe callback.

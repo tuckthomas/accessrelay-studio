@@ -1,9 +1,9 @@
 using System.Diagnostics;
 using System.IO.Pipes;
 using System.Net.Http;
-using EliteScriptStudio.Updates;
+using AccessRelayStudio.Updates;
 
-namespace EliteScriptStudio.Desktop;
+namespace AccessRelayStudio.Desktop;
 
 // Only a locally enrolled installation reads main. Isolated sessions never install updates.
 internal sealed class StudioUpdateService : IDisposable

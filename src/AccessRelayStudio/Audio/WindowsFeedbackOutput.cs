@@ -1,10 +1,10 @@
 using System.Runtime.InteropServices;
-using EliteScriptStudio.Core;
-using EliteScriptStudio.Input;
+using AccessRelayStudio.Core;
+using AccessRelayStudio.Input;
 using NAudio.CoreAudioApi;
 using NAudio.Wave;
 
-namespace EliteScriptStudio.Audio;
+namespace AccessRelayStudio.Audio;
 
 /// <summary>Owned only by FeedbackDispatcher's worker. No WASAPI or rumble call
 /// is performed by the controller polling or release deadline thread.</summary>

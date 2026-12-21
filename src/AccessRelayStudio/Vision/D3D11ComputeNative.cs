@@ -1,6 +1,6 @@
 using System.Runtime.InteropServices;
 
-namespace EliteScriptStudio.Vision;
+namespace AccessRelayStudio.Vision;
 
 /// <summary>Fixed Windows SDK D3D11 ABI declarations; no external plugin code.</summary>
 internal static class D3D11ComputeNative

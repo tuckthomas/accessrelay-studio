@@ -1,7 +1,7 @@
 using System.Text.Json;
-using EliteScriptStudio.Audio;
+using AccessRelayStudio.Audio;
 
-namespace EliteScriptStudio.Desktop;
+namespace AccessRelayStudio.Desktop;
 
 /// <summary>Workspace settings are separate from the microphone profile and
 /// from Windows Narrator. A session is only allocated for an enabled mode.</summary>

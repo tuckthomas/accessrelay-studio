@@ -1,8 +1,8 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
-using EliteScriptStudio.RemotePlay;
-using EliteScriptStudio.Vision;
-using static EliteScriptStudio.RemotePlay.GStreamerNative;
+using AccessRelayStudio.RemotePlay;
+using AccessRelayStudio.Vision;
+using static AccessRelayStudio.RemotePlay.GStreamerNative;
 using static XboxColorConversionBenchmark;
 
 // Same live, clock-paced access units for all adapters. No network, window, audio or input devices.

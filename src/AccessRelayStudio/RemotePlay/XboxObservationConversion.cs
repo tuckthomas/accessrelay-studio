@@ -1,6 +1,6 @@
-using static EliteScriptStudio.RemotePlay.GStreamerNative;
+using static AccessRelayStudio.RemotePlay.GStreamerNative;
 
-namespace EliteScriptStudio.RemotePlay;
+namespace AccessRelayStudio.RemotePlay;
 
 internal static class XboxObservationConversion
 {

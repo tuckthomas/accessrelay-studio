@@ -1,9 +1,9 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
-using EliteScriptStudio.Core;
+using AccessRelayStudio.Core;
 using Windows.Gaming.Input;
 
-namespace EliteScriptStudio.Input;
+namespace AccessRelayStudio.Input;
 
 public sealed record ControllerDevice(
     string Id, string Name, ushort VendorId, ushort ProductId, string Transport,
@@ -37,6 +37,8 @@ public sealed class EliteInputMonitor : IControllerInput
     private const ushort MicrosoftVendor = 0x045E;
     private const ushort EliteSeries2Usb = 0x0B00;
     private const ushort VirtualXbox360 = 0x028E;
+    private const ushort GuideButtonBit = 0x0400;
+    private static readonly XInputGetStateExDelegate? ReadXInputEx = LoadXInputEx();
     private readonly RawPaddleInput? _paddles;
     private readonly GameInputFallback _background;
     private readonly bool _ownsBackground;
@@ -143,6 +145,10 @@ public sealed class EliteInputMonitor : IControllerInput
         }
 
         bool connected = _gamepad is not null;
+        bool guidePressed = connected && TryReadPhysicalGuidePressed();
+        ControllerState navigationState = guidePressed
+            ? state with { Buttons = (ushort)(state.Buttons | GuideButtonBit) }
+            : state;
         return new(
             connected,
             state,
@@ -156,7 +162,7 @@ public sealed class EliteInputMonitor : IControllerInput
         {
             Device = _device,
             Devices = _devices,
-            PrimaryConnected = connected, NavigationState = state, NavigationConnected = connected,
+            PrimaryConnected = connected, NavigationState = navigationState, NavigationConnected = connected,
             SupportsBackgroundInput = _background.IsBound || _rawHid.IsBound
         };
     }
@@ -376,4 +382,48 @@ public sealed class EliteInputMonitor : IControllerInput
         _rawHid.Dispose();
         _paddles?.Dispose();
     }
+
+    private static bool TryReadPhysicalGuidePressed()
+    {
+        if (ReadXInputEx is null) return false;
+        for (uint i = 0; i < 4; i++)
+        {
+            if (ReadXInputEx(i, out var xstate) == 0 && (xstate.Buttons & GuideButtonBit) != 0)
+                return true;
+        }
+        return false;
+    }
+
+    private static XInputGetStateExDelegate? LoadXInputEx()
+    {
+        try
+        {
+            nint mod = LoadLibraryW("xinput1_4.dll");
+            if (mod == 0) return null;
+            nint fn = GetProcAddress(mod, 100);
+            return fn == 0 ? null : Marshal.GetDelegateForFunctionPointer<XInputGetStateExDelegate>(fn);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+    private delegate uint XInputGetStateExDelegate(uint dwUserIndex, out XInputStateEx state);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct XInputStateEx
+    {
+        public uint PacketNumber;
+        public ushort Buttons;
+        public byte LeftTrigger, RightTrigger;
+        public short ThumbLX, ThumbLY, ThumbRX, ThumbRY;
+    }
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+    private static extern nint LoadLibraryW(string lpLibFileName);
+
+    [DllImport("kernel32.dll")]
+    private static extern nint GetProcAddress(nint hModule, nint lpProcName);
 }

@@ -1,8 +1,8 @@
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
-using EliteScriptStudio.Desktop;
-using EliteScriptStudio.RemotePlay;
+using AccessRelayStudio.Desktop;
+using AccessRelayStudio.RemotePlay;
 
 // No account, real console, input device, file picker or plugin host. The sole
 // source is the same packaged H.264 test pattern and silent Opus as the UI tests.

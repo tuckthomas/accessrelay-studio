@@ -1,5 +1,5 @@
 using System.Diagnostics;
-using EliteScriptStudio.RemotePlay;
+using AccessRelayStudio.RemotePlay;
 
 internal static class XboxStreamReadingChecks
 {

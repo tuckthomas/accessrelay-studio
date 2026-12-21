@@ -1,7 +1,7 @@
 using System.Diagnostics;
 using System.Threading.Channels;
 
-namespace EliteScriptStudio.Core;
+namespace AccessRelayStudio.Core;
 
 public sealed record FeedbackSettings(bool AudioEnabled = false, bool HapticsEnabled = false,
     double Volume = .2, double Strength = .15)

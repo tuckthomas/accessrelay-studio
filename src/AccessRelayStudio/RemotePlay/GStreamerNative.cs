@@ -2,7 +2,7 @@ using System.Net.Sockets;
 using System.Reflection;
 using System.Runtime.InteropServices;
 
-namespace EliteScriptStudio.RemotePlay;
+namespace AccessRelayStudio.RemotePlay;
 
 // GStreamer's public C ABI. The action-signal overloads below are the fixed x64
 // signatures of the corresponding GObject varargs calls (pointer/integer arguments).

@@ -6,7 +6,7 @@ using System.Security;
 using System.Text.RegularExpressions;
 using Microsoft.Win32;
 
-namespace EliteScriptStudio.Updates;
+namespace AccessRelayStudio.Updates;
 
 // Enrollment lives outside the installation. Copying the program, the ZIP or a
 // profile to another machine (or just another folder) never enables this feed.

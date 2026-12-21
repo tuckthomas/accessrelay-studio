@@ -7,7 +7,7 @@ using Microsoft.UI.Xaml.Media;
 using Windows.Graphics;
 using Windows.System;
 
-namespace EliteScriptStudio.Desktop;
+namespace AccessRelayStudio.Desktop;
 
 // One top-level window for the lifetime of the stream. Video and controls share
 // the WinUI compositor when the runtime supports a D3D12 composition swap chain.
@@ -24,6 +24,7 @@ public sealed partial class DesktopXboxPlayer : Window
     internal event Action? StopRequested;
     private nint _videoWindow;
     internal event Action? CloseRequested;
+    internal bool IsClosing => _closing;
 
     internal DesktopXboxPlayer(WindowId studio)
     {
@@ -155,6 +156,16 @@ public sealed partial class DesktopXboxPlayer : Window
             if (!repeated) StopRequested?.Invoke();
             return true;
         }
+        if (key == VirtualKey.F11 || key == VirtualKey.Escape && FullScreen)
+        {
+            if (!repeated) ToggleFullScreen();
+            return true;
+        }
+        if (_disconnected)
+        {
+            if (key == VirtualKey.Escape && !repeated) CloseRequested?.Invoke();
+            return key is VirtualKey.F10 or VirtualKey.Escape;
+        }
         if (key == VirtualKey.F10)
         {
             if (!repeated) ShowPanel(_panel == Panel.Grip ? Panel.Rail : Panel.Grip, keyboard: true);
@@ -163,11 +174,6 @@ public sealed partial class DesktopXboxPlayer : Window
         if (key == VirtualKey.Escape && _panel != Panel.Grip)
         {
             if (!repeated) Back(keyboard: true);
-            return true;
-        }
-        if (key == VirtualKey.F11 || key == VirtualKey.Escape && FullScreen)
-        {
-            if (!repeated) ToggleFullScreen();
             return true;
         }
         return false;

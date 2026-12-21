@@ -2,7 +2,7 @@ using System.Runtime.InteropServices;
 using Windows.Graphics.Capture;
 using Windows.Graphics.DirectX.Direct3D11;
 
-namespace EliteScriptStudio.Vision;
+namespace AccessRelayStudio.Vision;
 
 /// <summary>Small D3D11 ABI adapter. Slots are from the Windows SDK's d3d11.h interfaces.
 /// All immediate-context calls are serialized by RemotePlayCapture.</summary>

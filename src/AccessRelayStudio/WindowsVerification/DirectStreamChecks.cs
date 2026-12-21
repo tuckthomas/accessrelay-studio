@@ -2,12 +2,12 @@ using System.Buffers.Binary;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text.Json;
-using EliteScriptStudio;
-using EliteScriptStudio.Core;
-using EliteScriptStudio.Input;
-using EliteScriptStudio.Output;
-using EliteScriptStudio.RemotePlay;
-using EliteScriptStudio.Vision;
+using AccessRelayStudio;
+using AccessRelayStudio.Core;
+using AccessRelayStudio.Input;
+using AccessRelayStudio.Output;
+using AccessRelayStudio.RemotePlay;
+using AccessRelayStudio.Vision;
 
 internal static class DirectStreamChecks
 {

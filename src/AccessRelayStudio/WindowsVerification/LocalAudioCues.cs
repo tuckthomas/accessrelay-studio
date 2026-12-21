@@ -1,8 +1,8 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
-using static EliteScriptStudio.RemotePlay.GStreamerNative;
+using static AccessRelayStudio.RemotePlay.GStreamerNative;
 
-namespace EliteScriptStudio.RemotePlay;
+namespace AccessRelayStudio.RemotePlay;
 
 // Included only in isolated verification builds. There is a single controlled
 // sender and receiver in one fresh process. A cue never uses an audio device.

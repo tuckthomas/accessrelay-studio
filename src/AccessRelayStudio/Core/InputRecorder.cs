@@ -1,4 +1,4 @@
-namespace EliteScriptStudio.Core;
+namespace AccessRelayStudio.Core;
 
 /// <summary>Samples filtered physical input on the caller's monotonic clock.</summary>
 public sealed class InputRecorder

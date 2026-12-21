@@ -2,7 +2,7 @@ using Microsoft.ML.OnnxRuntime;
 using NAudio.Dsp;
 using BitOperations = System.Numerics.BitOperations;
 
-namespace EliteScriptStudio.Audio;
+namespace AccessRelayStudio.Audio;
 
 internal static class DialogueSeparatorModel
 {

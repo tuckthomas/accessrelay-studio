@@ -1,7 +1,7 @@
 using System.Runtime.InteropServices;
 using Microsoft.Win32.SafeHandles;
 
-namespace EliteScriptStudio;
+namespace AccessRelayStudio;
 
 internal sealed class PrecisionTimer : WaitHandle
 {

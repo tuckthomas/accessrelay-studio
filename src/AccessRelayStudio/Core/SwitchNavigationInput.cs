@@ -1,4 +1,4 @@
-namespace EliteScriptStudio.Core;
+namespace AccessRelayStudio.Core;
 
 internal sealed record SwitchNavigationSettings(bool Enabled = false, ControlId Step = ControlId.DPadRight,
     ControlId Activate = ControlId.A, int DebounceMs = 150, bool Automatic = false)

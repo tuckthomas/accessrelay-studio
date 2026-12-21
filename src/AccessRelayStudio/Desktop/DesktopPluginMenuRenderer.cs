@@ -1,6 +1,6 @@
 using System.Security;
 using System.Text.Json;
-using EliteScriptStudio.Core;
+using AccessRelayStudio.Core;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
@@ -10,7 +10,7 @@ using Microsoft.UI.Xaml.Markup;
 using Microsoft.UI.Xaml.Media;
 using ShapesPath = Microsoft.UI.Xaml.Shapes.Path;
 
-namespace EliteScriptStudio.Desktop;
+namespace AccessRelayStudio.Desktop;
 
 internal sealed class DesktopPluginMenuRenderer
 {
@@ -24,9 +24,13 @@ internal sealed class DesktopPluginMenuRenderer
     private readonly Func<string, JsonElement, Task> _applyControl;
     private readonly Action? _onLayoutChanged;
     private Flyout? _activeFlyout;
+    private Button? _activeFlyoutTrigger;
+    private IReadOnlyList<Button>? _activeFlyoutButtons;
     private bool _busy;
 
     internal List<Button> FocusTargets { get; } = [];
+    internal Button? ActiveFlyoutTrigger => _activeFlyoutTrigger;
+    internal IReadOnlyList<Button>? ActiveFlyoutButtons => _activeFlyoutButtons;
 
     internal DesktopPluginMenuRenderer(
         StackPanel panel,
@@ -56,6 +60,8 @@ internal sealed class DesktopPluginMenuRenderer
     {
         _activeFlyout?.Hide();
         _activeFlyout = null;
+        _activeFlyoutTrigger = null;
+        _activeFlyoutButtons = null;
     }
 
     internal void ShowStatus(string? message)
@@ -273,13 +279,20 @@ internal sealed class DesktopPluginMenuRenderer
             flyout.Opened += (_, _) =>
             {
                 _activeFlyout = flyout;
+                _activeFlyoutTrigger = trigger;
+                _activeFlyoutButtons = [.. list.Children.OfType<Button>()];
                 chevron.Data = GeometryFromData("M2,10 L7,5 L12,10");
                 initialFocus?.Focus(FocusState.Programmatic);
             };
             flyout.Closed += (_, _) =>
             {
                 chevron.Data = GeometryFromData("M2,5 L7,10 L12,5");
-                if (ReferenceEquals(_activeFlyout, flyout)) _activeFlyout = null;
+                if (ReferenceEquals(_activeFlyout, flyout))
+                {
+                    _activeFlyout = null;
+                    _activeFlyoutTrigger = null;
+                    _activeFlyoutButtons = null;
+                }
             };
             trigger.Click += (_, _) =>
             {
@@ -302,7 +315,8 @@ internal sealed class DesktopPluginMenuRenderer
         Brush inkBrush,
         Func<string, JsonElement, Task> applyControl,
         Action<Flyout?>? onFlyoutChanged = null,
-        Action<string>? onError = null)
+        Action<string>? onError = null,
+        Action<IReadOnlyList<Button>?>? onButtonsChanged = null)
     {
         var options = control.Options ?? [];
         var column = new StackPanel { Spacing = 4, Width = 44 };
@@ -354,9 +368,14 @@ internal sealed class DesktopPluginMenuRenderer
         flyout.Opened += (_, _) =>
         {
             onFlyoutChanged?.Invoke(flyout);
+            onButtonsChanged?.Invoke([.. column.Children.OfType<Button>()]);
             initialFocus?.Focus(FocusState.Programmatic);
         };
-        flyout.Closed += (_, _) => onFlyoutChanged?.Invoke(null);
+        flyout.Closed += (_, _) =>
+        {
+            onFlyoutChanged?.Invoke(null);
+            onButtonsChanged?.Invoke(null);
+        };
         return flyout;
     }
 

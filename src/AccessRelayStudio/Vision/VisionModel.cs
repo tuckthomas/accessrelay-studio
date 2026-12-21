@@ -1,9 +1,9 @@
 using System.Diagnostics;
 using System.Security.Cryptography;
-using EliteScriptStudio.Core;
+using AccessRelayStudio.Core;
 using Microsoft.ML.OnnxRuntime;
 
-namespace EliteScriptStudio.Vision;
+namespace AccessRelayStudio.Vision;
 
 /// <summary>Explicit CPU/CUDA session with reusable host tensors or experimental
 /// device-bound RGB history. Producer allocations outlive the native session.</summary>

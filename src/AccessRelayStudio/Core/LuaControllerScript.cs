@@ -2,7 +2,7 @@ using System.IO;
 using System.Collections.Immutable;
 using MoonSharp.Interpreter;
 
-namespace EliteScriptStudio.Core;
+namespace AccessRelayStudio.Core;
 
 public sealed record LuaControllerScript(Guid Id, string Name, string Source)
 {

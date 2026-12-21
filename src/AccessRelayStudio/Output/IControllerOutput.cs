@@ -1,6 +1,6 @@
-using EliteScriptStudio.Core;
+using AccessRelayStudio.Core;
 
-namespace EliteScriptStudio.Output;
+namespace AccessRelayStudio.Output;
 
 public interface IControllerOutput : IDisposable
 {

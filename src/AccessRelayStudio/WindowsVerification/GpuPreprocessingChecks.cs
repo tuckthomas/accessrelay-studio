@@ -1,7 +1,7 @@
 using System.Runtime.InteropServices;
-using EliteScriptStudio.Core;
-using EliteScriptStudio.Vision;
-using static EliteScriptStudio.Vision.D3D11ComputeNative;
+using AccessRelayStudio.Core;
+using AccessRelayStudio.Vision;
+using static AccessRelayStudio.Vision.D3D11ComputeNative;
 
 internal static class GpuPreprocessingChecks
 {

@@ -1,4 +1,4 @@
-namespace EliteScriptStudio.Core;
+namespace AccessRelayStudio.Core;
 
 /// <summary>Manual press-to-toggle intent, composed before macros and vision.
 /// This never writes output or generates physical presses for automation.</summary>

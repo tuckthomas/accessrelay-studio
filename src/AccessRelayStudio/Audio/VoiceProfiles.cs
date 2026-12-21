@@ -3,7 +3,7 @@ using System.Text.Json;
 using NAudio.Wave;
 using NAudio.Wave.SampleProviders;
 
-namespace EliteScriptStudio.Audio;
+namespace AccessRelayStudio.Audio;
 
 public sealed record VoiceProfile(Guid Id, string Name, string? ReferencePath, TimeSpan Duration)
 {

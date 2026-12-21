@@ -1,6 +1,6 @@
 using System.Reflection;
 
-namespace EliteScriptStudio;
+namespace AccessRelayStudio;
 
 internal static class BuildInfo
 {

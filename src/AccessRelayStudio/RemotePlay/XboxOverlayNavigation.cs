@@ -1,9 +1,9 @@
-using EliteScriptStudio.Core;
-using EliteScriptStudio.Input;
+using AccessRelayStudio.Core;
+using AccessRelayStudio.Input;
 
-namespace EliteScriptStudio.RemotePlay;
+namespace AccessRelayStudio.RemotePlay;
 
-internal enum PlayerCommand { Open, Previous, Next, Select, Back }
+internal enum PlayerCommand { Open, ToggleGuide, Previous, Next, Select, Back }
 
 // The stream can retain its output while the physical controller is unplugged.
 internal readonly record struct XboxPlayerControllerState(bool Streaming, bool Detected, bool Attached)
@@ -17,11 +17,12 @@ internal readonly record struct XboxPlayerControllerState(bool Streaming, bool D
 internal sealed class XboxOverlayNavigation(Action<PlayerCommand> post)
 {
     private const ushort Chord = (ushort)(ControlId.View | ControlId.Menu);
+    private const ushort GuideButton = 0x0400;
     private const int ChordMs = 90;
     private int _mode; // 0 inactive, 1 grip, 2 overlay
     private ushort _pending, _previous;
     private long _began, _repeatAt;
-    private bool _passed, _captured;
+    private bool _passed, _captured, _previousGuide;
     private int _direction;
 
     internal void SetView(bool focused, bool expanded) =>
@@ -32,6 +33,28 @@ internal sealed class XboxOverlayNavigation(Action<PlayerCommand> post)
         int mode = Volatile.Read(ref _mode);
         var state = input.NavigationConnected ? input.NavigationState : default;
         ushort keys = state.Buttons;
+        bool guideDown = input.NavigationConnected && (keys & GuideButton) != 0;
+        bool guideRising = guideDown && !_previousGuide;
+        _previousGuide = guideDown;
+
+        if (guideRising && mode != 0)
+        {
+            if (mode == 1 && Interlocked.CompareExchange(ref _mode, 2, 1) == 1)
+            {
+                _pending = 0; _passed = false;
+                _captured = true; _previous = keys; _repeatAt = now + 420;
+                post(PlayerCommand.ToggleGuide);
+                return true;
+            }
+            if (mode == 2)
+            {
+                _pending = 0; _passed = false;
+                _captured = true; _previous = keys; _repeatAt = now + 420;
+                post(PlayerCommand.ToggleGuide);
+                return true;
+            }
+        }
+
         ushort pair = (ushort)(keys & Chord);
         if (mode == 1 && input.NavigationConnected && !_captured)
         {

@@ -1,7 +1,7 @@
 using System.Runtime.InteropServices;
-using static EliteScriptStudio.Vision.D3D11ComputeNative;
+using static AccessRelayStudio.Vision.D3D11ComputeNative;
 
-namespace EliteScriptStudio.Vision;
+namespace AccessRelayStudio.Vision;
 
 internal readonly record struct GpuRgbResult(nint Buffer, bool PlayerChanged, ulong SourceFingerprint);
 

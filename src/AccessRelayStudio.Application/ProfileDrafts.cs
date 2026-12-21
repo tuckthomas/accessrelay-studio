@@ -1,7 +1,7 @@
 using System.Collections.Immutable;
-using EliteScriptStudio.Core;
+using AccessRelayStudio.Core;
 
-namespace EliteScriptStudio.Application;
+namespace AccessRelayStudio.Application;
 
 public sealed record ProfileDraftRequest(ControlId[] StickyControls, double LeftSmoothingMs = 0, double RightSmoothingMs = 0,
     string? LuaSource = null, ControlId LuaControl = ControlId.A);

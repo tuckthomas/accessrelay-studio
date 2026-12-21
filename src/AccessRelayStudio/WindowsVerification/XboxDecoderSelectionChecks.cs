@@ -1,4 +1,4 @@
-using EliteScriptStudio.RemotePlay;
+using AccessRelayStudio.RemotePlay;
 
 internal static class XboxDecoderSelectionChecks
 {
