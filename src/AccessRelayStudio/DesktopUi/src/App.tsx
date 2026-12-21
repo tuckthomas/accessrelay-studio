@@ -5,6 +5,7 @@ import { Button, DiscardDialog, Disclosure, Icon, Modal, NavItem, Notice, Toast,
 import { DashboardPage } from './pages/DashboardPage';
 import { VisionPage as GameplayPage } from './pages/VisionPage';
 import type { GameAddonDescriptor } from './pages/GameAddonPage';
+import { getGameMeta } from './games';
 import { AnnouncementContext, LiveAnnouncements, useStatusAnnouncements } from './announcements';
 import { useNarration } from './narration';
 import { currentTheme, initializeTheme, saveTheme, type Theme } from './theme';
@@ -69,8 +70,11 @@ export function App() {
   const [openingError, setOpeningError] = useState('');
   const [openingAttempt, retryOpening] = useState(0);
   const [stopMessage, setStopMessage] = useState('');
-  const [pendingPage, setPendingPage] = useState<Page | null>(null);
+  const [pendingPage, setPendingPage] = useState<{ page: Page; addon?: GameAddonDescriptor | null; closePluginId?: string } | null>(null);
   const [activeGameAddon, setActiveGameAddon] = useState<GameAddonDescriptor | null>(null);
+  const [openPluginTabs, setOpenPluginTabs] = useState<GameAddonDescriptor[]>([]);
+  const [lastMainPage, setLastMainPage] = useState<Exclude<Page, 'gameAddon'>>('dashboard');
+  const [dismissedRunningPluginId, setDismissedRunningPluginId] = useState('');
   const [state, setState] = useState<StudioState | null>(null);
   const loaded = state !== null;
   useEffect(() => {
@@ -111,7 +115,10 @@ export function App() {
   const navigate = useCallback((next: Page) => {
     if (next === page) return;
     preloadPage(next);
-    if (hasUnsavedChanges()) setPendingPage(next); else setPage(next);
+    if (hasUnsavedChanges()) setPendingPage({ page: next }); else setPage(next);
+  }, [page]);
+  useEffect(() => {
+    if (page !== 'gameAddon') setLastMainPage(page);
   }, [page]);
   useEffect(() => { setError(''); }, [page]);
   const bootstrap = useCallback(async () => {
@@ -177,6 +184,76 @@ export function App() {
   const controllerStatus = status.controller || state?.controller?.status || {};
   const voiceStatus = status.voice || state?.voice?.status || {};
   const visionStatus = status.vision || state?.vision?.status || {};
+  const selectedPluginId = state?.vision?.selectedPluginId ?? '';
+  const runningPluginId = (visionStatus.session?.running || visionStatus.armed) && selectedPluginId ? selectedPluginId : '';
+  useEffect(() => {
+    if (!runningPluginId) {
+      if (dismissedRunningPluginId) setDismissedRunningPluginId('');
+      return;
+    }
+    if (dismissedRunningPluginId === runningPluginId) return;
+    setOpenPluginTabs(prev => {
+      if (prev.some(item => item.pluginId === runningPluginId)) return prev;
+      const descriptor = (state?.gamePlugins || []).find((d: any) => d.id === runningPluginId);
+      const pluginInfo = (state?.vision?.plugins || []).find((p: any) => p.id === runningPluginId);
+      const entry = (state?.marketplace?.entries || []).find((e: any) => e.id === runningPluginId || e.trainingPluginId === runningPluginId);
+      return [...prev, {
+        gameId: entry?.gameId || runningPluginId,
+        pluginId: runningPluginId,
+        title: pluginInfo?.name || entry?.name || runningPluginId,
+        coverUrl: descriptor?.coverUrl || entry?.coverUrl || null
+      }];
+    });
+  }, [runningPluginId, dismissedRunningPluginId, state?.gamePlugins, state?.vision?.plugins, state?.marketplace?.entries]);
+  const upsertPluginTab = useCallback((addon: GameAddonDescriptor) => {
+    setDismissedRunningPluginId(current => (current === addon.pluginId ? '' : current));
+    setOpenPluginTabs(prev => {
+      const index = prev.findIndex(item => item.pluginId === addon.pluginId);
+      if (index < 0) return [...prev, addon];
+      const next = [...prev];
+      next[index] = { ...prev[index], ...addon };
+      return next;
+    });
+  }, []);
+  const applyPendingNavigation = useCallback((target: { page: Page; addon?: GameAddonDescriptor | null; closePluginId?: string }) => {
+    if (target.closePluginId) {
+      const closingId = target.closePluginId;
+      setOpenPluginTabs(prev => prev.filter(item => item.pluginId !== closingId));
+      if (runningPluginId === closingId) setDismissedRunningPluginId(closingId);
+    }
+    if (target.page === 'gameAddon' && target.addon) {
+      upsertPluginTab(target.addon);
+      setActiveGameAddon(target.addon);
+    } else if (target.addon === null) {
+      setActiveGameAddon(null);
+    }
+    setPage(target.page);
+  }, [runningPluginId, upsertPluginTab]);
+  const openPluginTab = useCallback(async (addon: GameAddonDescriptor) => {
+    upsertPluginTab(addon);
+    if (state?.vision?.selectedPluginId !== addon.pluginId && !visionStatus.session?.running) {
+      await visionCommand('pluginSelect', { id: addon.pluginId });
+    }
+    if (page === 'gameAddon' && activeGameAddon?.pluginId === addon.pluginId) return;
+    preloadPage('gameAddon');
+    if (hasUnsavedChanges()) setPendingPage({ page: 'gameAddon', addon });
+    else { setActiveGameAddon(addon); setPage('gameAddon'); }
+  }, [activeGameAddon?.pluginId, page, state?.vision?.selectedPluginId, upsertPluginTab, visionCommand, visionStatus.session?.running]);
+  const closePluginTab = useCallback((pluginId: string) => {
+    const remaining = openPluginTabs.filter(item => item.pluginId !== pluginId);
+    const closingActive = page === 'gameAddon' && activeGameAddon?.pluginId === pluginId;
+    if (!closingActive) {
+      setOpenPluginTabs(remaining);
+      if (runningPluginId === pluginId) setDismissedRunningPluginId(pluginId);
+      if (activeGameAddon?.pluginId === pluginId) setActiveGameAddon(null);
+      return;
+    }
+    const target = remaining.length > 0
+      ? { page: 'gameAddon' as Page, addon: remaining[remaining.length - 1], closePluginId: pluginId }
+      : { page: lastMainPage, addon: null, closePluginId: pluginId };
+    if (hasUnsavedChanges()) setPendingPage(target);
+    else applyPendingNavigation(target);
+  }, [activeGameAddon?.pluginId, applyPendingNavigation, lastMainPage, openPluginTabs, page, runningPluginId]);
   const captureWindow = { detached: (status.gameplayWindow || state?.gameplayWindow)?.detached ?? false,
     detach: () => appCommand('gameplayDetach'), attach: () => appCommand('gameplayAttach') };
   const announcement = useStatusAnnouncements(!!state, controllerStatus, voiceStatus, visionStatus, error);
@@ -185,6 +262,10 @@ export function App() {
     : page === 'gameAddon'
       ? (activeGameAddon?.title || 'Game Add-On')
       : navigation.find(item => item.id === page)?.label || 'Dashboard';
+  const mainTabPage = page === 'gameAddon' ? lastMainPage : page;
+  const mainTabItem = navigation.find(item => item.id === mainTabPage);
+  const mainTabLabel = mainTabPage === 'settings' ? 'Settings' : mainTabItem?.label || 'Dashboard';
+  const mainTabIcon = mainTabPage === 'settings' ? 'settings' : mainTabItem?.icon || 'dashboard';
   useNarration(state?.settings?.narration, currentLabel, announcement);
   if (!state) return <main className="loading-shell"><div className="loading-content">
     <img src="./brand.svg" alt="" /><h1>AccessRelay Studio</h1>
@@ -211,9 +292,38 @@ export function App() {
     <div className="app-content">
       {isDesignPreview && <div className="preview-banner">Design preview — no hardware, capture or audio sessions are connected.</div>}
       <header className="app-topbar">
-        <div className="topbar-breadcrumb"><span>Studio</span>
+        {openPluginTabs.length > 0 ? <nav className="topbar-tabs" aria-label="Workspace tabs">
+          <Button variant="ghost"
+            className={`topbar-tab-main${page !== 'gameAddon' ? ' active' : ''}`}
+            aria-label={`Workspace: ${mainTabLabel}`}
+            aria-current={page !== 'gameAddon' ? 'page' : undefined}
+            onClick={() => navigate(mainTabPage)}>
+            <Icon name={mainTabIcon} size={15} />
+            <span>{mainTabLabel}</span>
+          </Button>
+          <span className="topbar-tabs-divider" aria-hidden="true" />
+          {openPluginTabs.map(tab => {
+            const title = getGameMeta(tab.gameId || tab.pluginId, tab.title).title;
+            const isTabActive = page === 'gameAddon' && activeGameAddon?.pluginId === tab.pluginId;
+            const isRunning = runningPluginId === tab.pluginId;
+            return <div key={tab.pluginId} className={`topbar-tab${isTabActive ? ' active' : ''}`}>
+              <Button variant="ghost" className="topbar-tab-button"
+                aria-label={isRunning ? `${title} (Running)` : undefined}
+                aria-current={isTabActive ? 'page' : undefined}
+                onClick={() => void openPluginTab(tab)}>
+                {isRunning && <span className="topbar-tab-dot" aria-hidden="true" />}
+                <span className="topbar-tab-title">{title}</span>
+              </Button>
+              <Button variant="ghost" className="topbar-tab-close"
+                aria-label={`Close ${title} tab`}
+                onClick={() => closePluginTab(tab.pluginId)}>
+                <Icon name="x" size={14} />
+              </Button>
+            </div>;
+          })}
+        </nav> : <div className="topbar-breadcrumb"><span>Studio</span>
           {page === 'gameAddon' && <><Icon name="chevronRight" size={15} /><span>Add-Ons</span></>}
-          <Icon name="chevronRight" size={15} /><strong>{currentLabel}</strong></div>
+          <Icon name="chevronRight" size={15} /><strong>{currentLabel}</strong></div>}
         <div className="topbar-actions">
           <Button variant="ghost" className="theme-toggle"
             onClick={() => { const next = theme === 'light' ? 'dark' : 'light'; saveTheme(next); setTheme(next); }}
@@ -255,11 +365,7 @@ export function App() {
         </div>}
         {page === 'voice' && <VoicePage state={state.voice || {}} status={voiceStatus} command={voiceCommand} />}
         {page === 'marketplace' && <MarketplacePage state={state.marketplace || {}} installedPlugins={state.vision?.plugins || []} gameDescriptors={state.gamePlugins || []} command={marketplaceCommand}
-          openGameAddon={async addon => {
-            if (state.vision?.selectedPluginId !== addon.pluginId) await visionCommand('pluginSelect', { id: addon.pluginId });
-            setActiveGameAddon(addon);
-            navigate('gameAddon');
-          }}
+          openGameAddon={addon => openPluginTab(addon)}
           openTraining={async pluginId => {
             if (state.vision?.selectedPluginId !== pluginId) await visionCommand('pluginSelect', { id: pluginId });
             navigate('training');
@@ -279,7 +385,7 @@ export function App() {
     <SwitchNavigation controller={state.controller || {}} status={controllerStatus} command={controllerCommand}
       showLauncher={false} openRequest={navigationRequest} />
     {error && <div className="toast"><Toast message={error} tone="danger" onDismiss={() => setError('')} /></div>}
-    <DiscardDialog open={pendingPage !== null} onKeep={() => setPendingPage(null)} onDiscard={() => { if (pendingPage) setPage(pendingPage); setPendingPage(null); }} />
+    <DiscardDialog open={pendingPage !== null} onKeep={() => setPendingPage(null)} onDiscard={() => { if (pendingPage) applyPendingNavigation(pendingPage); setPendingPage(null); }} />
     <Modal open={closeRequested} onClose={() => { if (!closing) setCloseRequested(false); }} title="Close Studio and discard unsaved work?"
       description="There are edits or controller recordings that have not been saved. Keep editing to save them before you close."
       footer={<><Button variant="danger" busy={closing} onClick={async () => { setClosing(true); try { await appCommand('close', { discard: true }); } catch { setClosing(false); } }}>Close and discard</Button>

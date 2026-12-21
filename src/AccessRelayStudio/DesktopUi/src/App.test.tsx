@@ -363,3 +363,54 @@ it('shows the installed commit for a development installation and pauses even a 
   expect(screen.queryByText('Development · main')).toBeNull();
   expect(screen.queryByRole('button', { name: /development updates/i })).toBeNull();
 });
+
+describe('topbar plugin tabs', () => {
+  it('shows opened plugins in the topbar for switching between plugins and main pages and closes on x', async () => {
+    state.vision.plugins = [{ id: 'test-game', name: 'Test Game' }];
+    state.vision.selectedPluginId = 'test-game';
+    state.gamePlugins = [{ id: 'test-game', packageId: 'test-game', version: '1.0.0', uiModule: '' }];
+    state.marketplace = {
+      loaded: true,
+      entries: [{ id: 'test-game', name: 'Test Game', author: 'Test', license: '0BSD', tags: [], kind: 'training-plugin', gameId: 'test-game', trainingPluginId: 'test-game', installed: true, version: '1.0.0', description: 'Fixture plugin' }]
+    };
+    render(<App />);
+    await screen.findByRole('heading', { name: 'Dashboard' });
+    fireEvent.click(screen.getByRole('button', { name: 'Add-Ons' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Open Test Game' }));
+    await screen.findByRole('heading', { name: 'Test Game' });
+
+    const nav = screen.getByRole('navigation', { name: 'Workspace tabs' });
+    expect(within(nav).getByRole('button', { name: 'Test Game' })).toBeTruthy();
+    expect(within(nav).getByRole('button', { name: 'Close Test Game tab' })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Controller' }));
+    await screen.findByLabelText('What should it do?');
+    expect(within(screen.getByRole('navigation', { name: 'Workspace tabs' })).getByRole('button', { name: 'Workspace: Controller' })).toBeTruthy();
+
+    fireEvent.click(within(screen.getByRole('navigation', { name: 'Workspace tabs' })).getByRole('button', { name: 'Test Game' }));
+    await screen.findByRole('heading', { name: 'Test Game' });
+
+    fireEvent.click(within(screen.getByRole('navigation', { name: 'Workspace tabs' })).getByRole('button', { name: 'Workspace: Controller' }));
+    await screen.findByLabelText('What should it do?');
+
+    fireEvent.click(within(screen.getByRole('navigation', { name: 'Workspace tabs' })).getByRole('button', { name: 'Test Game' }));
+    await screen.findByRole('heading', { name: 'Test Game' });
+    fireEvent.click(within(screen.getByRole('navigation', { name: 'Workspace tabs' })).getByRole('button', { name: 'Close Test Game tab' }));
+    await screen.findByLabelText('What should it do?');
+    expect(screen.queryByRole('navigation', { name: 'Workspace tabs' })).toBeNull();
+  });
+
+  it('auto-displays a tab for a running plugin and keeps it closed after clicking x', async () => {
+    state.vision.plugins = [{ id: 'test-game', name: 'Test Game' }];
+    state.vision.selectedPluginId = 'test-game';
+    state.vision.status = { session: { running: true } };
+    state.gamePlugins = [{ id: 'test-game', packageId: 'test-game', version: '1.0.0', uiModule: '' }];
+    render(<App />);
+    await screen.findByRole('heading', { name: 'Dashboard' });
+
+    const nav = await screen.findByRole('navigation', { name: 'Workspace tabs' });
+    expect(within(nav).getByRole('button', { name: /Test Game \(Running\)/ })).toBeTruthy();
+    fireEvent.click(within(nav).getByRole('button', { name: 'Close Test Game tab' }));
+    await waitFor(() => expect(screen.queryByRole('navigation', { name: 'Workspace tabs' })).toBeNull());
+  });
+});

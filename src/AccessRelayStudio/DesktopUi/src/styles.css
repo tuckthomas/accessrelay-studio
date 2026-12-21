@@ -160,7 +160,73 @@ option { background: var(--surface-raised); }
 }
 .topbar-breadcrumb { display: flex; align-items: center; gap: var(--space-2); font-size: var(--text-sm); color: var(--muted); }
 .topbar-breadcrumb strong { color: var(--ink); font-weight: var(--weight-semibold); }
-.topbar-actions { display: flex; align-items: center; gap: var(--space-3); }
+.topbar-tabs { display: flex; align-items: center; gap: var(--space-2); min-width: 0; flex: 1; overflow-x: auto; scrollbar-width: none; }
+.topbar-tabs::-webkit-scrollbar { display: none; }
+.topbar-tabs-divider { width: 1px; height: 22px; background: var(--line); flex-shrink: 0; }
+.topbar-tab-main.button {
+  min-height: 34px;
+  padding: 0 var(--space-3);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--muted);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  flex-shrink: 0;
+}
+.topbar-tab-main.button:hover:not(:disabled) { background: var(--hover); color: var(--ink); border-color: var(--line-strong); }
+.topbar-tab-main.active.button {
+  background: var(--surface-elevated);
+  border-color: var(--accent);
+  color: var(--ink);
+  font-weight: var(--weight-semibold);
+  box-shadow: var(--shadow-sm);
+}
+.topbar-tab {
+  display: inline-flex;
+  align-items: center;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--line);
+  background: var(--surface);
+  min-width: 0;
+  max-width: 240px;
+  flex-shrink: 0;
+  transition: background .15s, border-color .15s;
+}
+.topbar-tab:hover { border-color: var(--line-strong); }
+.topbar-tab.active {
+  background: var(--surface-elevated);
+  border-color: var(--accent);
+  box-shadow: var(--shadow-sm);
+}
+.topbar-tab-button.button {
+  min-height: 34px;
+  padding: 0 var(--space-2) 0 var(--space-3);
+  border-radius: var(--radius-md);
+  border-color: transparent;
+  color: var(--muted);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  gap: var(--space-2);
+  min-width: 0;
+}
+.topbar-tab-button.button:hover:not(:disabled) { background: var(--hover); border-color: transparent; color: var(--ink); }
+.topbar-tab.active .topbar-tab-button.button { color: var(--ink); font-weight: var(--weight-semibold); }
+.topbar-tab-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.topbar-tab-dot { width: 8px; height: 8px; border-radius: var(--radius-pill); background: var(--accent); flex-shrink: 0; }
+.topbar-tab-close.button {
+  min-height: 28px;
+  min-width: 28px;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  margin-right: 3px;
+  border-radius: var(--radius-sm);
+  border-color: transparent;
+  color: var(--muted);
+}
+.topbar-tab-close.button:hover:not(:disabled) { background: var(--hover); border-color: transparent; color: var(--ink); }
+.topbar-actions { display: flex; align-items: center; gap: var(--space-3); flex-shrink: 0; }
 .app-main {
   flex: 1;
   min-height: 0;
@@ -1044,8 +1110,8 @@ option { background: var(--surface-raised); }
 .marketplace-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); grid-auto-rows: 1fr; gap: var(--space-5); }
 .marketplace-item { display: flex; flex-direction: column; gap: var(--space-3); min-width: 0; }
 .marketplace-item-head { display: flex; align-items: center; gap: var(--space-2); }
-.marketplace-item-title { font-size: var(--text-xl); line-height: 1.3; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
-.marketplace-item-description { line-height: 1.5; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; }
+.marketplace-item-title { font-size: var(--text-xl); line-height: 1.3; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
+.marketplace-item-description { line-height: 1.5; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; line-clamp: 4; overflow: hidden; }
 .marketplace-item-meta { display: grid; gap: var(--space-2); }
 .marketplace-item-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-top: auto; padding-top: var(--space-3); }
 .marketplace-item-actions > .button { flex: 1; min-width: 120px; }
