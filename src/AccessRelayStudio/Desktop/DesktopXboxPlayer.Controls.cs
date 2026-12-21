@@ -16,8 +16,8 @@ internal sealed record PlayerFeedbackActions(Func<Task<DiagnosticPreview>> Revie
 public sealed partial class DesktopXboxPlayer
 {
     internal DesktopNarration? Narration { private get; init; }
-    private enum Panel { Grip, Rail, Options, Settings, VideoChoices, Feedback, PosePrompt }
-    private Panel _panel;
+    private enum Panel { Grip, Rail, Options, Settings, VideoChoices, Feedback, PosePrompt, PluginMenu }
+    private Panel _panel, _returnPanelFromModal = Panel.PluginMenu;
     private XboxRemoteConnection? _connection;
     private PlayerFeedbackActions? _feedback;
     private DiagnosticPreview? _report;
@@ -44,6 +44,7 @@ public sealed partial class DesktopXboxPlayer
         _navigation = new(command => dispatcher.TryEnqueue(() => OnController(command)));
         _runtime?.SetPlayerNavigation(_navigation);
         StartSplash();
+        RefreshPluginMenuState();
         RefreshPlayerState();
         _refresh?.Start();
     }
@@ -54,6 +55,7 @@ public sealed partial class DesktopXboxPlayer
         _splashTimer?.Stop();
         _overlayTimer?.Stop();
         PoseOverlayToggled?.Invoke(false);
+        DisposePluginMenu();
         _changeController = null;
         _saveVideo = null;
         _navigation?.SetView(false, false);
@@ -68,7 +70,8 @@ public sealed partial class DesktopXboxPlayer
         _refresh = DispatcherQueue.CreateTimer();
         _refresh.Interval = TimeSpan.FromSeconds(1);
         _refresh.Tick += (_, _) => { if (!_closing) RefreshPlayerState(); };
-        foreach (var button in new[] { Grip, More, Guide, Dismiss, Sound, Expand, Overlays, PoseOverlays, Settings, Feedback,
+        InitializePluginMenu();
+        foreach (var button in new[] { Grip, PluginButton, PluginMenuClose, More, Guide, Dismiss, Sound, Expand, Overlays, PoseOverlays, Settings, Feedback,
             Disconnect, Return, Quieter, Louder, ResolutionPicker, RatePicker, DecoderPicker,
             Choice0, Choice1, Choice2, Choice3, Controller, ConnectController, Minimize, Stop, Draft, Save,
             PoseModalCancel, PoseModalEnable })
@@ -81,7 +84,7 @@ public sealed partial class DesktopXboxPlayer
                 Narration.Focus(string.IsNullOrWhiteSpace(name) ? button.Content as string ?? "" : name);
             };
         }
-        foreach (var element in new FrameworkElement[] { Rail, Options, Details, StatusPanel, ControllerPrompt, PoseModalCard, SplashOverlay })
+        foreach (var element in new FrameworkElement[] { Rail, Options, Details, PluginMenu, StatusPanel, ControllerPrompt, PoseModalCard, SplashOverlay })
             element.SizeChanged += (_, _) => QueueClip();
         PlayerRoot.PreviewKeyDown += (_, e) =>
         {
@@ -109,13 +112,14 @@ public sealed partial class DesktopXboxPlayer
 
     private Button[] Buttons() => _panel switch
     {
-        Panel.Rail => [More, Guide, Grip, ConnectController],
-        Panel.Options => [Dismiss, Sound, Expand, Overlays, PoseOverlays, Settings, Feedback, Disconnect],
+        Panel.Rail => [More, Guide, Grip, PluginButton, ConnectController],
+        Panel.Options => [Dismiss, Sound, Expand, Settings, Feedback, Disconnect],
+        Panel.PluginMenu => [PluginButton, Grip, PluginMenuClose, Overlays, PoseOverlays, .. PluginMenuFocusTargets()],
         Panel.Settings => [Return, Quieter, Louder, ResolutionPicker, RatePicker, DecoderPicker, Controller, Minimize, Stop],
         Panel.VideoChoices => [Return, .. ChoiceButtons],
         Panel.Feedback => [Return, Draft, Save],
         Panel.PosePrompt => [PoseModalCancel, PoseModalEnable],
-        _ => [Grip]
+        _ => [Grip, PluginButton]
     };
 
     private Button? Selected() => Buttons().FirstOrDefault(b => b.FocusState != FocusState.Unfocused && b.IsEnabled);
@@ -154,7 +158,13 @@ public sealed partial class DesktopXboxPlayer
         }
         if (_panel == Panel.PosePrompt)
         {
-            ShowPanel(Panel.Options, keyboard, PoseOverlays);
+            bool docked = !_pluginUndocked && _returnPanelFromModal == Panel.PluginMenu;
+            ShowPanel(docked ? Panel.PluginMenu : Panel.Grip, keyboard, docked ? PoseOverlays : Grip);
+            return;
+        }
+        if (_panel == Panel.PluginMenu)
+        {
+            ShowPanel(Panel.Grip, keyboard, PluginButton);
             return;
         }
         var target = _panel switch
@@ -179,12 +189,19 @@ public sealed partial class DesktopXboxPlayer
         _navigation?.SetView(_focused, next != Panel.Grip);
         _notice++;
         StatusPanel.Visibility = Visibility.Collapsed;
-        Rail.Visibility = VisibilityFor(next is Panel.Grip or Panel.Rail);
+        Rail.Visibility = VisibilityFor(next is Panel.Grip or Panel.Rail or Panel.PluginMenu);
         More.Visibility = Guide.Visibility = VisibilityFor(next == Panel.Rail);
         AutomationProperties.SetName(Grip, next == Panel.Grip ? "Show streaming controls" : "Hide streaming controls");
-        Options.Visibility = VisibilityFor(next is Panel.Options or Panel.PosePrompt);
+        Options.Visibility = VisibilityFor(next == Panel.Options);
+        PluginMenu.Visibility = VisibilityFor(next == Panel.PluginMenu);
         PoseModal.Visibility = VisibilityFor(next == Panel.PosePrompt);
         Details.Visibility = VisibilityFor(next is Panel.Settings or Panel.VideoChoices or Panel.Feedback);
+        if (next == Panel.PluginMenu)
+        {
+            _pluginMenuRenderer?.CollapseDropdowns();
+            _pluginMenuRenderer?.ShowStatus(null);
+            RefreshPluginMenuState(forceRender: true);
+        }
         ContentScroller.Visibility = VisibilityFor(next == Panel.Settings);
         ChoiceScroller.Visibility = VisibilityFor(next == Panel.VideoChoices);
         FeedbackPanel.Visibility = VisibilityFor(next == Panel.Feedback);
@@ -213,6 +230,12 @@ public sealed partial class DesktopXboxPlayer
         try
         {
             if (button == Grip) ShowPanel(_panel == Panel.Grip ? Panel.Rail : Panel.Grip, keyboard);
+            else if (button == PluginButton)
+            {
+                if (_suppressPluginClick) { _suppressPluginClick = false; return; }
+                ShowPanel(_panel == Panel.PluginMenu ? Panel.Grip : Panel.PluginMenu, keyboard);
+            }
+            else if (button == PluginMenuClose) ShowPanel(Panel.Grip, keyboard, PluginButton);
             else if (button == More) ShowPanel(Panel.Options, keyboard);
             else if (button == Dismiss) ShowPanel(Panel.Grip, keyboard);
             else if (button == Guide)
@@ -282,9 +305,12 @@ public sealed partial class DesktopXboxPlayer
 
     private async Task ConfirmEnablePoseAsync(bool keyboard)
     {
+        bool returnToDockedMenu = !_pluginUndocked && _returnPanelFromModal == Panel.PluginMenu;
+        Panel nextPanel = returnToDockedMenu ? Panel.PluginMenu : Panel.Grip;
+        Button focusTarget = returnToDockedMenu ? PoseOverlays : Grip;
         if (EnablePluginPose is not { } enable)
         {
-            ShowPanel(Panel.Options, keyboard, PoseOverlays);
+            ShowPanel(nextPanel, keyboard, focusTarget);
             ShowNotice("Pose detection cannot be changed from this player.");
             return;
         }
@@ -297,9 +323,10 @@ public sealed partial class DesktopXboxPlayer
             if (!_closing) PoseModalEnable.IsEnabled = PoseModalCancel.IsEnabled = true;
         }
         if (_closing) return;
-        ShowPanel(Panel.Options, keyboard, PoseOverlays);
+        ShowPanel(nextPanel, keyboard, focusTarget);
         if (enabled) ActivatePoseOverlay();
         else ShowNotice("Could not enable pose detection in the game plugin.");
+        SyncOverlayControlsState();
     }
 
     private void LockSettingsControllerWidth()
@@ -410,6 +437,7 @@ public sealed partial class DesktopXboxPlayer
 
     private void RefreshPlayerState()
     {
+        RefreshPluginMenuState();
         var input = _runtime?.Latest?.Input;
         var state = new XboxPlayerControllerState(_connection is { Stopping: false, Peer: not null },
             input?.IsConnected == true, _connection?.ControllerAttached == true);

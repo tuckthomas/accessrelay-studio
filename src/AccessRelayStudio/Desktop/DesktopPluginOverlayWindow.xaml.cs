@@ -1,0 +1,305 @@
+using System.Runtime.InteropServices;
+using System.Text.Json;
+using EliteScriptStudio.Core;
+using Microsoft.UI;
+using Microsoft.UI.Windowing;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
+using Windows.Foundation;
+using Windows.Graphics;
+
+namespace EliteScriptStudio.Desktop;
+
+public sealed partial class DesktopPluginOverlayWindow : Window
+{
+    private const uint SubclassId = 0x6091;
+    private readonly nint _hwnd;
+    private readonly OverlappedPresenter _presenter;
+    private readonly WindowSubclass _subclass;
+    private readonly DesktopPluginMenuRenderer _renderer;
+    private readonly Action<bool> _onRedockRequested;
+    private readonly Func<bool> _onToggleBoxes;
+    private readonly Func<bool> _onTogglePose;
+    private readonly Func<(bool Boxes, bool Pose)> _readOverlays;
+    private readonly Action<PointInt32, PointInt32> _onDragMoved;
+    private readonly Action<PointInt32> _onDragReleased;
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _dragTimer;
+    private (PointInt32 Cursor, PointInt32 Offset, bool Moved)? _drag;
+    private int _primaryButton;
+    private bool _expanded, _suppressNextClick, _closing;
+    private string _iconGeometry = "";
+
+    internal DesktopPluginOverlayWindow(
+        Func<string, JsonElement, Task> applyControl,
+        Func<bool> onToggleBoxes,
+        Func<bool> onTogglePose,
+        Func<(bool Boxes, bool Pose)> readOverlays,
+        Action<bool> onRedockRequested,
+        Action<PointInt32, PointInt32> onDragMoved,
+        Action<PointInt32> onDragReleased)
+    {
+        _onToggleBoxes = onToggleBoxes;
+        _onTogglePose = onTogglePose;
+        _readOverlays = readOverlays;
+        _onRedockRequested = onRedockRequested;
+        _onDragMoved = onDragMoved;
+        _onDragReleased = onDragReleased;
+
+        InitializeComponent();
+        _hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
+        _presenter = (OverlappedPresenter)AppWindow.Presenter;
+        _presenter.SetBorderAndTitleBar(false, false);
+        _presenter.IsAlwaysOnTop = true;
+        _presenter.IsResizable = _presenter.IsMinimizable = _presenter.IsMaximizable = false;
+        _presenter.PreferredMinimumWidth = 1;
+        _presenter.PreferredMinimumHeight = 1;
+        AppWindow.IsShownInSwitchers = true;
+
+        int corner = 2; // DWMWCP_ROUND
+        _ = DwmSetWindowAttribute(_hwnd, 33 /* DWMWA_WINDOW_CORNER_PREFERENCE */, ref corner, sizeof(int));
+
+        _subclass = HandleMessage;
+        SetWindowSubclass(_hwnd, _subclass, SubclassId, 0);
+
+        var ink = (Brush)OverlayRoot.Resources["PlayerInk"];
+        var optionBrush = (Brush)OverlayRoot.Resources["OptionBrush"];
+        var actionBrush = (Brush)OverlayRoot.Resources["PlayerActionBrush"];
+        var optionStyle = (Style)OverlayRoot.Resources["OptionButton"];
+        _renderer = new(DynamicControlsPanel, MenuStatusText, optionStyle, optionBrush, actionBrush, ink,
+            applyControl, UpdateWindowSize);
+
+        CollapsedToggle.Click += (_, _) =>
+        {
+            if (_suppressNextClick) { _suppressNextClick = false; return; }
+            SetExpanded(true);
+        };
+        ExpandedIconButton.Click += (_, _) =>
+        {
+            if (_suppressNextClick) { _suppressNextClick = false; return; }
+            SetExpanded(false);
+        };
+        RedockButton.Click += (_, _) => _onRedockRequested(false);
+        OverlayBoxesButton.Click += (_, _) => { _onToggleBoxes(); SyncOverlayButtons(); };
+        PoseOverlayButton.Click += (_, _) => { _onTogglePose(); SyncOverlayButtons(); };
+
+        AttachDrag(CollapsedToggle);
+        AttachDrag(ExpandedIconButton);
+        AttachDrag(DragHeader);
+
+        AppWindow.Closing += (_, args) =>
+        {
+            if (_closing) return;
+            args.Cancel = true;
+            _onRedockRequested(true);
+        };
+        MenuBody.SizeChanged += (_, _) => { if (_expanded) UpdateWindowSize(); };
+        UpdateWindowSize();
+    }
+
+    internal bool IsExpanded => _expanded;
+
+    internal void SetBusy(bool busy) => _renderer.SetBusy(busy);
+
+    internal void ShowStatus(string? message) => _renderer.ShowStatus(message);
+
+    internal void UpdateMenu(VisionPlayerMenu? menu)
+    {
+        if (_closing) return;
+        if (menu is null)
+        {
+            Title = "Plugin Overlay";
+            _renderer.RenderMenu(null);
+            SyncOverlayButtons();
+            return;
+        }
+        Title = $"{menu.Title} Overlay";
+        MenuTitle.Text = menu.Title;
+        if (!string.Equals(_iconGeometry, menu.IconGeometry, StringComparison.Ordinal))
+        {
+            _iconGeometry = menu.IconGeometry;
+            var ink = (Brush)OverlayRoot.Resources["PlayerInk"];
+            CollapsedIconHost.Child = DesktopPluginMenuRenderer.CreateIcon(menu.IconGeometry, ink, 22);
+            ExpandedIconHost.Child = DesktopPluginMenuRenderer.CreateIcon(menu.IconGeometry, ink, 18);
+        }
+        _renderer.RenderMenu(menu);
+        SyncOverlayButtons();
+    }
+
+    internal void SyncOverlayButtons()
+    {
+        if (_closing) return;
+        var (boxes, pose) = _readOverlays();
+        OverlayBoxesOn.Visibility = boxes ? Visibility.Visible : Visibility.Collapsed;
+        OverlayBoxesText.Text = boxes ? "Hide boundary boxes" : "Show boundary boxes";
+        AutomationProperties.SetName(OverlayBoxesButton, OverlayBoxesText.Text);
+        PoseOverlayCheck.Visibility = pose ? Visibility.Visible : Visibility.Collapsed;
+        PoseOverlayLabel.Text = pose ? "Hide pose overlay" : "Show pose overlay";
+        AutomationProperties.SetName(PoseOverlayButton, PoseOverlayLabel.Text);
+    }
+
+    internal void SetExpanded(bool expanded)
+    {
+        if (_closing || _expanded == expanded) return;
+        _expanded = expanded;
+        if (!expanded) _renderer.CollapseDropdowns();
+        CollapsedPill.Visibility = expanded ? Visibility.Collapsed : Visibility.Visible;
+        ExpandedCard.Visibility = expanded ? Visibility.Visible : Visibility.Collapsed;
+        SyncOverlayButtons();
+        UpdateWindowSize();
+    }
+
+    internal void PresentAt(int x, int y)
+    {
+        if (_closing) return;
+        UpdateWindowSize();
+        AppWindow.Move(new PointInt32(x, y));
+        DesktopEnvironment.Present(this);
+    }
+
+    internal void ContinueExternalDrag(PointInt32 cursor)
+    {
+        if (_closing) return;
+        _primaryButton = GetSystemMetrics(23 /* SM_SWAPBUTTON */) == 0 ? 1 : 2;
+        if (GetAsyncKeyState(_primaryButton) >= 0) return;
+        var origin = AppWindow.Position;
+        _drag = (cursor, new PointInt32(cursor.X - origin.X, cursor.Y - origin.Y), true);
+        _suppressNextClick = true;
+        EnsureDragTimer();
+        _dragTimer!.Start();
+    }
+
+    internal void Destroy()
+    {
+        if (_closing) return;
+        _closing = true;
+        _dragTimer?.Stop();
+        RemoveWindowSubclass(_hwnd, _subclass, SubclassId);
+        if (AppWindow.IsVisible) AppWindow.Hide();
+        Close();
+    }
+
+    private void AttachDrag(UIElement element)
+    {
+        element.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler((_, e) =>
+        {
+            if (!_closing && e.GetCurrentPoint(element).Properties.IsLeftButtonPressed)
+                BeginDrag();
+        }), true);
+    }
+
+    private void BeginDrag()
+    {
+        if (_closing || _drag is not null || !GetCursorPos(out var cursor)) return;
+        _primaryButton = GetSystemMetrics(23 /* SM_SWAPBUTTON */) == 0 ? 1 : 2;
+        if (GetAsyncKeyState(_primaryButton) >= 0) return;
+        var origin = AppWindow.Position;
+        _drag = (cursor, new PointInt32(cursor.X - origin.X, cursor.Y - origin.Y), false);
+        EnsureDragTimer();
+        _dragTimer!.Start();
+    }
+
+    private void EnsureDragTimer()
+    {
+        if (_dragTimer is not null) return;
+        _dragTimer = DispatcherQueue.CreateTimer();
+        _dragTimer.Interval = TimeSpan.FromMilliseconds(16);
+        _dragTimer.Tick += (_, _) => StepDrag();
+    }
+
+    private void StepDrag()
+    {
+        if (_closing || _drag is not { } state || !GetCursorPos(out var cursor))
+        {
+            CancelDrag();
+            return;
+        }
+        if (GetAsyncKeyState(_primaryButton) >= 0)
+        {
+            bool moved = state.Moved;
+            CancelDrag();
+            if (moved) _onDragReleased(cursor);
+            return;
+        }
+        uint dpi = Math.Max(96u, GetDpiForWindow(_hwnd));
+        double scale = dpi / 96d;
+        if (!state.Moved)
+        {
+            if (Math.Max(Math.Abs(cursor.X - state.Cursor.X), Math.Abs(cursor.Y - state.Cursor.Y)) < 5 * scale)
+                return;
+            state.Moved = true;
+            _drag = state;
+            _suppressNextClick = true;
+            CollapsedToggle.ReleasePointerCaptures();
+            ExpandedIconButton.ReleasePointerCaptures();
+        }
+        int x = cursor.X - state.Offset.X, y = cursor.Y - state.Offset.Y;
+        var origin = AppWindow.Position;
+        if (origin.X != x || origin.Y != y)
+            SetWindowPos(_hwnd, 0, x, y, 0, 0, 0x15 /* NOSIZE | NOZORDER | NOACTIVATE */);
+        _onDragMoved(cursor, new PointInt32(x, y));
+    }
+
+    private void CancelDrag()
+    {
+        _dragTimer?.Stop();
+        _drag = null;
+    }
+
+    private void UpdateWindowSize()
+    {
+        if (_closing) return;
+        uint dpi = Math.Max(96u, GetDpiForWindow(_hwnd));
+        double scale = dpi / 96d;
+        if (!_expanded)
+        {
+            int px = Math.Max(36, (int)Math.Ceiling(48 * scale));
+            AppWindow.Resize(new SizeInt32(px, px));
+            return;
+        }
+        var area = DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Nearest).WorkArea;
+        double maxDipHeight = Math.Max(220, (area.Height - 24) / scale);
+        ControlsScroller.MaxHeight = Math.Max(140, maxDipHeight - 72);
+        ExpandedCard.Measure(new Size(328, maxDipHeight));
+        double desiredHeight = Math.Clamp(ExpandedCard.DesiredSize.Height, 140, maxDipHeight);
+        AppWindow.Resize(new SizeInt32(
+            Math.Max(200, (int)Math.Ceiling(328 * scale)),
+            Math.Max(140, (int)Math.Ceiling(desiredHeight * scale))));
+    }
+
+    private nint HandleMessage(nint hwnd, uint msg, nuint wParam, nint lParam, nuint id, nuint data)
+    {
+        if (msg == 0x0024 /* WM_GETMINMAXINFO */ && lParam != 0)
+        {
+            var info = Marshal.PtrToStructure<MINMAXINFO>(lParam);
+            info.ptMinTrackSize = new POINT { x = 1, y = 1 };
+            Marshal.StructureToPtr(info, lParam, false);
+            return 0;
+        }
+        return DefSubclassProc(hwnd, msg, wParam, lParam);
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct POINT { public int x, y; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MINMAXINFO
+    {
+        public POINT ptReserved, ptMaxSize, ptMaxPosition, ptMinTrackSize, ptMaxTrackSize;
+    }
+
+    [UnmanagedFunctionPointer(CallingConvention.Winapi)]
+    private delegate nint WindowSubclass(nint hwnd, uint message, nuint wParam, nint lParam, nuint id, nuint data);
+
+    [DllImport("comctl32.dll")] private static extern bool SetWindowSubclass(nint hwnd, WindowSubclass callback, nuint id, nuint data);
+    [DllImport("comctl32.dll")] private static extern bool RemoveWindowSubclass(nint hwnd, WindowSubclass callback, nuint id);
+    [DllImport("comctl32.dll")] private static extern nint DefSubclassProc(nint hwnd, uint message, nuint wParam, nint lParam);
+    [DllImport("dwmapi.dll")] private static extern int DwmSetWindowAttribute(nint hwnd, int attr, ref int value, int size);
+    [DllImport("user32.dll")] private static extern uint GetDpiForWindow(nint hwnd);
+    [DllImport("user32.dll")] private static extern int GetSystemMetrics(int index);
+    [DllImport("user32.dll")] private static extern short GetAsyncKeyState(int key);
+    [DllImport("user32.dll")] private static extern bool GetCursorPos(out PointInt32 cursor);
+    [DllImport("user32.dll")] private static extern bool SetWindowPos(nint hwnd, nint after, int x, int y, int width, int height, uint flags);
+}

@@ -217,7 +217,67 @@
                         </Path.Data>
                     </Path>
                 </local:PlayerOverlayButton>
+                <local:PlayerOverlayButton x:Name="PluginButton" Width="44" Style="{StaticResource ControlButton}" Visibility="Collapsed"
+                        AutomationProperties.Name="Plugin controls" ToolTipService.ToolTip="Click for controls or drag to undock">
+                    <Viewbox x:Name="PluginIconHost" Width="20" Height="20" Stretch="Uniform"/>
+                </local:PlayerOverlayButton>
+                <Border x:Name="PluginDockTarget" Width="40" Height="40" Margin="2,0,2,0" CornerRadius="7"
+                        Background="#66276C55" BorderBrush="{ThemeResource SubjectOutline}" BorderThickness="1.5"
+                        Visibility="Collapsed" IsHitTestVisible="False">
+                    <Viewbox x:Name="PluginDockGhostIcon" Width="18" Height="18" Opacity="0.7" Stretch="Uniform"/>
+                </Border>
             </StackPanel>
+        </Border>
+        <Border x:Name="PluginMenu" Margin="14,68,14,0" CornerRadius="12" Padding="14"
+                Background="{ThemeResource RailBrush}" BorderBrush="{ThemeResource OptionBrush}" BorderThickness="1"
+                HorizontalAlignment="Left" VerticalAlignment="Top" Width="328" Visibility="Collapsed">
+            <Grid RowDefinitions="Auto,*" RowSpacing="10">
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                    <TextBlock x:Name="PluginMenuTitle" Text="Controls" Style="{StaticResource PanelHeading}"
+                               Foreground="{ThemeResource PlayerInk}"/>
+                    <local:PlayerOverlayButton x:Name="PluginMenuClose" Grid.Column="1" Width="34" Height="34"
+                            Style="{StaticResource OptionButton}" Padding="0"
+                            AutomationProperties.Name="Close plugin controls" ToolTipService.ToolTip="Close (Esc)">
+                        <Path Style="{StaticResource OverlayStroke}" Data="M1,1 L15,15 M15,1 L1,15"/>
+                    </local:PlayerOverlayButton>
+                </Grid>
+                <ScrollViewer x:Name="PluginMenuScroller" Grid.Row="1" HorizontalScrollMode="Disabled" IsTabStop="False">
+                    <StackPanel x:Name="PluginMenuBody" Spacing="10">
+                        <StackPanel Spacing="8">
+                            <local:PlayerOverlayButton x:Name="Overlays" Style="{StaticResource OptionButton}"
+                                    HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Height="40"
+                                    AutomationProperties.Name="Show boundary boxes" ToolTipService.ToolTip="Show boundary boxes">
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <Grid VerticalAlignment="Center">
+                                        <Path Style="{StaticResource OverlayStroke}" Data="M1,5 V1 H5 M11,1 H15 V5 M15,11 V15 H11 M5,15 H1 V11"/>
+                                        <Path x:Name="OverlayOn" Style="{StaticResource OverlayStroke}" Visibility="Collapsed"
+                                              Stroke="{ThemeResource SubjectOutline}" Data="M4,8 L7,11 L12,5"/>
+                                    </Grid>
+                                    <TextBlock x:Name="OverlayText" Text="Show boundary boxes" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </local:PlayerOverlayButton>
+                            <local:PlayerOverlayButton x:Name="PoseOverlays" Style="{StaticResource OptionButton}"
+                                    HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Height="40"
+                                    AutomationProperties.Name="Show pose overlay" ToolTipService.ToolTip="Show pose overlay">
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <Grid VerticalAlignment="Center">
+                                        <Path Style="{StaticResource OverlayStroke}"
+                                              Data="M8,4.2 A1.7,1.7 0 1 1 7.99,4.2 Z M8,6.2 V10.2 M4.5,7.8 L8,6.8 L11.5,7.8 M5.5,14.5 L8,10.2 L10.5,14.5"/>
+                                        <Path x:Name="PoseOverlayOn" Style="{StaticResource OverlayStroke}" Visibility="Collapsed"
+                                              Stroke="{ThemeResource PoseOutline}" Data="M11,2 L12.5,3.5 L15,1"/>
+                                    </Grid>
+                                    <TextBlock x:Name="PoseOverlayText" Text="Show pose overlay" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </local:PlayerOverlayButton>
+                        </StackPanel>
+                        <Border Height="1" Background="{ThemeResource OptionBrush}"/>
+                        <StackPanel x:Name="PluginControlsPanel" Spacing="10"/>
+                        <TextBlock x:Name="PluginMenuStatus" TextWrapping="Wrap" FontSize="13"
+                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                   AutomationProperties.LiveSetting="Polite" Visibility="Collapsed"/>
+                    </StackPanel>
+                </ScrollViewer>
+            </Grid>
         </Border>
         <StackPanel x:Name="Options" Orientation="Horizontal" Spacing="8" Margin="14,16,14,0"
                     HorizontalAlignment="Left" VerticalAlignment="Top" Visibility="Collapsed">
@@ -246,29 +306,6 @@
                     <Path x:Name="RestoreIcon" Style="{StaticResource OverlayStroke}" Visibility="Collapsed"
                           Data="M1,15 L6.5,9.5 M1,9.5 H6.5 V15 M15,1 L9.5,6.5 M9.5,1 V6.5 H15"/>
                     <TextBlock x:Name="ExpandText" Text="Full screen" VerticalAlignment="Center"/>
-                </StackPanel>
-            </local:PlayerOverlayButton>
-            <local:PlayerOverlayButton x:Name="Overlays" Style="{StaticResource OptionButton}"
-                    AutomationProperties.Name="Show boundary boxes" ToolTipService.ToolTip="Show boundary boxes">
-                <StackPanel Orientation="Horizontal" Spacing="8">
-                    <Grid VerticalAlignment="Center">
-                        <Path Style="{StaticResource OverlayStroke}" Data="M1,5 V1 H5 M11,1 H15 V5 M15,11 V15 H11 M5,15 H1 V11"/>
-                        <Path x:Name="OverlayOn" Style="{StaticResource OverlayStroke}" Visibility="Collapsed"
-                              Stroke="{ThemeResource SubjectOutline}" Data="M4,8 L7,11 L12,5"/>
-                    </Grid>
-                    <TextBlock x:Name="OverlayText" Text="Show boundary boxes" VerticalAlignment="Center"/>
-                </StackPanel>
-            </local:PlayerOverlayButton>
-            <local:PlayerOverlayButton x:Name="PoseOverlays" Style="{StaticResource OptionButton}"
-                    AutomationProperties.Name="Show pose overlay" ToolTipService.ToolTip="Show pose overlay">
-                <StackPanel Orientation="Horizontal" Spacing="8">
-                    <Grid VerticalAlignment="Center">
-                        <Path Style="{StaticResource OverlayStroke}"
-                              Data="M8,4.2 A1.7,1.7 0 1 1 7.99,4.2 Z M8,6.2 V10.2 M4.5,7.8 L8,6.8 L11.5,7.8 M5.5,14.5 L8,10.2 L10.5,14.5"/>
-                        <Path x:Name="PoseOverlayOn" Style="{StaticResource OverlayStroke}" Visibility="Collapsed"
-                              Stroke="{ThemeResource PoseOutline}" Data="M11,2 L12.5,3.5 L15,1"/>
-                    </Grid>
-                    <TextBlock x:Name="PoseOverlayText" Text="Show pose overlay" VerticalAlignment="Center"/>
                 </StackPanel>
             </local:PlayerOverlayButton>
             <local:PlayerOverlayButton x:Name="Settings" Style="{StaticResource OptionButton}"

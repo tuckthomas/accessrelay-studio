@@ -43,6 +43,27 @@ public interface IVisionCaptureProfile : ITrainingCaptureProfile
     int ReferenceDelayMs => 0;
 }
 
+public enum VisionPlayerControlKind { Toggle, Choice, Stepper }
+
+public sealed record VisionPlayerControlOption(string Id, string Label);
+
+public sealed record VisionPlayerControl(
+    string Id,
+    string Label,
+    VisionPlayerControlKind Kind,
+    bool Enabled = true,
+    bool BoolValue = false,
+    int IntValue = 0,
+    int MinValue = 1,
+    int MaxValue = 100,
+    string? SelectedOptionId = null,
+    IReadOnlyList<VisionPlayerControlOption>? Options = null);
+
+public sealed record VisionPlayerMenu(
+    string Title,
+    string IconGeometry,
+    IReadOnlyList<VisionPlayerControl> Controls);
+
 public sealed record VisionEvidenceRegion(string Name, string File, int Width, int Height, VisionCrop Crop);
 
 /// <summary>Installed, trusted game implementation. The host owns device activation and capture lifecycle.</summary>
@@ -55,6 +76,9 @@ public interface IVisionGamePlugin
     IVisionFeedbackSession? CreateFeedbackSession(VisionSettings settings) => null;
     bool UseSavedFeedback(VisionSettings settings) => false;
     IReplayPractice? ReplayPractice => null;
+    VisionPlayerMenu? DescribePlayerMenu(VisionSettings settings, bool outputArmed = false) => null;
+    JsonElement? PreparePlayerControlPreferences(string controlId, JsonElement value) => null;
+    JsonElement? EnablePlayerAssistance(VisionSettings settings) => null;
     string? AcquisitionInstructions => null;
     string? ReviewInstructions => null;
     string? ReferenceInstructions => null;

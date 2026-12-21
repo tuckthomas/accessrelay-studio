@@ -490,6 +490,9 @@ internal sealed partial class DesktopVisionService : IDesktopModule
                 case "armedSet":
                     await ArmWhenReadyAsync(cancellation);
                     return null;
+                case "playerControlSet":
+                    await ApplyPlayerControlAsync(args.Text("controlId"), args.GetProperty("value"), version, cancellation);
+                    return null;
                 case "detectAreas":
                     if (_areaDetection is { IsCompleted: false }) throw new InvalidOperationException("Capture area detection is already running.");
                     _areaDetection = DetectAreasForUiAsync(version, cancellation); return null;
@@ -546,6 +549,93 @@ internal sealed partial class DesktopVisionService : IDesktopModule
             // A cancelled reference capture may have temporarily requested a full frame.
             if (action == "freeze") _session?.SetPreviewEnabled(PresentPreview);
             Interlocked.Exchange(ref _busy, 0);
+        }
+    }
+
+    private async Task ApplyPlayerControlAsync(string controlId, JsonElement value, int version, CancellationToken cancellation)
+    {
+        switch (controlId)
+        {
+            case "profile":
+            {
+                if (value.ValueKind != JsonValueKind.String || !Guid.TryParse(value.GetString(), out var id))
+                    throw new InvalidDataException("Choose a valid profile.");
+                var target = RequireSavedProfile(id);
+                if (target == _profile?.Id) return;
+                bool wasArmed = _runtime()?.VisionStatus.Armed == true;
+                if (wasArmed) _runtime()?.SetVisionArmed(false);
+                var (resume, resumeModel) = await PrepareRestartIfRunningAsync(
+                    version, _session?.Status.Running == true, "Finish the recording before switching profiles.", cancellation);
+                RequireStopped();
+                await SelectAndResumeAsync(target, resume, resumeModel, cancellation);
+                if (wasArmed && resume && _runtime()?.HasOutput == true)
+                {
+                    CheckOperation(version, cancellation);
+                    await ArmWhenReadyAsync(cancellation);
+                }
+                return;
+            }
+            case "assistance":
+            {
+                bool arm = value.ValueKind is JsonValueKind.True;
+                if (!arm)
+                {
+                    if (_waitingToArm) CancelOperation();
+                    _runtime()?.SetVisionArmed(false);
+                    _notice = "Live assistance is off.";
+                    return;
+                }
+                var plugin = RequirePlugin();
+                var target = _profile ?? throw new InvalidOperationException("Choose a saved profile first.");
+                if (target.CreateLivePredictor(_settings) is null &&
+                    plugin.EnablePlayerAssistance(_settings) is { } assisted)
+                {
+                    _settings = _settings with { PluginAssistance = assisted };
+                    SaveSettings();
+                    _version++;
+                }
+                if (_session?.Status.Running != true || _session?.Status.ModelReady == false)
+                {
+                    if (_session?.Status.Running == true)
+                    {
+                        _session.Stop();
+                        await WaitStoppedAsync(cancellation);
+                        CheckOperation(version, cancellation);
+                    }
+                    Start(loadModel: true);
+                }
+                await ArmWhenReadyAsync(cancellation);
+                return;
+            }
+            case "autoTune":
+            {
+                bool enabled = value.ValueKind is JsonValueKind.True;
+                lock (_ocrGate)
+                {
+                    var target = _profile ?? throw new InvalidOperationException("Choose a saved profile first.");
+                    bool live = _session?.Status.Running == true && _feedbackOcr is not null;
+                    _settings = _settingsStore.SaveFeedbackTuning(target, _settings, enabled,
+                        live ? _runtime()?.VisionStatus.SessionGeneration : null, _feedbackActionKey, _sessionCorrection);
+                    if (live) _feedbackOcr!.FeedbackTuningChanged(_settings);
+                    _version++;
+                }
+                return;
+            }
+            default:
+            {
+                var preferences = RequirePlugin().PreparePlayerControlPreferences(controlId, value)
+                    ?? throw new InvalidDataException("This plugin control is not supported.");
+                lock (_ocrGate)
+                {
+                    var target = _profile ?? throw new InvalidOperationException("Choose a saved profile first.");
+                    bool live = _session?.Status.Running == true && _feedbackOcr is not null;
+                    _settings = _settingsStore.SaveFeedbackPreferences(target, _settings, preferences);
+                    if (live) _feedbackOcr!.FeedbackTuningChanged(_settings);
+                    _session?.SetPoseEnabled(target.IsPoseDetectionEnabled(_settings) ?? false);
+                    _version++;
+                }
+                return;
+            }
         }
     }
 

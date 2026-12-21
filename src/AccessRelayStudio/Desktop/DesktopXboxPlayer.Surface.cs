@@ -107,6 +107,15 @@ public sealed partial class DesktopXboxPlayer
         var width = size.Width / root.RasterizationScale;
         if (_panel == Panel.Options) FitOptions(width);
         if (ConnectController.Visibility == Visibility.Visible) FitControllerPrompt(width);
+        var height = size.Height / root.RasterizationScale;
+        PluginMenu.Width = Math.Clamp(width - 28, 220, 328);
+        PluginMenu.MaxHeight = Math.Max(160, height - 84);
+        if (PluginButton.Visibility == Visibility.Visible && PluginButton.ActualWidth > 0)
+        {
+            double anchorLeft = PluginButton.TransformToVisual(PlayerRoot).TransformPoint(default).X;
+            double menuLeft = Math.Clamp(anchorLeft - 6, 14, Math.Max(14, width - PluginMenu.Width - 14));
+            PluginMenu.Margin = new Thickness(menuLeft, 68, 14, 0);
+        }
         Details.Width = Math.Clamp(width - 28, 1, _panel == Panel.Feedback ? 520 : 385);
         if (_videoWidth != size.Width || _videoHeight != size.Height)
         {
@@ -140,8 +149,6 @@ public sealed partial class DesktopXboxPlayer
         [
             (Sound, SoundText, ["Mute game audio", "Unmute game audio"]),
             (Expand, ExpandText, ["Full screen", "Exit full screen"]),
-            (Overlays, OverlayText, ["Show boundary boxes", "Hide boundary boxes"]),
-            (PoseOverlays, PoseOverlayText, ["Show pose overlay", "Hide pose overlay"]),
             (Settings, SettingsText, ["Settings"]),
             (Feedback, FeedbackText, ["Feedback"]),
             (Disconnect, DisconnectText, ["Disconnect"]),
@@ -212,11 +219,12 @@ public sealed partial class DesktopXboxPlayer
         try
         {
             _interactiveAreas.Clear();
-            if (_panel is Panel.Grip or Panel.Rail) Cut(Rail, 9, flushLeft: true);
+            if (_panel is Panel.Grip or Panel.Rail or Panel.PluginMenu) Cut(Rail, 9, flushLeft: true);
             else if (_panel == Panel.Options)
                 foreach (FrameworkElement button in Options.Children) Cut(button, 7);
             else if (_panel == Panel.PosePrompt) Cut(PoseModalCard, 12);
             else Cut(Details, 12);
+            if (_panel == Panel.PluginMenu) Cut(PluginMenu, 12);
             if (StatusPanel.Visibility == Visibility.Visible) Cut(StatusPanel, 9);
             if (ControllerPrompt.Visibility == Visibility.Visible) Cut(ControllerPrompt, 9);
             if (SplashOverlay.Visibility == Visibility.Visible) Cut(SplashOverlay, 0, interactive: false);

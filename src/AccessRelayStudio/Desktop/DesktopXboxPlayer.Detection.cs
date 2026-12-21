@@ -20,6 +20,8 @@ public sealed partial class DesktopXboxPlayer
     internal Func<Task<bool>>? EnablePluginPose { private get; init; }
     internal Func<PoseOverlayData>? ReadPoseData { private get; init; }
     internal Action<bool>? PoseOverlayToggled { private get; init; }
+    internal Func<VisionPlayerMenu?>? ReadPluginMenu { private get; init; }
+    internal Func<string, System.Text.Json.JsonElement, Task<VisionPlayerMenu?>>? ApplyPluginControl { private get; init; }
     private readonly record struct Outline(int Left, int Top, int Right, int Bottom, int Stroke);
     private readonly record struct BoneSegment(double X1, double Y1, double X2, double Y2);
     private readonly record struct JointDot(double X, double Y, double Radius);
@@ -65,6 +67,7 @@ public sealed partial class DesktopXboxPlayer
             if (!_showPose) _overlayTimer?.Stop();
             RefreshDetectionBoxes();
         }
+        SyncOverlayControlsState();
         LayoutPlayer();
     }
 
@@ -75,6 +78,7 @@ public sealed partial class DesktopXboxPlayer
             SetPoseOverlayVisualState(false);
             if (!_showRegions) _overlayTimer?.Stop();
             RefreshDetectionBoxes();
+            SyncOverlayControlsState();
             LayoutPlayer();
             return;
         }
@@ -86,6 +90,7 @@ public sealed partial class DesktopXboxPlayer
         }
         if (!status.EnabledInPlugin)
         {
+            _returnPanelFromModal = _panel == Panel.PluginMenu ? Panel.PluginMenu : Panel.Options;
             ShowPanel(Panel.PosePrompt, keyboard, PoseModalEnable);
             return;
         }
@@ -100,6 +105,7 @@ public sealed partial class DesktopXboxPlayer
         if (ReadPoseData?.Invoke().CaptureRunning != true)
             ShowNotice("Pose overlay will appear when stream capture starts.");
         RefreshDetectionBoxes();
+        SyncOverlayControlsState();
         LayoutPlayer();
     }
 

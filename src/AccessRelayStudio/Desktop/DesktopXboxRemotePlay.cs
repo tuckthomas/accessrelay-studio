@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text;
+using EliteScriptStudio.Core;
 using EliteScriptStudio.RemotePlay;
 using Windows.Security.Credentials;
 
@@ -188,6 +189,24 @@ internal sealed partial class DesktopVisionService
         _session?.SetPoseOverlayActive(active);
     }
 
+    private VisionPlayerMenu? GetPlayerMenu()
+    {
+        if (_disposed || _plugin is not { } plugin) return null;
+        return plugin.DescribePlayerMenu(_settings, _runtime()?.VisionStatus.Armed == true);
+    }
+
+    private Task<VisionPlayerMenu?> ApplyPlayerControlFromPlayerAsync(string controlId, System.Text.Json.JsonElement value)
+    {
+        if (_disposed) return Task.FromResult<VisionPlayerMenu?>(null);
+        return ApplyAsync();
+
+        async Task<VisionPlayerMenu?> ApplyAsync()
+        {
+            await InvokeAsync("playerControlSet", System.Text.Json.JsonSerializer.SerializeToElement(new { controlId, value }));
+            return GetPlayerMenu();
+        }
+    }
+
     private Task<bool> OpenXboxPlayerAsync(XboxHomeService service, string console, CancellationToken ct)
     {
         DesktopXboxPlayer? window = null;
@@ -200,7 +219,9 @@ internal sealed partial class DesktopVisionService
                 ReadPoseStatus = GetPoseOverlayStatus,
                 EnablePluginPose = EnablePluginPoseAsync,
                 ReadPoseData = GetPoseOverlayData,
-                PoseOverlayToggled = SetPoseOverlayActive
+                PoseOverlayToggled = SetPoseOverlayActive,
+                ReadPluginMenu = GetPlayerMenu,
+                ApplyPluginControl = ApplyPlayerControlFromPlayerAsync
             };
             try { return new XboxRemoteConnection(service.WithVideo(_selection.LoadVideo()), console, window.CreateVideoTarget(), XboxCpuConversion); }
             catch { window.Destroy(); throw; }
