@@ -9,18 +9,24 @@ namespace EliteScriptStudio.Vision;
 internal sealed class VisionPoseWorker : IDisposable
 {
     internal const int Size = 416;
+    private const int MaxPatchSide = 1024;
     private readonly byte[] _image = new byte[Size * Size * 4];
+    private readonly byte[] _patch = new byte[MaxPatchSide * MaxPatchSide * 4];
     private readonly CancellationTokenSource _lifetime = new();
     private readonly Task<VisionAnalysisModels?> _loaded;
+    private readonly bool _isCuda;
     private Task<VisionPoseSample?>? _pending;
     private CancellationTokenSource? _stop;
     private long _session, _token, _source, _sampleTicks, _until, _lastOverlayTicks;
-    private int _width, _height;
-    private bool _overlayJob;
+    private int _width, _height, _patchW, _patchH;
+    private VisionCrop _patchCrop;
+    private bool _overlayJob, _allowPostAnchor;
+    private (double X, double Y, double Height)? _lastShooter;
     private volatile bool _disabled;
 
     internal VisionPoseWorker(VisionCaptureModelSet set, VisionExecutionProvider provider, string root)
     {
+        _isCuda = provider == VisionExecutionProvider.Cuda;
         _loaded = Task.Run(() =>
         {
             VisionAnalysisModels? model = null;
@@ -50,7 +56,7 @@ internal sealed class VisionPoseWorker : IDisposable
     {
         if (_pending is null || _overlayJob) return null;
         bool current = context.Armed && context.ShotToken == _token && context.SessionGeneration == _session &&
-            context.StrokeAnchorTimestamp == 0 && _source == frame.SourceGeneration &&
+            (_allowPostAnchor || context.StrokeAnchorTimestamp == 0) && _source == frame.SourceGeneration &&
             frame.Width == _width && frame.Height == _height && frame.CaptureTicks <= _until &&
             Stopwatch.GetTimestamp() <= _until && _sampleTicks >= context.ShotStartedTimestamp &&
             frame.CaptureTicks > _sampleTicks && Stopwatch.GetElapsedTime(_sampleTicks, frame.CaptureTicks).TotalMilliseconds <= 110;
@@ -62,6 +68,14 @@ internal sealed class VisionPoseWorker : IDisposable
         _stop.Dispose();
         _stop = null;
         return current && !cancelled ? result : null;
+    }
+
+    internal VisionPoseRequest DiagnosticRequest(long ticks)
+    {
+        VisionCrop region = _lastShooter is { } shooter
+            ? new(Math.Clamp(shooter.X - 0.20, 0, 0.60), Math.Clamp(shooter.Y - 0.56, 0, 0.36), 0.40, 0.64)
+            : new(0, 0, 1, 1);
+        return new(region, ticks + Stopwatch.Frequency);
     }
 
     internal VisionPoseSample? TakeOverlay()
@@ -81,11 +95,12 @@ internal sealed class VisionPoseWorker : IDisposable
         return !cancelled ? result : null;
     }
 
-    internal void Offer(CapturedVisionFrame frame, VisionSignalContext context, VisionPoseRequest? request)
+    internal void Offer(CapturedVisionFrame frame, VisionSignalContext context, VisionPoseRequest? request, bool allowPostAnchor = false)
     {
         long ticks = frame.CaptureTicks;
-        if (request is not { } r || !context.Armed || context.ShotToken <= 0 || context.StrokeAnchorTimestamp != 0 ||
-            ticks < context.ShotStartedTimestamp || ticks >= r.UntilTicks)
+        if (request is not { } r || !context.Armed || context.ShotToken <= 0 ||
+            (!allowPostAnchor && context.StrokeAnchorTimestamp != 0) ||
+            ticks < context.ShotStartedTimestamp || (!allowPostAnchor && ticks >= r.UntilTicks))
         {
             if (!_overlayJob) Cancel();
             return;
@@ -97,28 +112,34 @@ internal sealed class VisionPoseWorker : IDisposable
         }
         if (!Ready || _pending is not null ||
             _token == context.ShotToken && _session == context.SessionGeneration && _source == frame.SourceGeneration &&
-            Stopwatch.GetElapsedTime(_sampleTicks, ticks).TotalMilliseconds < 40) return;
+            Stopwatch.GetElapsedTime(_sampleTicks, ticks).TotalMilliseconds < (allowPostAnchor ? (_isCuda ? 12 : 33) : 40)) return;
         try
         {
             var crop = r.Region;
             crop.Validate();
+            double leftMs = allowPostAnchor ? 105 : Stopwatch.GetElapsedTime(Stopwatch.GetTimestamp(), r.UntilTicks).TotalMilliseconds;
             // A delayed capture must not start inference in the forecast window.
-            if (Stopwatch.GetElapsedTime(Stopwatch.GetTimestamp(), r.UntilTicks).TotalMilliseconds < 25) return;
-            var (w, h) = Prepare(frame, crop, _image);
-            double leftMs = Stopwatch.GetElapsedTime(Stopwatch.GetTimestamp(), r.UntilTicks).TotalMilliseconds;
             if (leftMs < 25) return;
+            var (w, h) = Prepare(frame, crop, _image);
+            PrepareHandPatch(frame, crop);
+            if (!allowPostAnchor)
+            {
+                leftMs = Stopwatch.GetElapsedTime(Stopwatch.GetTimestamp(), r.UntilTicks).TotalMilliseconds;
+                if (leftMs < 25) return;
+            }
             _width = frame.Width;
             _height = frame.Height;
             _source = frame.SourceGeneration;
             _token = context.ShotToken;
             _session = context.SessionGeneration;
             _sampleTicks = ticks;
-            _until = r.UntilTicks;
+            _allowPostAnchor = allowPostAnchor;
+            _until = allowPostAnchor ? Stopwatch.GetTimestamp() + Stopwatch.Frequency / 4 : r.UntilTicks;
             _overlayJob = false;
             _stop = new CancellationTokenSource(TimeSpan.FromMilliseconds(Math.Min(105, leftMs)));
             var stop = _stop.Token;
             long session = _session, token = _token;
-            _pending = Task.Run(() => Infer(crop, w, h, session, token, ticks, stop));
+            _pending = Task.Run(() => Infer(crop, w, h, frame.Width, frame.Height, session, token, ticks, stop));
         }
         catch (Exception e) when (D3D11ClassifiedSurface.Unavailable(e))
         {
@@ -137,12 +158,14 @@ internal sealed class VisionPoseWorker : IDisposable
         {
             var crop = new VisionCrop(0, 0, 1, 1);
             var (w, h) = Prepare(frame, crop, _image);
+            PrepareHandPatch(frame, crop);
             _lastOverlayTicks = ticks;
+            _allowPostAnchor = false;
             _until = Stopwatch.GetTimestamp() + Stopwatch.Frequency / 4;
             _overlayJob = true;
             _stop = new CancellationTokenSource(250);
             var stop = _stop.Token;
-            _pending = Task.Run(() => Infer(crop, w, h, 0, 0, ticks, stop));
+            _pending = Task.Run(() => Infer(crop, w, h, frame.Width, frame.Height, 0, 0, ticks, stop));
         }
         catch (Exception e) when (D3D11ClassifiedSurface.Unavailable(e))
         {
@@ -151,7 +174,7 @@ internal sealed class VisionPoseWorker : IDisposable
         }
     }
 
-    private VisionPoseSample? Infer(VisionCrop crop, int w, int h, long session, long token, long sampleTicks, CancellationToken stop)
+    private VisionPoseSample? Infer(VisionCrop crop, int w, int h, int frameWidth, int frameHeight, long session, long token, long sampleTicks, CancellationToken stop)
     {
         try
         {
@@ -160,7 +183,17 @@ internal sealed class VisionPoseWorker : IDisposable
             var model = _loaded.Result!;
             var people = Analyze(model, _image, w, h, crop, stop);
             if (stop.IsCancellationRequested || Stopwatch.GetTimestamp() >= _until) return null;
-            return new(session, token, sampleTicks, people, Stopwatch.GetElapsedTime(start).TotalMilliseconds, model.ExecutionProvider);
+            VisionHandPose[]? hands = null;
+            if (model.HasHandModel && people.Length > 0 && _patchW > 0 && _patchH > 0)
+            {
+                if (SelectHandCrop(people, crop, _patchCrop, frameWidth, frameHeight) is { } handTarget)
+                {
+                    if (model.DetectHandFromPatch(_patch, _patchW, _patchH, _patchW * 4, _patchCrop, handTarget.Crop, handTarget.Side, stop) is { } hand)
+                        hands = [hand];
+                }
+            }
+            if (stop.IsCancellationRequested || Stopwatch.GetTimestamp() >= _until) return null;
+            return new(session, token, sampleTicks, people, Stopwatch.GetElapsedTime(start).TotalMilliseconds, model.ExecutionProvider, hands);
         }
         catch (Exception) when (stop.IsCancellationRequested) { return null; }
         catch (Exception e)
@@ -169,6 +202,68 @@ internal sealed class VisionPoseWorker : IDisposable
             Trace.TraceWarning("Pose sample unavailable ({0}). Continuing acquisition.", e.GetType().Name);
             return null;
         }
+    }
+
+    private (VisionCrop Crop, string Side)? SelectHandCrop(VisionPersonPose[] people, VisionCrop searchCrop, VisionCrop patchCrop,
+        int frameWidth, int frameHeight)
+    {
+        double centerX = searchCrop.Left + searchCrop.Width * 0.5;
+        double centerY = searchCrop.Top + searchCrop.Height * 0.5;
+        bool localized = searchCrop.Width < 0.99 || searchCrop.Height < 0.99;
+        VisionPersonPose? primary = null;
+        double bestMetric = double.MaxValue;
+        foreach (var p in people)
+        {
+            if (p.Keypoints.Length != 17) continue;
+            double dx = p.Bounds.Left + p.Bounds.Width * 0.5 - centerX;
+            double dy = p.Bounds.Top + p.Bounds.Height * 0.5 - centerY;
+            double metric = localized ? dx * dx + dy * dy : 1.0 - p.Confidence;
+            if (metric < bestMetric) { bestMetric = metric; primary = p; }
+        }
+        if (primary is null) return null;
+        _lastShooter = (primary.Bounds.Left + primary.Bounds.Width * 0.5, primary.Bounds.Top + primary.Bounds.Height, primary.Bounds.Height);
+        var right = primary.Keypoints[10];
+        var left = primary.Keypoints[9];
+        bool hasRight = right.Confidence >= 0.25 && double.IsFinite(right.X + right.Y);
+        bool hasLeft = left.Confidence >= 0.25 && double.IsFinite(left.X + left.Y);
+        if (!hasRight && !hasLeft) return null;
+
+        string side = hasRight && (!hasLeft || right.Y <= left.Y) ? "right" : "left";
+        var wrist = side == "right" ? right : left;
+        double sideLen = Math.Clamp(Math.Max(0.14, primary.Bounds.Height * 0.44), 0.10, 0.24);
+        double aspect = frameHeight > 0 ? (double)frameWidth / frameHeight : 16.0 / 9.0;
+        double cropW = Math.Min(patchCrop.Width, sideLen);
+        double cropH = Math.Min(patchCrop.Height, cropW * aspect);
+        double leftEdge = Math.Clamp(wrist.X - cropW * 0.5, patchCrop.Left, Math.Max(patchCrop.Left, patchCrop.Left + patchCrop.Width - cropW));
+        double topEdge = Math.Clamp(wrist.Y - cropH * 0.58, patchCrop.Top, Math.Max(patchCrop.Top, patchCrop.Top + patchCrop.Height - cropH));
+        return (new VisionCrop(leftEdge, topEdge, cropW, cropH), side);
+    }
+
+    private void PrepareHandPatch(CapturedVisionFrame frame, VisionCrop crop)
+    {
+        if (_loaded.Result?.HasHandModel != true) { _patchW = _patchH = 0; return; }
+        double width = frame.Width * crop.Width, height = frame.Height * crop.Height;
+        double scale = Math.Min(1.0, MaxPatchSide / Math.Max(width, height));
+        int w = Math.Clamp((int)Math.Round(width * scale), 1, MaxPatchSide);
+        int h = Math.Clamp((int)Math.Round(height * scale), 1, MaxPatchSide);
+        if (frame.Surface is D3D11ClassifiedSurface gpu)
+            gpu.CopyThumbnail(crop, w, h, _patch);
+        else
+        {
+            var src = MemoryMarshal.Cast<byte, uint>(frame.Pixels.Span);
+            var dst = MemoryMarshal.Cast<byte, uint>(_patch.AsSpan());
+            Span<int> columns = stackalloc int[MaxPatchSide];
+            for (int x = 0; x < w; x++)
+                columns[x] = Math.Clamp((int)(crop.Left * frame.Width + (x + .5) * width / w), 0, frame.Width - 1);
+            for (int y = 0; y < h; y++)
+            {
+                int row = Math.Clamp((int)(crop.Top * frame.Height + (y + .5) * height / h), 0, frame.Height - 1) * frame.Width;
+                for (int x = 0; x < w; x++) dst[y * w + x] = src[row + columns[x]];
+            }
+        }
+        _patchCrop = crop;
+        _patchW = w;
+        _patchH = h;
     }
 
     internal static VisionPersonPose[] Analyze(VisionAnalysisModels model, byte[] input, int w, int h, VisionCrop crop,

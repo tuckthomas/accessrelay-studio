@@ -100,7 +100,7 @@ internal sealed class InstalledGamePlugins(string directory, Func<string, string
         string? Hash(string name) => pack.Manifest.Assets.FirstOrDefault(a =>
             a.Kind == GamePackAssetKind.CaptureModel && a.Path == "capture-models/" + name)?.Sha256;
         return Hash("pose.onnx") is { } pose && Hash("text-det.onnx") is { } detector && Hash("text-rec.onnx") is { } recognizer
-            ? new("feedback-" + pack.ManifestSha256, pose, detector, recognizer) : null;
+            ? new("feedback-" + pack.ManifestSha256, pose, detector, recognizer, Hash("hand.onnx")) : null;
     }
     internal string ModelDirectory(string gameId) => Path.Combine(Require(gameId).Pack.DirectoryPath, "capture-models");
     private Loaded Require(string gameId) => _active.FirstOrDefault(item => item.Vision.Id == gameId)

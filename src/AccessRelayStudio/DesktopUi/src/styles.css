@@ -736,9 +736,49 @@ option { background: var(--surface-raised); }
 @keyframes spin { to { transform: rotate(360deg); } }
 
 .loading-shell { display: grid; place-items: center; height: 100vh; background: var(--canvas); }
-.loading-content { text-align: center; max-width: 460px; padding: var(--space-8); }
-.loading-content img { width: 72px; margin-bottom: var(--space-5); }
-.loading-content p { color: var(--muted); margin: var(--space-3) 0 var(--space-6); }
+.loading-content { display: grid; justify-items: center; gap: var(--space-4); text-align: center; max-width: 440px; padding: var(--space-8); }
+.splash-badge { position: relative; display: grid; place-items: center; width: 120px; height: 108px; margin-bottom: var(--space-2); }
+.splash-halo {
+  position: absolute;
+  width: 120px;
+  height: 120px;
+  border-radius: 50%;
+  background: var(--selected);
+  opacity: 0.45;
+  animation: splash-pulse 2.2s ease-in-out infinite;
+}
+.splash-ring {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 92px;
+  height: 92px;
+  border-radius: 50%;
+  background: var(--surface);
+  border: 1px solid var(--selected-border);
+  animation: splash-float 2.8s ease-in-out infinite;
+}
+.splash-ring img { width: 60px; height: 60px; }
+.loading-content h1 { margin: 0; font-size: var(--text-2xl); }
+.splash-track {
+  width: 248px;
+  height: 5px;
+  border-radius: var(--radius-pill);
+  background: var(--surface);
+  overflow: hidden;
+  position: relative;
+}
+.splash-fill {
+  height: 100%;
+  width: 42%;
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+  animation: splash-sweep 1.4s ease-in-out infinite;
+}
+.loading-content p { color: var(--muted); margin: 0; font-size: var(--text-sm); }
+@keyframes splash-pulse { 0%, 100% { transform: scale(0.92); opacity: 0.25; } 50% { transform: scale(1.08); opacity: 0.52; } }
+@keyframes splash-float { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-2.5px); } }
+@keyframes splash-sweep { 0% { transform: translateX(-110%); } 100% { transform: translateX(260%); } }
 .preview-banner {
   padding: var(--space-2) var(--space-5);
   background: var(--warning-bg);

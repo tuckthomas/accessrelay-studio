@@ -10,15 +10,45 @@
         <Grid x:Name="DesktopContent" Grid.Row="1" />
         <ScrollViewer x:Name="DesktopLoading" Grid.Row="1" Background="{ThemeResource StudioBackground}"
                       Padding="24" HorizontalScrollMode="Disabled" IsTabStop="False">
-            <StackPanel Spacing="18" MaxWidth="580" VerticalAlignment="Center" HorizontalAlignment="Center">
-                <Image Source="ms-appx:///Assets/AccessRelayStudio.png" Width="72" Height="72" HorizontalAlignment="Left" />
-                <TextBlock Text="AccessRelay Studio" TextWrapping="Wrap" FontSize="30" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
-                <TextBlock x:Name="DesktopLoadingText" AutomationProperties.LiveSetting="Polite" Text="Opening your dashboard…" FontSize="16" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
-                <Button x:Name="DesktopWebViewHelp" Content="Get WebView2 from Microsoft" FontSize="14" Visibility="Collapsed" />
-                <Button x:Name="DesktopRetry" Content="Try opening the interface again" FontSize="14" Visibility="Collapsed" />
-                <Button x:Name="DesktopEmergencyStop" Content="Stop all processing" FontSize="14" Visibility="Collapsed" />
-                <Button x:Name="DesktopReport" Content="Review diagnostic report" FontSize="14" Visibility="Collapsed" />
-            </StackPanel>
+            <Grid HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="520">
+                <Ellipse x:Name="DesktopSplashGlow" Width="180" Height="180" Fill="{ThemeResource StudioAccent}" Opacity="0.16"
+                         HorizontalAlignment="Center" VerticalAlignment="Top"
+                         RenderTransformOrigin="0.5,0.5" Margin="0,-44,0,0" IsHitTestVisible="False">
+                    <Ellipse.RenderTransform>
+                        <ScaleTransform x:Name="DesktopSplashGlowScale" ScaleX="1" ScaleY="1"/>
+                    </Ellipse.RenderTransform>
+                </Ellipse>
+                <StackPanel Spacing="16" HorizontalAlignment="Center" VerticalAlignment="Center">
+                    <Grid Width="92" Height="92" HorizontalAlignment="Center">
+                        <Border Width="92" Height="92" CornerRadius="46" Background="{ThemeResource StudioSurface}"
+                                BorderBrush="{ThemeResource StudioAccent}" BorderThickness="1.5" Opacity="0.88"/>
+                        <Image x:Name="DesktopSplashIcon" Source="ms-appx:///Assets/AccessRelayStudio.png" Width="64" Height="64"
+                               Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center"
+                               RenderTransformOrigin="0.5,0.5">
+                            <Image.RenderTransform>
+                                <CompositeTransform x:Name="DesktopSplashIconTransform"/>
+                            </Image.RenderTransform>
+                        </Image>
+                    </Grid>
+                    <TextBlock Text="AccessRelay Studio" TextWrapping="Wrap" FontSize="22" FontWeight="SemiBold"
+                               Foreground="{ThemeResource StudioInk}" HorizontalAlignment="Center" TextAlignment="Center" />
+                    <Border x:Name="DesktopSplashProgressTrack" Width="248" Height="5" CornerRadius="2.5"
+                            Background="{ThemeResource StudioSurface}" HorizontalAlignment="Center">
+                        <Border x:Name="DesktopSplashProgressFill" Width="24" Height="5" CornerRadius="2.5"
+                                HorizontalAlignment="Left" Background="{ThemeResource StudioAccent}"/>
+                    </Border>
+                    <TextBlock x:Name="DesktopLoadingText" AutomationProperties.LiveSetting="Polite"
+                               Text="Opening AccessRelay Studio…" FontSize="14"
+                               Foreground="{ThemeResource StudioMuted}" TextWrapping="Wrap"
+                               HorizontalAlignment="Center" TextAlignment="Center" />
+                    <StackPanel Orientation="Horizontal" Spacing="10" HorizontalAlignment="Center">
+                        <Button x:Name="DesktopWebViewHelp" Content="Get WebView2 from Microsoft" FontSize="14" Visibility="Collapsed" />
+                        <Button x:Name="DesktopRetry" Content="Try opening the interface again" FontSize="14" Visibility="Collapsed" />
+                        <Button x:Name="DesktopEmergencyStop" Content="Stop all processing" FontSize="14" Visibility="Collapsed" />
+                        <Button x:Name="DesktopReport" Content="Review diagnostic report" FontSize="14" Visibility="Collapsed" />
+                    </StackPanel>
+                </StackPanel>
+            </Grid>
         </ScrollViewer>
     </Grid>
 </Window>

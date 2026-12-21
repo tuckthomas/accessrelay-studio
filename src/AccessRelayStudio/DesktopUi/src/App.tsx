@@ -295,9 +295,16 @@ export function App() {
   const mainTabIcon = mainTabPage === 'settings' ? 'settings' : mainTabItem?.icon || 'dashboard';
   useNarration(state?.settings?.narration, currentLabel, announcement);
   if (!state) return <main className="loading-shell"><div className="loading-content">
-    <img src="./brand.svg" alt="" /><h1>AccessRelay Studio</h1>
-    <p>{bootError || 'Opening your dashboard…'}</p>
-    {bootError ? <Button variant="primary" onClick={() => void bootstrap()}>Try again</Button> : <Icon name="loader" className="spin" />}
+    <div className="splash-badge">
+      <div className="splash-halo" aria-hidden="true" />
+      <div className="splash-ring"><img src="./brand.svg" alt="" /></div>
+    </div>
+    <h1>AccessRelay Studio</h1>
+    {!bootError && <div className="splash-track" role="progressbar" aria-label="Loading AccessRelay Studio">
+      <div className="splash-fill" />
+    </div>}
+    <p>{bootError || 'Opening AccessRelay Studio…'}</p>
+    {bootError && <Button variant="primary" onClick={() => void bootstrap()}>Try again</Button>}
   </div></main>;
   const preparing = page !== 'dashboard' && state.preparedPage !== undefined && state.preparedPage !== page;
   const requestedPlugin = preparing ? undefined : page === 'training' ? state.vision?.selectedPluginId : page === 'gameAddon' ? activeGameAddon?.pluginId : undefined;

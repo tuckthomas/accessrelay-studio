@@ -1,10 +1,15 @@
 namespace EliteScriptStudio.Core;
 
 public readonly record struct VisionPoint(double X, double Y);
-public readonly record struct VisionKeypoint(double X, double Y, double Confidence);
+public readonly record struct VisionKeypoint(double X, double Y, double Confidence, double Z = 0);
+public sealed record VisionBallObservation(double CenterX, double CenterY, double Radius, double Confidence,
+    double? PalmDistance, double? FingertipDistance);
+public sealed record VisionHandPose(string Side, VisionCrop Crop, double Score, double Handedness,
+    VisionKeypoint[] Keypoints, double AnalysisMs = 0, VisionBallObservation? Ball = null);
 public sealed record VisionPersonPose(VisionCrop Bounds, double Confidence, VisionKeypoint[] Keypoints);
 public sealed record VisionTextRegion(string Text, double Confidence, VisionCrop Bounds);
-public sealed record VisionCaptureModelSet(string Id, string PoseSha256, string TextDetectorSha256, string TextRecognizerSha256);
+public sealed record VisionCaptureModelSet(string Id, string PoseSha256, string TextDetectorSha256, string TextRecognizerSha256,
+    string? HandSha256 = null);
 public interface IVisionAnalysisModels : IDisposable
 {
     string ExecutionProvider { get; }

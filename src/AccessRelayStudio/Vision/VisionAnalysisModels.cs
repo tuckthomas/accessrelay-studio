@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text;
 using EliteScriptStudio.Core;
@@ -5,15 +6,17 @@ using Microsoft.ML.OnnxRuntime;
 
 namespace EliteScriptStudio.Vision;
 
-/// <summary>Native ONNX person/pose and horizontal-text inference. Game adapters own association and region policy.</summary>
+/// <summary>Native ONNX person/pose, hand-landmark and horizontal-text inference. Game adapters own association and region policy.</summary>
 internal sealed class VisionAnalysisModels : IVisionAnalysisModels
 {
     private readonly Runner? _pose;
+    private readonly Runner? _hand;
     private readonly Runner? _detector, _recognizer;
     private readonly string[] _characters = [];
     private bool[] _visited = [];
     private int[] _queue = [];
     public string ExecutionProvider { get; }
+    internal bool HasHandModel => _hand is not null;
     internal VisionAnalysisModels(VisionCaptureModelSet models, VisionExecutionProvider provider, string? assetRoot = null,
         bool loadPose = true, bool poseOnly = false)
     {
@@ -32,6 +35,8 @@ internal sealed class VisionAnalysisModels : IVisionAnalysisModels
         }
         if (provider == VisionExecutionProvider.Cuda) VisionModel.PrepareLocalCudaRuntime();
         _pose = loadPose ? new(Verified("pose.onnx", models.PoseSha256), provider) : null;
+        if (loadPose && !string.IsNullOrWhiteSpace(models.HandSha256) && File.Exists(Path.Combine(root, "hand.onnx")))
+            _hand = new(Verified("hand.onnx", models.HandSha256), provider);
         if (poseOnly) return;
         try
         {
@@ -45,7 +50,7 @@ internal sealed class VisionAnalysisModels : IVisionAnalysisModels
             }
             catch { _recognizer?.Dispose(); _detector.Dispose(); throw; }
         }
-        catch { _pose?.Dispose(); throw; }
+        catch { _hand?.Dispose(); _pose?.Dispose(); throw; }
     }
     public VisionPersonPose[] DetectPeople(ReadOnlySpan<byte> bgra, int width, int height, int stride, VisionCrop? searchRegion = null)
     {
@@ -94,6 +99,107 @@ internal sealed class VisionAnalysisModels : IVisionAnalysisModels
             return DetectPeople(bgra, width, height, width * 4, new(0, 0, 1, 1));
         }
         finally { _pose.Resume(); }
+    }
+
+    internal VisionHandPose? DetectHandFromPatch(ReadOnlySpan<byte> patchBgra, int patchWidth, int patchHeight, int patchStride,
+        VisionCrop patchCrop, VisionCrop handCrop, string side, CancellationToken stop)
+    {
+        if (_hand is null || patchWidth <= 0 || patchHeight <= 0 || patchCrop.Width <= 0 || patchCrop.Height <= 0)
+            return null;
+        double localLeft = Math.Clamp((handCrop.Left - patchCrop.Left) / patchCrop.Width, 0, 0.99);
+        double localTop = Math.Clamp((handCrop.Top - patchCrop.Top) / patchCrop.Height, 0, 0.99);
+        double localWidth = Math.Clamp(handCrop.Width / patchCrop.Width, 0.01, 1 - localLeft);
+        double localHeight = Math.Clamp(handCrop.Height / patchCrop.Height, 0.01, 1 - localTop);
+        VisionCrop localCrop = new(localLeft, localTop, localWidth, localHeight);
+        localCrop.Validate();
+
+        const int handSize = 224;
+        long started = Stopwatch.GetTimestamp();
+        try
+        {
+            using var registration = stop.Register(_hand.Stop);
+            stop.ThrowIfCancellationRequested();
+            var input = _hand.Input(handSize, handSize);
+            ResizeRgb(patchBgra, patchWidth, patchHeight, patchStride, localCrop, handSize, handSize, input, handSize, handSize, 1f / 255f, 0f);
+            using var result = _hand.Run();
+            var outputs = result.ToArray();
+            if (outputs.Length < 3) return null;
+            var xyz = outputs[0].GetTensorDataAsSpan<float>();
+            var scoreSpan = outputs[1].GetTensorDataAsSpan<float>();
+            var handedSpan = outputs[2].GetTensorDataAsSpan<float>();
+            if (xyz.Length < 63 || scoreSpan.IsEmpty || handedSpan.IsEmpty) return null;
+            float score = scoreSpan[0], handedness = handedSpan[0];
+            if (!float.IsFinite(score) || !float.IsFinite(handedness)) return null;
+
+            var keypoints = new VisionKeypoint[21];
+            for (int k = 0; k < 21; k++)
+            {
+                float px = xyz[k * 3], py = xyz[k * 3 + 1], pz = xyz[k * 3 + 2];
+                if (!float.IsFinite(px) || !float.IsFinite(py)) return null;
+                double gx = Math.Clamp(handCrop.Left + (px / handSize) * handCrop.Width, 0, 1);
+                double gy = Math.Clamp(handCrop.Top + (py / handSize) * handCrop.Height, 0, 1);
+                double gz = float.IsFinite(pz) ? pz / handSize : 0;
+                keypoints[k] = new(gx, gy, score, gz);
+            }
+            var ball = DetectBallInCrop(patchBgra, patchWidth, patchHeight, patchStride, patchCrop, handCrop, keypoints);
+            return new VisionHandPose(side, handCrop, score, handedness, keypoints, Stopwatch.GetElapsedTime(started).TotalMilliseconds, ball);
+        }
+        finally { _hand.Resume(); }
+    }
+
+    private static VisionBallObservation? DetectBallInCrop(ReadOnlySpan<byte> patchBgra, int patchWidth, int patchHeight, int patchStride,
+        VisionCrop patchCrop, VisionCrop handCrop, VisionKeypoint[] keypoints)
+    {
+        int x0 = Math.Clamp((int)Math.Floor(((handCrop.Left - patchCrop.Left) / patchCrop.Width) * patchWidth), 0, patchWidth - 1);
+        int x1 = Math.Clamp((int)Math.Ceiling(((handCrop.Left + handCrop.Width - patchCrop.Left) / patchCrop.Width) * patchWidth), x0 + 1, patchWidth);
+        int y0 = Math.Clamp((int)Math.Floor(((handCrop.Top - patchCrop.Top) / patchCrop.Height) * patchHeight), 0, patchHeight - 1);
+        int y1 = Math.Clamp((int)Math.Ceiling(((handCrop.Top + handCrop.Height - patchCrop.Top) / patchCrop.Height) * patchHeight), y0 + 1, patchHeight);
+
+        int cw = x1 - x0, ch = y1 - y0;
+        if (cw < 16 || ch < 16) return null;
+
+        int step = cw > 140 ? 2 : 1;
+        long count = 0, samples = 0;
+        double sumX = 0, sumY = 0;
+        for (int y = y0; y < y1; y += step)
+        {
+            int row = y * patchStride;
+            for (int x = x0; x < x1; x += step)
+            {
+                samples++;
+                int i = row + x * 4;
+                int b = patchBgra[i], g = patchBgra[i + 1], r = patchBgra[i + 2];
+                // Held sphere/object tone: rich warm orange/copper (avoid neutral floor, dark clothing, or neon HUD).
+                if (r < 95 || b > 95 || g < 22 || g > r - 12 || r - b < 36) continue;
+                int max = r, min = Math.Min(g, b);
+                if ((max - min) * 100 < 35 * max) continue;
+                count++;
+                sumX += x;
+                sumY += y;
+            }
+        }
+        if (samples < 64 || count < Math.Max(8, samples / 60)) return null;
+
+        double avgPxX = sumX / count, avgPxY = sumY / count;
+        double cx = patchCrop.Left + (avgPxX / patchWidth) * patchCrop.Width;
+        double cy = patchCrop.Top + (avgPxY / patchHeight) * patchCrop.Height;
+        double normArea = (double)(count * step * step) / (cw * ch);
+        double radiusNorm = Math.Sqrt(normArea / Math.PI) * handCrop.Width;
+        double conf = Math.Clamp(normArea * 6.5, 0.05, 1.0);
+
+        double palmX = (keypoints[0].X + keypoints[5].X + keypoints[9].X + keypoints[13].X + keypoints[17].X) * 0.2;
+        double palmY = (keypoints[0].Y + keypoints[5].Y + keypoints[9].Y + keypoints[13].Y + keypoints[17].Y) * 0.2;
+        double aspectY = handCrop.Width > 0 && handCrop.Height > 0 ? handCrop.Width / handCrop.Height : 1.0;
+        double invScale = handCrop.Width > 0 ? 1.0 / handCrop.Width : 1.0;
+
+        double palmDist = Math.Sqrt(Math.Pow(cx - palmX, 2) + Math.Pow((cy - palmY) * aspectY, 2)) * invScale;
+        double tipDist = double.PositiveInfinity;
+        foreach (int idx in (ReadOnlySpan<int>)[4, 8, 12, 16])
+        {
+            double d = Math.Sqrt(Math.Pow(cx - keypoints[idx].X, 2) + Math.Pow((cy - keypoints[idx].Y) * aspectY, 2)) * invScale;
+            if (d < tipDist) tipDist = d;
+        }
+        return new VisionBallObservation(cx, cy, radiusNorm, conf, palmDist, double.IsFinite(tipDist) ? tipDist : null);
     }
 
     // A raised-arm detection can have a very different box from another detection of
@@ -183,6 +289,23 @@ internal sealed class VisionAnalysisModels : IVisionAnalysisModels
         }
         return lines.ToArray();
     }
+    private static void ResizeRgb(ReadOnlySpan<byte> bgra, int width, int height, int stride, VisionCrop crop, int rw, int rh,
+        Span<float> target, int tw, int th, float scale, float offset)
+    {
+        for (int y = 0; y < rh; y++) for (int x = 0; x < rw; x++)
+        {
+            double sx = (crop.Left + (x + .5) / rw * crop.Width) * width - .5, sy = (crop.Top + (y + .5) / rh * crop.Height) * height - .5;
+            int ix = (int)Math.Floor(sx), iy = (int)Math.Floor(sy); float dx = (float)(sx - ix), dy = (float)(sy - iy);
+            int x0 = Math.Clamp(ix, 0, width - 1), x1 = Math.Clamp(ix + 1, 0, width - 1), y0 = Math.Clamp(iy, 0, height - 1), y1 = Math.Clamp(iy + 1, 0, height - 1);
+            for (int c = 0; c < 3; c++)
+            {
+                int srcChannel = 2 - c;
+                float a = bgra[y0 * stride + x0 * 4 + srcChannel] * (1 - dx) + bgra[y0 * stride + x1 * 4 + srcChannel] * dx;
+                float b = bgra[y1 * stride + x0 * 4 + srcChannel] * (1 - dx) + bgra[y1 * stride + x1 * 4 + srcChannel] * dx;
+                target[c * tw * th + y * tw + x] = (a * (1 - dy) + b * dy) * scale + offset;
+            }
+        }
+    }
     private static void Resize(ReadOnlySpan<byte> bgra, int width, int height, int stride, VisionCrop crop, int rw, int rh,
         Span<float> target, int tw, int th, float scale, float offset)
     {
@@ -248,6 +371,6 @@ internal sealed class VisionAnalysisModels : IVisionAnalysisModels
         internal void Resume() => _run.Terminate = false;
         public void Dispose() { _input?.Dispose(); _run.Dispose(); Session.Dispose(); }
     }
-    public void RequestStop() { _pose?.Stop(); _detector?.Stop(); _recognizer?.Stop(); }
-    public void Dispose() { _recognizer?.Dispose(); _detector?.Dispose(); _pose?.Dispose(); }
+    public void RequestStop() { _pose?.Stop(); _hand?.Stop(); _detector?.Stop(); _recognizer?.Stop(); }
+    public void Dispose() { _recognizer?.Dispose(); _detector?.Dispose(); _hand?.Dispose(); _pose?.Dispose(); }
 }

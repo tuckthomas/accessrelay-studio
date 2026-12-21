@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 using EliteScriptStudio.Audio;
@@ -46,6 +47,10 @@ public sealed partial class DesktopWindow : Window
     private readonly DesktopPreferenceStore _preferences;
     private bool _resourceMonitoringEnabled, _resourcePanelVisible;
     private readonly DispatcherQueueTimer _statusTimer;
+    private DesktopSplashWindow? _splashWindow;
+    private DispatcherQueueTimer? _splashTimer;
+    private long _splashStartedAt;
+    private double _splashProgress = 0.08, _splashTarget = 0.12;
     private readonly HashSet<string> _requests = new(StringComparer.Ordinal);
     private CoreWebView2? _web;
     private WebView2? _browser;
@@ -111,11 +116,31 @@ public sealed partial class DesktopWindow : Window
         AppWindow.Closing += ClosingAsync;
         Closed += (_, _) =>
         {
-            _statusTimer.Stop(); _gameplayWindow?.Close();
+            _statusTimer.Stop(); _splashTimer?.Stop(); _splashWindow?.Dispose(); _splashWindow = null; _gameplayWindow?.Close();
             _lifetime.Dispose();
             _nativeHome?.Hide();
             ReleaseBrowserOnClose();
         };
+        if (!DesktopEnvironment.IsVerification && !Environment.GetCommandLineArgs().Contains("--native-home", StringComparer.Ordinal))
+        {
+            SetWindowCloak(true);
+            try { _splashWindow = new DesktopSplashWindow(); }
+            catch { SetWindowCloak(false); }
+        }
+    }
+
+    private void SetWindowCloak(bool cloaked)
+    {
+        int value = cloaked ? 1 : 0;
+        _ = DwmSetWindowAttribute(WindowNative.GetWindowHandle(this), 13 /* DWMWA_CLOAK */, ref value, sizeof(int));
+    }
+
+    private void DismissStartupSplash()
+    {
+        _splashWindow?.Dispose();
+        _splashWindow = null;
+        SetWindowCloak(false);
+        SetForegroundWindow(WindowNative.GetWindowHandle(this));
     }
 
     private void DesktopLoaded(object sender, RoutedEventArgs args)
@@ -233,6 +258,8 @@ public sealed partial class DesktopWindow : Window
                 DesktopContent.Children.Add(_nativeHome.View);
             }
             if (_browser is not null) _browser.Visibility = Visibility.Collapsed;
+            StopDesktopSplash();
+            DismissStartupSplash();
             DesktopLoading.Visibility = Visibility.Collapsed;
             int visit = ++_homeVisit;
             await _nativeHome.ShowAsync();
@@ -301,9 +328,8 @@ public sealed partial class DesktopWindow : Window
         using var timing = BenchmarkTrace.Measure("desktop.initialize");
         _initializing = true;
         DesktopContent.Visibility = Visibility.Visible;
-        DesktopWebViewHelp.Visibility = DesktopRetry.Visibility = DesktopReport.Visibility = Visibility.Collapsed;
-        DesktopEmergencyStop.Visibility = Visibility.Visible;
-        DesktopLoadingText.Text = "Opening your dashboard…";
+        DesktopWebViewHelp.Visibility = DesktopRetry.Visibility = DesktopEmergencyStop.Visibility = DesktopReport.Visibility = Visibility.Collapsed;
+        StartDesktopSplash(0.12, "Starting AccessRelay Studio…");
         var startup = _startup = new(TaskCreationOptions.RunContinuationsAsynchronously);
         using var attempt = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
         var token = attempt.Token;
@@ -346,6 +372,7 @@ public sealed partial class DesktopWindow : Window
                 bool existing = Directory.Exists(Path.Combine(cache, "EBWebView", "Default", "Local Storage"));
                 CoreWebView2Environment environment;
                 failureCategory = "runtime";
+                SetDesktopSplashStage(0.32, "Initializing interface engine…");
                 using (BenchmarkTrace.Measure("webview.environment"))
                     environment = await CoreWebView2Environment.CreateWithOptionsAsync(null, cache, options);
                 if (_closing) return;
@@ -399,6 +426,7 @@ public sealed partial class DesktopWindow : Window
                 };
             }
             BenchmarkTrace.Record("webview.navigate");
+            SetDesktopSplashStage(0.62, "Loading workspace…");
             _resourcePanelVisible = false;
             _ready = false; _web.Navigate(AppUrl); _statusTimer.Start();
             if (!_started)
@@ -416,6 +444,7 @@ public sealed partial class DesktopWindow : Window
                 }
                 _controller.ApplyInventory(gamePlugins.Activate(validated));
                 PrepareInput();
+                SetDesktopSplashStage(0.84, "Preparing dashboard…");
                 using (BenchmarkTrace.Measure("service.voice"))
                     _voice ??= new DesktopVoiceService(AppWindow.Id, () => _runtime);
                 using (BenchmarkTrace.Measure("service.marketplace"))
@@ -603,7 +632,7 @@ public sealed partial class DesktopWindow : Window
                     _voice!.Prepare(); _vision!.Prepare();
                     await _controller!.EnsureHistoryAsync(_lifetime.Token);
                 }
-                _ready = true; DesktopLoading.Visibility = Visibility.Collapsed; UpdatePresentation();
+                _ready = true; StopDesktopSplash(); DismissStartupSplash(); DesktopLoading.Visibility = Visibility.Collapsed; UpdatePresentation();
                 StartUpdateChecks();
                 return Snapshot(full: !home);
             case "app.benchmark" when DesktopEnvironment.IsVerification && BenchmarkTrace.Enabled:
@@ -907,12 +936,67 @@ public sealed partial class DesktopWindow : Window
         if (failures.Count != 0) throw new AggregateException("Processing stop reported an error.", failures);
     }
 
+    private void StartDesktopSplash(double stage, string message)
+    {
+        if (_closing) return;
+        _splashStartedAt = Stopwatch.GetTimestamp();
+        _splashProgress = Math.Clamp(stage, 0.08, 0.96);
+        _splashTarget = _splashProgress;
+        DesktopSplashProgressTrack.Visibility = Visibility.Visible;
+        DesktopSplashProgressFill.Width = Math.Clamp(248 * _splashProgress, 12, 248);
+        DesktopLoadingText.Text = message;
+        if (_splashTimer is null)
+        {
+            _splashTimer = DispatcherQueue.CreateTimer();
+            _splashTimer.Interval = TimeSpan.FromMilliseconds(16);
+            _splashTimer.Tick += (_, _) => AdvanceDesktopSplash();
+        }
+        _splashTimer.Start();
+    }
+
+    private void SetDesktopSplashStage(double stage, string message)
+    {
+        if (_closing) return;
+        _splashTarget = Math.Max(_splashTarget, Math.Clamp(stage, 0.08, 0.96));
+        DesktopLoadingText.Text = message;
+    }
+
+    private void StopDesktopSplash()
+    {
+        _splashTimer?.Stop();
+        DesktopSplashGlowScale.ScaleX = DesktopSplashGlowScale.ScaleY = 1.0;
+        DesktopSplashGlow.Opacity = 0.16;
+        DesktopSplashIconTransform.TranslateY = 0;
+    }
+
+    private void AdvanceDesktopSplash()
+    {
+        if (_closing || DesktopLoading.Visibility != Visibility.Visible || DesktopSplashProgressTrack.Visibility != Visibility.Visible)
+        {
+            _splashTimer?.Stop();
+            return;
+        }
+        double elapsed = Stopwatch.GetElapsedTime(_splashStartedAt).TotalSeconds;
+        double pulse = 0.5 + 0.5 * Math.Sin(elapsed * 2.8);
+        DesktopSplashGlowScale.ScaleX = DesktopSplashGlowScale.ScaleY = 0.92 + 0.16 * pulse;
+        DesktopSplashGlow.Opacity = 0.10 + 0.18 * pulse;
+        DesktopSplashIconTransform.TranslateY = -2.5 * Math.Sin(elapsed * 2.2);
+
+        double driftCeiling = Math.Min(0.95, _splashTarget + 0.10);
+        double target = Math.Max(_splashTarget, _splashProgress + (driftCeiling - _splashProgress) * 0.014);
+        _splashProgress += (target - _splashProgress) * 0.20;
+        DesktopSplashProgressFill.Width = Math.Clamp(248 * _splashProgress, 12, 248);
+    }
+
     private void ShowError(string message, string? category = "startup")
     {
         PauseBackgroundChecks();
         if (category != null) RecordFailure(category);
         _resourcePanelVisible = false;
         _ready = false;
+        StopDesktopSplash();
+        DismissStartupSplash();
+        DesktopSplashProgressTrack.Visibility = Visibility.Collapsed;
         DesktopContent.Visibility = Visibility.Collapsed;
         DesktopLoading.Visibility = Visibility.Visible;
         DesktopWebViewHelp.Visibility = category == "runtime" && !DesktopEnvironment.IsVerification
@@ -1147,4 +1231,10 @@ public sealed partial class DesktopWindow : Window
         try { action(); }
         catch (Exception error) { Trace.TraceError("Desktop shutdown cleanup: {0}", error.Message); }
     }
+
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmSetWindowAttribute(nint hwnd, int attr, ref int value, int size);
+
+    [DllImport("user32.dll")]
+    private static extern bool SetForegroundWindow(nint hwnd);
 }

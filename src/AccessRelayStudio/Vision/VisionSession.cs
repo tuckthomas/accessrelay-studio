@@ -432,6 +432,9 @@ internal sealed class VisionSession : IDisposable
                         bool accepted = false;
                         bool submitted = false;
                         bool hasDecision = false;
+                        DiagnosticRecording? diagnostic;
+                        lock (_gate) diagnostic = _diagnosticRecorder;
+                        bool diagnosticActive = diagnostic is { AcceptingFrames: true };
                         var sampled = _runtime.ReadVisionSignalContext();
                         bool poseAllowed = posePredictor?.PoseDetectionEnabled ?? _poseEnabled;
                         if (poses is null) PreparePose();
@@ -448,6 +451,7 @@ internal sealed class VisionSession : IDisposable
                         }
                         else if (overlayPose is not null)
                         {
+                            if (diagnosticActive) sampled = sampled with { Pose = overlayPose };
                             Volatile.Write(ref _pose, overlayPose);
                         }
                         VisionSignalContext? signalContext = sampled with { MinimumStrokeLeadMs = sampled.MinimumStrokeLeadMs
@@ -464,11 +468,16 @@ internal sealed class VisionSession : IDisposable
                             blockOverlayPose = signal.HasDecision;
                             if (poses is not null)
                             {
-                                if (fresh && !signal.HasDecision && poseAllowed)
+                                if (fresh && poseAllowed)
                                 {
-                                    if (posePredictor?.PoseRequest is { } request) poses.Offer(frame, context, request);
-                                    else if (_poseOverlayActive) poses.OfferOverlay(frame);
-                                    else poses.Cancel();
+                                    if (!signal.HasDecision && posePredictor?.PoseRequest is { } request)
+                                        poses.Offer(frame, context, request, allowPostAnchor: diagnosticActive);
+                                    else if (diagnosticActive && context.Armed && context.ShotToken != 0 && (!signal.HasDecision || context.StrokeAnchorTimestamp != 0))
+                                        poses.Offer(frame, context, posePredictor?.PoseRequest ?? poses.DiagnosticRequest(frame.CaptureTicks), allowPostAnchor: true);
+                                    else if (!signal.HasDecision && _poseOverlayActive)
+                                        poses.OfferOverlay(frame);
+                                    else if (!diagnosticActive)
+                                        poses.Cancel();
                                 }
                                 else poses.Cancel();
                             }
@@ -514,7 +523,6 @@ internal sealed class VisionSession : IDisposable
                         else if (regions is { Valid: false }) model?.ResetTracking();
                         long completed = Stopwatch.GetTimestamp();
                         double processingMs = Stopwatch.GetElapsedTime(started, completed).TotalMilliseconds;
-                        DiagnosticRecording? diagnostic;
                         lock (_gate) diagnostic = _diagnosticRecorder;
                         // Live inference above always reads the original capture. Do no diagnostic
                         // copying, encoding or extra runtime sampling when recording is off.

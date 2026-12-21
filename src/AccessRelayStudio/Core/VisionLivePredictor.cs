@@ -192,7 +192,8 @@ public interface IVisionPosePredictor
 
 public readonly record struct VisionPoseRequest(VisionCrop Region, long UntilTicks);
 public sealed record VisionPoseSample(long SessionGeneration, long ShotToken, long CaptureTicks,
-    VisionPersonPose[] People, double AnalysisMs, string Provider);
+    VisionPersonPose[] People, double AnalysisMs, string Provider,
+    VisionHandPose[]? Hands = null);
 
 /// <summary>Optional timing advice for a gap on the same live source. Only the
 /// host can maintain or schedule output for an existing physical attempt.</summary>
