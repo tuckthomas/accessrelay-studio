@@ -40,6 +40,10 @@ public sealed record FeedbackDecision(double? ProposedCorrectionMs, string Messa
     // Existing policies retain their save-on-accept behavior. Contract 13
     // policies may stage a value and later confirm that same value for storage.
     public bool SessionOnly { get; init; }
+    // Contract 17. Called once after the controller accepts a durable
+    // correction, before storage. Return any accompanying group settings
+    // for the same atomic write. Rejected proposals never invoke this.
+    public Func<JsonElement?>? AcceptTimingSettings { get; init; }
 }
 
 /// <summary>Installed policies can tune a bound replay. They cannot arm, inject input, or save a profile.</summary>

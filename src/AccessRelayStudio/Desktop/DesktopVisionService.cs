@@ -309,8 +309,13 @@ internal sealed partial class DesktopVisionService : IDesktopModule
                     }
                     // Capture owns the old profile's predictor. Pause just that session,
                     // leaving the player, controller connection and editor in place.
-                    var (resume, resumeModel) = await PrepareRestartIfRunningAsync(
-                        version, true, "Finish the recording before saving the profile.", cancellation);
+                    bool stopOnly = args.Flag("stopDetection") || (args.TryGetProperty("restart", out var restartArg) && restartArg.ValueKind is JsonValueKind.False);
+                    bool resume = false, resumeModel = false;
+                    if (stopOnly)
+                        await StopSessionForSaveAsync(version, "Finish the recording before saving the profile.", cancellation);
+                    else
+                        (resume, resumeModel) = await PrepareRestartIfRunningAsync(
+                            version, true, "Finish the recording before saving the profile.", cancellation);
                     RequireStopped();
                     IVisionCaptureProfile profile;
                     try
@@ -350,6 +355,7 @@ internal sealed partial class DesktopVisionService : IDesktopModule
                     _notice = "Profile duplicated with its calibrated timing."; return copy.ExportProfile();
                 }
                 case "profileDelete":
+                    await StopSessionForSaveAsync(version, "Finish the recording before deleting a profile.", cancellation);
                     RequireStopped();
                     var deleteId = args.Id(); bool selected = _profile?.Id == deleteId;
                     RequirePlugin().DeleteProfile(deleteId);
@@ -398,10 +404,11 @@ internal sealed partial class DesktopVisionService : IDesktopModule
                 }
                 case "signalConfigure":
                 {
-                    bool restart = args.Flag("restart") && _session?.Status.Running == true;
-                    if (!restart) RequireStopped();
+                    bool stopOnly = args.Flag("stopDetection");
+                    bool restart = !stopOnly && args.Flag("restart") && _session?.Status.Running == true;
                     if (args.Flag("controlsOnly"))
                     {
+                        await StopSessionForSaveAsync(version, "Finish the recording before changing profile controls.", cancellation);
                         RequireStopped();
                         var target = _profile ?? throw new InvalidOperationException("Choose a saved game profile first.");
                         if (target.Id != args.Id("profileId"))
@@ -429,8 +436,16 @@ internal sealed partial class DesktopVisionService : IDesktopModule
                         ShootButton = args.GetProperty("shootButton").Read<ControlId>() };
                     candidate.Validate();
                     (_profile ?? throw new InvalidOperationException("Choose a saved game profile first.")).ValidateLiveAssistance(candidate);
-                    var (resume, _) = await PrepareRestartIfRunningAsync(
-                        version, restart, "Finish the recording before changing assistance settings.", cancellation);
+                    bool resume = false;
+                    if (restart)
+                    {
+                        (resume, _) = await PrepareRestartIfRunningAsync(
+                            version, true, "Finish the recording before changing assistance settings.", cancellation);
+                    }
+                    else
+                    {
+                        await StopSessionForSaveAsync(version, "Finish the recording before changing assistance settings.", cancellation);
+                    }
                     RequireStopped();
                     _settings = candidate; SaveSettings(); _version++;
                     if (resume) Start(loadModel: true);
@@ -667,6 +682,24 @@ internal sealed partial class DesktopVisionService : IDesktopModule
             // A disconnected source cannot undo a profile already written to disk.
             _notice = (saved ? "Profile saved. " : "") + "Could not resume preview. " + error.Message;
         }
+    }
+
+    private async Task StopSessionForSaveAsync(int version, string activeRecordingError, CancellationToken cancellation)
+    {
+        if (_runtime()?.VisionStatus.Armed == true)
+            _runtime()?.SetVisionArmed(false);
+        if (_session is not { } session || (!session.Status.Running && !session.IsStopping))
+            return;
+        if (session.IsRecordingTraining)
+            throw new InvalidOperationException(activeRecordingError);
+        if (session.DiagnosticSnapshot is { IsFinalized: false })
+            throw new InvalidOperationException("Finish saving the diagnostic recording before changing its setup.");
+        _feedbackOcr?.Stop();
+        session.Stop();
+        await WaitStoppedAsync(cancellation);
+        CheckOperation(version, cancellation);
+        await session.FinishDiagnosticRecordingAsync(cancellation);
+        CheckOperation(version, cancellation);
     }
 
     private async Task<(bool Resume, bool ResumeModel)> PrepareRestartIfRunningAsync(int version, bool restartRequested,
@@ -1363,7 +1396,9 @@ internal sealed partial class DesktopVisionService : IDesktopModule
             if (plan.ProposedCorrectionMs is { } value)
             {
                 // A plugin proposes a correction. Only the host can validate and stage it for the next attempt.
-                if (!context.CanAdjust(value) || runtime?.StageVisionFeedbackTiming(receipt, value) != true)
+                if (!context.CanAdjust(value) ||
+                    (plan.AcceptTimingSettings is not null && (_profile is null || _profile.Id != _settingsProfile)) ||
+                    runtime?.StageVisionFeedbackTiming(receipt, value) != true)
                     message = "Timing update was not applied because the result or controller session changed.";
                 else
                 {
@@ -1372,7 +1407,19 @@ internal sealed partial class DesktopVisionService : IDesktopModule
                     if (!plan.SessionOnly)
                     {
                         var saved = _settings.WithFeedbackCorrection(_feedbackActionKey, value);
-                        try { _settingsStore.Save(_settingsProfile, saved); _settings = saved; }
+                        try
+                        {
+                            // The approved shared timing and any accompanying
+                            // group settings must survive a restart together.
+                            if (_profile is { } owner && owner.Id == _settingsProfile &&
+                                context.ProfileId == owner.Id && plan.AcceptTimingSettings?.Invoke() is { } combined)
+                                _settings = _settingsStore.SaveFeedback(owner, saved, combined);
+                            else
+                            {
+                                _settingsStore.Save(_settingsProfile, saved);
+                                _settings = saved;
+                            }
+                        }
                         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or JsonException)
                         { message += " Applied for this session. Saving the correction failed. " + ex.Message; }
                     }

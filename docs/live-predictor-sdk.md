@@ -54,7 +54,15 @@ to `ApplyLiveCalibration`. Failed/disconnected output clears the receipt. A rece
 records local scheduling, not the time Xbox applied the report. Plugin-owned
 validation must distinguish user feedback, measured latency and accuracy evidence.
 
-Studio supports runtime contracts 1 through 16. Contract 16 adds per-profile
+Studio supports runtime contracts 1 through 17. Contract 17 adds
+`FeedbackDecision.AcceptTimingSettings`. Studio calls this optional callback
+under the feedback lock after accepting a durable shared correction for the
+active profile. The plugin can publish its matching offsets and return the
+updated plugin settings. Studio validates and saves both in one profile write.
+Rejection skips the callback. Group-only decisions continue to use
+`IVisionFeedbackSession.CaptureTimingSettings`.
+
+Contract 16 adds per-profile
 feedback preferences and pose controls. A plugin can implement
 `IVisionCaptureProfile.ConfigureFeedbackPreferences` to save preferences
 without changing the selected assistance setup or its learned timing.
