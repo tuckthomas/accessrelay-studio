@@ -1373,10 +1373,30 @@ internal sealed partial class DesktopVisionService : IDesktopModule
                     {
                         var saved = _settings.WithFeedbackCorrection(_feedbackActionKey, value);
                         try { _settingsStore.Save(_settingsProfile, saved); _settings = saved; }
-                        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or JsonException)
                         { message += " Applied for this session. Saving the correction failed. " + ex.Message; }
                     }
                     _version++;
+                    _notice = message;
+                }
+            }
+            else if (!plan.SessionOnly && context.CanAdjust(before) && _profile is { } profile &&
+                profile.Id == _settingsProfile && context.ProfileId == profile.Id)
+            {
+                // The plugin has already applied an absolute group timing. Do not
+                // stage that value as the shared correction for every shot.
+                try
+                {
+                    if (policy.CaptureTimingSettings(context) is { } settings)
+                    {
+                        _settings = _settingsStore.SaveFeedback(profile, _settings, settings);
+                        _notice = message;
+                        _version++;
+                    }
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or JsonException)
+                {
+                    message += " Applied for this session. Saving the shot group failed. " + ex.Message;
                     _notice = message;
                 }
             }

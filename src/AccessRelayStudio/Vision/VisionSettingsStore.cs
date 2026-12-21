@@ -72,7 +72,7 @@ internal sealed class VisionSettingsStore
         return SaveFeedback(profile, current, profile.ConfigureFeedbackPreferences(current, preferences));
     }
 
-    private VisionSettings SaveFeedback(IVisionCaptureProfile profile, VisionSettings current, JsonElement assistance)
+    internal VisionSettings SaveFeedback(IVisionCaptureProfile profile, VisionSettings current, JsonElement assistance)
     {
         var updated = current with { PluginAssistance = assistance };
         updated.Validate();

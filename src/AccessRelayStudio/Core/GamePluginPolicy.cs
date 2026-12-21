@@ -10,6 +10,9 @@ public interface IVisionFeedbackSession
     VisionCrop SearchRegion(TimeSpan? elapsed);
     FeedbackObservation Observe(VisionCrop crop, VisionTextRegion[] regions, long captureTicks, long lastClearTicks);
     FeedbackDecision Evaluate(FeedbackContext context);
+    // A plugin may update a shot group without changing the controller's shared
+    // timing. Called under the feedback lock for a durable group-only decision.
+    JsonElement? CaptureTimingSettings(FeedbackContext context) => null;
     // Serialized with Evaluate, only after the new preference was saved.
     void FeedbackTuningChanged(VisionSettings settings) { }
 }
