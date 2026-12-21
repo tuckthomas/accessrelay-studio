@@ -65,10 +65,11 @@ public sealed partial class DesktopPluginOverlayWindow : Window
         SetWindowSubclass(_hwnd, _subclass, SubclassId, 0);
 
         var ink = (Brush)OverlayRoot.Resources["PlayerInk"];
+        var railBrush = (Brush)OverlayRoot.Resources["RailBrush"];
         var optionBrush = (Brush)OverlayRoot.Resources["OptionBrush"];
         var actionBrush = (Brush)OverlayRoot.Resources["PlayerActionBrush"];
         var optionStyle = (Style)OverlayRoot.Resources["OptionButton"];
-        _renderer = new(DynamicControlsPanel, MenuStatusText, optionStyle, optionBrush, actionBrush, ink,
+        _renderer = new(DynamicControlsPanel, MenuStatusText, optionStyle, railBrush, optionBrush, actionBrush, ink,
             applyControl, UpdateWindowSize);
 
         CollapsedToggle.Click += (_, _) =>

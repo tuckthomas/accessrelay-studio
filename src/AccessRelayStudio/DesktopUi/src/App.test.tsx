@@ -106,9 +106,39 @@ describe('previous desktop settings', () => {
     localStorage.setItem('accessrelay.theme', 'dark');
     act(() => { window.dispatchEvent(new Event('accessrelay.theme-imported')); });
     expect(document.documentElement.dataset.theme).toBe('dark');
-    expect(screen.getByRole('button', { name: 'Switch to light mode' })).toBeTruthy();
+    const themeBtn = screen.getByRole('button', { name: 'Switch to light mode' });
+    expect(themeBtn).toBeTruthy();
+    expect(themeBtn.textContent).toBe('');
     expect(harness.command).toHaveBeenCalledWith('app.themeSet', { theme: 'dark' });
     expect(screen.getByRole('heading', { name: 'Dashboard' })).toBe(workspace);
+  });
+  it('renders an icon-only theme toggle and launches the media player for the most recent connection', async () => {
+    state.vision = {
+      ...state.vision,
+      selectedSourceId: '',
+      xbox: { direct: true, signedIn: true, connected: false, hasSavedConsole: true },
+    };
+    const { unmount } = render(<App />);
+    await screen.findByRole('heading', { name: 'Dashboard' });
+    const darkBtn = screen.getByRole('button', { name: 'Switch to dark mode' });
+    expect(darkBtn.textContent).toBe('');
+    fireEvent.click(screen.getByRole('button', { name: 'Launch media player (saved Xbox console)' }));
+    await waitFor(() => expect(harness.command).toHaveBeenCalledWith('vision.xboxConnect', {}));
+    unmount();
+
+    harness.command.mockClear();
+    state.vision = {
+      ...state.vision,
+      selectedSourceId: 'window-1',
+      xbox: { direct: false, signedIn: false, connected: false },
+    };
+    state.gameplayWindow = { detached: false };
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Launch media player (recent connection)' }));
+    await waitFor(() => {
+      expect(harness.command).toHaveBeenCalledWith('vision.start', { loadModel: false });
+      expect(harness.command).toHaveBeenCalledWith('app.gameplayDetach', {});
+    });
   });
   it('loads the previous switch settings before opening the scanner', async () => {
     render(<SwitchNavigation controller={{}} status={{}} command={harness.command} />);

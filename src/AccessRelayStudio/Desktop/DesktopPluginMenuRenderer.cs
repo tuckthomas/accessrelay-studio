@@ -4,6 +4,7 @@ using EliteScriptStudio.Core;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Markup;
 using Microsoft.UI.Xaml.Media;
@@ -16,12 +17,13 @@ internal sealed class DesktopPluginMenuRenderer
     private readonly StackPanel _panel;
     private readonly TextBlock _statusText;
     private readonly Style _optionButtonStyle;
+    private readonly Brush _railBrush;
     private readonly Brush _optionBrush;
     private readonly Brush _actionBrush;
     private readonly Brush _inkBrush;
     private readonly Func<string, JsonElement, Task> _applyControl;
     private readonly Action? _onLayoutChanged;
-    private string? _openDropdownId;
+    private Flyout? _activeFlyout;
     private bool _busy;
 
     internal List<Button> FocusTargets { get; } = [];
@@ -30,6 +32,7 @@ internal sealed class DesktopPluginMenuRenderer
         StackPanel panel,
         TextBlock statusText,
         Style optionButtonStyle,
+        Brush railBrush,
         Brush optionBrush,
         Brush actionBrush,
         Brush inkBrush,
@@ -39,6 +42,7 @@ internal sealed class DesktopPluginMenuRenderer
         _panel = panel;
         _statusText = statusText;
         _optionButtonStyle = optionButtonStyle;
+        _railBrush = railBrush;
         _optionBrush = optionBrush;
         _actionBrush = actionBrush;
         _inkBrush = inkBrush;
@@ -48,7 +52,11 @@ internal sealed class DesktopPluginMenuRenderer
 
     internal void SetBusy(bool busy) => _busy = busy;
 
-    internal void CollapseDropdowns() => _openDropdownId = null;
+    internal void CollapseDropdowns()
+    {
+        _activeFlyout?.Hide();
+        _activeFlyout = null;
+    }
 
     internal void ShowStatus(string? message)
     {
@@ -94,6 +102,7 @@ internal sealed class DesktopPluginMenuRenderer
 
     internal void Render(VisionPlayerMenu? menu)
     {
+        CollapseDropdowns();
         _panel.Children.Clear();
         FocusTargets.Clear();
         if (menu is null || menu.Controls.Count == 0)
@@ -134,7 +143,6 @@ internal sealed class DesktopPluginMenuRenderer
 
         var options = control.Options ?? [];
         var selected = options.FirstOrDefault(o => o.Id == control.SelectedOptionId)?.Label ?? "Select…";
-        bool open = _openDropdownId == control.Id;
 
         var triggerContent = new Grid { ColumnSpacing = 8 };
         triggerContent.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -156,7 +164,7 @@ internal sealed class DesktopPluginMenuRenderer
             StrokeStartLineCap = PenLineCap.Round,
             StrokeEndLineCap = PenLineCap.Round,
             StrokeLineJoin = PenLineJoin.Round,
-            Data = GeometryFromData(open ? "M2,10 L7,5 L12,10" : "M2,5 L7,10 L12,5")
+            Data = GeometryFromData("M2,5 L7,10 L12,5")
         };
         Grid.SetColumn(chevron, 1);
         triggerContent.Children.Add(labelText);
@@ -173,30 +181,33 @@ internal sealed class DesktopPluginMenuRenderer
             Content = triggerContent
         };
         AutomationProperties.SetName(trigger, $"{control.Label}, {selected}");
-        trigger.Click += (_, _) =>
-        {
-            _openDropdownId = _openDropdownId == control.Id ? null : control.Id;
-            RenderLastOrToggle(container, trigger, control, options);
-        };
-        container.Children.Add(trigger);
-        FocusTargets.Add(trigger);
 
-        if (open && options.Count > 0)
+        if (options.Count > 0)
         {
-            var tray = new Border
+            var list = new StackPanel { Spacing = 4 };
+            Button? initialFocus = null;
+            var flyout = new Flyout
             {
-                Background = _optionBrush,
-                CornerRadius = new CornerRadius(8),
-                Padding = new Thickness(4)
+                Placement = FlyoutPlacementMode.BottomEdgeAlignedLeft,
+                ShouldConstrainToRootBounds = false,
+                FlyoutPresenterStyle = BuildPopoverStyle(),
+                Content = new ScrollViewer
+                {
+                    MaxHeight = 280,
+                    HorizontalScrollMode = ScrollMode.Disabled,
+                    HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                    VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                    Content = list
+                }
             };
-            var list = new StackPanel { Spacing = 2 };
+
             foreach (var option in options)
             {
                 bool active = option.Id == control.SelectedOptionId;
                 var item = new PlayerOverlayButton
                 {
                     Style = _optionButtonStyle,
-                    Height = 34,
+                    Height = 36,
                     Padding = new Thickness(10, 0, 10, 0),
                     HorizontalAlignment = HorizontalAlignment.Stretch,
                     HorizontalContentAlignment = HorizontalAlignment.Left,
@@ -212,31 +223,54 @@ internal sealed class DesktopPluginMenuRenderer
                 AutomationProperties.SetName(item, $"{option.Label}" + (active ? ", selected" : ""));
                 item.Click += async (_, _) =>
                 {
-                    _openDropdownId = null;
+                    flyout.Hide();
                     await RunControlAsync(control.Id, JsonSerializer.SerializeToElement(option.Id));
                 };
                 list.Children.Add(item);
-                FocusTargets.Add(item);
+                initialFocus ??= active ? item : null;
+                if (active) initialFocus = item;
             }
-            tray.Child = list;
-            container.Children.Add(tray);
+            initialFocus ??= list.Children.OfType<Button>().FirstOrDefault();
+
+            flyout.Opening += (_, _) =>
+                list.Width = Math.Max(220, trigger.ActualWidth - 10);
+            flyout.Opened += (_, _) =>
+            {
+                _activeFlyout = flyout;
+                chevron.Data = GeometryFromData("M2,10 L7,5 L12,10");
+                initialFocus?.Focus(FocusState.Programmatic);
+            };
+            flyout.Closed += (_, _) =>
+            {
+                chevron.Data = GeometryFromData("M2,5 L7,10 L12,5");
+                if (ReferenceEquals(_activeFlyout, flyout)) _activeFlyout = null;
+            };
+            trigger.Click += (_, _) =>
+            {
+                if (ReferenceEquals(_activeFlyout, flyout)) flyout.Hide();
+                else flyout.ShowAt(trigger);
+            };
         }
 
+        container.Children.Add(trigger);
+        FocusTargets.Add(trigger);
         return container;
     }
 
-    private VisionPlayerMenu? _lastRendered;
-
-    internal void RenderMenu(VisionPlayerMenu? menu)
+    private Style BuildPopoverStyle()
     {
-        _lastRendered = menu;
-        Render(menu);
+        var style = new Style(typeof(FlyoutPresenter));
+        style.Setters.Add(new Setter(Control.PaddingProperty, new Thickness(4)));
+        style.Setters.Add(new Setter(Control.BackgroundProperty, _railBrush));
+        style.Setters.Add(new Setter(Control.BorderBrushProperty, _optionBrush));
+        style.Setters.Add(new Setter(Control.BorderThicknessProperty, new Thickness(1)));
+        style.Setters.Add(new Setter(Control.CornerRadiusProperty, new CornerRadius(10)));
+        style.Setters.Add(new Setter(FrameworkElement.MinWidthProperty, 220d));
+        style.Setters.Add(new Setter(FrameworkElement.MaxWidthProperty, 360d));
+        return style;
     }
 
-    private void RenderLastOrToggle(StackPanel _, PlayerOverlayButton __, VisionPlayerControl ___, IReadOnlyList<VisionPlayerControlOption> ____)
-    {
-        if (_lastRendered is not null) Render(_lastRendered);
-    }
+    internal void RenderMenu(VisionPlayerMenu? menu) => Render(menu);
 
     private UIElement BuildToggle(VisionPlayerControl control)
     {

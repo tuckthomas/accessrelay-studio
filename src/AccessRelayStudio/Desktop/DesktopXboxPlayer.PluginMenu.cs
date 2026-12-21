@@ -26,6 +26,7 @@ public sealed partial class DesktopXboxPlayer
     private void InitializePluginMenu()
     {
         var ink = (Brush)PlayerRoot.Resources["PlayerInk"];
+        var railBrush = (Brush)PlayerRoot.Resources["RailBrush"];
         var optionBrush = (Brush)PlayerRoot.Resources["OptionBrush"];
         var actionBrush = (Brush)PlayerRoot.Resources["PlayerActionBrush"];
         var optionStyle = (Style)PlayerRoot.Resources["OptionButton"];
@@ -33,6 +34,7 @@ public sealed partial class DesktopXboxPlayer
             PluginControlsPanel,
             PluginMenuStatus,
             optionStyle,
+            railBrush,
             optionBrush,
             actionBrush,
             ink,

@@ -75,6 +75,7 @@ export function App() {
   const [openPluginTabs, setOpenPluginTabs] = useState<GameAddonDescriptor[]>([]);
   const [lastMainPage, setLastMainPage] = useState<Exclude<Page, 'gameAddon'>>('dashboard');
   const [dismissedRunningPluginId, setDismissedRunningPluginId] = useState('');
+  const [launchingPlayer, setLaunchingPlayer] = useState(false);
   const [state, setState] = useState<StudioState | null>(null);
   const loaded = state !== null;
   useEffect(() => {
@@ -256,6 +257,32 @@ export function App() {
   }, [activeGameAddon?.pluginId, applyPendingNavigation, lastMainPage, openPluginTabs, page, runningPluginId]);
   const captureWindow = { detached: (status.gameplayWindow || state?.gameplayWindow)?.detached ?? false,
     detach: () => appCommand('gameplayDetach'), attach: () => appCommand('gameplayAttach') };
+  const xbox = visionStatus.xbox ?? state?.vision?.xbox;
+  const recentSourceId = visionStatus.selectedSourceId ?? state?.vision?.selectedSourceId;
+  const visionRunning = !!(visionStatus.session?.running || visionStatus.running || visionStatus.training?.isRecording || visionStatus.recording?.isRecording);
+  const savingClip = !!(visionStatus.training?.hasTake && !visionStatus.training?.isRecording && !visionStatus.training?.isFinalized);
+  const playerBusy = launchingPlayer || !!(visionStatus.stopping || savingClip || xbox?.closing || visionStatus.busy || xbox?.discovering);
+  const playerLabel = xbox?.direct
+    ? (xbox.connected ? 'Show Xbox player' : xbox.signedIn ? 'Launch media player (saved Xbox console)' : 'Open Capture to sign in to Xbox')
+    : (recentSourceId ? 'Launch media player (recent connection)' : 'Open Capture to choose a connection');
+  const launchMediaPlayer = async () => {
+    if (playerBusy) return;
+    if (xbox?.direct) {
+      if (!xbox.connected && !xbox.signedIn) { navigate('vision'); return; }
+      setLaunchingPlayer(true);
+      try { await invoke(xbox.connected ? 'vision.xboxShowPlayer' : 'vision.xboxConnect'); }
+      catch { /* Handled by invoke error toast */ }
+      finally { setLaunchingPlayer(false); }
+      return;
+    }
+    if (!recentSourceId) { navigate('vision'); return; }
+    setLaunchingPlayer(true);
+    try {
+      if (!visionRunning) await invoke('vision.start', { loadModel: !!state?.vision?.selectedModelId });
+      if (!captureWindow.detached) await invoke('app.gameplayDetach');
+    } catch { /* Handled by invoke error toast */ }
+    finally { setLaunchingPlayer(false); }
+  };
   const announcement = useStatusAnnouncements(!!state, controllerStatus, voiceStatus, visionStatus, error);
   const currentLabel = page === 'settings'
     ? 'Settings'
@@ -325,10 +352,21 @@ export function App() {
           {page === 'gameAddon' && <><Icon name="chevronRight" size={15} /><span>Add-Ons</span></>}
           <Icon name="chevronRight" size={15} /><strong>{currentLabel}</strong></div>}
         <div className="topbar-actions">
-          <Button variant="ghost" className="theme-toggle"
+          <Button
+            variant="ghost"
+            className="icon-button"
+            disabled={playerBusy}
+            aria-label={playerLabel}
+            title={playerLabel}
+            onClick={() => void launchMediaPlayer()}
+          >
+            <Icon name={launchingPlayer ? 'loader' : 'player'} size={18} className={launchingPlayer ? 'spin' : ''} />
+          </Button>
+          <Button variant="ghost" className="icon-button theme-toggle"
             onClick={() => { const next = theme === 'light' ? 'dark' : 'light'; saveTheme(next); setTheme(next); }}
-            aria-label={theme === 'light' ? 'Switch to dark mode' : 'Switch to light mode'}>
-            <Icon name={theme === 'light' ? 'moon' : 'sun'} size={18} />{theme === 'light' ? 'Dark mode' : 'Light mode'}
+            aria-label={theme === 'light' ? 'Switch to dark mode' : 'Switch to light mode'}
+            title={theme === 'light' ? 'Switch to dark mode' : 'Switch to light mode'}>
+            <Icon name={theme === 'light' ? 'moon' : 'sun'} size={18} />
           </Button>
         </div>
       </header>

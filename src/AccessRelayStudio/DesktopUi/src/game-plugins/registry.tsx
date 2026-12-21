@@ -1,5 +1,6 @@
 import * as React from 'react';
 import * as ui from '../ui';
+import { GameplayPreview } from '../components/GameplayPreview';
 import type { GameUiDescriptor, GameUiHost, GameUiModule } from './api';
 
 type Entry = { module?: GameUiModule; error?: string; retry?: () => void };
@@ -7,11 +8,9 @@ const Context = React.createContext<Record<string, Entry>>({});
 const cache = new Map<string, Promise<GameUiModule>>();
 
 // Studio and add-on integration tests bind the same controls and React instance.
-// Loading the registry alone must not open the trainer or preview bundles.
+// Loading the registry alone must not open the controller trainer bundle.
 export async function loadGameUiHost(): Promise<GameUiHost> {
-  const [{ GameplayPreview }, { ControllerTrainer }] = await Promise.all([
-    import('../components/GameplayPreview'), import('../ControllerTrainer'),
-  ]);
+  const { ControllerTrainer } = await import('../ControllerTrainer');
   return { apiVersion: 1, React, ui, GameplayPreview, ControllerTrainer };
 }
 
