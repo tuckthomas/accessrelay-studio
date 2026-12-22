@@ -13,7 +13,7 @@ and wires it to the actual installed bridge. The generated marketplace stays
 under the project's ignored `artifacts/CodexPluginMarketplace/`; no app binaries
 or model weights are duplicated into the plugin cache. An installed/enabled plugin does not prove its tools were loaded into the
 assistant session; verify discovery and a live call separately. See the
-[plugin package](../plugins/accessrelay-studio/README.md) for relocation and scope.
+[plugin package](../../plugins/accessrelay-studio/README.md) for relocation and scope.
 
 The following client-neutral stdio setup also remains supported:
 
@@ -135,8 +135,8 @@ paths, camera relabeling, output directories or weakened validation thresholds.
 The bundled Python sources are the same scripts used by the repository. The app
 does not install Python or download dependencies. Audit uses `-S` and the standard
 library. Training needs the optional dependencies from the existing
-[experiment workflow](vision-model-experiments.md). Inputs must be usable by the
-existing [reviewed evidence workflow](vision-model-workflow.md); raw enriched clips
+[experiment workflow](../vision/vision-model-experiments.md). Inputs must be usable by the
+existing [reviewed evidence workflow](../vision/vision-model-workflow.md); raw enriched clips
 are rejected until reviewed conversion. Held-out data is excluded from auditing/
 tuning through these tools.
 
@@ -176,7 +176,7 @@ the same application use cases; the desktop adapter marshals runtime facts and
 reviewed commits onto the window's owner thread. Runtime has no Application, MCP or
 presentation dependency. Native input/deadline/audio workers never wait for an LLM.
 IPC schema 1 uses a bounded length prefix, cancellation on disconnect and typed
-version checks. See [desktop architecture](desktop-architecture.md).
+version checks. See [desktop architecture](../development/desktop-architecture.md).
 
 Verification exercises actual isolated Lua workers, current/legacy SDK clients,
 local IPC, permissions/revocation, stale drafts, apply/undo, real synthetic dataset

@@ -36,10 +36,10 @@ criteria. Record the active app commit, drivers, source/settings and model hashe
 with evidence. Mark each case Passed, Failed or Blocked and attach measured results
 or recordings; an API's presence or a passing CI job cannot fill these results.
 
-Use [controller accessibility](controller-accessibility.md),
-[voice commands](voice-commands.md), [game packs](game-packs.md),
-[reviewed evidence conversion](vision-model-workflow.md),
-[model experiments](vision-model-experiments.md) and
+Use [controller accessibility](../controller/controller-accessibility.md),
+[voice commands](../voice/voice-commands.md), [game packs](../extensions/game-packs.md),
+[reviewed evidence conversion](../vision/vision-model-workflow.md),
+[model experiments](../vision/vision-model-experiments.md) and
 [runtime profiling](runtime-profiling.md) for the corresponding procedures and limits.
 Real comparisons require reviewed, disjoint gameplay sessions; synthetic fixtures
 exercise the pipeline but cannot establish accuracy or choose a model.

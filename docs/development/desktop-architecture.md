@@ -4,7 +4,7 @@ React renders the application screens. WinUI supplies the native window, WebView
 title bar, loading/recovery controls and emergency stop. The app starts DesktopWindow;
 the legacy MainWindow and its native application panels/editors have been removed.
 The default path opens the full Studio workspace. The experimental `--native-home`
-path uses WinUI controls in that same window. See [Remote Play](xbox-remote-play.md)
+path uses WinUI controls in that same window. See [Remote Play](../remote-play/xbox-remote-play.md)
 for the launch options and account boundary.
 
 ## Opening Home
@@ -135,7 +135,7 @@ Its only non-BCL dependency is MoonSharp. It has no Windows or presentation refe
 input, virtual output, WASAPI/speech, capture and ONNX inference. It references the
 engine and the managed ONNX/NAudio/System.Speech packages, with no WinUI or desktop
 presentation dependency. Game implementations load only from verified, installed
-[Marketplace packages](installed-game-plugins.md). The host supplies generic services
+[Marketplace packages](../extensions/installed-game-plugins.md). The host supplies generic services
 and validates controller output. Each add-on owns its profiles, models, recognition
 rules, training workflow, presets and calibration logic.
 
@@ -151,7 +151,7 @@ drafts, real-engine rehearsal and bounded offline jobs. It references Engine and
 the BCL, with no Runtime, WinUI or MCP SDK dependency. The desktop adapter marshals
 host context and reviewed commits onto the owner thread. The separate console MCP
 bridge uses the official SDK and local private IPC; real-time workers never depend
-on it. See [MCP assistant workflows](mcp-assistant.md) for data flow and activation.
+on it. See [MCP assistant workflows](../extensions/mcp-assistant.md) for data flow and activation.
 
 Source files remain at their established Core/Audio/Input/Output/Vision paths and
 are linked by their owning library projects, preserving helper/build/training paths.
@@ -285,7 +285,7 @@ the exception context in the local WebView2 Crashpad report. In verification
 mode, also check `Diagnostics/interface.log` in the fixture directory. Dumps can
 contain private data. Keep them local.
 
-The [December 16 investigation](../.agents/reports/2026-12-16-studio-xbox-pilot.md)
+The [December 16 investigation](../../.agents/reports/2026-12-16-studio-xbox-pilot.md)
 identified four access violations in the RivaTuner Statistics Server (RTSS)
 window hook. For a matching `RTSSHooks64.dll` fault in `msedgewebview2.exe`,
 set **Application detection level** to **None** on the WebView2 executable's
@@ -294,6 +294,6 @@ all apps using that executable. Record the old setting first so it can be
 restored. Reopen Studio after saving any work and check for new crashes.
 Studio never edits RTSS preferences itself.
 
-The [desktop benchmark](../tools/desktop/Benchmarks/README.md) checks the
+The [desktop benchmark](../../tools/desktop/Benchmarks/README.md) checks the
 browser's exit code independently of the host. Use isolated test data for
 repeat launches and keep instrumented runs separate from external timings.

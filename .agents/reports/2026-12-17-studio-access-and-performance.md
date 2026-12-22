@@ -42,4 +42,4 @@ The [measurement kit](../../tools/desktop/Benchmarks/MeasurementKit.md) records 
 
 ## Delivery notes
 
-The [Windows installation guide](../../docs/windows-setup.md) describes setup, dependencies and recovery. The [assistive input guide](../../docs/assistive-input.md) covers switch operation and the physical acceptance criteria. The Windows installer omits personal profiles, local contact data, microphone USB identity, optional model weights and installed Marketplace add-ons. The measurement kit is separate from Studio. Neither package runs on its own.
+The [Windows installation guide](../../docs/setup/windows-setup.md) describes setup, dependencies and recovery. The [assistive input guide](../../docs/controller/assistive-input.md) covers switch operation and the physical acceptance criteria. The Windows installer omits personal profiles, local contact data, microphone USB identity, optional model weights and installed Marketplace add-ons. The measurement kit is separate from Studio. Neither package runs on its own.

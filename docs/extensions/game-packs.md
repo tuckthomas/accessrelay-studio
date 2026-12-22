@@ -14,7 +14,7 @@ Preview does not start inference, recording or controller output. Select an inst
 game plugin to open its training and assistance workspace. Changing plugins requires
 capture and clip finalization to stop; switching never starts processing or arms output.
 
-See [recorded controller training](controller-shot-trainer.md) for declarative trainers.
+See [recorded controller training](../controller/controller-shot-trainer.md) for declarative trainers.
 Game implementations use the installed package contract documented in
 [Installed game implementations](installed-game-plugins.md). They belong in the
 separate Marketplace repository. Studio contains no built-in game adapters.
@@ -51,7 +51,7 @@ Range controls declare `minimum`, `maximum`, positive `step`, `default`, and emp
 Bindings map a physical `control` to a declared `script`, with optional `consume`.
 The UI renders these controls and presets directly from the manifest. Lua reads the
 immutable numeric values through `tuning.get("control-id")` and uses the existing
-[controller API](lua-scripting.md). It cannot access CLR objects, filesystem,
+[controller API](../controller/lua-scripting.md). It cannot access CLR objects, filesystem,
 process/network APIs or controller drivers. Existing instruction/run/state budgets,
 physical-input precedence, cancellation and final host output ownership apply.
 MoonSharp's instruction budget is not process-level memory or native-code isolation.

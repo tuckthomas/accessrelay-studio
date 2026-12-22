@@ -286,7 +286,7 @@ internal sealed class VisionTrainingRecorder : IDisposable
             File.WriteAllText(Path.Combine(DirectoryPath, "labels.example.json"), JsonSerializer.Serialize(new
             {
                 schemaVersion = 1, sessionId = Path.GetFileName(DirectoryPath), labelTimeBasis = "captured-target-game-phase", split = "train", shots = Array.Empty<object>(),
-                instructions = "Copy to labels.json. Add reviewed attempts with shotId, startTicks, endTicks, targetReleaseTicks, isTargetShot, playerIdentityConfirmed. See docs/vision-model-workflow.md."
+                instructions = "Copy to labels.json. Add reviewed attempts with shotId, startTicks, endTicks, targetReleaseTicks, isTargetShot, playerIdentityConfirmed. See docs/vision/vision-model-workflow.md."
             }, JsonOptions));
     }
     private static readonly JsonSerializerOptions JsonOptions = new()

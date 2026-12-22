@@ -220,7 +220,7 @@ package with 15 packs. Interaction took 2,348 ms and shutdown took 567 ms.
 All seven processes exited with code zero. This one observation does not
 establish a new median or idle CPU result.
 
-[Diagnostic reports](../../docs/desktop-architecture.md#diagnostic-reports)
+[Diagnostic reports](../../docs/development/desktop-architecture.md#diagnostic-reports)
 are available in Settings and on the native recovery screen. The release
 contains the locally supplied support address. The tracked source, evidence and
 test fixtures omit it. Email requires an explicit action for every draft.

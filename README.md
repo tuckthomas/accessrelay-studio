@@ -20,13 +20,13 @@ AccessRelay Studio is a Windows accessibility app for players who want more ways
 
 ## What is implemented
 
-- **Controller profiles.** Connect a USB or Bluetooth gamepad, inspect live input, remap buttons, and adjust each stick independently. [Sticky buttons, tremor smoothing, and feedback](docs/controller-accessibility.md) let you tailor how a press feels and how Studio confirms it.
-- **Sequences and Lua.** Record only the buttons and axes you want to replay. Edit [Lua scripts](docs/lua-scripting.md) with syntax checks, live input reads, timed output, and persistent numeric state.
-- **Voice.** Map [spoken phrases or personal sounds](docs/voice-commands.md) to a short press or saved sequence. A separate [live voice processor](docs/live-voice-effects.md) offers pitch and tone controls, headphone preview, and virtual microphone output.
-- **Accessible navigation.** Use [one or two switches](docs/assistive-input.md) to move through Studio. [Narration](docs/narration.md) reads controls and status changes through a selected voice and works without a microphone.
-- **Capture and Remote Play.** Preview an application window or connect directly to a home Xbox. The [Remote Play player](docs/xbox-remote-play.md) has a resizable window, its own taskbar button, and full-screen controls.
-- **Add-ons and training.** Install game tools from [AccessRelay Marketplace](https://github.com/tuckthomas/accessrelay-marketplace). Studio supplies capture, clip review, inference, and the [training workspace](docs/vision-model-workflow.md). Each add-on supplies its game profiles and detection rules.
-- **Assistant access.** The optional [MCP bridge](docs/mcp-assistant.md) lets a compatible client inspect redacted status, propose controller edits for review, and rehearse Lua against simulated input.
+- **Controller profiles.** Connect a USB or Bluetooth gamepad, inspect live input, remap buttons, and adjust each stick independently. [Sticky buttons, tremor smoothing, and feedback](docs/controller/controller-accessibility.md) let you tailor how a press feels and how Studio confirms it.
+- **Sequences and Lua.** Record only the buttons and axes you want to replay. Edit [Lua scripts](docs/controller/lua-scripting.md) with syntax checks, live input reads, timed output, and persistent numeric state.
+- **Voice.** Map [spoken phrases or personal sounds](docs/voice/voice-commands.md) to a short press or saved sequence. A separate [live voice processor](docs/voice/live-voice-effects.md) offers pitch and tone controls, headphone preview, and virtual microphone output.
+- **Accessible navigation.** Use [one or two switches](docs/controller/assistive-input.md) to move through Studio. [Narration](docs/voice/narration.md) reads controls and status changes through a selected voice and works without a microphone.
+- **Capture and Remote Play.** Preview an application window or connect directly to a home Xbox. The [Remote Play player](docs/remote-play/xbox-remote-play.md) has a resizable window, its own taskbar button, and full-screen controls.
+- **Add-ons and training.** Install game tools from [AccessRelay Marketplace](https://github.com/tuckthomas/accessrelay-marketplace). Studio supplies capture, clip review, inference, and the [training workspace](docs/vision/vision-model-workflow.md). Each add-on supplies its game profiles and detection rules.
+- **Assistant access.** The optional [MCP bridge](docs/extensions/mcp-assistant.md) lets a compatible client inspect redacted status, propose controller edits for review, and rehearse Lua against simulated input.
 
 ## Architecture
 
@@ -50,7 +50,7 @@ flowchart LR
 | Audio | WASAPI, System.Speech | Microphone capture, effects, voice commands, and playback |
 | Virtual devices | Rust, USB/IP | Xbox-compatible controller and virtual microphone output |
 
-The [desktop architecture guide](docs/desktop-architecture.md) explains how the host sends commands and status updates while the runtime handles time-sensitive input, audio, and video.
+The [desktop architecture guide](docs/development/desktop-architecture.md) explains how the host sends commands and status updates while the runtime handles time-sensitive input, audio, and video.
 
 ## Requirements
 
@@ -58,20 +58,20 @@ The [desktop architecture guide](docs/desktop-architecture.md) explains how the 
 | --- | --- |
 | Studio | Windows 10 version 2004 or later, or Windows 11, on x64 |
 | Direct Xbox Remote Play | A network connection, a configured home console, and the GStreamer runtime offered by Setup |
-| Virtual controller or microphone | The [virtual device driver](docs/virtual-devices.md) and administrator approval for its initial installation. A virtual microphone also needs an authorized USB identity. |
-| Optional voice conversion | [Local voice models](docs/voice-models.md) for reference voices or music removal |
+| Virtual controller or microphone | The [virtual device driver](docs/setup/virtual-devices.md) and administrator approval for its initial installation. A virtual microphone also needs an authorized USB identity. |
+| Optional voice conversion | [Local voice models](docs/voice/voice-models.md) for reference voices or music removal |
 
 ## Install on Windows
 
-1. Follow the [Windows setup guide](docs/windows-setup.md). Extract the complete setup folder and run `AccessRelayStudioSetup.exe`. Keep **Include Xbox Remote Play** selected if you plan to stream from a console.
+1. Follow the [Windows setup guide](docs/setup/windows-setup.md). Extract the complete setup folder and run `AccessRelayStudioSetup.exe`. Keep **Include Xbox Remote Play** selected if you plan to stream from a console.
 2. Choose **Install**, then **Open Studio**. Setup supplies WebView2 and the Visual C++ runtime if needed.
 3. Open **Controller** to choose a profile, or **Capture** to preview a source. For game-specific features, open **Add-Ons**, review the listing, and choose **Install**.
 
-Public builds check for [Windows releases](https://github.com/tuckthomas/accessrelay-studio/releases) while idle and apply signed updates after Studio closes. Check **Settings → Studio updates** for progress. Add-on updates require a separate choice under **Add-Ons**. See [update recovery](docs/windows-updates.md) and [add-on version handling](docs/marketplace.md).
+Public builds check for [Windows releases](https://github.com/tuckthomas/accessrelay-studio/releases) while idle and apply signed updates after Studio closes. Check **Settings → Studio updates** for progress. Add-on updates require a separate choice under **Add-Ons**. See [update recovery](docs/setup/windows-updates.md) and [add-on version handling](docs/extensions/marketplace.md).
 
 ## Development setup
 
-Use Windows 11 x64, the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0), PowerShell 7.5 or later, Node.js 24, and pnpm 11. Run the commands from the repository root. Building the optional [virtual device helpers](docs/virtual-devices.md) also requires Rust, the MSVC toolchain, and Windows SDK signing tools.
+Use Windows 11 x64, the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0), PowerShell 7.5 or later, Node.js 24, and pnpm 11. Run the commands from the repository root. Building the optional [virtual device helpers](docs/setup/virtual-devices.md) also requires Rust, the MSVC toolchain, and Windows SDK signing tools.
 
 ### Update an enrolled Local installation
 
@@ -92,7 +92,7 @@ dotnet publish ./src/AccessRelayStudio/AccessRelayStudio.csproj -c Release -o ./
 ./artifacts/Run/AccessRelayStudio.exe
 ```
 
-For distribution, follow the [offline packaging guide](docs/windows-setup.md#build-the-offline-package). The [desktop measurement kit](tools/desktop/Benchmarks/MeasurementKit.md) covers startup and playback comparisons.
+For distribution, follow the [offline packaging guide](docs/setup/windows-setup.md#build-the-offline-package). The [desktop measurement kit](tools/desktop/Benchmarks/MeasurementKit.md) covers startup and playback comparisons.
 
 ## Verification
 
@@ -144,14 +144,14 @@ src/AccessRelayStudio.Application/  Assistant sessions, drafts, and offline jobs
 src/AccessRelayStudio.Mcp/          Local assistant bridge
 scripts/                            Build, setup, and Local publishing scripts
 tools/                              Verification, packaging, and benchmarks
-docs/                               User guides and architecture notes
+docs/                               Guides by topic, indexed in docs/README.md
 ```
 
 ## Current limitations
 
 - The desktop app targets Windows x64. The browser design preview uses sample data and cannot operate devices.
 - Direct Xbox capture can use GPU color conversion or fall back to the CPU. Model inference has its own **CPU** and **CUDA** settings. CUDA inference requires compatible dependencies and a validated model.
-- A fresh installation includes no game implementation. Contribute game-specific tools to [Marketplace](https://github.com/tuckthomas/accessrelay-marketplace). Studio defines the [controller pack format](docs/game-packs.md) and [plugin compatibility rules](docs/installed-game-plugins.md).
+- A fresh installation includes no game implementation. Contribute game-specific tools to [Marketplace](https://github.com/tuckthomas/accessrelay-marketplace). Studio defines the [controller pack format](docs/extensions/game-packs.md) and [plugin compatibility rules](docs/extensions/installed-game-plugins.md).
 
 ## License
 

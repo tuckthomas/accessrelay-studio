@@ -14,7 +14,7 @@ dotnet run --project src/AccessRelayStudio/WindowsVerification -c Release -- --d
 dotnet run --project src/AccessRelayStudio/WindowsVerification -c Release -- --signal-context
 ~~~
 
-Run the [published build checks](installed-game-plugins.md) after packaging. Review the local model and its validation evidence before enabling output. Record the exact capture source, selected profile, camera, model hash and execution provider.
+Run the [published build checks](../extensions/installed-game-plugins.md) after packaging. Review the local model and its validation evidence before enabling output. Record the exact capture source, selected profile, camera, model hash and execution provider.
 
 ## End-to-end checks
 

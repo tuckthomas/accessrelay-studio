@@ -48,7 +48,7 @@ Verification and author tools reference the engine; Windows verification referen
 the actual runtime and implements real contracts with FakeControllerInput and
 FakeControllerOutput. The input probe also references the runtime. Added compiled
 metadata boundary inspection and published-asset checks to Windows CI.
-See `docs/desktop-architecture.md` for the dependency graph and linked-source layout.
+See `docs/development/desktop-architecture.md` for the dependency graph and linked-source layout.
 
 ## 4. Verify and finish
 

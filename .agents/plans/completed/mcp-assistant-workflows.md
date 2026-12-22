@@ -152,7 +152,7 @@ Final Windows CI passed on `93efc3a565123b00db875a667b09e9d886c633fa`:
   https://github.com/tuckthomas/accessrelay-studio/actions/runs/43323674773.
 
 Setup, permissions, privacy, recovery and actual limits are documented in
-[docs/mcp-assistant.md](../../../docs/mcp-assistant.md). A real installed-app session
+[docs/extensions/mcp-assistant.md](../../../docs/extensions/mcp-assistant.md). A real installed-app session
 with the user's chosen assistant client, native WebView/screen-reader listening,
 selected local Python and physical devices remains manual acceptance. It is tracked
 in [the active roadmap](../in-progress/accessibility-platform-roadmap.md), not

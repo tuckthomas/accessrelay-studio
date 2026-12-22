@@ -68,7 +68,7 @@ game-specific analysis and calibration policy.
 
 - [x] Run portable engine, desktop UI and Windows runtime checks. Exercise late allocation, output rejection, disconnection, cancellation, stale decoded sources, exact-frame crops and finalized recordings.
 - [x] Exercise a paddle-only shot in the native peer test. Hold P4 with physical right X/Y at zero. Observe full-down before forecasting and full-up then neutral while P4 stays held. Verify the endpoints on the receiving peer and the shot receipt in Studio.
-- [x] Publish the optional media installer and notices with Studio. Test the installer and dependency discovery on a clean Windows runner. Produce a Windows desktop artifact on the Studio PR and an importable, validated add-on on the Marketplace PR. [Windows setup and troubleshooting](../../../docs/xbox-remote-play.md)
+- [x] Publish the optional media installer and notices with Studio. Test the installer and dependency discovery on a clean Windows runner. Produce a Windows desktop artifact on the Studio PR and an importable, validated add-on on the Marketplace PR. [Windows setup and troubleshooting](../../../docs/remote-play/xbox-remote-play.md)
 - [ ] On a real console, verify P4 while the native player has focus, stop/restart, reconnect, hardware decoding, audible playback and an ordinary recording. Switch back to the Xbox app window, resume its calibration and check the separate shot logs.
 - [ ] Compare matched window/direct runs on the same PC, console, network, resolution and shot profile. Collect median/p95 frame age and local handoff time, drops, CPU/GPU load and shot outcomes for each calibration. Hardware measurements are required for a latency or shot-accuracy comparison.
 

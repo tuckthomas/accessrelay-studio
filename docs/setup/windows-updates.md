@@ -5,7 +5,7 @@
 Starting with **1.9.0-beta.54**, the Windows x64 app checks for [published releases](https://github.com/tuckthomas/accessrelay-studio/releases) while idle. It downloads a newer build in the background. A notice tells you when the update is ready. Save your work and close Studio normally whenever you’re ready. The update runs after exit. Open Studio again to use it. Dismissing the notice leaves the download ready.
 
 - **Settings → Studio updates** shows progress and has a **Check for Studio updates** button. **Settings → About this Studio** shows the running version.
-- **Add-Ons** has its own [review and selection process](marketplace.md). You decide which packages to install. Studio updates leave your add-ons, profiles, recordings and optional runtimes in place.
+- **Add-Ons** has its own [review and selection process](../extensions/marketplace.md). You decide which packages to install. Studio updates leave your add-ons, profiles, recordings and optional runtimes in place.
 - Checks normally start within ten seconds of opening the workspace. Busy checks wait 15 seconds and try again. Network failures retry after 1, 2, 4, 8 and then 16 minutes while idle. After a successful check, the next one is due in six hours. An active task can interrupt a background download. The next check starts the download again.
 - Beta builds accept newer betas and stable releases. Stable builds accept newer stable releases. Pushing source code alone does not trigger a download.
 

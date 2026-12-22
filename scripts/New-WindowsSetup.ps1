@@ -60,5 +60,5 @@ $build = Join-Path $cache ('build-' + [guid]::NewGuid().ToString('N'))
 if ($LASTEXITCODE -ne 0) { throw 'Could not build Windows Setup.' }
 Copy-Item -LiteralPath "$build\installer\AccessRelayStudioSetup.exe" -Destination $output
 Copy-Item -LiteralPath "$build\installer\AccessRelayStudioSetup.exe.config" -Destination $output
-Copy-Item -LiteralPath "$repository\docs\windows-setup.md" -Destination "$output\Readme.md"
+Copy-Item -LiteralPath "$repository\docs\setup\windows-setup.md" -Destination "$output\Readme.md"
 Write-Output "Setup ready at $output\AccessRelayStudioSetup.exe"

@@ -31,7 +31,7 @@ promote models. Enable draft/offline permissions only for the workflows requeste
 
 Ask Codex to read Studio status. Additional tools support reviewed controller drafts,
 production-engine Lua rehearsal, registered dataset audits and bounded offline jobs.
-See [the assistant guide](https://github.com/tuckthomas/accessrelay-studio/blob/main/docs/mcp-assistant.md) for the actual tool contract.
+See [the assistant guide](https://github.com/tuckthomas/accessrelay-studio/blob/main/docs/extensions/mcp-assistant.md) for the actual tool contract.
 
 This is a local desktop installation, not publication to OpenAI's public directory.
 ChatGPT web requires a separately reachable remote MCP connection; this local plugin

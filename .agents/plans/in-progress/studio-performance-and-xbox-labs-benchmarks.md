@@ -4,8 +4,8 @@
 
 **December 17.** The [accessibility and performance report](../../reports/2026-12-17-studio-access-and-performance.md)
 records the current changes, package contents and outstanding evidence.
-Studio `81aff41` adds [assistive input changes](../../../docs/assistive-input.md)
-and [offline Windows setup](../../../docs/windows-setup.md). The [measurement kit](../../../tools/desktop/Benchmarks/MeasurementKit.md)
+Studio `81aff41` adds [assistive input changes](../../../docs/controller/assistive-input.md)
+and [offline Windows setup](../../../docs/setup/windows-setup.md). The [measurement kit](../../../tools/desktop/Benchmarks/MeasurementKit.md)
 collects passive first launches and paired Xbox Labs results. There are no
 eligible cold launches or Labs results yet. Physical input, spoken Narrator
 and a separate clean Windows installation remain open. Earlier measurements
@@ -823,7 +823,7 @@ prototype and first-time setup in separate rows throughout the comparison.
 
 - [x] Start the existing Studio host only when editing, training, Marketplace,
   voice or plugin functions need it. Reuse the existing [.NET and React plugin
-  contracts](../../../docs/installed-game-plugins.md), Lua profiles and installed
+  contracts](../../../docs/extensions/installed-game-plugins.md), Lua profiles and installed
   resources. Do not require a Marketplace republish to open older setups.
 - [x] Choose one owner for the Xbox session, player window, input devices and
   output. Keep per-frame data, input sampling and scheduled controller actions
@@ -925,7 +925,7 @@ prototype and first-time setup in separate rows throughout the comparison.
   These data came from the local HD stream and installed 2.1.16 add-on.
 - [x] Compare automatic and CPU conversion under the same settings. Review
   frame freshness, readback, processing time, controller scheduling and dropped
-  observations using [runtime profiling](../../../docs/runtime-profiling.md).
+  observations using [runtime profiling](../../../docs/development/runtime-profiling.md).
   Compare only compatible settings and capture contexts.
   [Six HD capture runs and 180 scheduled actions](../../reports/2026-12-16-studio-qualification.md#capture-and-controller-scheduling)
   verified fresh frames and neutral reports. Both modes met every simulated
@@ -1036,7 +1036,7 @@ dotnet run --project ./tools/desktop/Verification/DesktopEvidenceVerification.cs
 ```
 
 - [x] Run native media tests on a machine with the documented
-  [Remote Play prerequisites](../../../docs/xbox-remote-play.md). Capture
+  [Remote Play prerequisites](../../../docs/remote-play/xbox-remote-play.md). Capture
   the decoder, conversion path, received frames, reconnect result and errors.
 
 ```powershell
@@ -1139,7 +1139,7 @@ dotnet run --project ./src/AccessRelayStudio/WindowsVerification -c Release -- -
   Optional local storage defaults to off. Turning it off clears both saved
   reports. No background transmission or queue.
 - [x] Verify the privacy boundary, opt-out, draft creation, error handling and
-  keyboard controls. Record [configuration](../../../docs/desktop-architecture.md#diagnostic-reports)
+  keyboard controls. Record [configuration](../../../docs/development/desktop-architecture.md#diagnostic-reports)
   and [results](../../reports/2026-12-16-studio-optimization-pilot.md#opt-in-reporting-build).
   In the isolated cache failure, check native preview and Stop All, restore the
   cache path, retry and confirm both reports can be cleared. No live mail sent.
@@ -1251,7 +1251,7 @@ dotnet run --project ./src/AccessRelayStudio/WindowsVerification -c Release -- -
   The corrected q11 target passed both shared-window trials. Verified
   seven launch assets on all four steps and retained the former links.
   Keep this rollback rule in effect if an acceptance test fails.
-- [x] Update [desktop architecture](../../../docs/desktop-architecture.md),
+- [x] Update [desktop architecture](../../../docs/development/desktop-architecture.md),
   Remote Play setup and troubleshooting for the selected design. Document
   support limits and the build-specific benchmark methodology.
 - [ ] Follow the [plan lifecycle](../README.md). Keep this checklist in progress

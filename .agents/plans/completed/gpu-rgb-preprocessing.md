@@ -126,7 +126,7 @@ options, and updates retired-control assertions without restoring navbar control
 
 The executable probe reports explicit unavailable status on Linux (exit 2), not a
 passing CUDA result. The local Windows procedure and actual limitations are in
-[docs/gpu-rgb-preprocessing.md](../../../docs/gpu-rgb-preprocessing.md). Final
+[docs/vision/gpu-rgb-preprocessing.md](../../../docs/vision/gpu-rgb-preprocessing.md). Final
 probe source and complete Windows evidence are recorded below.
 
 Probe, resource-lifetime/error follow-ups and validation guide:

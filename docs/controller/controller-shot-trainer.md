@@ -1,6 +1,6 @@
 # Recorded controller training
 
-Studio provides shared recording, assignment and retiming controls to installed packages. Marketplace owns the list of actions, labels, instructions, feedback options and adjustment values. See [Marketplace](marketplace.md) for installation and the [plugin SDK](installed-game-plugins.md) for calibration services.
+Studio provides shared recording, assignment and retiming controls to installed packages. Marketplace owns the list of actions, labels, instructions, feedback options and adjustment values. See [Marketplace](../extensions/marketplace.md) for installation and the [plugin SDK](../extensions/installed-game-plugins.md) for calibration services.
 
 A trainer declares up to eight named actions. Choose a controller profile linked to the exact package version and manifest. For each action, capture a physical baseline and enter feedback. Conversion generates a standalone Lua recording. Assign a free controller input to replay it. Adjusting durations or applying feedback leaves the Run scripts setting unchanged.
 

@@ -104,7 +104,7 @@ unit tests, TypeScript/Vite build, existing browser checks, and Windows verifica
 cross-compilation passed. Native runtime tests use simulated devices and are added
 to Windows CI and passed: https://github.com/tuckthomas/accessrelay-studio/actions/runs/43255058465.
 Real physical device validation remains open. See
-`docs/controller-accessibility.md` for precedence, trigger behavior and profile v4 compatibility.
+`docs/controller/controller-accessibility.md` for precedence, trigger behavior and profile v4 compatibility.
 
 ## 4. Tremor smoothing
 
@@ -207,7 +207,7 @@ Implementation commit: `f9efb64e4ca57d2543bb5381bb98b8d29b06cd96`. Backend choic
 installed Windows desktop speech engines (OS-licensed models; MIT System.Speech
 adapter) with an explicit phrase grammar, plus local spectral/DTW templates. The
 first phrase backend processes bounded utterances rather than making an unmeasured
-streaming ONNX latency promise. See `docs/voice-commands.md` for licensing, host
+streaming ONNX latency promise. See `docs/voice/voice-commands.md` for licensing, host
 ownership, raw microphone routing, queue/age limits, startup behavior and limitations.
 Portable synthetic-audio/fault/overload/cancellation checks, 57 frontend unit tests,
 19 Chromium browser workflows, TypeScript/Vite build, Windows runtime cross-compile
@@ -244,7 +244,7 @@ Validation: pack schema/path/hash/size/version/link/cancellation tests, real Lua
 output/tuning and profile-v5/legacy persistence checks, portable author CLI, 57
 frontend unit tests, 20 browser workflows, TypeScript/Vite build, desktop evidence
 checks and Windows/vision verification compilation passed. The second pack has no
-NBA/vision dependency. See `docs/game-packs.md` for exact bounds, typed adapter
+NBA/vision dependency. See `docs/extensions/game-packs.md` for exact bounds, typed adapter
 compatibility, trust limits and activation behavior. Windows publish and simulated-device runtime CI passed:
 https://github.com/tuckthomas/accessrelay-studio/actions/runs/43286208711.
 Real Windows UI/model/device acceptance remains open.
@@ -308,7 +308,7 @@ CLI conversions on explicitly synthetic streams passed. Raw evidence remains
 rejected until review proof binds source/labels/reference and all data hashes.
 The converter preserves original evidence and source IDs; it rejects overlapping
 model/overlay ROIs and meter-on evaluation relabeling. No pixel mask or preprocessing
-contract is silently changed. See `docs/vision-model-workflow.md` for the workflow.
+contract is silently changed. See `docs/vision/vision-model-workflow.md` for the workflow.
 Windows CI passed:
 https://github.com/tuckthomas/accessrelay-studio/actions/runs/43289322222.
 Real clips, label quality and physical model/timing acceptance remain open. Footage reuse guard commit: `855717a127df3fa175438319b3f1daf91ad83cdc`. Validation: all 33 stdlib-only dataset/footage tests passed; Windows CI also passed:
@@ -347,7 +347,7 @@ training/export/validation jobs and a plan-only CLI run passed. All six variants
 passed ONNX CPU parity; the Gaussian/ordered model also ran through the real C#
 CPU adapter, producing 17 observations with `CanArm=False`. C# vision/model-library/
 preprocessing/arming/performance tests and Windows runtime compilation passed.
-See `docs/vision-model-experiments.md` and
+See `docs/vision/vision-model-experiments.md` and
 [the archived synthetic experiment report](https://github.com/tuckthomas/accessrelay-marketplace/blob/main/plugins/nba2k27/docs/history/vision-experiments-synthetic-smoke.md). No architecture winner,
 accuracy improvement or Windows GPU/console latency result is claimed.
 Windows publish and simulated-runtime CI passed:
@@ -378,7 +378,7 @@ performance suite, 57 frontend unit tests, 20 browser workflows, TypeScript/Vite
 build, physical-input probe and Windows runtime cross-compilation passed. New
 Windows runtime tests exercise actual profiling integration with simulated devices.
 Windows CI now also runs the standalone vision/performance suite and builds the
-physical input probe. See `docs/runtime-profiling.md` for measurement scopes and
+physical input probe. See `docs/development/runtime-profiling.md` for measurement scopes and
 format-2 compatibility. Inference/transfer time remains an honest aggregate; no
 GPU shader, buffer interoperability or lock-free optimization is claimed.
 Prerequisites for remaining measurements: Windows capture/GPU and representative runs.
@@ -426,7 +426,7 @@ probe compiled without warnings. Windows CI also checks template generation agai
 the published app and passed, together with Windows publishing, portable/native
 simulated-runtime, dataset, vision/performance and native-helper checks:
 https://github.com/tuckthomas/accessrelay-studio/actions/runs/43299139365.
-See `docs/physical-acceptance.md` and
+See `docs/development/physical-acceptance.md` and
 `scripts/Start-AccessibilityAcceptance.ps1`. This creates a runnable acceptance
 procedure, not device, screen-reader, microphone or gameplay/model evidence.
 The remaining prerequisites are actual Windows hardware/user access and reviewed
@@ -447,5 +447,5 @@ independent gameplay sessions; no unavailable measurement is marked complete.
 Software/source/CI receipts are in the completed MCP checklist above. These checks
 require the actual installed app/client and selected local setup; the automated SDK,
 browser and simulated-device checks do not mark them passed. Follow
-[the assistant setup guide](../../../docs/mcp-assistant.md) and retain observations
+[the assistant setup guide](../../../docs/extensions/mcp-assistant.md) and retain observations
 locally with the physical acceptance journal before checking these items.

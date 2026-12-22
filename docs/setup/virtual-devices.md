@@ -12,7 +12,7 @@ The script verifies the seven vendored USB/IP files against pinned SHA-256 value
 
 For a checkout in a deeply nested folder, pass `-TargetDirectory` with a short absolute path for Cargo's build files.
 
-The driver binaries are unmodified files from [usbip-win2 0.9.8.1](https://github.com/vadimgrn/usbip-win2/releases/tag/v.0.9.8.1). The [package provenance](../src/AccessRelayStudio/Audio/VirtualMicDriver/Package/USBIP-WIN2.PROVENANCE.md) records the release archive hash and all seven file hashes. The [USB/IP license](../src/AccessRelayStudio/Audio/VirtualMicDriver/Package/USBIP-WIN2.BSD-2-Clause.txt) and [CLI11 license](../src/AccessRelayStudio/Audio/VirtualMicDriver/Package/CLI11.BSD-3-Clause.txt) accompany the files. The [Xbox helper provenance](../src/AccessRelayStudio/Audio/VirtualMicHost/XBOX360.PROVENANCE.md) covers the ViGEmBus-derived descriptors.
+The driver binaries are unmodified files from [usbip-win2 0.9.8.1](https://github.com/vadimgrn/usbip-win2/releases/tag/v.0.9.8.1). The [package provenance](../../src/AccessRelayStudio/Audio/VirtualMicDriver/Package/USBIP-WIN2.PROVENANCE.md) records the release archive hash and all seven file hashes. The [USB/IP license](../../src/AccessRelayStudio/Audio/VirtualMicDriver/Package/USBIP-WIN2.BSD-2-Clause.txt) and [CLI11 license](../../src/AccessRelayStudio/Audio/VirtualMicDriver/Package/CLI11.BSD-3-Clause.txt) accompany the files. The [Xbox helper provenance](../../src/AccessRelayStudio/Audio/VirtualMicHost/XBOX360.PROVENANCE.md) covers the ViGEmBus-derived descriptors.
 
 ## Virtual microphone USB identity
 

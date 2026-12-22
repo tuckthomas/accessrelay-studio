@@ -87,7 +87,7 @@ try {
     $notices = [IO.Directory]::CreateDirectory((Join-Path $pack 'Notices')).FullName
     Copy-Item -LiteralPath $licenses -Destination $notices
     Copy-Item -LiteralPath "$root\LICENSE" -Destination "$notices\AccessRelay-LICENSE.txt"
-    Copy-Item -LiteralPath "$root\docs\narration.md" -Destination $pack
+    Copy-Item -LiteralPath "$root\docs\voice\narration.md" -Destination $pack
     $assets = Get-Content -LiteralPath "$build\obj\AccessRelay.NarrationHost\project.assets.json" -Raw | ConvertFrom-Json -AsHashtable
     $config = Get-Content -LiteralPath "$pack\AccessRelay.NarrationHost.runtimeconfig.json" -Raw | ConvertFrom-Json
     $version = ($config.runtimeOptions.includedFrameworks | Where-Object name -EQ 'Microsoft.NETCore.App').version
@@ -100,7 +100,7 @@ try {
     if ($IncludeSavedVoices) {
         Expand-Model $savedModel $pocket @('decoder.int8.onnx','encoder.onnx','lm_flow.int8.onnx','lm_main.int8.onnx',
             'text_conditioner.onnx','token_scores.json','vocab.json','LICENSE','README.md') "$addon\Profiles"
-        Copy-Item -LiteralPath "$root\docs\narration.md" -Destination "$addon\Profiles\narration.md"
+        Copy-Item -LiteralPath "$root\docs\voice\narration.md" -Destination "$addon\Profiles\narration.md"
     }
     $null = [IO.Directory]::CreateDirectory($output)
     [IO.Compression.ZipFile]::CreateFromDirectory($pack, "$output\Narration-English-x64.zip", 'Optimal', $true)

@@ -3,7 +3,7 @@
 Remote Play → Performance runs & diagnostics reports capture readback/copy,
 preprocessing, inference plus transfers, frame age and frame-to-decision timing.
 The existing CPU path and explicit CUDA selection remain available. The optional
-[GPU RGB preparation path](gpu-rgb-preprocessing.md) is experimental and
+[GPU RGB preparation path](../vision/gpu-rgb-preprocessing.md) is experimental and
 observation-only; CPU preparation remains the default. No lock-free output rewrite
 is introduced by this instrumentation.
 

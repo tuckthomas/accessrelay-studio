@@ -2279,7 +2279,7 @@ expands to **…** and **Xbox Guide**. The full row opens only on request.
 The player uses a single owned WinUI window with a native child for the
 GStreamer renderer. The child region excludes each visible control.
 There is no screen copy on the game or vision path. [Player
-controls](../../docs/xbox-remote-play.md#player-controls) describes the
+controls](../../docs/remote-play/xbox-remote-play.md#player-controls) describes the
 shortcuts and what the audio control affects. Studio receives game audio
 and does not request microphone capture for the player.
 
