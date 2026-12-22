@@ -16,7 +16,7 @@ public sealed partial class DesktopXboxPlayer
     internal readonly record struct PoseOverlayStatus(bool Supported, bool EnabledInPlugin, string Reason);
     internal readonly record struct PoseOverlayData(int Width, int Height, VisionPersonPose[]? People,
         VisionKeypoint[]? TrackedKeypoints, bool CaptureRunning, bool PoseAllowed,
-        VisionHandPose[]? Hands = null);
+        VisionHandPose[]? Hands = null, VisionScenePerson[]? Scene = null);
     internal Func<DetectionRegions>? ReadRegions { private get; init; }
     internal Func<PoseOverlayStatus>? ReadPoseStatus { private get; init; }
     internal Func<Task<bool>>? EnablePluginPose { private get; init; }
@@ -25,8 +25,9 @@ public sealed partial class DesktopXboxPlayer
     internal Func<VisionPlayerMenu?>? ReadPluginMenu { private get; init; }
     internal Func<string, System.Text.Json.JsonElement, Task<VisionPlayerMenu?>>? ApplyPluginControl { private get; init; }
     private readonly record struct Outline(int Left, int Top, int Right, int Bottom, int Stroke);
-    private readonly record struct BoneSegment(double X1, double Y1, double X2, double Y2);
-    private readonly record struct JointDot(double X, double Y, double Radius);
+    private readonly record struct BoneSegment(double X1, double Y1, double X2, double Y2, PoseTone Tone = PoseTone.Player);
+    private readonly record struct JointDot(double X, double Y, double Radius, PoseTone Tone = PoseTone.Player);
+    private enum PoseTone { Player, Defender, Teammate }
     private static readonly (int A, int B)[] PoseBones =
     [
         (0, 1), (0, 2), (1, 3), (2, 4),
@@ -197,7 +198,7 @@ public sealed partial class DesktopXboxPlayer
             const double minConfidence = 0.25;
             double radius = 3.5;
 
-            void AddPerson(VisionKeypoint[] keypoints)
+            void AddPerson(VisionKeypoint[] keypoints, PoseTone tone = PoseTone.Player)
             {
                 if (keypoints.Length != 17) return;
                 foreach (var (a, b) in PoseBones)
@@ -210,18 +211,32 @@ public sealed partial class DesktopXboxPlayer
                     double y1 = (offsetY + Math.Clamp(pa.Y, 0, 1) * height) / dpi;
                     double x2 = (offsetX + Math.Clamp(pb.X, 0, 1) * width) / dpi;
                     double y2 = (offsetY + Math.Clamp(pb.Y, 0, 1) * height) / dpi;
-                    _poseBones.Add(new(x1, y1, x2, y2));
+                    _poseBones.Add(new(x1, y1, x2, y2, tone));
                 }
                 foreach (var pt in keypoints)
                 {
                     if (pt.Confidence < minConfidence || !double.IsFinite(pt.X + pt.Y)) continue;
                     double cx = (offsetX + Math.Clamp(pt.X, 0, 1) * width) / dpi;
                     double cy = (offsetY + Math.Clamp(pt.Y, 0, 1) * height) / dpi;
-                    _poseJoints.Add(new(cx, cy, radius));
+                    _poseJoints.Add(new(cx, cy, radius, tone));
                 }
             }
 
             if (data.TrackedKeypoints is { Length: 17 } tracked) AddPerson(tracked);
+            else if (data.Scene is { } scene)
+            {
+                bool subjectKnown = scene.Any(p => p.Role == VisionSceneRole.Subject);
+                foreach (var person in scene)
+                    if (person.Relevant)
+                        AddPerson(person.Pose.Keypoints, person.Role switch
+                        {
+                            VisionSceneRole.Teammate => PoseTone.Teammate,
+                            VisionSceneRole.Opponent => PoseTone.Defender,
+                            // Near the known player, an unidentified person counts as a possible defender.
+                            VisionSceneRole.Unknown when subjectKnown => PoseTone.Defender,
+                            _ => PoseTone.Player
+                        });
+            }
             else if (data.People is { Length: > 0 } people)
             {
                 foreach (var person in people) AddPerson(person.Keypoints);
@@ -280,6 +295,9 @@ public sealed partial class DesktopXboxPlayer
         if (!changed) return false;
 
         var brush = PlayerRoot.Resources["PoseOutline"] as Brush ?? PoseOverlayOn.Stroke;
+        var defender = PlayerRoot.Resources["PoseDefenderOutline"] as Brush ?? brush;
+        var teammate = PlayerRoot.Resources["PoseTeammateOutline"] as Brush ?? brush;
+        Brush Tone(PoseTone tone) => tone switch { PoseTone.Defender => defender, PoseTone.Teammate => teammate, _ => brush };
         while (_poseLinePool.Count < _poseBones.Count)
         {
             var line = new Line { Stroke = brush, StrokeThickness = 2, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round };
@@ -292,6 +310,9 @@ public sealed partial class DesktopXboxPlayer
             if (i < _poseBones.Count)
             {
                 var b = _poseBones[i];
+                line.Stroke = Tone(b.Tone);
+                // Thickness also separates defenders without relying on color.
+                line.StrokeThickness = b.Tone == PoseTone.Defender ? 4 : 2;
                 line.X1 = b.X1; line.Y1 = b.Y1; line.X2 = b.X2; line.Y2 = b.Y2;
                 line.Visibility = Visibility.Visible;
             }
@@ -310,6 +331,7 @@ public sealed partial class DesktopXboxPlayer
             if (i < _poseJoints.Count)
             {
                 var j = _poseJoints[i];
+                dot.Fill = Tone(j.Tone);
                 dot.Width = dot.Height = j.Radius * 2;
                 Canvas.SetLeft(dot, j.X - j.Radius);
                 Canvas.SetTop(dot, j.Y - j.Radius);
@@ -328,9 +350,9 @@ public sealed partial class DesktopXboxPlayer
     private void CutPose(nint surface, double scale)
     {
         const int difference = 4; // RGN_DIFF
-        int halfStroke = Math.Max(2, (int)Math.Ceiling(1.5 * scale));
         foreach (var b in _poseBones)
         {
+            int halfStroke = Math.Max(2, (int)Math.Ceiling((b.Tone == PoseTone.Defender ? 2.5 : 1.5) * scale));
             double x1 = b.X1 * scale, y1 = b.Y1 * scale, x2 = b.X2 * scale, y2 = b.Y2 * scale;
             double dx = x2 - x1, dy = y2 - y1;
             double len = Math.Sqrt(dx * dx + dy * dy);

@@ -17,6 +17,8 @@
                         <SolidColorBrush x:Key="SignalOutline" Color="#F0CD80"/>
                         <SolidColorBrush x:Key="FeedbackOutline" Color="#C4A3DF"/>
                         <SolidColorBrush x:Key="PoseOutline" Color="#7AD4FF"/>
+                        <SolidColorBrush x:Key="PoseDefenderOutline" Color="#FFB454"/>
+                        <SolidColorBrush x:Key="PoseTeammateOutline" Color="#87DFB8"/>
                         <SolidColorBrush x:Key="PlayerButtonHoverBrush" Color="#24FFFFFF"/>
                         <SolidColorBrush x:Key="PlayerButtonPressedBrush" Color="#14FFFFFF"/>
                         <SolidColorBrush x:Key="PlayerModalBackdropBrush" Color="#99080D12"/>
@@ -32,6 +34,8 @@
                         <SolidColorBrush x:Key="SignalOutline" Color="{ThemeResource SystemColorButtonTextColor}"/>
                         <SolidColorBrush x:Key="FeedbackOutline" Color="{ThemeResource SystemColorButtonTextColor}"/>
                         <SolidColorBrush x:Key="PoseOutline" Color="{ThemeResource SystemColorButtonTextColor}"/>
+                        <SolidColorBrush x:Key="PoseDefenderOutline" Color="{ThemeResource SystemColorButtonTextColor}"/>
+                        <SolidColorBrush x:Key="PoseTeammateOutline" Color="{ThemeResource SystemColorButtonTextColor}"/>
                         <SolidColorBrush x:Key="PlayerButtonHoverBrush" Color="#28808080"/>
                         <SolidColorBrush x:Key="PlayerButtonPressedBrush" Color="#40808080"/>
                         <SolidColorBrush x:Key="PlayerModalBackdropBrush" Color="#99000000"/>

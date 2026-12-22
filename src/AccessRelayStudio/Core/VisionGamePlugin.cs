@@ -13,6 +13,7 @@ public interface IVisionCaptureProfile : ITrainingCaptureProfile
     string AnalysisPolicy => "plugin-regions-v1";
     IVisionLivePredictor? CreateLivePredictor(VisionSettings settings) => null;
     VisionCaptureModelSet? PoseModels => null;
+    IVisionSceneAnalyzer? CreateSceneAnalyzer(VisionSettings settings) => null;
     bool? IsPoseDetectionEnabled(VisionSettings settings) => null;
     JsonElement ConfigurePoseDetection(VisionSettings current, bool enabled) =>
         throw new NotSupportedException("This add-on does not support pose detection settings.");

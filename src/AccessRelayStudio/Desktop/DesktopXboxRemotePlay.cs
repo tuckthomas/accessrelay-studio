@@ -184,9 +184,10 @@ internal sealed partial class DesktopVisionService
         bool freshPose = pose is { } sample && sample.CaptureTicks > 0 &&
             System.Diagnostics.Stopwatch.GetElapsedTime(sample.CaptureTicks, System.Diagnostics.Stopwatch.GetTimestamp()).TotalMilliseconds <= 1200;
         var people = freshPose ? pose!.People : null;
+        var scene = session.Scene is { } view && System.Diagnostics.Stopwatch.GetElapsedTime(view.CaptureTicks).TotalMilliseconds <= 1200 ? view.People : null;
         var hands = freshPose ? pose!.Hands : null;
         return new(status.CaptureWidth, status.CaptureHeight, people, tracked?.Keypoints, true,
-            _profile?.IsPoseDetectionEnabled(_settings) ?? false, hands);
+            _profile?.IsPoseDetectionEnabled(_settings) ?? false, hands, scene);
     }
 
     private void SetPoseOverlayActive(bool active)

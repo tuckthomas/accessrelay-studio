@@ -188,9 +188,17 @@ public interface IVisionPosePredictor
     bool PoseDetectionEnabled => true;
     VisionCaptureModelSet PoseModels { get; }
     VisionPoseRequest? PoseRequest { get; }
+    // Contract 18. Where to look closely between presses, for the overlay and
+    // diagnostics only. The host still scans the whole frame regularly.
+    VisionPoseRequest? SceneFocus => null;
 }
 
-public readonly record struct VisionPoseRequest(VisionCrop Region, long UntilTicks);
+public readonly record struct VisionPoseRequest(VisionCrop Region, long UntilTicks)
+{
+    // Contract 18. The plugin's own marker for the tracked player, when visible.
+    // It only labels scene analysis. The host never uses it to choose a region.
+    public VisionPoint? Subject { get; init; }
+}
 public sealed record VisionPoseSample(long SessionGeneration, long ShotToken, long CaptureTicks,
     VisionPersonPose[] People, double AnalysisMs, string Provider,
     VisionHandPose[]? Hands = null);

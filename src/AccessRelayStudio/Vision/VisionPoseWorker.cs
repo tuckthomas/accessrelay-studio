@@ -23,9 +23,18 @@ internal sealed class VisionPoseWorker : IDisposable
     private bool _overlayJob, _allowPostAnchor;
     private (double X, double Y, double Height)? _lastShooter;
     private volatile bool _disabled, _handDisabled;
+    // Display and diagnostics only. Take never returns or waits for a scene.
+    private readonly object _sceneGate = new();
+    private readonly IVisionSceneAnalyzer? _analyzer;
+    private Task _sceneWork = Task.CompletedTask;
+    private VisionSceneView? _scene;
+    private bool _sceneDisabled, _wideJob;
+    private long _sceneSource, _requestToken, _wideToken, _lastWideTicks, _lastWholeTicks, _focusTicks;
+    private VisionCrop _focus;
 
-    internal VisionPoseWorker(VisionCaptureModelSet set, VisionExecutionProvider provider, string root)
+    internal VisionPoseWorker(VisionCaptureModelSet set, VisionExecutionProvider provider, string root, IVisionSceneAnalyzer? analyzer = null)
     {
+        _analyzer = analyzer;
         _isCuda = provider == VisionExecutionProvider.Cuda;
         _loaded = Task.Run(() =>
         {
@@ -50,6 +59,7 @@ internal sealed class VisionPoseWorker : IDisposable
         });
     }
 
+    internal VisionSceneView? Scene => Volatile.Read(ref _scene);
     internal bool Ready => _loaded.IsCompletedSuccessfully && _loaded.Result is not null && !_disabled;
 
     internal VisionPoseSample? Take(CapturedVisionFrame frame, VisionSignalContext context)
@@ -89,7 +99,7 @@ internal sealed class VisionPoseWorker : IDisposable
         var result = _pending.GetAwaiter().GetResult();
         bool cancelled = _stop!.IsCancellationRequested;
         _pending = null;
-        _overlayJob = false;
+        _overlayJob = _wideJob = false;
         _stop.Dispose();
         _stop = null;
         return !cancelled ? result : null;
@@ -107,7 +117,7 @@ internal sealed class VisionPoseWorker : IDisposable
         }
         if (_pending is not null && _overlayJob)
         {
-            if (!_pending.IsCompleted) { Cancel(); return; }
+            if (!_pending.IsCompleted) { if (!_wideJob || context.ShotToken != _wideToken) Cancel(); return; }
             _ = TakeOverlay();
         }
         if (!Ready || _pending is not null ||
@@ -135,11 +145,20 @@ internal sealed class VisionPoseWorker : IDisposable
             _sampleTicks = ticks;
             _allowPostAnchor = allowPostAnchor;
             _until = allowPostAnchor ? Stopwatch.GetTimestamp() + Stopwatch.Frequency / 4 : r.UntilTicks;
-            _overlayJob = false;
+            _overlayJob = _wideJob = false;
             _stop = new CancellationTokenSource(TimeSpan.FromMilliseconds(Math.Min(105, leftMs)));
             var stop = _stop.Token;
             long session = _session, token = _token;
-            _pending = Task.Run(() => Infer(crop, w, h, frame.Width, frame.Height, session, token, ticks, stop));
+            int width = frame.Width, height = frame.Height;
+            long source = _source;
+            var pending = _pending = Task.Run(() => Infer(crop, w, h, width, height, session, token, source, ticks, false, stop));
+            // Follow players from the finished sample. The predictor's copy is already available.
+            if (_analyzer is not null)
+                _sceneWork = pending.ContinueWith(done =>
+                {
+                    if (done.Result is { } sample)
+                        AnalyzeScene(new(sample, crop, width, height) { Subject = r.Subject }, source);
+                }, CancellationToken.None, TaskContinuationOptions.OnlyOnRanToCompletion, TaskScheduler.Default);
         }
         catch (Exception e) when (D3D11ClassifiedSurface.Unavailable(e))
         {
@@ -148,24 +167,56 @@ internal sealed class VisionPoseWorker : IDisposable
         }
     }
 
-    internal void OfferOverlay(CapturedVisionFrame frame)
+    // While diagnostics record, look beyond the shooter once the plugin has finished its
+    // own requests for this press. Its measurements are locked before this can start.
+    internal bool OfferWide(CapturedVisionFrame frame, VisionSignalContext context, bool requested)
+    {
+        if (requested) _requestToken = context.ShotToken;
+        if (_analyzer is null || requested || _requestToken != context.ShotToken || !Ready) return false;
+        if (_pending is not null || _lastWideTicks > 0 && frame.CaptureTicks > _lastWideTicks &&
+            Stopwatch.GetElapsedTime(_lastWideTicks, frame.CaptureTicks).TotalMilliseconds < 100) return false;
+        _lastWideTicks = frame.CaptureTicks;
+        _wideToken = context.ShotToken;
+        OfferOverlay(frame, null, wide: true);
+        return true;
+    }
+
+    internal bool WideScan => _wideJob;
+
+    internal void OfferOverlay(CapturedVisionFrame frame, VisionPoseRequest? focus = null, bool wide = false)
     {
         long ticks = frame.CaptureTicks;
         if (!Ready || _pending is not null) return;
-        if (_lastOverlayTicks > 0 && ticks > _lastOverlayTicks &&
+        if (!wide && _lastOverlayTicks > 0 && ticks > _lastOverlayTicks &&
             Stopwatch.GetElapsedTime(_lastOverlayTicks, ticks).TotalMilliseconds < 80) return;
         try
         {
             var crop = new VisionCrop(0, 0, 1, 1);
+            // A briefly hidden marker, or a shot, does not move the player far. Keep looking there.
+            if (focus is { } marked) (_focus, _focusTicks) = (marked.Region, ticks);
+            else if (_focusTicks > 0 && ticks > _focusTicks && Stopwatch.GetElapsedTime(_focusTicks, ticks).TotalMilliseconds < 1500)
+                focus = new(_focus, 0);
+            // Nearby players get more pixels from a closer look. Whole frames still find the floor.
+            if (_analyzer is not null && !_sceneDisabled && focus is { } near && _lastWholeTicks > 0 && ticks > _lastWholeTicks &&
+                Stopwatch.GetElapsedTime(_lastWholeTicks, ticks).TotalMilliseconds < 450)
+            {
+                near.Region.Validate();
+                crop = near.Region;
+            }
+            else _lastWholeTicks = ticks;
             var (w, h) = Prepare(frame, crop, _image);
-            PrepareHandPatch(frame, crop);
+            if (wide) _patchW = _patchH = 0;
+            else PrepareHandPatch(frame, crop);
             _lastOverlayTicks = ticks;
             _allowPostAnchor = false;
+            _wideJob = wide;
             _until = Stopwatch.GetTimestamp() + Stopwatch.Frequency / 4;
             _overlayJob = true;
             _stop = new CancellationTokenSource(250);
             var stop = _stop.Token;
-            _pending = Task.Run(() => Infer(crop, w, h, frame.Width, frame.Height, 0, 0, ticks, stop));
+            int width = frame.Width, height = frame.Height;
+            long source = frame.SourceGeneration;
+            _pending = Task.Run(() => Infer(crop, w, h, width, height, 0, 0, source, ticks, true, stop, focus?.Subject));
         }
         catch (Exception e) when (D3D11ClassifiedSurface.Unavailable(e))
         {
@@ -174,7 +225,8 @@ internal sealed class VisionPoseWorker : IDisposable
         }
     }
 
-    private VisionPoseSample? Infer(VisionCrop crop, int w, int h, int frameWidth, int frameHeight, long session, long token, long sampleTicks, CancellationToken stop)
+    private VisionPoseSample? Infer(VisionCrop crop, int w, int h, int frameWidth, int frameHeight,
+        long session, long token, long source, long sampleTicks, bool overlay, CancellationToken stop, VisionPoint? subjectMark = null)
     {
         try
         {
@@ -183,12 +235,21 @@ internal sealed class VisionPoseWorker : IDisposable
             var model = _loaded.Result!;
             var people = Analyze(model, _image, w, h, crop, stop);
             if (stop.IsCancellationRequested || Stopwatch.GetTimestamp() >= _until) return null;
+            var handPeople = people;
+            if (overlay && AnalyzeScene(new(new(session, token, sampleTicks, people, 0, model.ExecutionProvider), crop, frameWidth, frameHeight)
+                { Subject = subjectMark, Pixels = _image.AsSpan(0, w * h * 4), Width = w, Height = h, Stride = w * 4 }, source) is { } scene)
+            {
+                // Never follow a spectator's hand. Prefer the known player over other people.
+                var visible = scene.People.Where(p => p.Relevant && Array.IndexOf(people, p.Pose) >= 0).ToArray();
+                var subject = visible.Where(p => p.Role == VisionSceneRole.Subject).ToArray();
+                handPeople = (subject.Length > 0 ? subject : visible).Select(p => p.Pose).ToArray();
+            }
             VisionHandPose[]? hands = null;
-            if (model.HasHandModel && people.Length > 0 && _patchW > 0 && _patchH > 0)
+            if (model.HasHandModel && handPeople.Length > 0 && _patchW > 0 && _patchH > 0)
             {
                 try
                 {
-                    if (SelectHandCrop(people, crop, _patchCrop, frameWidth, frameHeight) is { } handTarget &&
+                    if (SelectHandCrop(handPeople, crop, _patchCrop, frameWidth, frameHeight) is { } handTarget &&
                         model.DetectHandFromPatch(_patch, _patchW, _patchH, _patchW * 4, _patchCrop, handTarget.Crop, handTarget.Side, stop) is { } hand)
                         hands = [hand];
                 }
@@ -207,6 +268,29 @@ internal sealed class VisionPoseWorker : IDisposable
             _disabled = true;
             Trace.TraceWarning("Pose sample unavailable ({0}). Continuing acquisition.", e.GetType().Name);
             return null;
+        }
+    }
+
+    private VisionSceneView? AnalyzeScene(in VisionSceneInput input, long source)
+    {
+        if (_analyzer is null) return null;
+        lock (_sceneGate)
+        {
+            if (_sceneDisabled) return null;
+            try
+            {
+                if (source != _sceneSource) { _analyzer.Reset(); _sceneSource = source; }
+                var view = _analyzer.Analyze(input);
+                if (view is not null) Volatile.Write(ref _scene, view);
+                return view;
+            }
+            catch (Exception e)
+            {
+                _sceneDisabled = true;
+                Volatile.Write(ref _scene, null);
+                Trace.TraceWarning("Player tracking unavailable ({0}). Continuing with untracked poses.", e.GetType().Name);
+                return null;
+            }
         }
     }
 
@@ -342,6 +426,8 @@ internal sealed class VisionPoseWorker : IDisposable
         _lifetime.Cancel();
         Cancel();
         _pending?.GetAwaiter().GetResult();
+        try { _sceneWork.GetAwaiter().GetResult(); }
+        catch (OperationCanceledException) { }
         _stop?.Dispose();
         _loaded.GetAwaiter().GetResult()?.Dispose();
         _lifetime.Dispose();

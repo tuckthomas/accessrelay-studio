@@ -54,7 +54,19 @@ to `ApplyLiveCalibration`. Failed/disconnected output clears the receipt. A rece
 records local scheduling, not the time Xbox applied the report. Plugin-owned
 validation must distinguish user feedback, measured latency and accuracy evidence.
 
-Studio supports runtime contracts 1 through 17. Contract 17 adds
+Studio supports runtime contracts 1 through 18. Contract 18 adds
+`IVisionCaptureProfile.CreateSceneAnalyzer`. A plugin can return an
+`IVisionSceneAnalyzer` that follows people across pose samples, gives each a
+`VisionSceneRole` and marks who is `Relevant`. Studio draws relevant people
+and saves the scene with diagnostic frames. The analyzer runs away from the
+capture thread. Its result never reaches a predictor or the controller, and an
+error stops only the scene. `IVisionPosePredictor.SceneFocus` lets the plugin
+request closer overlay scans around its player between presses. Studio still
+scans the whole frame about twice per second. `VisionPoseRequest.Subject`
+carries the plugin's marker for the tracked player. Older plugins keep the
+unfiltered overlay.
+
+Contract 17 adds
 `FeedbackDecision.AcceptTimingSettings`. Studio calls this optional callback
 under the feedback lock after accepting a durable shared correction for the
 active profile. The plugin can publish its matching offsets and return the

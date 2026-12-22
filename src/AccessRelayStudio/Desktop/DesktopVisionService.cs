@@ -951,8 +951,9 @@ internal sealed partial class DesktopVisionService : IDesktopModule
         {
             var tracker = predictor is null ? _profile?.CreateRegionTracker(_settings,
                 models => new VisionAnalysisModels(models, captureProvider, _installedPlugins?.ModelDirectory(RequirePlugin().Id))) : null;
-            if (peer is not null) _session.StartDirect(peer, captureSettings, loadModel, tracker, predictor, poseRoot, poseModels, poseEnabled);
-            else _session.Start(source!.Hwnd, captureSettings, loadModel, tracker, predictor, poseRoot, poseModels, poseEnabled);
+            var sceneAnalyzer = poseProfile?.CreateSceneAnalyzer(_settings);
+            if (peer is not null) _session.StartDirect(peer, captureSettings, loadModel, tracker, predictor, poseRoot, poseModels, poseEnabled, sceneAnalyzer);
+            else _session.Start(source!.Hwnd, captureSettings, loadModel, tracker, predictor, poseRoot, poseModels, poseEnabled, sceneAnalyzer);
         }
         catch { predictor?.Dispose(); throw; }
         if (loadModel && predictor is not null) StartFeedbackOcr(_session, runtime);

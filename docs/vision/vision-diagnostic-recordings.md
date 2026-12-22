@@ -111,6 +111,12 @@ Each shot clip stores up to 500 ms of composed left-stick and trigger polls in
 `trigger.movementHistory` once per press. The last sample matches the press
 timestamp. Use `stopwatchFrequency` to convert tick differences to seconds.
 Older recordings and presses without eligible input can lack this list.
+
+A frame entry can include `scene` when the plugin follows people. It lists each
+person's ID, role, bounds, distance from the player and closing speed, plus the
+plugin's own assessment. Each scene appears once, on the first frame after its
+analysis finished, and `captureTicks` names the frame it describes. Shot timing
+does not use it.
 Frame-level controller readings remain tied to processed video frames.
 Treat these readings as observations. They cannot verify gameplay results or supply training labels.
 Local receipt timestamps do not measure Xbox rendering or applied input time.

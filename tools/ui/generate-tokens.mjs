@@ -94,6 +94,8 @@ function generatePlayerBrushes() {
                         <SolidColorBrush x:Key="SignalOutline" Color="${resolveHex(dark, 'roi-feedback').toUpperCase()}"/>
                         <SolidColorBrush x:Key="FeedbackOutline" Color="${resolveHex(dark, 'roi-identity').toUpperCase()}"/>
                         <SolidColorBrush x:Key="PoseOutline" Color="${tokens.native.poseOutline.toUpperCase()}"/>
+                        <SolidColorBrush x:Key="PoseDefenderOutline" Color="${tokens.native.poseDefenderOutline.toUpperCase()}"/>
+                        <SolidColorBrush x:Key="PoseTeammateOutline" Color="${tokens.native.poseTeammateOutline.toUpperCase()}"/>
                         <SolidColorBrush x:Key="PlayerButtonHoverBrush" Color="${tokens.native.playerButtonHoverBrush.toUpperCase()}"/>
                         <SolidColorBrush x:Key="PlayerButtonPressedBrush" Color="${tokens.native.playerButtonPressedBrush.toUpperCase()}"/>
                         <SolidColorBrush x:Key="PlayerModalBackdropBrush" Color="${tokens.native.playerModalBackdropBrush.toUpperCase()}"/>
