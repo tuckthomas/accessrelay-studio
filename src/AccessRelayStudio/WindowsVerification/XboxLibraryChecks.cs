@@ -39,11 +39,14 @@ internal static class XboxLibraryChecks
             }
             if (host == "displaycatalog.mp.microsoft.com")
             {
-                Check(!request.Headers.Contains("Authorization") && request.RequestUri.Query.Contains("bigIds=NEWGAME&"),
+                string query = request.RequestUri.Query;
+                bool lookup = path.EndsWith("/lookup");
+                Check(!request.Headers.Contains("Authorization") && (lookup ? query.Contains("alternateId=XboxTitleId&value=") : query.Contains("bigIds=NEWGAME&")),
                     "The public catalog received a sign-in or the wrong games.");
-                return new Dictionary<string, object> { ["Products"] = new[] { new Dictionary<string, object> { ["ProductId"] = "NEWGAME",
+                if (lookup && !query.Contains("value=20&")) return new { Products = Array.Empty<object>() };
+                return new Dictionary<string, object> { ["Products"] = new[] { new Dictionary<string, object> { ["ProductId"] = lookup ? "OLDER" : "NEWGAME",
                     ["LocalizedProperties"] = new[] { new Dictionary<string, object> { ["Images"] = new[] { new Dictionary<string, string> {
-                        ["ImagePurpose"] = "Poster", ["Uri"] = "//store-images.s-microsoft.com/image/new" } } } } } } };
+                        ["ImagePurpose"] = "Poster", ["Uri"] = "//store-images.s-microsoft.com/image/" + (lookup ? "older" : "new") } } } } } } };
             }
             Check(request.Headers.GetValues("Authorization").Single() == "XBL3.0 x=hash;library", "Wrong library authorization.");
             if (host == "titlehub.xboxlive.com")
@@ -77,7 +80,8 @@ internal static class XboxLibraryChecks
             "The library lost a console game or kept an app, extra content or a PC title.");
         Check(library.Games[0] is { Installed: true, ProductId: "RACER1", TitleId: 10 } racer && racer.TitleIds.SequenceEqual([10u, 11u])
             && racer.ImageUrl == "https://store-images.s-microsoft.com/image/poster?w=400&q=80", "An installed game did not match its history.");
-        Check(library.Games[1] is { Installed: false, ProductId: null, ImageUrl: null }, "An uninstalled game could start, or art came from another host.");
+        Check(library.Games[1] is { Installed: false, ProductId: null, ImageUrl: "https://store-images.s-microsoft.com/image/older?w=400&q=80" },
+            "An uninstalled game could start, lost its catalog art, or used art from another host.");
         Check(library.Games[2] is { Installed: true, LastPlayed: null, ImageUrl: "https://store-images.s-microsoft.com/image/new?w=400&q=80" },
             "An installed, unplayed game lost its details or cover art.");
 

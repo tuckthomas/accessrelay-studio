@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Globalization;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
@@ -35,22 +36,45 @@ internal sealed class XboxLibraryClient(HttpClient http, string xuid, string aut
     }
 
     // Play history has no art for some games. The public Store catalog needs no sign-in, so none is sent.
+    // Installed games have a product ID, and the rest are looked up one at a time by title ID.
     private async Task<IReadOnlyList<XboxGame>> AddArtAsync(IReadOnlyList<XboxGame> games, CancellationToken ct)
     {
-        var art = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var missing = games.Where(g => g.ImageUrl is null).ToArray();
+        if (missing.Length == 0) return games;
+        var art = new ConcurrentDictionary<uint, string>();
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        limit.CancelAfter(TimeSpan.FromSeconds(12));
+        var options = new ParallelOptions { MaxDegreeOfParallelism = 6, CancellationToken = limit.Token };
         try
         {
-            foreach (var ids in games.Where(g => g.ImageUrl is null && g.ProductId is not null).Select(g => g.ProductId!).Distinct().Chunk(20))
+            await Parallel.ForEachAsync(missing.Where(g => g.ProductId is not null).Chunk(20), options, async (group, token) =>
             {
-                using var request = new HttpRequestMessage(HttpMethod.Get, "https://displaycatalog.mp.microsoft.com/v7.0/products?bigIds="
-                    + string.Join(',', ids) + "&market=US&languages=en-us&fieldsTemplate=details");
-                foreach (var (id, url) in CatalogArt(await XboxHomeAccount.ReadAsync(http, request, ct, MaximumBytes))) art[id] = url;
-            }
+                var found = (await CatalogAsync("?bigIds=" + string.Join(',', group.Select(g => g.ProductId)), token))
+                    .ToLookup(item => item.Id, item => item.Url, StringComparer.OrdinalIgnoreCase);
+                foreach (var game in group)
+                    if (found[game.ProductId!].FirstOrDefault() is { } url) art[game.TitleId] = url;
+            });
+            await Parallel.ForEachAsync(missing.Where(g => !art.ContainsKey(g.TitleId)), options, async (game, token) =>
+            {
+                foreach (uint id in game.TitleIds)
+                    if ((await CatalogAsync("/lookup?alternateId=XboxTitleId&value=" + id.ToString(CultureInfo.InvariantCulture), token))
+                        .Select(item => item.Url).FirstOrDefault() is { } url) { art[game.TitleId] = url; return; }
+            });
         }
-        catch (Exception e) when (!ct.IsCancellationRequested && e is HttpRequestException or OperationCanceledException or JsonException or InvalidDataException)
-        { XboxRemoteConnection.Trace($"Library: some cover art unavailable ({Reason(e)})."); }
-        return art.Count == 0 ? games : games.Select(g => g.ImageUrl is null && g.ProductId is { } id && art.TryGetValue(id, out var url)
-            ? g with { ImageUrl = url } : g).ToArray();
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { XboxRemoteConnection.Trace("Library: cover art lookup stopped at its time limit."); }
+        return games.Select(g => art.TryGetValue(g.TitleId, out var url) ? g with { ImageUrl = url } : g).ToArray();
+    }
+
+    private async Task<(string Id, string Url)[]> CatalogAsync(string query, CancellationToken ct)
+    {
+        try
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, "https://displaycatalog.mp.microsoft.com/v7.0/products"
+                + query + "&market=US&languages=en-us&fieldsTemplate=details");
+            return CatalogArt(await XboxHomeAccount.ReadAsync(http, request, ct, MaximumBytes)).ToArray();
+        }
+        // One missing game must not cost the others their art.
+        catch (Exception e) when (e is HttpRequestException or JsonException or InvalidDataException) { return []; }
     }
 
     internal static IEnumerable<(string Id, string Url)> CatalogArt(JsonElement catalog)
