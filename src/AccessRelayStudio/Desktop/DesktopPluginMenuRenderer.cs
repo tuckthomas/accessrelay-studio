@@ -1,3 +1,4 @@
+using System.IO;
 using System.Security;
 using System.Text.Json;
 using AccessRelayStudio.Core;
@@ -8,6 +9,7 @@ using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Markup;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Imaging;
 using ShapesPath = Microsoft.UI.Xaml.Shapes.Path;
 
 namespace AccessRelayStudio.Desktop;
@@ -79,6 +81,8 @@ internal sealed class DesktopPluginMenuRenderer
         _onLayoutChanged?.Invoke();
     }
 
+    private const string PngPrefix = "data:image/png;base64,";
+
     internal static FrameworkElement CreateIcon(string geometryData, Brush stroke, double size = 24)
     {
         if (string.IsNullOrWhiteSpace(geometryData))
@@ -87,6 +91,23 @@ internal sealed class DesktopPluginMenuRenderer
         }
         try
         {
+            if (geometryData.StartsWith(PngPrefix, StringComparison.Ordinal))
+            {
+                if (geometryData.Length > 128 * 1024) throw new FormatException("Oversized plugin icon.");
+                using var bytes = new MemoryStream(Convert.FromBase64String(geometryData[PngPrefix.Length..]));
+                using var stream = bytes.AsRandomAccessStream();
+                var bitmap = new BitmapImage { DecodePixelWidth = 128 };
+                bitmap.SetSource(stream);
+                double height = size * bitmap.PixelHeight / Math.Max(1, bitmap.PixelWidth);
+                return new Border
+                {
+                    Width = size,
+                    Height = Math.Min(size, height),
+                    CornerRadius = new CornerRadius(size / 6),
+                    Background = new ImageBrush { ImageSource = bitmap, Stretch = Stretch.Uniform },
+                    IsHitTestVisible = false
+                };
+            }
             string escaped = SecurityElement.Escape(geometryData) ?? "";
             string xaml =
                 $"<Path xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' " +
@@ -101,7 +122,7 @@ internal sealed class DesktopPluginMenuRenderer
         }
         catch
         {
-            // Fall back to a standard glyph if a plugin supplies malformed SVG data.
+            // Fall back to a standard glyph if a plugin supplies malformed icon data.
         }
         return new FontIcon { Glyph = "\uE713", FontSize = 16, Foreground = stroke };
     }
@@ -319,7 +340,10 @@ internal sealed class DesktopPluginMenuRenderer
         Action<IReadOnlyList<Button>?>? onButtonsChanged = null)
     {
         var options = control.Options ?? [];
-        var column = new StackPanel { Spacing = 4, Width = 44 };
+        // WinUI draws its expanded scrollbar over the right edge of the viewport.
+        const double columnWidth = 44;
+        const double scrollbarGutter = 20;
+        var column = new StackPanel { Spacing = 4, Width = columnWidth, HorizontalAlignment = HorizontalAlignment.Left };
         Button? initialFocus = null;
         var flyout = new Flyout
         {
@@ -328,6 +352,8 @@ internal sealed class DesktopPluginMenuRenderer
             FlyoutPresenterStyle = BuildQuickPopoverStyle(railBrush, optionBrush),
             Content = new ScrollViewer
             {
+                Width = columnWidth + scrollbarGutter,
+                HorizontalContentAlignment = HorizontalAlignment.Left,
                 MaxHeight = 320,
                 HorizontalScrollMode = ScrollMode.Disabled,
                 HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
@@ -339,7 +365,8 @@ internal sealed class DesktopPluginMenuRenderer
         foreach (var option in options)
         {
             bool active = option.Id == control.SelectedOptionId;
-            var icon = CreateIcon(option.IconGeometry ?? "", inkBrush, 20);
+            string data = option.IconGeometry ?? "";
+            var icon = CreateIcon(data, inkBrush, data.StartsWith(PngPrefix, StringComparison.Ordinal) ? 34 : 20);
             var item = new PlayerOverlayButton
             {
                 Style = optionButtonStyle,
@@ -387,8 +414,8 @@ internal sealed class DesktopPluginMenuRenderer
         style.Setters.Add(new Setter(Control.BorderBrushProperty, optionBrush));
         style.Setters.Add(new Setter(Control.BorderThicknessProperty, new Thickness(1)));
         style.Setters.Add(new Setter(Control.CornerRadiusProperty, new CornerRadius(10)));
-        style.Setters.Add(new Setter(FrameworkElement.MinWidthProperty, 54d));
-        style.Setters.Add(new Setter(FrameworkElement.MaxWidthProperty, 68d));
+        style.Setters.Add(new Setter(FrameworkElement.MinWidthProperty, 74d));
+        style.Setters.Add(new Setter(FrameworkElement.MaxWidthProperty, 74d));
         return style;
     }
 
