@@ -108,6 +108,7 @@ if (args is ["--direct-stream"])
     XboxStreamReadingChecks.Run();
     DirectStreamChecks.Run();
     XboxHomeServiceChecks.Run().GetAwaiter().GetResult();
+    XboxLibraryChecks.Run().GetAwaiter().GetResult();
     return;
 }
 

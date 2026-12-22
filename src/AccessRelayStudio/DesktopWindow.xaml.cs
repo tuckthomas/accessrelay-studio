@@ -571,13 +571,13 @@ public sealed partial class DesktopWindow : Window
                 ? supplied.Clone() : JsonSerializer.SerializeToElement(new { });
             object? result;
             if ((method.StartsWith("controller.", StringComparison.Ordinal) || method.StartsWith("vision.", StringComparison.Ordinal) || method.StartsWith("voice.", StringComparison.Ordinal))
-                && method.Split('.')[1] is not ("state" or "recordGet" or "luaGet" or "trajectory"))
+                && method.Split('.')[1] is not ("state" or "recordGet" or "luaGet" or "trajectory" or "libraryLoad"))
                 _assistant?.ForegroundCommand();
             if (method is "controller.profileSelect" or "controller.profileCreate" or "controller.profileDuplicate"
                 or "controller.profileDelete" or "controller.profileImport" or "controller.packImport"
                 or "controller.packCreateSetup" or "controller.outputStart" or "controller.scriptsSet"
                 or "controller.recordStart" or "controller.trainerStart" or "voice.start" or "vision.diagnosticStart"
-                or "vision.xboxConnect" or "vision.start" or "vision.recordStart" or "vision.trainingStart"
+                or "vision.xboxConnect" or "vision.libraryPlay" or "vision.start" or "vision.recordStart" or "vision.trainingStart"
                 or "vision.profileSelect" or "vision.profileDuplicate" or "vision.profileDelete" or "app.stopAll")
                 PauseBackgroundChecks();
             if (method.StartsWith("controller.", StringComparison.Ordinal)) result = await _controller!.InvokeAsync(method[11..], parameters);
@@ -680,7 +680,7 @@ public sealed partial class DesktopWindow : Window
                 await OpenNativeHomeAsync(); return null;
             case "app.page":
                 string page = args.Text("page", "dashboard");
-                if (page is not ("dashboard" or "controller" or "vision" or "training" or "voice" or "plugins" or "marketplace" or "gameAddon" or "settings")) throw new InvalidDataException("Choose an available page.");
+                if (page is not ("dashboard" or "controller" or "vision" or "training" or "voice" or "library" or "plugins" or "marketplace" or "gameAddon" or "settings")) throw new InvalidDataException("Choose an available page.");
                 bool resuming = !_clientVisible || page != _page;
                 _page = page; _clientVisible = args.Flag("visible", true); UpdatePresentation();
                 int request = ++_pageRequest;

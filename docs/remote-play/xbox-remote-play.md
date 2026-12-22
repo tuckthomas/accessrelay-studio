@@ -4,6 +4,22 @@ In **Capture → Capture source**, select an open window by title or choose **Di
 
 In **Settings → Direct Xbox Remote Play → Capture color conversion**, Automatic uses D3D12 for supported NV12 decoder surfaces after a local conversion check. Select **CPU** to convert after download. The setting takes effect on the next Xbox connection. Capture shows the conversion path selected for capture.
 
+## Game library
+
+**Library** lists the Xbox console games you have played, plus the games installed
+on your console. It uses the Microsoft sign-in from Capture. Games you own but have
+never played or installed do not appear, because the list comes from play history
+and the console. Studio does not save the list to disk.
+
+**Play** opens the player and asks your Xbox to start the game. If another game from
+your library is on screen, Studio asks first. When a game with an installed plugin
+appears in the stream, Studio selects that plugin and opens its menu in the player.
+**Open player** appears when Studio cannot start a game itself.
+
+Starting a game needs **Remote features** turned on, and **Sleep** mode if the console
+is off. Microsoft does not document this service for other apps and may change it.
+If a start fails, the player stays open so you can start the game on your Xbox.
+
 ## Player controls
 
 **Xbox Remote Play** has its own taskbar button with a mint play icon and

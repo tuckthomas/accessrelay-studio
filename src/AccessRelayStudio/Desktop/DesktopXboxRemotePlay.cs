@@ -586,7 +586,7 @@ internal sealed partial class DesktopVisionService
             case "xboxSignIn":
                 _playerClosedByUser = true; CloseDisconnectedPlayer(); await CancelDiscoveryAsync();
                 if (_xbox is not null) await DisconnectXboxAsync();
-                ClearConsoles();
+                ClearConsoles(); ForgetLibrary();
                 await _xboxAccount.SignInAsync(prompt =>
                 {
                     _signInPrompt = prompt;
@@ -627,7 +627,7 @@ internal sealed partial class DesktopVisionService
                 break;
             case "xboxDisconnect": _playerClosedByUser = true; CloseDisconnectedPlayer(); await _playback.DisconnectAsync(_console?.Id); _consoleMessage = _notice = "Xbox disconnected."; break;
             case "xboxSignOut":
-                _playerClosedByUser = true; CloseDisconnectedPlayer(); await CancelDiscoveryAsync(); await DisconnectXboxAsync(); ClearConsoles(); _xboxAccount.SignOut(); _signedIn = false; InvalidateSource("");
+                _playerClosedByUser = true; CloseDisconnectedPlayer(); await CancelDiscoveryAsync(); await DisconnectXboxAsync(); ClearConsoles(); ForgetLibrary(); _xboxAccount.SignOut(); _signedIn = false; InvalidateSource("");
                 _consoleMessage = _notice = "Signed out of Xbox."; break;
             default: throw new InvalidDataException("Unknown Xbox Remote Play command.");
         }

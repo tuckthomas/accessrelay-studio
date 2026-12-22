@@ -18,17 +18,19 @@ const SettingsPage = workspaceModule(() => import('./pages/SettingsPage').then(m
 const VoicePage = workspaceModule(() => import('./pages/VoicePage').then(module => module.VoicePage), 'Voice');
 const VisionPage = workspaceModule({ default: GameplayPage }, 'Capture');
 const TrainingJobsPanel = workspaceModule(() => import('./pages/TrainingJobsPanel').then(module => module.TrainingJobsPanel), 'Model Training');
+const LibraryPage = workspaceModule(() => import('./pages/LibraryPage').then(module => module.LibraryPage), 'Library');
 const PluginsPage = workspaceModule(() => import('./pages/PluginsPage').then(module => module.PluginsPage), 'Plugins');
 const MarketplacePage = workspaceModule(() => import('./pages/MarketplacePage').then(module => module.MarketplacePage), 'Marketplace');
 const GameAddonPage = workspaceModule(() => import('./pages/GameAddonPage').then(module => module.GameAddonPage), 'Game Plugin');
 
-type Page = 'dashboard' | 'controller' | 'vision' | 'training' | 'voice' | 'plugins' | 'marketplace' | 'gameAddon' | 'settings';
+type Page = 'dashboard' | 'controller' | 'vision' | 'training' | 'voice' | 'library' | 'plugins' | 'marketplace' | 'gameAddon' | 'settings';
 function preloadPage(next: Page) {
   switch (next) {
     case 'controller': ControllerPage.preload(); break;
     case 'settings': SettingsPage.preload(); break;
     case 'voice': VoicePage.preload(); break;
     case 'training': TrainingJobsPanel.preload(); break;
+    case 'library': LibraryPage.preload(); break;
     case 'plugins': PluginsPage.preload(); break;
     case 'marketplace': MarketplacePage.preload(); break;
     case 'gameAddon': GameAddonPage.preload(); break;
@@ -41,6 +43,7 @@ const navigation: { id: Page; label: string; icon: string }[] = [
   { id: 'vision', label: 'Capture', icon: 'camera' },
   { id: 'training', label: 'Model Training', icon: 'book' },
   { id: 'voice', label: 'Voice', icon: 'audio' },
+  { id: 'library', label: 'Library', icon: 'library' },
   { id: 'plugins', label: 'Plugins', icon: 'plugins' },
   { id: 'marketplace', label: 'Marketplace', icon: 'store' }
 ];
@@ -437,6 +440,7 @@ export function App() {
           <Disclosure title="Assistant offline workflows"><TrainingJobsPanel initial={state.settings?.assistant} command={appCommand} /></Disclosure>
         </div>}
         {page === 'voice' && <VoicePage state={state.voice || {}} status={voiceStatus} command={voiceCommand} />}
+        {page === 'library' && <LibraryPage command={visionCommand} openCapture={() => navigate('vision')} />}
         {page === 'plugins' && <PluginsPage
           marketplace={state.marketplace || {}}
           installedPlugins={state.vision?.plugins || []}

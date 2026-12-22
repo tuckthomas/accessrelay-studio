@@ -1,0 +1,71 @@
+// @vitest-environment jsdom
+import { afterEach, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { LibraryPage } from './LibraryPage';
+
+afterEach(cleanup);
+const games = [
+  { id: '1', name: 'Example Racer', installed: true, canStart: true, pluginName: 'Racer plugin' },
+  { id: '2', name: 'Old Disc', installed: true, canStart: false },
+  { id: '3', name: 'Played Once', installed: false, canStart: false }
+];
+const host = (result: any, library: any = { signedIn: true, installedKnown: true, games }) =>
+  vi.fn(async (action: string, _args?: any) => action === 'libraryLoad' ? library : result);
+
+it('shows installed games first, marks plugins and lists the rest without a start button', async () => {
+  const command = host(null);
+  render(<LibraryPage command={command} openCapture={vi.fn()} />);
+  await screen.findByRole('heading', { name: 'Example Racer' });
+  expect(command).toHaveBeenCalledWith('libraryLoad', { refresh: false });
+  expect(screen.getAllByText('Plugin installed')).toHaveLength(1);
+  expect(screen.queryByRole('heading', { name: 'Played Once' })).toBeNull();
+  fireEvent.click(screen.getByRole('tab', { name: /All games/ }));
+  screen.getByRole('heading', { name: 'Played Once' });
+  screen.getByText('Not installed');
+  expect(screen.queryByRole('button', { name: /Played Once/ })).toBeNull();
+  screen.getByRole('button', { name: 'Open player for Old Disc' });
+  fireEvent.change(screen.getByLabelText('Search'), { target: { value: 'racer' } });
+  expect(screen.queryByRole('heading', { name: 'Old Disc' })).toBeNull();
+  expect(command.mock.calls.some(([action]) => action === 'libraryPlay')).toBe(false);
+});
+
+it('asks before replacing a running game and starts only after confirmation', async () => {
+  const command = vi.fn(async (action: string, args?: any) => action === 'libraryLoad' ? { signedIn: true, installedKnown: true, games }
+    : args.replace ? { result: 'started' } : { result: 'confirm', running: 'Other Game' });
+  render(<LibraryPage command={command} openCapture={vi.fn()} />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Play Example Racer' }));
+  await screen.findByText(/Other Game is running/);
+  expect(command).not.toHaveBeenCalledWith('libraryPlay', { id: '1', replace: true });
+  fireEvent.click(screen.getByRole('button', { name: 'Start game' }));
+  await waitFor(() => expect(command).toHaveBeenCalledWith('libraryPlay', { id: '1', replace: true }));
+  await screen.findByText('Example Racer is running.');
+});
+
+it('explains a refused start and leaves manual start available', async () => {
+  render(<LibraryPage command={host({ result: 'refused' })} openCapture={vi.fn()} />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Play Example Racer' }));
+  await screen.findByText(/did not start the game.*Start Example Racer on your Xbox/);
+});
+
+it('says when installed games are unknown and offers the player for every game', async () => {
+  const unknown = games.map(game => ({ ...game, installed: null, canStart: false }));
+  render(<LibraryPage command={host(null, { signedIn: true, installedKnown: false, games: unknown })} openCapture={vi.fn()} />);
+  await screen.findByText(/could not check which games are installed/);
+  expect(screen.getAllByRole('button', { name: /^Open player for/ })).toHaveLength(3);
+  expect(screen.queryByRole('tab')).toBeNull();
+});
+
+it('sends a signed-out person to Capture and recovers from a failed load', async () => {
+  const openCapture = vi.fn();
+  const { unmount } = render(<LibraryPage command={host(null, { signedIn: false })} openCapture={openCapture} />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Open Capture' }));
+  expect(openCapture).toHaveBeenCalled();
+  unmount();
+  let fail = true;
+  const command = vi.fn(async () => { if (fail) throw new Error('Xbox did not return your games.'); return { signedIn: true, installedKnown: true, games }; });
+  render(<LibraryPage command={command} openCapture={openCapture} />);
+  await screen.findByText('Xbox did not return your games.');
+  fail = false;
+  fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+  await screen.findByRole('heading', { name: 'Example Racer' });
+});
