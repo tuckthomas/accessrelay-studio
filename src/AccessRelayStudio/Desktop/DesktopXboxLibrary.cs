@@ -42,11 +42,10 @@ internal sealed partial class DesktopVisionService
         return new
         {
             signedIn = true, installedKnown = library.InstalledKnown,
-            games = library.Games.Select(game =>
+            games = library.Games.Select(game => new
             {
-                var plugin = game.TitleIds.Select(id => _installedPlugins?.MatchXboxTitle(id)).FirstOrDefault(match => match is not null);
-                return new { id = game.TitleId.ToString(System.Globalization.CultureInfo.InvariantCulture), name = game.Name, imageUrl = game.ImageUrl,
-                    lastPlayed = game.LastPlayed, installed = game.Installed, canStart = game.ProductId is not null, pluginName = plugin?.Name };
+                id = game.TitleId.ToString(System.Globalization.CultureInfo.InvariantCulture), name = game.Name, imageUrl = game.ImageUrl,
+                lastPlayed = game.LastPlayed, installed = game.Installed, canStart = game.ProductId is not null
             }).ToArray()
         };
     }

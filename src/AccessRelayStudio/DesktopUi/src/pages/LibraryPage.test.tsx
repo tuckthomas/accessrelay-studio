@@ -5,19 +5,18 @@ import { LibraryPage } from './LibraryPage';
 
 afterEach(cleanup);
 const games = [
-  { id: '1', name: 'Example Racer', installed: true, canStart: true, pluginName: 'Racer plugin' },
+  { id: '1', name: 'Example Racer', installed: true, canStart: true },
   { id: '2', name: 'Old Disc', installed: true, canStart: false },
   { id: '3', name: 'Played Once', installed: false, canStart: false }
 ];
 const host = (result: any, library: any = { signedIn: true, installedKnown: true, games }) =>
   vi.fn(async (action: string, _args?: any) => action === 'libraryLoad' ? library : result);
 
-it('shows installed games first, marks plugins and lists the rest without a start button', async () => {
+it('shows installed games first and lists the rest without a start button', async () => {
   const command = host(null);
   render(<LibraryPage command={command} openCapture={vi.fn()} />);
   await screen.findByRole('heading', { name: 'Example Racer' });
   expect(command).toHaveBeenCalledWith('libraryLoad', { refresh: false });
-  expect(screen.getAllByText('Plugin installed')).toHaveLength(1);
   expect(screen.queryByRole('heading', { name: 'Played Once' })).toBeNull();
   fireEvent.click(screen.getByRole('tab', { name: /All games/ }));
   screen.getByRole('heading', { name: 'Played Once' });

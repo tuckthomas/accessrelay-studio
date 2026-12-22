@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Badge, Button, Card, ConfirmDialog, EmptyState, Field, Icon, Input, Notice, SectionHeader, StatusText, Tabs } from '../ui';
+import { Button, Card, ConfirmDialog, EmptyState, Field, Icon, Input, Notice, SectionHeader, StatusText, Tabs } from '../ui';
 
 type Game = {
   id: string;
@@ -8,7 +8,6 @@ type Game = {
   lastPlayed?: string | null;
   installed?: boolean | null;
   canStart: boolean;
-  pluginName?: string | null;
 };
 type Library = { signedIn: boolean; installedKnown?: boolean; games?: Game[] };
 
@@ -114,7 +113,6 @@ export function LibraryPage({ command, openCapture }: {
               <div className="library-card-cover"><Cover game={game} /></div>
               <div className="library-card-body">
                 <h2>{game.name}</h2>
-                {game.pluginName && <Badge tone="mint">Plugin installed</Badge>}
                 {game.lastPlayed && <p className="subtle">Played {new Date(game.lastPlayed).toLocaleDateString()}</p>}
                 <div className="library-card-action">
                   {game.installed === false ? <p className="subtle">Not installed</p>
