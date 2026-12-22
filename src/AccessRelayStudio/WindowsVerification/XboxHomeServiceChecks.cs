@@ -207,6 +207,10 @@ internal static class XboxHomeServiceChecks
             Check(selection.Selected == first, "A refresh overwrote an explicit choice.");
             selection = new(directory);
             Check(selection.RestoreDirect(), "Direct capture was lost on restart.");
+            Check(!selection.TakePlayer(), "A player was restored without an open session.");
+            selection.RememberPlayer();
+            Check(new XboxConsoleSelection(directory).TakePlayer(), "An open player was not restored on restart.");
+            Check(!new XboxConsoleSelection(directory).TakePlayer(), "A player was restored more than once.");
             Check(selection.Items.Count == 0 && selection.Selected == null, "Cached identity appeared before discovery.");
             selection.Update([renamed, first]);
             Check(selection.Selected == first, "Restart lost an explicit selection made without connecting.");

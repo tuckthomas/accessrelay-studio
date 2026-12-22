@@ -125,34 +125,43 @@
         </Grid.Resources>
         <Grid x:Name="VideoArea" Background="Black" />
         <Grid x:Name="SplashOverlay" Background="#0D1319" IsHitTestVisible="False">
-            <Ellipse x:Name="SplashGlow" Width="180" Height="180" Fill="#1E87DFB8"
-                     HorizontalAlignment="Center" VerticalAlignment="Center"
-                     RenderTransformOrigin="0.5,0.5" Margin="0,0,0,76">
-                <Ellipse.RenderTransform>
-                    <ScaleTransform x:Name="SplashGlowScale" ScaleX="1" ScaleY="1"/>
-                </Ellipse.RenderTransform>
-            </Ellipse>
-            <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="16" MaxWidth="360">
-                <Grid Width="92" Height="92" HorizontalAlignment="Center">
-                    <Border Width="92" Height="92" CornerRadius="46" BorderBrush="#2687DFB8" BorderThickness="1.5"
-                            Background="#141C23"/>
-                    <Image x:Name="SplashIcon" Width="64" Height="64" Stretch="Uniform"
-                           HorizontalAlignment="Center" VerticalAlignment="Center"
-                           RenderTransformOrigin="0.5,0.5">
-                        <Image.RenderTransform>
-                            <CompositeTransform x:Name="SplashIconTransform"/>
-                        </Image.RenderTransform>
-                    </Image>
-                </Grid>
-                <TextBlock Text="AccessRelay Remote Play" FontSize="20" FontWeight="SemiBold"
-                           Foreground="{ThemeResource PlayerInk}" HorizontalAlignment="Center"/>
-                <Border Width="248" Height="5" CornerRadius="2.5" Background="#202A34" HorizontalAlignment="Center">
-                    <Border x:Name="SplashProgressFill" Width="20" Height="5" CornerRadius="2.5"
-                            HorizontalAlignment="Left" Background="{ThemeResource SubjectOutline}"/>
-                </Border>
-                <TextBlock x:Name="SplashStatusText" Text="Opening AccessRelay Remote Play…" FontSize="13"
-                           Foreground="#B3BEC8" HorizontalAlignment="Center" TextTrimming="CharacterEllipsis"/>
-            </StackPanel>
+            <!-- The emblem shrinks to fit a small window. The text below it keeps its size and never enters the glow. -->
+            <Grid Margin="24" VerticalAlignment="Center" RowDefinitions="*,Auto,Auto" RowSpacing="16">
+                <Viewbox StretchDirection="DownOnly" HorizontalAlignment="Center">
+                    <!-- 392 holds the 360 glow at its largest pulse, 1.08 times its size. -->
+                    <Grid Width="392" Height="392">
+                        <Ellipse x:Name="SplashGlow" Width="360" Height="360" Fill="#1E87DFB8"
+                                 HorizontalAlignment="Center" VerticalAlignment="Center" RenderTransformOrigin="0.5,0.5">
+                            <Ellipse.RenderTransform>
+                                <ScaleTransform x:Name="SplashGlowScale" ScaleX="1" ScaleY="1"/>
+                            </Ellipse.RenderTransform>
+                        </Ellipse>
+                        <Border Width="232" Height="232" CornerRadius="116" BorderBrush="#2687DFB8" BorderThickness="2"
+                                Background="#141C23" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        <Image x:Name="SplashIcon" Width="164" Height="164" Stretch="Uniform"
+                               HorizontalAlignment="Center" VerticalAlignment="Center"
+                               RenderTransformOrigin="0.5,0.5">
+                            <Image.RenderTransform>
+                                <CompositeTransform x:Name="SplashIconTransform"/>
+                            </Image.RenderTransform>
+                        </Image>
+                    </Grid>
+                </Viewbox>
+                <Viewbox Grid.Row="1" StretchDirection="DownOnly" HorizontalAlignment="Center">
+                    <StackPanel Spacing="20">
+                        <TextBlock Text="AccessRelay Remote Play" FontSize="38" FontWeight="SemiBold"
+                                   Foreground="{ThemeResource PlayerInk}" HorizontalAlignment="Center"/>
+                        <Border x:Name="SplashProgressTrack" Width="440" Height="8" CornerRadius="4" Background="#202A34"
+                                HorizontalAlignment="Center">
+                            <Border x:Name="SplashProgressFill" Width="36" Height="8" CornerRadius="4"
+                                    HorizontalAlignment="Left" Background="{ThemeResource SubjectOutline}"/>
+                        </Border>
+                    </StackPanel>
+                </Viewbox>
+                <TextBlock x:Name="SplashStatusText" Grid.Row="2" Text="Opening AccessRelay Remote Play…" FontSize="20"
+                           Foreground="#B3BEC8" HorizontalAlignment="Center" TextAlignment="Center"
+                           TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis"/>
+            </Grid>
         </Grid>
         <Grid IsHitTestVisible="False">
             <Border x:Name="SubjectBox" BorderBrush="{ThemeResource SubjectOutline}" Visibility="Collapsed"

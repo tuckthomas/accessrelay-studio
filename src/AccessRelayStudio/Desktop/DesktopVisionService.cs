@@ -1522,7 +1522,10 @@ internal sealed partial class DesktopVisionService : IDesktopModule
 
     public void Dispose()
     {
-        if (_disposed) return; _disposed = true; CancelOperation();
+        if (_disposed) return;
+        // Closing Studio is not a disconnect. The next start restores this player.
+        if (!DesktopEnvironment.IsVerification && _direct && _xbox is { Stopping: false, Peer: not null }) _selection.RememberPlayer();
+        _disposed = true; CancelOperation();
         if (_luaController is not null) _luaController.DirectOutput = null;
         _playback.ForgetController();
         _playerClosedByUser = true;

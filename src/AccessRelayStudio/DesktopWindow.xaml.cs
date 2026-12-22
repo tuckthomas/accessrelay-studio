@@ -47,7 +47,10 @@ public sealed partial class DesktopWindow : Window
     private readonly DesktopPreferenceStore _preferences;
     private bool _resourceMonitoringEnabled, _resourcePanelVisible;
     private readonly DispatcherQueueTimer _statusTimer;
+    // The icon stays up while the last player reconnects, within these limits.
+    private static readonly TimeSpan MinimumSplash = TimeSpan.FromSeconds(3), MaximumSplash = TimeSpan.FromSeconds(8);
     private DesktopSplashWindow? _splashWindow;
+    private Task<bool>? _playerRestore;
     private DispatcherQueueTimer? _splashTimer;
     private long _splashStartedAt;
     private double _splashProgress = 0.08, _splashTarget = 0.12;
@@ -141,6 +144,23 @@ public sealed partial class DesktopWindow : Window
         _splashWindow = null;
         SetWindowCloak(false);
         SetForegroundWindow(WindowNative.GetWindowHandle(this));
+    }
+
+    private async Task FinishStartupSplashAsync()
+    {
+        if (_splashWindow is not { } splash) { DismissStartupSplash(); return; }
+        bool playerOpen = false;
+        if (_playerRestore is { } restore)
+        {
+            var remaining = MaximumSplash - splash.Elapsed;
+            if (remaining > TimeSpan.Zero) await Task.WhenAny(restore, Task.Delay(remaining));
+            playerOpen = restore.IsCompletedSuccessfully && restore.Result;
+        }
+        // An open player shows its own splash, so hand over to it at once.
+        if (!playerOpen && MinimumSplash - splash.Elapsed is var minimum && minimum > TimeSpan.Zero) await Task.Delay(minimum);
+        if (_closing || splash != _splashWindow) return;
+        DismissStartupSplash();
+        if (playerOpen) _vision?.ShowOpenPlayer();
     }
 
     private void DesktopLoaded(object sender, RoutedEventArgs args)
@@ -457,6 +477,8 @@ public sealed partial class DesktopWindow : Window
                     _assistant ??= new DesktopAssistantService(AppWindow.Id, DispatcherQueue, _controller, _vision!, _voice,
                         () => _runtime, () => _hasUnsavedChanges);
                 _started = true;
+                // The native home checks the consoles itself.
+                if (_nativeHome is null) _playerRestore = _vision!.RestorePlayerAsync();
             }
             startup.TrySetResult(true);
         }
@@ -634,7 +656,7 @@ public sealed partial class DesktopWindow : Window
                     _voice!.Prepare(); _vision!.Prepare();
                     await _controller!.EnsureHistoryAsync(_lifetime.Token);
                 }
-                _ready = true; StopDesktopSplash(); DismissStartupSplash(); DesktopLoading.Visibility = Visibility.Collapsed; UpdatePresentation();
+                _ready = true; StopDesktopSplash(); _ = FinishStartupSplashAsync(); DesktopLoading.Visibility = Visibility.Collapsed; UpdatePresentation();
                 StartUpdateChecks();
                 return Snapshot(full: !home);
             case "app.benchmark" when DesktopEnvironment.IsVerification && BenchmarkTrace.Enabled:

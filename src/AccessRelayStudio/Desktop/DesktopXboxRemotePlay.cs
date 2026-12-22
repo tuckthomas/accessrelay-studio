@@ -349,6 +349,7 @@ internal sealed partial class DesktopVisionService
             PlaybackFixture.ObserveConnection(connection);
 #endif
             window.Show();
+            _playerRestored?.TrySetResult(true);
         }
         void Release(XboxRemoteConnection connection)
         {
@@ -403,6 +404,52 @@ internal sealed partial class DesktopVisionService
         if (_disposed || DesktopEnvironment.XboxUnavailable || !_direct || !_signedIn ||
             _xbox != null || Discovering || FreshList) return;
         _ = ObserveDiscoveryAsync(RefreshConsolesAsync(_operation.Token));
+    }
+
+    private TaskCompletionSource<bool>? _playerRestored;
+
+    /// <summary>Reopens the player that was connected when Studio closed, or checks the consoles so Connect is ready.
+    /// Returns true once that player is on screen. Playback continues to connect there.</summary>
+    internal async Task<bool> RestorePlayerAsync()
+    {
+        if (_disposed || DesktopEnvironment.IsVerification) return false;
+        bool resume = _selection.TakePlayer();
+        if (!_direct || !_signedIn || _xbox is not null) return false;
+        if (resume)
+        {
+            var restored = _playerRestored = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            _ = ResumeXboxAsync(restored);
+            return await restored.Task;
+        }
+        DiscoverXboxIfNeeded();
+        try { await _discovery; }
+        catch (Exception) { /* ObserveDiscoveryAsync reports it. */ }
+        return false;
+    }
+
+    private async Task ResumeXboxAsync(TaskCompletionSource<bool> restored)
+    {
+        try { await InvokeAsync("xboxConnect", default); }
+        catch (Exception error)
+        {
+            if (_disposed || _xbox is not null) return;
+            _consoleMessage = _notice = error switch
+            {
+                OperationCanceledException => "Xbox Remote Play disconnected.",
+                HttpRequestException => "Xbox could not be reached. Check your connection and try again.",
+                _ => error.Message
+            };
+        }
+        finally
+        {
+            _playerRestored = null;
+            restored.TrySetResult(false);
+        }
+    }
+
+    internal void ShowOpenPlayer()
+    {
+        if (_xbox is { Stopping: false } && _xboxPlayer is { IsClosing: false } player) player.Show();
     }
 
     private async Task ObserveDiscoveryAsync(Task pending)
@@ -502,7 +549,7 @@ internal sealed partial class DesktopVisionService
             throw new InvalidOperationException("Isolated verification does not access Xbox accounts.");
         if (action == "xboxShowPlayer")
         {
-            if (_xbox is { Stopping: false } && _xboxPlayer is { } player) player.Show();
+            ShowOpenPlayer();
             return;
         }
         if (action == "xboxControllerDisconnect")

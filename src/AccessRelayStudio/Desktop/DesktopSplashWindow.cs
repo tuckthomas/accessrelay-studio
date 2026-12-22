@@ -22,6 +22,7 @@ internal sealed class DesktopSplashWindow : IDisposable
     private readonly byte[] _canvas;
     private readonly nint _hwnd, _memDc, _bitmap, _oldBitmap, _bits;
     private bool _disposed;
+    internal TimeSpan Elapsed => Stopwatch.GetElapsedTime(_startedAt);
 
     internal DesktopSplashWindow()
     {

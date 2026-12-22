@@ -4,8 +4,8 @@ using System.Text.Json;
 
 namespace AccessRelayStudio.RemotePlay;
 
-// Preferences restore the picker only. A fresh console list and an explicit
-// Connect are always required for playback.
+// Preferences restore the picker. Playback always needs a fresh console list and
+// an explicit Connect, except once after Studio closed with the player connected.
 internal sealed class XboxConsoleSelection(string? directory = null)
 {
     private readonly string _directory = directory ?? Path.Combine(
@@ -13,6 +13,7 @@ internal sealed class XboxConsoleSelection(string? directory = null)
     private string ConsoleFile => Path.Combine(_directory, "last-xbox-console.sha256");
     private string SourceFile => Path.Combine(_directory, "capture-source.txt");
     private string VideoFile => Path.Combine(_directory, "xbox-video.json");
+    private string ResumeFile => Path.Combine(_directory, "resume-player.txt");
     private string? _preferred, _requested;
     private bool _loaded;
     internal IReadOnlyList<XboxConsole> Items { get; private set; } = [];
@@ -66,6 +67,17 @@ internal sealed class XboxConsoleSelection(string? directory = null)
     }
 
     internal void RememberSource(bool direct) => Write(SourceFile, direct ? "xbox" : "window");
+
+    // The value names the player, so another console type can restore its own.
+    internal void RememberPlayer() => Write(ResumeFile, "xbox");
+
+    // One use only. A connection that fails must not repeat on every start.
+    internal bool TakePlayer()
+    {
+        if (Read(ResumeFile) != "xbox") return false;
+        try { File.Delete(ResumeFile); return true; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
+    }
 
     internal void Update(IReadOnlyList<XboxConsole> items)
     {

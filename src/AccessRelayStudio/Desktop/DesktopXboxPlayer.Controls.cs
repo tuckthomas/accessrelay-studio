@@ -488,7 +488,7 @@ public sealed partial class DesktopXboxPlayer
         _splashFillProgress = Math.Max(0.08, _connection?.Progress ?? 0.08);
         SplashOverlay.Opacity = 1;
         SplashOverlay.Visibility = Visibility.Visible;
-        SplashProgressFill.Width = Math.Clamp(248 * _splashFillProgress, 12, 248);
+        SetSplashProgress();
         SplashStatusText.Text = _connection?.Status ?? initialStatus ?? "Opening AccessRelay Remote Play…";
         if (_splashTimer is null)
         {
@@ -499,6 +499,9 @@ public sealed partial class DesktopXboxPlayer
         _splashTimer.Start();
         QueueClip();
     }
+
+    private void SetSplashProgress() =>
+        SplashProgressFill.Width = Math.Clamp(SplashProgressTrack.Width * _splashFillProgress, 20, SplashProgressTrack.Width);
 
     private void AdvanceSplash()
     {
@@ -511,7 +514,7 @@ public sealed partial class DesktopXboxPlayer
         double pulse = 0.5 + 0.5 * Math.Sin(elapsed * 2.8);
         SplashGlowScale.ScaleX = SplashGlowScale.ScaleY = 0.92 + 0.16 * pulse;
         SplashGlow.Opacity = 0.35 + 0.40 * pulse;
-        SplashIconTransform.TranslateY = -2.5 * Math.Sin(elapsed * 2.2);
+        SplashIconTransform.TranslateY = -6 * Math.Sin(elapsed * 2.2);
 
         bool ready = _connection?.VideoStarted == true;
         if (ready)
@@ -538,7 +541,7 @@ public sealed partial class DesktopXboxPlayer
             _splashFillProgress += (target - _splashFillProgress) * 0.22;
         }
 
-        SplashProgressFill.Width = Math.Clamp(248 * _splashFillProgress, 12, 248);
+        SetSplashProgress();
         SplashStatusText.Text = _connection?.Status ?? (_reconnecting ? "Reconnecting to AccessRelay Remote Play…" : "Connecting to Xbox…");
     }
 

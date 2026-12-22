@@ -81,8 +81,9 @@ build available for rollback while trying the preview.
 Player Home and **Direct Xbox Remote Play** in Capture share a
 selection. When you open either signed-in view, Studio checks the current
 account's consoles automatically. It reuses a successful check for up to
-30 seconds. After that, Connect rechecks availability. Opening the regular
-Dashboard alone does not contact Xbox for a console list.
+30 seconds. After that, Connect rechecks availability. When direct Xbox
+is the saved capture source, Studio also runs this check behind the startup
+icon.
 
 The first time, Studio selects a single available console for you. With
 several consoles, choose one. After you connect successfully, Studio
@@ -93,7 +94,9 @@ clears it. A missing console leaves the selection blank so you can choose
 a different one. Selecting a console or failing to connect leaves the
 last successful preference intact.
 
-You still choose **Connect** or **Connect Xbox** to start each session.
+If the player was connected when you quit Studio, the next start reconnects
+it to the same console. Studio tries once and leaves controller output off.
+Otherwise, choose **Connect** or **Connect Xbox** to start each session.
 **Refresh consoles** checks again immediately, for example after adding
 a console or restoring your network. The list shows the last successful
 check time. **Cancel** stops a pending check.
