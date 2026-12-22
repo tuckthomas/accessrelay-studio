@@ -1,4 +1,5 @@
 using AccessRelayStudio.Core;
+using AccessRelayStudio.RemotePlay;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
@@ -48,7 +49,7 @@ public sealed partial class DesktopXboxPlayer
     private readonly List<Line> _poseLinePool = [];
     private readonly List<Ellipse> _poseJointPool = [];
     private double _outlineScale;
-    private bool _showRegions, _showPose;
+    private bool _showRegions, _showPose, _awaitingFirstPose;
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _overlayTimer;
 
     private void EnsureOverlayTimer()
@@ -122,6 +123,8 @@ public sealed partial class DesktopXboxPlayer
     private void SetPoseOverlayVisualState(bool enabled)
     {
         _showPose = enabled;
+        _awaitingFirstPose = enabled;
+        XboxRemoteConnection.Trace($"Pose overlay enabled={enabled}.");
         PoseOverlayOn.Visibility = VisibilityFor(enabled);
         PoseOverlayText.Text = enabled ? "Hide pose overlay" : "Show pose overlay";
         AutomationProperties.SetName(PoseOverlays, PoseOverlayText.Text);
@@ -313,6 +316,11 @@ public sealed partial class DesktopXboxPlayer
                 dot.Visibility = Visibility.Visible;
             }
             else dot.Visibility = Visibility.Collapsed;
+        }
+        if (_awaitingFirstPose && _poseJoints.Count > 0)
+        {
+            _awaitingFirstPose = false;
+            XboxRemoteConnection.Trace($"Pose overlay populated: {_poseJoints.Count} joints, {_poseBones.Count} segments.");
         }
         return true;
     }

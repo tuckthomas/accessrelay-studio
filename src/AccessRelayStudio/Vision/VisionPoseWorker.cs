@@ -9,7 +9,7 @@ namespace AccessRelayStudio.Vision;
 internal sealed class VisionPoseWorker : IDisposable
 {
     internal const int Size = 416;
-    private const int MaxPatchSide = 1024;
+    internal const int MaxPatchSide = 1024;
     private readonly byte[] _image = new byte[Size * Size * 4];
     private readonly byte[] _patch = new byte[MaxPatchSide * MaxPatchSide * 4];
     private readonly CancellationTokenSource _lifetime = new();
@@ -22,7 +22,7 @@ internal sealed class VisionPoseWorker : IDisposable
     private VisionCrop _patchCrop;
     private bool _overlayJob, _allowPostAnchor;
     private (double X, double Y, double Height)? _lastShooter;
-    private volatile bool _disabled;
+    private volatile bool _disabled, _handDisabled;
 
     internal VisionPoseWorker(VisionCaptureModelSet set, VisionExecutionProvider provider, string root)
     {
@@ -186,10 +186,16 @@ internal sealed class VisionPoseWorker : IDisposable
             VisionHandPose[]? hands = null;
             if (model.HasHandModel && people.Length > 0 && _patchW > 0 && _patchH > 0)
             {
-                if (SelectHandCrop(people, crop, _patchCrop, frameWidth, frameHeight) is { } handTarget)
+                try
                 {
-                    if (model.DetectHandFromPatch(_patch, _patchW, _patchH, _patchW * 4, _patchCrop, handTarget.Crop, handTarget.Side, stop) is { } hand)
+                    if (SelectHandCrop(people, crop, _patchCrop, frameWidth, frameHeight) is { } handTarget &&
+                        model.DetectHandFromPatch(_patch, _patchW, _patchH, _patchW * 4, _patchCrop, handTarget.Crop, handTarget.Side, stop) is { } hand)
                         hands = [hand];
+                }
+                catch (Exception e) when (!stop.IsCancellationRequested &&
+                    (D3D11ClassifiedSurface.Unavailable(e) || e is Microsoft.ML.OnnxRuntime.OnnxRuntimeException))
+                {
+                    DisableHand(e);
                 }
             }
             if (stop.IsCancellationRequested || Stopwatch.GetTimestamp() >= _until) return null;
@@ -241,7 +247,23 @@ internal sealed class VisionPoseWorker : IDisposable
 
     private void PrepareHandPatch(CapturedVisionFrame frame, VisionCrop crop)
     {
-        if (_loaded.Result?.HasHandModel != true) { _patchW = _patchH = 0; return; }
+        _patchW = _patchH = 0;
+        if (_handDisabled || _loaded.Result?.HasHandModel != true) return;
+        try { CopyHandPatch(frame, crop); }
+        catch (Exception e) when (D3D11ClassifiedSurface.Unavailable(e))
+        {
+            DisableHand(e);
+        }
+    }
+
+    private void DisableHand(Exception error)
+    {
+        _handDisabled = true;
+        Trace.TraceWarning("Hand tracking unavailable ({0}). Continuing body pose.", error.GetType().Name);
+    }
+
+    private void CopyHandPatch(CapturedVisionFrame frame, VisionCrop crop)
+    {
         double width = frame.Width * crop.Width, height = frame.Height * crop.Height;
         double scale = Math.Min(1.0, MaxPatchSide / Math.Max(width, height));
         int w = Math.Clamp((int)Math.Round(width * scale), 1, MaxPatchSide);

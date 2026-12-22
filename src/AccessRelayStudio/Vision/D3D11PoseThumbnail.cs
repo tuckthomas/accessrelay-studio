@@ -34,9 +34,10 @@ void main(uint3 id : SV_DispatchThreadID) {
     // existing full-frame mask and detail path on unsupported devices.
     internal static void WarmThumbnail() => _ = ThumbnailShader.Value;
 
+    // One GPU pass serves the 416px body input and the larger hand patch.
     internal void CopyThumbnail(VisionCrop crop, int width, int height, byte[] target)
     {
-        if (width is < 1 or > VisionPoseWorker.Size || height is < 1 or > VisionPoseWorker.Size ||
+        if (width is < 1 or > VisionPoseWorker.MaxPatchSide || height is < 1 or > VisionPoseWorker.MaxPatchSide ||
             target.Length < width * height * 4) throw new ArgumentException("Invalid thumbnail size.");
         long start = Stopwatch.GetTimestamp();
         _thumbnail ??= new(gst_d3d11_device_get_device_handle(_owner), _view);
@@ -47,7 +48,7 @@ void main(uint3 id : SV_DispatchThreadID) {
 
     private sealed class ThumbnailPass : IDisposable
     {
-        private const uint Capacity = VisionPoseWorker.Size * VisionPoseWorker.Size;
+        private const uint Capacity = VisionPoseWorker.MaxPatchSide * VisionPoseWorker.MaxPatchSide;
         private readonly float[] _parameters = GC.AllocateArray<float>(8, pinned: true);
         private readonly nint[] _inputs = new nint[2], _outputs = new nint[1], _empty = new nint[2];
         private nint _shader, _data, _result, _readback;

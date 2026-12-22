@@ -147,7 +147,19 @@ internal static class XboxTextureChecks
         if (w != 416 || h != 180 || texture.CpuReadbackBytes != before + w * h * 4 ||
             !thumbnail.AsSpan(0, w * h * 4).SequenceEqual(cpu.AsSpan(0, w * h * 4)))
             throw new Exception("GPU pose input differed from CPU sampling or downloaded excess data.");
+        // The hand pass follows the body pass on the same GPU surface.
+        const int patchWidth = 1024, patchHeight = 576;
+        var patch = new byte[patchWidth * patchHeight * 4];
+        texture.CopyThumbnail(new(0, 0, 1, 1), patchWidth, patchHeight, patch);
+        for (int y = 0; y < patchHeight; y += 13)
+        for (int x = 0; x < patchWidth; x += 17)
+        {
+            int row = (int)((y + .5) * frame.Height / patchHeight);
+            int col = (int)((x + .5) * frame.Width / patchWidth);
+            if (!patch.AsSpan((y * patchWidth + x) * 4, 4).SequenceEqual(p.Slice(row * frame.Stride + col * 4, 4)))
+                throw new Exception("GPU hand patch differed from the source.");
+        }
         if (!texture.ReadPixels().AsSpan().SequenceEqual(p)) throw new Exception("Preview differed from full readback.");
-        if (texture.CpuReadbackBytes != p.Length + w * h * 4) throw new Exception("Repeated readback of the same pixels.");
+        if (texture.CpuReadbackBytes != p.Length + w * h * 4 + patch.Length) throw new Exception("Repeated readback of the same pixels.");
     }
 }

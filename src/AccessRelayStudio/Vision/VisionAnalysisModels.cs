@@ -36,7 +36,13 @@ internal sealed class VisionAnalysisModels : IVisionAnalysisModels
         if (provider == VisionExecutionProvider.Cuda) VisionModel.PrepareLocalCudaRuntime();
         _pose = loadPose ? new(Verified("pose.onnx", models.PoseSha256), provider) : null;
         if (loadPose && !string.IsNullOrWhiteSpace(models.HandSha256) && File.Exists(Path.Combine(root, "hand.onnx")))
-            _hand = new(Verified("hand.onnx", models.HandSha256), provider);
+        {
+            try { _hand = new(Verified("hand.onnx", models.HandSha256), provider); }
+            catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException or OnnxRuntimeException)
+            {
+                Trace.TraceWarning("Optional hand model unavailable ({0}). Continuing body pose.", e.GetType().Name);
+            }
+        }
         if (poseOnly) return;
         try
         {
