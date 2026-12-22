@@ -135,11 +135,6 @@ export function PluginsPage({
     <SectionHeader
       title="Plugins"
       description="Installed game plugins, scripts, and controller packs."
-      actions={
-        <Button variant="primary" onClick={openMarketplace}>
-          <Icon name="store" size={17} />Browse Marketplace
-        </Button>
-      }
     />
 
     {error && <Notice tone="danger">{error}</Notice>}
