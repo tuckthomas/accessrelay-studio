@@ -169,7 +169,14 @@ internal sealed class DesktopControllerService : IDesktopModule, IMarketplaceIns
     internal static Task<StartupProfiles> ReadProfilesAsync(CancellationToken cancellation) => Task.Run(() =>
     {
         using var timing = BenchmarkTrace.Measure("profiles.read");
-        var store = new ProfileStore(DesktopEnvironment.DataDirectory("ControllerProfiles"));
+        var isolated = DesktopEnvironment.DataDirectory("ControllerProfiles");
+        var store = new ProfileStore(isolated);
+        if (isolated is null)
+        {
+            // Try again on the next start if a file is in use. Current profiles still open.
+            try { store.ImportEarlierProfiles(ProfileStore.EarlierDirectory); }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+        }
         try { return new StartupProfiles(store, store.LoadAll(cancellation), null); }
         catch (Exception error) when (error is not OperationCanceledException)
         { return new StartupProfiles(store, [], error.Message); }

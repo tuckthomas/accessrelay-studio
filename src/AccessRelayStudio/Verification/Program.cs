@@ -82,6 +82,7 @@ var tests = new (string Name, Action Run)[]
     ("Live input retains quick presses and projects both sticks", LiveFeedback),
     ("Stick output returns to zero at center while preserving movement and buttons", CenteredStickOutput),
     ("Profile round-trip, in-place save and import", Persistence),
+    ("Profiles from the folder used before the rename are imported once without overwriting anything", ProfilesFromEarlierFolder),
     ("Profile deletion only removes the matching file and respects open handles", ProfileDeletion)
 };
 foreach (var (name, run) in tests)
@@ -867,6 +868,39 @@ static void Persistence()
             Directory.Delete(directory);
         }
     }
+}
+
+static void ProfilesFromEarlierFolder()
+{
+    string root = Path.Combine(Path.GetTempPath(), $"AccessRelay.EarlierProfiles.Verify.{Guid.NewGuid():N}");
+    string earlierPath = Path.Combine(root, "Earlier"), currentPath = Path.Combine(root, "Current");
+    try
+    {
+        // Nothing to import on a new installation, and no folder is created.
+        var current = new ProfileStore(currentPath);
+        current.ImportEarlierProfiles(earlierPath);
+        Equal(false, Directory.Exists(currentPath));
+
+        var earlier = new ProfileStore(earlierPath);
+        StudioProfile first = Enabled() with { Name = "Online" }, shared = Enabled() with { Name = "Old copy" };
+        earlier.Save(first); earlier.Save(shared);
+        earlier.SaveSelectedId(first.Id);
+        earlier.SaveStickDeadzone(new(7, 9));
+        File.WriteAllText(Path.Combine(earlierPath, Guid.NewGuid().ToString("N") + ".json"), "{ damaged");
+        current.Save(shared with { Name = "Edited since" });
+
+        current.ImportEarlierProfiles(earlierPath);
+        Sequence(new[] { "Edited since", "Online" }, current.LoadAll().Select(profile => profile.Name));
+        Equal<Guid?>(first.Id, current.LoadSelectedId());
+        Equal(new StickDeadzone(7, 9), current.LoadStickDeadzone());
+        Equal(3, Directory.GetFiles(earlierPath, "*.json").Count(file => Path.GetFileName(file).Length == 37));
+
+        // A profile deleted after the import stays deleted.
+        current.Delete(first.Id);
+        current.ImportEarlierProfiles(earlierPath);
+        Equal("Edited since", current.LoadAll().Single().Name);
+    }
+    finally { if (Directory.Exists(root)) Directory.Delete(root, recursive: true); }
 }
 
 static void ProfileDeletion()

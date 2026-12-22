@@ -98,7 +98,7 @@ internal static class InstalledPluginVerification
             using var profile = JsonDocument.Parse(File.ReadAllBytes(profileFile));
             var document = profile.RootElement.TryGetProperty("profile", out var wrapped) ? wrapped : profile.RootElement;
             var saved = plugin.SaveProfile(document, ""); fingerprint = saved.ConfigurationFingerprint;
-            var factory = (IGamePluginFactory)Activator.CreateInstance(plugin.GetType().Assembly.GetType(imported.Manifest.Runtime!.Factory)!)!;
+            var factory = (IGamePluginFactory)Activator.CreateInstance(plugin.GetType().Assembly.GetType(InstalledGamePlugins.FactoryName(imported.Manifest))!)!;
             var restored = factory.Create(new(imported.DirectoryPath, Path.Combine(evidence, "Plugins", plugin.Id, "Profiles")));
             Check(restored.Profiles.Single(p => p.Id == saved.Id).ConfigurationFingerprint == fingerprint, "Existing profile fields/fingerprint did not survive the installed runtime round trip.");
         }

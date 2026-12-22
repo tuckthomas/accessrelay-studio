@@ -19,6 +19,7 @@ public sealed class ProfileStore
     private const string StickDeadzoneFile = "stick-deadzones.json";
     private const string FeedbackFile = "accessibility-feedback.json";
     private const string CoPilotFile = "co-pilot-input.json";
+    private const string ImportedFile = "earlier-profiles-imported.txt";
     private sealed record ProfileDocument(int Version, StudioProfile Profile);
 
     private static readonly JsonSerializerOptions Format = new()
@@ -43,6 +44,41 @@ public sealed class ProfileStore
     }
 
     public string DirectoryPath { get; }
+
+    // Builds through 1.9.0-beta.60 could still save here, before Studio was renamed.
+    internal static string EarlierDirectory => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "EliteScriptStudio", "Profiles");
+
+    /// <summary>Copies what this folder lacks, once. The earlier folder and existing files are never changed.</summary>
+    internal void ImportEarlierProfiles(string earlierDirectory)
+    {
+        string marker = Path.Combine(DirectoryPath, ImportedFile);
+        if (!Directory.Exists(earlierDirectory) || File.Exists(marker)) return;
+        Directory.CreateDirectory(DirectoryPath);
+        var earlier = new ProfileStore(earlierDirectory);
+        foreach (string file in Directory.EnumerateFiles(earlierDirectory, "*.json"))
+        {
+            if (!Guid.TryParseExact(Path.GetFileNameWithoutExtension(file), "N", out var id)) continue;
+            // One damaged file must not hide the other profiles.
+            try { _ = earlier.Load(id); }
+            catch (InvalidDataException) { continue; }
+            CopyIfMissing(file);
+        }
+        foreach (string name in new[] { SelectionFile, StickDeadzoneFile, FeedbackFile, CoPilotFile })
+            CopyIfMissing(Path.Combine(earlierDirectory, name));
+        WriteAtomically(marker, _ => { });
+
+        void CopyIfMissing(string source)
+        {
+            string destination = Path.Combine(DirectoryPath, Path.GetFileName(source));
+            if (File.Exists(source) && !File.Exists(destination))
+                WriteAtomically(destination, output =>
+                {
+                    using var input = File.Open(source, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+                    input.CopyTo(output);
+                });
+        }
+    }
 
     internal FeedbackSettings LoadFeedbackSettings()
     {

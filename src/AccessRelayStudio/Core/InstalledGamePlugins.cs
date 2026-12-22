@@ -98,7 +98,7 @@ internal sealed class InstalledGamePlugins(string directory, Func<string, string
                     var runtime = pack.Manifest.Runtime!;
                     var context = new PluginLoadContext(pack);
                     var assembly = context.LoadImplementation(runtime.Assembly);
-                    var factoryType = assembly.GetType(runtime.Factory, throwOnError: true)!;
+                    var factoryType = assembly.GetType(FactoryName(pack.Manifest), throwOnError: true)!;
                     if (Activator.CreateInstance(factoryType) is not IGamePluginFactory factory)
                         throw new InvalidDataException("The entry point does not implement the shared plugin contract.");
                     var plugin = factory.Create(new(pack.DirectoryPath, dataDirectory(Path.Combine("Plugins", pack.Manifest.GameId, "Profiles"))));
@@ -156,10 +156,29 @@ internal sealed class InstalledGamePlugins(string directory, Func<string, string
             throw new InvalidDataException("Plugin resource hash changed: " + asset.Path);
         return data;
     }
+    // Published packages from before the rename refer to the shared contract by
+    // Studio's earlier namespace. Translate the checked bytes in memory only.
+    // Both names have the same length, so every metadata offset stays valid.
+    private const string EarlierNamespace = "EliteScriptStudio.", CurrentNamespace = "AccessRelayStudio.";
+    internal static bool UsesEarlierNamespace(GamePackManifest manifest) =>
+        manifest.Runtime?.Factory.StartsWith(EarlierNamespace, StringComparison.Ordinal) == true;
+    internal static string FactoryName(GamePackManifest manifest) => UsesEarlierNamespace(manifest)
+        ? CurrentNamespace + manifest.Runtime!.Factory[EarlierNamespace.Length..] : manifest.Runtime!.Factory;
+    private static byte[] TranslateNamespace(byte[] assembly)
+    {
+        ReadOnlySpan<byte> earlier = "EliteScriptStudio."u8, current = "AccessRelayStudio."u8;
+        for (int at = 0, next; (next = assembly.AsSpan(at).IndexOf(earlier)) >= 0; at += next + earlier.Length)
+            current.CopyTo(assembly.AsSpan(at + next));
+        return assembly;
+    }
+
     private sealed class PluginLoadContext(GamePackDefinition pack) : AssemblyLoadContext(isCollectible: false)
     {
-        internal Assembly LoadImplementation(string path) => LoadFromStream(new MemoryStream(ReadChecked(pack,
-            pack.Manifest.Assets.Single(a => a.Kind == GamePackAssetKind.Runtime && a.Path == path))));
+        internal Assembly LoadImplementation(string path)
+        {
+            byte[] assembly = ReadChecked(pack, pack.Manifest.Assets.Single(a => a.Kind == GamePackAssetKind.Runtime && a.Path == path));
+            return LoadFromStream(new MemoryStream(UsesEarlierNamespace(pack.Manifest) ? TranslateNamespace(assembly) : assembly));
+        }
         protected override Assembly? Load(AssemblyName name)
         {
             var contract = typeof(IGamePluginFactory).Assembly;
