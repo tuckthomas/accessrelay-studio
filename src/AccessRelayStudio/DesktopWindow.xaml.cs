@@ -571,7 +571,7 @@ public sealed partial class DesktopWindow : Window
                 ? supplied.Clone() : JsonSerializer.SerializeToElement(new { });
             object? result;
             if ((method.StartsWith("controller.", StringComparison.Ordinal) || method.StartsWith("vision.", StringComparison.Ordinal) || method.StartsWith("voice.", StringComparison.Ordinal))
-                && method.Split('.')[1] is not ("state" or "recordGet" or "luaGet" or "trajectory" or "libraryLoad"))
+                && method.Split('.')[1] is not ("state" or "recordGet" or "luaGet" or "trajectory" or "libraryLoad" or "accountLoad"))
                 _assistant?.ForegroundCommand();
             if (method is "controller.profileSelect" or "controller.profileCreate" or "controller.profileDuplicate"
                 or "controller.profileDelete" or "controller.profileImport" or "controller.packImport"
@@ -703,6 +703,8 @@ public sealed partial class DesktopWindow : Window
                     PublishSnapshot();
                 }
                 return null;
+            case "app.openXboxProfile":
+                await Windows.System.Launcher.LaunchUriAsync(new Uri("https://account.xbox.com/profile")); return null;
             case "app.gameplayDetach": await DetachGameplayAsync(); return null;
             case "app.gameplayAttach": DispatcherQueue.TryEnqueue(AttachGameplay); return null;
             case "app.draftState": _hasUnsavedChanges = args.Flag("dirty"); return null;

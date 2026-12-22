@@ -6,7 +6,7 @@ export { Input, Slider, Checkbox, Textarea, Select, SelectOption, SelectGroup, R
 import { AnnouncementContext, LiveAnnouncements } from './announcements';
 import {
   Activity, ArrowDown, ArrowLeft, ArrowRight, ArrowUpRight, AudioLines, BookOpen, Camera, Check,
-  ChevronDown, ChevronLeft, ChevronRight, Circle, CircleHelp, CirclePause, CirclePlay, Copy,
+  ChevronDown, ChevronLeft, ChevronRight, Circle, CircleHelp, CirclePause, CirclePlay, CircleUserRound, Copy,
   Download, Eye, FileCode2, FilePlus2, FolderOpen, Gamepad2, Gauge, Headphones,
   Info, LayoutDashboard, LibraryBig, List, LoaderCircle, Mic, Monitor, MonitorPlay, Moon, MoreHorizontal, Pencil, Plus,
   Power, Puzzle, Radio, RefreshCw, Save, Search, Settings2, ShieldCheck, SlidersHorizontal, Square,
@@ -58,7 +58,7 @@ const icons: Record<string, any> = {
   gamepad: Gamepad2, gauge: Gauge, headphones: Headphones, info: Info, dashboard: LayoutDashboard,
   library: LibraryBig, list: List, loader: LoaderCircle, mic: Mic, monitor: Monitor, player: MonitorPlay, moon: Moon, sun: Sun, pencil: Pencil, plus: Plus,
   power: Power, plugins: Puzzle, radio: Radio, refresh: RefreshCw, save: Save, search: Search, settings: Settings2,
-  shield: ShieldCheck, sliders: SlidersHorizontal, stop: Square, trash: Trash2, upload: Upload,
+  shield: ShieldCheck, sliders: SlidersHorizontal, stop: Square, trash: Trash2, user: CircleUserRound, upload: Upload,
   volume: Volume2, waves: Waves, x: X, zap: Zap, store: ShoppingBag
 };
 export function Icon({ name, size = 20, className = '' }: { name: string; size?: number; className?: string }) {
@@ -113,7 +113,9 @@ export function Disclosure({ title, meta, defaultOpen = false, open, onToggle, c
     <div className="ui-disclosure-body">{children}</div>
   </details>;
 }
-export function ActionMenu({ label, children }: { label: string; children: ReactNode }) {
+export function ActionMenu({ label, children, trigger: content, heading, triggerClassName = '' }: {
+  label: string; children: ReactNode; trigger?: ReactNode; heading?: ReactNode; triggerClassName?: string;
+}) {
   const trigger = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
   const [container, setContainer] = useState<HTMLDialogElement | undefined>();
@@ -126,10 +128,10 @@ export function ActionMenu({ label, children }: { label: string; children: React
     setOpen(next);
   };
   return <DropdownMenu.Root modal={false} open={open} onOpenChange={changeOpen}>
-    <DropdownMenu.Trigger ref={trigger} className="button button-ghost icon-button action-menu-trigger" aria-label={label}
+    <DropdownMenu.Trigger ref={trigger} className={('button button-ghost icon-button action-menu-trigger ' + triggerClassName).trim()} aria-label={label} title={content ? label : undefined}
       // A switch or accessibility Invoke can supply a click without a preceding pointer or key event.
       onClick={event => { if (event.detail === 0 && !open) changeOpen(true); }}>
-      <Icon name="more" />
+      {content ?? <Icon name="more" />}
     </DropdownMenu.Trigger>
     <DropdownMenu.Portal container={container}><DropdownMenu.Content className="action-menu-content" aria-label={label}
       align="end" sideOffset={6} collisionPadding={10} collisionBoundary={boundary} avoidCollisions hideWhenDetached loop
@@ -143,6 +145,7 @@ export function ActionMenu({ label, children }: { label: string; children: React
           event.preventDefault();
         }
       }}>
+        {heading && <DropdownMenu.Label className="action-menu-heading">{heading}</DropdownMenu.Label>}
         {children}
         {open && document.querySelector('.scan-toolbar') &&
           <DropdownMenu.Item className="action-menu-item" onSelect={() => changeOpen(false)}>Close menu</DropdownMenu.Item>}

@@ -140,7 +140,7 @@ describe('Studio UI guardrails', () => {
     }
   });
 
-  it('keeps the topbar clean (media player and theme icon buttons only, no Stop all, Player Home, or Badge)', () => {
+  it('keeps the topbar clean (media player, theme and Xbox account buttons only, no Stop all, Player Home, or Badge)', () => {
     const app = readFileSync(join(srcRoot, 'App.tsx'), 'utf8');
     const topbarMatch = app.match(/<div className="topbar-actions">([\s\S]*?)<\/div>/);
     expect(topbarMatch, 'App.tsx: missing .topbar-actions').toBeTruthy();
@@ -150,6 +150,7 @@ describe('Studio UI guardrails', () => {
     expect(topbar).not.toMatch(/'Dark mode'|'Light mode'/);
     expect(topbar.match(/<Button\b/g)?.length).toBe(2);
     expect(topbar).toContain('theme-toggle');
+    expect(topbar.indexOf('<ProfileMenu')).toBeGreaterThan(topbar.indexOf('theme-toggle'));
   });
 
   it('passes WCAG AA text and 1.4.11 border contrast in light and dark themes', () => {

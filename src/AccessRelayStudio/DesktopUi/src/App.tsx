@@ -12,6 +12,7 @@ import { currentTheme, initializeTheme, saveTheme, type Theme } from './theme';
 import { SwitchNavigation } from './SwitchNavigation';
 import { GamePluginProvider } from './game-plugins/registry';
 import { workspaceModule } from './WorkspaceModule';
+import { ProfileMenu, useXboxAccount } from './ProfileMenu';
 
 const ControllerPage = workspaceModule(() => import('./pages/ControllerPage').then(module => module.ControllerPage), 'Controller');
 const SettingsPage = workspaceModule(() => import('./pages/SettingsPage').then(module => module.SettingsPage), 'Settings');
@@ -265,6 +266,7 @@ export function App() {
   const captureWindow = { detached: (status.gameplayWindow || state?.gameplayWindow)?.detached ?? false,
     detach: () => appCommand('gameplayDetach'), attach: () => appCommand('gameplayAttach') };
   const xbox = visionStatus.xbox ?? state?.vision?.xbox;
+  const [account, reloadAccount] = useXboxAccount(loaded, xbox?.signedIn);
   const lastActivation = useRef('');
   const automatic = xbox?.automaticPlugin;
   useEffect(() => {
@@ -395,6 +397,14 @@ export function App() {
             title={theme === 'light' ? 'Switch to dark mode' : 'Switch to light mode'}>
             <Icon name={theme === 'light' ? 'moon' : 'sun'} size={18} />
           </Button>
+          <ProfileMenu account={account}
+            openProfile={() => void invoke('app.openXboxProfile').catch(() => {})}
+            openLibrary={() => navigate('library')}
+            openConnection={() => {
+              if (xbox?.direct) { navigate('vision'); return; }
+              void invoke('vision.captureMode', { id: 'xbox' }).then(() => navigate('vision')).catch(() => {});
+            }}
+            signOut={async () => { await visionCommand('xboxSignOut'); reloadAccount(); }} />
         </div>
       </header>
       <span className="sr-only" role="status">{stopMessage}</span>
@@ -440,7 +450,7 @@ export function App() {
           <Disclosure title="Assistant offline workflows"><TrainingJobsPanel initial={state.settings?.assistant} command={appCommand} /></Disclosure>
         </div>}
         {page === 'voice' && <VoicePage state={state.voice || {}} status={voiceStatus} command={voiceCommand} />}
-        {page === 'library' && <LibraryPage command={visionCommand} openCapture={() => navigate('vision')} />}
+        {page === 'library' && <LibraryPage key={String(account?.signedIn)} command={visionCommand} openCapture={() => navigate('vision')} />}
         {page === 'plugins' && <PluginsPage
           marketplace={state.marketplace || {}}
           installedPlugins={state.vision?.plugins || []}

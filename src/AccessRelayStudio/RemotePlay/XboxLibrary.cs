@@ -13,6 +13,9 @@ internal sealed record XboxGame(uint TitleId, uint[] TitleIds, string Name, stri
 
 internal sealed record XboxLibraryResult(IReadOnlyList<XboxGame> Games, bool InstalledKnown);
 
+/// <summary>The signed-in player's own public card. Fields are null when Xbox does not report them.</summary>
+internal sealed record XboxProfile(string? Gamertag, string? Gamerscore, string? ImageUrl);
+
 internal sealed class XboxConsoleRefusedException(string code) : HttpRequestException("The Xbox did not accept the request.")
 {
     internal string Code { get; } = code;
@@ -125,6 +128,16 @@ internal sealed class XboxLibraryClient(HttpClient http, string xuid, string aut
         if (response.ValueKind != JsonValueKind.Object || !response.TryGetProperty("status", out var status) || Text(status, "errorCode") is not { } code
             || code.Equals("OK", StringComparison.OrdinalIgnoreCase) || code is "0" or "None") return;
         throw new XboxConsoleRefusedException(code.Length <= 64 && code.All(char.IsAsciiLetterOrDigit) ? code : "Unknown");
+    }
+
+    internal async Task<XboxProfile> ProfileAsync(CancellationToken ct)
+    {
+        var response = await SendAsync(HttpMethod.Get,
+            $"https://profile.xboxlive.com/users/xuid({xuid})/profile/settings?settings=Gamertag,ModernGamertag,Gamerscore,GameDisplayPicRaw", "3", null, ct);
+        var settings = Items(response, "profileUsers").SelectMany(user => Items(user, "settings")).ToArray();
+        string? Read(string id) => Text(settings.FirstOrDefault(item => Text(item, "id") == id), "value");
+        return new(Read("ModernGamertag") ?? Read("Gamertag"), Read("Gamerscore") is { } score && score.All(char.IsAsciiDigit) ? score : null,
+            Image(Read("GameDisplayPicRaw")));
     }
 
     internal static string Reason(Exception error) =>

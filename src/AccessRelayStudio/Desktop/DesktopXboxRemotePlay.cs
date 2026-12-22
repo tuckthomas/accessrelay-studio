@@ -580,6 +580,12 @@ internal sealed partial class DesktopVisionService
             if (direct) DiscoverXboxIfNeeded();
             return;
         }
+        if (!_direct && action == "xboxSignOut")
+        {
+            // The account menu is available while a window is the capture source. Leave that source alone.
+            ClearConsoles(); ForgetLibrary(); _xboxAccount.SignOut(); _signedIn = false;
+            return;
+        }
         if (!_direct) throw new InvalidOperationException("Select direct Xbox Remote Play first.");
         switch (action)
         {

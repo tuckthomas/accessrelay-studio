@@ -62,6 +62,13 @@ internal static class XboxLibraryChecks
                     new { titleId = "30", name = "PC only", type = "Game", devices = new[] { "PC" } },
                     new { titleId = "40", name = "Video app", type = "Application", devices = new[] { "XboxOne" } } } };
             }
+            if (host == "profile.xboxlive.com")
+            {
+                Check(path == "/users/xuid(42)/profile/settings", "Another player's profile was requested.");
+                return new { profileUsers = new[] { new { settings = new[] {
+                    new { id = "Gamertag", value = "Example" }, new { id = "Gamerscore", value = "1200" },
+                    new { id = "GameDisplayPicRaw", value = "http://images-eds.xboxlive.com/image?url=abc&format=png" } } } } };
+            }
             Check(host == "xccs.xboxlive.com", "Unexpected library service.");
             if (path == "/commands") { command = body; return new { status = new { errorCode = code } }; }
             Check(path == "/lists/installedApps" && request.RequestUri.Query == "?deviceId=home", "Wrong console for installed games.");
@@ -84,6 +91,9 @@ internal static class XboxLibraryChecks
             "An uninstalled game could start, lost its catalog art, or used art from another host.");
         Check(library.Games[2] is { Installed: true, LastPlayed: null, ImageUrl: "https://store-images.s-microsoft.com/image/new?w=400&q=80" },
             "An installed, unplayed game lost its details or cover art.");
+
+        Check(await client.ProfileAsync(default) == new XboxProfile("Example", "1200", "https://images-eds-ssl.xboxlive.com/image?url=abc&format=png"),
+            "The signed-in player's name, score or picture is wrong.");
 
         await client.LaunchAsync("home", "RACER1", default);
         Check(command.Contains("ActivateApplicationWithOneStoreProductId") && command.Contains("\"linkedXboxId\":\"home\"")

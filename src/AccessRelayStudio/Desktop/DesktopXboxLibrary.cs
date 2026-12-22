@@ -19,7 +19,33 @@ internal sealed partial class DesktopVisionService
         var old = _libraryAccount;
         _libraryAccount = new();
         old.Cancel(); old.Dispose();
-        _libraryGames = null; _libraryLoad = null;
+        _libraryGames = null; _libraryLoad = null; _profileCard = null;
+    }
+
+    private XboxProfile? _profileCard;
+
+    private async Task<object?> LoadAccountAsync()
+    {
+        if (DesktopEnvironment.XboxUnavailable || !_xboxAccount.HasAccount) return new { signedIn = false };
+        var ct = _libraryAccount.Token;
+        try
+        {
+            var card = _profileCard;
+            if (card is null)
+            {
+                card = await (await _xboxAccount.LibraryAsync(ct)).ProfileAsync(ct);
+                ct.ThrowIfCancellationRequested();
+                _profileCard = card;
+            }
+            return new { signedIn = true, gamertag = card.Gamertag, gamerscore = card.Gamerscore, imageUrl = card.ImageUrl };
+        }
+        // The menu still works without a picture, for example while offline.
+        catch (Exception error) when (error is HttpRequestException or OperationCanceledException or JsonException or InvalidOperationException
+            or InvalidDataException or KeyNotFoundException)
+        {
+            XboxRemoteConnection.Trace($"Account: profile unavailable ({XboxLibraryClient.Reason(error)}).");
+            return new { signedIn = _xboxAccount.HasAccount };
+        }
     }
 
     private async Task<object?> LoadLibraryAsync(bool refresh)
