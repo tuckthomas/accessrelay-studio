@@ -9,6 +9,7 @@ export interface StudioUpdateStatus {
   version?: string;
   development?: boolean;
   localUpdating?: boolean;
+  available?: { commit: string; count: number } | null;
   paused?: boolean;
   commit?: string;
 }

@@ -89,6 +89,7 @@ internal static class Program
             await CatalogChecks.RunAsync(root);
             await CheckFeedAsync(root);
             await CheckLocalAsync(root);
+            await CheckLocalChangesAsync(root);
             CheckArchivePaths(root);
             TransactionChecks.Run(root);
         }
@@ -225,6 +226,50 @@ internal static class Program
         File.WriteAllText(Path.Combine(install, "current"), "");
         Require((await Run(true)).Contains("matches") && checks == 2, "A current installation requested a restart.");
         Console.WriteLine("PASS local publisher paths, busy session protection, idle restart approval and unchanged builds.");
+    }
+
+    private static async Task CheckLocalChangesAsync(string root)
+    {
+        string source = Directory.CreateDirectory(Path.Combine(root, "local checkout")).FullName;
+        string Git(params string[] arguments)
+        {
+            var start = new System.Diagnostics.ProcessStartInfo("git") { WorkingDirectory = source, RedirectStandardOutput = true };
+            foreach (string argument in (string[])["-c", "user.name=Test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false", .. arguments])
+                start.ArgumentList.Add(argument);
+            using var process = System.Diagnostics.Process.Start(start)!;
+            string output = process.StandardOutput.ReadToEnd();
+            process.WaitForExit();
+            Require(process.ExitCode == 0, "Could not prepare the test checkout.");
+            return output.Trim();
+        }
+        string Commit(string file)
+        {
+            string path = Path.Combine(source, file);
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.AppendAllText(path, "change\n");
+            Git("add", ".");
+            Git("commit", "-q", "-m", file);
+            return Git("rev-parse", "HEAD");
+        }
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        Task<StudioUpdateService.LocalChanges?> Find(string commit) => StudioUpdateService.FindLocalChangesAsync(source, commit, timeout.Token);
+        Git("init", "-q");
+        string first = Commit("src/app.cs");
+        Require(await Find(first) is null, "The installed commit was offered again.");
+        Commit("docs/note.md");
+        Commit("src/App/WindowsVerification/check.cs");
+        string tests = Commit("src/ui/App.test.tsx");
+        Require(await Find(first) is null, "Notes or tests alone were offered as an update.");
+        Commit("src/app.cs");
+        string last = Commit("tools/desktop/worker.cs");
+        Require(await Find(first) == new StudioUpdateService.LocalChanges(last, 2), "Newer local commits were not offered.");
+        Git("checkout", "-q", tests);
+        Require(await Find(last) is null, "An older checkout was offered.");
+        await Throws<IOException>(() => Find(new string('0', 40)));
+        await Throws<InvalidDataException>(() => Find("HEAD"));
+        // Git marks its objects read-only, which blocks removal of the test folder.
+        foreach (string file in Directory.GetFiles(source, "*", SearchOption.AllDirectories)) File.SetAttributes(file, FileAttributes.Normal);
+        Console.WriteLine("PASS local build notices ignore notes, tests and older checkouts.");
     }
 
     private static void CheckArchivePaths(string root)

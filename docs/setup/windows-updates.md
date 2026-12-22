@@ -13,6 +13,8 @@ Starting with **1.9.0-beta.54**, the Windows x64 app checks for [published relea
 
 If **Settings → Studio updates** shows **Local build**, save your work, stop active sessions and select **Update and restart Studio**. Studio checks the enrolled working folder on this PC, including staged edits, unstaged edits and new source files. It leaves Git and the update channel unchanged. It only restarts when files need replacing. If you start a session while the build runs, finish the session and try again.
 
+While idle, Studio also looks for newer app commits in that folder and shows a notice with the same button. It checks every few minutes without contacting GitHub. Uncommitted edits, notes and tests do not trigger the notice.
+
 If an add-on requires a newer runtime contract, update Studio first, then retry the add-on in **Add-Ons**. The local source folder must already contain support for that contract.
 
 ### First installation and recovery

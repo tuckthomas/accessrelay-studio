@@ -373,6 +373,29 @@ it('updates a local installation only on request and keeps the update button bus
   expect(button.hasAttribute('disabled')).toBe(false);
 });
 
+it('offers a newer local build on any page, explains a refusal, and stays dismissed until the next commit', async () => {
+  const commit = 'b'.repeat(40);
+  state.studioUpdate = { phase: 'local', commit: 'a'.repeat(40), message: 'Save your work first.' };
+  render(<App />);
+  await screen.findByRole('button', { name: 'Settings' });
+  expect(screen.queryByRole('button', { name: 'Update and restart Studio' })).toBeNull();
+  state.studioUpdate = { ...state.studioUpdate, available: { commit, count: 2 } };
+  emit({ type: 'snapshot', state });
+  expect(await screen.findByText(/newer Studio build is ready to install \(2 changes\)/)).toBeTruthy();
+  const requests = () => harness.command.mock.calls.filter(([m]) => m === 'app.updateLocalStudio').length;
+  expect(requests()).toBe(0);
+  fireEvent.click(screen.getByRole('button', { name: 'Update and restart Studio' }));
+  expect(requests()).toBe(1);
+  state.studioUpdate = { ...state.studioUpdate, message: 'Stop any active sessions before updating Studio.' };
+  emit({ type: 'snapshot', state });
+  expect(await screen.findByText('Stop any active sessions before updating Studio.')).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Later' }));
+  expect(screen.queryByRole('button', { name: 'Update and restart Studio' })).toBeNull();
+  state.studioUpdate = { ...state.studioUpdate, available: { commit: 'c'.repeat(40), count: 1 } };
+  emit({ type: 'snapshot', state });
+  expect(await screen.findByText(/ready to install \(1 change\)/)).toBeTruthy();
+});
+
 it('shows the installed commit for a development installation and pauses even a staged update', async () => {
   state.studioUpdate = { development: true, phase: 'ready', commit: '71da39839' + 'c'.repeat(31),
     version: 'bb43def62', message: 'Verified main build bb43def62 is ready.' };

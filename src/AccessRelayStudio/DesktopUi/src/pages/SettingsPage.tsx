@@ -73,6 +73,7 @@ export function SettingsPage({ state, command, openSwitchNavigation }: PageProps
         <KeyValueList items={[
           { label: 'Update channel', value: 'Local build' },
           { label: 'Installed commit', value: updates.commit?.slice(0, 9) || 'Local changes', mono: true },
+          ...(updates.available ? [{ label: 'Newer commit', value: updates.available.commit.slice(0, 9), mono: true }] : []),
         ]} />
         <StatusText live>{updates.message}</StatusText>
         <div className="row">

@@ -17,8 +17,11 @@ internal sealed class StudioUpdateService : IDisposable
     private readonly string? _commit;
     private string? _version, _pendingCommit;
     private bool _localUpdating;
+    private LocalChanges? _available;
+    internal sealed record LocalChanges(string Commit, int Count);
     internal bool Development => _development is not null;
     internal bool Paused { get; private set; }
+    internal bool Local => _phase == "local";
     internal static readonly TimeSpan DevelopmentInterval = TimeSpan.FromMinutes(3);
     internal bool Ready => _phase == "ready";
     internal bool Enabled => _phase is not ("disabled" or "local");
@@ -69,7 +72,8 @@ internal sealed class StudioUpdateService : IDisposable
     internal object State() => new
     {
         phase = _phase, message = _message, version = _version, development = Development,
-        commit = _commit, paused = Paused, localUpdating = _localUpdating
+        commit = _commit, paused = Paused, localUpdating = _localUpdating,
+        available = _available is null ? null : new { commit = _available.Commit, count = _available.Count }
     };
 
     internal void StartLocalUpdate(Func<bool> idle, CancellationToken token)
@@ -84,6 +88,63 @@ internal sealed class StudioUpdateService : IDisposable
     }
 
     private const string LocalBusy = "Save your work and stop any active sessions before updating Studio. Then try again.";
+
+    private async Task CheckLocalAsync(CancellationToken token)
+    {
+        if (_localUpdating || _commit is null) return;
+        var found = await FindLocalChangesAsync(DevelopmentChannel.LocalSource(_root), _commit, token);
+        if (_localUpdating || found == _available) return;
+        _available = found;
+        _changed();
+    }
+
+    /// <summary>Counts commits in the local checkout that would change the installed build. Never contacts a remote.</summary>
+    internal static async Task<LocalChanges?> FindLocalChangesAsync(string source, string installed, CancellationToken token)
+    {
+        if (!Path.IsPathFullyQualified(source) || !DevelopmentChannel.ValidCommit(installed))
+            throw new InvalidDataException("The local source folder or installed commit is invalid.");
+        string head = await GitAsync(source, token, "rev-parse", "--verify", "HEAD");
+        if (!DevelopmentChannel.ValidCommit(head)) throw new InvalidDataException("Cannot identify the Studio checkout.");
+        if (head == installed) return null;
+        // Notes, tests and verification tools are not part of the app.
+        string count = await GitAsync(source, token, "rev-list", "--count", $"{installed}..{head}", "--", "src", "tools/desktop",
+            ":(exclude,glob)**/*Verification/**", ":(exclude,glob)**/e2e/**", ":(exclude,glob)**/*.test.ts*", ":(exclude,glob)**/*.md");
+        return int.TryParse(count, out int changes) && changes > 0 ? new(head, changes) : null;
+    }
+
+    private static async Task<string> GitAsync(string source, CancellationToken token, params string[] arguments)
+    {
+        // The publisher uses Git from PATH too. Skip relative entries so the working folder cannot supply it.
+        string git = (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries)
+            .Select(folder => folder.Trim().Trim('"')).Where(Path.IsPathFullyQualified)
+            .Select(folder => Path.Combine(folder, "git.exe")).FirstOrDefault(File.Exists)
+            ?? throw new FileNotFoundException("Git is required to check for local builds.");
+        var start = new ProcessStartInfo(git)
+        {
+            WorkingDirectory = source, UseShellExecute = false, CreateNoWindow = true,
+            RedirectStandardOutput = true, RedirectStandardError = true
+        };
+        foreach (string argument in arguments) start.ArgumentList.Add(argument);
+        start.Environment["GIT_TERMINAL_PROMPT"] = "0";
+        start.Environment["GIT_OPTIONAL_LOCKS"] = "0";
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+        timeout.CancelAfter(TimeSpan.FromSeconds(20));
+        using var process = Process.Start(start) ?? throw new IOException("Could not start Git.");
+        try
+        {
+            var errors = process.StandardError.ReadToEndAsync(timeout.Token);
+            string output = await process.StandardOutput.ReadToEndAsync(timeout.Token);
+            await errors;
+            await process.WaitForExitAsync(timeout.Token);
+            if (process.ExitCode != 0) throw new IOException("Git could not read the local source folder.");
+            return output.Trim();
+        }
+        finally
+        {
+            try { if (!process.HasExited) process.Kill(); }
+            catch (Exception error) when (error is InvalidOperationException or System.ComponentModel.Win32Exception) { }
+        }
+    }
 
     internal static ProcessStartInfo LocalPublisher(string source, string install)
     {
@@ -169,7 +230,8 @@ internal sealed class StudioUpdateService : IDisposable
     internal void Failed(Exception error)
     {
         Trace.TraceInformation("Studio update check: {0}", error.GetType().Name);
-        if (Paused) return;
+        // A local build stays usable without the notice. The idle check tries again later.
+        if (Paused || Local) return;
         if (Development)
         {
             Set("retry", "Studio couldn’t check or verify a development build. Check your GitHub CLI sign-in. Studio will retry when idle.");
@@ -182,6 +244,7 @@ internal sealed class StudioUpdateService : IDisposable
 
     internal async Task CheckAsync(CancellationToken token)
     {
+        if (Local) { await CheckLocalAsync(token); return; }
         if (!Enabled || Paused || (Ready && !Development)) return;
         if (!Ready) Set("checking", Development ? "Checking main for a successful build…" : "Checking for Studio updates…");
         try

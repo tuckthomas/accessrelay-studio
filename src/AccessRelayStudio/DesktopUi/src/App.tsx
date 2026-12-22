@@ -115,6 +115,7 @@ export function App() {
   const [bootError, setBootError] = useState('');
   const [dismissedOffers, setDismissedOffers] = useState('');
   const [dismissedStudio, setDismissedStudio] = useState('');
+  const [localUpdateRequested, setLocalUpdateRequested] = useState('');
   const [closeRequested, setCloseRequested] = useState(false), [closing, setClosing] = useState(false);
   const navigate = useCallback((next: Page) => {
     if (next === page) return;
@@ -320,6 +321,8 @@ export function App() {
     <p>{bootError || 'Opening AccessRelay Studio…'}</p>
     {bootError && <Button variant="primary" onClick={() => void bootstrap()}>Try again</Button>}
   </div></main>;
+  // Settings already has this update button.
+  const localBuild = page !== 'settings' && state.studioUpdate?.phase === 'local' ? state.studioUpdate.available : null;
   const preparing = page !== 'dashboard' && state.preparedPage !== undefined && state.preparedPage !== page;
   const requestedPlugin = preparing ? undefined : page === 'training' ? state.vision?.selectedPluginId : page === 'gameAddon' ? activeGameAddon?.pluginId : undefined;
   return <GamePluginProvider descriptors={state.gamePlugins} requested={requestedPlugin}><AnnouncementContext.Provider value={announcement}><div className="app-shell">
@@ -397,6 +400,17 @@ export function App() {
           <div className="update-notice"><Notice tone="success"><div className="row">
             <span>{state.studioUpdate.message}</span>
             <Button onClick={() => setDismissedStudio(state.studioUpdate?.version ?? '')}>Dismiss</Button>
+          </div></Notice></div>}
+        {localBuild && localBuild.commit !== dismissedStudio &&
+          <div className="update-notice"><Notice><div className="row">
+            <span role="status">{state.studioUpdate?.localUpdating || localUpdateRequested === localBuild.commit
+              ? state.studioUpdate?.message
+              : `A newer Studio build is ready to install (${localBuild.count} ${localBuild.count === 1 ? 'change' : 'changes'}). Save your work first.`}</span>
+            <Button variant="primary" busy={state.studioUpdate?.localUpdating} onClick={() => {
+              setLocalUpdateRequested(localBuild.commit);
+              void invoke('app.updateLocalStudio').catch(() => {});
+            }}>Update and restart Studio</Button>
+            <Button onClick={() => setDismissedStudio(localBuild.commit)}>Later</Button>
           </div></Notice></div>}
         {page !== 'marketplace' && state.addOnUpdates && state.addOnUpdates.key !== dismissedOffers &&
           <div className="update-notice"><Notice><div className="row">

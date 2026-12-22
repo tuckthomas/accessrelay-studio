@@ -839,10 +839,10 @@ public sealed partial class DesktopWindow : Window
         }, _lifetime.Token);
         _addOnCheck.Start(TimeSpan.FromSeconds(5));
 
-        if (!_studioUpdates.Enabled) return;
+        if (!_studioUpdates.Enabled && !_studioUpdates.Local) return;
         _studioCheck = new IdleUpdateCheck(() => !_studioUpdates.Paused && IdleForUpdates(),
             _studioUpdates.CheckAsync, _studioUpdates.Failed, _lifetime.Token,
-            normalInterval: _studioUpdates.Development ? StudioUpdateService.DevelopmentInterval : null);
+            normalInterval: _studioUpdates.Development || _studioUpdates.Local ? StudioUpdateService.DevelopmentInterval : null);
         if (_studioUpdates.Paused) _studioCheck.SetSuspended(true);
         else _studioCheck.Start(TimeSpan.FromSeconds(10));
     }
