@@ -811,6 +811,15 @@ internal sealed class VisionSession : IDisposable
 
     internal void StopTraining() { lock (_gate) _recorder?.Stop(complete: true); }
 
+    /// <summary>Starts recording as soon as frames arrive and any previous recording has been saved.</summary>
+    internal async Task StartDiagnosticRecordingAsync(string parent, object context, CancellationToken cancellation)
+    {
+        await WaitForCaptureReadyAsync(cancellation).ConfigureAwait(false);
+        if (DiagnosticSnapshot is { IsRecording: false, IsFinalized: false })
+            await FinishDiagnosticRecordingAsync(cancellation).ConfigureAwait(false);
+        await Task.Run(() => StartDiagnosticRecording(parent, context), cancellation).ConfigureAwait(false);
+    }
+
     internal void StartDiagnosticRecording(string parent, object context)
     {
         var status = Status;

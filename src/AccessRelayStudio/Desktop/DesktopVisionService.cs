@@ -190,6 +190,8 @@ internal sealed partial class DesktopVisionService : IDesktopModule
         if (action == "trainingCancel") { _trainingJob.Cancel(); return null; }
         // Stop never waits behind model import, native pickers or startup waits.
         if (action == "diagnosticStop") { _session?.StopDiagnosticRecording(); return null; }
+        // Recording only observes the live session, so it never waits its turn behind another action.
+        if (action == "diagnosticStart") { await StartDiagnosticsAsync(_operation.Token); return null; }
         if (action == "armedSet" && !args.Flag("armed"))
         {
             if (_waitingToArm) CancelOperation();
@@ -522,17 +524,6 @@ internal sealed partial class DesktopVisionService : IDesktopModule
                 case "freeze": return await FreezeAsync(version, cancellation, args.Flag("nextShot"));
                 case "layoutSave": SaveLayout(args); await RefreshModelsAsync(); return null;
                 case "recordStart": return await RecordAsync(version, cancellation);
-                case "diagnosticStart":
-                {
-                    var session = _session ?? throw new InvalidOperationException("Start the preview before recording diagnostics.");
-                    await session.WaitForCaptureReadyAsync(cancellation);
-                    string destination = DesktopEnvironment.DataDirectory("VisionDiagnostics")
-                        ?? Path.Combine(AppContext.BaseDirectory, "Diagnostics", "VisionRecordings");
-                    var context = new { pluginId = _plugin?.Id, profile = _profile?.ExportProfile(), source = SelectedSourceTitle };
-                    await Task.Run(() => session.StartDiagnosticRecording(destination, context), cancellation);
-                    _notice = session.DiagnosticSnapshot?.Message ?? "Recording diagnostics.";
-                    return null;
-                }
                 case "openDiagnosticFolder":
                 {
                     string folder = _session?.DiagnosticSnapshot?.DirectoryPath ?? "";
@@ -567,6 +558,20 @@ internal sealed partial class DesktopVisionService : IDesktopModule
             if (action == "freeze") _session?.SetPreviewEnabled(PresentPreview);
             Interlocked.Exchange(ref _busy, 0);
         }
+    }
+
+    private async Task StartDiagnosticsAsync(CancellationToken cancellation)
+    {
+        // Another action may be starting or restarting the session.
+        long began = Stopwatch.GetTimestamp();
+        while (_session?.Status.Running != true && Volatile.Read(ref _busy) != 0 && Stopwatch.GetElapsedTime(began).TotalSeconds < 10)
+            await Task.Delay(25, cancellation);
+        var session = _session ?? throw new InvalidOperationException("Start the preview before recording diagnostics.");
+        string destination = DesktopEnvironment.DataDirectory("VisionDiagnostics")
+            ?? Path.Combine(AppContext.BaseDirectory, "Diagnostics", "VisionRecordings");
+        var context = new { pluginId = _plugin?.Id, profile = _profile?.ExportProfile(), source = SelectedSourceTitle };
+        await session.StartDiagnosticRecordingAsync(destination, context, cancellation);
+        _notice = session.DiagnosticSnapshot?.Message ?? "Recording diagnostics.";
     }
 
     private async Task ApplyPlayerControlAsync(string controlId, JsonElement value, int version, CancellationToken cancellation)

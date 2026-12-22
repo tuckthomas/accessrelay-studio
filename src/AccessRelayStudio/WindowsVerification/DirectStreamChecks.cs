@@ -188,6 +188,20 @@ internal static class DirectStreamChecks
             using var json = JsonDocument.Parse(File.ReadAllText(manifest));
             Check(json.RootElement.GetProperty("context").GetProperty("captureTimeBasis").GetString() == CapturePipelineSnapshot.DecoderReceipt &&
                 json.RootElement.GetProperty("storedFrames").GetInt32() == 1, "Direct recording lost its pixels or clock provenance.");
+            // A still picture must not block recording, and a new recording waits for the last one to save.
+            Wait(() => vision.Status.SourceStale, "The unchanged picture was not reported as stale.");
+            var stale = vision.StartDiagnosticRecordingAsync(recordings, new { source = "Still picture" }, timeout.Token);
+            stale.GetAwaiter().GetResult();
+            string saved = vision.DiagnosticSnapshot!.DirectoryPath;
+            track.Frame(8, 4, 80);
+            Wait(() => vision.DiagnosticSnapshot?.ObservedFrames >= 1, "Recording did not continue after a still picture.");
+            vision.StopDiagnosticRecording();
+            vision.StartDiagnosticRecordingAsync(recordings, new { source = "Immediate next recording" }, timeout.Token).GetAwaiter().GetResult();
+            Check(vision.DiagnosticSnapshot is { IsRecording: true } next && next.DirectoryPath != saved,
+                "Recording again right after stopping was refused.");
+            using (var first = JsonDocument.Parse(File.ReadAllText(Path.Combine(saved, "diagnostic.json"))))
+                Check(first.RootElement.GetProperty("finalized").GetBoolean(), "Recording again cut the previous recording short.");
+            vision.FinishDiagnosticRecordingAsync(timeout.Token).GetAwaiter().GetResult();
             CheckCalibratedArm(recordings);
         }
         finally { if (Directory.Exists(recordings)) Directory.Delete(recordings, true); }
