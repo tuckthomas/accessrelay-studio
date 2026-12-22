@@ -7,6 +7,8 @@ async function waitPageReady(page: Page) {
     null,
     { timeout: 10000 },
   ).catch(() => {});
+  // Pages load on demand. The audit reports a missing heading if it never appears.
+  await page.locator('main.app-main h1').first().waitFor({ timeout: 10000 }).catch(() => {});
   await page.waitForTimeout(150);
 }
 
@@ -54,8 +56,10 @@ async function auditCurrentView(page: Page, label: string) {
       problems.push('Missing .topbar-actions');
     } else {
       const topButtons = [...topbarActions.querySelectorAll('button')].filter(isVisible);
-      if (topButtons.length !== 1) {
-        problems.push(`Expected exactly 1 topbar button (theme toggle), found ${topButtons.length}`);
+      // The component gallery has no media player button.
+      const expected = new URLSearchParams(location.search).get('surface') === 'gallery' ? 1 : 2;
+      if (topButtons.length !== expected || !topbarActions.querySelector('.theme-toggle')) {
+        problems.push(`Expected ${expected === 1 ? 'only the theme toggle' : 'the media player button and theme toggle'} in the topbar, found ${topButtons.length} buttons`);
       }
       if (topbarActions.querySelector('.badge')) {
         problems.push('Found .badge inside .topbar-actions');
@@ -186,7 +190,7 @@ test('audits all Studio pages and tabs in light mode (1440x900)', async ({ page 
   await page.goto('/');
   await waitPageReady(page);
 
-  const navPages = ['Dashboard', 'Controller', 'Capture', 'Model Training', 'Voice', 'Add-Ons', 'Settings'];
+  const navPages = ['Dashboard', 'Controller', 'Capture', 'Model Training', 'Voice', 'Plugins', 'Marketplace', 'Settings'];
   for (const name of navPages) {
     await page.getByRole('button', { name, exact: true }).click();
     await waitPageReady(page);
@@ -230,7 +234,7 @@ test('audits key pages and gallery in dark mode (1440x900)', async ({ page }) =>
   await page.getByRole('button', { name: 'Switch to dark mode' }).click();
   await waitPageReady(page);
 
-  for (const name of ['Dashboard', 'Controller', 'Voice', 'Add-Ons']) {
+  for (const name of ['Dashboard', 'Controller', 'Voice', 'Plugins', 'Marketplace']) {
     await page.getByRole('button', { name, exact: true }).click();
     await waitPageReady(page);
     await auditCurrentView(page, `dark:${name}`);
@@ -251,7 +255,7 @@ test('audits narrow viewport (1000x800) with zero overflow', async ({ page }) =>
   await page.goto('/');
   await waitPageReady(page);
 
-  for (const name of ['Dashboard', 'Controller', 'Voice', 'Add-Ons']) {
+  for (const name of ['Dashboard', 'Controller', 'Voice', 'Plugins', 'Marketplace']) {
     await page.getByRole('button', { name, exact: true }).click();
     await waitPageReady(page);
     await auditCurrentView(page, `narrow:${name}`);
@@ -284,7 +288,7 @@ test('audits forced-colors mode on Dashboard, Voice, and gallery', async ({ page
   expect(errors).toEqual([]);
 });
 
-test('audits mixed Dashboard Controls states and populated Add-Ons cards', async ({ page }) => {
+test('audits mixed Dashboard Controls states and populated Marketplace cards', async ({ page }) => {
   const errors: string[] = [];
   page.on('console', msg => { if (msg.type() === 'error') errors.push(msg.text()); });
   page.on('pageerror', err => errors.push(String(err)));
@@ -439,9 +443,9 @@ test('audits mixed Dashboard Controls states and populated Add-Ons cards', async
       await page.getByRole('button', { name: 'Switch to dark mode' }).click();
       await waitPageReady(page);
     }
-    await page.getByRole('button', { name: 'Add-Ons', exact: true }).click();
+    await page.getByRole('button', { name: 'Marketplace', exact: true }).click();
     await waitPageReady(page);
-    await auditCurrentView(page, `${theme}:Add-Ons:populated`);
+    await auditCurrentView(page, `${theme}:Marketplace:populated`);
 
     const cardCheck = await page.evaluate(() => {
       const main = document.querySelector('main.app-main')!;
@@ -471,7 +475,7 @@ test('audits mixed Dashboard Controls states and populated Add-Ons cards', async
 
     expect(cardCheck.hasPluginRuntime, 'Plugin runtime clutter must be removed').toBe(false);
     expect(cardCheck.hasVisionAddonLabel, 'Vision add-on tag must be removed').toBe(false);
-    expect(cardCheck.detailsCount, 'Add-Ons cards should have zero <details> boxes').toBe(0);
+    expect(cardCheck.detailsCount, 'Marketplace cards should have zero <details> boxes').toBe(0);
     expect(cardCheck.rowAlignmentDelta, 'Meta text and Source button must align vertically').not.toBeNull();
     expect(cardCheck.rowAlignmentDelta!).toBeLessThanOrEqual(4);
     expect(cardCheck.footerBg === 'rgba(0, 0, 0, 0)' || cardCheck.footerBg === cardCheck.cardBg,
