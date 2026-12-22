@@ -11,6 +11,7 @@ export function DashboardPage({ state, status, command, navigate, onStopAll }: {
   const profile = state.controller?.activeProfile;
   const [pending, setPending] = useState<Record<Feature, Pending>>({ controller: null, vision: null, voice: null });
   const operations = useRef({ controller: 0, vision: 0, voice: 0 });
+  const openingXbox = useRef(false);
   const [monitorBusy, setMonitorBusy] = useState(false);
   const monitorEnabled = state.settings?.resourceMonitoringEnabled !== false;
   const resources = useRef<HTMLDivElement>(null);
@@ -77,7 +78,9 @@ export function DashboardPage({ state, status, command, navigate, onStopAll }: {
     || !!controller.training || !!recording || !!savingClip || !!vision.busy;
   const unavailable = {
     controller: controller.training ? 'Finish the training clip before connecting output.'
-      : !controller.connected ? 'Connect a gamepad in Controller.' : xbox?.direct ? (xbox.connected ? '' : 'Connect your Xbox in Capture.') : !state.controller?.driverAvailable ? 'Install the output driver in Settings.' : '',
+      : !controller.connected ? 'Connect a gamepad in Controller.' : xbox?.direct ? (xbox.connected ? ''
+        : xbox.closing ? 'Waiting for the Xbox player to close.'
+        : xbox.discovering || pending.vision === 'start' ? 'Waiting for your Xbox to connect.' : '') : !state.controller?.driverAvailable ? 'Install the output driver in Settings.' : '',
     vision: vision.stopping || savingClip || xbox?.closing ? 'Waiting for capture and player shutdown to finish.'
       : vision.busy ? 'Capture setup is busy.'
       : xbox?.direct
@@ -105,6 +108,16 @@ export function DashboardPage({ state, status, command, navigate, onStopAll }: {
           if (xbox?.connected) await command('vision.xboxDisconnect');
         }
       } else {
+        if (feature === 'controller' && start && xbox?.direct && !xbox.connected) {
+          // Controller output is part of the Xbox stream, so the player has to open first.
+          openingXbox.current = true;
+          try { await command('vision.xboxConnect'); }
+          finally { if (operations.current.controller === operation) openingXbox.current = false; }
+          if (operations.current.controller !== operation) return;
+        } else if (feature === 'controller' && !start && openingXbox.current) {
+          openingXbox.current = false;
+          await command('vision.xboxCancel');
+        }
         const method = feature === 'controller' ? 'controller.' + (start ? 'scriptsSet' : 'outputStop')
           : feature + '.' + (start ? 'start' : 'stop');
         await command(method, feature === 'controller' && start ? { enabled: true } : undefined);
@@ -121,6 +134,9 @@ export function DashboardPage({ state, status, command, navigate, onStopAll }: {
     finally { setMonitorBusy(false); }
   }
   const stopAll = () => {
+    operations.current.controller++;
+    openingXbox.current = false;
+    setPending(value => ({ ...value, controller: null }));
     if (onStopAll) { onStopAll(); return; }
     window.dispatchEvent(new Event('accessrelay-stop-all'));
     void command('app.stopAll').catch(() => {});
@@ -128,7 +144,9 @@ export function DashboardPage({ state, status, command, navigate, onStopAll }: {
 
   const rows: { id: Feature; label: string; icon: string; detail: string }[] = [
     { id: 'controller', label: 'Controller', icon: 'gamepad', detail: runningState.controller
-      ? controller.deviceName || 'Virtual controller connected' : engaged.controller ? 'Connecting output…' : unavailable.controller || (profile?.name ? `${profile.name} · Output is off` : 'Output is off') },
+      ? controller.deviceName || 'Virtual controller connected' : engaged.controller ? 'Connecting output…' : unavailable.controller || (xbox?.direct && !xbox.connected
+        ? (xbox.signedIn ? 'Controller detected. Connect also opens your Xbox.' : 'Controller detected. Sign in to Xbox in Capture first.')
+        : profile?.name ? `${profile.name} · Output is off` : 'Output is off') },
     { id: 'vision', label: 'Capture', icon: 'camera', detail: recording ? 'Recording a training clip'
       : visionRunning ? 'Capture is running'
       : xbox?.connected ? 'Xbox Remote Play is open'
@@ -149,12 +167,11 @@ export function DashboardPage({ state, status, command, navigate, onStopAll }: {
       <div className="session-list">{rows.map(row => {
         const needsGamepad = row.id === 'controller' && !engaged.controller && !controller.training && !controller.connected;
         const needsDriver = row.id === 'controller' && !engaged.controller && !controller.training && controller.connected && !xbox?.direct && !state.controller?.driverAvailable;
-        const needsControllerXbox = row.id === 'controller' && !engaged.controller && !controller.training && controller.connected && !!xbox?.direct && !xbox.connected;
         const needsCaptureSetup = row.id === 'vision' && !engaged.vision && !captureBusy && !!unavailable.vision;
         const needsVoiceSetup = row.id === 'voice' && !engaged.voice && !voiceBusy && !!unavailable.voice;
         const blocked = !engaged[row.id] && !!unavailable[row.id];
         const isPlay = row.id === 'vision' && !pending[row.id] && !startingState.vision && !runningState.vision && !blocked;
-        const actionLabel = pending[row.id] === 'stop' ? 'Stopping…' : startingState[row.id] ? 'Cancel' : runningState[row.id] ? 'On' : blocked ? 'Unavailable' : isPlay ? 'Play' : 'Off';
+        const actionLabel = pending[row.id] === 'stop' ? 'Stopping…' : startingState[row.id] ? 'Cancel' : runningState[row.id] ? 'On' : blocked ? 'Unavailable' : isPlay ? 'Play' : row.id === 'controller' ? 'Connect' : 'Off';
         const controlName = row.id === 'controller' ? 'Controller output' : row.id === 'vision' ? 'Capture' : 'Voice processing';
         return <div className="session-item" key={row.id}>
           <div className="session-item-top">
@@ -170,20 +187,15 @@ export function DashboardPage({ state, status, command, navigate, onStopAll }: {
           </div>
           <p className="session-item-detail" id={'dashboard-' + row.id + '-detail'}>{row.detail}</p>
           {needsGamepad ? (
-            <Button variant="secondary" className="session-power" aria-describedby={'dashboard-' + row.id + '-detail'}
+            <Button variant="secondary" className="session-power" aria-label="Controller: Setup"
+              aria-describedby={'dashboard-' + row.id + '-detail'}
               onClick={() => navigate('controller')}>
-              <Icon name="gamepad" size={16} />Connect controller
+              <Icon name="gamepad" size={16} />Setup
             </Button>
           ) : needsDriver ? (
             <Button variant="secondary" className="session-power" aria-describedby={'dashboard-' + row.id + '-detail'}
               onClick={() => navigate('settings')}>
               <Icon name="settings" size={16} />Set up driver
-            </Button>
-          ) : needsControllerXbox ? (
-            <Button variant="secondary" className="session-power" aria-label="Controller: Setup"
-              aria-describedby={'dashboard-' + row.id + '-detail'}
-              onClick={() => navigate('vision')}>
-              <Icon name="gamepad" size={16} />Setup
             </Button>
           ) : needsCaptureSetup ? (
             <Button variant="secondary" className="session-power" aria-label="Capture: Setup"
@@ -202,7 +214,7 @@ export function DashboardPage({ state, status, command, navigate, onStopAll }: {
               aria-label={`${controlName}: ${actionLabel}`}
               aria-describedby={'dashboard-' + row.id + '-detail'}
               disabled={pending[row.id] === 'stop' || blocked} onClick={() => void toggle(row.id)}>
-              {pending[row.id] ? <Icon name="loader" size={16} className="spin" /> : !blocked && <Icon name={isPlay ? 'play' : 'power'} size={16} />}
+              {pending[row.id] ? <Icon name="loader" size={16} className="spin" /> : !blocked && <Icon name={isPlay ? 'play' : actionLabel === 'Connect' ? 'gamepad' : 'power'} size={16} />}
               {actionLabel}
             </Button>
           )}

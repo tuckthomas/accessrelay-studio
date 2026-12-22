@@ -312,7 +312,7 @@ test('audits mixed Dashboard Controls states and populated Add-Ons cards', async
 
   await page.evaluate(async () => {
     const { previewState, desktop } = await import('/src/api.ts');
-    // Controller = Connect controller (enabled), Capture = On (green), Voice = Setup (enabled)
+    // Controller = Setup (enabled), Capture = On (green), Voice = Setup (enabled)
     previewState.controller.status = { ...previewState.controller.status, connected: false, outputActive: false };
     previewState.vision.status = { ...previewState.vision.status, session: { running: true } };
     previewState.voice.prepared = true;
@@ -331,7 +331,7 @@ test('audits mixed Dashboard Controls states and populated Add-Ons cards', async
 
   await page.evaluate(async () => {
     const { previewState, desktop } = await import('/src/api.ts');
-    // Controller = Connect controller (enabled), Capture = On (green), Voice = Off (enabled navy)
+    // Controller = Setup (enabled), Capture = On (green), Voice = Off (enabled navy)
     previewState.controller.status = { ...previewState.controller.status, connected: false, outputActive: false };
     previewState.vision.status = { ...previewState.vision.status, session: { running: true } };
     previewState.voice.prepared = false;
@@ -425,7 +425,7 @@ test('audits mixed Dashboard Controls states and populated Add-Ons cards', async
   expect(dashboardCheck.resourcesRect).not.toBeNull();
   expect(Math.abs(dashboardCheck.controlsRect!.left - dashboardCheck.resourcesRect!.left), 'Outer cards must align left').toBeLessThanOrEqual(1);
   expect(Math.abs(dashboardCheck.controlsRect!.right - dashboardCheck.resourcesRect!.right), 'Outer cards must align right').toBeLessThanOrEqual(1);
-  await expect(page.getByRole('button', { name: 'Connect controller', exact: true })).toBeEnabled();
+  await expect(page.getByRole('button', { name: 'Controller: Setup', exact: true })).toBeEnabled();
   expect(new Set(dashboardCheck.offColors).size, 'All Off buttons must share one color').toBeLessThanOrEqual(1);
   expect(dashboardCheck.offColors.length).toBeGreaterThanOrEqual(1);
   expect(dashboardCheck.disabledLabels).toEqual([]);

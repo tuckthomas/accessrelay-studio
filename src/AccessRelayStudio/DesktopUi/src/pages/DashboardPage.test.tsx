@@ -64,10 +64,10 @@ describe('dashboard controls and resource use', () => {
   it('opens without starting features and removes the requested filler', () => {
     const props = fixture(); render(<DashboardPage {...props} />);
     expect(props.command).not.toHaveBeenCalled();
-    expect(screen.getByRole('button', { name: 'Controller output: Off' }).getAttribute('data-state')).toBe('off');
+    expect(screen.getByRole('button', { name: 'Controller output: Connect' }).getAttribute('data-state')).toBe('off');
     expect(screen.getByRole('button', { name: 'Capture: Play' }).getAttribute('data-state')).toBe('off');
     expect(screen.getByRole('button', { name: 'Voice processing: Off' }).getAttribute('data-state')).toBe('off');
-    expect(screen.getByRole('button', { name: 'Controller output: Off' }).getAttribute('aria-pressed')).toBe('false');
+    expect(screen.getByRole('button', { name: 'Controller output: Connect' }).getAttribute('aria-pressed')).toBe('false');
     expect(screen.getByRole('button', { name: 'Capture: Play' }).getAttribute('aria-pressed')).toBe('false');
     expect(screen.getByRole('button', { name: 'Voice processing: Off' }).getAttribute('aria-pressed')).toBe('false');
     expect(screen.queryByRole('button', { name: 'Stop All' })).toBeNull();
@@ -146,7 +146,7 @@ describe('dashboard controls and resource use', () => {
   it('offers enabled Setup navigation buttons instead of Unavailable when devices or sources are missing', () => {
     const props = fixture(); props.status.controller.connected = false; props.status.vision.selectedSourceId = ''; props.state.voice.devices.microphones = [];
     render(<DashboardPage {...props} />);
-    const connect = screen.getByRole('button', { name: 'Connect controller' }) as HTMLButtonElement;
+    const connect = screen.getByRole('button', { name: 'Controller: Setup' }) as HTMLButtonElement;
     const captureSetup = screen.getByRole('button', { name: 'Capture: Setup' }) as HTMLButtonElement;
     const voiceSetup = screen.getByRole('button', { name: 'Voice: Setup' }) as HTMLButtonElement;
     expect(connect.disabled).toBe(false);
@@ -161,6 +161,54 @@ describe('dashboard controls and resource use', () => {
     expect(screen.getByText('Connect a gamepad in Controller.')).toBeTruthy();
     expect(screen.getByText('Choose a gameplay window in Capture.')).toBeTruthy();
     expect(screen.getByText('Choose a microphone in Voice.')).toBeTruthy();
+  });
+  describe('with a controller plugged in and Xbox Remote Play closed', () => {
+    const closedXbox = { direct: true, signedIn: true, hasSavedConsole: true, connected: false, discovering: false };
+    const connectButton = () => screen.getByRole('button', { name: 'Controller output: Connect' }) as HTMLButtonElement;
+
+    it('opens the Xbox and then connects the controller without leaving the Dashboard', async () => {
+      const props = fixture(); props.status.vision = { xbox: closedXbox };
+      let opened!: () => void;
+      props.command.mockImplementation((method: string) => method === 'vision.xboxConnect'
+        ? new Promise<void>(resolve => { opened = resolve; }) : Promise.resolve(null));
+      render(<DashboardPage {...props} />);
+      expect(screen.queryByRole('button', { name: 'Controller: Setup' })).toBeNull();
+      fireEvent.click(connectButton());
+      expect(props.command.mock.calls).toEqual([['vision.xboxConnect']]);
+      await act(async () => { opened(); });
+      expect(props.command.mock.calls).toEqual([['vision.xboxConnect'], ['controller.scriptsSet', { enabled: true }]]);
+      expect(props.navigate).not.toHaveBeenCalled();
+    });
+    it('does not connect the controller after a cancelled or failed Xbox connection', async () => {
+      const props = fixture(); props.status.vision = { xbox: closedXbox };
+      let opened!: () => void;
+      props.command.mockImplementation((method: string) => method === 'vision.xboxConnect'
+        ? new Promise<void>(resolve => { opened = resolve; }) : Promise.resolve(null));
+      render(<DashboardPage {...props} />);
+      fireEvent.click(connectButton());
+      fireEvent.click(screen.getByRole('button', { name: 'Controller output: Cancel' }));
+      await waitFor(() => expect(props.command).toHaveBeenCalledWith('vision.xboxCancel'));
+      await act(async () => { opened(); });
+      props.command.mockRejectedValue(new Error('Xbox could not be reached.'));
+      await act(async () => { fireEvent.click(connectButton()); });
+      expect(connectButton().disabled).toBe(false);
+      expect(props.command).not.toHaveBeenCalledWith('controller.scriptsSet', expect.anything());
+    });
+    it('waits while the Xbox is already opening or closing', () => {
+      const props = fixture();
+      const view = render(<DashboardPage {...props} />);
+      for (const change of [{ closing: true }, { discovering: true }]) {
+        props.status.vision = { xbox: { ...closedXbox, ...change } };
+        view.rerender(<DashboardPage {...props} />);
+        expect((screen.getByRole('button', { name: 'Controller output: Unavailable' }) as HTMLButtonElement).disabled).toBe(true);
+      }
+    });
+    it('connects straight away when the Xbox is already open', async () => {
+      const props = fixture(); props.status.vision = { xbox: { ...closedXbox, connected: true } };
+      render(<DashboardPage {...props} />);
+      await act(async () => { fireEvent.click(connectButton()); });
+      expect(props.command.mock.calls).toEqual([['controller.scriptsSet', { enabled: true }]]);
+    });
   });
   it('keeps Unavailable disabled when Capture or Voice is genuinely busy', () => {
     const props = fixture();
