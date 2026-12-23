@@ -104,6 +104,24 @@ try {
     (Lock-StudioHost $held 300).Dispose()
     Write-Host 'Verified closing both windows, waiting for a full exit and reopening once.'
 
+    $pipe = 'AccessRelay.Test.' + [guid]::NewGuid().ToString('N')
+    if (Request-StudioAddOnUpdate 1 demo 1.0.0 abc 300 $pipe) { throw 'A Studio without the add-on pipe answered.' }
+    $studio = Start-ThreadJob -ArgumentList $pipe {
+        param($name)
+        $server = [IO.Pipes.NamedPipeServerStream]::new($name, 'InOut')
+        try {
+            $server.WaitForConnection()
+            $request = [IO.StreamReader]::new($server).ReadLine() | ConvertFrom-Json
+            $answer = @{ state = 'updated'; message = "$($request.id) $($request.version) $($request.manifestSha256)" } | ConvertTo-Json -Compress
+            $server.Write([Text.Encoding]::UTF8.GetBytes($answer + "`n"))
+            [void]$server.ReadByte()
+        } finally { $server.Dispose() }
+    }
+    $reply = Request-StudioAddOnUpdate 1 demo 1.0.0 abc 10000 $pipe
+    Receive-Job $studio -Wait -AutoRemoveJob
+    if ($reply.state -ne 'updated' -or $reply.message -ne 'demo 1.0.0 abc') { throw 'The add-on request was lost.' }
+    Write-Host 'Verified asking an open Studio to switch add-ons, and an older Studio that cannot.'
+
     $library = Join-Path $install 'App.dll'
     $extra = Join-Path $install 'Added.dll'
     [void][IO.Directory]::CreateDirectory((Join-Path $install 'DesktopUi/assets'))

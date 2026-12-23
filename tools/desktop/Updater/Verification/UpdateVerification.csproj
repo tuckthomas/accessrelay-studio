@@ -12,7 +12,7 @@
   <ItemGroup>
     <ProjectReference Include="$(Studio).Engine/AccessRelayStudio.Engine.csproj" />
     <Compile Include="$(Studio)/Updates/*.cs;$(Studio)/Desktop/IdleUpdateCheck.cs;$(Studio)/Desktop/StudioUpdateService.cs" />
-    <Compile Include="$(Studio)/Desktop/DesktopMarketplaceService.cs;$(Studio)/Desktop/DesktopProtocol.cs" />
+    <Compile Include="$(Studio)/Desktop/DesktopMarketplaceService.cs;$(Studio)/Desktop/DesktopProtocol.cs;$(Studio)/Desktop/LocalAddOnUpdates.cs" />
     <Compile Include="../InstallTransaction.cs" />
     <None Include="../../../../scripts/StudioLocal.ps1" Link="StudioLocal.ps1" CopyToOutputDirectory="PreserveNewest" />
     <None Include="$(Studio)/Verification/Fixtures/switch-pack/**/*" Link="Fixture/%(RecursiveDir)%(FileName)%(Extension)" CopyToOutputDirectory="PreserveNewest" />

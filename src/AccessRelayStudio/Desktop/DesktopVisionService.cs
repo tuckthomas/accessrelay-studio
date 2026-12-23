@@ -94,13 +94,17 @@ internal sealed partial class DesktopVisionService : IDesktopModule
         selectedModelId = _models.FirstOrDefault(m => m.ManifestPath == _settings.ModelManifestPath) is { } selected ? ModelId(selected) : ""
     };
 
+    // Installing never changes the implementation in use. Move to the active one once nothing runs on it.
+    internal void AdoptInstalledPlugin()
+    {
+        if (_plugin is null || AssistantBusy || _session?.Status.Running == true) return;
+        var installed = _plugins().FirstOrDefault(item => item.Id == _plugin.Id);
+        if (!ReferenceEquals(installed, _plugin)) { _plugin = installed; _version++; LoadSettings(); }
+    }
+
     public object GetState()
     {
-        if (_plugin is not null && !AssistantBusy && _session?.Status.Running != true)
-        {
-            var installed = _plugins().FirstOrDefault(item => item.Id == _plugin.Id);
-            if (!ReferenceEquals(installed, _plugin)) { _plugin = installed; _version++; LoadSettings(); }
-        }
+        AdoptInstalledPlugin();
         if (_profile is null && _settingsProfile != _activeProfile().Id) LoadSettings();
         var selectedModel = _models.FirstOrDefault(m => m.ManifestPath == _settings.ModelManifestPath);
         return new

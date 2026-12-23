@@ -80,13 +80,16 @@ internal static class Program
             finally { Directory.Delete(install, recursive: true); }
             return;
         }
-        if (args.Length != 0) throw new ArgumentException("Unexpected verification arguments.");
+        bool localAddOnsOnly = args is ["--local-add-ons"];
+        if (args.Length != 0 && !localAddOnsOnly) throw new ArgumentException("Unexpected verification arguments.");
         string root = Directory.CreateTempSubdirectory("AccessRelay-Updates-").FullName;
         try
         {
+            if (localAddOnsOnly) { await LocalAddOnChecks.RunAsync(root); return; }
             CheckSchedule();
             await DevelopmentChecks.RunAsync(root);
             await CatalogChecks.RunAsync(root);
+            await LocalAddOnChecks.RunAsync(root);
             await CheckFeedAsync(root);
             await CheckLocalAsync(root);
             await CheckLocalChangesAsync(root);

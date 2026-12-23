@@ -322,6 +322,23 @@ function Confirm-StudioRestart([string]$Pipe, [int]$ProcessId) {
     } finally { $client.Dispose() }
 }
 
+# Asks an open Studio to switch to an add-on build already in InstalledPacks. Returns its reply, or
+# nothing when this Studio is too old to switch while open.
+function Request-StudioAddOnUpdate([int]$ProcessId, [string]$Id, [string]$Version, [string]$ManifestSha256,
+    [int]$ConnectMs = 10000, [string]$Pipe = "AccessRelayStudio.AddOns.$ProcessId") {
+    $client = [IO.Pipes.NamedPipeClientStream]::new('.', $Pipe, 'InOut', 'Asynchronous')
+    try {
+        try { $client.Connect($ConnectMs) } catch [TimeoutException] { return }
+        $line = @{ id = $Id; version = $Version; manifestSha256 = $ManifestSha256 } | ConvertTo-Json -Compress
+        $bytes = [Text.Encoding]::UTF8.GetBytes($line + "`n")
+        $null = $client.WriteAsync($bytes, 0, $bytes.Length).WaitAsync([TimeSpan]::FromSeconds(10)).GetAwaiter().GetResult()
+        $reader = [IO.StreamReader]::new($client)
+        $reply = $reader.ReadLineAsync().WaitAsync([TimeSpan]::FromSeconds(120)).GetAwaiter().GetResult()
+        if (!$reply) { throw 'Studio closed before it answered.' }
+        $reply | ConvertFrom-Json
+    } finally { $client.Dispose() }
+}
+
 function Install-StudioPayload([string]$Install, [string]$Stage, [string]$Work, $Payload, [scriptblock]$Verify, [string]$RestartPipe) {
     # Prepare replacements on the target volume before asking the app to close.
     $names = @($Payload.Changes.Keys | Sort-Object {

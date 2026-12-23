@@ -73,6 +73,7 @@ public sealed partial class DesktopWindow : Window
     private int _pageRequest;
     private IdleUpdateCheck? _addOnCheck, _studioCheck;
     private StudioUpdateService? _studioUpdates;
+    private LocalAddOnUpdates? _localAddOns;
 
     public DesktopWindow()
     {
@@ -170,6 +171,8 @@ public sealed partial class DesktopWindow : Window
     {
         DesktopRoot.Loaded -= DesktopLoaded;
         if (_closing) return;
+        if (!DesktopEnvironment.IsVerification)
+            _ = LocalAddOnPipe.RunAsync(LocalAddOnPipe.NameFor(Environment.ProcessId), ApplyLocalAddOnAsync, _lifetime.Token);
         // WinUI raises Loaded inside a protected layout pass. Browser creation
         // can pump messages, so leave that pass before initializing either shell.
         if (!DispatcherQueue.TryEnqueue(async () =>
@@ -824,6 +827,29 @@ public sealed partial class DesktopWindow : Window
         if (_closing || _runtime?.HasOutput == true || _vision?.Player.Connected == true)
             throw new InvalidOperationException("Stop playback and controller output before updating add-ons.");
         _vision?.RequirePluginIdle();
+    }
+
+    // Called from the pipe worker. Services and extension factories belong to the window thread.
+    private Task<LocalAddOnReply> ApplyLocalAddOnAsync(LocalAddOnRequest request)
+    {
+        var reply = new TaskCompletionSource<LocalAddOnReply>(TaskCreationOptions.RunContinuationsAsynchronously);
+        if (!DispatcherQueue.TryEnqueue(async () =>
+        {
+            try
+            {
+                if (_startup is { } startup) await startup.Task;
+                if (_closing || _controller is not { } controller || _gamePlugins is not { } plugins)
+                { reply.TrySetResult(new("failed", "Studio is not ready to update add-ons.")); return; }
+                _localAddOns ??= new(DesktopEnvironment.GamePackDirectory, controller, plugins, () =>
+                {
+                    RequireMarketplaceIdle();
+                    if (_hasUnsavedChanges) throw new InvalidOperationException("Save or discard your changes in Studio.");
+                }, () => { _vision?.AdoptInstalledPlugin(); PublishSnapshot(); }, _lifetime.Token);
+                reply.TrySetResult(await _localAddOns.ApplyAsync(request));
+            }
+            catch (Exception error) { reply.TrySetResult(new("failed", error.Message)); }
+        })) reply.TrySetResult(new("failed", "Studio is closing."));
+        return reply.Task;
     }
 
     private bool IsPlaying() => _vision!.Player.Connected || _vision.HasActiveGameRecording || _vision.Capturing || _runtime?.HasOutput == true || _voice?.BusyForUpdates == true;
