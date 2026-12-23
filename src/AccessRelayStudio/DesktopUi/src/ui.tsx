@@ -81,9 +81,9 @@ export function Button({ variant = 'secondary', busy = false, active, children, 
 export function NavItem({ label, icon, active, collapsed, onClick }: {
   label: string; icon: string; active: boolean; collapsed: boolean; onClick: () => void;
 }) {
-  return <button type="button" data-slot="nav-item" className={'nav-item' + (active ? ' active' : '')} onClick={onClick}
+  return <button type="button" data-slot="nav-item" className={'button nav-item' + (active ? ' active' : '')} onClick={onClick}
     aria-label={label} aria-current={active ? 'page' : undefined} title={collapsed ? label : undefined}>
-    <Icon name={icon} size={21} /><span>{label}</span>{active && <span className="nav-active-mark" aria-hidden="true" />}
+    <span className="button-light" aria-hidden="true" /><Icon name={icon} size={21} /><span>{label}</span>
   </button>;
 }
 export function SelectableCard({ selected = false, disabled = false, role, className = '', onClick, children, ...props }:

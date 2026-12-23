@@ -19,6 +19,7 @@
   `1280px`, `1080px`, `880px`, `640px`.
 - Button look: `.button` in `styles.css` is a raised key (solid face, darker edge below, pressed in while On),
   after VoxPassport's `RaisedButton`. A variant sets only `--button-fill`, `--button-line` and `--button-ink`.
+  `NavItem` is the same key: the open page is navy, pressed in and lit.
   Bare icon buttons, workspace tabs and inline links stay flat.
 - Button semantics:
   - `primary` / `secondary` / `ghost` / `danger` / `dismiss` express action priority only.

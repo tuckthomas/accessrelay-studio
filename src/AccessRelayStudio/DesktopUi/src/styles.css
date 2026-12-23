@@ -125,25 +125,6 @@ option { background: var(--surface-raised); }
   color: var(--muted);
 }
 .primary-nav { display: flex; flex-direction: column; gap: var(--space-3); }
-.nav-item {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  padding: var(--space-3) var(--space-4);
-  text-align: left;
-  border: 1px solid transparent;
-  border-radius: var(--radius-md);
-  background: transparent;
-  color: var(--muted);
-  font-weight: var(--weight-medium);
-  min-height: 48px;
-  width: 100%;
-  transition: background .15s, color .15s;
-}
-.nav-item:hover, .nav-item:not(.active):focus-visible { background: var(--hover); color: var(--navy); }
-.nav-item.active { background: var(--nav-active); color: var(--nav-active-text); border-color: var(--nav-active); box-shadow: var(--shadow-sm); }
-.nav-item.active svg { color: var(--mint); }
-.nav-active-mark { margin-left: auto; width: 6px; height: 6px; border-radius: var(--radius-pill); background: var(--mint); flex-shrink: 0; }
 .sidebar-bottom { display: flex; flex-direction: column; gap: var(--space-3); margin-top: auto; padding-top: var(--space-6); }
 
 .app-content { display: flex; flex-direction: column; min-height: 0; min-width: 0; overflow: hidden; }
@@ -337,8 +318,26 @@ option { background: var(--surface-raised); }
   box-shadow: 0 1px 0 var(--button-edge), 0 3px 6px color-mix(in srgb, var(--button-edge) 34%, transparent);
 }
 .button-light { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; background: color-mix(in srgb, var(--button-fill) 40%, black); box-shadow: inset 0 1px 2px black; }
-.button[data-state="on"] > .button-light { background: white; box-shadow: 0 0 5px 2px white, 0 0 12px 4px color-mix(in srgb, white 60%, transparent); }
+:is(.button[data-state="on"], .nav-item.active) > .button-light { background: white; box-shadow: 0 0 5px 2px white, 0 0 12px 4px color-mix(in srgb, white 60%, transparent); }
 .button:disabled > .button-light { background: var(--button-ink); box-shadow: none; opacity: .5; }
+
+/* Sidebar pages are the same keys, after VoxPassport's RaisedNavLink: the open page is navy, pressed in and lit. */
+.button.nav-item {
+  width: 100%;
+  min-height: 44px;
+  justify-content: flex-start;
+  padding: var(--space-2) var(--space-3);
+  text-align: left;
+  white-space: normal;
+}
+.button.nav-item.active {
+  --button-fill: var(--nav-active);
+  --button-line: color-mix(in srgb, var(--button-fill) 82%, white);
+  --button-ink: var(--nav-active-text);
+  transform: translateY(3px);
+  box-shadow: 0 1px 0 var(--button-edge), 0 3px 6px color-mix(in srgb, var(--button-edge) 34%, transparent);
+}
+.nav-item.active svg { color: var(--mint); }
 
 /* Bare icons, workspace tabs and inline links stay flat, as VoxPassport's icon buttons do. */
 .button-dismiss,
@@ -1361,8 +1360,8 @@ html[data-surface="gameplay"], html[data-surface="gameplay"] body, html[data-sur
   .app-shell { grid-template-columns: 82px minmax(0, 1fr); }
   .sidebar { padding: var(--space-5) var(--space-2) var(--space-4); }
   .brand { padding: 0 var(--space-2) var(--space-6); }
-  .brand-name, .nav-item > span:not(.nav-active-mark), .nav-active-mark { display: none !important; }
-  .nav-item { padding: var(--space-3); justify-content: center; }
+  .brand-name, .nav-item > span { display: none !important; }
+  .button.nav-item { justify-content: center; }
   .section-header { align-items: flex-start; }
   .voice-route-card { display: flex; flex-direction: column; }
 }
