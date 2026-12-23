@@ -118,9 +118,11 @@ internal sealed class ControllerIsolationPolicy
 {
     // If Studio's own input stops this soon after hiding, hiding is the likely cause.
     internal const long TrialMs = 10_000, LostMs = 2000;
+    // Output stops for a moment when it moves between the PC and a console.
+    internal const long StopMs = 5000;
     private string? _hidden;
     private long _hiddenAt;
-    private long? _absentSince;
+    private long? _absentSince, _stoppedSince;
     private bool _paused;
 
     /// <summary>True after hiding was undone because Studio stopped receiving the controller.</summary>
@@ -129,6 +131,9 @@ internal sealed class ControllerIsolationPolicy
     /// <param name="controller">Identifies the connected controller and its connection, or null while it is away.</param>
     public IsolationStep Observe(bool enabled, bool running, string? controller, long nowMs)
     {
+        if (running) _stoppedSince = null;
+        else _stoppedSince ??= nowMs;
+        if (enabled && nowMs - _stoppedSince < StopMs) return IsolationStep.None;
         if (!enabled || !running)
         {
             _paused = false;

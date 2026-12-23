@@ -9,7 +9,7 @@ The signed upstream installer and license are bundled in `Package/`.
 
 **Hide it from other apps while started**, on the Controller page, hides whichever
 controller Studio is using, by cable or Bluetooth. It is off by default and needs the
-HidHide driver. Hiding starts with controller output and ends when output stops or
+HidHide driver. Hiding starts with controller output and ends five seconds after output stops, or when
 Studio closes. Studio records its additions in `hidden-controller.restore` in the
 profile folder and removes only those, so the next start undoes a crashed session.
 If Studio stops receiving the controller within ten seconds of hiding it, the

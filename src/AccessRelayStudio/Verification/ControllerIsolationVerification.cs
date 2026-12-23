@@ -74,19 +74,22 @@ internal static class ControllerIsolationVerification
         Equal(IsolationStep.None, policy.Observe(true, true, null, 20_000)); Equal(IsolationStep.None, policy.Observe(true, true, null, 40_000));
         Equal(IsolationStep.None, policy.Observe(true, true, "a", 41_000));
         Equal(IsolationStep.Hide, policy.Observe(true, true, "b", 42_000));
-        Equal(IsolationStep.Release, policy.Observe(true, false, "b", 43_000)); Equal(IsolationStep.None, policy.Observe(true, false, "b", 43_250));
+        // Output that moves to another destination keeps the controller hidden. Output that stops does not.
+        Equal(IsolationStep.None, policy.Observe(true, false, "b", 43_000)); Equal(IsolationStep.None, policy.Observe(true, true, "b", 46_000));
+        Equal(IsolationStep.None, policy.Observe(true, false, "b", 47_000)); Equal(IsolationStep.None, policy.Observe(true, false, "b", 51_999));
+        Equal(IsolationStep.Release, policy.Observe(true, false, "b", 52_000)); Equal(IsolationStep.None, policy.Observe(true, false, "b", 52_250));
 
         // Input that vanishes right after hiding is given back, and not hidden again until the next start.
-        Equal(IsolationStep.Hide, policy.Observe(true, true, "b", 50_000));
-        Equal(IsolationStep.None, policy.Observe(true, true, null, 51_000));
-        Equal(IsolationStep.Release, policy.Observe(true, true, null, 53_000)); Check(policy.LostInput);
-        Equal(IsolationStep.None, policy.Observe(true, true, "b", 54_000)); Check(policy.LostInput);
-        Equal(IsolationStep.None, policy.Observe(true, false, "b", 55_000));
-        Equal(IsolationStep.Hide, policy.Observe(true, true, "b", 56_000)); Check(!policy.LostInput);
+        Equal(IsolationStep.Hide, policy.Observe(true, true, "b", 60_000));
+        Equal(IsolationStep.None, policy.Observe(true, true, null, 61_000));
+        Equal(IsolationStep.Release, policy.Observe(true, true, null, 63_000)); Check(policy.LostInput);
+        Equal(IsolationStep.None, policy.Observe(true, true, "b", 64_000)); Check(policy.LostInput);
+        Equal(IsolationStep.None, policy.Observe(true, false, "b", 65_000)); Equal(IsolationStep.None, policy.Observe(true, false, "b", 70_000));
+        Equal(IsolationStep.Hide, policy.Observe(true, true, "b", 71_000)); Check(!policy.LostInput);
         policy.Failed();
-        Equal(IsolationStep.None, policy.Observe(true, true, "b", 57_000));
-        Equal(IsolationStep.None, policy.Observe(false, true, "b", 58_000));
-        Equal(IsolationStep.Hide, policy.Observe(true, true, "b", 59_000)); Equal(IsolationStep.Release, policy.Observe(false, true, "b", 60_000));
+        Equal(IsolationStep.None, policy.Observe(true, true, "b", 72_000));
+        Equal(IsolationStep.None, policy.Observe(false, true, "b", 73_000));
+        Equal(IsolationStep.Hide, policy.Observe(true, true, "b", 74_000)); Equal(IsolationStep.Release, policy.Observe(false, true, "b", 75_000));
     }
 
     private sealed class FakeDriver : IIsolationDriver
