@@ -899,6 +899,8 @@ option { background: var(--surface-raised); }
 .capture-counter { font-size: 36px; font-variant-numeric: tabular-nums; letter-spacing: -0.02em; font-weight: var(--weight-semibold); }
 .capture-unit { font-size: var(--text-lg); }
 .checkbox-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-3); }
+.pack-moves { display: grid; gap: var(--space-2); margin: 0; padding: 0; list-style: none; }
+.pack-move { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-4); align-items: center; min-height: var(--control-height); }
 .check-row { display: flex; align-items: center; gap: var(--space-2); cursor: pointer; font-size: var(--text-sm); min-height: 36px; }
 .check-row input { margin: 0; }
 
@@ -1324,7 +1326,7 @@ html[data-surface="gameplay"], html[data-surface="gameplay"] body, html[data-sur
 }
 
 @media (max-width: 640px) {
-  .form-grid, .checkbox-grid, .binding-grid, .sticky-controls, .input-pair,
+  .form-grid, .pack-move, .checkbox-grid, .binding-grid, .sticky-controls, .input-pair,
   .ui-metric-cols-2, .ui-metric-cols-3, .ui-metric-cols-4, .resource-host-values,
   .addons-games-grid, .voice-tuning, .voice-equalizer, .voice-trim-fields { grid-template-columns: minmax(0, 1fr); }
   .app-shell { grid-template-columns: 68px minmax(0, 1fr); }

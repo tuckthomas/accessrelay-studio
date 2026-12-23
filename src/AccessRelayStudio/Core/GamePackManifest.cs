@@ -67,6 +67,8 @@ public sealed record GamePackManifest
     public ImmutableArray<GamePackBinding> Bindings { get; init; } = [];
     public ImmutableArray<GamePackTuning> Tuning { get; init; } = [];
     public ImmutableArray<GamePackPreset> Presets { get; init; } = [];
+    /// <summary>A pack of standalone Lua moves, with or without a game. Trainers and implementation plugins have their own screens.</summary>
+    internal bool HasMoves => Runtime is null && ControllerTrainer is null && TrainingAdapter == "none" && Assets.Any(asset => asset.Kind == GamePackAssetKind.Lua);
     internal static bool Identifier(string? value, int maximum) => !string.IsNullOrWhiteSpace(value) && value.Length <= maximum
         && value[0] is >= 'a' and <= 'z' or >= '0' and <= '9'
         && value.All(c => c is >= 'a' and <= 'z' or >= '0' and <= '9' or '-' or '_' or '.');

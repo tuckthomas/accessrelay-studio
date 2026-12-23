@@ -10,8 +10,8 @@ import { LuaEditor } from './controller/LuaEditor';
 import { InputResponse } from './controller/InputResponse';
 import { AccessibilityTab } from './controller/AccessibilityTab';
 
-export function ControllerPage({ state, status, command }: PageProps) {
-  const [tab, setTab] = useState('mapping');
+export function ControllerPage({ state, status, command, initialPackId }: PageProps & { initialPackId?: string }) {
+  const [tab, setTab] = useState(initialPackId ? 'packs' : 'mapping');
   const [editScriptId, setEditScriptId] = useState<string | undefined>();
   const [profileAction, setProfileAction] = useState('');
   const [profileName, setProfileName] = useState('');
@@ -124,7 +124,7 @@ export function ControllerPage({ state, status, command }: PageProps) {
       ]}
     />
 
-    {tab === 'packs' && <GamePacks state={state} status={live} command={command} />}
+    {tab === 'packs' && <GamePacks state={state} status={live} command={command} initialPackId={initialPackId} />}
     {tab === 'mapping' && <MappingEditor state={state} status={live} command={command} openScript={id => transition(() => { setEditScriptId(id); setTab('lua'); })} />}
     {tab === 'lua' && <LuaEditor state={state} status={live} command={command} initialId={editScriptId} />}
     {tab === 'input' && <InputResponse state={state} status={live} command={command} />}

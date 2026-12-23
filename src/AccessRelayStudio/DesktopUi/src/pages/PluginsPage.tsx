@@ -32,11 +32,11 @@ export function PluginsPage({
   marketplace?: { entries?: MarketplaceEntry[] };
   installedPlugins?: { id: string; name?: string }[];
   gameDescriptors?: { id: string; packageId?: string; version?: string; coverUrl?: string | null }[];
-  controllerPacks?: { key: string; manifest?: { id?: string; name?: string; version?: string; description?: string; gameId?: string; controllerTrainer?: unknown } }[];
+  controllerPacks?: { key: string; moves?: unknown[]; manifest?: { id?: string; name?: string; version?: string; description?: string; gameId?: string; controllerTrainer?: unknown } }[];
   runningPluginId?: string;
   openGameAddon?: (addon: { gameId: string; pluginId: string; title: string; coverUrl?: string | null }) => Promise<any>;
   openTraining?: (pluginId: string) => Promise<any>;
-  openControllerPacks?: () => void;
+  openControllerPacks?: (packId?: string) => void;
   openMarketplace: () => void;
 }) {
   const [busy, setBusy] = useState('');
@@ -79,6 +79,14 @@ export function PluginsPage({
       author: '',
     });
   }
+  for (const { manifest, moves } of controllerPacks) {
+    if (!manifest?.gameId || !manifest.id || !moves?.length || installedEntries.some(entry => entry.id === manifest.id)) continue;
+    installedEntries.push({
+      id: manifest.id, gameId: manifest.gameId, name: manifest.name || manifest.id, kind: 'script', version: manifest.version || '',
+      installed: true, installedVersion: manifest.version, localOnly: true, description: manifest.description || 'Installed on this PC', author: '',
+    });
+  }
+  const hasMoves = (entry: MarketplaceEntry) => !!openControllerPacks && controllerPacks.some(pack => pack.manifest?.id === entry.id && !!pack.moves?.length);
 
   const gameGroups: { gameId: string; entries: MarketplaceEntry[] }[] = [];
   const groupIndex = new Map<string, number>();
@@ -178,6 +186,7 @@ export function PluginsPage({
                             {isRunning && <Badge tone="mint">Running</Badge>}
                             {hasUpdate && !isRunning && <Badge tone="warning">Update available</Badge>}
                           </div>
+                          {hasMoves(entry) && <Button onClick={() => openControllerPacks?.(entry.id)}><Icon name="gamepad" size={17} />Set up moves</Button>}
                         </div>
                       );
                     })}
@@ -226,8 +235,12 @@ export function PluginsPage({
                       <Button variant="primary" disabled={!!busy} busy={busy === `${entry.id}:training`} onClick={() => void launchTraining(entry)}>
                         <Icon name="book" size={17} />Open training
                       </Button>
+                    ) : hasMoves(entry) ? (
+                      <Button variant="primary" onClick={() => openControllerPacks?.(entry.id)}>
+                        <Icon name="gamepad" size={17} />Set up moves
+                      </Button>
                     ) : entry.kind === 'controller-profile' && openControllerPacks ? (
-                      <Button variant="primary" onClick={openControllerPacks}>
+                      <Button variant="primary" onClick={() => openControllerPacks(entry.id)}>
                         <Icon name="gamepad" size={17} />Open in Controller
                       </Button>
                     ) : entry.updateAvailable ? (
@@ -252,7 +265,7 @@ export function PluginsPage({
                   </div>
                   {openControllerPacks && (
                     <div className="marketplace-item-actions">
-                      <Button variant="primary" onClick={openControllerPacks}>
+                      <Button variant="primary" onClick={() => openControllerPacks(pack.manifest?.id)}>
                         <Icon name="gamepad" size={17} />Open in Controller
                       </Button>
                     </div>

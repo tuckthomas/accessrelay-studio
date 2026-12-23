@@ -302,7 +302,7 @@ internal static class InputSchedulingVerification
         // Disconnecting mid-script releases everything and cannot open a shot.
         Check(Play(both, arbiter, default, 38, connected: false) == default && !both.Status.IsActive && arbiter.Status.ShotToken == 0,
             "Disconnecting during a script left controls held.");
-        // With assistance off, the shoot button is an ordinary control and scripts keep running.
+        // With assistance off, the shot input is an ordinary control and scripts keep running.
         var (manual, off) = Start(button);
         off.SetArmed(false);
         Play(manual, off, move, 20); Play(manual, off, shoot, 22);

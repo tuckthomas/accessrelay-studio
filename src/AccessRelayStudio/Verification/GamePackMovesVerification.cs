@@ -40,6 +40,10 @@ internal static class GamePackMovesVerification
         Equal(new ScriptBinding(ScriptKind.Lua, Consume: true, LuaScriptId: cross.Id), added.Bindings[ControlId.LargeLeft]);
         Equal(40d, cross.Tuning["flick-ms"]); Equal(Flick, cross.Source);
         Equal("moves pack · Between legs", Move(added, "scripts/between-legs.lua").Name);
+        Equal(true, pack.Manifest.HasMoves); Equal("Cross", GamePackMoves.List(pack)[0].Label);
+        Equal(false, (pack.Manifest with { TrainingAdapter = "other" }).HasMoves);
+        Equal(false, (pack.Manifest with { Runtime = new("a", "b", "c", "d", "e") }).HasMoves);
+        Equal(false, (pack.Manifest with { Assets = [] }).HasMoves);
         Equal(true, pack.AddMoves(profile with { ScriptsEnabled = true }, [new("scripts/cross.lua")], Defaults).ScriptsEnabled);
     }
 

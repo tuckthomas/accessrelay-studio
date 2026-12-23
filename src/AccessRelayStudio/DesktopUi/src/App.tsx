@@ -127,6 +127,10 @@ export function App() {
     preloadPage(next);
     if (hasUnsavedChanges()) setPendingPage({ page: next }); else setPage(next);
   }, [page]);
+  // Set just before opening Controller on one pack, and forgotten on leaving it.
+  const [controllerPack, setControllerPack] = useState<string | undefined>();
+  const openControllerPacks = (packId?: string) => { setControllerPack(packId); navigate('controller'); };
+  useEffect(() => { if (page !== 'controller') setControllerPack(undefined); }, [page]);
   useEffect(() => {
     if (page !== 'gameAddon') setLastMainPage(page);
   }, [page]);
@@ -445,7 +449,8 @@ export function App() {
         </Notice> : <p role="status">Opening {currentLabel}…</p> : <>
         {page === 'dashboard' && <DashboardPage state={state} status={{ controller: controllerStatus, voice: voiceStatus, vision: visionStatus, system: status.system || state.system }}
           command={invoke} navigate={navigate} onStopAll={() => void stopAll()} />}
-        {page === 'controller' && <ControllerPage state={{ ...state.controller, directXbox: (status.vision?.xbox ?? state.vision?.xbox)?.direct }} status={controllerStatus} command={controllerCommand} />}
+        {page === 'controller' && <ControllerPage state={{ ...state.controller, directXbox: (status.vision?.xbox ?? state.vision?.xbox)?.direct }} status={controllerStatus} command={controllerCommand}
+          initialPackId={controllerPack} />}
         {page === 'vision' && <VisionPage state={state.vision || {}} status={visionStatus} command={visionCommand} mode="live" captureWindow={captureWindow}
           openRecordingSettings={() => { setSettingsTab('recording'); navigate('settings'); }} />}
         {page === 'training' && <div className="page-stack">
@@ -465,9 +470,10 @@ export function App() {
             if (state.vision?.selectedPluginId !== pluginId) await visionCommand('pluginSelect', { id: pluginId });
             navigate('training');
           }}
-          openControllerPacks={() => navigate('controller')}
+          openControllerPacks={openControllerPacks}
           openMarketplace={() => navigate('marketplace')} />}
         {page === 'marketplace' && <MarketplacePage state={state.marketplace || {}} installedPlugins={state.vision?.plugins || []} gameDescriptors={state.gamePlugins || []} command={marketplaceCommand}
+          controllerPacks={state.controller?.gamePacks || []} openControllerPacks={openControllerPacks}
           openGameAddon={addon => openPluginTab(addon)}
           openTraining={async pluginId => {
             if (state.vision?.selectedPluginId !== pluginId) await visionCommand('pluginSelect', { id: pluginId });

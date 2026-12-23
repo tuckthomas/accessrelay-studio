@@ -3,12 +3,16 @@ using System.Collections.Immutable;
 namespace AccessRelayStudio.Core;
 
 internal sealed record GamePackMove(string Path, ControlId? Control = null);
+internal sealed record GamePackMoveOption(string Path, string Label);
 internal sealed record GamePackMoveUpdate(StudioProfile Profile, int Updated, int KeptEdited, int KeptMissing);
 
 /// <summary>Adds a pack's Lua files to a profile the player already uses. Each copy records where it came from,
 /// so it keeps working without the pack and can be tuned or updated later. Edited copies are never replaced.</summary>
 internal static class GamePackMoves
 {
+    internal static ImmutableArray<GamePackMoveOption> List(GamePackDefinition pack) =>
+        [.. pack.Manifest.Assets.Where(asset => asset.Kind == GamePackAssetKind.Lua).Select(asset => new GamePackMoveOption(asset.Path, Label(asset.Path)))];
+
     internal static StudioProfile AddMoves(this GamePackDefinition pack, StudioProfile profile, IReadOnlyList<GamePackMove> moves,
         IReadOnlyDictionary<string, double> tuning)
     {

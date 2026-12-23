@@ -1,14 +1,16 @@
 import { useEffect, useMemo, useState } from 'react';
 import { ControllerTrainer } from './ControllerTrainer';
+import { PackMoves, addedMoves } from './PackMoves';
 import {
   Button, Card, DirtyFormFooter, DiscardDialog, Disclosure, EmptyState, Field, Notice,
   Select, SelectOption, Slider, StatusText, hasUnsavedChanges, type PageProps,
 } from './ui';
 import { useDraftSettings } from './hooks/useDraftSettings';
 
-export function GamePacks({ state, status, command }: PageProps) {
+export function GamePacks({ state, status, command, initialPackId }: PageProps & { initialPackId?: string }) {
   const packs: any[] = state.gamePacks || [];
-  const preferred = packs.find(item => item.manifest.controllerTrainer && item.manifest.id === state.activeProfile?.gamePack?.id)
+  const preferred = packs.find(item => initialPackId && item.manifest.id === initialPackId)
+    || packs.find(item => item.manifest.controllerTrainer && item.manifest.id === state.activeProfile?.gamePack?.id)
     || packs.find(item => item.manifest.id === state.activeProfile?.gamePack?.id && item.manifest.version === state.activeProfile?.gamePack?.version)
     || packs.find(item => item.manifest.controllerTrainer) || packs[0];
   const [key, setKey] = useState(preferred?.key || '');
@@ -17,9 +19,12 @@ export function GamePacks({ state, status, command }: PageProps) {
   const manifest = pack?.manifest;
   const current = state.activeProfile?.gamePack;
   const matches = !!manifest && current?.id === manifest.id && current?.version === manifest.version && current?.manifestSha256 === pack.manifestSha256;
+  const moves = addedMoves(state.activeProfile, manifest?.id);
+  // Moves in one profile share their pack's tuning. Moves from another version keep theirs until they are updated.
+  const moveTuning = moves.find(script => script.origin.manifestSha256 === pack?.manifestSha256)?.origin.tuning;
   const saved = useMemo<Record<string, number>>(
-    () => matches ? current.tuning : Object.fromEntries((manifest?.tuning || []).map((control: any) => [control.id, control.default])),
-    [matches, current?.tuning, manifest?.tuning],
+    () => matches ? current.tuning : moveTuning ?? Object.fromEntries((manifest?.tuning || []).map((control: any) => [control.id, control.default])),
+    [matches, current?.tuning, moveTuning, manifest?.tuning],
   );
   const { draft: values, setDraft: setValues, dirty, reset, markSaved } = useDraftSettings(saved, { resetKey: `${key}:${state.activeProfile?.id}` });
   const [busy, setBusy] = useState('');
@@ -35,13 +40,14 @@ export function GamePacks({ state, status, command }: PageProps) {
     try {
       const result = await command(action, args);
       setMessage(result?.message || 'Game pack updated.');
-      if (action === 'packTune') markSaved(values);
-    } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+      if (action === 'packTune' || action === 'packTuneMoves' || action === 'packAddMoves') markSaved(values);
+      return true;
+    } catch (e) { setError(e instanceof Error ? e.message : String(e)); return false; }
     finally { setBusy(''); }
   };
 
   return <div className="page-stack">
-    <Card title="Controller packs" description="Optional game-specific Lua mappings and tuning. Create a separate controller profile so existing mappings remain available.">
+    <Card title="Controller packs" description="Optional game-specific Lua scripts, mappings and tuning. Add moves to this controller profile, or create a separate one from a pack.">
       <div className="stack">
         <p className="subtle">Import packs only from sources you trust. Packs can contain Lua scripts and ONNX models, never native plugins. Importing activates nothing.</p>
         <div className="row">
@@ -64,7 +70,7 @@ export function GamePacks({ state, status, command }: PageProps) {
             {manifest && (
               <>
                 <p>{manifest.description}</p>
-                <StatusText>License: {manifest.license}. {manifest.assets.length} declared resources. {matches ? 'This controller profile is linked to this pack and version.' : 'Creates a new controller profile with scripts off.'}</StatusText>
+                <StatusText>License: {manifest.license}. {manifest.assets.length} declared resources. {matches ? 'This controller profile is linked to this pack and version.' : pack.moves?.length ? '' : 'Creates a new controller profile with scripts off.'}</StatusText>
                 {!!manifest.presets?.length && (
                   <Field label="Tuning preset">
                     <Select value="" disabled={locked} onValueChange={selectionValue => {
@@ -95,21 +101,24 @@ export function GamePacks({ state, status, command }: PageProps) {
                     </Field>
                   ))}
                 </div>
+                {!!pack.moves?.length && <PackMoves key={`${key}:${state.activeProfile?.id}`} pack={pack} profile={state.activeProfile} controls={state.controls || []}
+                  added={moves} locked={locked} busy={busy} onUpdate={() => void execute('packUpdateMoves', { key })}
+                  onAdd={chosen => execute('packAddMoves', { key, moves: chosen, values })} />}
                 <DirtyFormFooter
                   dirty={dirty}
-                  busy={busy === 'packTune'}
-                  disabled={locked || !matches}
+                  busy={busy === 'packTune' || busy === 'packTuneMoves'}
+                  disabled={locked || !(matches || moveTuning)}
                   saveLabel="Save pack tuning"
                   discardLabel="Discard edits"
                   error={error}
                   message={message}
-                  extraActions={
+                  extraActions={(!pack.moves?.length || !!manifest.bindings?.length) &&
                     <Button variant="primary" disabled={locked || (matches && !!manifest.controllerTrainer)} onClick={() => void execute('packCreateSetup', { key, values })}>
                       Create profile from pack
                     </Button>
                   }
                   onDiscard={() => { reset(); setError(''); setMessage(''); }}
-                  onSave={() => void execute('packTune', { key, values })}
+                  onSave={() => void execute(matches ? 'packTune' : 'packTuneMoves', { key, values })}
                 />
                 {(pack.models || []).length > 0 && (
                   <div className="row">

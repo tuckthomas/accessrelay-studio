@@ -30,3 +30,27 @@ test('pack tuning renders a declared schema, creates a separate setup and pauses
   await page.getByRole('tab', { name: 'Plugins', exact: true }).click();
   await expect(page.getByLabel('Press duration', { exact: true })).toHaveValue('200');
 });
+
+test('pack moves join the current controller profile from a chosen pack', async ({ page }, testInfo) => {
+  await page.goto('/');
+  await page.evaluate(async () => {
+    const { previewState, desktop } = await import('/src/api.ts');
+    const sha = 'a'.repeat(64);
+    previewState.controller.gamePacks = [{ key: 'moves@1', manifestSha256: sha, models: [],
+      moves: ['Cross', 'Half spin', 'Hop', 'Step'].map(label => ({ path: `scripts/${label}.lua`, label })), manifest: {
+        id: 'moves', version: '1', name: 'Synthetic moves', description: 'Synthetic preview only.', license: '0BSD', gameId: 'example', assets: [], bindings: [], presets: [],
+        tuning: [{ id: 'flick-ms', label: 'Flick length', kind: 'range', minimum: 20, maximum: 200, step: 5, default: 60, choices: [] }] } }];
+    const profile = previewState.controller.activeProfile;
+    profile.luaScripts = [['Hop', false], ['Step', true]].map(([label, edited]) => ({ id: label, name: label,
+      origin: { packId: 'moves', version: '0', manifestSha256: 'b'.repeat(64), path: `scripts/${label}.lua`, edited, tuning: { 'flick-ms': 60 } } }));
+    Object.assign(profile.bindings.find((item: any) => item.control === 'largeLeft'), { script: 'lua', luaScriptId: 'Hop' });
+    await desktop.command('app.page', { page: 'dashboard' });
+  });
+  await page.getByRole('button', { name: 'Plugins', exact: true }).click();
+  await page.getByRole('button', { name: 'Set up moves', exact: true }).click();
+  await expect(page.getByText('In this profile · Large left paddle', { exact: true })).toBeVisible();
+  await page.getByRole('checkbox', { name: 'Cross', exact: true }).check();
+  await selectOption(page.getByRole('combobox', { name: 'Button for Cross', exact: true }), 'largeRight');
+  await expect(page.getByRole('button', { name: 'Add moves', exact: true })).toBeEnabled();
+  await page.screenshot({ path: testInfo.outputPath('moves.png'), fullPage: true });
+});
