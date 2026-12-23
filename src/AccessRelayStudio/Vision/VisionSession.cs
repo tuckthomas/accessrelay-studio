@@ -136,12 +136,12 @@ internal sealed class VisionSession : IDisposable
     }
     internal VisionPreview? TakePreview() { lock (_gate) { var value = _preview; _preview = null; return value; } }
 
-    internal async Task WaitForArmReadinessAsync(CancellationToken cancellation)
+    internal async Task WaitForArmReadinessAsync(CancellationToken cancellation, double maximumSeconds = 3)
     {
         long started = Stopwatch.GetTimestamp();
         var status = Status;
         while (!status.CanArm && status.Running && !status.ModelLoadFailed && !status.CaptureFailed &&
-            Stopwatch.GetElapsedTime(started).TotalSeconds < 3)
+            Stopwatch.GetElapsedTime(started).TotalSeconds < maximumSeconds)
         {
             if (TrainingSnapshot is { HasTake: true, IsFinalized: false })
                 throw new InvalidOperationException("Finish saving the training clip before enabling assistance.");

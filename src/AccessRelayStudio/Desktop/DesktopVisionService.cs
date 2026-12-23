@@ -35,7 +35,7 @@ internal sealed partial class DesktopVisionService : IDesktopModule
     private string _selectedSourceId = "", _lastObservedSourceId = "";
     private VisionModelLibraryEntry[] _models = [];
     private string[] _modelErrors = [];
-    private bool _modelScanComplete, _visible, _disposed, _waitingToArm, _tryRestoreWindowSource = true;
+    private bool _modelScanComplete, _visible, _disposed, _waitingToArm, _resumeAssistance, _tryRestoreWindowSource = true;
     private VisionSession? _session;
     private PreviewImage? _preview;
     private FrozenImage? _frozen;
@@ -205,8 +205,11 @@ internal sealed partial class DesktopVisionService : IDesktopModule
         if (action == "libraryLoad") return await LoadLibraryAsync(args.Flag("refresh"));
         if (action == "libraryPlay") return await PlayFromLibraryAsync(args.Text("id"), args.Flag("replace"));
         if (action == "diagnosticStart") { await StartDiagnosticsAsync(args, _operation.Token); return null; }
-        if (action == "armedSet" && !args.Flag("armed"))
+        // Pausing never waits behind a profile change that is about to turn assistance back on.
+        if ((action == "armedSet" && !args.Flag("armed")) ||
+            (action == "playerControlSet" && args.Text("controlId") == "assistance" && !args.Flag("value")))
         {
+            _resumeAssistance = false;
             if (_waitingToArm) CancelOperation();
             _runtime()?.SetVisionArmed(false);
             _notice = "Live assistance is off.";
@@ -345,7 +348,11 @@ internal sealed partial class DesktopVisionService : IDesktopModule
                     {
                         // A rejected draft stays open. Restore the previous preview
                         // without hiding the original validation error.
-                        if (resume) ResumeAfterSave(version, resumeModel, cancellation, saved: false);
+                        if (resume)
+                        {
+                            ResumeAfterSave(version, resumeModel, cancellation, saved: false);
+                            await ResumeAssistanceAsync(cancellation);
+                        }
                         throw;
                     }
                     SelectProfile(profile.Id); ClearPreview(); _calibration = null;
@@ -353,7 +360,11 @@ internal sealed partial class DesktopVisionService : IDesktopModule
                     int selectedVersion = _version;
                     _notice = "Game plugin profile saved.";
                     await RefreshModelsAsync(background: true);
-                    if (resume) ResumeAfterSave(selectedVersion, resumeModel, cancellation, saved: true);
+                    if (resume)
+                    {
+                        ResumeAfterSave(selectedVersion, resumeModel, cancellation, saved: true);
+                        await ResumeAssistanceAsync(cancellation);
+                    }
                     return profile.ExportProfile();
                 }
                 case "profileDuplicate":
@@ -367,8 +378,9 @@ internal sealed partial class DesktopVisionService : IDesktopModule
                     var copy = RequirePlugin().DuplicateProfile(duplicateSourceId, name);
                     var sourceSettings = duplicateSourceId == _settingsProfile ? _settings : _settingsStore.Load(duplicateSourceId);
                     _settingsStore.Save(copy.Id, sourceSettings);
-                    await SelectAndResumeAsync(copy.Id, resume, resumeModel, cancellation);
-                    _notice = "Profile duplicated with its calibrated timing."; return copy.ExportProfile();
+                    bool resumed = await SelectAndResumeAsync(copy.Id, resume, resumeModel, cancellation);
+                    _notice = "Profile duplicated with its calibrated timing." + (resumed ? "" : " " + _notice);
+                    return copy.ExportProfile();
                 }
                 case "profileDelete":
                     await StopSessionForSaveAsync(version, "Finish the recording before deleting a profile.", cancellation);
@@ -394,6 +406,7 @@ internal sealed partial class DesktopVisionService : IDesktopModule
                     bool? enabled = args.TryGetProperty("enabled", out var toggle) ? toggle.GetBoolean() : null;
                     if (args.TryGetProperty("preferences", out var preferences) == enabled.HasValue)
                         throw new InvalidDataException("Send either the tuning toggle or feedback preferences.");
+                    if (enabled == true) RequireAssistanceForTuning();
                     // Serialize the save with grading. A late result cannot race
                     // the snapshot, and no controller or capture restart is needed.
                     lock (_ocrGate)
@@ -424,7 +437,12 @@ internal sealed partial class DesktopVisionService : IDesktopModule
                     bool restart = !stopOnly && args.Flag("restart") && _session?.Status.Running == true;
                     if (args.Flag("controlsOnly"))
                     {
-                        await StopSessionForSaveAsync(version, "Finish the recording before changing profile controls.", cancellation);
+                        bool resumeControls = false, resumeControlsModel = false;
+                        if (restart)
+                            (resumeControls, resumeControlsModel) = await PrepareRestartIfRunningAsync(
+                                version, true, "Finish the recording before changing profile controls.", cancellation);
+                        else
+                            await StopSessionForSaveAsync(version, "Finish the recording before changing profile controls.", cancellation);
                         RequireStopped();
                         var target = _profile ?? throw new InvalidOperationException("Choose a saved game profile first.");
                         if (target.Id != args.Id("profileId"))
@@ -435,6 +453,11 @@ internal sealed partial class DesktopVisionService : IDesktopModule
                         _settings = editedControls; _version++;
                         _runtime()?.ConfigureVision(_settings);
                         _notice = "Profile controls saved.";
+                        if (resumeControls)
+                        {
+                            ResumeAfterSave(_version, resumeControlsModel, cancellation, saved: true);
+                            await ResumeAssistanceAsync(cancellation);
+                        }
                         return null;
                     }
                     var candidate = _settings with { PluginAssistance = (_profile ?? throw new InvalidOperationException("Choose a saved game profile first."))
@@ -465,7 +488,9 @@ internal sealed partial class DesktopVisionService : IDesktopModule
                     RequireStopped();
                     _settings = candidate; SaveSettings(); _version++;
                     if (resume) Start(loadModel: true);
-                    _notice = "Settings saved. Assistance is off."; return null;
+                    _notice = "Settings saved. Assistance is off.";
+                    if (resume) await ResumeAssistanceAsync(cancellation);
+                    return null;
                 }
                 case "signalFeedback":
                 {
@@ -605,17 +630,10 @@ internal sealed partial class DesktopVisionService : IDesktopModule
                     throw new InvalidDataException("Choose a valid profile.");
                 var target = RequireSavedProfile(id);
                 if (target == _profile?.Id) return;
-                bool wasArmed = _runtime()?.VisionStatus.Armed == true;
-                if (wasArmed) _runtime()?.SetVisionArmed(false);
                 var (resume, resumeModel) = await PrepareRestartIfRunningAsync(
                     version, _session?.Status.Running == true, "Finish the recording before switching profiles.", cancellation);
                 RequireStopped();
                 await SelectAndResumeAsync(target, resume, resumeModel, cancellation);
-                if (wasArmed && resume && _runtime()?.HasOutput == true)
-                {
-                    CheckOperation(version, cancellation);
-                    await ArmWhenReadyAsync(cancellation);
-                }
                 return;
             }
             case "assistance":
@@ -653,6 +671,7 @@ internal sealed partial class DesktopVisionService : IDesktopModule
             case "autoTune":
             {
                 bool enabled = value.ValueKind is JsonValueKind.True;
+                if (enabled) RequireAssistanceForTuning();
                 lock (_ocrGate)
                 {
                     var target = _profile ?? throw new InvalidOperationException("Choose a saved profile first.");
@@ -671,27 +690,22 @@ internal sealed partial class DesktopVisionService : IDesktopModule
                     ?? throw new InvalidDataException("This plugin control is not supported.");
                 if (plugin.PlayerControlRequiresRestart(controlId))
                 {
-                    bool wasArmed = _runtime()?.VisionStatus.Armed == true;
-                    if (wasArmed) _runtime()?.SetVisionArmed(false);
                     var (resume, resumeModel) = await PrepareRestartIfRunningAsync(
                         version, _session?.Status.Running == true, "Finish the recording before changing controls.", cancellation);
                     RequireStopped();
+                    int savedVersion;
                     lock (_ocrGate)
                     {
                         var target = _profile ?? throw new InvalidOperationException("Choose a saved profile first.");
                         _settings = _settingsStore.SaveFeedbackPreferences(target, _settings, preferences);
                         _sessionCorrection = null;
-                        _version++;
+                        savedVersion = ++_version;
                     }
                     if (resume)
                     {
-                        CheckOperation(version, cancellation);
+                        CheckOperation(savedVersion, cancellation);
                         Start(loadModel: resumeModel, resumingProfile: true);
-                        if (wasArmed && _runtime()?.HasOutput == true)
-                        {
-                            CheckOperation(version, cancellation);
-                            await ArmWhenReadyAsync(cancellation);
-                        }
+                        await ResumeAssistanceAsync(cancellation);
                     }
                     return;
                 }
@@ -715,16 +729,48 @@ internal sealed partial class DesktopVisionService : IDesktopModule
     private Guid RequireSavedProfile(Guid id) => RequirePlugin().Profiles.Any(profile => profile.Id == id)
         ? id : throw new InvalidOperationException("That profile is no longer available. Choose a saved profile.");
 
-    private async Task SelectAndResumeAsync(Guid id, bool resume, bool resumeModel, CancellationToken cancellation)
+    private void RequireAssistanceForTuning()
+    {
+        if (_runtime()?.VisionStatus.Armed != true)
+            throw new InvalidOperationException("Turn on auto-assistance before turning on auto-tuning.");
+    }
+
+    private async Task<bool> SelectAndResumeAsync(Guid id, bool resume, bool resumeModel, CancellationToken cancellation)
     {
         SelectProfile(id);
         int selectedVersion = _version;
         await RefreshModelsAsync();
-        if (!resume) return;
+        if (!resume) return true;
         // Stop can run while model files are being read. Never start a new
         // capture on behalf of a request the user already stopped.
         CheckOperation(selectedVersion, cancellation);
         Start(loadModel: resumeModel, resumingProfile: true);
+        return await ResumeAssistanceAsync(cancellation);
+    }
+
+    // A profile change restarts detection, which turns assistance off. Turn it
+    // back on only if it was on before and nobody paused or stopped it since.
+    // Returns false when it should be on but could not be; the notice says why.
+    private async Task<bool> ResumeAssistanceAsync(CancellationToken cancellation)
+    {
+        if (!_resumeAssistance) return true;
+        try
+        {
+            // A failed restart already left its own notice.
+            if (_session?.Status.Running != true) return false;
+            if (_feedbackActionKey is null && _settings.ModelManifestPath.Length == 0)
+                throw new InvalidOperationException("This profile is not set up for live assistance.");
+            // The new profile may load its models first.
+            await ArmWhenReadyAsync(cancellation, maximumSeconds: 10);
+            return true;
+        }
+        catch (OperationCanceledException) { return true; }
+        catch (InvalidOperationException error)
+        {
+            _notice = "Assistance could not turn back on. " + error.Message;
+            return false;
+        }
+        finally { _resumeAssistance = false; }
     }
 
     private void ResumeAfterSave(int version, bool loadModel, CancellationToken cancellation, bool saved)
@@ -760,6 +806,7 @@ internal sealed partial class DesktopVisionService : IDesktopModule
     private async Task<(bool Resume, bool ResumeModel)> PrepareRestartIfRunningAsync(int version, bool restartRequested,
         string activeRecordingError, CancellationToken cancellation)
     {
+        _resumeAssistance = false;
         if (!restartRequested || _session?.Status.Running != true)
             return (false, false);
         if (_session.IsRecordingTraining)
@@ -767,8 +814,8 @@ internal sealed partial class DesktopVisionService : IDesktopModule
         if (_session.DiagnosticSnapshot is { IsFinalized: false })
             throw new InvalidOperationException("Finish saving the diagnostic recording before changing its setup.");
         bool resumeModel = _session.Status.ModelReady;
-        if (_runtime()?.VisionStatus.Armed == true)
-            _runtime()?.SetVisionArmed(false);
+        _resumeAssistance = _runtime()?.VisionStatus.Armed == true;
+        if (_resumeAssistance) _runtime()?.SetVisionArmed(false);
         _session.Stop();
         await WaitStoppedAsync(cancellation);
         CheckOperation(version, cancellation);
@@ -913,13 +960,13 @@ internal sealed partial class DesktopVisionService : IDesktopModule
         RequireStopped();
         if (AssistantBusy) throw new InvalidOperationException("Finish the active vision operation before installing a game implementation.");
     }
-    private async Task ArmWhenReadyAsync(CancellationToken cancellation)
+    private async Task ArmWhenReadyAsync(CancellationToken cancellation, double maximumSeconds = 3)
     {
         var session = _session ?? throw new InvalidOperationException("Start gameplay capture before enabling assistance.");
         if (_runtime()?.HasOutput != true)
             throw new InvalidOperationException("Connect controller output before enabling assistance.");
         _waitingToArm = true;
-        try { await session.WaitForArmReadinessAsync(cancellation); }
+        try { await session.WaitForArmReadinessAsync(cancellation, maximumSeconds); }
         finally { _waitingToArm = false; }
         cancellation.ThrowIfCancellationRequested();
         if (_runtime()?.SetVisionArmed(true) != true)
@@ -1375,6 +1422,7 @@ internal sealed partial class DesktopVisionService : IDesktopModule
     }
     private void CancelOperation()
     {
+        _resumeAssistance = false;
         _version++; var old = _operation; _operation = new(); old.Cancel(); old.Dispose();
     }
     private async Task WaitStoppedAsync(CancellationToken cancellation)
@@ -1486,6 +1534,9 @@ internal sealed partial class DesktopVisionService : IDesktopModule
             bool current = !_disposed && _session?.Status.Running == true && runtime?.LastVisionAttempt is { } active
                 && receipt.ConfigurationKey == _feedbackActionKey && active.SessionGeneration == receipt.SessionGeneration
                 && (review || active.Id == receipt.Id) && active.RunId == receipt.RunId;
+            // A result read after assistance was paused is recorded, but never tunes timing.
+            if (!review && result is not null && runtime?.VisionStatus.Armed != true)
+                disposition ??= "Auto-assistance is off. Timing held.";
             var before = EffectiveCorrection();
             // This shot may already have moved the timing. A review starts from the value now in use.
             if (review) receipt = receipt with { CorrectionMs = before };
