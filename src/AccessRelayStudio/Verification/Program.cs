@@ -11,6 +11,7 @@ if (args is ["--controller-trainer"]) { ControllerTrainerVerification.Run(); ret
 if (args is ["--controller-trainer-profile", var trainerProfile]) { ControllerTrainerVerification.VerifySavedProfile(trainerProfile); return; }
 if (args is ["--controller-trainer-fixture", var trainerRoot, var trainerManifest]) { ControllerTrainerVerification.WriteFixture(trainerRoot, trainerManifest); return; }
 
+if (args is ["--goals"]) { GoalEngineVerification.Run(); return; }
 if (args is ["--input-scheduling"]) { InputSchedulingVerification.Run(); return; }
 
 if (args is ["--vision-only"]) { VisionVerification.Run(); InputSchedulingVerification.Run(); Console.WriteLine("SUCCESS Vision output verification."); return; }
@@ -52,6 +53,7 @@ var tests = new (string Name, Action Run)[]
     ("Recorded controller training preserves physical baselines and independently retimes shot Lua", ControllerTrainerVerification.Run),
     ("Recorded input and legacy actions migrate to exact Lua playback", () => LuaConversionVerification.Run()),
     ("Bounded allocation-free runtime lock measurements, epochs, freeze and percentiles", RuntimeLockVerification.Run),
+    ("Goal priority, forbidden options, steady choices and progress", GoalEngineVerification.Run),
     ("Versioned game packs, resource integrity, bounded import, tuning, Lua output and legacy profile compatibility", GamePackVerification.Run),
     ("Local voice command bounds, cancellation, synthetic acoustic templates, queue overload and recognizer faults", VoiceCommandVerification.Run),
     ("Co-pilot ownership, disconnects, conflicts, whole-vector axes, persistence and trace provenance", CoPilotVerification.Run),
