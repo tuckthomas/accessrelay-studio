@@ -35,12 +35,13 @@ internal abstract class Converter : IDisposable
         catch { Dispose(); throw; }
     }
 
-    internal static Converter Open(string family, string model, string reference)
+    internal static Converter Open(string family, string model, string reference, bool cpu)
     {
         switch (family)
         {
             case "meanvc2":
                 var speech = Wav.ReadReference(reference, 10, MeanVc2.ModelRate);
+                if (cpu) return Prepare(new MeanVc2(model, "cpu", speech));
                 try { return Prepare(new MeanVc2(model, "vulkan", speech)); }
                 catch (InvalidOperationException error)
                 {
@@ -49,7 +50,7 @@ internal abstract class Converter : IDisposable
                 }
             case "miocodec":
                 var voice = Wav.ReadReference(reference, 3, MioCodec.ModelRate);
-                try { return Prepare(new MioCodec(model, voice)); }
+                try { return Prepare(new MioCodec(model, cpu ? "cpu" : "vulkan", voice)); }
                 catch (InvalidOperationException error) when (error.Message.Contains("Vulkan backend requested"))
                 { throw new InvalidOperationException("This model needs a graphics card with a working Vulkan driver. Install the latest driver for your GPU.", error); }
             default: throw new ArgumentException("This voice model family is not supported.");
@@ -145,8 +146,8 @@ internal sealed class MeanVc2(string model, string backend, float[] reference)
     }
 }
 
-internal sealed class MioCodec(string model, float[] reference)
-    : Converter("miocodec", model, "offline", "vulkan", 6, reference, ModelRate, ("miocodec.weight_type", "native"))
+internal sealed class MioCodec(string model, string backend, float[] reference)
+    : Converter("miocodec", model, "offline", backend, 6, reference, ModelRate, ("miocodec.weight_type", "native"))
 {
     internal const int ModelRate = 44100;
     private const int ModelBlock = BlockSamples * ModelRate / AppRate, Hop = ModelRate / 25;

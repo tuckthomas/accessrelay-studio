@@ -45,24 +45,11 @@ jobs:
         run: |
           & $env:CHECK_PROGRAM --voice-models "$env:RUNNER_TEMP/converted" meanvc2-q4
           exit $LASTEXITCODE
-      # The runner has no GPU. A software Vulkan driver checks that MioCodec loads and runs, not its real speed.
-      - name: Convert speech with MioCodec on a software Vulkan driver
+      # The runner has no GPU, and software Vulkan drivers corrupt this model's output. Live use needs a GPU.
+      - name: Convert speech with MioCodec on the processor
         if: ${{ !cancelled() }}
         shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
-          $folder = Join-Path $env:RUNNER_TEMP vulkan
-          gh release download --repo pal1000/mesa-dist-win --pattern 'mesa3d-*-release-msvc.7z' --output "$folder/mesa.7z"
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          7z x "$folder/mesa.7z" "-o$folder/mesa" 'x64/*' | Out-Null
-          $driver = (Get-ChildItem "$folder/mesa/x64" -Filter 'lvp_icd*.json' | Select-Object -First 1).FullName
-          if (!$driver) { throw 'The software Vulkan driver is missing.' }
-          # The loader ignores driver variables in elevated processes, which runners use.
-          $null = New-Item HKLM:/SOFTWARE/Khronos/Vulkan/Drivers -Force
-          $null = New-ItemProperty HKLM:/SOFTWARE/Khronos/Vulkan/Drivers -Name $driver -Value 0 -PropertyType DWord
-          # The engine skips software devices unless one is chosen.
-          $env:GGML_VK_VISIBLE_DEVICES = '0'
           & $env:CHECK_PROGRAM --voice-models-untimed "$env:RUNNER_TEMP/converted" miocodec-q8
           exit $LASTEXITCODE
       # The engine's own tool, on the whole sentence, shows what the model itself does with this speech.
@@ -78,10 +65,7 @@ jobs:
           $cli = (Get-ChildItem "$folder/cli" -Recurse -Filter audiocpp_cli.exe | Select-Object -First 1).FullName
           $model = (Get-ChildItem (Split-Path $env:CHECK_PROGRAM) -Recurse -Filter model.gguf | Where-Object FullName -Match 'miocodec').FullName
           $out = "$env:RUNNER_TEMP/converted"
-          $env:GGML_VK_VISIBLE_DEVICES = '0'
-          foreach ($backend in 'cpu','vulkan') {
-            & $cli --task vc --family miocodec --model $model --backend $backend --audio "$out/spoken.wav" --voice-ref "$out/reference.wav" --out "$out/whole-$backend.wav" 2>&1 | Select-Object -Last 5
-          }
+          & $cli --task vc --family miocodec --model $model --backend cpu --audio "$out/spoken.wav" --voice-ref "$out/reference.wav" --out "$out/whole.wav" 2>&1 | Select-Object -Last 5
           & $env:CHECK_PROGRAM --compare-speech "$out/spoken.wav" @((Get-ChildItem $out -Filter '*.wav' | Where-Object Name -Match '^(whole|mean|mio)').FullName)
           exit $LASTEXITCODE
       - name: Keep the converted speech for listening

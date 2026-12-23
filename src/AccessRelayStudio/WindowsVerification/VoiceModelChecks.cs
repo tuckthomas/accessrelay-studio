@@ -43,11 +43,13 @@ internal static class VoiceModelChecks
         Console.WriteLine("PASS real voice models installed and converted speech.");
     }
 
-    /// <summary>Runs the voice host without the app's time limits, because a software graphics driver can be very slow.</summary>
+    /// <summary>Runs the voice host without the app's time limits, because MioCodec is slow on a processor.</summary>
     private static async Task<float[]> ConvertAsync(VoiceModelOption option, string reference, float[] speech)
     {
         const int block = 7680;
         var start = option.HostCommand(reference);
+        start.ArgumentList.Add("--backend");
+        start.ArgumentList.Add("cpu");
         start.UseShellExecute = false;
         start.RedirectStandardInput = start.RedirectStandardOutput = true;
         var clock = Stopwatch.StartNew();

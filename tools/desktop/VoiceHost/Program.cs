@@ -9,10 +9,12 @@ internal static class Program
     {
         try
         {
-            if (args.Length != 8 || args[0] != "--engine" || args[2] != "--family" || args[4] != "--model" || args[6] != "--reference")
+            // Checks add --backend cpu, for PCs without a GPU.
+            bool cpu = args.Length == 10 && args[8] == "--backend" && args[9] == "cpu";
+            if (args.Length != 8 && !cpu || args[0] != "--engine" || args[2] != "--family" || args[4] != "--model" || args[6] != "--reference")
                 throw new ArgumentException("Expected --engine <folder> --family <name> --model <file> --reference <wav>.");
             AudioCpp.Load(args[1]);
-            using var converter = Converter.Open(args[3], args[5], args[7]);
+            using var converter = Converter.Open(args[3], args[5], args[7], cpu);
             using var input = Console.OpenStandardInput();
             using var output = Console.OpenStandardOutput();
             byte[] ready = { (byte)'R', (byte)'E', (byte)'A', (byte)'D', (byte)'Y', (byte)'\n' };
