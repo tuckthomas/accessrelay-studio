@@ -2,7 +2,7 @@ import { useState } from 'react';
 import {
   ActionMenu, ActionMenuItem, Badge, Button, Card, Checkbox, DataTable, DirtyFormFooter,
   Disclosure, EmptyState, Field, Icon, Input, KeyValueList, ListRow, Meter, MetricGrid,
-  MetricTile, Modal, NavItem, Notice, ProfilePicker, SectionHeader, Select, SelectGroup, SelectOption,
+  MetricTile, Modal, NavItem, Notice, OnOffButton, ProfilePicker, SectionHeader, Select, SelectGroup, SelectOption,
   SelectableCard, Slider, StatusText, Tabs, Textarea, Toast, Toggle,
 } from './ui';
 import { currentTheme, saveTheme, type Theme } from './theme';
@@ -143,6 +143,7 @@ export function DesignGallery() {
               </div>
               <div className="stack">
                 <Toggle label="Enable smoothing" description="Applies a gentle filter to stick movement." checked={toggleOn} onChange={setToggleOn} />
+                <OnOffButton label="Noise gate" checked={toggleOn} onChange={setToggleOn} />
                 <label className="row">
                   <Checkbox checked={checked} onChange={e => setChecked(e.target.checked)} />
                   <span>Remember this choice on next launch</span>

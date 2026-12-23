@@ -283,50 +283,87 @@ option { background: var(--surface-raised); }
 .card-footer-bar { margin-top: auto; padding-top: var(--space-4); border-top: 1px solid var(--line); display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); flex-wrap: wrap; }
 .split-divider { height: 36px; width: 1px; background: var(--line); margin: 0 var(--space-1); }
 
-/* Buttons */
+/* Buttons
+   Raised keys, matching VoxPassport's RaisedButton: a solid face, a hard edge below it in a
+   darker shade of the same color, and a press that pushes the face down onto that edge.
+   Variants only set --button-fill, --button-line and --button-ink. The edge follows from the fill. */
 .button {
-  min-height: var(--control-height);
+  --button-fill: var(--button-secondary-bg);
+  --button-line: var(--button-secondary-border);
+  --button-ink: var(--button-secondary-text);
+  --button-edge: color-mix(in srgb, var(--button-fill) 58%, black);
+  --button-raise: var(--button-depth);
+  min-height: var(--button-face);
+  margin-bottom: calc(var(--control-height) - var(--button-face));
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: var(--space-2);
-  border: 1px solid var(--button-secondary-border);
-  border-radius: var(--control-radius);
+  border: 1px solid var(--button-line);
+  border-radius: var(--radius-sm);
   padding: var(--space-2) var(--space-4);
-  font-weight: var(--weight-semibold);
+  font-weight: var(--weight-bold);
   font-size: var(--text-sm);
+  letter-spacing: 0.1px;
   white-space: nowrap;
-  background: var(--button-secondary-bg);
-  color: var(--button-secondary-text);
-  transition: background .15s, border-color .15s, transform .12s;
+  background: var(--button-fill);
+  color: var(--button-ink);
+  box-shadow: 0 var(--button-raise) 0 var(--button-edge),
+    0 calc(var(--button-raise) * 2) calc(var(--button-raise) * 3) color-mix(in srgb, var(--button-edge) 34%, transparent);
+  transition: background .15s, border-color .15s, box-shadow .08s, transform .08s;
 }
-.button:hover:not(:disabled) { background: var(--button-secondary-hover); }
-.button:active:not(:disabled) { transform: translateY(1px); }
-.button-primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
-.button-primary:hover:not(:disabled) { background: var(--accent-hover); border-color: var(--accent-hover); }
-.button-ghost { background: var(--button-subtle-bg); border-color: var(--button-subtle-border); color: var(--button-subtle-text); }
-.button-ghost:hover:not(:disabled) { background: var(--button-subtle-hover); border-color: var(--line); }
-.button-dismiss { background: transparent; border-color: transparent; color: var(--ink); }
-.button-dismiss:hover:not(:disabled) { background: var(--surface-tint); border-color: var(--line-strong); }
-.button-danger { background: var(--danger-bg); border-color: var(--danger); color: var(--danger); }
-.button-danger:hover:not(:disabled) { background: var(--danger-hover); border-color: var(--danger); }
-.button:disabled {
-  background: var(--button-disabled-bg);
-  border-color: var(--button-disabled-border);
-  color: var(--button-disabled-text);
+.button:hover:not(:disabled) { --button-fill: var(--button-secondary-hover); }
+.button-primary { --button-fill: var(--accent); --button-line: color-mix(in srgb, var(--button-fill) 82%, white); --button-ink: var(--on-accent); }
+.button-primary:hover:not(:disabled) { --button-fill: var(--accent-hover); }
+.button-ghost { --button-raise: var(--button-depth-compact); }
+.button-danger { --button-fill: var(--danger-bg); --button-line: var(--danger); --button-ink: var(--danger); }
+.button-danger:hover:not(:disabled) { --button-fill: var(--danger-hover); }
+.button[data-state="off"] { --button-fill: var(--state-off-bg); --button-line: var(--state-off-border); --button-ink: var(--state-off-text); }
+.button[data-state="off"]:hover:not(:disabled) { --button-fill: var(--state-off-hover); }
+.button[data-state="on"] { --button-fill: var(--accent); --button-line: color-mix(in srgb, var(--button-fill) 82%, white); --button-ink: var(--on-accent); }
+.button[data-state="on"]:hover:not(:disabled) { --button-fill: var(--accent-hover); }
+.button:disabled, .button[data-state]:disabled {
+  --button-fill: var(--button-disabled-bg);
+  --button-line: var(--button-disabled-border);
+  --button-ink: var(--button-disabled-text);
   opacity: 1;
 }
-.button[data-state="off"] { background: var(--state-off-bg); border-color: var(--state-off-border); color: var(--state-off-text); }
-.button[data-state="off"]:hover:not(:disabled) { background: var(--state-off-hover); }
-.button[data-state="on"] { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
-.button[data-state="on"]:hover:not(:disabled) { background: var(--accent-hover); border-color: var(--accent-hover); }
-.button[data-state]:disabled {
-  background: var(--button-disabled-bg);
-  border-color: var(--button-disabled-border);
-  color: var(--button-disabled-text);
-  opacity: 1;
+/* A darker edge disappears on a dark page, so there the edge takes some of the outline color. */
+:root[data-theme="dark"] .button { --button-edge: color-mix(in srgb, var(--button-fill) 60%, var(--button-line)); }
+:root[data-theme="dark"] :is(.button-primary, .button[data-state="on"]):not(:disabled) { --button-edge: color-mix(in srgb, var(--button-fill) 58%, black); }
+/* On stays pressed in, like a latched key. */
+.button:active:not(:disabled), .button[data-state="on"] {
+  transform: translateY(3px);
+  box-shadow: 0 1px 0 var(--button-edge), 0 3px 6px color-mix(in srgb, var(--button-edge) 34%, transparent);
 }
-.icon-button { min-width: var(--control-height); width: var(--control-height); min-height: var(--control-height); padding: var(--space-2); flex-shrink: 0; }
+.button-light { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; background: color-mix(in srgb, var(--button-fill) 40%, black); box-shadow: inset 0 1px 2px black; }
+.button[data-state="on"] > .button-light { background: white; box-shadow: 0 0 5px 2px white, 0 0 12px 4px color-mix(in srgb, white 60%, transparent); }
+.button:disabled > .button-light { background: var(--button-ink); box-shadow: none; opacity: .5; }
+
+/* Bare icons, workspace tabs and inline links stay flat, as VoxPassport's icon buttons do. */
+.button-dismiss,
+.button-ghost.icon-button:not(.action-menu-trigger),
+.topbar-actions .button-ghost,
+.button.session-open-btn, .button.console-cancel, .button.game-addon-source-btn {
+  margin-bottom: 0;
+  background: transparent;
+  border-color: transparent;
+  border-radius: var(--control-radius);
+  font-weight: var(--weight-semibold);
+}
+/* The tabs set their own fill and outline above. */
+.button.topbar-tab-main, .button.topbar-tab-button, .button.topbar-tab-close { margin-bottom: 0; }
+.button.topbar-tab-button:not(:hover), .button.topbar-tab-close:not(:hover) { background: transparent; }
+.button:is(.button-dismiss, .button-ghost.icon-button:not(.action-menu-trigger), .topbar-actions .button-ghost,
+  .topbar-tab-main:not(.active), .topbar-tab-button, .topbar-tab-close, .session-open-btn, .console-cancel, .game-addon-source-btn) { box-shadow: none; }
+.button-dismiss:hover:not(:disabled),
+.button-ghost.icon-button:not(.action-menu-trigger):hover:not(:disabled),
+.topbar-actions .button-ghost:hover:not(:disabled),
+.button.session-open-btn:hover:not(:disabled), .button.console-cancel:hover:not(:disabled), .button.game-addon-source-btn:hover:not(:disabled) {
+  background: var(--button-subtle-hover);
+  border-color: var(--line);
+}
+.icon-button { min-width: var(--control-height); width: var(--control-height); min-height: var(--button-face); padding: var(--space-2); flex-shrink: 0; }
 .theme-toggle { font-weight: var(--weight-medium); }
 
 /* Selectable cards & list rows */
@@ -523,6 +560,10 @@ option { background: var(--surface-raised); }
 .switch input:disabled + .switch-track { background: var(--button-disabled-bg); border-color: var(--button-disabled-border); }
 .switch input:disabled + .switch-track::after { background: var(--button-disabled-text); }
 .switch input:is(:focus-visible, .scan-target) + .switch-track { outline: 3px solid var(--focus); outline-offset: 3px; }
+
+.on-off-row { display: flex; align-items: center; justify-content: space-between; gap: var(--space-4); min-height: var(--control-height); }
+.on-off-label { font-weight: var(--weight-semibold); font-size: var(--text-sm); }
+.on-off-row > .button { min-width: 84px; flex-shrink: 0; }
 
 .sticky-controls { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--space-6); }
 .sticky-controls fieldset { margin: 0; min-width: 0; border: 0; padding: 0; }
@@ -915,7 +956,6 @@ option { background: var(--surface-raised); }
 .device-readout { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-5); }
 
 /* Action menus */
-.action-menu-trigger { border: 1px solid var(--line-strong); border-radius: var(--control-radius); }
 .action-menu-content {
   z-index: 110;
   width: max-content;
@@ -1019,7 +1059,7 @@ option { background: var(--surface-raised); }
 .profile-picker { width: clamp(260px, 28vw, 420px); max-width: 100%; }
 .profile-picker-controls { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
 .profile-picker-controls > .ui-select-trigger { flex: 1; }
-.profile-picker-controls > .button { flex: none; }
+.profile-picker-controls > .button { flex: none; min-height: var(--control-height); margin-bottom: 0; }
 
 /* Remote play / Capture */
 .remote-play-page > .section-header .field { min-width: 220px; }
@@ -1077,7 +1117,6 @@ option { background: var(--surface-raised); }
 .voice-effects-panel { display: flex; flex-direction: column; gap: var(--space-5); }
 .voice-effects-toolbar { display: flex; align-items: flex-end; gap: var(--space-4); flex-wrap: wrap; }
 .voice-effects-toolbar > .field { min-width: 230px; flex: 1; }
-.voice-effects-toolbar > .toggle-row { min-width: 180px; min-height: var(--control-height); }
 .voice-tuning { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: var(--space-4); }
 .voice-effect-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-4); }
 .voice-effect-card {
@@ -1090,7 +1129,7 @@ option { background: var(--surface-raised); }
   background: var(--surface-elevated);
 }
 .voice-effect-card[data-active="true"] { border-color: var(--selected-border); }
-.voice-effect-card > .toggle-row { min-height: var(--control-height); }
+.voice-effect-card[data-active="false"] :is(.field-label-row label, .field-value) { color: var(--muted); }
 .voice-hum-field { flex-direction: row; align-items: center; justify-content: space-between; gap: var(--space-3); }
 .voice-hum-field > .ui-select-trigger { width: 132px; flex-shrink: 0; }
 .voice-effect-controls { display: flex; flex-direction: column; gap: var(--space-3); min-width: 0; }

@@ -4,7 +4,7 @@
   Primitives live in `src/components/ui/`.
 - Shared primitives: `Button`, `NavItem`, `SelectableCard`, `ListRow`, `Disclosure`,
   `Card`, `Field` (with `valueText`), `Input`, `Textarea`, `Checkbox`, `Slider`,
-  `RangeHandle`, `Select`, `SelectOption`, `SelectGroup`, `Tabs`, `Modal`,
+  `RangeHandle`, `Select`, `SelectOption`, `SelectGroup`, `Tabs`, `OnOffButton`, `Modal`,
   `ConfirmDialog`, `DiscardDialog`, `ActionMenu`, `ActionMenuItem`, `Notice`, `Toast`,
   `Badge`, `StatusText`, `EmptyState`, `SectionHeader`, `ProfilePicker`, `MetricGrid`,
   `MetricTile`, `KeyValueList`, `DataTable`, `Meter`, `DirtyFormFooter`, and
@@ -17,6 +17,9 @@
   in TSX or `styles.css`. Keep all visible text at least `14px`, weights in
   `400/500/600/700`, radii on `--radius-*` / `--control-radius`, and breakpoints in
   `1280px`, `1080px`, `880px`, `640px`.
+- Button look: `.button` in `styles.css` is a raised key (solid face, darker edge below, pressed in while On),
+  after VoxPassport's `RaisedButton`. A variant sets only `--button-fill`, `--button-line` and `--button-ink`.
+  Bare icon buttons, workspace tabs and inline links stay flat.
 - Button semantics:
   - `primary` / `secondary` / `ghost` / `danger` / `dismiss` express action priority only.
   - Start/stop and on/off controls use `active` with the actual current state: navy Off,

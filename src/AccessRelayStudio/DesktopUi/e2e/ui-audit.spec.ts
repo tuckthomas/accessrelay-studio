@@ -388,7 +388,8 @@ test('audits mixed Dashboard Controls states and populated Marketplace cards', a
     const powerButtons = [...document.querySelectorAll<HTMLButtonElement>('.session-power')];
     const powerRects = powerButtons.map(b => {
       const r = b.getBoundingClientRect();
-      return { width: r.width, bottom: r.bottom };
+      const pressed = new DOMMatrix(getComputedStyle(b).transform).m42; // An On button sits pressed in.
+      return { width: r.width, bottom: r.bottom - pressed };
     });
     const controlsRect = document.querySelector('.dashboard-controls')?.getBoundingClientRect() ?? null;
     const resourcesRect = document.querySelector('.dashboard-resources')?.getBoundingClientRect() ?? null;

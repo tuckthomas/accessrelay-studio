@@ -75,7 +75,8 @@ export function Button({ variant = 'secondary', busy = false, active, children, 
   const pressed = 'aria-pressed' in props ? props['aria-pressed'] : active;
   return <button type="button" {...props} data-slot="button" data-state={active === undefined ? undefined : active ? 'on' : 'off'}
     aria-pressed={pressed} className={('button button-' + variant + ' ' + className).trim()}
-    disabled={disabled || busy} aria-busy={busy || undefined}>{busy && <Icon name="loader" size={17} className="spin" />}{children}</button>;
+    disabled={disabled || busy} aria-busy={busy || undefined}>{busy ? <Icon name="loader" size={17} className="spin" />
+      : active !== undefined && <span className="button-light" aria-hidden="true" />}{children}</button>;
 }
 export function NavItem({ label, icon, active, collapsed, onClick }: {
   label: string; icon: string; active: boolean; collapsed: boolean; onClick: () => void;
@@ -223,6 +224,18 @@ export function Toggle({ label, description, checked, onChange, disabled = false
     <span className="switch"><input type="checkbox" aria-labelledby={id + '-label'} aria-describedby={description ? id + '-description' : undefined}
       checked={checked} onChange={event => onChange(event.target.checked)} disabled={disabled} />
       <span className="switch-track" aria-hidden="true" /></span></label>;
+}
+/** A labelled On/Off button. The label names it and aria-pressed carries the state. */
+export function OnOffButton({ label, checked, onChange, disabled = false }: {
+  label: string; checked: boolean; onChange: (value: boolean) => void; disabled?: boolean;
+}) {
+  const id = useId();
+  return <div className="on-off-row"><label id={id + '-label'} htmlFor={id} className="on-off-label">{label}</label>
+    <Button id={id} active={checked} aria-labelledby={id + '-label'} disabled={disabled} onClick={event => {
+      onChange(!checked);
+      // Narration reads the new state on change, as it does for checkboxes.
+      event.currentTarget.dispatchEvent(new Event('change', { bubbles: true }));
+    }}>{checked ? 'On' : 'Off'}</Button></div>;
 }
 export function Badge({ tone = 'neutral', children }: { tone?: 'success' | 'warning' | 'neutral' | 'danger' | 'mint'; children: ReactNode }) {
   return <span className={'badge badge-' + tone}>{children}</span>;

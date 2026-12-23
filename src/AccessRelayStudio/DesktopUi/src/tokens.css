@@ -8,6 +8,9 @@
   --radius-pill: 999px;
   --control-radius: var(--radius-md);
   --control-height: 43px;
+  --button-face: 40px;
+  --button-depth: 5px;
+  --button-depth-compact: 3px;
   --space-1: 4px;
   --space-2: 8px;
   --space-3: 12px;

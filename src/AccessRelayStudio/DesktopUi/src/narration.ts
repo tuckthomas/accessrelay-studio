@@ -72,7 +72,7 @@ export function useNarration(state: NarrationState | undefined, page: string, an
     const changed = (event: Event) => {
       if (!(event.target instanceof HTMLElement) || document.hidden || stopped.current) return;
       const control = event.target;
-      if (event.type === 'change' && !control.matches('input[type=range], input[type=radio], input[type=checkbox]')) return;
+      if (event.type === 'change' && !control.matches('input[type=range], input[type=radio], input[type=checkbox], button[aria-pressed]')) return;
       window.clearTimeout(timer);
       if (!focusPhrase(control)) { cancel(); return; }
       // Let label changes and the final target of a Radix focus transfer settle.
