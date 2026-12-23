@@ -73,7 +73,7 @@ Type: dirifempty; Name: "{localappdata}\Programs\AccessRelay Studio"
 [Code]
 var
   Downloads: TDownloadWizardPage;
-  KeepNewer: Boolean;
+  KeepNewer, RestartNeeded: Boolean;
 
 // The MSI runs this installer and owns the entry in Windows Settings.
 function FromMsi: Boolean;
@@ -238,8 +238,8 @@ begin
       Log('GStreamer download: ' + GetExceptionMessage);
       // Stay on this page so the user can retry or go back and clear the task.
       if not Downloads.AbortedByUser then
-        SuppressibleMsgBox('Could not download GStreamer for Xbox Remote Play. Check your connection and try again, or go back and clear that option.'
-          #13#10#13#10 + GetExceptionMessage, mbError, MB_OK, IDOK);
+        SuppressibleMsgBox('Could not download GStreamer for Xbox Remote Play. Check your connection and try again, or go back and clear that option.' + #13#10#13#10 +
+          GetExceptionMessage, mbError, MB_OK, IDOK);
       Result := False;
     end;
   finally
@@ -247,18 +247,16 @@ begin
   end;
 end;
 
-function RunPrerequisite(const Name, Program, Options: String; var Restart: Boolean): Boolean;
+function RunPrerequisite(const Name, FileName, Options: String): Boolean;
 var
   Code: Integer;
 begin
-  Result := Exec(Program, Options, '', SW_SHOWNORMAL, ewWaitUntilTerminated, Code) and ((Code = 0) or (Code = 3010));
+  Result := Exec(FileName, Options, '', SW_SHOWNORMAL, ewWaitUntilTerminated, Code) and ((Code = 0) or (Code = 3010));
   Log(Name + ' setup returned ' + IntToStr(Code));
-  if Code = 3010 then Restart := True;
+  if Code = 3010 then RestartNeeded := True;
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
-var
-  Restart: Boolean;
 begin
   Result := '';
   if StudioRunning(ExpandConstant('{app}')) then begin
@@ -271,7 +269,7 @@ begin
       Exit;
     end;
     ExtractTemporaryFile('vc_redist.x64.exe');
-    if not RunPrerequisite('Visual C++', ExpandConstant('{tmp}\vc_redist.x64.exe'), '/install /passive /norestart', Restart) and
+    if not RunPrerequisite('Visual C++', ExpandConstant('{tmp}\vc_redist.x64.exe'), '/install /passive /norestart') and
       not HasVisualCpp then begin
       Result := 'The Microsoft Visual C++ runtime could not be installed. You can try again.';
       Exit;
@@ -279,7 +277,7 @@ begin
   end;
   if not HasWebView then begin
     ExtractTemporaryFile('MicrosoftEdgeWebview2Setup.exe');
-    if not RunPrerequisite('WebView2', ExpandConstant('{tmp}\MicrosoftEdgeWebview2Setup.exe'), '/silent /install', Restart) and
+    if not RunPrerequisite('WebView2', ExpandConstant('{tmp}\MicrosoftEdgeWebview2Setup.exe'), '/silent /install') and
       not HasWebView then begin
       Result := 'Microsoft Edge WebView2 could not be installed. Check your internet connection and try again.';
       Exit;
@@ -287,10 +285,15 @@ begin
   end;
   if WizardIsTaskSelected('remoteplay') and
     not RunPrerequisite('GStreamer', ExpandConstant('{sys}\msiexec.exe'),
-      '/i "' + ExpandConstant('{tmp}\gstreamer.msi') + '" ADDLOCAL=ALL /passive /norestart', Restart) then
+      '/i "' + ExpandConstant('{tmp}\gstreamer.msi') + '" ADDLOCAL=ALL /passive /norestart') then
     // Everything except Xbox Remote Play works without it.
     SuppressibleMsgBox('GStreamer was not installed. Studio will still be installed, but Xbox Remote Play needs it. Run this installer again to retry.',
       mbInformation, MB_OK, IDOK);
+end;
+
+function NeedRestart: Boolean;
+begin
+  Result := RestartNeeded;
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);

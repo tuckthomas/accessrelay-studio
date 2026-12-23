@@ -19,7 +19,7 @@ If an add-on requires a newer runtime contract, update Studio first, then retry 
 
 ### First installation and recovery
 
-Builds through **beta 53** need one manual upgrade. For an existing Windows installation with the [prerequisites](windows-setup.md) in place, download `AccessRelayStudio-win-x64.zip` from the Studio release and extract it into a new writable folder. Close the old app and open `AccessRelayStudio.exe` in the new folder. Keep the previous folder if it holds local add-ons or optional components. Point shortcuts to the new app. New PCs should use [Windows Setup](windows-setup.md) for prerequisites. The release ZIP is the application payload. The `.update` file is used by the updater.
+Builds through **beta 53** need one manual upgrade. For an existing Windows installation with the [prerequisites](windows-setup.md) in place, download `AccessRelayStudio-win-x64.zip` from the Studio release and extract it into a new writable folder. Close the old app and open `AccessRelayStudio.exe` in the new folder. Keep the previous folder if it holds local add-ons or optional components. Point shortcuts to the new app. New PCs should use an [installer](windows-setup.md#download-an-installer), which handles the prerequisites. The release ZIP is the application payload. The `.update` file is used by the updater.
 
 If an update stalls, finish playback, recording, controller output, voice processing or training and check again. A failed verification leaves the current build in place. Studio checks the staged files again on the next launch, even offline. If another window or a locked file blocks an installation, close all Studio windows and let Studio retry on the next normal exit. Give it time to finish before reopening. The worker rolls back replaced files on an installation error. If you still cannot start Studio, keep the old folder and extract a fresh copy separately. Avoid deleting your installed add-ons or data as a troubleshooting step.
 
@@ -58,6 +58,8 @@ gh release create $tag "$output/AccessRelayStudio-win-x64.update" "$output/Acces
 gh release view $tag --repo $repo --json tagName,assets,isDraft,isPrerelease,targetCommitish
 gh release edit $tag --repo $repo --draft=false --prerelease
 ```
+
+Publishing the release starts the [Windows installers workflow](../../.github/workflows/installers.yml). It checks the signed pair, builds `AccessRelayStudio-Setup-win-x64.exe` and `AccessRelayStudio-Setup-win-x64.msi` from that ZIP, and tests installation, a self-update from the previous release, upgrade and removal. It adds both files to the release only if everything passes. The ZIP and `.update` file are not changed. If the workflow fails, the release still works for existing installations. Fix the cause and run the workflow again from the **Actions** tab with the release tag and **Add the installers to that release** selected. The same steps add installers to an older release.
 
 Supply the reviewed release notes file before running the upload command. Once published, use the live feed check with the previous version and a destination path that does not exist yet. It downloads the package and checks that the newly published build is not offered to itself.
 

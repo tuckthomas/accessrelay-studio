@@ -1,6 +1,25 @@
 # Install AccessRelay Studio on Windows
 
-Extract the entire setup folder to a local drive. Open **AccessRelayStudioSetup.exe**. Choose **Install**. The installer uses the .NET Framework included in Windows 10 version 2004 and later and Windows 11 on x64. Studio includes its own .NET 10 and Windows App SDK files. No developer SDK, Node.js or PowerShell setup is required to open Studio.
+## Download an installer
+
+Each [Studio release](https://github.com/tuckthomas/accessrelay-studio/releases) that includes installers has two. They install the same files, for the current Windows user, on Windows 10 version 2004 or later and Windows 11 x64.
+
+| File | Use it when |
+| --- | --- |
+| **AccessRelayStudio-Setup-win-x64.exe** | You are installing on your own PC. It adds Microsoft Visual C++ and WebView2 if they are missing, and can download GStreamer for Xbox Remote Play. |
+| **AccessRelayStudio-Setup-win-x64.msi** | You deploy software with MSI packages. Install the [Visual C++ x64 runtime](https://aka.ms/vc14/vc_redist.x64.exe) first. For Xbox Remote Play, also run `RemotePlay\Install-XboxRemotePlay.ps1` from the installation folder as administrator. |
+
+The installers have no Windows publisher signature yet, so Windows may show **Windows protected your PC**. If you downloaded the file from the release page above, choose **More info**, then **Run anyway**.
+
+- Studio goes into `%LOCALAPPDATA%\Programs\AccessRelay Studio\App` and the Start menu. [Automatic updates](windows-updates.md) then work as usual.
+- Close Studio before you run an installer. A newer installer replaces the app in place and keeps plugins, recordings and settings. An older one leaves a newer Studio alone.
+- Uninstall from **Windows Settings → Apps**. Plugins, recordings, downloaded models and settings in the installation folder stay there. Delete the folder if you no longer want them. Shared runtimes stay installed.
+- Copies extracted from the ZIP or installed with the offline package below are separate. The installers do not move their plugins or settings from inside those folders.
+- For an unattended EXE installation, use `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART`. Add `/MERGETASKS="!remoteplay"` to skip GStreamer.
+
+## Use the offline package
+
+The offline package is a folder that also carries the runtimes, for PCs without a network connection. Release maintainers [build it separately](#build-the-offline-package). Extract the entire setup folder to a local drive. Open **AccessRelayStudioSetup.exe**. Choose **Install**. The installer uses the .NET Framework included in Windows 10 version 2004 and later and Windows 11 on x64. Studio includes its own .NET 10 and Windows App SDK files. No developer SDK, Node.js or PowerShell setup is required to open Studio.
 
 - Setup installs [Microsoft Edge WebView2](https://developer.microsoft.com/en-us/microsoft-edge/webview2/) and [Microsoft Visual C++](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist) if needed. Keep the files beside the setup program. Setup checks the packaged files before using them.
 - Keep **Include Xbox Remote Play** selected for direct console playback. This installs the complete x64 [GStreamer runtime](https://gstreamer.freedesktop.org/download/) if needed. You can leave it unchecked for the editor alone. Xbox sign-in and console streaming need a network connection.
@@ -9,7 +28,7 @@ Extract the entire setup folder to a local drive. Open **AccessRelayStudioSetup.
 
 ## Installation location
 
-Studio installs for the current Windows user in a versioned directory under `%LOCALAPPDATA%\Programs\AccessRelay Studio`. The Start menu shortcut targets that copy. Older installations remain intact. The app uses the same local profile folders as earlier releases. Do not open two releases against the same profile while editing it.
+The offline package installs Studio for the current Windows user in a versioned directory under `%LOCALAPPDATA%\Programs\AccessRelay Studio`. The Start menu shortcut targets that copy. Older installations remain intact. The app uses the same local profile folders as earlier releases. Do not open two releases against the same profile while editing it.
 
 The clean package omits local support addresses, microphone USB identity, personal profiles, model weights, optional GPU dependencies and installed Marketplace add-ons. Reinstall desired add-ons from Add-Ons. To use a virtual controller or microphone, complete the separate signed driver setup in Settings. A virtual microphone also requires an authorized USB identity. Direct Xbox playback does not require a virtual controller.
 

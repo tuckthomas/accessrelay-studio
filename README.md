@@ -63,8 +63,8 @@ The [desktop architecture guide](docs/development/desktop-architecture.md) expla
 
 ## Install on Windows
 
-1. Follow the [Windows setup guide](docs/setup/windows-setup.md). Extract the complete setup folder and run `AccessRelayStudioSetup.exe`. Keep **Include Xbox Remote Play** selected if you plan to stream from a console.
-2. Choose **Install**, then **Open Studio**. Setup supplies WebView2 and the Visual C++ runtime if needed.
+1. Download **AccessRelayStudio-Setup-win-x64.exe** from the newest [release](https://github.com/tuckthomas/accessrelay-studio/releases) that has it and run it. Keep the **Xbox Remote Play** option selected if you plan to stream from a console. The [Windows setup guide](docs/setup/windows-setup.md) covers the MSI, Windows warnings and removal.
+2. Choose **Install**, then open Studio. Setup supplies WebView2 and the Visual C++ runtime if needed.
 3. Open **Controller** to choose a profile, or **Capture** to preview a source. For game-specific features, open **Add-Ons**, review the listing, and choose **Install**.
 
 Public builds check for [Windows releases](https://github.com/tuckthomas/accessrelay-studio/releases) while idle and apply signed updates after Studio closes. Check **Settings → Studio updates** for progress. Add-on updates require a separate choice under **Add-Ons**. See [update recovery](docs/setup/windows-updates.md) and [add-on version handling](docs/extensions/marketplace.md).
