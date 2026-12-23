@@ -61,6 +61,16 @@ gh release edit $tag --repo $repo --draft=false --prerelease
 
 Publishing the release starts the [Windows installers workflow](../../.github/workflows/installers.yml). It checks the signed pair, builds `AccessRelayStudio-Setup-win-x64.exe` and `AccessRelayStudio-Setup-win-x64.msi` from that ZIP, and tests installation, a self-update from the previous release, upgrade and removal. It adds both files to the release only if everything passes. The ZIP and `.update` file are not changed. If the workflow fails, the release still works for existing installations. Fix the cause and run the workflow again from the **Actions** tab with the release tag and **Add the installers to that release** selected. The same steps add installers to an older release.
 
+Put these download instructions in the release notes of every release. Existing installations update themselves:
+
+```markdown
+## Installing
+
+**New installations:** download **AccessRelayStudio-Setup-win-x64.exe** and run it. It installs Visual C++ and WebView2 if they are missing, and can download GStreamer for Xbox Remote Play. The installer has no Windows publisher signature, so Windows may warn about an unknown publisher. If you downloaded it from this page, choose **More info**, then **Run anyway**. The **.msi** is for managed installations. See the [Windows setup guide](https://github.com/tuckthomas/accessrelay-studio/blob/main/docs/setup/windows-setup.md).
+
+**Manual installation, or beta 53 and earlier:** download **AccessRelayStudio-win-x64.zip**, extract it into a new writable folder and run **AccessRelayStudio.exe**. Keep your previous folder if it holds local add-ons. See the [update guide](https://github.com/tuckthomas/accessrelay-studio/blob/main/docs/setup/windows-updates.md).
+```
+
 Supply the reviewed release notes file before running the upload command. Once published, use the live feed check with the previous version and a destination path that does not exist yet. It downloads the package and checks that the newly published build is not offered to itself.
 
 ```powershell
