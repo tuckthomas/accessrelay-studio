@@ -274,6 +274,21 @@ function Start-InstalledStudio([string]$Install) {
     throw "The installed Studio app did not reopen normally. Check $Install."
 }
 
+function Close-StudioApp($App, [int]$TimeoutMs = 30000) {
+    # Windows reports the frontmost Studio window as the main one. With the Xbox player open that
+    # can be the player, which closes on its own. Ask each window that takes its place, once.
+    $asked = [Collections.Generic.HashSet[IntPtr]]::new()
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    do {
+        $App.Refresh()
+        if ($App.HasExited) { return $true }
+        $window = $App.MainWindowHandle
+        if ($window -ne [IntPtr]::Zero -and $asked.Add($window)) { [void]$App.CloseMainWindow() }
+        if ($App.WaitForExit(500)) { return $true }
+    } while ($timer.ElapsedMilliseconds -lt $TimeoutMs)
+    $false
+}
+
 function Confirm-StudioRestart([string]$Pipe, [int]$ProcessId) {
     if ($Pipe -cnotmatch "^StudioUpdate-$ProcessId-[0-9a-f]{32}$") {
         throw 'The original Studio window has closed. Leave the new session running.'
@@ -313,8 +328,8 @@ function Install-StudioPayload([string]$Install, [string]$Stage, [string]$Work, 
                 $app = $apps[0]
                 $null = $app.Handle
                 if ($RestartPipe) { Confirm-StudioRestart $RestartPipe $app.Id }
-                if (!$app.CloseMainWindow() -or !$app.WaitForExit(30000)) {
-                    throw 'Studio did not close normally. No installed files were changed.'
+                if (!(Close-StudioApp $app)) {
+                    throw 'Studio is still open. Save or discard any unsaved work, close Studio, then run this again. No installed files were changed.'
                 }
                 $restart = $true
             }
