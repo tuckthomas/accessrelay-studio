@@ -79,6 +79,15 @@ function Assert-Removed {
     Remove-Item -LiteralPath $app -Recurse
 }
 
+trap {
+    # Show the end of the newest setup log next to the failure.
+    Get-ChildItem -LiteralPath $logs | Sort-Object LastWriteTime | Select-Object -Last 1 | ForEach-Object {
+        Write-Host "Last lines of $($_.Name)"
+        Get-Content -LiteralPath $_.FullName -Tail 60 | Write-Host
+    }
+    break
+}
+
 Assert (!(Test-Path -LiteralPath $app)) 'Studio is already installed here.'
 $oldExe, $newExe = "$PreviousInstallers\$setup.exe", "$Installers\$setup.exe"
 $oldMsi, $newMsi = "$PreviousInstallers\$setup.msi", "$Installers\$setup.msi"
@@ -98,10 +107,10 @@ $open = [IO.File]::Open((Join-Path $app 'AccessRelayStudio.exe'), 'Open', 'Read'
 try { Assert ((Invoke-Program $newExe "$silent /MERGETASKS=""!remoteplay"" /LOG=""$logs\exe-open.log""") -eq 7) 'The EXE ran while Studio was open.' }
 finally { $open.Dispose() }
 Write-Host 'EXE: reinstall over the update, with GStreamer'
-Assert ((Invoke-Program $newExe "$silent /LOG=""$logs\exe-new.log""") -eq 0) 'The EXE failed to reinstall.'
+Assert ((Invoke-Program $newExe "$silent /MERGETASKS=""remoteplay"" /LOG=""$logs\exe-new.log""") -eq 0) 'The EXE failed to reinstall.'
 Assert-Installed $Package
-Assert (Test-Path "$env:ProgramFiles\gstreamer\1.0\msvc_x86_64\bin\gstwebrtc-1.0-0.dll", "$env:SystemDrive\gstreamer\1.0\msvc_x86_64\bin\gstwebrtc-1.0-0.dll" |
-    Where-Object { $_ }) 'GStreamer was not installed.'
+$media = 'gstreamer\1.0\msvc_x86_64\bin\gstwebrtc-1.0-0.dll'
+Assert ((Test-Path "$env:ProgramFiles\$media") -or (Test-Path "$env:SystemDrive\$media")) 'GStreamer was not installed.'
 Write-Host 'EXE: uninstall'
 Assert ((Invoke-Program "$app\unins000.exe" $silent) -eq 0) 'The EXE failed to uninstall.'
 Assert-Removed
