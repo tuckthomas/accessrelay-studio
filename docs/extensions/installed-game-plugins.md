@@ -53,6 +53,18 @@ An implementation registers through `IGamePluginFactory`. Its `IVisionGamePlugin
 
 These services are optional extensions to the shared SDK. Existing runtime contract versions 1–8 and UI API 1 remain readable. Update packages through **Add-Ons** for feedback and replay practice. Installation and refresh preserve the exact version needed for a linked controller profile. Existing Lua stays available offline.
 
+## Add-ons that supply audio
+
+A schema/API 2 package without a `gameId` adds another way to get a clip on the Voice page, in **Create reference voice** and **Build from recordings**. Without such a package, both offer files only.
+
+- The package needs `contractVersion` 21. It declares `assembly` and `factory`, and sets `uiEntry`, `trainingEntry` and `modelDirectory` to `""`. It can only contain `runtime` and `data` resources. Its listing uses `"kind": "plugin"` with `"nativeCode": true` and no `gameId`.
+- The factory implements `IAudioSourceFactory` and returns an `IAudioSourcePlugin` whose `Id` is the package id. Both are in `Core/AudioSourcePlugin.cs`.
+- `Form` is the text of the input Studio shows. `Setup` describes anything the user has to agree to first, such as a download. `SetUpAsync` runs only when the user chooses **Set up**.
+- `Key` checks the input and names the audio it asks for, so Studio can spot the same recording twice.
+- `FetchAsync` writes one audio or video file to the folder it receives and returns the title and length. Studio deletes that folder when the clip is removed, the voice is saved or Studio closes.
+
+Studio passes the input to the add-on and shows its messages. It does not know where the audio comes from. `--installed-audio-source <pack.json>` in `Verification` checks that a built package loads. `--audio-source <pack.json> <new folder> <input>` in `WindowsVerification` also sets it up, gets real audio, reads it and deletes it.
+
 ## Compatibility and enforcement
 
 Legacy controller format names, input timing fields and phase decoding in `Core/LegacyInputFormat.cs` exist to replay and convert pre-Lua saves offline. Omitted fields retain their old wire values. New profiles start empty. Saved clip keys, controller training messages and historical public SDK member names remain stable. They do not register a game or supply new presets.

@@ -10,7 +10,12 @@ internal sealed class InstalledGamePlugins(string directory, Func<string, string
     private sealed record Loaded(GamePackDefinition Pack, IVisionGamePlugin Vision);
     private readonly Dictionary<string, Loaded> _loaded = new(StringComparer.Ordinal);
     // Entry points that already passed Verify. Loading the same assembly again would keep a second copy.
-    private readonly Dictionary<string, IGamePluginFactory> _factories = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, object> _factories = new(StringComparer.Ordinal);
+    private sealed record LoadedSource(GamePackDefinition Pack, IAudioSourcePlugin Source);
+    private readonly Dictionary<string, LoadedSource> _loadedSources = new(StringComparer.Ordinal);
+    private LoadedSource[] _activeSources = [];
+    /// <summary>Installed add-ons that supply audio. They belong to no game.</summary>
+    internal IReadOnlyList<IAudioSourcePlugin> AudioSources => _activeSources.Select(item => item.Source).ToArray();
     private Loaded[] _active = [];
     internal IReadOnlyList<IVisionGamePlugin> Plugins => _active.Select(item => item.Vision).ToArray();
     internal IReadOnlyList<IGameControllerPlugin> ControllerAdapters => _active.Select(item => item.Vision).OfType<IGameControllerPlugin>().ToArray();
@@ -88,13 +93,22 @@ internal sealed class InstalledGamePlugins(string directory, Func<string, string
     {
         HasInventory = true;
         using var timing = BenchmarkTrace.Measure("plugins.activate");
-        var errors = inventory.Errors.ToList(); var active = new List<Loaded>();
-        foreach (var group in inventory.Packs.Where(pack => Supports(pack.Manifest)).GroupBy(pack => pack.Manifest.GameId))
+        var errors = inventory.Errors.ToList(); var active = new List<Loaded>(); var sources = new List<LoadedSource>();
+        foreach (var group in inventory.Packs.Where(pack => Supports(pack.Manifest)).GroupBy(pack => (pack.Manifest.GameId, pack.Manifest.GameId.Length == 0 ? pack.Manifest.Id : "")))
         {
             // New implementations supersede older enabling manifests without deleting user data.
             var pack = group.OrderByDescending(p => p.Manifest.Version, GamePackVersions.Order).First();
             try
             {
+                if (pack.Manifest.GameId.Length == 0)
+                {
+                    if (!_loadedSources.TryGetValue(pack.ManifestSha256, out var source))
+                    {
+                        source = new(pack, CreateSource(pack)); _loadedSources.Add(pack.ManifestSha256, source);
+                    }
+                    sources.Add(source);
+                    continue;
+                }
                 if (!_loaded.TryGetValue(pack.ManifestSha256, out var loaded))
                 {
                     loaded = new(pack, Create(pack)); _loaded.Add(pack.ManifestSha256, loaded);
@@ -103,21 +117,14 @@ internal sealed class InstalledGamePlugins(string directory, Func<string, string
             }
             catch (Exception error) { errors.Add(pack.Manifest.Name + ": " + error.GetBaseException().Message); }
         }
-        _active = active.ToArray(); Errors = errors.ToArray();
+        _active = active.ToArray(); _activeSources = sources.ToArray(); Errors = errors.ToArray();
         return inventory;
     }
 
     private IVisionGamePlugin Create(GamePackDefinition pack)
     {
         var runtime = pack.Manifest.Runtime!;
-        if (!_factories.TryGetValue(pack.ManifestSha256, out var factory))
-        {
-            var context = new PluginLoadContext(pack);
-            var assembly = context.LoadImplementation(runtime.Assembly);
-            var factoryType = assembly.GetType(FactoryName(pack.Manifest), throwOnError: true)!;
-            factory = Activator.CreateInstance(factoryType) as IGamePluginFactory
-                ?? throw new InvalidDataException("The entry point does not implement the shared plugin contract.");
-        }
+        var factory = Factory<IGamePluginFactory>(pack);
         var plugin = factory.Create(new(pack.DirectoryPath, dataDirectory(Path.Combine("Plugins", pack.Manifest.GameId, "Profiles"))));
         if (plugin.Id != pack.Manifest.GameId || plugin.OutputContract != pack.Manifest.VisionAdapter
             || plugin.TrainingWorkflowFile != Path.GetFileName(runtime.TrainingEntry))
@@ -126,15 +133,37 @@ internal sealed class InstalledGamePlugins(string directory, Func<string, string
         return plugin;
     }
 
+    private IAudioSourcePlugin CreateSource(GamePackDefinition pack)
+    {
+        string id = pack.Manifest.Id;
+        var factory = Factory<IAudioSourceFactory>(pack);
+        string data = dataDirectory(Path.Combine("Plugins", id)) ?? Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AccessRelayStudio", "Plugins", id);
+        var source = factory.Create(new(pack.DirectoryPath, data));
+        if (source.Id != id) throw new InvalidDataException("The loaded implementation does not match its package declaration.");
+        _factories[pack.ManifestSha256] = factory;
+        return source;
+    }
+
+    private T Factory<T>(GamePackDefinition pack) where T : class
+    {
+        if (_factories.TryGetValue(pack.ManifestSha256, out var known)) return (T)known;
+        var assembly = new PluginLoadContext(pack).LoadImplementation(pack.Manifest.Runtime!.Assembly);
+        return Activator.CreateInstance(assembly.GetType(FactoryName(pack.Manifest), throwOnError: true)!) as T
+            ?? throw new InvalidDataException("The entry point does not implement the shared plugin contract.");
+    }
+
     /// <summary>Proves that a package loads, without replacing the implementation in use. Activation later
     /// creates a fresh instance, so it reads the profiles as they are at that moment.</summary>
     internal void Verify(GamePackDefinition pack)
     {
-        if (!Supports(pack.Manifest)) throw new InvalidDataException("This package has no compatible game implementation.");
-        if (!_loaded.ContainsKey(pack.ManifestSha256)) _ = Create(pack);
+        if (!Supports(pack.Manifest)) throw new InvalidDataException("This package has no compatible implementation.");
+        if (_loaded.ContainsKey(pack.ManifestSha256) || _loadedSources.ContainsKey(pack.ManifestSha256)) return;
+        if (pack.Manifest.GameId.Length == 0) _ = CreateSource(pack); else _ = Create(pack);
     }
     internal bool IsActive(string manifestSha256) =>
-        _active.Any(item => item.Pack.ManifestSha256.Equals(manifestSha256, StringComparison.OrdinalIgnoreCase));
+        _active.Select(item => item.Pack).Concat(_activeSources.Select(item => item.Pack))
+            .Any(pack => pack.ManifestSha256.Equals(manifestSha256, StringComparison.OrdinalIgnoreCase));
 
     internal string WorkflowPath(string gameId, string role = "train")
     {

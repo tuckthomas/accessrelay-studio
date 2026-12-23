@@ -49,7 +49,9 @@ public sealed record GamePackReference(string Id, string Version, string Manifes
 }
 public sealed record GamePackManifest
 {
-    internal const int MaximumRuntimeContract = 20;
+    internal const int MaximumRuntimeContract = 21;
+    // The first contract with packages that supply audio and belong to no game.
+    private const int AudioSourceContract = 21;
 
     public int SchemaVersion { get; init; } = 1;
     public int ApiVersion { get; init; } = 1;
@@ -88,7 +90,10 @@ public sealed record GamePackManifest
         if (GameId is null || (GameId.Length != 0 && !Identifier(GameId, 60)) || !Identifier(TrainingAdapter, 80)
             || (TrainingAdapter != "none" && (GameId.Length == 0 || VisionAdapter == "none" || Bindings.IsDefaultOrEmpty == false)))
             throw new InvalidDataException("A training plugin must identify its game and adapter independently of controller bindings.");
-        if ((SchemaVersion == 1 && Runtime is not null) || (SchemaVersion == 2 && (Runtime is null || GameId.Length == 0)))
+        // Checked early, because a newer contract can change the rules below.
+        if (Runtime is { ContractVersion: > MaximumRuntimeContract } newer)
+            throw new InvalidDataException($"This add-on needs runtime contract {newer.ContractVersion}. This version of Studio supports up to {MaximumRuntimeContract}. Update Studio in Settings, then try again.");
+        if ((SchemaVersion == 1 && Runtime is not null) || (SchemaVersion == 2 && (Runtime is null || (GameId.Length == 0 && Runtime.ContractVersion < AudioSourceContract))))
             throw new InvalidDataException("An implementation plugin requires schema/API 2, a game identity and a runtime declaration.");
         if (Assets.IsDefault || Assets.Length > 40 || Assets.Any(asset => asset is null) || Assets.Select(asset => asset.Path).Distinct(StringComparer.OrdinalIgnoreCase).Count() != Assets.Length)
             throw new InvalidDataException("A game pack needs at most 40 uniquely named resources.");
@@ -119,15 +124,18 @@ public sealed record GamePackManifest
             || Assets.Count(asset => asset.Kind == GamePackAssetKind.CaptureModel) > 8
             || (VisionAdapter == "none" && Assets.Any(asset => asset.Kind is GamePackAssetKind.Model or GamePackAssetKind.VisionManifest or GamePackAssetKind.CaptureModel)))
             throw new InvalidDataException("Game pack exceeds resource limits or supplies models without a vision adapter.");
-        if (Runtime is { ContractVersion: > MaximumRuntimeContract } newer)
-            throw new InvalidDataException($"This add-on needs runtime contract {newer.ContractVersion}. This version of Studio supports up to {MaximumRuntimeContract}. Update Studio in Settings, then try again.");
         if (Runtime is { } runtime && (runtime.ContractVersion < 1 || !Text(runtime.Factory, 240)
             || runtime.Factory.Split('.').Any(part => part.Length == 0 || !part.All(c => char.IsAsciiLetterOrDigit(c) || c == '_'))
-            || !Assets.Any(a => a.Kind == GamePackAssetKind.Runtime && a.Path == runtime.Assembly)
-            || !Assets.Any(a => a.Kind == GamePackAssetKind.Ui && a.Path == runtime.UiEntry)
-            || !Assets.Any(a => a.Kind == GamePackAssetKind.Workflow && a.Path == runtime.TrainingEntry)
-            || new[] { runtime.AuditEntry, runtime.ExperimentsEntry }.Any(path => path is null || (path.Length != 0 && !Assets.Any(a => a.Kind == GamePackAssetKind.Workflow && a.Path == path)))
-            || runtime.ModelDirectory != "capture-models"))
+            || !Assets.Any(a => a.Kind == GamePackAssetKind.Runtime && a.Path == runtime.Assembly)))
+            throw new InvalidDataException("The runtime must declare a supported contract, factory and checked implementation resources.");
+        if (Runtime is { } service && GameId.Length == 0 && (service is not { UiEntry: "", TrainingEntry: "", AuditEntry: "", ExperimentsEntry: "", ModelDirectory: "" }
+            || VisionAdapter != "none" || Assets.Any(a => a.Kind is not (GamePackAssetKind.Runtime or GamePackAssetKind.Data))
+            || !Bindings.IsDefaultOrEmpty || !Tuning.IsDefaultOrEmpty || !Presets.IsDefaultOrEmpty))
+            throw new InvalidDataException("An add-on without a game can only declare its runtime and data resources.");
+        if (Runtime is { } game && GameId.Length != 0 && (!Assets.Any(a => a.Kind == GamePackAssetKind.Ui && a.Path == game.UiEntry)
+            || !Assets.Any(a => a.Kind == GamePackAssetKind.Workflow && a.Path == game.TrainingEntry)
+            || new[] { game.AuditEntry, game.ExperimentsEntry }.Any(path => path is null || (path.Length != 0 && !Assets.Any(a => a.Kind == GamePackAssetKind.Workflow && a.Path == path)))
+            || game.ModelDirectory != "capture-models"))
             throw new InvalidDataException("The runtime must declare a supported contract, factory and checked implementation resources.");
         if (Bindings.IsDefault || Bindings.Length > ControlMap.All.Count || Bindings.Any(binding => binding is null || !Enum.IsDefined(binding.Control)
                 || !Assets.Any(asset => asset.Path == binding.Script && asset.Kind == GamePackAssetKind.Lua))

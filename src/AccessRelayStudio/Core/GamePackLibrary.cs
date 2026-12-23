@@ -238,7 +238,7 @@ internal sealed class GamePackLibrary(string directory)
         {
             cancellation.ThrowIfCancellationRequested();
             var manifest = entry.Manifest;
-            string group = InstalledGamePlugins.Supports(manifest) ? "game/" + manifest.GameId : "pack/" + manifest.Id;
+            string group = InstalledGamePlugins.Supports(manifest) && manifest.GameId.Length != 0 ? "game/" + manifest.GameId : "pack/" + manifest.Id;
             bool duplicate = result.Values.Any(p => p.Manifest.Id == manifest.Id && p.Manifest.Version == manifest.Version);
             bool required = (pin?.Id == manifest.Id && pin.Version == manifest.Version) ||
                 (changed is { } update && update.Id == manifest.Id && update.Version == manifest.Version);

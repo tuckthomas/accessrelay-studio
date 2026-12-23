@@ -23,12 +23,13 @@ type Entry = {
   trainingPluginId?: string;
   nativeCode?: boolean;
   localOnly?: boolean;
+  suppliesAudio?: boolean;
 };
 
 const filterKinds: Record<Entry['kind'], string> = {
   script: 'Game scripts',
   'controller-profile': 'Controller packs',
-  plugin: 'Game add-ons',
+  plugin: 'Add-ons',
   'training-plugin': 'Vision add-ons',
 };
 
@@ -116,6 +117,7 @@ export function MarketplacePage({
         const entry = result?.entries?.find((item: Entry) => item.id === args.id);
         setMessage(updates.some(item => item.id === args.id) ? 'Updated ' + (entry?.name ?? args.id) + '.' : entry?.kind === 'training-plugin'
           ? 'Plugin installed. Open it from Plugins or the game card below.'
+          : entry?.suppliesAudio ? 'Installed. Create a voice on the Voice page to use it.'
           : 'Package installed. Open Controller → Packs or Plugins to use it.');
       }
     } catch (reason) {
@@ -332,7 +334,7 @@ export function MarketplacePage({
             <div className="marketplace-grid">
               {generalEntries.map(entry => (
                 <MarketplaceCard key={entry.id + entry.version} title={entry.name} badge={badge([entry])}
-                  icon={entry.kind === 'script' ? 'code' : entry.kind === 'training-plugin' ? 'book' : 'gamepad'}
+                  icon={entry.kind === 'script' ? 'code' : entry.kind === 'training-plugin' ? 'book' : entry.kind === 'plugin' && entry.nativeCode ? 'plugins' : 'gamepad'}
                   description={entry.description} meta={[entry.author, version(entry)].filter(Boolean).join(' · ')}
                   source={{ open: () => openSource(entry) }}
                   actions={entry.installed && entry.trainingPluginId && openTraining

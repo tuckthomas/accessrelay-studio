@@ -108,7 +108,11 @@ export function VoicePage({ state = {}, status: liveStatus, command, openModels 
   }
   const run = (action: string, args?: any) => execute(action, () => command(action, args));
   const saveTrim = () => command('clipTrim', trim);
-  function importReference() { setError(''); setEditorOpen(true); }
+  function importReference() {
+    setError(''); setEditorOpen(true);
+    // Go straight to the file picker unless an add-on offers another way.
+    if (!clip && !state.audioSources?.length) void run('clipBrowse');
+  }
   function openEffects(update = false) {
     const name = update && selected?.kind === 'effects' ? selected.name : (presetLabels[settings.preset] || 'My') + ' voice';
     const replace = update && selected?.kind === 'effects';
@@ -359,7 +363,7 @@ export function VoicePage({ state = {}, status: liveStatus, command, openModels 
       setPlayhead={setPlayhead}
       busy={busy}
       musicRemovalAvailable={!!state.musicRemovalAvailable}
-      links={state.links}
+      audioSources={state.audioSources}
       run={run}
       onBrowse={() => transition(() => { void run('clipBrowse'); }, ['clip'])}
       onClear={() => transition(() => { void (status.busy ? command('cancel').catch(() => {}) : run('clipClear')); }, ['clip'])}
@@ -396,7 +400,7 @@ export function VoicePage({ state = {}, status: liveStatus, command, openModels 
       onClose={() => { if (!blocked) { setRecordingsOpen(false); void command('datasetPause').catch(() => {}); } }}
       onSaved={() => { setRecordingsOpen(false); setTab('library'); }}
       dataset={state.dataset}
-      links={state.links}
+      audioSources={state.audioSources}
       status={status}
       error={error}
       busy={busy}

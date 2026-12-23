@@ -1,10 +1,10 @@
 import { Button, Disclosure, EmptyState, Field, Icon, Input, Modal, Notice, Slider, Toggle } from '../../ui';
-import { VoiceLinkForm, type VoiceLinks } from './VoiceLinkForm';
+import { AudioSourceForms, type AudioSource } from './AudioSourceForm';
 import { VoiceWaveform } from './VoiceWaveform';
 
 export function VoiceClipModal({
   open, onClose, error, status, blocked, clip, clipDuration, trim, setTrim, selectionMs, clipCanSave,
-  editorName, setEditorName, playhead, setPlayhead, busy, musicRemovalAvailable, links, run,
+  editorName, setEditorName, playhead, setPlayhead, busy, musicRemovalAvailable, audioSources, run,
   onBrowse, onClear, onSave, onPlayPause, onClean, onUseCleaned,
 }: {
   open: boolean;
@@ -24,7 +24,7 @@ export function VoiceClipModal({
   setPlayhead: (ms: number) => void;
   busy: string;
   musicRemovalAvailable: boolean;
-  links?: VoiceLinks;
+  audioSources?: AudioSource[];
   run: (action: string, args?: any) => Promise<any>;
   onBrowse: () => void;
   onClear: () => void;
@@ -63,7 +63,7 @@ export function VoiceClipModal({
           </Button>
         }
       />
-      {links && <VoiceLinkForm action="clipLink" links={links} busy={busy} blocked={blocked} run={run} />}
+      <AudioSourceForms action="clipFetch" sources={audioSources} busy={busy} blocked={blocked} run={run} />
     </> : (
       <div className="voice-editor-content">
         <div className="voice-editor-file">

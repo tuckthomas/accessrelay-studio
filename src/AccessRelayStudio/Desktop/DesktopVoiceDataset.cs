@@ -10,7 +10,7 @@ internal sealed partial class DesktopVoiceService
 {
     private const int MaxRecordings = 50;
     private const int RecommendedTrainingMs = 10 * 60_000;
-    private sealed record DatasetRecording(Guid Id, string Path, string Name, int DurationMs);
+    private sealed record DatasetRecording(Guid Id, string Path, string Name, int DurationMs, string? Origin = null);
     private static readonly HttpClient DownloadHttp = new();
     private readonly SpeakerDetection _detection = new(DesktopEnvironment.DataDirectory("SpeakerDetection"));
     private readonly List<DatasetRecording> _recordings = [];
@@ -54,7 +54,7 @@ internal sealed partial class DesktopVoiceService
             case "datasetRemove":
                 if (_recordings.FirstOrDefault(item => item.Id == args.Id()) is { } removed)
                 {
-                    _recordings.Remove(removed); ResetPieces(); _youTube.Discard(removed.Path);
+                    _recordings.Remove(removed); ResetPieces(); _sourceFiles.Discard(removed.Path);
                 }
                 return null;
             case "datasetClear": ClearRecordings(); return null;
@@ -83,7 +83,7 @@ internal sealed partial class DesktopVoiceService
 
     private SpeechPiece[] Pieces => _pieces ?? throw new InvalidOperationException("Find the speakers first.");
 
-    private async Task AddRecordingsAsync(string[] paths, YouTubeClip? link = null)
+    private async Task AddRecordingsAsync(string[] paths, AudioSourceClip? supplied = null, string? origin = null)
     {
         string[] added = [.. paths.Where(path => !_recordings.Any(item => item.Path.Equals(path, StringComparison.OrdinalIgnoreCase)))];
         if (added.Length == 0) return;
@@ -91,14 +91,14 @@ internal sealed partial class DesktopVoiceService
         var read = await RunAsync("analysis", "Reading the recordings…", token => Task.Run(() => added.Select(path =>
         {
             token.ThrowIfCancellationRequested();
-            string name = link?.Title ?? Path.GetFileName(path);
+            string name = supplied?.Title ?? Path.GetFileName(path);
             double length;
             try { length = VoiceProfiles.ReadDuration(path).TotalMilliseconds; }
             catch (InvalidDataException error) { throw new InvalidDataException($"{name}: {error.Message}", error); }
-            // Windows can report too short a length, or none, for the way YouTube lays out its audio.
-            if (link is not null) length = Math.Max(length, link.Duration.TotalMilliseconds);
+            // Windows can report too short a length, or none, for a fragmented MP4.
+            if (supplied is not null) length = Math.Max(length, supplied.Duration.TotalMilliseconds);
             if (length < 1000) throw new InvalidDataException($"{name} is shorter than one second.");
-            return new DatasetRecording(Guid.NewGuid(), path, name, (int)Math.Min(length, int.MaxValue));
+            return new DatasetRecording(Guid.NewGuid(), path, name, (int)Math.Min(length, int.MaxValue), origin);
         }).ToArray(), token));
         if (_recordings.Concat(read).Sum(item => (long)item.DurationMs) > SpeakerDetection.MaxMinutes * 60_000L)
             throw new InvalidDataException($"Keep all the recordings together under {SpeakerDetection.MaxMinutes} minutes.");
@@ -136,7 +136,7 @@ internal sealed partial class DesktopVoiceService
     {
         string[] paths = [.. _recordings.Select(item => item.Path)];
         _recordings.Clear(); ResetPieces();
-        foreach (string path in paths) _youTube.Discard(path);
+        foreach (string path in paths) _sourceFiles.Discard(path);
     }
 
     private void ResetPieces() { _datasetPreview?.Dispose(); _datasetPreview = null; _datasetPiece = null; _pieces = null; }

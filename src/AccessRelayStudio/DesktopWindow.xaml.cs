@@ -480,7 +480,7 @@ public sealed partial class DesktopWindow : Window
                 PrepareInput();
                 SetDesktopSplashStage(0.84, "Preparing dashboard…");
                 using (BenchmarkTrace.Measure("service.voice"))
-                    _voice ??= new DesktopVoiceService(AppWindow.Id, () => _runtime, PublishSnapshot);
+                    _voice ??= new DesktopVoiceService(AppWindow.Id, () => _runtime, PublishSnapshot, () => gamePlugins.AudioSources);
                 using (BenchmarkTrace.Measure("service.marketplace"))
                     _marketplace ??= new DesktopMarketplaceService(_controller, gamePlugins, RequireMarketplaceIdle,
                         offline: DesktopEnvironment.IsVerification && Environment.GetCommandLineArgs().Contains("--ui-offline", StringComparer.Ordinal));

@@ -48,9 +48,8 @@ if (args is ["--marketplace", var marketplaceOutput])
 }
 
 
-if (args is ["--ignore-config", ..]) { YouTubeAudioVerification.ActAsTool(args); return; }
-if (args is ["--youtube-audio"]) { YouTubeAudioVerification.Run(); return; }
-if (args is ["--youtube-audio-live", var youTubeRoot]) { await YouTubeAudioVerification.RunLiveAsync(youTubeRoot); return; }
+if (args is ["--audio-sources"]) { AudioSourceVerification.Run(); return; }
+if (args is ["--installed-audio-source", var sourceManifest]) { AudioSourceVerification.CheckPackage(sourceManifest); return; }
 if (args is ["--audio-models"]) { AudioModelVerification.Run(); Console.WriteLine("SUCCESS AI model downloads."); return; }
 if (args is ["--audio-models-live", var modelRoot, var modelListing]) { await AudioModelVerification.RunLiveAsync(modelRoot, modelListing); return; }
 
@@ -61,6 +60,7 @@ var tests = new (string Name, Action Run)[]
     ("Bounded allocation-free runtime lock measurements, epochs, freeze and percentiles", RuntimeLockVerification.Run),
     ("Goal priority, forbidden options, steady choices and progress", GoalEngineVerification.Run),
     ("Versioned game packs, resource integrity, bounded import, tuning, Lua output and legacy profile compatibility", GamePackVerification.Run),
+    ("Add-ons that supply audio: package rules, loading, file ownership and cleanup", AudioSourceVerification.Run),
     ("Profiles with moves added by 1.9.0-beta.62 load and play", SavedMovesVerification.Run),
     ("Local voice command bounds, cancellation, synthetic acoustic templates, queue overload and recognizer faults", VoiceCommandVerification.Run),
     ("AI model listings, hardware advice, resumable checked downloads, redirects and installs", AudioModelVerification.Run),

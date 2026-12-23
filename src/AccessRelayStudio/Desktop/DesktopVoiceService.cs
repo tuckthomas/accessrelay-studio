@@ -63,8 +63,10 @@ internal sealed partial class DesktopVoiceService : IDesktopModule
     }
 
     /// <param name="changed">Called when a background job changes the saved voices.</param>
-    internal DesktopVoiceService(WindowId owner, Func<StudioRuntime?> runtime, Action changed)
+    /// <param name="audioSources">The installed add-ons that supply audio.</param>
+    internal DesktopVoiceService(WindowId owner, Func<StudioRuntime?> runtime, Action changed, Func<IReadOnlyList<IAudioSourcePlugin>> audioSources)
     {
+        _audioSources = audioSources;
         _changed = changed;
         _runtime = runtime;
         _owner = owner;
@@ -114,7 +116,7 @@ internal sealed partial class DesktopVoiceService : IDesktopModule
             hasCleaned = HasCleanedSelection, useCleaned = _useCleaned
         },
         dataset = DatasetState(), training = TrainingState(),
-        links = LinkState(),
+        audioSources = SourceState(),
         status = GetStatus()
     };
     }
@@ -352,7 +354,7 @@ internal sealed partial class DesktopVoiceService : IDesktopModule
                         savedPath, TimeSpan.FromMilliseconds(_startMs - savedOffset), TimeSpan.FromMilliseconds(_endMs - savedOffset), token));
                     SelectSaved(saved); _message = $"Saved {saved.Name} ({saved.Duration.TotalSeconds:0.000} seconds)."; return new { saved.Id };
                 case "clipClear": RequireIdle(); ClearClip(); _message = "Reference editor cleared."; return null;
-                case "linkInstall" or "clipLink" or "datasetLink": return await LinkAsync(action, args);
+                case "sourceSetUp" or "clipFetch" or "datasetFetch": return await SourceAsync(action, args);
                 case var train when train.StartsWith("train", StringComparison.Ordinal): return await TrainingAsync(train, args);
                 case var dataset when dataset.StartsWith("dataset", StringComparison.Ordinal): return await DatasetAsync(dataset, args);
                 default: throw new InvalidOperationException("This voice command is not supported.");
@@ -569,7 +571,7 @@ internal sealed partial class DesktopVoiceService : IDesktopModule
         _source = null; _waveform = null; _clipName = _clipId = "";
         _startMs = _endMs = _cleanedStartMs = _cleanedEndMs = 0; _useCleaned = false;
         try { preview?.Dispose(); }
-        finally { cleaned?.Dispose(); _youTube.Discard(source); }
+        finally { cleaned?.Dispose(); _sourceFiles.Discard(source); }
     }
     private static string ValidName(string name)
     {

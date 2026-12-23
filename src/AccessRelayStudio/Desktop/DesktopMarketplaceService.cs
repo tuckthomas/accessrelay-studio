@@ -67,6 +67,7 @@ internal sealed class DesktopMarketplaceService(IMarketplaceInstallation control
                 entry.Kind, entry.GameId, entry.License, entry.Tags, entry.NativeCode, entry.ManifestSha256,
                 installed, installedVersion = installedPack?.Manifest.Version, updateAvailable,
                 coverUrl = coverKey is null ? null : "https://media.accessrelay.test/marketplace/cover/" + coverKey,
+                suppliesAudio = visionPlugins.AudioSources.Any(source => source.Id == entry.Id),
                 trainingPluginId = entry.Kind == "training-plugin" && installed
                     ? visionPlugins.Plugins.FirstOrDefault(plugin => plugin.Id == entry.GameId)?.Id : null };
         }) };
