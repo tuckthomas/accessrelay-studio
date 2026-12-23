@@ -280,7 +280,7 @@ export function Tabs({ items, value, onChange, ariaLabel = 'Section' }: {
         const next = event.key === 'Home' ? 0 : event.key === 'End' ? items.length - 1
           : (index + (event.key === 'ArrowRight' ? 1 : -1) + items.length) % items.length;
         onChange(items[next].id); (event.currentTarget.parentElement?.children[next] as HTMLElement)?.focus();
-      }}>{item.icon && <Icon name={item.icon} size={18} />}{item.label}{item.count !== undefined && <span className="tab-count">{item.count}</span>}</button>)}</div>;
+      }}>{item.icon && <Icon name={item.icon} size={18} />}<span data-tab-label={item.label}>{item.label}</span>{item.count !== undefined && <span className="tab-count">{item.count}</span>}</button>)}</div>;
 }
 export function Notice({ tone = 'info', title, children, announce = true }: { tone?: 'info' | 'success' | 'warning' | 'danger'; title?: ReactNode; children: ReactNode; announce?: boolean }) {
   const announcement = useContext(AnnouncementContext);

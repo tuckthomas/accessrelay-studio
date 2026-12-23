@@ -213,7 +213,9 @@ option { background: var(--surface-raised); }
   min-height: 0;
   overflow-y: auto;
   overflow-x: hidden;
+  position: relative; /* Holds the dropdowns' hidden selects, which otherwise give the whole window a scrollbar. */
   padding: var(--space-6) var(--space-8) var(--space-8);
+  scrollbar-gutter: stable; /* Short pages keep the scrollbar's space, so the page never moves sideways. */
   scrollbar-color: var(--line-strong) transparent;
   scrollbar-width: thin;
 }
@@ -585,6 +587,8 @@ option { background: var(--surface-raised); }
 .ui-fieldset legend { padding: 0 var(--space-2); font-weight: var(--weight-semibold); font-size: var(--text-sm); }
 
 /* Tabs */
+/* A hidden copy in the selected weight holds each label's width, so selecting a tab never moves the others. */
+[data-tab-label]::after { content: attr(data-tab-label); display: block; height: 0; overflow: hidden; visibility: hidden; font-weight: var(--weight-semibold); }
 .tabs { display: flex; gap: var(--space-6); border-bottom: 1px solid var(--line); min-width: 0; overflow-x: auto; }
 .tabs > button {
   border: 0;
@@ -602,7 +606,7 @@ option { background: var(--surface-raised); }
 }
 .tabs > button.active { color: var(--accent); font-weight: var(--weight-semibold); border-bottom-color: var(--accent); }
 .tabs > button:hover { color: var(--accent); }
-.tab-count { background: var(--neutral-bg); color: var(--neutral-ink); font-size: var(--text-sm); border-radius: var(--radius-sm); padding: 0 var(--space-2); }
+.tab-count { background: var(--neutral-bg); color: var(--neutral-ink); font-size: var(--text-sm); font-weight: var(--weight-medium); border-radius: var(--radius-sm); padding: 0 var(--space-2); }
 
 /* Notice & toast */
 .notice {

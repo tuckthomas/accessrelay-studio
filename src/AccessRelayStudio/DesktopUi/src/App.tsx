@@ -361,7 +361,7 @@ export function App() {
             aria-current={page !== 'gameAddon' ? 'page' : undefined}
             onClick={() => navigate(mainTabPage)}>
             <Icon name={mainTabIcon} size={15} />
-            <span>{mainTabLabel}</span>
+            <span data-tab-label={mainTabLabel}>{mainTabLabel}</span>
           </Button>
           <span className="topbar-tabs-divider" aria-hidden="true" />
           {openPluginTabs.map(tab => {
@@ -374,7 +374,7 @@ export function App() {
                 aria-current={isTabActive ? 'page' : undefined}
                 onClick={() => void openPluginTab(tab)}>
                 {isRunning && <span className="topbar-tab-dot" aria-hidden="true" />}
-                <span className="topbar-tab-title">{title}</span>
+                <span className="topbar-tab-title" data-tab-label={title}>{title}</span>
               </Button>
               <Button variant="ghost" className="topbar-tab-close"
                 aria-label={`Close ${title} tab`}
