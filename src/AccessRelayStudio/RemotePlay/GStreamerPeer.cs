@@ -39,7 +39,7 @@ internal sealed partial class GStreamerPeer : IDecodedVideoTrack, IXboxInputChan
     private Action<DecodedBgraFrame>? _frame;
     private TryPublishTexture? _texture;
     private bool? _classified;
-    private GameRecorder? _recorder;
+    private IStreamRecorder? _recorder;
     private Action? _ended;
     private XboxStreamControllerOutput? _writer;
     private OutputLease? _output;
@@ -498,16 +498,16 @@ internal sealed partial class GStreamerPeer : IDecodedVideoTrack, IXboxInputChan
     }
 
     /// <summary>Saves the received video as it arrives. The recorder ends itself when this session does.</summary>
-    internal void Record(GameRecorder recorder)
+    internal void Record(IStreamRecorder recorder)
     {
         lock (_gate)
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
-            if (_recorder is { Status.IsFinished: false }) throw new InvalidOperationException("A game recording is already running.");
+            if (_recorder is { IsFinished: false }) throw new InvalidOperationException("A game recording is already running.");
             Volatile.Write(ref _recorder, recorder);
         }
     }
-    internal void StopRecording(GameRecorder recorder) => Interlocked.CompareExchange(ref _recorder, null, recorder);
+    internal void StopRecording(IStreamRecorder recorder) => Interlocked.CompareExchange(ref _recorder, null, recorder);
 
     private nint ReadPlaybackError()
     {

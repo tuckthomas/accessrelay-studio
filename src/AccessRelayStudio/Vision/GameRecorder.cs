@@ -25,7 +25,7 @@ internal sealed record GameRecordingSource(string Title, string Encoding, string
 
 /// <summary>Writes already-compressed video to disk without decoding or encoding it.
 /// The stream thread only copies each picture. A lower-priority thread owns every file.</summary>
-internal sealed partial class GameRecorder
+internal sealed partial class GameRecorder : IStreamRecorder
 {
     internal const string ManifestName = "recording.json", FramesName = "frames.csv", InputName = "controller.csv";
     internal const long ReservedDiskBytes = 5L * 1024 * 1024 * 1024;
@@ -85,7 +85,8 @@ internal sealed partial class GameRecorder
 
     // Stream thread. Never wait, write or keep a reference to the native picture: the decoder
     // setting that follows needs to be its only owner.
-    internal void Offer(nint buffer, long ticks, nint element) => Copy(buffer, ticks, element, 0);
+    public bool IsFinished => Status.IsFinished;
+    public void Offer(nint buffer, long ticks, nint element) => Copy(buffer, ticks, element, 0);
     internal void OfferSample(nint buffer, long ticks, nint caps) => Copy(buffer, ticks, 0, caps);
 
     private void Copy(nint buffer, long ticks, nint element, nint sampleCaps)
@@ -147,7 +148,7 @@ internal sealed partial class GameRecorder
     }
 
     /// <summary>True when the source should be asked for a complete picture. Backs off when it does not answer.</summary>
-    internal bool TakeKeyframeRequest()
+    public bool TakeKeyframeRequest()
     {
         if (!_needKeyframe || _closing) return false;
         long asked = _keyframeAskedAt;
@@ -157,7 +158,7 @@ internal sealed partial class GameRecorder
     }
 
     internal void Stop() => Close("Recording saved.", failed: false);
-    internal void SourceEnded(string reason) => Close(reason + " The recording up to that point was saved.", failed: false);
+    public void SourceEnded(string reason) => Close(reason + " The recording up to that point was saved.", failed: false);
     private void Close(string message, bool failed)
     {
         if (Interlocked.CompareExchange(ref _closingMessage, message, null) is not null) return;
