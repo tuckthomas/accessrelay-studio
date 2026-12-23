@@ -70,6 +70,8 @@ function Add-UserFiles {
     }
 }
 function Assert-Removed {
+    # The uninstaller deletes its own file moments after it reports success.
+    for ($i = 0; $i -lt 30 -and (Test-Path -LiteralPath "$app\unins000.exe"); $i++) { Start-Sleep -Seconds 1 }
     Assert (!(Test-Path -LiteralPath $shortcut)) 'The Start menu shortcut is still there.'
     Assert ((Get-Entries).Count -eq 0) 'An entry is still in Windows Settings.'
     $left = @(Get-ChildItem -LiteralPath $app -Recurse -File | ForEach-Object { [IO.Path]::GetRelativePath($app, $_.FullName) })
