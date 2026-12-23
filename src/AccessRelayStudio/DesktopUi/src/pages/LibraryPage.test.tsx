@@ -81,7 +81,8 @@ it('switches between platforms and starts a PC game by its ID only', async () =>
   expect(screen.queryByRole('heading', { name: 'Space Trip' })).toBeNull();
   fireEvent.click(screen.getByRole('tab', { name: /^PC/ }));
   expect(screen.queryByRole('heading', { name: 'Example Racer' })).toBeNull();
-  screen.getByText('Starts SpaceTrip.exe');
+  screen.getByTitle('Starts SpaceTrip.exe');
+  screen.getByRole('img', { name: 'PC' });
   fireEvent.click(screen.getByRole('button', { name: 'Play Space Trip on this PC' }));
   await waitFor(() => expect(pcCommand).toHaveBeenCalledWith('play', { id: 'pc-1' }));
   await screen.findByText(/choose its window in Capture/);

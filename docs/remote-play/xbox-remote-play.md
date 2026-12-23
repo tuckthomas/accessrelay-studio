@@ -13,8 +13,8 @@ and the console. Studio does not save the list to disk.
 
 Use **All**, **Xbox** and **PC** to choose which games are shown. To add PC games,
 open **Game folders** and add one or more folders. Studio recognizes Steam libraries,
-Epic Games and Xbox app installs, and otherwise treats each subfolder as one game. The
-card names the program it will start. Studio saves the folder list, not the games.
+Epic Games and Xbox app installs, and otherwise treats each subfolder as one game. Hold
+the pointer over **Play** to see the store or program it will start. Studio saves the folder list, not the games.
 After a PC game starts, choose its window in **Capture** to use Studio with it.
 
 For Xbox games, **Play** opens the player and asks your Xbox to start the game. If another game from

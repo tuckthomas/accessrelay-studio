@@ -5,7 +5,6 @@ type Game = {
   id: string;
   name: string;
   imageUrl?: string | null;
-  lastPlayed?: string | null;
   installed?: boolean | null;
   canStart: boolean;
 };
@@ -35,15 +34,17 @@ function Cover({ imageUrl, iconUrl }: { imageUrl?: string | null; iconUrl?: stri
     : <div className="game-cover-fallback"><Icon name="gamepad" size={32} /></div>;
 }
 
-function GameCard({ name, platform, detail, imageUrl, iconUrl, children }: {
-  name: string; platform: 'xbox' | 'pc'; detail?: string | null; imageUrl?: string | null; iconUrl?: string | null; children: ReactNode;
+function GameCard({ name, platform, imageUrl, iconUrl, children }: {
+  name: string; platform: 'xbox' | 'pc'; imageUrl?: string | null; iconUrl?: string | null; children: ReactNode;
 }) {
+  const label = platform === 'xbox' ? 'Xbox' : 'PC';
   return <Card className="library-card">
-    <div className="library-card-cover"><Cover imageUrl={imageUrl} iconUrl={iconUrl} /></div>
+    <div className="library-card-cover">
+      <Cover imageUrl={imageUrl} iconUrl={iconUrl} />
+      <span className="library-platform" role="img" aria-label={label} title={label}><Icon name={platform === 'xbox' ? 'xbox' : 'windows'} size={22} /></span>
+    </div>
     <div className="library-card-body">
-      <h2>{name}</h2>
-      <p className="subtle library-platform"><Icon name={platform === 'xbox' ? 'xbox' : 'windows'} size={14} />{platform === 'xbox' ? 'Xbox' : 'PC'}</p>
-      {detail && <p className="subtle">{detail}</p>}
+      <h2 title={name}>{name}</h2>
       <div className="library-card-action">{children}</div>
     </div>
   </Card>;
@@ -171,17 +172,16 @@ export function LibraryPage({ command, pcCommand, openCapture }: {
       {xboxShown.length + pcShown.length === 0
         ? <StatusText live>{search ? 'No games match your search.' : 'No installed games were found on your Xbox.'}</StatusText>
         : <section className="library-grid" aria-label="Games">
-          {xboxShown.map(game => <GameCard key={game.id} name={game.name} platform="xbox" imageUrl={game.imageUrl}
-            detail={game.lastPlayed ? `Played ${new Date(game.lastPlayed).toLocaleDateString()}` : null}>
+          {xboxShown.map(game => <GameCard key={game.id} name={game.name} platform="xbox" imageUrl={game.imageUrl}>
             {game.installed === false ? <p className="subtle">Not installed</p>
               : <Button variant="primary" busy={starting === game.id} disabled={!!starting}
                 aria-label={(game.canStart ? 'Play ' : 'Open player for ') + game.name} onClick={() => void play(game)}>
                 {starting !== game.id && <Icon name={game.canStart ? 'play' : 'player'} size={17} />}{game.canStart ? 'Play' : 'Open player'}
               </Button>}
           </GameCard>)}
-          {pcShown.map(game => <GameCard key={game.id} name={game.name} platform="pc" imageUrl={game.imageUrl} iconUrl={game.iconUrl}
-            detail={game.store ?? (game.program ? `Starts ${game.program}` : null)}>
+          {pcShown.map(game => <GameCard key={game.id} name={game.name} platform="pc" imageUrl={game.imageUrl} iconUrl={game.iconUrl}>
             <Button variant="primary" busy={starting === game.id} disabled={!!starting} aria-label={`Play ${game.name} on this PC`}
+              title={game.store ?? (game.program ? `Starts ${game.program}` : undefined)}
               onClick={() => void playPc(game)}>{starting !== game.id && <Icon name="play" size={17} />}Play</Button>
           </GameCard>)}
         </section>}
