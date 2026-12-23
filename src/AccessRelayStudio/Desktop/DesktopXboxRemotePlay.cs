@@ -634,7 +634,8 @@ internal sealed partial class DesktopVisionService
                 bool resumeController = await OpenXboxPlayerAsync(client, selected, ct) || restoreFaultController;
                 _selection.RememberChoice();
                 InvalidateSource(DirectSourceId); _notice = "Xbox connected. Start capture to observe the stream.";
-                if (resumeController && _runtime()?.Latest?.Input.IsConnected == true) await _connectOutput();
+                // The automatic start also turns scripts back on, so leave a new session to it.
+                if (resumeController && _luaController?.AutoConnect != true && _runtime()?.Latest?.Input.IsConnected == true) await _connectOutput();
                 break;
             case "xboxDisconnect": _playerClosedByUser = true; CloseDisconnectedPlayer(); await _playback.DisconnectAsync(_console?.Id); _consoleMessage = _notice = "Xbox disconnected."; break;
             case "xboxSignOut":

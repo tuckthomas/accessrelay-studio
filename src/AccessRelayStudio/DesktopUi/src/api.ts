@@ -225,6 +225,8 @@ async function previewCommand(method: string, args: any): Promise<any> {
       controller.activeProfile.bindings[index] = { ...controller.activeProfile.bindings[index], ...args };
     } else if (action === 'navigationSet') {
       if (args.enabled) throw new Error('Controller switches need the installed app. Choose keyboard switches for the design preview.');
+    } else if (action === 'autoConnectSet') {
+      (controller as any).autoConnect = args.enabled;
     } else if (action === 'stickySave') controller.activeProfile.stickyControls = args.controls;
     else if (action === 'smoothingSave') controller.activeProfile.smoothing = args.settings;
     else if (action === 'feedbackSave') controller.feedback = args.settings;

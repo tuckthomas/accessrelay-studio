@@ -69,6 +69,8 @@ internal sealed partial class DesktopVisionService : IDesktopModule
         _owner = owner; _runtime = runtime; _activeProfile = activeProfile; _connectOutput = connectOutput; _plugins = plugins; _installedPlugins = installedPlugins; _luaController = controller;
         if (controller is not null) controller.DirectOutput = () => !_direct ? null : (_xbox?.Peer?.AttachController()
             ?? throw new InvalidOperationException("Connect to your Xbox before enabling direct controller output."));
+        // A new session selects its source after the channel is ready.
+        if (controller is not null) controller.HasOutputDestination = () => !_direct || (_selectedSourceId.Length != 0 && _xbox is { Stopping: false, Peer: not null });
         LoadSettings();
         if (!DesktopEnvironment.XboxUnavailable && _selection.RestoreDirect())
         {
@@ -1649,7 +1651,7 @@ internal sealed partial class DesktopVisionService : IDesktopModule
         if (!DesktopEnvironment.IsVerification && _direct && _xbox is { Stopping: false, Peer: not null }) _selection.RememberPlayer();
         _disposed = true; CancelOperation();
         StopGameRecording();
-        if (_luaController is not null) _luaController.DirectOutput = null;
+        if (_luaController is not null) { _luaController.DirectOutput = null; _luaController.HasOutputDestination = null; }
         _playback.ForgetController();
         _playerClosedByUser = true;
         if (_xbox is null) CloseDisconnectedPlayer();

@@ -20,6 +20,7 @@ public sealed class ProfileStore
     private const string StickDeadzoneFile = "stick-deadzones.json";
     private const string FeedbackFile = "accessibility-feedback.json";
     private const string CoPilotFile = "co-pilot-input.json";
+    private const string AutoConnectFile = "controller-auto-connect.json";
     private const string ImportedFile = "earlier-profiles-imported.txt";
     private sealed record ProfileDocument(int Version, StudioProfile Profile);
 
@@ -117,6 +118,18 @@ public sealed class ProfileStore
         settings.Validate();
         WriteAtomically(Path.Combine(DirectoryPath, CoPilotFile), stream => JsonSerializer.Serialize(stream, settings, Format));
     }
+
+    internal bool LoadAutoConnect()
+    {
+        try
+        {
+            using var stream = File.Open(Path.Combine(DirectoryPath, AutoConnectFile), FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+            return stream.Length <= 16 && JsonSerializer.Deserialize<bool>(stream);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException) { return false; }
+    }
+    internal void SaveAutoConnect(bool enabled) =>
+        WriteAtomically(Path.Combine(DirectoryPath, AutoConnectFile), stream => JsonSerializer.Serialize(stream, enabled));
 
     public Guid? LoadSelectedId()
     {

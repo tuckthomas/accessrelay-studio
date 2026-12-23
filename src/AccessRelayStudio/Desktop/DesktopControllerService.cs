@@ -21,6 +21,9 @@ internal sealed class DesktopControllerService : IDesktopModule, IMarketplaceIns
     private StickDeadzone _deadzone;
     private FeedbackSettings _feedbackSettings;
     private CoPilotSettings _coPilotSettings;
+    private readonly ControllerAutoConnect _arrivals = new();
+    private bool _autoConnect;
+    private string? _autoConnectError;
     private CancellationTokenSource? _outputStart;
     private readonly CancellationTokenSource _lifetime = new();
     private Task? _outputTask;
@@ -189,6 +192,7 @@ internal sealed class DesktopControllerService : IDesktopModule, IMarketplaceIns
         _deadzone = _store.LoadStickDeadzone();
         _feedbackSettings = _store.LoadFeedbackSettings();
         _coPilotSettings = _store.LoadCoPilotSettings();
+        _autoConnect = _store.LoadAutoConnect();
         ApplyInventory(inventory);
         try
         {
@@ -234,7 +238,7 @@ internal sealed class DesktopControllerService : IDesktopModule, IMarketplaceIns
                 training = script.Training?.Summary(script.Source) })
         },
         devices = _runtime()?.Latest?.Input.Devices ?? [], selectedDeviceId = _runtime()?.Latest?.Input.DeviceId,
-        deadzone = _deadzone, feedback = _feedbackSettings,
+        autoConnect = _autoConnect, deadzone = _deadzone, feedback = _feedbackSettings,
         coPilot = _coPilotSettings with { Enabled = _runtime()?.CoPilotSettings.Enabled == true },
         gamePacks = _packs.Where(pack => pack.Manifest.TrainingAdapter == "none" && string.IsNullOrEmpty(pack.Manifest.GameId)).Select(pack => new { key = pack.Manifest.Id + "@" + pack.Manifest.Version, manifest = pack.Manifest,
             pack.ManifestSha256, models = pack.Manifest.Assets.Where(asset => asset.Kind == GamePackAssetKind.VisionManifest).Select(asset => asset.Path) }),
@@ -267,7 +271,7 @@ internal sealed class DesktopControllerService : IDesktopModule, IMarketplaceIns
             devices = sample?.Input.Devices ?? [], selectedDeviceId = sample?.Input.DeviceId,
             input = sample?.Input.State ?? default, output = sample?.Output ?? default,
             outputActive = runtime?.HasOutput == true, scriptsEnabled = runtime?.ScriptsEnabled == true,
-            isStarting = _outputTask is { IsCompleted: false }, outputStatus = sample?.OutputStatus ?? "Controller output is off.",
+            isStarting = _outputTask is { IsCompleted: false }, autoConnectError = _autoConnectError, outputStatus = sample?.OutputStatus ?? "Controller output is off.",
             macro = sample?.Macro, meanPollMs = dashboard ? null : sample?.MeanPollMs,
             p95PollMs = dashboard ? null : sample?.P95PollMs, p99PollMs = dashboard ? null : sample?.P99PollMs,
             paddles = sample?.Input.HeldPaddles ?? PaddleButtons.None, paddlePulse = sample?.PaddlePulse ?? 0,
@@ -480,20 +484,17 @@ internal sealed class DesktopControllerService : IDesktopModule, IMarketplaceIns
                 finally { _packOperation = null; }
                 break;
             }
+            case "autoConnectSet":
+                _store.SaveAutoConnect(args.Flag("enabled")); _autoConnect = args.Flag("enabled"); _autoConnectError = null;
+                _notice = _autoConnect ? "The controller starts by itself the next time it connects." : "The controller starts only when you choose Start controller.";
+                break;
             case "outputStart": await StartOutputAsync(); break;
             case "outputStop": StopOutput(); break;
             case "stopAll": await _stopAll(); break;
             case "scriptsSet":
-                if (args.Flag("enabled"))
-                {
-                    RequireNoTraining();
-                    await StartOutputAsync();
-                    ObjectDisposedException.ThrowIf(_disposed, this);
-                    RequireNoTraining();
-                    if (!Runtime.HasOutput) throw new InvalidOperationException("Controller output could not connect. Scripts remain paused.");
-                }
-                Runtime.SetScriptsEnabled(args.Flag("enabled"));
-                _notice = args.Flag("enabled") ? "Controller output is connected and mapped scripts are enabled." : "Scripts are paused. Manual controller input still passes through.";
+                if (args.Flag("enabled")) { await StartControllerAsync(); break; }
+                Runtime.SetScriptsEnabled(false);
+                _notice = "Scripts are paused. Manual controller input still passes through.";
                 break;
             case "profileSelect":
             {
@@ -661,6 +662,41 @@ internal sealed class DesktopControllerService : IDesktopModule, IMarketplaceIns
     }
 
     internal Func<IControllerOutput?>? DirectOutput { get; set; }
+    // False while direct Xbox play is selected without a connected Xbox.
+    internal Func<bool>? HasOutputDestination { get; set; }
+    internal bool AutoConnect => _autoConnect;
+
+    private async Task StartControllerAsync()
+    {
+        RequireNoTraining();
+        await StartOutputAsync();
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        RequireNoTraining();
+        if (!Runtime.HasOutput) throw new InvalidOperationException("Controller output could not connect. Scripts remain paused.");
+        Runtime.SetScriptsEnabled(true);
+        _autoConnectError = null;
+        _notice = "Controller output is connected and mapped scripts are enabled.";
+    }
+
+    /// <summary>True once for each new connection that should start the controller.</summary>
+    internal bool AutoConnectDue()
+    {
+        if (_disposed || _runtime() is not { Latest: { } sample } runtime) return false;
+        return _arrivals.Observe(_autoConnect, sample.Input.IsConnected, HasOutputDestination?.Invoke() != false,
+            runtime.HasOutput || _outputTask is { IsCompleted: false },
+            runtime.IsVisionTrainingRecording || runtime.Recording.IsRecording, Environment.TickCount64);
+    }
+
+    internal async Task AutoStartAsync()
+    {
+        _autoConnectError = null;
+        try { await StartControllerAsync(); }
+        catch (OperationCanceledException) { }
+        catch (Exception error)
+        {
+            if (!_disposed) _notice = _autoConnectError = "The controller could not start by itself: " + error.Message;
+        }
+    }
 
     internal Task StartOutputAsync()
     {

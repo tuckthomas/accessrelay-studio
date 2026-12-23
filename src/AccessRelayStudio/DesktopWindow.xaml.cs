@@ -50,6 +50,8 @@ public sealed partial class DesktopWindow : Window
     private DesktopRecordingFolders? _recordingFolders;
     private bool _resourceMonitoringEnabled, _resourcePanelVisible;
     private readonly DispatcherQueueTimer _statusTimer;
+    // Separate from status, which stops when the editor is unloaded behind the native home.
+    private readonly DispatcherQueueTimer _autoConnectTimer;
     // The icon stays up while the last player reconnects, within these limits.
     private static readonly TimeSpan MinimumSplash = TimeSpan.FromSeconds(3), MaximumSplash = TimeSpan.FromSeconds(8);
     private DesktopSplashWindow? _splashWindow;
@@ -96,6 +98,9 @@ public sealed partial class DesktopWindow : Window
         ApplyTheme("light");
         _statusTimer = DispatcherQueue.CreateTimer(); _statusTimer.Interval = TimeSpan.FromMilliseconds(250);
         _statusTimer.Tick += (_, _) => PublishStatus();
+        _autoConnectTimer = DispatcherQueue.CreateTimer(); _autoConnectTimer.Interval = TimeSpan.FromMilliseconds(250);
+        _autoConnectTimer.Tick += async (_, _) => await AutoConnectControllerAsync();
+        _autoConnectTimer.Start();
         DesktopRoot.Loaded += DesktopLoaded;
         DesktopReport.Click += async (_, _) => await ReviewFailureAsync();
         DesktopWebViewHelp.Click += async (_, _) =>
@@ -123,7 +128,7 @@ public sealed partial class DesktopWindow : Window
         AppWindow.Closing += ClosingAsync;
         Closed += (_, _) =>
         {
-            _statusTimer.Stop(); _splashTimer?.Stop(); _splashWindow?.Dispose(); _splashWindow = null; _gameplayWindow?.Close();
+            _statusTimer.Stop(); _autoConnectTimer.Stop(); _splashTimer?.Stop(); _splashWindow?.Dispose(); _splashWindow = null; _gameplayWindow?.Close();
             _lifetime.Dispose();
             _nativeHome?.Hide();
             ReleaseBrowserOnClose();
@@ -889,6 +894,16 @@ public sealed partial class DesktopWindow : Window
         else _studioCheck.Start(TimeSpan.FromSeconds(10));
     }
 
+    private async Task AutoConnectControllerAsync()
+    {
+        // Vision decides whether input goes to the Xbox or to the virtual controller.
+        if (_closing || _vision is null || _controller is not { } controller || !controller.AutoConnectDue()) return;
+        _assistant?.ForegroundCommand();
+        PauseBackgroundChecks();
+        await controller.AutoStartAsync();
+        if (_ready && !_closing) PublishSnapshot();
+    }
+
     private void PublishStatus()
     {
         if (!_ready || _closing || !IsPresenting()) return;
@@ -1250,7 +1265,7 @@ public sealed partial class DesktopWindow : Window
         { Post(new { type = "closeRequested" }); return; }
         using var timing = BenchmarkTrace.Measure("desktop.close");
         BenchmarkTrace.Record("desktop.close.accepted");
-        _closing = true; _lifetime.Cancel(); _statusTimer.Stop(); _gameplayWindow?.Close();
+        _closing = true; _lifetime.Cancel(); _statusTimer.Stop(); _autoConnectTimer.Stop(); _gameplayWindow?.Close();
         var narrationClosed = _narration.DisposeAsync();
         _assistant?.BeginClosing();
         Task browserClosed = Task.CompletedTask;

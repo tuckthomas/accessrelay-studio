@@ -144,6 +144,19 @@ describe('controller workflows', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Stop controller' }));
     await waitFor(() => expect(command).toHaveBeenCalledWith('outputStop', undefined));
   });
+  it('remembers automatic start without starting the controller now, and explains a failed automatic start', async () => {
+    const state = setup(), command = vi.fn().mockResolvedValue(null), label = 'Start automatically when connected';
+    const { rerender } = render(<ControllerPage state={state} status={{ ...state.status, connected: true }} command={command} />);
+    expect((screen.getByLabelText(label) as HTMLInputElement).checked).toBe(false);
+    fireEvent.click(screen.getByLabelText(label));
+    await waitFor(() => expect(command.mock.calls).toEqual([['autoConnectSet', { enabled: true }]]));
+    rerender(<ControllerPage state={{ ...state, autoConnect: true }} status={{ ...state.status, connected: true, autoConnectError: 'The controller could not start by itself: Driver missing.' }} command={command} />);
+    expect((screen.getByLabelText(label) as HTMLInputElement).checked).toBe(true);
+    expect(screen.getByText('The controller could not start by itself: Driver missing.')).toBeTruthy();
+    await waitFor(() => expect((screen.getByLabelText(label) as HTMLInputElement).disabled).toBe(false));
+    fireEvent.click(screen.getByLabelText(label));
+    await waitFor(() => expect(command).toHaveBeenLastCalledWith('autoConnectSet', { enabled: false }));
+  });
   it('saves the selected mapping using the native command shape', async () => {
     const state = setup(), command = vi.fn().mockResolvedValue(null);
     render(<ControllerPage state={state} status={{ ...state.status, connected: true }} command={command} />);

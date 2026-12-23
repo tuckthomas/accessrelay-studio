@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { GamePacks } from '../GamePacks';
 import {
-  ActionMenu, ActionMenuItem, Button, ConfirmDialog, DiscardDialog, Field, Icon, Input, Modal,
+  ActionMenu, ActionMenuItem, Button, Checkbox, ConfirmDialog, DiscardDialog, Field, Icon, Input, Modal,
   Notice, ProfilePicker, SectionHeader, Select, SelectOption, StatusText, Tabs, Toggle,
   hasUnsavedChanges, useUnsavedChanges, type PageProps,
 } from '../ui';
@@ -73,6 +73,7 @@ export function ControllerPage({ state, status, command }: PageProps) {
       }
     />
     {error && <Notice tone="danger">{error}</Notice>}
+    {!error && live.autoConnectError && <Notice tone="warning">{live.autoConnectError}</Notice>}
 
     <div className="controller-topline">
       <div className="controller-device">
@@ -89,6 +90,11 @@ export function ControllerPage({ state, status, command }: PageProps) {
         </Button>
       </div>
       {!live.connected && (live.selectedDeviceId || state.selectedDeviceId) && <StatusText tone="warning" live>Controller disconnected</StatusText>}
+      <label className="check-row">
+        <Checkbox checked={!!state.autoConnect} disabled={busy === 'autoConnectSet'}
+          onChange={event => perform('autoConnectSet', { enabled: event.target.checked })} />
+        Start automatically when connected
+      </label>
       <div className="split-divider" />
       {live.outputActive && (
         <Toggle

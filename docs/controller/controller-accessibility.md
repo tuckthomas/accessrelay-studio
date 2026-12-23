@@ -1,5 +1,15 @@
 # Controller accessibility
 
+## Start automatically
+
+On the **Controller** page, select **Start automatically when connected** to skip
+**Start controller**. It turns on controller output and mapped scripts when Studio
+opens with a controller connected, when a controller connects later, and when an
+Xbox session connects. It is off by default and applies to every controller profile.
+
+**Stop controller** and **Stop All** keep the controller stopped until the controller
+or the Xbox connects again. During a recording, the start waits until it ends.
+
 ## Nonvisual feedback
 
 In **Controller → Accessibility → Nonvisual feedback**, enable audio cues,
