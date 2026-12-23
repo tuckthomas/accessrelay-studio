@@ -20,6 +20,8 @@ if (args is ["--voice-models" or "--voice-models-untimed", var convertedSpeech, 
     return;
 }
 
+if (args is ["--compare-speech", var spokenFile, .. var convertedFiles]) { VoiceModelChecks.Compare(spokenFile, convertedFiles); return; }
+
 if (args is ["--rollback-calibration", var fixtureRoot, var operation])
 {
     // Only the isolated recording round-trip driver may create this test archive.

@@ -65,6 +65,25 @@ jobs:
           $env:GGML_VK_VISIBLE_DEVICES = '0'
           & $env:CHECK_PROGRAM --voice-models-untimed "$env:RUNNER_TEMP/converted" miocodec-q8
           exit $LASTEXITCODE
+      # The engine's own tool, on the whole sentence, shows what the model itself does with this speech.
+      - name: Compare with the engine's own MioCodec conversion
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: |
+          $folder = Join-Path $env:RUNNER_TEMP cli
+          $null = New-Item -ItemType Directory $folder
+          Invoke-WebRequest https://github.com/0xShug0/audio.cpp/releases/download/v0.9.4/audio-v0.9.4-bin-windows-x64-vulkan-portable.zip -OutFile "$folder/cli.zip"
+          if ((Get-FileHash "$folder/cli.zip").Hash -ne '295ca309160e59ec3ce3cff0e07edb6709e28d43b4c0a5ad76760938ae6a4e5c') { throw 'Unexpected engine tool.' }
+          Expand-Archive "$folder/cli.zip" "$folder/cli"
+          $cli = (Get-ChildItem "$folder/cli" -Recurse -Filter audiocpp_cli.exe | Select-Object -First 1).FullName
+          $model = (Get-ChildItem (Split-Path $env:CHECK_PROGRAM) -Recurse -Filter model.gguf | Where-Object FullName -Match 'miocodec').FullName
+          $out = "$env:RUNNER_TEMP/converted"
+          $env:GGML_VK_VISIBLE_DEVICES = '0'
+          foreach ($backend in 'cpu','vulkan') {
+            & $cli --task vc --family miocodec --model $model --backend $backend --audio "$out/spoken.wav" --voice-ref "$out/reference.wav" --out "$out/whole-$backend.wav" 2>&1 | Select-Object -Last 5
+          }
+          & $env:CHECK_PROGRAM --compare-speech "$out/spoken.wav" @((Get-ChildItem $out -Filter '*.wav' | Where-Object Name -Match '^(whole|mean|mio)').FullName)
+          exit $LASTEXITCODE
       - name: Keep the converted speech for listening
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

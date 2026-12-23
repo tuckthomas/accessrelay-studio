@@ -29,7 +29,7 @@ internal static class VoiceModelChecks
             float[] result = await ConvertAsync(option, reference, speech);
             using (var file = new WaveFileWriter(Path.Combine(output, id + ".wav"), new WaveFormat(VoiceSignal.SampleRate, 16, 1)))
                 file.WriteSamples(result, 0, result.Length);
-            double level = Level(result), similarity = Similarity(speech, result);
+            double level = Level(result), similarity = Similarity(speech, VoiceSignal.SampleRate, result, VoiceSignal.SampleRate);
             Console.WriteLine($"{id}: {result.Length / 48000.0:0.0} s from {speech.Length / 48000.0:0.0} s, level {level:0.000} from {Level(speech):0.000}, loudness match {similarity:0.00}");
             if (Math.Abs(result.Length - speech.Length) > VoiceSignal.SampleRate) throw new Exception(id + " returned the wrong amount of audio.");
             if (timed)
@@ -83,6 +83,18 @@ internal static class VoiceModelChecks
         finally { if (!process.HasExited) process.Kill(); }
     }
 
+    /// <summary>Reports how closely each converted file follows the spoken one.</summary>
+    internal static void Compare(string spoken, string[] converted)
+    {
+        float[] speech = Read(spoken);
+        foreach (string path in converted)
+        {
+            using var file = new WaveFileReader(path);
+            float[] result = Read(path);
+            Console.WriteLine($"{Path.GetFileName(path)}: level {Level(result):0.000}, loudness match {Similarity(speech, VoiceSignal.SampleRate, result, file.WaveFormat.SampleRate):0.00}");
+        }
+    }
+
     private static void Speak(string path, int rate, string text)
     {
         using var voice = new SpeechSynthesizer();
@@ -103,11 +115,10 @@ internal static class VoiceModelChecks
     private static double Level(float[] samples) => Math.Sqrt(samples.Average(sample => (double)sample * sample));
 
     /// <summary>The best correlation between the loudness curves, over delays of up to half a second. The pauses between words must survive.</summary>
-    private static double Similarity(float[] first, float[] second)
+    private static double Similarity(float[] first, int firstRate, float[] second, int secondRate)
     {
-        const int step = 960;
-        static double[] Curve(float[] samples) => [.. Enumerable.Range(0, samples.Length / step).Select(index => Level(samples[(index * step)..((index + 1) * step)]))];
-        double[] a = Curve(first), b = Curve(second);
+        static double[] Curve(float[] samples, int step) => [.. Enumerable.Range(0, samples.Length / step).Select(index => Level(samples[(index * step)..((index + 1) * step)]))];
+        double[] a = Curve(first, firstRate / 50), b = Curve(second, secondRate / 50);
         double best = 0;
         for (int delay = 0; delay <= 25; delay++)
         {
