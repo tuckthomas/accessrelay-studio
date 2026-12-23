@@ -144,16 +144,18 @@ internal sealed partial class ModelHubClient(HttpClient http)
             int read;
             while ((read = await output.ReadAsync(buffer, cancellation).ConfigureAwait(false)) > 0) hash.AppendData(buffer, 0, read);
             progress(output.Length);
+            long furthest = output.Length;
             for (int failures = 0; output.Length < bytes;)
             {
                 long before = output.Length;
                 try
                 {
                     using var response = await SendAsync(site, url, before == 0 ? null : new RangeHeaderValue(before, null), cancellation).ConfigureAwait(false);
-                    if (before > 0 && (response.StatusCode != HttpStatusCode.PartialContent || response.Content.Headers.ContentRange?.From != before))
+                    // ModelScope answers some ranges with 200 instead of 206, so go by the range it says it sent.
+                    if (before > 0 && response.Content.Headers.ContentRange?.From != before)
                     {
                         // The server ignored the range and sent the whole file again.
-                        if (response.StatusCode != HttpStatusCode.OK) throw new HttpRequestException("The download could not be continued.");
+                        if (response.StatusCode != HttpStatusCode.OK || response.Content.Headers.ContentRange is not null) throw new HttpRequestException("The download could not be continued.");
                         output.SetLength(0);
                         _ = hash.GetHashAndReset();
                         before = 0;
@@ -173,7 +175,9 @@ internal sealed partial class ModelHubClient(HttpClient http)
                 }
                 catch (Exception error) when (!cancellation.IsCancellationRequested && Transient(error))
                 {
-                    failures = output.Length > before ? 1 : failures + 1;
+                    // Only new ground counts as progress, so a download that keeps restarting ends.
+                    failures = output.Length > furthest ? 1 : failures + 1;
+                    furthest = Math.Max(furthest, output.Length);
                     if (failures > 3) throw new HttpRequestException("The download stopped. Check your connection and try again. Studio will continue where it left off.", error);
                     await Task.Delay(TimeSpan.FromSeconds(failures * 2), cancellation).ConfigureAwait(false);
                 }

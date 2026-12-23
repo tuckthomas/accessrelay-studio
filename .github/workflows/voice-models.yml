@@ -19,18 +19,6 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
-      - name: Measure ModelScope transfers
-        shell: bash
-        run: |
-          base=https://modelscope.cn/api/v1/models
-          small="$base/iic/speech_eres2net_sv_en_voxceleb_16k/repo?Revision=d218897d786c80ad5c936d8d8aae0564ec9097a8&FilePath=pretrained_eres2net.ckpt"
-          large="$base/audio-cpp/audio.cpp-gguf/repo?Revision=81a1d0db82fe7fad00a742367b1c0989ee955ba7&FilePath=MeanVC2-GGUF%2Fmeanvc2-120ms-40ms-q4_k.gguf"
-          for url in "$small" "$large"; do
-            curl -sS -m 30 -o /dev/null -D - -r 0-99 "$url" | grep -iE '^(HTTP|location|content-|accept-ranges|server|etag)' | cut -c1-200
-            for range in "" "-r 0-" "-r 1000000-"; do
-              curl -sSL -m 45 $range -o /dev/null -w "range=[$range] code=%{http_code} bytes=%{size_download} time=%{time_total} first=%{time_starttransfer} speed=%{speed_download} host=%{url_effective}\n" "$url" | cut -c1-260 || true
-            done
-          done
       - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
         with:
           dotnet-version: '10.0.x'

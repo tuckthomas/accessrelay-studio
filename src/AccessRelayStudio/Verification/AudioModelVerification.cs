@@ -215,6 +215,21 @@ internal static class AudioModelVerification
             await new ModelHubClient(hub.Http).DownloadAsync(file, partial, bytes => last = bytes, default);
             Require(last == data.Length && File.ReadAllBytes(partial).AsSpan().SequenceEqual(data) && hub.Ranges[^1] == "bytes=100000-", "The download did not resume.");
         }
+        // ModelScope sends the rest of some files with the status of a whole one.
+        File.WriteAllBytes(partial, data[..50_000]);
+        using (var hub = new Hub(request => { var rest = Bytes(request, data); rest.StatusCode = HttpStatusCode.OK; return rest; }))
+        {
+            await new ModelHubClient(hub.Http).DownloadAsync(file, partial, _ => { }, default);
+            Require(hub.Requests.Count == 1 && File.ReadAllBytes(partial).AsSpan().SequenceEqual(data), "A range sent as a whole file did not resume.");
+        }
+        // A server that always restarts and stops early must not be asked forever.
+        File.Delete(partial);
+        using (var hub = new Hub(_ => new(HttpStatusCode.OK) { Content = new ByteArrayContent(data, 0, 100_000) }))
+        {
+            try { await new ModelHubClient(hub.Http).DownloadAsync(file, partial, _ => { }, default); throw new Exception("A short download was accepted."); }
+            catch (HttpRequestException) { }
+            Require(hub.Requests.Count == 4, "Asked " + hub.Requests.Count + " times for a download that never finishes.");
+        }
         // A server that ignores the range starts the file again.
         File.WriteAllBytes(partial, data[..50_000]);
         using (var hub = new Hub(_ => new(HttpStatusCode.OK) { Content = new ByteArrayContent(data) }))
