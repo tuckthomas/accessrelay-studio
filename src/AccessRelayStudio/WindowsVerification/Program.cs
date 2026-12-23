@@ -195,7 +195,7 @@ if (args.Contains("--gpu-preprocessing-only", StringComparer.Ordinal))
 if (args is ["--youtube-audio"]) { YouTubeAudioChecks.RunAsync().GetAwaiter().GetResult(); return; }
 if (args is ["--youtube-audio-link", var youTubeRoot, var youTubeLink]) { YouTubeAudioChecks.RunLinkAsync(youTubeRoot, youTubeLink).GetAwaiter().GetResult(); return; }
 if (args is ["--voice-dataset"]) { VoiceDatasetChecks.RunAsync().GetAwaiter().GetResult(); VoiceTrainingChecks.Run(); return; }
-if (args is ["--voice-training", var trainingRoot, var trainingScripts]) { VoiceTrainingChecks.RunRealAsync(trainingRoot, trainingScripts).GetAwaiter().GetResult(); return; }
+if (args is ["--voice-training", var trainingRoot, var trainingScripts, .. var trainingSpeech]) { VoiceTrainingChecks.RunRealAsync(trainingRoot, trainingScripts, trainingSpeech.ElementAtOrDefault(0), trainingSpeech.ElementAtOrDefault(1)).GetAwaiter().GetResult(); return; }
 if (args is ["--voice-dataset-worker", var speakerHost, var speakerModels, var speakerOutput, .. var speakerFiles])
 {
     VoiceDatasetChecks.RunWorkerAsync(speakerHost, speakerModels, speakerOutput, speakerFiles).GetAwaiter().GetResult();

@@ -232,9 +232,23 @@ internal sealed class VoiceTraining
         try
         {
             foreach (string folder in Directory.EnumerateDirectories(Path.GetDirectoryName(_root)!, Path.GetFileName(_root) + RemovedSuffix + "*"))
-                Directory.Delete(folder, recursive: true);
+                DeleteFolder(new(folder));
         }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { Trace.TraceWarning("Old voice training files remain: {0}", error.Message); }
+    }
+
+    /// <summary>Directory.Delete stops at read-only files and at the folder links that uv makes. Links are removed, never followed.</summary>
+    private static void DeleteFolder(DirectoryInfo folder)
+    {
+        foreach (var item in folder.EnumerateFileSystemInfos())
+        {
+            bool link = (item.Attributes & FileAttributes.ReparsePoint) != 0;
+            if (item is DirectoryInfo child && !link) { DeleteFolder(child); continue; }
+            if (!link && (item.Attributes & FileAttributes.ReadOnly) != 0) item.Attributes = FileAttributes.Normal;
+            item.Delete();
+        }
+        folder.Attributes = FileAttributes.Directory;
+        folder.Delete();
     }
 
     /// <summary>Writes the model files to an existing folder.</summary>

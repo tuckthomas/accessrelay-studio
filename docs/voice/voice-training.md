@@ -40,4 +40,4 @@ dotnet run --project src/AccessRelayStudio/WindowsVerification -c Release -- --v
 dotnet run --project src/AccessRelayStudio/WindowsVerification -c Release -- --voice-training <new folder> tools/desktop/VoiceTraining
 ```
 
-The second one downloads the real tools and trains one round on the processor. GitHub runs it when the training code changes.
+The second one downloads the real tools and trains one round on the processor. GitHub runs it when the training code changes. Add two 48 kHz mono WAV files, a long recording of one person and some speech to convert, to do a full training run on this PC's graphics card. The result is `converted.wav` in the new folder.

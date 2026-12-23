@@ -52,11 +52,13 @@ internal static class VoiceTrainingChecks
 
     /// <summary>Downloads the real tools, trains one short round on the processor and converts speech with the result.
     /// One round is far too little to sound right. This only shows that every step works on Windows.</summary>
-    internal static async Task RunRealAsync(string root, string scripts)
+    /// <param name="recording">Speech for a full training run on this PC's graphics card, instead of the short one.</param>
+    /// <param name="source">The speech to convert after that run.</param>
+    internal static async Task RunRealAsync(string root, string scripts, string? recording = null, string? source = null)
     {
         // Shows the whole output of a step that fails.
         Trace.Listeners.Add(new ConsoleTraceListener());
-        var trainer = new VoiceTraining(Path.Combine(root, "tools"), Path.GetFullPath(scripts)) { AllowProcessor = true };
+        var trainer = new VoiceTraining(Path.Combine(root, "tools"), Path.GetFullPath(scripts)) { AllowProcessor = recording is null };
         using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false }) { Timeout = Timeout.InfiniteTimeSpan };
         var clock = Stopwatch.StartNew();
         string stage = "";
@@ -79,19 +81,20 @@ internal static class VoiceTrainingChecks
         Check(size < VoiceTraining.InstalledBytes * 1.05, "The tools take more space than Studio says.");
 
         string spoken = Path.Combine(root, "spoken.wav");
-        using (var voice = new SpeechSynthesizer())
+        if (recording is not null) spoken = recording;
+        else using (var voice = new SpeechSynthesizer())
         {
             voice.SetOutputToWaveFile(spoken, new SpeechAudioFormatInfo(VoiceSignal.SampleRate, AudioBitsPerSample.Sixteen, AudioChannel.Mono));
             for (int index = 0; index < 14; index++)
                 voice.Speak($"Sentence {index}. Pass the ball to the left wing, then set a screen near the top of the key and wait.");
         }
         int length;
-        using (var file = new WaveFileReader(spoken)) length = (int)(file.TotalTime.TotalMilliseconds / 5000);
+        using (var file = new WaveFileReader(spoken)) length = (int)(Math.Min(file.TotalTime.TotalMilliseconds, VoiceProfiles.MaxTrainingMinutes * 60_000) / 5000);
         var profiles = new VoiceProfiles(Path.Combine(root, "voices"));
         var pieces = Enumerable.Range(0, length).Select(index => new SpeechPiece(index, 0, index * 5000, index * 5000 + 5000, 0, 20)).ToArray();
         var profile = profiles.CreateFromPieces("Test", [spoken], pieces, keepTraining: true, default);
         clock.Restart();
-        await profiles.TrainAsync(profile.Id, trainer, 1, step => Report(step.Stage), default);
+        await profiles.TrainAsync(profile.Id, trainer, recording is null ? 1 : 20, step => Report(step.Stage), default);
         Console.WriteLine($"{clock.Elapsed.TotalSeconds:0} s: trained");
         profile = profiles.LoadAll().Single();
         Check(profile.TrainedPath is not null && Directory.GetDirectories(profiles.DirectoryPath).Length == 1, "The trained voice was not saved cleanly.");
@@ -107,13 +110,18 @@ internal static class VoiceTrainingChecks
             await process.StandardOutput.BaseStream.ReadExactlyAsync(ready, limit.Token);
             Check(ready.AsSpan().SequenceEqual("READY\n"u8), "The trained voice printed something before it was ready.");
             const int block = 7680;
-            using var file = new WaveFileReader(spoken);
-            var source = file.ToSampleProvider();
+            using var file = new WaveFileReader(source ?? spoken);
+            Check(file.WaveFormat is { SampleRate: VoiceSignal.SampleRate, Channels: 1 }, "Use a 48 kHz mono recording.");
+            var speech = file.ToSampleProvider();
+            using var output = new WaveFileWriter(Path.Combine(root, "converted.wav"), new WaveFormat(VoiceSignal.SampleRate, 16, 1));
+            int blocks = source is null ? 20 : (int)(file.SampleCount / block);
+            var times = new List<double>();
             double energy = 0;
-            for (int index = 0; index < 20; index++)
+            for (int index = 0; index < blocks; index++)
             {
                 var input = new float[block];
-                source.Read(input, 0, block);
+                speech.Read(input, 0, block);
+                clock.Restart();
                 await process.StandardInput.BaseStream.WriteAsync(MemoryMarshal.AsBytes(input.AsSpan()).ToArray(), limit.Token);
                 await process.StandardInput.BaseStream.FlushAsync(limit.Token);
                 var count = new byte[4];
@@ -121,10 +129,12 @@ internal static class VoiceTrainingChecks
                 Check(BitConverter.ToInt32(count) == block, "A converted block has the wrong length.");
                 var samples = new byte[block * sizeof(float)];
                 await process.StandardOutput.BaseStream.ReadExactlyAsync(samples, limit.Token);
-                foreach (float sample in MemoryMarshal.Cast<byte, float>(samples)) energy += sample * sample;
+                times.Add(clock.Elapsed.TotalMilliseconds);
+                foreach (float sample in MemoryMarshal.Cast<byte, float>(samples)) { energy += sample * sample; output.WriteSample(sample); }
             }
-            double level = Math.Sqrt(energy / (20 * block));
-            Console.WriteLine($"Converted level {level:0.000}");
+            double level = Math.Sqrt(energy / ((double)blocks * block));
+            times.Sort();
+            Console.WriteLine($"Converted level {level:0.000}, {times[times.Count / 2]:0} ms typical and {times[^1]:0} ms slowest per 160 ms block");
             Check(level is > 0.005 and < 1, "The trained voice returned no usable sound.");
             process.StandardInput.Close();
             await process.WaitForExitAsync(limit.Token);
