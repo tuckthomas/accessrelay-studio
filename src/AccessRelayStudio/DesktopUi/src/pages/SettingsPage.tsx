@@ -4,6 +4,7 @@ import { DiagnosticsSettings } from './settings/DiagnosticsSettings';
 import { RecordingSettings } from './settings/RecordingSettings';
 import { AssistantPanel } from './AssistantPanel';
 import { NarrationPanel } from './NarrationPanel';
+import { ChangeLog } from './settings/ChangeLog';
 
 export type SettingsTab = 'general' | 'devices' | 'recording' | 'diagnostics' | 'assistant' | 'updates';
 const settingsTabs: { id: SettingsTab; label: string }[] = [
@@ -124,6 +125,7 @@ export function SettingsPage({ state, command, tab, onTab, openSwitchNavigation,
             { label: 'Platform', value: state.platform || 'Windows x64' },
             { label: 'Interface', value: 'Local desktop interface' },
           ]} />
+          <ChangeLog />
           <p className="subtle">Experimental vision: Capture and evidence collection are available. Automatic assistance still requires a compatible model and validated timing evidence.</p>
           <Disclosure title="Storage and application details">
             <KeyValueList items={[

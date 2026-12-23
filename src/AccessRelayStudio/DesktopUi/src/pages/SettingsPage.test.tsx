@@ -94,3 +94,30 @@ test('shows each move, and keeps a recording that is only in the chosen folder',
   fireEvent.click(within(table).getByRole('button', { name: /^Move the recording/ }));
   await waitFor(() => expect(host.command).toHaveBeenCalledWith('app.recordings.move', { id: 'diagnostic-1', kind: 'diagnostics' }));
 });
+
+test('the Change Log shows each release, marks the installed one and lists local commits first', async () => {
+  const log = { version: '1.9.0-beta.63', unreleased: [{ date: '2026-12-24', text: 'Add a thing' }], releases: [
+    { version: '1.9.0-beta.63', date: '2026-12-23', notes: 'Intro with **bold** text\nand a [guide](https://example.com).\n\n## Changes\n\n- One `code`\n  continued\n- Two' },
+    { version: '1.9.0-beta.62', date: '2026-12-22', notes: 'Older.' }] };
+  const fetcher = vi.fn().mockRejectedValueOnce(new Error('offline')).mockResolvedValue({ ok: true, json: async () => log });
+  vi.stubGlobal('fetch', fetcher);
+  try {
+    await act(async () => { render(<Page />); });
+    await open('Updates and about');
+    const button = screen.getByRole('button', { name: 'Change Log' });
+    expect(fetcher).not.toHaveBeenCalled();
+    fireEvent.click(button);
+    expect(await screen.findByText(/Could not open the Change Log/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    fireEvent.click(button);
+    const dialog = await screen.findByRole('dialog', { name: 'Change Log' });
+    expect(await within(dialog).findByText('Add a thing')).toBeTruthy();
+    expect([...dialog.querySelectorAll('.ui-disclosure-title')].map(item => item.textContent)).toEqual(['Not released yet', '1.9.0-beta.63', '1.9.0-beta.62']);
+    expect(within(dialog).getAllByText(/Installed/)).toHaveLength(1);
+    expect(within(dialog).getByText('bold').tagName).toBe('STRONG');
+    expect(within(dialog).getByText(/and a guide\./).textContent).toBe('Intro with bold text and a guide.');
+    expect(within(dialog).getByText('Changes').tagName).toBe('H3');
+    expect(within(dialog).getByText('code').closest('li')!.textContent).toBe('One code continued');
+    expect(dialog.querySelector('a')).toBeNull();
+  } finally { vi.unstubAllGlobals(); }
+});

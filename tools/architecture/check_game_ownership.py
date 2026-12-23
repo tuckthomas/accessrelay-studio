@@ -22,6 +22,8 @@ HOST_RECORDS = {
     ".agents/reports/2026-12-16-studio-optimization-pilot.md",
     ".agents/reports/2026-12-16-studio-qualification.md",
 }
+# Published release notes say which add-on versions a Studio release works with.
+RELEASE_NOTES = re.compile(r"docs/releases/\d+\.\d+\.\d+(?:-beta\.\d+)?\.md")
 APP = "src/AccessRelayStudio/"
 # Only the pre-Lua wire decoder and its migration tests may name obsolete enum members.
 LEGACY = {APP + "Core/LegacyInputFormat.cs", *(APP + "Verification/" + name + ".cs"
@@ -77,7 +79,7 @@ def check(root, published=False):
     paths = root.rglob("*") if published else source_paths(root)
     for path in paths:
         rel = path.relative_to(root).as_posix()
-        if not published and (rel in RULE_FILES or rel in HOST_RECORDS):
+        if not published and (rel in RULE_FILES or rel in HOST_RECORDS or RELEASE_NOTES.fullmatch(rel)):
             continue  # The rule's negative examples and historical engineering records are not product sources.
         if not path.is_file():
             continue

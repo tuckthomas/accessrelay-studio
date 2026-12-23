@@ -41,6 +41,11 @@ class GameOwnership(unittest.TestCase):
         self.assertTrue(self.scan("tools/desktop/Host.csproj", '<Content Include="models/org.k2fsa.sherpa.onnx" />'))
         self.assertTrue(self.scan("tools/desktop/Host.csproj", '<Content Include="detector.onnx" />'))
 
+    def test_allows_add_on_names_only_in_versioned_release_notes(self):
+        self.assertFalse(self.scan("docs/releases/1.9.0-beta.63.md", "Update NBA 2K27"))
+        self.assertTrue(self.scan("docs/releases/installing.md", "Update NBA 2K27"))
+        self.assertTrue(self.scan("src/docs/releases/1.9.0.md", "Update NBA 2K27"))
+
     def test_rejects_any_game_service_implementation(self):
         for service in ("IVisionGamePlugin", "IGamePluginFactory", "IVisionCaptureProfile",
                         "IVisionFeedbackSession", "IGameControllerPlugin", "IReplayPractice",

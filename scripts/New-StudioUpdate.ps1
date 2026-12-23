@@ -16,6 +16,9 @@ if ($version -cnotmatch '^\d+\.\d+\.\d+(-beta\.\d+)?$' -or
     throw 'The Windows host and desktop library must have the same release version.'
 }
 & (Join-Path $PSScriptRoot '../tools/desktop/Benchmarks/Test-Release.ps1') -Directory $root
+$changeLog = Join-Path $PSScriptRoot 'change-log.mjs'
+& node $changeLog check (Join-Path $root 'DesktopUi/change-log.json')
+if ($LASTEXITCODE) { throw 'The Change Log is not ready for this version.' }
 $name = 'AccessRelay Studio Windows Update 1'
 if (![System.Security.Cryptography.CngKey]::Exists($name)) { throw 'Use the Windows account that holds the Studio update signing key.' }
 $key = [System.Security.Cryptography.CngKey]::Open($name)
@@ -38,5 +41,8 @@ try {
     } finally { $signer.Dispose() }
     $descriptor = Join-Path $output 'AccessRelayStudio-win-x64.update'
     [IO.File]::WriteAllText($descriptor, $body + [Convert]::ToBase64String($signature) + "`n", [Text.Encoding]::ASCII)
-    [pscustomobject]@{ Tag = "studio-v$version"; Archive = $archive; Descriptor = $descriptor; Bytes = $size; Sha256 = $sha }
+    $notes = Join-Path $output 'release-notes.md'
+    & node $changeLog github $version $sha $notes
+    if ($LASTEXITCODE) { throw 'Could not write the release notes.' }
+    [pscustomobject]@{ Tag = "studio-v$version"; Archive = $archive; Descriptor = $descriptor; Notes = $notes; Bytes = $size; Sha256 = $sha }
 } finally { $key.Dispose() }

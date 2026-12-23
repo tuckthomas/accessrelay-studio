@@ -52,6 +52,8 @@ jobs:
         run: pnpm --dir ./src/AccessRelayStudio/DesktopUi test
       - name: Build the bundled desktop interface
         run: ./scripts/Build-DesktopUi.ps1
+      - name: Check that the Change Log covers this version
+        run: node scripts/change-log.mjs check src/AccessRelayStudio/DesktopUi/dist/change-log.json
       - name: Build the virtual device helpers without a private USB identity
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'tuckthomas/accessrelay-studio'
         run: ./scripts/Build-VirtualDevices.ps1

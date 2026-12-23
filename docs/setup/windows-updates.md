@@ -4,7 +4,7 @@
 
 Starting with **1.9.0-beta.54**, the Windows x64 app checks for [published releases](https://github.com/tuckthomas/accessrelay-studio/releases) while idle. It downloads a newer build in the background. A notice tells you when the update is ready. Save your work and close Studio normally whenever you’re ready. The update runs after exit. Open Studio again to use it. Dismissing the notice leaves the download ready.
 
-- **Settings → Studio updates** shows progress and has a **Check for Studio updates** button. **Settings → About this Studio** shows the running version.
+- **Settings → Studio updates** shows progress and has a **Check for Studio updates** button. **Settings → About this Studio** shows the running version. Select **Change Log** there to see what changed in each release.
 - **Add-Ons** has its own [review and selection process](../extensions/marketplace.md). You decide which packages to install. Studio updates leave your add-ons, profiles, recordings and optional runtimes in place.
 - Checks normally start within ten seconds of opening the workspace. Busy checks wait 15 seconds and try again. Network failures retry after 1, 2, 4, 8 and then 16 minutes while idle. After a successful check, the next one is due in six hours. An active task can interrupt a background download. The next check starts the download again.
 - Beta builds accept newer betas and stable releases. Stable builds accept newer stable releases. Pushing source code alone does not trigger a download.
@@ -14,6 +14,8 @@ Starting with **1.9.0-beta.54**, the Windows x64 app checks for [published relea
 If **Settings → Studio updates** shows **Local build**, save your work, stop active sessions and select **Update and restart Studio**. Studio checks the enrolled working folder on this PC, including staged edits, unstaged edits and new source files. It leaves Git and the update channel unchanged. It only restarts when files need replacing. If you start a session while the build runs, finish the session and try again.
 
 While idle, Studio also looks for newer app commits in that folder and shows a notice with the same button. It checks every few minutes without contacting GitHub. Uncommitted edits, notes and tests do not trigger the notice.
+
+The **Change Log** in a local build also lists the commits it contains that are not in a release yet. Uncommitted edits are not listed.
 
 If an add-on requires a newer runtime contract, update Studio first, then retry the add-on in **Add-Ons**. The local source folder must already contain support for that contract.
 
@@ -25,7 +27,15 @@ If an update stalls, finish playback, recording, controller output, voice proces
 
 ## Publishing a Windows build
 
-Use an incremented version in `src/AccessRelayStudio/AccessRelayStudio.csproj` and a tested commit on `main`. Build from a clean checkout on the Windows release machine with PowerShell 7.5 or newer. Use new output directories. Never launch the app in the folder you plan to package. Build the [virtual device helpers](virtual-devices.md) with the default options for public packages. Keep private USB identities out of the release checkout.
+Start with the version and its release notes. This sets the version in `src/AccessRelayStudio/AccessRelayStudio.csproj` and drafts `docs/releases/<version>.md` from the app commits since the last version:
+
+```powershell
+node scripts/change-log.mjs prepare 1.9.0-beta.64
+```
+
+Rewrite the draft for people who use Studio, then commit both files to `main`. The same notes appear under **Change Log** in Studio and on the GitHub release. The date in the file is the release date. Links show as plain text in Studio. CI fails if the current version has no notes.
+
+Publish from a tested commit on `main`. Build from a clean checkout on the Windows release machine with PowerShell 7.5 or newer. Use new output directories. Never launch the app in the folder you plan to package. Build the [virtual device helpers](virtual-devices.md) with the default options for public packages. Keep private USB identities out of the release checkout.
 
 ```powershell
 $ErrorActionPreference = 'Stop'
@@ -54,24 +64,14 @@ Test the staged update against a disposable copy of the earlier build. Confirm t
 $repo = 'tuckthomas/accessrelay-studio'
 $version = (Get-Item "$build/AccessRelayStudio.dll").VersionInfo.ProductVersion.Split('+')[0]
 $tag = "studio-v$version"
-gh release create $tag "$output/AccessRelayStudio-win-x64.update" "$output/AccessRelayStudio-win-x64.zip" --target $sha --repo $repo --draft --prerelease --title "AccessRelay Studio $version" --notes-file ./release-notes.md
+gh release create $tag "$output/AccessRelayStudio-win-x64.update" "$output/AccessRelayStudio-win-x64.zip" --target $sha --repo $repo --draft --prerelease --title "AccessRelay Studio $version" --notes-file "$output/release-notes.md"
 gh release view $tag --repo $repo --json tagName,assets,isDraft,isPrerelease,targetCommitish
 gh release edit $tag --repo $repo --draft=false --prerelease
 ```
 
 Publishing the release starts the [Windows installers workflow](../../.github/workflows/installers.yml). It checks the signed pair, builds `AccessRelayStudio-Setup-win-x64.exe` and `AccessRelayStudio-Setup-win-x64.msi` from that ZIP, and tests installation, a self-update from the previous release, upgrade and removal. It adds both files to the release only if everything passes. The ZIP and `.update` file are not changed. If the workflow fails, the release still works for existing installations. Fix the cause and run the workflow again from the **Actions** tab with the release tag and **Add the installers to that release** selected. The same steps add installers to an older release.
 
-Put these download instructions in the release notes of every release. Existing installations update themselves:
-
-```markdown
-## Installing
-
-**New installations:** download **AccessRelayStudio-Setup-win-x64.exe** and run it. It installs Visual C++ and WebView2 if they are missing, and can download GStreamer for Xbox Remote Play. The installer has no Windows publisher signature, so Windows may warn about an unknown publisher. If you downloaded it from this page, choose **More info**, then **Run anyway**. The **.msi** is for managed installations. See the [Windows setup guide](https://github.com/tuckthomas/accessrelay-studio/blob/main/docs/setup/windows-setup.md).
-
-**Manual installation, or beta 53 and earlier:** download **AccessRelayStudio-win-x64.zip**, extract it into a new writable folder and run **AccessRelayStudio.exe**. Keep your previous folder if it holds local add-ons. See the [update guide](https://github.com/tuckthomas/accessrelay-studio/blob/main/docs/setup/windows-updates.md).
-```
-
-Supply the reviewed release notes file before running the upload command. Once published, use the live feed check with the previous version and a destination path that does not exist yet. It downloads the package and checks that the newly published build is not offered to itself.
+`New-StudioUpdate.ps1` stops if the packaged Change Log does not match `docs/releases`. It writes `release-notes.md` next to the ZIP, with the notes, the download instructions from [`installing.md`](../releases/installing.md), a link to all changes and the ZIP's SHA-256. Once published, use the live feed check with the previous version and a destination path that does not exist yet. It downloads the package and checks that the newly published build is not offered to itself.
 
 ```powershell
 $previous = '1.9.0-beta.53' # Replace with the prior version for subsequent releases.
