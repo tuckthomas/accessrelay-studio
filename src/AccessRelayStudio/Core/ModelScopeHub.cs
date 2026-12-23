@@ -53,13 +53,23 @@ internal sealed partial class ModelHubClient
         if (model.Gated) return new(model, [], false);
         var (files, truncated) = await ModelScopeListAsync(repository, cancellation).ConfigureAwait(false);
         var likely = files.Where(file => AudioModelCatalog.NamesRunnableFamily(file.Path)).ToList();
-        return await CheckAsync(model with { MayRun = likely.Count > 0 }, likely.Count > 0 ? likely : files, truncated, cancellation).ConfigureAwait(false);
+        var candidates = new List<AudioModelFile>();
+        foreach (var folder in (likely.Count > 0 ? likely : files).GroupBy(file => file.Path.Contains('/') ? file.Path[..file.Path.LastIndexOf('/')] : ""))
+        {
+            if (candidates.Count >= MaxChecked) { truncated = true; break; }
+            // A long file list leaves out commits. Listing one folder gives them.
+            var pinned = folder.All(file => file.Revision.Length > 0) ? files : (await ModelScopeListAsync(repository, cancellation, folder.Key).ConfigureAwait(false)).Files;
+            candidates.AddRange(folder.Select(file => pinned.FirstOrDefault(entry => entry.Path == file.Path && entry.Revision.Length > 0)).OfType<AudioModelFile>());
+        }
+        return await CheckAsync(model with { MayRun = likely.Count > 0 }, candidates, truncated, cancellation).ConfigureAwait(false);
     }
 
-    /// <summary>The GGUF files in an upload, each fixed to the commit that added it.</summary>
-    private async Task<(List<AudioModelFile> Files, bool Truncated)> ModelScopeListAsync(string repository, CancellationToken cancellation)
+    /// <summary>The GGUF files in an upload, with the commit that added each one when the site gives it.</summary>
+    /// <param name="folder">Null for the whole upload, or one folder without those inside it.</param>
+    private async Task<(List<AudioModelFile> Files, bool Truncated)> ModelScopeListAsync(string repository, CancellationToken cancellation, string? folder = null)
     {
-        using var json = await ReadJsonAsync(ModelSite.ModelScope, $"{ModelScopeRoot}api/v1/models/{repository}/repo/files?Revision=master&Recursive=true", cancellation).ConfigureAwait(false);
+        using var json = await ReadJsonAsync(ModelSite.ModelScope, $"{ModelScopeRoot}api/v1/models/{repository}/repo/files?Revision=master"
+            + (folder is null ? "&Recursive=true" : "&Recursive=false" + (folder.Length == 0 ? "" : "&Root=" + Uri.EscapeDataString(folder))), cancellation).ConfigureAwait(false);
         if (!json.RootElement.TryGetProperty("Data", out var data) || data.ValueKind != JsonValueKind.Object
             || !data.TryGetProperty("Files", out var list) || list.ValueKind != JsonValueKind.Array)
             throw new InvalidDataException("ModelScope returned an unexpected answer.");
@@ -68,7 +78,7 @@ internal sealed partial class ModelHubClient
         {
             string path = Text(item, "Path"), revision = Text(item, "Revision"), digest = Text(item, "Sha256");
             long bytes = Number(item, "Size");
-            if (path.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase) && bytes > 0 && Commit().IsMatch(revision) && Digest().IsMatch(digest))
+            if (path.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase) && bytes > 0 && (revision.Length == 0 || Commit().IsMatch(revision)) && Digest().IsMatch(digest))
                 files.Add(new(repository, revision, path, bytes, digest, AudioModelFile.ModelScope));
         }
         return (files, list.GetArrayLength() >= ModelScopeListing);

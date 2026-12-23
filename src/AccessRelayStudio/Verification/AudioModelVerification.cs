@@ -179,7 +179,7 @@ internal static class AudioModelVerification
             if (url.Contains("openapi/v1/models/")) return Json("{\"data\":" + Model(url.EndsWith("maker/voices") ? "maker/voices" : AudioModelCatalog.Conversions, "") + "}");
             if (url.Contains("/repo/files?")) return Json(JsonSerializer.Serialize(new { Code = 200, Data = new { Files = new object[] {
                 new { Path = "sub", Size = 0, Sha256 = "", Revision = "", Type = "tree" },
-                new { Path = "sub/meanvc2 a.gguf", Size = runnable.Length, Sha256 = Hash(runnable), Revision = later, Type = "blob" },
+                new { Path = "sub/meanvc2 a.gguf", Size = runnable.Length, Sha256 = Hash(runnable), Revision = url.Contains("&Root=sub") ? later : "", Type = "blob" },
                 new { Path = "sub/meanvc2-bad.gguf", Size = 5, Sha256 = "", Revision = later, Type = "blob" } } } }));
             return url.StartsWith("https://cdn.modelscope.cn/") ? Bytes(request, runnable) : Redirect("https://cdn.modelscope.cn/x");
         });
