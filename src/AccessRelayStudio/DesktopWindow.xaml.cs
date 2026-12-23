@@ -41,6 +41,7 @@ public sealed partial class DesktopWindow : Window
     private readonly DesktopNarration _narration = new();
     private DesktopAssistantService? _assistant;
     private DesktopMarketplaceService? _marketplace;
+    private DesktopModelService? _audioModels;
     private InstalledGamePlugins? _gamePlugins;
     private DesktopGameplayWindow? _gameplayWindow;
     private readonly SystemPerformanceMonitor _performance;
@@ -596,6 +597,7 @@ public sealed partial class DesktopWindow : Window
             // Bootstrap already contains a full snapshot. Start the periodic interval on successful delivery.
             if (initial && sent) _snapshotAt = Stopwatch.GetTimestamp();
             if (!method.StartsWith("app.diagnostics.", StringComparison.Ordinal) && !method.StartsWith("app.recordings.", StringComparison.Ordinal)
+                && !method.StartsWith("app.models.", StringComparison.Ordinal)
                 && (!method.StartsWith("app.narration.", StringComparison.Ordinal) || method is "app.narration.configure" or "app.narration.pause" or "app.narration.resume")
                 && method is not ("app.firstFrame" or "app.page" or "app.bootstrap" or "app.draftState" or "app.themeSet" or "app.benchmark" or "app.resourceVisibility")) PublishSnapshot();
         }
@@ -616,6 +618,9 @@ public sealed partial class DesktopWindow : Window
             return await DiagnosticsCommandAsync(method, args);
         if (method.StartsWith("app.library.", StringComparison.Ordinal))
             return await (_pcLibrary ??= new(AppWindow.Id, DesktopEnvironment.DataDirectory("Preferences"))).InvokeAsync(method[12..], args);
+        if (method.StartsWith("app.models.", StringComparison.Ordinal))
+            return await (_audioModels ??= new(() => _voice?.BusyForUpdates == true, () => { _voice?.ModelsChanged(); PublishSnapshot(); }))
+                .InvokeAsync(method[11..], args);
         if (method.StartsWith("app.recordings.", StringComparison.Ordinal))
             return await (_recordingFolders ?? throw new InvalidOperationException("Recording is unavailable.")).InvokeAsync(method[15..], args);
         if (method.StartsWith("app.marketplace.", StringComparison.Ordinal))
@@ -827,7 +832,7 @@ public sealed partial class DesktopWindow : Window
     {
         if (_closing || !_ready || _nativeHome?.Visible == true || _vision?.AssistantBusy == true ||
             _controller?.CanCheckUpdates != true ||
-            _marketplace?.Busy != false || _voice?.BusyForUpdates == true) return false;
+            _marketplace?.Busy != false || _audioModels?.Busy == true || _voice?.BusyForUpdates == true) return false;
         try { RequireMarketplaceIdle(); return true; }
         catch (InvalidOperationException) { return false; }
     }
@@ -1231,6 +1236,7 @@ public sealed partial class DesktopWindow : Window
             _runtime?.BeginApplicationExit();
             using (BenchmarkTrace.Measure("close.assistant.stop")) _assistant?.Stop();
             _pcLibrary?.Dispose();
+            _audioModels?.Dispose();
             if (_recordingFolders is not null) await _recordingFolders.DisposeAsync();
             using (BenchmarkTrace.Measure("close.marketplace")) _marketplace?.Dispose();
             using (BenchmarkTrace.Measure("close.controller")) Cleanup(() => _controller?.Dispose());

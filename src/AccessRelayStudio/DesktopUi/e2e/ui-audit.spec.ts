@@ -484,3 +484,27 @@ test('audits mixed Dashboard Controls states and populated Marketplace cards', a
 
   expect(errors).toEqual([]);
 });
+
+test('audits the AI models tab at desktop and narrow widths', async ({ page }) => {
+  await page.goto('/');
+  await waitPageReady(page);
+  for (const theme of ['light', 'dark'] as const) {
+    if (theme === 'dark') await page.getByRole('button', { name: 'Switch to dark mode' }).click();
+    for (const width of [1440, 760]) {
+      await page.setViewportSize({ width, height: 930 });
+      await page.getByRole('button', { name: 'Marketplace', exact: true }).click();
+      await page.getByRole('tab', { name: 'AI models' }).click();
+      await page.getByRole('button', { name: 'Check files in example/meanvc2-voices' }).waitFor();
+      await waitPageReady(page);
+      await auditCurrentView(page, `${theme}:Marketplace:models:${width}`);
+      if (process.env.MODEL_SHOTS) await page.screenshot({ path: `${process.env.MODEL_SHOTS}/${theme}-${width}.png`, fullPage: true });
+    }
+  }
+  await page.getByRole('button', { name: 'Install Example voice (4-bit)' }).click();
+  await expect(page.getByRole('meter')).toBeVisible();
+  if (process.env.MODEL_SHOTS) await page.screenshot({ path: `${process.env.MODEL_SHOTS}/download.png` });
+  await expect(page.getByRole('button', { name: 'Test speed of Example voice (4-bit)' })).toBeEnabled({ timeout: 10000 });
+  await page.getByRole('button', { name: 'Check files in example/meanvc2-voices' }).click();
+  await expect(page.getByRole('dialog').getByRole('button', { name: 'Install meanvc2-shared' })).toBeEnabled();
+  if (process.env.MODEL_SHOTS) await page.screenshot({ path: `${process.env.MODEL_SHOTS}/files.png` });
+});

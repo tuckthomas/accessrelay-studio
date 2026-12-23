@@ -371,6 +371,17 @@ internal sealed class DesktopVoiceService : IDesktopModule
         ReloadProfiles();
     }
 
+    /// <summary>Picks up models that were added or removed in Marketplace.</summary>
+    internal void ModelsChanged()
+    {
+        if (_disposed || !_prepared) return;
+        _models = VoiceModelOption.Installed();
+        if (_models.Any(model => ModelId(model) == _selectedModelId)) return;
+        _selectedModelId = SelectedProfile is { Effects: null } ? _models.FirstOrDefault(model => model.UsesReference)?.SelectionKey ?? "builtin" : "builtin";
+        if (_selectedModelId == "builtin" && SelectedProfile is { Effects: null }) _selectedProfileId = null;
+        SaveSelection();
+    }
+
     private void PlayRecording()
     {
         _message = "Recording ready. Select Play recording to hear it again.";

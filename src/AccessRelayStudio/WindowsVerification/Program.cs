@@ -14,6 +14,12 @@ if (args is ["--narration-only"] or ["--narration-pack", _, _])
     return;
 }
 
+if (args is ["--voice-models", var convertedSpeech, .. var voiceModels])
+{
+    VoiceModelChecks.RunAsync(convertedSpeech, voiceModels).GetAwaiter().GetResult();
+    return;
+}
+
 if (args is ["--rollback-calibration", var fixtureRoot, var operation])
 {
     // Only the isolated recording round-trip driver may create this test archive.

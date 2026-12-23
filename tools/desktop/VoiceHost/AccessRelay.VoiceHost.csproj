@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <!-- Included with Windows, so Studio needs no compiler and no second .NET runtime. -->
+    <TargetFramework>net48</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <PlatformTarget>x64</PlatformTarget>
+    <Prefer32Bit>false</Prefer32Bit>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <AssemblyName>AccessRelay.VoiceHost</AssemblyName>
+    <Product>AccessRelay Studio voice host</Product>
+    <ApplicationIcon>../../../src/AccessRelayStudio/Assets/AccessRelayStudio.ico</ApplicationIcon>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="Program.cs;Converters.cs;AudioCpp.cs" />
+  </ItemGroup>
+</Project>

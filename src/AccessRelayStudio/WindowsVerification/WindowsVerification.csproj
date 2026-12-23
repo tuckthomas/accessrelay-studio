@@ -40,6 +40,7 @@
     <Compile Include="TestCaptureProfile.cs" />
     <Compile Include="VoiceEffectsChecks.cs" />
     <Compile Include="NarrationChecks.cs" />
+    <Compile Include="VoiceModelChecks.cs" />
     <Compile Include="GpuPreprocessingChecks.cs" />
     <Compile Include="CudaPreprocessingProbe.cs" />
     <ProjectReference Include="../../AccessRelayStudio.Runtime/AccessRelayStudio.Runtime.csproj" />

@@ -3,12 +3,19 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading.Channels;
+using AccessRelayStudio.Core;
+using NAudio.Wave;
 
 namespace AccessRelayStudio.Audio;
 
 internal sealed record VoiceModelOption(string Name, string Description, string? Package = null, string? Executable = null,
-    int OutputPrimeMilliseconds = 20, string? ModelFile = null, string? Variant = null)
+    int OutputPrimeMilliseconds = 20, string? ModelFile = null, string? Variant = null,
+    InstalledAudioModel? Download = null)
 {
+    /// <summary>Models that people add from Marketplace.</summary>
+    internal static InstalledAudioModels Downloads { get; } = new(Path.Combine(AppContext.BaseDirectory, "NeuralVoice"));
+    private const string DownloadHost = "AccessRelay.VoiceHost.exe";
+
     private static readonly VoiceModelOption[] Catalog =
     [
         new("Built-in effects", "Adjust pitch and tone with the original real-time presets."),
@@ -23,13 +30,40 @@ internal sealed record VoiceModelOption(string Name, string Description, string?
     ];
 
     public bool UsesReference => Executable is not null;
-    public string? SelectionKey => Variant is null ? Package : $"{Package}-{Variant}";
+    public string? SelectionKey => Download is { } download ? "hub-" + download.Id : Variant is null ? Package : $"{Package}-{Variant}";
     public string PathOnDisk => Path.Combine(AppContext.BaseDirectory, "NeuralVoice", Package ?? "");
-    public bool IsAvailable => !UsesReference ||
+    public bool IsAvailable => !UsesReference || Download is { } download && Downloads.HasEngine && File.Exists(Downloads.WeightsPath(download)) ||
         File.Exists(Path.Combine(PathOnDisk, Executable!)) &&
         File.Exists(Path.Combine(PathOnDisk, "audiocpp.dll")) &&
         ModelFile is { } model && File.Exists(Path.Combine(PathOnDisk, model));
-    public static VoiceModelOption[] Installed() => Catalog.Where(model => model.IsAvailable).ToArray();
+
+    public static VoiceModelOption[] Installed() => [.. Catalog.Where(model => model.IsAvailable), .. Downloaded()];
+
+    private static IEnumerable<VoiceModelOption> Downloaded()
+    {
+        if (!Downloads.HasEngine || !File.Exists(Path.Combine(AppContext.BaseDirectory, DownloadHost))) yield break;
+        foreach (var model in Downloads.Read())
+            if (AudioModelCatalog.Family(model.Family) is { Purpose: AudioModelCatalog.LiveVoice } family)
+                yield return new(model.Name, family.Description, Executable: DownloadHost,
+                    OutputPrimeMilliseconds: family.OutputPrimeMilliseconds, Download: model);
+    }
+
+    internal ProcessStartInfo HostCommand(string reference)
+    {
+        string folder = Download is null ? PathOnDisk : AppContext.BaseDirectory;
+        var start = new ProcessStartInfo(Path.Combine(folder, Executable!)) { WorkingDirectory = folder };
+        if (Download is { } model)
+            foreach (string argument in (string[])["--engine", Downloads.EngineDirectory, "--family", model.Family, "--model", Downloads.WeightsPath(model)])
+                start.ArgumentList.Add(argument);
+        start.ArgumentList.Add("--reference");
+        start.ArgumentList.Add(reference);
+        if (Variant is { } variant)
+        {
+            start.ArgumentList.Add("--variant");
+            start.ArgumentList.Add(variant);
+        }
+        return start;
+    }
 }
 
 internal sealed class NeuralVoiceWorker : IDisposable
@@ -62,23 +96,11 @@ internal sealed class NeuralVoiceWorker : IDisposable
         if (!File.Exists(reference))
             throw new InvalidOperationException("The voice profile’s reference clip is missing. Import the clip again.");
 
-        var start = new ProcessStartInfo(Path.Combine(model.PathOnDisk, model.Executable!))
-        {
-            WorkingDirectory = model.PathOnDisk,
-            UseShellExecute = false,
-            CreateNoWindow = true,
-            RedirectStandardInput = true,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            StandardInputEncoding = new UTF8Encoding(false)
-        };
-        start.ArgumentList.Add("--reference");
-        start.ArgumentList.Add(reference);
-        if (model.Variant is { } variant)
-        {
-            start.ArgumentList.Add("--variant");
-            start.ArgumentList.Add(variant);
-        }
+        var start = model.HostCommand(reference);
+        start.UseShellExecute = false;
+        start.CreateNoWindow = true;
+        start.RedirectStandardInput = start.RedirectStandardOutput = start.RedirectStandardError = true;
+        start.StandardInputEncoding = new UTF8Encoding(false);
         var process = Process.Start(start) ?? throw new InvalidOperationException("Windows could not start the AI voice host.");
         var worker = new NeuralVoiceWorker(process, model.OutputPrimeMilliseconds);
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
@@ -174,6 +196,39 @@ internal sealed class NeuralVoiceWorker : IDisposable
             onFault(error is OperationCanceledException ? new TimeoutException("The AI model stopped returning audio.") : error);
         }
         catch (Exception) when (stop.IsCancellationRequested) { }
+    }
+
+    /// <summary>Times the model on generated sound. Voice changing keeps up only while each 160 ms block takes less than that.</summary>
+    public static async Task<(double TypicalMs, double SlowMs)> MeasureAsync(VoiceModelOption model, CancellationToken cancellation)
+    {
+        // A buzz with a moving pitch. Its content doesn't matter, only the time it takes.
+        var sound = new float[VoiceSignal.SampleRate * 10];
+        double phase = 0;
+        for (int index = 0; index < sound.Length; index++)
+        {
+            phase += (140 + 40 * Math.Sin(index * 4.0 / VoiceSignal.SampleRate)) / VoiceSignal.SampleRate;
+            sound[index] = (float)((phase % 1 - 0.5) * 0.3);
+        }
+        string reference = Path.Combine(Path.GetTempPath(), "AccessRelay-voice-test-" + Guid.NewGuid().ToString("N") + ".wav");
+        try
+        {
+            using (var file = new WaveFileWriter(reference, new WaveFormat(VoiceSignal.SampleRate, 16, 1)))
+                file.WriteSamples(sound, 0, sound.Length);
+            using var worker = await OpenAsync(model, reference, cancellation).ConfigureAwait(false);
+            var packets = new AudioPackets(worker._process);
+            var times = new double[40];
+            int returned = 0;
+            for (int block = 0; block < times.Length; block++)
+            {
+                long started = Stopwatch.GetTimestamp();
+                returned += await packets.ConvertAsync(sound.AsMemory(block * BlockSamples, BlockSamples), cancellation).ConfigureAwait(false);
+                times[block] = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+            }
+            if (returned == 0) throw new InvalidDataException("The AI model returned no audio.");
+            Array.Sort(times);
+            return (times[times.Length / 2], times[times.Length * 95 / 100]);
+        }
+        finally { File.Delete(reference); }
     }
 
     private sealed class AudioPackets(Process process)

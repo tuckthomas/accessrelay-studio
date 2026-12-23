@@ -1,0 +1,244 @@
+using System.Net.Http;
+using System.Text.Json;
+using AccessRelayStudio.Audio;
+using AccessRelayStudio.Core;
+using AccessRelayStudio.Diagnostics;
+
+namespace AccessRelayStudio.Desktop;
+
+/// <summary>Finds, downloads, tests and removes the AI models that Studio can run. Called from the interface thread.</summary>
+/// <param name="voiceBusy">Whether live voice may be using a model file.</param>
+/// <param name="changed">Called after the installed models change.</param>
+internal sealed class DesktopModelService(Func<bool> voiceBusy, Action changed, HttpClient? http = null) : IDisposable
+{
+    private const int PageSize = 30;
+    private static readonly string MusicRemovalPath = Path.Combine(AppContext.BaseDirectory, "DialogueSeparation", "mrx.int8.onnx");
+    private static readonly TimeSpan HardwareAge = TimeSpan.FromSeconds(30);
+
+    private readonly HttpClient _http = http ?? new(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false }) { Timeout = Timeout.InfiniteTimeSpan };
+    private readonly CancellationTokenSource _stop = new();
+    private readonly InstalledAudioModels _installed = VoiceModelOption.Downloads;
+    private readonly Dictionary<string, Speed> _speeds = [];
+    // Only files that Studio listed itself can be installed. The interface sends back their id.
+    private readonly Dictionary<string, InstalledAudioModel> _offered = [];
+    private CancellationTokenSource? _search, _jobStop;
+    private PcHardware? _hardware;
+    private DateTime _hardwareAt;
+    private Job? _job;
+    private bool _cleaned;
+
+    private sealed record Speed(double TypicalMs, double SlowMs, string Verdict);
+
+    private sealed class Job(string id, string name, string stage)
+    {
+        internal readonly string Id = id, Name = name;
+        internal volatile string Stage = stage;
+        internal long Bytes, Total;
+        internal string? Error;
+        internal bool Running = true;
+    }
+
+    internal bool Busy => _job?.Running == true;
+    private HuggingFaceClient Client => new(_http);
+
+    internal async Task<object?> InvokeAsync(string action, JsonElement args)
+    {
+        ObjectDisposedException.ThrowIf(_stop.IsCancellationRequested, this);
+        switch (action)
+        {
+            case "load":
+                if (!_cleaned) { _cleaned = true; if (!Busy) _installed.RemoveOldDownloads(DateTime.UtcNow); }
+                if (_hardware is null || !Busy && DateTime.UtcNow - _hardwareAt > HardwareAge)
+                {
+                    _hardware = await Task.Run(ReadHardware);
+                    _hardwareAt = DateTime.UtcNow;
+                }
+                return State();
+            case "search": return await SearchAsync(args.Text("category", "voice"), args.Text("query"), args.Number("limit", PageSize));
+            case "files": return await FilesAsync(args.Text("repository"));
+            case "install": StartInstall(args.Text("id")); return State();
+            case "test": StartTest(args.Text("id")); return State();
+            case "cancel": _jobStop?.Cancel(); return State();
+            case "remove": Remove(args.Text("id")); return State();
+            case "sourceOpen":
+                string repository = args.Text("repository");
+                if (!HuggingFaceClient.ValidRepository(repository)) throw new InvalidDataException("Choose a listed model.");
+                await Windows.System.Launcher.LaunchUriAsync(new Uri(HuggingFaceClient.Site + repository));
+                return null;
+            default: throw new InvalidDataException("Unknown model action.");
+        }
+    }
+
+    private static PcHardware ReadHardware()
+    {
+        var reading = SystemPerformanceMonitor.ReadOnce();
+        long free = 0;
+        try { free = new DriveInfo(Path.GetPathRoot(AppContext.BaseDirectory)!).AvailableFreeSpace; }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException) { }
+        return new(reading.GpuName, (long)(reading.VramTotalBytes ?? 0), (long)(reading.VramUsedBytes ?? 0),
+            (long)(reading.MemoryTotalBytes ?? 0), Environment.ProcessorCount, free,
+            File.Exists(Path.Combine(Environment.SystemDirectory, "vulkan-1.dll")));
+    }
+
+    private object State()
+    {
+        var pc = _hardware ?? throw new InvalidOperationException("Load the model list first.");
+        var downloaded = _installed.Read();
+        var listed = AudioModelCatalog.Listings.Select(listing =>
+        {
+            bool script = ScriptInstalled(listing);
+            bool installed = script || (listing.Family == AudioModelCatalog.MusicRemoval ? File.Exists(MusicRemovalPath) : downloaded.Any(model => model.Id == listing.Id));
+            return Item(new(1, listing.Id, listing.Name, listing.Family, listing.License, listing.File), listing.Summary, installed, removable: installed && !script, pc);
+        });
+        var community = downloaded.Where(model => AudioModelCatalog.Listings.All(listing => listing.Id != model.Id))
+            .Select(model => Item(model, "Added from Hugging Face. AccessRelay hasn’t checked this upload.", installed: true, removable: true, pc));
+        return new
+        {
+            hardware = new { pc.GpuName, pc.GpuBytes, pc.MemoryBytes, pc.FreeDiskBytes, pc.HasVulkan },
+            models = listed.Concat(community).ToArray(),
+            job = _job is { } job ? new { job.Id, job.Name, job.Stage, bytes = Interlocked.Read(ref job.Bytes), total = Interlocked.Read(ref job.Total), job.Running, job.Error } : null
+        };
+    }
+
+    private object Item(InstalledAudioModel model, string? summary, bool installed, bool removable, PcHardware pc)
+    {
+        var family = AudioModelCatalog.Family(model.Family)!;
+        return new
+        {
+            model.Id, model.Name, summary, purpose = family.Purpose, model.License, model.File.Repository, file = model.File.Path, model.File.Bytes,
+            installed, removable, testable = installed && family.Purpose == AudioModelCatalog.LiveVoice,
+            fit = ModelHardware.Rate(family, model.File.Bytes, _installed.HasEngine, installed, pc), speed = _speeds.GetValueOrDefault(model.Id)
+        };
+    }
+
+    /// <summary>Whether the PowerShell setup command installed this model. Studio uses those copies but never deletes them.</summary>
+    private static bool ScriptInstalled(AudioModelListing listing) => ScriptOption(listing) is not null;
+
+    private static VoiceModelOption? ScriptOption(AudioModelListing listing)
+    {
+        if (listing.ScriptInstallPath is not { } relative) return null;
+        string path = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "NeuralVoice", relative));
+        return VoiceModelOption.Installed().FirstOrDefault(option => option is { Download: null, ModelFile: { } file } && Path.GetFullPath(Path.Combine(option.PathOnDisk, file)) == path);
+    }
+
+    private async Task<object> SearchAsync(string category, string query, int limit)
+    {
+        _search?.Cancel();
+        using var search = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
+        _search = search;
+        try
+        {
+            var found = await Client.SearchAsync(category, query, limit, search.Token);
+            return new { results = found, more = found.Length >= limit && limit < 96 };
+        }
+        finally { if (ReferenceEquals(_search, search)) _search = null; }
+    }
+
+    private async Task<object> FilesAsync(string repository)
+    {
+        var pc = _hardware ?? throw new InvalidOperationException("Load the model list first.");
+        var found = await Client.FilesAsync(repository, _stop.Token);
+        var installed = _installed.Read();
+        return new
+        {
+            found.Model, found.Truncated,
+            files = found.Files.Select(item =>
+            {
+                if (AudioModelCatalog.Family(item.Family) is not { Purpose: AudioModelCatalog.LiveVoice })
+                    return (object)new { id = item.File.Path, name = item.File.Name, file = item.File.Path, item.File.Bytes, runnable = false };
+                // The same file as a built-in listing keeps that listing's name and id.
+                var listing = AudioModelCatalog.Listings.FirstOrDefault(entry => entry.File.Sha256 == item.File.Sha256);
+                var model = new InstalledAudioModel(1, listing?.Id ?? InstalledAudioModels.IdFor(item.File),
+                    listing?.Name ?? Path.GetFileNameWithoutExtension(item.File.Name), item.Family!, listing?.License ?? found.Model.License, item.File);
+                _offered[model.Id] = model;
+                bool has = installed.Any(entry => entry.Id == model.Id) || listing is not null && ScriptInstalled(listing);
+                return new
+                {
+                    model.Id, model.Name, file = item.File.Path, item.File.Bytes, runnable = true, installed = has,
+                    fit = ModelHardware.Rate(AudioModelCatalog.Family(model.Family)!, item.File.Bytes, _installed.HasEngine, has, pc)
+                };
+            }).ToArray()
+        };
+    }
+
+    private void StartInstall(string id)
+    {
+        RequireNoJob();
+        var listing = AudioModelCatalog.Listings.FirstOrDefault(entry => entry.Id == id);
+        var model = listing is not null ? new(1, listing.Id, listing.Name, listing.Family, listing.License, listing.File)
+            : _offered.GetValueOrDefault(id) ?? throw new InvalidDataException("Open the model’s files again, then choose Install.");
+        bool music = model.Family == AudioModelCatalog.MusicRemoval;
+        if (music ? File.Exists(MusicRemovalPath) : _installed.Read().Any(entry => entry.Id == id) || listing is not null && ScriptInstalled(listing))
+            throw new InvalidOperationException("This model is already installed.");
+        var pc = _hardware = ReadHardware();
+        _hardwareAt = DateTime.UtcNow;
+        if (ModelHardware.Rate(AudioModelCatalog.Family(model.Family)!, model.File.Bytes, _installed.HasEngine, installed: false, pc) is { Level: "no" } fit)
+            throw new InvalidOperationException(fit.Reason);
+        Start(new(id, model.Name, "model") { Total = model.File.Bytes }, (job, token) =>
+        {
+            void Progress(string stage, long bytes, long total)
+            {
+                job.Stage = stage;
+                Interlocked.Exchange(ref job.Total, total);
+                Interlocked.Exchange(ref job.Bytes, bytes);
+            }
+            return music ? _installed.InstallFileAsync(Client, model.File, MusicRemovalPath, Progress, token)
+                : _installed.InstallAsync(Client, model, Progress, token);
+        }, changed);
+    }
+
+    private void StartTest(string id)
+    {
+        RequireNoJob();
+        if (voiceBusy()) throw new InvalidOperationException("Stop voice processing before testing a model.");
+        var option = AudioModelCatalog.Listings.FirstOrDefault(entry => entry.Id == id) is { } listing && ScriptOption(listing) is { } script ? script
+            : VoiceModelOption.Installed().FirstOrDefault(entry => entry.Download?.Id == id) ?? throw new InvalidDataException("Install this model before testing it.");
+        _speeds.Remove(id);
+        Speed? speed = null;
+        Start(new(id, option.Name, "test"), async (_, token) =>
+        {
+            var (typical, slow) = await NeuralVoiceWorker.MeasureAsync(option, token).ConfigureAwait(false);
+            speed = new(typical, slow, slow <= 110 ? "good" : slow <= 160 ? "tight" : "no");
+        }, () => _speeds[id] = speed!);
+    }
+
+    private async void Start(Job job, Func<Job, CancellationToken, Task> work, Action finished)
+    {
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
+        _job = job;
+        _jobStop = stop;
+        try
+        {
+            await Task.Run(() => work(job, stop.Token), stop.Token);
+            _job = null;
+            if (!_stop.IsCancellationRequested) finished();
+        }
+        catch (OperationCanceledException) when (stop.IsCancellationRequested) { _job = null; }
+        catch (OperationCanceledException) { job.Error = "The model stopped responding."; }
+        catch (Exception error) { job.Error = error.Message; }
+        finally { job.Running = false; _jobStop = null; }
+    }
+
+    private void Remove(string id)
+    {
+        RequireNoJob();
+        if (voiceBusy()) throw new InvalidOperationException("Stop voice processing before removing a model.");
+        if (id == AudioModelCatalog.MusicRemoval) File.Delete(MusicRemovalPath);
+        else _installed.Remove(id);
+        _speeds.Remove(id);
+        _job = null;
+        changed();
+    }
+
+    private void RequireNoJob()
+    {
+        if (Busy) throw new InvalidOperationException("Wait for the current model download or test to finish.");
+    }
+
+    public void Dispose()
+    {
+        if (_stop.IsCancellationRequested) return;
+        _stop.Cancel();
+        _http.Dispose();
+    }
+}

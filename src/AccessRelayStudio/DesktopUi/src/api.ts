@@ -101,6 +101,44 @@ export const previewState: StudioState = {
     status: { isRunning: false, isStarting: false, busy: false, message: 'Voice processing is off.', inputPeak: 0, outputPeak: 0, bufferedMilliseconds: 0 } },
   settings: { driverAvailable: true, profileDirectory: 'Local profile storage', appDirectory: 'Installed application folder', platform: 'Windows x64', resourceMonitoringEnabled: true }
 };
+const gigabyte = 2 ** 30;
+const previewModel = (id: string, name: string, bytes: number, summary: string, fit = { level: 'good', reason: 'Needs about 0.7 GB of your 12 GB of video memory.' }) =>
+  ({ id, name, summary, purpose: 'Live voice', license: 'MIT', repository: 'example/voice-models', file: id + '.gguf', bytes, installed: false, removable: false, testable: false, fit, speed: null as any });
+export const previewModelState = {
+  hardware: { gpuName: 'Example GPU', gpuBytes: 12 * gigabyte, memoryBytes: 32 * gigabyte, freeDiskBytes: 210 * gigabyte, hasVulkan: true },
+  models: [
+    previewModel('voice-small', 'Example voice (4-bit)', 342_368_032, 'Changes your live voice to match a saved voice. The smallest option.'),
+    previewModel('voice-full', 'Example voice (Full precision)', 1_629_326_784, 'The same voice model without compression.',
+      { level: 'tight', reason: 'Needs about 2.2 GB of video memory, which leaves little for the stream and Vision.' }),
+    { ...previewModel('music', 'Music removal', 31_287_081, 'Removes background music from a clip before you save it as a voice.',
+      { level: 'good', reason: 'Runs on your processor, only while you clean a clip.' }), purpose: 'Clip cleanup' }
+  ],
+  job: null as any
+};
+function previewModels(action: string, args: any) {
+  const state = previewModelState, model = state.models.find(item => item.id === args.id);
+  if (action === 'search') return { more: false, results: [
+    { id: 'example/popular-voice', downloads: 48210, license: 'apache-2.0', gated: false, mayRun: false },
+    { id: 'example/meanvc2-voices', downloads: 312, license: 'mit', gated: false, mayRun: true }
+  ].filter(item => item.id.includes(String(args.query).toLowerCase())) };
+  if (action === 'files') return { truncated: false, model: { id: args.repository, downloads: 312, license: 'mit', gated: false, mayRun: true }, files: [
+    { id: 'meanvc2-shared', name: 'meanvc2-shared', file: 'models/meanvc2-shared.gguf', bytes: 342_368_032, runnable: true, installed: false, fit: state.models[0].fit },
+    { id: 'models/other.gguf', name: 'other.gguf', file: 'models/other.gguf', bytes: 90_000_000, runnable: false }
+  ] };
+  if (action === 'sourceOpen') throw new Error('Open Hugging Face from the installed app.');
+  if (action === 'install' && model) state.job = { id: model.id, name: model.name, stage: 'model', bytes: 0, total: model.bytes, running: true };
+  if (action === 'test' && model) model.speed = { typicalMs: 38, slowMs: 52, verdict: 'good' };
+  if (action === 'remove' && model) Object.assign(model, { installed: false, removable: false, testable: false, speed: null });
+  if (action === 'cancel') state.job = null;
+  if (action === 'load' && state.job) {
+    state.job.bytes = Math.min(state.job.total, state.job.bytes + state.job.total / 4);
+    if (state.job.bytes === state.job.total) {
+      const done = state.models.find(item => item.id === state.job.id)!;
+      Object.assign(done, { installed: true, removable: true, testable: done.purpose === 'Live voice' }); state.job = null;
+    }
+  }
+  return structuredClone(state);
+}
 let keepPreviewReports = false;
 async function previewCommand(method: string, args: any): Promise<any> {
   await new Promise(resolve => setTimeout(resolve, 80));
@@ -160,6 +198,7 @@ async function previewCommand(method: string, args: any): Promise<any> {
     if (action === 'assistantDiscard') { assistant.drafts = assistant.drafts.filter((item: any) => item.id !== args.id); return structuredClone(assistant); }
     throw new Error('Register local files and run jobs in the installed desktop app.');
   }
+  if (method.startsWith('app.models.')) return previewModels(method.slice(11), args);
   if (method.startsWith('app.recordings.')) {
     if (method === 'app.recordings.folder') previewFolders.folders = { ...previewFolders.folders, [args.kind]: `R:\\AccessRelay Studio\\${args.kind === 'recordings' ? 'Recordings' : 'Diagnostics'}` };
     if (method === 'app.recordings.folderClear') previewFolders.folders = { ...previewFolders.folders, [args.kind]: null };

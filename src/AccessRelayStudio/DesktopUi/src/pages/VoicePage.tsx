@@ -14,7 +14,7 @@ const presetLabels: Record<string, string> = { clean: 'Natural', warm: 'Warm', b
 const level = (peak: number = 0) => peak > 0 ? Math.min(100, Math.max(0, (20 * Math.log10(peak) + 60) / 60 * 100)) : 0;
 const clock = (ms: number = 0) => `${Math.floor(ms / 60_000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, '0')}`;
 
-export function VoicePage({ state = {}, status: liveStatus, command }: PageProps) {
+export function VoicePage({ state = {}, status: liveStatus, command, openModels }: PageProps & { openModels?: () => void }) {
   const status = liveStatus || state.status || {};
   const [tab, setTab] = useState('live');
   const [error, setError] = useState('');
@@ -164,6 +164,7 @@ export function VoicePage({ state = {}, status: liveStatus, command }: PageProps
           )}
           <div className="row">
             <Button onClick={() => changeTab('library')}><Icon name="audio" size={17} />Browse your voices</Button>
+            {openModels && <Button onClick={() => transition(openModels, ['effects', 'clip'])}><Icon name="download" size={17} />Add AI models</Button>}
           </div>
         </Card>
 

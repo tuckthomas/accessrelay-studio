@@ -48,6 +48,9 @@ if (args is ["--marketplace", var marketplaceOutput])
 }
 
 
+if (args is ["--audio-models"]) { AudioModelVerification.Run(); Console.WriteLine("SUCCESS AI model downloads."); return; }
+if (args is ["--audio-models-live", var modelRoot, var modelListing]) { await AudioModelVerification.RunLiveAsync(modelRoot, modelListing); return; }
+
 var tests = new (string Name, Action Run)[]
 {
     ("Recorded controller training preserves physical baselines and independently retimes shot Lua", ControllerTrainerVerification.Run),
@@ -57,6 +60,7 @@ var tests = new (string Name, Action Run)[]
     ("Versioned game packs, resource integrity, bounded import, tuning, Lua output and legacy profile compatibility", GamePackVerification.Run),
     ("Pack moves join an existing profile, tune per pack, update safely and outlive the pack", GamePackMovesVerification.Run),
     ("Local voice command bounds, cancellation, synthetic acoustic templates, queue overload and recognizer faults", VoiceCommandVerification.Run),
+    ("AI model listings, hardware advice, resumable checked downloads, redirects and installs", AudioModelVerification.Run),
     ("Co-pilot ownership, disconnects, conflicts, whole-vector axes, persistence and trace provenance", CoPilotVerification.Run),
     ("Feedback opt-in, bounded queue, deduplication, cancellation, faults and PCM limits", FeedbackVerification.Run),
     ("Switch navigation ordering, debounce, bounded history and fresh physical edges", SwitchNavigationVerification.Run),

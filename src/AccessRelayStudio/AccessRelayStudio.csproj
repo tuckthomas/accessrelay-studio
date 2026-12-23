@@ -104,6 +104,11 @@
              RemoveProperties="RuntimeIdentifier;SelfContained;PublishReadyToRun;TargetFramework;WindowsAppSDKSelfContained"
              Properties="Configuration=$(Configuration);OutputPath=$([System.IO.Path]::GetFullPath('$(PublishDir)'));AppendTargetFrameworkToOutputPath=false;AppendRuntimeIdentifierToOutputPath=false" />
   </Target>
+  <Target Name="PublishVoiceHost" AfterTargets="Publish">
+    <MSBuild Projects="../../tools/desktop/VoiceHost/AccessRelay.VoiceHost.csproj" Targets="Restore;Build"
+             RemoveProperties="RuntimeIdentifier;SelfContained;PublishReadyToRun;TargetFramework;WindowsAppSDKSelfContained"
+             Properties="Configuration=$(Configuration);OutputPath=$([System.IO.Path]::GetFullPath('$(PublishDir)'));AppendTargetFrameworkToOutputPath=false;AppendRuntimeIdentifierToOutputPath=false" />
+  </Target>
   <Target Name="PublishAssistantBridge" AfterTargets="Publish">
     <MSBuild Projects="../AccessRelayStudio.Mcp/AccessRelayStudio.Mcp.csproj" Targets="Restore;Publish"
              Properties="Configuration=$(Configuration);TargetFramework=net10.0;RuntimeIdentifier=win-x64;SelfContained=true;PublishDir=$([MSBuild]::EnsureTrailingSlash('$(PublishDir)'))Mcp/" />

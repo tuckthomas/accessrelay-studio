@@ -112,6 +112,13 @@ internal sealed class SystemPerformanceMonitor : IDisposable
         }
     }
 
+    /// <summary>One reading of this PC's graphics card and memory, without starting the monitor.</summary>
+    internal static SystemPerformanceSnapshot ReadOnce()
+    {
+        using var probe = new WindowsProbe();
+        return probe.Read();
+    }
+
     private sealed class WindowsProbe : ISystemPerformanceProbe
     {
         private readonly Process _process;

@@ -1,0 +1,62 @@
+name: Voice model downloads
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'src/AccessRelayStudio/Core/AudioModelCatalog.cs'
+      - 'src/AccessRelayStudio/Core/HuggingFaceClient.cs'
+      - 'src/AccessRelayStudio/Core/InstalledAudioModels.cs'
+      - 'src/AccessRelayStudio/Audio/NeuralVoiceWorker.cs'
+      - 'src/AccessRelayStudio/WindowsVerification/VoiceModelChecks.cs'
+      - 'tools/desktop/VoiceHost/**'
+      - '.github/workflows/voice-models.yml'
+permissions:
+  contents: read
+jobs:
+  models:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with:
+          dotnet-version: '10.0.x'
+      - name: Check search, listed files and one install against the live services
+        run: dotnet run --project ./src/AccessRelayStudio/Verification/Verification.csproj -c Release -- --audio-models-live "$env:RUNNER_TEMP/model-store" miocodec-q8
+      # The runner has no GPU. A software Vulkan driver checks that the models load and run, not their real speed.
+      - name: Add a software Vulkan driver
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $folder = Join-Path $env:RUNNER_TEMP vulkan
+          $null = New-Item -ItemType Directory $folder
+          Invoke-WebRequest https://sdk.lunarg.com/sdk/download/latest/windows/vulkan-runtime-components.zip -OutFile "$folder/loader.zip"
+          Expand-Archive "$folder/loader.zip" "$folder/loader"
+          $loader = Get-ChildItem "$folder/loader" -Recurse -Filter vulkan-1.dll | Where-Object FullName -Match '\\x64\\' | Select-Object -First 1
+          Copy-Item $loader.FullName "$env:SystemRoot/System32/vulkan-1.dll"
+          gh release download --repo pal1000/mesa-dist-win --pattern 'mesa3d-*-release-msvc.7z' --output "$folder/mesa.7z"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          7z x "$folder/mesa.7z" "-o$folder/mesa" 'x64/*' | Out-Null
+          $driver = Get-ChildItem "$folder/mesa/x64" -Filter 'lvp_icd*.json' | Select-Object -First 1
+          if (!$driver) { throw 'The software Vulkan driver is missing.' }
+          "VK_DRIVER_FILES=$($driver.FullName)" >> $env:GITHUB_ENV
+      - name: Install voice models and convert speech with them
+        shell: pwsh
+        run: |
+          $project = './src/AccessRelayStudio/WindowsVerification/WindowsVerification.csproj'
+          dotnet build $project -c Release
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $program = Get-ChildItem ./src/AccessRelayStudio/WindowsVerification/bin/Release -Recurse -Filter WindowsVerification.exe | Select-Object -First 1
+          dotnet build ./tools/desktop/VoiceHost/AccessRelay.VoiceHost.csproj -c Release -o "$env:RUNNER_TEMP/voice-host"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Copy-Item "$env:RUNNER_TEMP/voice-host/AccessRelay.VoiceHost.exe*" $program.DirectoryName
+          & $program.FullName --voice-models "$env:RUNNER_TEMP/converted" meanvc2-q4 miocodec-q8
+          exit $LASTEXITCODE
+      - name: Keep the converted speech for listening
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: converted-speech
+          path: ${{ runner.temp }}/converted/*.wav
+          retention-days: 7

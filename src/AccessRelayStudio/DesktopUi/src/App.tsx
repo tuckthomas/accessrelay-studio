@@ -21,7 +21,7 @@ const VisionPage = workspaceModule({ default: GameplayPage }, 'Capture');
 const TrainingJobsPanel = workspaceModule(() => import('./pages/TrainingJobsPanel').then(module => module.TrainingJobsPanel), 'Model Training');
 const LibraryPage = workspaceModule(() => import('./pages/LibraryPage').then(module => module.LibraryPage), 'Library');
 const PluginsPage = workspaceModule(() => import('./pages/PluginsPage').then(module => module.PluginsPage), 'Plugins');
-const MarketplacePage = workspaceModule(() => import('./pages/MarketplacePage').then(module => module.MarketplacePage), 'Marketplace');
+const MarketplacePage = workspaceModule(() => import('./pages/MarketplacePage').then(module => module.MarketplaceWorkspace), 'Marketplace');
 const GameAddonPage = workspaceModule(() => import('./pages/GameAddonPage').then(module => module.GameAddonPage), 'Game Plugin');
 
 type Page = 'dashboard' | 'controller' | 'vision' | 'training' | 'voice' | 'library' | 'plugins' | 'marketplace' | 'gameAddon' | 'settings';
@@ -131,6 +131,9 @@ export function App() {
   const [controllerPack, setControllerPack] = useState<string | undefined>();
   const openControllerPacks = (packId?: string) => { setControllerPack(packId); navigate('controller'); };
   useEffect(() => { if (page !== 'controller') setControllerPack(undefined); }, [page]);
+  const [marketplaceTab, setMarketplaceTab] = useState<'addons' | 'models'>('addons');
+  const openModels = () => { setMarketplaceTab('models'); navigate('marketplace'); };
+  useEffect(() => { if (page !== 'marketplace') setMarketplaceTab('addons'); }, [page]);
   useEffect(() => {
     if (page !== 'gameAddon') setLastMainPage(page);
   }, [page]);
@@ -197,6 +200,7 @@ export function App() {
     return () => window.removeEventListener('keydown', onKey, true);
   }, [loaded, stopAll]);
   const controllerStatus = status.controller || state?.controller?.status || {};
+  const modelCommand = useCallback((action: string, args?: any) => desktop.command('app.models.' + action, args), []);
   const voiceStatus = status.voice || state?.voice?.status || {};
   const visionStatus = status.vision || state?.vision?.status || {};
   const selectedPluginId = state?.vision?.selectedPluginId ?? '';
@@ -457,7 +461,7 @@ export function App() {
           <VisionPage state={state.vision || {}} status={visionStatus} command={visionCommand} mode="training" captureWindow={captureWindow} openMarketplace={() => navigate('marketplace')} />
           <Disclosure title="Assistant offline workflows"><TrainingJobsPanel initial={state.settings?.assistant} command={appCommand} /></Disclosure>
         </div>}
-        {page === 'voice' && <VoicePage state={state.voice || {}} status={voiceStatus} command={voiceCommand} />}
+        {page === 'voice' && <VoicePage state={state.voice || {}} status={voiceStatus} command={voiceCommand} openModels={openModels} />}
         {page === 'library' && <LibraryPage key={String(account?.signedIn)} command={visionCommand} pcCommand={pcLibraryCommand} openCapture={() => navigate('vision')} />}
         {page === 'plugins' && <PluginsPage
           marketplace={state.marketplace || {}}
@@ -473,6 +477,7 @@ export function App() {
           openControllerPacks={openControllerPacks}
           openMarketplace={() => navigate('marketplace')} />}
         {page === 'marketplace' && <MarketplacePage state={state.marketplace || {}} installedPlugins={state.vision?.plugins || []} gameDescriptors={state.gamePlugins || []} command={marketplaceCommand}
+          initialTab={marketplaceTab} modelCommand={modelCommand} openVoice={() => navigate('voice')}
           controllerPacks={state.controller?.gamePacks || []} openControllerPacks={openControllerPacks}
           openGameAddon={addon => openPluginTab(addon)}
           openTraining={async pluginId => {

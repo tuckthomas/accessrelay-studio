@@ -1,8 +1,24 @@
 # Optional voice models
 
-AccessRelay Studio includes built-in voice effects. Add reference-voice conversion and dialogue separation to a published Windows x64 build with the setup command below. It downloads pinned upstream assets, verifies SHA-256, and puts each selected model in the folder Studio reads at startup. Model weights and compiled runtimes are kept outside Git.
+AccessRelay Studio includes built-in voice effects. Add models for reference voices and music removal from inside the app.
 
-## Install a model
+## Add models in Studio
+
+Open **Marketplace** and choose **AI models**, or choose **Add AI models** in **Voice**. No compiler, Python or Hugging Face account is needed.
+
+- **Models for Studio** lists the models that Studio can run. Each shows its size, license, and how well it suits this PC's graphics memory, memory and disk space.
+- **Find more on Hugging Face** searches public models. **Check files** reads the start of each likely file and offers Install only for the MeanVC2 and MioCodec families. AccessRelay hasn't checked community uploads. Your search words go to Hugging Face.
+- **Test speed** runs an installed voice model for a moment. Live voice needs each 160 ms of speech to take less than 160 ms.
+
+A stopped download continues where it left off. Studio accepts a file only if its size and SHA-256 match the listing. Voice models go in `NeuralVoice/Models` in the app folder, and app updates keep them. The first voice model also adds the audio.cpp engine to `NeuralVoice/Engine`. `AccessRelay.VoiceHost.exe` runs each model in its own process.
+
+Voice models need a graphics driver with Vulkan. The memory figures are estimates, so use **Test speed** to be sure.
+
+## Setup command
+
+The command below is for a published build that you prepare yourself. It adds the same models to a published Windows x64 build. It downloads pinned upstream assets, verifies SHA-256, and puts each selected model in the folder Studio reads at startup. Model weights and compiled runtimes are kept outside Git.
+
+### Install a model
 
 Close AccessRelay Studio and use PowerShell 7. Replace `./artifacts/Run` if you published to a different folder containing `AccessRelayStudio.exe`.
 
@@ -52,6 +68,9 @@ The two reference models use audio.cpp v0.9.4 under Apache 2.0 with its third-pa
 | [TorchAudio WavLM Base+ checkpoint](https://download.pytorch.org/torchaudio/models/wavlm_base_plus.pth) | `136a3e720c04f2c77bf7a4dc6a3868b14d5a2c145a988114b733cb1a8428be98` |
 | [audio.cpp Windows x64 Vulkan C API portable SDK](https://github.com/0xShug0/audio.cpp/releases/download/v0.9.4/audio-v0.9.4-lib-windows-x64-vulkan-portable.zip) | `04536d037f665527c2bb9b2e5fbaeeac53cafba82024cda7a427c49dae000a78` |
 | [audio.cpp Windows x64 Vulkan portable converter](https://github.com/0xShug0/audio.cpp/releases/download/v0.9.4/audio-v0.9.4-bin-windows-x64-vulkan-portable.zip) | `295ca309160e59ec3ce3cff0e07edb6709e28d43b4c0a5ad76760938ae6a4e5c` |
+| [MeanVC2 full precision GGUF](https://huggingface.co/audio-cpp/audio.cpp-gguf/resolve/a27679cead37af35763d022bf632cd024ffaf482/MeanVC2-GGUF/meanvc2-120ms-40ms-fp32.gguf) (in Studio) | `340d5dd63cdd9d44045cdc4b394cccf677ae870a9ce4ed18f0007c8788e65245` |
+| [MioCodec V2 8-bit GGUF](https://huggingface.co/audio-cpp/audio.cpp-gguf/resolve/11e3c47bb075d56ca5ecce2a71efd10a912188a9/MioCodec-25Hz-44.1kHz-v2-GGUF/miocodec-25hz-44khz-v2-q8_0.gguf) (in Studio) | `f785604da457327caf26e4f0fc14bd4b8aac20116d6612e9076a386071f3a05b` |
+| [MioCodec V2 16-bit GGUF](https://huggingface.co/audio-cpp/audio.cpp-gguf/resolve/11e3c47bb075d56ca5ecce2a71efd10a912188a9/MioCodec-25Hz-44.1kHz-v2-GGUF/miocodec-25hz-44khz-v2-f16.gguf) (in Studio) | `6b921c62f66839ca6849e53252987a76b44950f1f3e2e0c03bcd34526a4558f4` |
 | `audiocpp.dll` extracted from the pinned SDK | `0789dcaaf524070a25d5266e1326e60aa6bbfcb58dfafdd8de2c99171bcb30fd` |
 
 The MioCodec converter embeds input path labels and the configuration directory name in the generated GGUF. Setup verifies the input hashes and prints the generated file's SHA-256. Whole-file hashes can vary with metadata even when all 597 tensor payloads match.

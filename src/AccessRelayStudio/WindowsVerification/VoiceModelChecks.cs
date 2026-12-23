@@ -1,0 +1,93 @@
+using System.Collections.Concurrent;
+using System.Net.Http;
+using System.Speech.AudioFormat;
+using System.Speech.Synthesis;
+using AccessRelayStudio.Audio;
+using AccessRelayStudio.Core;
+using NAudio.Wave;
+
+/// <summary>Installs real models from their publishers, then runs each one on speech the way Voice does.
+/// The folder needs AccessRelay.VoiceHost.exe beside this program.</summary>
+internal static class VoiceModelChecks
+{
+    internal static async Task RunAsync(string output, string[] listings)
+    {
+        Directory.CreateDirectory(output);
+        using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false }) { Timeout = Timeout.InfiniteTimeSpan };
+        var client = new HuggingFaceClient(http);
+        string reference = Path.Combine(output, "reference.wav"), spoken = Path.Combine(output, "spoken.wav");
+        Speak(reference, 24_000, "The reference voice reads one calm sentence, so the model can learn how it sounds.");
+        Speak(spoken, VoiceSignal.SampleRate, "Pass the ball to the left wing, then set a screen near the top of the key.");
+        float[] speech = Read(spoken);
+
+        foreach (string id in listings)
+        {
+            var listing = AudioModelCatalog.Listings.Single(item => item.Id == id);
+            await VoiceModelOption.Downloads.InstallAsync(client, new(1, listing.Id, listing.Name, listing.Family, listing.License, listing.File), (_, _, _) => { }, default);
+            var option = VoiceModelOption.Installed().Single(item => item.Download?.Id == id);
+            var (typical, slow) = await NeuralVoiceWorker.MeasureAsync(option, default);
+
+            var converted = new ConcurrentQueue<float>();
+            Exception? fault = null;
+            using (var worker = await NeuralVoiceWorker.OpenAsync(option, reference, default))
+            {
+                worker.Start((samples, count) => { for (int index = 0; index < count; index++) converted.Enqueue(samples[index]); }, error => fault = error);
+                for (int start = 0; start < speech.Length && fault is null; start += 960)
+                {
+                    while (worker.IsInputQueueFull && fault is null) await Task.Delay(5);
+                    if (!worker.Capture(speech.AsSpan(start, Math.Min(960, speech.Length - start)))) throw new Exception("The model queue overflowed.");
+                }
+                await worker.FinishAsync(default);
+            }
+            if (fault is not null) throw new Exception(id + " failed.", fault);
+            float[] result = [.. converted];
+            using (var file = new WaveFileWriter(Path.Combine(output, id + ".wav"), new WaveFormat(VoiceSignal.SampleRate, 16, 1)))
+                file.WriteSamples(result, 0, result.Length);
+            double level = Level(result), similarity = Similarity(speech, result);
+            Console.WriteLine($"{id}: {typical:0} ms typical and {slow:0} ms slow per 160 ms block, {result.Length / 48000.0:0.0} s from {speech.Length / 48000.0:0.0} s, level {level:0.000} from {Level(speech):0.000}, loudness match {similarity:0.00}");
+            if (Math.Abs(result.Length - speech.Length) > VoiceSignal.SampleRate) throw new Exception(id + " returned the wrong amount of audio.");
+            if (level < 0.005 || similarity < 0.4) throw new Exception(id + " didn't return the spoken sentence.");
+        }
+        Console.WriteLine("PASS real voice models installed and converted speech.");
+    }
+
+    private static void Speak(string path, int rate, string text)
+    {
+        using var voice = new SpeechSynthesizer();
+        voice.SetOutputToWaveFile(path, new SpeechAudioFormatInfo(rate, AudioBitsPerSample.Sixteen, AudioChannel.Mono));
+        voice.Speak(text);
+    }
+
+    private static float[] Read(string path)
+    {
+        using var file = new WaveFileReader(path);
+        var source = file.ToSampleProvider();
+        var samples = new float[file.SampleCount];
+        int count = 0, read;
+        while ((read = source.Read(samples, count, samples.Length - count)) > 0) count += read;
+        return samples[..count];
+    }
+
+    private static double Level(float[] samples) => Math.Sqrt(samples.Average(sample => (double)sample * sample));
+
+    /// <summary>The best correlation between the loudness curves, over delays of up to half a second. The pauses between words must survive.</summary>
+    private static double Similarity(float[] first, float[] second)
+    {
+        const int step = 960;
+        static double[] Curve(float[] samples) => [.. Enumerable.Range(0, samples.Length / step).Select(index => Level(samples[(index * step)..((index + 1) * step)]))];
+        double[] a = Curve(first), b = Curve(second);
+        double best = 0;
+        for (int delay = 0; delay <= 25; delay++)
+        {
+            int count = Math.Min(a.Length, b.Length - delay);
+            double meanA = a.Take(count).Average(), meanB = b.Skip(delay).Take(count).Average(), ab = 0, aa = 0, bb = 0;
+            for (int index = 0; index < count; index++)
+            {
+                double x = a[index] - meanA, y = b[index + delay] - meanB;
+                ab += x * y; aa += x * x; bb += y * y;
+            }
+            if (aa > 0 && bb > 0) best = Math.Max(best, ab / Math.Sqrt(aa * bb));
+        }
+        return best;
+    }
+}

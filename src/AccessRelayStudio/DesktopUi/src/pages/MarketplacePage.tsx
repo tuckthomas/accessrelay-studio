@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react';
 import { getGameMeta } from '../games';
-import { Button, Card, Checkbox, EmptyState, Field, Icon, Input, Notice, SectionHeader, Select, SelectOption } from '../ui';
+import { Button, Card, Checkbox, EmptyState, Field, Icon, Input, Notice, SectionHeader, Select, SelectOption, Tabs } from '../ui';
+import { ModelsPanel } from './ModelsPanel';
 
 type Entry = {
   id: string;
@@ -32,6 +33,21 @@ const filterKinds: Record<Entry['kind'], string> = {
 const offerKey = (entry: Entry) => [entry.id, entry.version, entry.manifestSha256].join('@');
 const selection = ({ id, version, manifestSha256 }: Entry) => ({ id, version, manifestSha256 });
 
+/** Marketplace opens on games and add-ons. AI models have their own tab. */
+export function MarketplaceWorkspace({ initialTab = 'addons', modelCommand, openVoice, ...page }:
+  Omit<ComponentProps<typeof MarketplacePage>, 'tabs'> & {
+    initialTab?: 'addons' | 'models'; modelCommand: (action: string, args?: any) => Promise<any>; openVoice?: () => void;
+  }) {
+  const [tab, setTab] = useState<string>(initialTab);
+  const tabs = <Tabs ariaLabel="Marketplace sections" value={tab} onChange={setTab}
+    items={[{ id: 'addons', label: 'Games & add-ons' }, { id: 'models', label: 'AI models' }]} />;
+  return tab === 'models' ? <div className="page-stack">
+    <SectionHeader title="Marketplace" description="AI models that run on this PC." />
+    {tabs}
+    <ModelsPanel command={modelCommand} openVoice={openVoice} />
+  </div> : <MarketplacePage {...page} tabs={tabs} />;
+}
+
 export function MarketplacePage({
   state,
   installedPlugins = [],
@@ -41,6 +57,7 @@ export function MarketplacePage({
   openTraining,
   controllerPacks = [],
   openControllerPacks,
+  tabs,
 }: {
   state: any;
   installedPlugins?: { id: string; name?: string }[];
@@ -50,6 +67,7 @@ export function MarketplacePage({
   openTraining?: (pluginId: string) => Promise<any>;
   controllerPacks?: { moves?: unknown[]; manifest?: { id?: string } }[];
   openControllerPacks?: (packId?: string) => void;
+  tabs?: ReactNode;
 }) {
   const hasMoves = (entry: Entry) => entry.installed && !!openControllerPacks
     && controllerPacks.some(pack => pack.manifest?.id === entry.id && !!pack.moves?.length);
@@ -206,6 +224,7 @@ export function MarketplacePage({
         <Button onClick={() => openSource()}><Icon name="code" size={17} />Community repository</Button>
       </>}
     />
+    {tabs}
 
     {catalog?.retryPending && <Notice tone="warning">Studio will check again when it’s idle. You can also choose Refresh.</Notice>}
     {singleUpdate && <Card title={singleUpdate.name + ' update'} description={'Installed ' + singleUpdate.installedVersion + ' · Available ' + singleUpdate.version}>
