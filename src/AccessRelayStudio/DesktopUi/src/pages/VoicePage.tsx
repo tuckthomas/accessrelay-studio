@@ -12,6 +12,7 @@ import { VoiceClipModal } from './voice/VoiceClipModal';
 
 const presetLabels: Record<string, string> = { clean: 'Natural', warm: 'Warm', bright: 'Bright', deep: 'Deep', radio: 'Radio' };
 const level = (peak: number = 0) => peak > 0 ? Math.min(100, Math.max(0, (20 * Math.log10(peak) + 60) / 60 * 100)) : 0;
+const clock = (ms: number = 0) => `${Math.floor(ms / 60_000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, '0')}`;
 
 export function VoicePage({ state = {}, status: liveStatus, command }: PageProps) {
   const status = liveStatus || state.status || {};
@@ -41,6 +42,7 @@ export function VoicePage({ state = {}, status: liveStatus, command }: PageProps
   const neural = model?.usesReference === true;
   const clip = state.clip;
   const isRunning = status.isRunning === true;
+  const isRecording = isRunning && status.isRecording === true;
   const blocked = !!busy || status.busy === true;
   const routeLocked = blocked || isRunning;
   const clipDuration = Math.max(0, Number(clip?.durationMs) || 0);
@@ -145,7 +147,7 @@ export function VoicePage({ state = {}, status: liveStatus, command }: PageProps
             </Select>
           </Field>
           <Field label="Saved voice">
-            <Select value={state.selectedProfileId || ''} disabled={blocked} onValueChange={id => {
+            <Select value={state.selectedProfileId || ''} disabled={blocked || isRecording} onValueChange={id => {
               transition(() => { void run(id ? 'profileSelect' : 'profileClear', id ? { id } : {}); }, ['effects']);
             }}>
               <SelectOption value="">Custom built-in effects</SelectOption>
@@ -154,7 +156,7 @@ export function VoicePage({ state = {}, status: liveStatus, command }: PageProps
           </Field>
           {neural && (
             <Field label="Reference model" hint={model.description}>
-              <Select value={state.selectedModelId || ''} disabled={blocked || (isRunning && route.destination !== 'headphones')}
+              <Select value={state.selectedModelId || ''} disabled={blocked || isRecording || (isRunning && route.destination !== 'headphones')}
                 onValueChange={id => { transition(() => { void run('modelSelect', { id }); }, ['effects']); }}>
                 {models.filter(item => item.usesReference).map(item => <SelectOption key={item.id} value={item.id}>{item.name}</SelectOption>)}
               </Select>
@@ -180,7 +182,7 @@ export function VoicePage({ state = {}, status: liveStatus, command }: PageProps
               <SelectableCard role="radio" selected={route.destination === 'headphones'} className="voice-destination" disabled={routeLocked}
                 onClick={() => setRoute({ ...route, destination: 'headphones' })}>
                 <Icon name="headphones" />
-                <span><strong>Headphones</strong><small>Hear a live preview</small></span>
+                <span><strong>Headphones or speakers</strong><small>Hear it live or record a test</small></span>
                 {route.destination === 'headphones' && <Icon name="check" size={17} />}
               </SelectableCard>
               <SelectableCard role="radio" selected={route.destination === 'virtual'} className="voice-destination" disabled={routeLocked}
@@ -209,16 +211,31 @@ export function VoicePage({ state = {}, status: liveStatus, command }: PageProps
               <Button variant="secondary" onClick={() => void command('stop').catch(e => setError(String(e)))}>
                 <Icon name="stop" size={18} />Cancel start
               </Button>
-            ) : isRunning ? (
+            ) : isRunning && !isRecording ? (
               <Button active={true} aria-pressed={undefined} onClick={() => void command('stop').catch(e => setError(String(e)))}>
                 <Icon name="stop" size={18} />Stop voice
               </Button>
             ) : (
               <Button active={false} aria-pressed={undefined} busy={busy === 'start'}
-                disabled={blocked || !route.microphoneId || (route.destination === 'headphones' && !route.outputId)}
+                disabled={blocked || isRecording || !route.microphoneId || (route.destination === 'headphones' && !route.outputId)}
                 onClick={() => void execute('start', async () => { await command('routeSave', route); await command('start'); })}>
                 <Icon name={route.destination === 'headphones' ? 'play' : 'mic'} size={18} />
                 {route.destination === 'headphones' ? 'Try this voice' : 'Start virtual microphone'}
+              </Button>
+            )}
+            {route.destination === 'headphones' && (
+              <Button active={isRecording} aria-pressed={undefined} busy={busy === 'recordStart' || busy === 'recordStop'}
+                disabled={blocked || (!isRecording && (isRunning || !route.microphoneId || !route.outputId))}
+                onClick={() => void (isRecording ? run('recordStop')
+                  : execute('recordStart', async () => { await command('routeSave', route); await command('recordStart'); }))}>
+                <Icon name={isRecording ? 'stop' : 'circle'} size={18} />{isRecording ? 'Stop recording' : 'Record'}
+              </Button>
+            )}
+            {route.destination === 'headphones' && status.hasRecording && !isRunning && (
+              <Button disabled={blocked || !route.outputId}
+                onClick={() => void (status.recordingPlaying ? run('recordPause')
+                  : execute('recordPlay', async () => { await command('routeSave', route); await command('recordPlay'); }))}>
+                <Icon name={status.recordingPlaying ? 'pause' : 'play'} size={18} />{status.recordingPlaying ? 'Stop playback' : 'Play recording'}
               </Button>
             )}
             <Button variant={settings.muted ? 'danger' : 'secondary'} aria-pressed={!!settings.muted} disabled={blocked}
@@ -226,6 +243,10 @@ export function VoicePage({ state = {}, status: liveStatus, command }: PageProps
               <Icon name="volume" size={18} />{settings.muted ? 'Unmute' : 'Mute'}
             </Button>
           </div>
+          {route.destination === 'headphones' && (
+            <p className="field-hint">{isRecording ? `Recorded ${clock(status.recordedMs)}.`
+              : 'Using speakers? Record stays silent while you talk, then plays your processed voice when you stop.'}</p>
+          )}
           {(!error || status.message !== error) && (
             <StatusText className="voice-session-message">{status.message || 'Voice processing is off.'}</StatusText>
           )}

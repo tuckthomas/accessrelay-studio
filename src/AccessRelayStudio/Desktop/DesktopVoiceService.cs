@@ -126,7 +126,8 @@ internal sealed class DesktopVoiceService : IDesktopModule
             commands = new { recognition = _commandSession?.Status, output = _runtime()?.VoiceCommandStatus, error = _commandLoadError },
             status.IsRunning, isStarting = _operationName is "start" or "switch",
             busy = _operation is not null, operation = _operationName,
-            message = status.Error ?? (_operation is not null || !status.IsRunning ? _message : status.Message),
+            message = status.Error ?? (status.IsPlayingRecording && _operation is null ? "Playing your recording." : _operation is not null || !status.IsRunning ? _message : status.Message),
+            status.IsRecording, recordedMs = status.RecordedMilliseconds, status.HasRecording, recordingPlaying = status.IsPlayingRecording,
             status.Error,
             status.InputPeak, status.OutputPeak, status.BufferedMilliseconds, destination = _destination,
             clipPlaying = _clipPreview?.IsPlaying == true,
@@ -171,6 +172,17 @@ internal sealed class DesktopVoiceService : IDesktopModule
                     StopPreviewForVoiceChange();
                     RequireStopped(); _selectedProfileId = null; _selectedModelId = "builtin"; SaveSelection(); return null;
                 case "start": await StartAsync(); return null;
+                case "recordStart": await StartAsync(record: true); return null;
+                case "recordStop":
+                    await RunAsync("recordFinish", "Finishing your recording…", async token =>
+                    {
+                        await _session.FinishRecordingAsync(token);
+                        // Stop All during the finish keeps the take but must not start playback.
+                        token.ThrowIfCancellationRequested();
+                    });
+                    PlayRecording(); return null;
+                case "recordPlay": RequireStopped(); PlayRecording(); return null;
+                case "recordPause": _session.StopRecordingPlayback(); return null;
                 case "commandsSave":
                 {
                     RefreshCommandProfile();
@@ -302,6 +314,7 @@ internal sealed class DesktopVoiceService : IDesktopModule
                 case "clipPlay":
                     RequireIdle(); RequireClip(); ValidateRange(_startMs, _endMs, 300_000);
                     if (_clipPreview is null) ResetPreview();
+                    _session.StopRecordingPlayback();
                     int offset = _useCleaned ? _cleanedStartMs : 0;
                     int position = Math.Clamp(args.Number("positionMs", _startMs), _startMs, _endMs);
                     await RunAsync("audition", "Preparing the selected audio…", token => _clipPreview!.PlayAsync(
@@ -358,19 +371,30 @@ internal sealed class DesktopVoiceService : IDesktopModule
         ReloadProfiles();
     }
 
-    private async Task StartAsync()
+    private void PlayRecording()
+    {
+        _message = "Recording ready. Select Play recording to hear it again.";
+        _clipPreview?.Pause();
+        _session.PlayRecording(_outputId ?? throw new InvalidDataException("Choose headphones or speakers first."));
+    }
+
+    private async Task StartAsync(bool record = false)
     {
         RequireStopped();
         if (!_devices.Microphones.Any(item => item.Id == _microphoneId)) throw new InvalidDataException("Choose a microphone first.");
         var model = SelectedModel;
         var profile = SelectedProfile;
         if (model.UsesReference && profile?.ReferencePath is null) throw new InvalidDataException("Choose a reference voice profile for this model.");
+        if (record && _destination != "headphones")
+            throw new InvalidOperationException("Choose headphones or speakers as the destination before recording.");
         if (_destination == "headphones" && !_devices.Outputs.Any(item => item.Id == _outputId))
             throw new InvalidDataException("Choose headphones or speakers first.");
         _clipPreview?.Pause();
         await RunAsync("start", model.UsesReference ? "Loading the reference model and voice profile…" : "Starting the voice route…", async token =>
         {
-            if (_destination == "headphones")
+            if (record)
+                await _session.StartRecordingAsync(_microphoneId!, EffectiveSettings(), model, profile, token);
+            else if (_destination == "headphones")
                 await _session.StartPreviewAsync(_microphoneId!, _outputId!, EffectiveSettings(), model, profile, token);
             else
             {

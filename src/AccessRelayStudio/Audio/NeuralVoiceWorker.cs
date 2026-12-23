@@ -132,6 +132,31 @@ internal sealed class NeuralVoiceWorker : IDisposable
         _processing = Task.Run(() => ProcessAudioAsync(onSamples, onFault, stop));
     }
 
+    /// <summary>
+    /// Converts what is left after capture has stopped. Trailing silence pushes the last words through the model's lookahead.
+    /// </summary>
+    public async Task FinishAsync(CancellationToken cancellation)
+    {
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+        deadline.CancelAfter(TimeSpan.FromSeconds(5));
+        try
+        {
+            for (int block = 0; block < 4; block++)
+            {
+                await _input.Writer.WriteAsync(_pending, deadline.Token).ConfigureAwait(false);
+                _pending = new float[BlockSamples];
+                _filled = 0;
+            }
+            _input.Writer.TryComplete();
+            if (_processing is { } processing)
+                await processing.WaitAsync(deadline.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (!cancellation.IsCancellationRequested)
+        {
+            // Keep the speech converted so far if the model stalls on the tail.
+        }
+    }
+
     private async Task ProcessAudioAsync(Action<float[], int> onSamples, Action<Exception> onFault, CancellationToken stop)
     {
         try

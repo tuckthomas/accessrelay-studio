@@ -35,6 +35,43 @@ describe('voice workflows', () => {
     expect(command.mock.calls[1]).toEqual(['start']);
   });
 
+  it('records silently, then stops from the same button and offers the take again', async () => {
+    const command = vi.fn().mockResolvedValue(null);
+    const state = fixture();
+    const { rerender } = render(<VoicePage state={state} status={state.status} command={command} />);
+    expect(screen.queryByRole('button', { name: 'Play recording' })).toBeNull();
+    const record = screen.getByRole('button', { name: 'Record' });
+    fireEvent.click(record);
+    await waitFor(() => expect(command.mock.calls).toEqual([
+      ['routeSave', { microphoneId: 'mic-one', outputId: 'phones-one', destination: 'headphones' }], ['recordStart'],
+    ]));
+
+    command.mockClear();
+    rerender(<VoicePage state={state} status={{ ...state.status, isRunning: true, isRecording: true, recordedMs: 65_000 }} command={command} />);
+    expect(screen.getByRole('button', { name: 'Stop recording' })).toBe(record);
+    expect(screen.queryByRole('button', { name: 'Stop voice' })).toBeNull();
+    expect((screen.getByRole('button', { name: 'Try this voice' }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByText('Recorded 1:05.')).toBeTruthy();
+    fireEvent.click(record);
+    await waitFor(() => expect(command).toHaveBeenCalledExactlyOnceWith('recordStop', undefined));
+
+    command.mockClear();
+    rerender(<VoicePage state={state} status={{ ...state.status, hasRecording: true, recordingPlaying: true }} command={command} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Stop playback' }));
+    await waitFor(() => expect(command).toHaveBeenCalledExactlyOnceWith('recordPause', undefined));
+    rerender(<VoicePage state={state} status={{ ...state.status, hasRecording: true }} command={command} />);
+    await waitFor(() => expect((screen.getByRole('button', { name: 'Play recording' }) as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(screen.getByRole('button', { name: 'Play recording' }));
+    await waitFor(() => expect(command).toHaveBeenLastCalledWith('recordPlay'));
+  });
+
+  it('offers recording only where Studio plays the voice back', () => {
+    const state = fixture({ destination: 'virtual' });
+    render(<VoicePage state={state} status={{ ...state.status, hasRecording: true }} command={vi.fn()} />);
+    expect(screen.queryByRole('button', { name: 'Record' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Play recording' })).toBeNull();
+  });
+
   it('keeps a reference voice preview live when no settings are changed', async () => {
     const command = vi.fn().mockResolvedValue(null);
     const state = fixture({ models: [{ id: 'builtin', name: 'Reference model', usesReference: true }] });

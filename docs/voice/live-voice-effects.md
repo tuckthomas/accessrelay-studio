@@ -11,6 +11,18 @@ selected AI reference voice. Existing reference clips and old effects profiles
 remain compatible. Live adjustment changes the current session; saving a named
 voice remains explicit. Presets, bypass and reset also update live.
 
+## Record and play back
+
+**Try this voice** plays your processed voice while you talk. On speakers the
+microphone picks that sound up again and it echoes. **Record** avoids this: it runs
+the same voice and effects without opening the playback device, and the button
+becomes **Stop recording**. Stopping plays the take through the selected playback
+device, and **Play recording** repeats it. Effects changed while recording apply from
+that moment on; they do not change a finished take.
+
+A take can be up to 5 minutes long. It stays in memory only, and is replaced by the
+next recording or cleared when Studio closes.
+
 ## Controls
 
 | Area | Implemented controls |

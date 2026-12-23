@@ -18,12 +18,13 @@ export function useStatusAnnouncements(ready: boolean, controller: any, voice: a
       return;
     }
     const polite: string[] = [], alerts: string[] = [];
+    const recordingChanged = current.voicePhase !== before.voicePhase && (current.voicePhase === 'recording' || before.voicePhase === 'recording');
     if (current.commandRecognitionError && current.commandRecognitionError !== before.commandRecognitionError) alerts.push(current.commandRecognitionError);
     if (current.commandPhase !== before.commandPhase) polite.push(current.commandPhase === 'starting' ? 'Starting local voice commands.' : current.commandPhase === 'learning' ? 'Recording a personal sound template.' : current.commandPhase === 'listening' ? 'Local voice commands are listening.' : 'Local voice commands stopped.');
     if (current.feedbackError && current.feedbackError !== before.feedbackError) alerts.push(current.feedbackError);
     if (current.connected !== before.connected) polite.push(current.connected ? 'Controller connected.' : 'Controller disconnected.');
     if (current.voiceError && current.voiceError !== before.voiceError) alerts.push(current.voiceError);
-    else if (current.voicePhase !== before.voicePhase) polite.push(current.voicePhase === 'starting' ? 'Starting voice processing.'
+    else if (current.voicePhase !== before.voicePhase && !recordingChanged) polite.push(current.voicePhase === 'starting' ? 'Starting voice processing.'
       : current.voicePhase === 'switching' ? 'Switching voice profile.'
       : current.voicePhase === 'running' ? 'Voice processing is live.' : 'Voice processing stopped.');
     const hasVoiceNotice = !current.voiceError && current.voicePhase === 'running' && current.voicePhase === before.voicePhase
@@ -36,6 +37,8 @@ export function useStatusAnnouncements(ready: boolean, controller: any, voice: a
     // Automatic speech uses the known status phrases only. Raw device errors,
     // add-on notices and paths stay in the existing accessible live regions.
     const safe = polite.join(' ');
+    // Spoken narration would be recorded through speakers, or talk over the playback that follows.
+    if (recordingChanged && !current.voiceError) polite.push(current.voicePhase === 'recording' ? 'Recording your voice.' : 'Voice recording stopped.');
     if (hasVoiceNotice) polite.push(current.voiceMessage);
     if (current.notice && current.notice !== before.notice) polite.push(current.notice);
     if (commandError && commandError !== before.commandError) alerts.push(commandError);
@@ -54,7 +57,7 @@ function observe(controller: any, voice: any, vision: any, commandError: string)
     feedbackError: String(controller.feedback?.error || ''),
     commandPhase: voice.commands?.recognition?.running ? (voice.commands.recognition.ready === false ? 'starting' : voice.commands.recognition.learning ? 'learning' : voice.commands?.output?.enabled ? 'listening' : 'stopped') : 'stopped',
     commandRecognitionError: String(voice.commands?.recognition?.error || voice.commands?.error || ''),
-    voicePhase: voice.isStarting ? (voice.operation === 'switch' ? 'switching' : 'starting') : voice.isRunning ? 'running' : 'stopped',
+    voicePhase: voice.isStarting ? (voice.operation === 'switch' ? 'switching' : 'starting') : voice.isRecording ? 'recording' : voice.isRunning ? 'running' : 'stopped',
     voiceMessage: String(voice.message || ''), voiceError: String(voice.error || voice.clipError || ''),
     running: !!(vision.running || session.running), modelReady: !!session.modelReady,
     armed: !!vision.output?.armed, recording: !!vision.training?.isRecording,

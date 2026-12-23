@@ -83,6 +83,20 @@ internal static class VoiceEffectsChecks
         live.SetSettings(flat with { Effects = new() { Echo = 1, Reverb = 1 } });
         Check(samples.Read(new float[48000]).All(value => value == 0), "Unmute replayed speech from the muted interval.");
 
+        // Microphone batches can exceed the 60 ms live queue. A recorded take must keep every sample of them.
+        var recording = new VoiceRecording();
+        var recorded = new VoiceSignal(flat, primeMilliseconds: 0);
+        for (int at = 0; at < input.Length; at += 9600)
+            Check(recording.Capture(recorded, input.AsSpan(at, 9600)), "A short recording reported that it was full.");
+        Check(recording.Milliseconds == 1000 && Difference(recording.Samples, input) < 1e-6, "Recording lost or changed the processed voice.");
+        var affected = new VoiceRecording();
+        affected.Capture(new VoiceSignal(flat with { Effects = new() { Robot = 1 } }, primeMilliseconds: 0), input);
+        Check(affected.Samples.Length == input.Length && Difference(affected.Samples, input) > .01, "Recording bypassed the voice effects.");
+        var limited = new VoiceRecording(maxSeconds: 1);
+        var limitedSignal = new VoiceSignal(flat, primeMilliseconds: 0);
+        Check(limited.Capture(limitedSignal, input) && !limited.Capture(limitedSignal, input) && limited.Samples.Length == 48000,
+            "Recording did not stop at its length limit.");
+
         string directory = Path.Combine(Path.GetTempPath(), "AccessRelayVoiceEffects-" + Guid.NewGuid().ToString("N"));
         try
         {
@@ -94,7 +108,7 @@ internal static class VoiceEffectsChecks
             store.Delete(profile.Id); File.Delete(Path.Combine(directory, "selection.json")); Directory.Delete(directory);
         }
         finally { if (Directory.Exists(directory) && !Directory.EnumerateFileSystemEntries(directory).Any()) Directory.Delete(directory); }
-        Console.WriteLine("SUCCESS: live DSP, 27 effect configurations, independent pitch/timbre, noise attenuation, pitch variation, echo timing, bypass, mute, finite output, legacy voices and profile persistence.");
+        Console.WriteLine("SUCCESS: live DSP, 27 effect configurations, independent pitch/timbre, noise attenuation, pitch variation, echo timing, bypass, mute, recorded takes, finite output, legacy voices and profile persistence.");
     }
     private sealed class VoiceTestBuffer(VoiceSettings settings) : IDisposable
     {

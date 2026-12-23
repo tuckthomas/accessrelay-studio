@@ -15,12 +15,20 @@ public sealed record VoiceSettings(VoicePreset Preset, double PitchSemitones, do
 }
 public sealed record VoiceEndpoint(string Id, string Name, bool IsDefault);
 public sealed record VoiceDevices(VoiceEndpoint[] Microphones, VoiceEndpoint[] Outputs);
-public sealed record VoiceStatus(bool IsRunning, string Message, float InputPeak, float OutputPeak, int BufferedMilliseconds, string? Error = null);
+public sealed record VoiceStatus(bool IsRunning, string Message, float InputPeak, float OutputPeak, int BufferedMilliseconds, string? Error = null)
+{
+    public bool IsRecording { get; init; }
+    public int RecordedMilliseconds { get; init; }
+    public bool HasRecording { get; init; }
+    public bool IsPlayingRecording { get; init; }
+}
 
 public sealed class VoiceSession : IDisposable
 {
     private readonly object _gate = new();
     private VoiceStream? _stream;
+    private VoiceRecording? _recording;
+    private VoiceRecordingPlayback? _playback;
     private string _message = "Voice processing is off.";
     private string? _error;
     private bool _disposed;
@@ -31,9 +39,16 @@ public sealed class VoiceSession : IDisposable
         {
             lock (_gate)
             {
-                return _stream is { } stream
-                    ? new(true, _message, stream.InputPeak, stream.OutputPeak, stream.BufferedMilliseconds)
-                    : new(false, _message, 0, 0, 0, _error);
+                var status = _stream is { } stream
+                    ? new VoiceStatus(true, _message, stream.InputPeak, stream.OutputPeak, stream.BufferedMilliseconds)
+                    : new VoiceStatus(false, _message, 0, 0, 0, _error ?? _playback?.ErrorMessage);
+                return status with
+                {
+                    IsRecording = _stream?.Recording is not null,
+                    RecordedMilliseconds = (_stream?.Recording ?? _recording)?.Milliseconds ?? 0,
+                    HasRecording = _recording is not null,
+                    IsPlayingRecording = _playback?.IsPlaying == true
+                };
             }
         }
     }
@@ -60,6 +75,80 @@ public sealed class VoiceSession : IDisposable
             neural?.Dispose();
             throw;
         }
+    }
+
+    /// <summary>Processes the microphone into memory. No playback device is opened until the take is finished.</summary>
+    internal async Task StartRecordingAsync(string microphoneId, VoiceSettings settings, VoiceModelOption model,
+        VoiceProfile? profile, CancellationToken cancellation)
+    {
+        var neural = await OpenModelAsync(model, profile, cancellation).ConfigureAwait(false);
+        try
+        {
+            StartStream(microphoneId, null, settings, null, null, neural, cancellation, new VoiceRecording());
+        }
+        catch
+        {
+            neural?.Dispose();
+            throw;
+        }
+    }
+
+    internal async Task FinishRecordingAsync(CancellationToken cancellation)
+    {
+        VoiceStream stream;
+        lock (_gate)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            if (_stream is not { Recording: not null } current)
+            {
+                // The take may have just ended by itself, at the length limit or when a device disconnected.
+                if (_stream is null && _recording is not null)
+                    return;
+                throw new InvalidOperationException("Start a recording first.");
+            }
+            stream = current;
+            _stream = null;
+            _message = "Voice processing is off.";
+        }
+
+        try
+        {
+            var recording = await stream.FinishRecordingAsync(cancellation).ConfigureAwait(false);
+            lock (_gate)
+            {
+                ObjectDisposedException.ThrowIf(_disposed, this);
+                _recording = recording;
+            }
+        }
+        finally
+        {
+            stream.Dispose();
+        }
+    }
+
+    internal void PlayRecording(string outputId)
+    {
+        lock (_gate)
+        {
+            EnsureCanStart(CancellationToken.None);
+            var recording = _recording ?? throw new InvalidOperationException("Record your voice before playing it back.");
+            StopPlayback();
+            _error = null;
+            try
+            {
+                _playback = new VoiceRecordingPlayback(recording, outputId);
+            }
+            catch (COMException error)
+            {
+                throw new InvalidOperationException(DescribeAudioError(error), error);
+            }
+        }
+    }
+
+    internal void StopRecordingPlayback()
+    {
+        lock (_gate)
+            StopPlayback();
     }
 
     internal async Task StartVirtualAsync(string microphoneId, VoiceSettings settings, VoiceModelOption model,
@@ -124,17 +213,22 @@ public sealed class VoiceSession : IDisposable
     }
 
     private void StartStream(string microphoneId, string? outputId, VoiceSettings settings,
-        VirtualMicPipe? pipe, string? virtualEndpointName, NeuralVoiceWorker? neural, CancellationToken cancellation)
+        VirtualMicPipe? pipe, string? virtualEndpointName, NeuralVoiceWorker? neural, CancellationToken cancellation,
+        VoiceRecording? recording = null)
     {
         lock (_gate)
         {
             EnsureCanStart(cancellation);
+            StopPlayback();
 
             try
             {
-                _stream = new VoiceStream(microphoneId, outputId, settings, OnFault, pipe, virtualEndpointName, neural);
+                _stream = new VoiceStream(microphoneId, outputId, settings, OnFault, pipe, virtualEndpointName, neural, recording);
                 _error = null;
-                _message = $"Voice processing is live · {_stream.OutputName}";
+                if (recording is not null)
+                    _recording = null;
+                _message = recording is null ? $"Voice processing is live · {_stream.OutputName}"
+                    : "Recording your processed voice. Nothing plays until you stop.";
             }
             catch (COMException error)
             {
@@ -171,6 +265,7 @@ public sealed class VoiceSession : IDisposable
             if (disposing)
                 _disposed = true;
             StopStream();
+            StopPlayback();
             _message = "Voice processing is off.";
             _error = null;
         }
@@ -183,6 +278,8 @@ public sealed class VoiceSession : IDisposable
             if (_stream != stream)
                 return;
 
+            if (stream.Recording is { Milliseconds: > 0 } recording)
+                _recording = recording;
             StopStream();
             _message = message;
             _error = message;
@@ -194,6 +291,13 @@ public sealed class VoiceSession : IDisposable
         var stream = _stream;
         _stream = null;
         stream?.Dispose();
+    }
+
+    private void StopPlayback()
+    {
+        var playback = _playback;
+        _playback = null;
+        playback?.Dispose();
     }
 
     private static VoiceEndpoint[] Enumerate(MMDeviceEnumerator enumerator, DataFlow flow)
@@ -265,6 +369,7 @@ public sealed class VoiceSession : IDisposable
         private readonly VoiceSignal _signal;
         private readonly Action<VoiceStream, string> _onFault;
         private readonly VirtualMicPipe? _virtual;
+        private const int RecordingTailMilliseconds = 1000;
         private NeuralVoiceWorker? _neural;
         private PendingWorker? _pendingWorker;
         private WasapiCapture? _capture;
@@ -274,12 +379,13 @@ public sealed class VoiceSession : IDisposable
         private int _faulted;
 
         public VoiceStream(string microphoneId, string? outputId, VoiceSettings settings, Action<VoiceStream, string> onFault,
-            VirtualMicPipe? virtualPipe, string? virtualEndpointName, NeuralVoiceWorker? neural)
+            VirtualMicPipe? virtualPipe, string? virtualEndpointName, NeuralVoiceWorker? neural, VoiceRecording? recording)
         {
             _signal = new VoiceSignal(settings, neural is null ? 60 : VoiceSignal.ReferenceBufferMilliseconds,
-                virtualPipe is null ? neural?.OutputPrimeMilliseconds ?? 20 : 0);
+                virtualPipe is null && recording is null ? neural?.OutputPrimeMilliseconds ?? 20 : 0);
             _onFault = onFault;
             _virtual = virtualPipe;
+            Recording = recording;
             _neural = neural;
             using var enumerator = new MMDeviceEnumerator();
             using var microphone = enumerator.GetDevice(microphoneId);
@@ -317,6 +423,7 @@ public sealed class VoiceSession : IDisposable
         }
 
         public string OutputName { get; }
+        public VoiceRecording? Recording { get; }
         public bool HasVirtualOutput => _virtual is not null;
         public float InputPeak => Volatile.Read(ref _neural) is null ? _signal.InputPeak : Volatile.Read(ref _inputPeak);
         public float OutputPeak => _signal.OutputPeak;
@@ -378,7 +485,7 @@ public sealed class VoiceSession : IDisposable
                 if (Volatile.Read(ref _stopping) != 0)
                     return;
                 if (ReferenceEquals(_neural, worker))
-                    _signal.Write(samples.AsSpan(0, count));
+                    WriteSignal(samples.AsSpan(0, count));
                 else if (_pendingWorker is { } pending && ReferenceEquals(pending.Worker, worker))
                     pending.Append(samples.AsSpan(0, count));
             }
@@ -393,6 +500,26 @@ public sealed class VoiceSession : IDisposable
             }
         });
 
+        private void WriteSignal(ReadOnlySpan<float> samples)
+        {
+            if (Recording is not { } recording)
+                _signal.Write(samples);
+            else if (!recording.Capture(_signal, samples))
+                ReportFailure(null, $"Recording stopped at the {VoiceRecording.MaxSeconds / 60} minute limit. Select Play recording to hear it.");
+        }
+
+        /// <summary>Stops the microphone, then lets the model and effects finish the words already spoken.</summary>
+        public async Task<VoiceRecording> FinishRecordingAsync(CancellationToken cancellation)
+        {
+            var recording = Recording ?? throw new InvalidOperationException("This voice stream is not recording.");
+            StopCapture();
+            if (_neural is { } worker)
+                await worker.FinishAsync(cancellation).ConfigureAwait(false);
+            lock (_workerGate)
+                recording.Capture(_signal, new float[VoiceSignal.SampleRate * RecordingTailMilliseconds / 1000]);
+            return recording;
+        }
+
         private void CaptureSamples(object? sender, WaveInEventArgs args)
         {
             var samples = MemoryMarshal.Cast<byte, float>(args.Buffer.AsSpan(0, args.BytesRecorded));
@@ -401,7 +528,7 @@ public sealed class VoiceSession : IDisposable
                 if (Volatile.Read(ref _stopping) != 0)
                     return;
                 if (_neural is not { } worker)
-                    _signal.Write(samples);
+                    WriteSignal(samples);
                 else if (!worker.Capture(samples))
                     ReportFailure(null, "The AI model could not keep up with the microphone stream.");
 
@@ -436,6 +563,16 @@ public sealed class VoiceSession : IDisposable
             _ = Task.Run(() => _onFault(this, error is null ? message : DescribeAudioError(error)));
         }
 
+        private void StopCapture()
+        {
+            if (_capture is not { } capture)
+                return;
+            _capture = null;
+            capture.DataAvailable -= CaptureSamples;
+            capture.RecordingStopped -= CaptureStopped;
+            capture.Dispose();
+        }
+
         public void Dispose()
         {
             if (Interlocked.Exchange(ref _stopping, 1) != 0)
@@ -443,12 +580,7 @@ public sealed class VoiceSession : IDisposable
 
             try
             {
-                if (_capture is { } capture)
-                {
-                    capture.DataAvailable -= CaptureSamples;
-                    capture.RecordingStopped -= CaptureStopped;
-                    capture.Dispose();
-                }
+                StopCapture();
             }
             finally
             {
