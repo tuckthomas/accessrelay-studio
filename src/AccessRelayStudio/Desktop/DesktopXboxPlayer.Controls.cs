@@ -32,7 +32,7 @@ public sealed partial class DesktopXboxPlayer
     private long _splashStartedAt;
     private double _splashFillProgress = 0.08;
     private bool _focused, _muted;
-    private int _volume = 100, _notice, _reviewId;
+    private int _volume = 100, _notice, _pluginNotice, _reviewId;
 
     internal void Bind(XboxRemoteConnection connection, StudioRuntime? runtime, PlayerFeedbackActions? feedback,
         Func<XboxVideoPreferences, bool> saveVideo, Func<bool, Task> changeController)
@@ -71,7 +71,7 @@ public sealed partial class DesktopXboxPlayer
         PoseOverlayText.Text = "Show pose overlay";
         SplashOverlay.Visibility = Visibility.Collapsed;
         Rail.Visibility = Options.Visibility = Details.Visibility = PluginMenu.Visibility =
-            PoseModal.Visibility = ControllerPrompt.Visibility = StatusPanel.Visibility = Visibility.Collapsed;
+            PoseModal.Visibility = ControllerPrompt.Visibility = PluginNotice.Visibility = StatusPanel.Visibility = Visibility.Collapsed;
         DisconnectedMessage.Text = string.IsNullOrWhiteSpace(message)
             ? "Xbox Remote Play ended unexpectedly. Choose Reconnect to start a new session."
             : message;
@@ -135,7 +135,7 @@ public sealed partial class DesktopXboxPlayer
                 Narration.Focus(string.IsNullOrWhiteSpace(name) ? button.Content as string ?? "" : name);
             };
         }
-        foreach (var element in new FrameworkElement[] { Rail, Options, Details, PluginMenu, StatusPanel, ControllerPrompt, PoseModalCard, DisconnectedModalCard, SplashOverlay })
+        foreach (var element in new FrameworkElement[] { Rail, Options, Details, PluginMenu, StatusPanel, ControllerPrompt, PluginNotice, PoseModalCard, DisconnectedModalCard, SplashOverlay })
             element.SizeChanged += (_, _) => QueueClip();
         PlayerRoot.PreviewKeyDown += (_, e) =>
         {
@@ -296,6 +296,7 @@ public sealed partial class DesktopXboxPlayer
         _navigation?.SetView(_focused, next != Panel.Grip && !automatic);
         _notice++;
         StatusPanel.Visibility = Visibility.Collapsed;
+        if (!ShowsNotifications) PluginNotice.Hide();
         Rail.Visibility = VisibilityFor(next is Panel.Grip or Panel.Rail or Panel.PluginMenu);
         More.Visibility = Guide.Visibility = VisibilityFor(next == Panel.Rail);
         AutomationProperties.SetName(Grip, next == Panel.Grip ? "Show streaming controls" : "Hide streaming controls");
@@ -579,17 +580,17 @@ public sealed partial class DesktopXboxPlayer
             input?.IsConnected == true, _connection?.ControllerAttached == true);
         // A passive prompt must never switch navigation into menu mode or capture game input.
         bool show = state.ShowPrompt && (_panel is Panel.Grip or Panel.Rail);
-        bool changed = ControllerPrompt.Visibility != VisibilityFor(show);
+        bool changed = ControllerPrompt.IsShown != show;
         bool buttonChanged = ConnectController.Visibility != VisibilityFor(show && state.CanConnect);
-        ControllerPrompt.Visibility = VisibilityFor(show);
         ConnectController.Visibility = VisibilityFor(show && state.CanConnect);
         ConnectController.IsEnabled = show && state.CanConnect && !_changingController;
         if (show)
         {
             var message = state.Detected ? "Controller not connected to Xbox" : "No controller detected. Connect one to this PC.";
-            if (_focused && (changed || ControllerPromptText.Text != message)) Narration?.Announce(message);
-            DesktopAnnouncement.Update(ControllerPromptText, ControllerPrompt, message, repeat: changed);
+            if (_focused && (changed || ControllerPrompt.Text != message)) Narration?.Announce(message);
+            ControllerPrompt.Show(message);
         }
+        else ControllerPrompt.Hide();
         if (changed || buttonChanged) LayoutPlayer();
 
         if (_panel != Panel.Settings) return;
@@ -624,6 +625,22 @@ public sealed partial class DesktopXboxPlayer
             Save.IsEnabled = true;
         }
         catch (Exception) { if (!_closing && id == _reviewId) DesktopAnnouncement.Update(Consent, FeedbackPanel, "The report could not be prepared. Try again."); }
+    }
+
+    // Menus with their own content keep the space at the bottom.
+    private bool ShowsNotifications => _panel is Panel.Grip or Panel.Rail or Panel.PluginMenu;
+
+    // A passive message from the add-on. It never opens a menu or captures game input.
+    internal async void ShowPluginNotice(string text)
+    {
+        if (_closing || _disconnected || !ShowsNotifications) return;
+        var id = ++_pluginNotice;
+        PluginNotice.Show(text);
+        QueueClip();
+        await Task.Delay(4000);
+        if (_closing || id != _pluginNotice) return;
+        PluginNotice.Hide();
+        QueueClip();
     }
 
     internal async void ShowNotice(string text)

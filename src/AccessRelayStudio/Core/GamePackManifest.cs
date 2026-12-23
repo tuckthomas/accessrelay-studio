@@ -49,7 +49,7 @@ public sealed record GamePackReference(string Id, string Version, string Manifes
 }
 public sealed record GamePackManifest
 {
-    internal const int MaximumRuntimeContract = 19;
+    internal const int MaximumRuntimeContract = 20;
 
     public int SchemaVersion { get; init; } = 1;
     public int ApiVersion { get; init; } = 1;

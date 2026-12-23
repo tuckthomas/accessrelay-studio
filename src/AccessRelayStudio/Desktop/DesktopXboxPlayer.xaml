@@ -42,6 +42,20 @@
                         <SolidColorBrush x:Key="PlayerActionBrush" Color="{ThemeResource SystemColorHighlightColor}"/>
                     </ResourceDictionary>
                 </ResourceDictionary.ThemeDictionaries>
+                <Style x:Key="NotificationPanel" TargetType="Grid">
+                    <Setter Property="Padding" Value="14,8"/>
+                    <Setter Property="CornerRadius" Value="9"/>
+                    <Setter Property="Background" Value="{ThemeResource RailBrush}"/>
+                    <Setter Property="HorizontalAlignment" Value="Center"/>
+                </Style>
+                <Style x:Key="NotificationText" TargetType="TextBlock">
+                    <Setter Property="Foreground" Value="{ThemeResource PlayerInk}"/>
+                    <Setter Property="FontSize" Value="14"/>
+                    <Setter Property="VerticalAlignment" Value="Center"/>
+                    <Setter Property="TextWrapping" Value="Wrap"/>
+                    <Setter Property="TextAlignment" Value="Center"/>
+                    <Setter Property="AutomationProperties.LiveSetting" Value="Polite"/>
+                </Style>
                 <Style x:Key="ControlButton" TargetType="Button">
                     <Setter Property="UseLayoutRounding" Value="True"/>
                     <Setter Property="UseSystemFocusVisuals" Value="True"/>
@@ -176,16 +190,16 @@
                     HorizontalAlignment="Left" VerticalAlignment="Top"/>
             <Canvas x:Name="PoseCanvas" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" Visibility="Collapsed"/>
         </Grid>
-        <Border x:Name="ControllerPrompt" Margin="14,0,14,16" Padding="14,8" CornerRadius="9"
-                Background="{ThemeResource RailBrush}" HorizontalAlignment="Center" VerticalAlignment="Bottom"
-                Visibility="Collapsed">
-            <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto">
-                <TextBlock x:Name="ControllerPromptText" Foreground="{ThemeResource PlayerInk}" FontSize="14"
-                           VerticalAlignment="Center" TextWrapping="Wrap" TextAlignment="Center" AutomationProperties.LiveSetting="Polite"/>
+        <StackPanel x:Name="Notifications" Margin="14,0,14,16" Spacing="8" HorizontalAlignment="Center" VerticalAlignment="Bottom">
+            <local:PlayerNotification x:Name="PluginNotice" Style="{StaticResource NotificationPanel}" IsHitTestVisible="False" Visibility="Collapsed">
+                <TextBlock Style="{StaticResource NotificationText}"/>
+            </local:PlayerNotification>
+            <local:PlayerNotification x:Name="ControllerPrompt" Style="{StaticResource NotificationPanel}" Visibility="Collapsed">
+                <TextBlock Style="{StaticResource NotificationText}"/>
                 <local:PlayerOverlayButton x:Name="ConnectController" Grid.Column="1" Style="{StaticResource OptionButton}"
                         HorizontalAlignment="Center" Content="Connect controller" Visibility="Collapsed"/>
-            </Grid>
-        </Border>
+            </local:PlayerNotification>
+        </StackPanel>
         <Border x:Name="Rail" Margin="0,16,0,0" Background="{ThemeResource RailBrush}"
                 HorizontalAlignment="Left" VerticalAlignment="Top" CornerRadius="0,9,9,0" Padding="1,2,1,2">
             <StackPanel Orientation="Horizontal">

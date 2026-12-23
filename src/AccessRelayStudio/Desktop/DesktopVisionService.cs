@@ -1605,6 +1605,7 @@ internal sealed partial class DesktopVisionService : IDesktopModule
             RecordOcrEntryLocked(entry, replaces: review ? _lastFinishedEntry : null);
             if (review || receipt.Outcome == VisionActionOutcome.Completed) _lastFinishedEntry = entry;
             if (review) ShowReview(message);
+            else if (plan.Notify?.Invoke(applied, message) is { Length: > 0 } notice) ShowInPlayer(notice);
         }
     }
 
@@ -1632,8 +1633,10 @@ internal sealed partial class DesktopVisionService : IDesktopModule
     private void ShowReview(string message)
     {
         _notice = message; _version++;
-        _dispatcher?.TryEnqueue(() => _xboxPlayer?.ShowNotice(message));
+        ShowInPlayer(message);
     }
+
+    private void ShowInPlayer(string message) => _dispatcher?.TryEnqueue(() => _xboxPlayer?.ShowPluginNotice(message));
 
     public void Dispose()
     {

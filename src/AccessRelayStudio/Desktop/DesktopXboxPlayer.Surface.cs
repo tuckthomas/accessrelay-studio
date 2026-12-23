@@ -106,7 +106,7 @@ public sealed partial class DesktopXboxPlayer
         if (size.Width <= 0 || size.Height <= 0) return;
         var width = size.Width / root.RasterizationScale;
         if (_panel == Panel.Options) FitOptions(width);
-        if (ConnectController.Visibility == Visibility.Visible) FitControllerPrompt(width);
+        ControllerPrompt.Fit(width - Notifications.Margin.Left - Notifications.Margin.Right);
         var height = size.Height / root.RasterizationScale;
         PluginMenu.Width = Math.Clamp(width - 28, 220, 328);
         PluginMenu.MaxHeight = Math.Max(160, height - 84);
@@ -125,21 +125,6 @@ public sealed partial class DesktopXboxPlayer
         }
         if (_showRegions || _showPose) RefreshDetectionBoxes();
         QueueClip();
-    }
-
-    private void FitControllerPrompt(double width)
-    {
-        // Stack the action in a narrow window or at large Windows text sizes.
-        var available = width - ControllerPrompt.Margin.Left - ControllerPrompt.Margin.Right
-            - ControllerPrompt.Padding.Left - ControllerPrompt.Padding.Right;
-        var space = new Size(double.PositiveInfinity, double.PositiveInfinity);
-        ControllerPromptText.Measure(space);
-        ConnectController.Measure(space);
-        bool stack = ControllerPromptText.DesiredSize.Width + ConnectController.DesiredSize.Width
-            - ConnectController.Margin.Left + 10 > available;
-        Grid.SetColumn(ConnectController, stack ? 0 : 1);
-        Grid.SetRow(ConnectController, stack ? 1 : 0);
-        ConnectController.Margin = stack ? new Thickness(0, 8, 0, 0) : new Thickness(10, 0, 0, 0);
     }
 
     private void FitOptions(double width)
@@ -227,7 +212,8 @@ public sealed partial class DesktopXboxPlayer
             if (_panel == Panel.PluginMenu) Cut(PluginMenu, 12);
             if (DisconnectedModal.Visibility == Visibility.Visible) Cut(DisconnectedModalCard, 12);
             if (StatusPanel.Visibility == Visibility.Visible) Cut(StatusPanel, 9);
-            if (ControllerPrompt.Visibility == Visibility.Visible) Cut(ControllerPrompt, 9);
+            if (ControllerPrompt.IsShown) Cut(ControllerPrompt, 9);
+            if (PluginNotice.IsShown) Cut(PluginNotice, 9, interactive: false);
             if (SplashOverlay.Visibility == Visibility.Visible) Cut(SplashOverlay, 0, interactive: false);
             if (_showRegions)
             {

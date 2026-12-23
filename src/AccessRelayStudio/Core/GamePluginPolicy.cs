@@ -48,6 +48,10 @@ public sealed record FeedbackDecision(double? ProposedCorrectionMs, string Messa
     // correction, before storage. Return any accompanying group settings
     // for the same atomic write. Rejected proposals never invoke this.
     public Func<JsonElement?>? AcceptTimingSettings { get; init; }
+    // Contract 20. Called once after Describe, with the same value and status.
+    // Return a short message for the player, or null to show nothing. The
+    // plugin owns which results its user wants to see. Never called for a review.
+    public Func<double, string, string?>? Notify { get; init; }
 }
 
 /// <summary>Periodic idle check that lets an add-on report a changed player control (e.g. venue or mode).</summary>

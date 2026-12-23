@@ -54,7 +54,13 @@ to `ApplyLiveCalibration`. Failed/disconnected output clears the receipt. A rece
 records local scheduling, not the time Xbox applied the report. Plugin-owned
 validation must distinguish user feedback, measured latency and accuracy evidence.
 
-Studio supports runtime contracts 1 through 19. Contract 19 adds
+Studio supports runtime contracts 1 through 20. Contract 20 adds the optional
+`FeedbackDecision.Notify`. Studio calls it once after `Describe`, with the value
+in use and the final status, and shows the returned text over the game in the
+native player. Return `null` to show nothing. The add-on owns which results its
+user wants to see and saves that choice.
+
+Contract 19 adds
 `IVisionFeedbackSession.ReviewLast`. Studio calls it when the player asks to
 re-examine the last shot, from an assigned script or the player's menu. The
 context holds that shot's receipt and result again, always after `Evaluate`,
