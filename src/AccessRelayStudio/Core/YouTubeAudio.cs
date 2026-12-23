@@ -231,7 +231,7 @@ internal sealed partial class YouTubeAudio
             : Has("live event will begin", "Premieres in", "live stream recording is not available") ? "That video isn't ready yet. Try again after the stream or premiere has finished."
             : Has("in your country", "from your location", "geo restriction") ? "That video isn't available in your country."
             : Has("DRM protected") ? "That video is copy-protected, so Studio can't get it."
-            : Has("Video unavailable", "has been removed", "is not available", "no longer available", "account associated") && !Has("Requested format")
+            : Has("Video unavailable", "video is unavailable", "has been removed", "is not available", "no longer available", "account associated") && !Has("Requested format")
                 ? "That video isn't available. It may have been removed."
             : Has("getaddrinfo", "timed out", "Failed to establish", "Unable to connect to proxy", "Connection refused", "Connection reset", "Network is unreachable", "Failed to resolve", "CERTIFICATE_VERIFY_FAILED")
                 ? "Studio couldn't reach YouTube. Check your internet connection and try again."

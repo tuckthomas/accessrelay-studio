@@ -1,4 +1,6 @@
+using System.Diagnostics;
 using AccessRelayStudio.Audio;
+using AccessRelayStudio.Core;
 
 internal static class YouTubeAudioChecks
 {
@@ -23,6 +25,23 @@ internal static class YouTubeAudioChecks
         }
         finally { Directory.Delete(root, recursive: true); }
         Console.WriteLine("SUCCESS: Windows reads, trims and saves audio in YouTube's layout.");
+    }
+
+    /// <summary>Gets a real video you have permission to use, reads it and deletes it.</summary>
+    internal static async Task RunLinkAsync(string root, string link)
+    {
+        using var http = new HttpClient();
+        var audio = new YouTubeAudio(http, Path.Combine(root, "tools"), Path.Combine(root, "downloads"));
+        if (!audio.IsInstalled) await audio.InstallAsync(_ => { }, default);
+        var timer = Stopwatch.StartNew();
+        var clip = await audio.FetchAsync(YouTubeAudio.VideoId(link), TimeSpan.FromMinutes(SpeakerDetection.MaxMinutes), _ => { }, default);
+        Console.WriteLine($"{Path.GetExtension(clip.Path)}, {new FileInfo(clip.Path).Length / 1e6:F1} MB in {timer.Elapsed.TotalSeconds:F1} s: {clip.Title}");
+        double reported = VoiceProfiles.ReadDuration(clip.Path).TotalSeconds;
+        double decoded = (await VoiceProfiles.ReadWaveformAsync(clip.Path, default)).Duration.TotalSeconds;
+        Check(decoded > 1 && Math.Abs(reported - decoded) < 1, $"The length was reported as {reported:F1} s but {decoded:F1} s were decoded.");
+        audio.Discard(clip.Path);
+        Check(!File.Exists(clip.Path), "The audio was not deleted.");
+        Console.WriteLine($"SUCCESS: {decoded:F1} s of real YouTube audio was read and deleted.");
     }
 
     private static void Check(bool success, string reason)

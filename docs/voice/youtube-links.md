@@ -35,6 +35,7 @@ YouTube changes often stop older yt-dlp versions from working. Studio looks for 
 dotnet run --project src/AccessRelayStudio/Verification -c Release -- --youtube-audio
 dotnet run --project src/AccessRelayStudio/WindowsVerification -c Release -- --youtube-audio
 dotnet run --project src/AccessRelayStudio/Verification -c Release -- --youtube-audio-live <new folder>
+dotnet run --project src/AccessRelayStudio/WindowsVerification -c Release -- --youtube-audio-link <new folder> <link>
 ```
 
-The last one downloads the real tools and asks YouTube for a video that does not exist. No check downloads a video.
+`--youtube-audio-live` downloads the real tools and asks YouTube for a video that does not exist. Only `--youtube-audio-link` downloads audio, and it deletes it afterwards. Give it a video you have permission to use.

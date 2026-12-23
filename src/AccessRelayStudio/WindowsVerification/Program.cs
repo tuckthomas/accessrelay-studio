@@ -193,6 +193,7 @@ if (args.Contains("--gpu-preprocessing-only", StringComparer.Ordinal))
 }
 
 if (args is ["--youtube-audio"]) { YouTubeAudioChecks.RunAsync().GetAwaiter().GetResult(); return; }
+if (args is ["--youtube-audio-link", var youTubeRoot, var youTubeLink]) { YouTubeAudioChecks.RunLinkAsync(youTubeRoot, youTubeLink).GetAwaiter().GetResult(); return; }
 if (args is ["--voice-dataset"]) { VoiceDatasetChecks.RunAsync().GetAwaiter().GetResult(); return; }
 if (args is ["--voice-dataset-worker", var speakerHost, var speakerModels, var speakerOutput, .. var speakerFiles])
 {

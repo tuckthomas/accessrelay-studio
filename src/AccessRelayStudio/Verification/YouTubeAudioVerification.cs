@@ -57,6 +57,7 @@ internal static class YouTubeAudioVerification
             ("ERROR: [youtube] x: Premieres in 3 hours", "isn't ready yet"),
             ("ERROR: [youtube] x: The uploader has not made this video available in your country", "your country"),
             ("ERROR: [youtube] x: Video unavailable. This video has been removed by the uploader", "may have been removed"),
+            ("ERROR: [youtube] x: This video is unavailable", "may have been removed"),
             ("ERROR: [youtube] x: Unable to download API page: [Errno 11001] getaddrinfo failed", "internet connection")
         })
             Check(YouTubeAudio.Explain(error) is InvalidDataException reason && reason.Message.Contains(expected), "The wrong reason was given for: " + error);
