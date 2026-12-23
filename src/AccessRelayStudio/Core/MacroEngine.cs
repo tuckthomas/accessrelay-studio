@@ -44,10 +44,14 @@ public sealed class MacroEngine
     {
         lock (_sync)
         {
-            if (!_externalRun) return;
-            _lua?.Cancel(); _lua = null; _luaControl = null; _luaScriptId = null;
-            _lastLuaCompletion = null; _active = null; _status = default; _externalRun = false;
+            if (_externalRun) CancelRunning();
         }
+    }
+
+    private void CancelRunning()
+    {
+        _lua?.Cancel(); _lua = null; _luaControl = null; _luaScriptId = null;
+        _lastLuaCompletion = null; _active = null; _status = default; _externalRun = false;
     }
 
     internal void CancelLua(ControlId control)
@@ -131,9 +135,10 @@ public sealed class MacroEngine
         }
     }
 
-    /// <summary>Sample at a monotonic time in milliseconds, such as Environment.TickCount64.</summary>
+    /// <summary>Sample at a monotonic time in milliseconds, such as Environment.TickCount64.
+    /// While yielding to a shot, sequences stop and presses do not start new ones.</summary>
     public ControllerState Tick(ControllerState input, PaddleButtons paddles, bool connected, long timestampMs,
-        PaddleButtons tapEdges = PaddleButtons.None, ControllerState? manualOutput = null, ControlId? externalTrigger = null)
+        PaddleButtons tapEdges = PaddleButtons.None, ControllerState? manualOutput = null, ControlId? externalTrigger = null, bool yieldToShot = false)
     {
         lock (_sync)
         {
@@ -155,6 +160,11 @@ public sealed class MacroEngine
             if (externalEdge) rising = (uint)externalTrigger!.Value;
             if (!_enabled)
                 return manualOutput ?? input;
+            if (yieldToShot)
+            {
+                if (_lua is not null || _active is not null) CancelRunning();
+                return ControlMap.Consume(manualOutput ?? input, _consume);
+            }
 
             if (_active is { } existing && Elapsed(existing, timestampMs) >= existing.Plan.TotalMs)
             {

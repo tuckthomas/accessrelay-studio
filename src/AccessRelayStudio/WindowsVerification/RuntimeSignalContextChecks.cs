@@ -52,7 +52,30 @@ internal static class RuntimeSignalContextChecks
         Wait(() => runtime.LastVisionAttempt?.Outcome == VisionActionOutcome.Cancelled, "Releasing X did not cancel.");
         Check(runtime.LastVisionAttempt!.TriggerSample == atPress, "The receipt lost the movement at the press.");
 
+        ShotStopsScript();
         Console.WriteLine("SUCCESS Runtime signal context: coherent polling snapshots, and neutral/repress transitions.");
+    }
+    private static void ShotStopsScript()
+    {
+        var script = new LuaControllerScript(Guid.NewGuid(), "Move", "output.axis('RightX', 80) output.axis('LeftX', -90) wait(20000)");
+        var profile = StudioProfile.CreateDefault().WithLuaScript(script)
+            .WithBinding(ControlId.RightBumper, new(ScriptKind.Lua, Consume: true, LuaScriptId: script.Id)) with { ScriptsEnabled = true };
+        using var input = new FakeControllerInput();
+        using var runtime = new StudioRuntime(input, profile, new(0, 0));
+        runtime.Attach(new FakeControllerOutput());
+        Wait(() => runtime.ReadVisionSignalContext().InputTimestamp > 0, "Runtime did not poll before the script.");
+        runtime.ConfigureVision(VisionSettings.Default, new() { Kind = VisionActionKind.RightStickStroke,
+            TriggerPaddle = PaddleButtons.LargeRight, ContinueAfterTriggerRelease = true });
+        runtime.BeginVisionSession();
+        Wait(() => runtime.SetVisionArmed(true), "Could not arm beside a script.");
+        input.SetState(new() { Buttons = (ushort)ControlId.RightBumper });
+        Wait(() => runtime.Latest is { Macro.IsActive: true, Output: { RightX: > 0, LeftX: < 0 } }, "The script did not run while assistance waited.");
+        input.SetState(default);
+        input.TapPaddle(PaddleButtons.LargeRight);
+        Wait(() => runtime.VisionStatus.ShotToken > 0 && runtime.Latest is { Macro.IsActive: false, Output: { RightY: short.MinValue, RightX: 0, LeftX: 0 } },
+            "A tap of the shot control did not stop the script and start the shot.");
+        Check(runtime.ReadVisionSignalContext().TriggerSample?.MovementHistory?.Any(sample => sample.ComposedLeftX < 0) == true,
+            "The movement before the shot was lost.");
     }
     private static void Wait(Func<bool> condition, string message)
     {

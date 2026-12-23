@@ -8,6 +8,7 @@ internal static class InputSchedulingVerification
         AssignedControls();
         MovementHistory();
         TapActivation();
+        ShotTakesOverFromScript();
         FractionalAnchor();
         LateStrokeAndActualHandoff();
         CancelledPaddleHold();
@@ -261,6 +262,69 @@ internal static class InputSchedulingVerification
         a.Sample(default, default, true, true, false, t, heldPaddles: held ? PaddleButtons.LargeRight : PaddleButtons.None);
         a.RecordOutputSubmitted(a.Output, t + 1);
     }
+    private static void ShotTakesOverFromScript()
+    {
+        const string combo = "output.axis('RightX', 80) output.axis('LeftX', -90) output.button('B', true) wait(400) output.clear()";
+        var script = new LuaControllerScript(Guid.NewGuid(), "Combo", combo);
+        var profile = StudioProfile.CreateDefault().WithLuaScript(script)
+            .WithBinding(ControlId.RightBumper, new(ScriptKind.Lua, LuaScriptId: script.Id)) with { ScriptsEnabled = true };
+        var move = new ControllerState { Buttons = (ushort)ControlId.RightBumper };
+        foreach (var paddle in new[] { PaddleButtons.SmallLeft, PaddleButtons.SmallRight, PaddleButtons.LargeLeft, PaddleButtons.LargeRight })
+        foreach (bool tap in new[] { true, false })
+        {
+            var action = new VisionControllerAction { Kind = VisionActionKind.RightStickStroke, TriggerPaddle = paddle,
+                ContinueAfterTriggerRelease = tap, StrokeDurationMs = 40, EndHoldMs = 6 };
+            var (engine, a) = Start(action);
+            Play(engine, a, move, 20);
+            Check(Play(engine, a, default, 22) is { RightX: > 0, LeftX: < 0, Buttons: (ushort)ControlId.B } && engine.Status.IsActive
+                && a.Status.State == VisionRunState.Ready, "A running script did not play while assistance waited.");
+            for (int t = 24; t < 120; t += 2) Play(engine, a, default, t);
+            var shot = Play(engine, a, default, 120, tap ? PaddleButtons.None : paddle, paddle);
+            Check(!engine.Status.IsActive && a.Status.ShotToken != 0 && shot == new ControllerState { RightY = short.MinValue },
+                "The shot control did not stop the script and start the shot on the same sample.");
+            Check(a.TriggerSample?.MovementHistory is { Count: > 40 } history && history[^2].ComposedLeftX < 0,
+                "The movement before the shot was lost when the script stopped.");
+            long token = a.Status.ShotToken;
+            Play(engine, a, move, 124, tap ? PaddleButtons.None : paddle);
+            Play(engine, a, move, 126, tap ? PaddleButtons.None : paddle);
+            Check(!engine.Status.IsActive && a.Status.ShotToken == token, "A script started during a shot.");
+        }
+        // Pressed on one sample, the shot wins over the script.
+        var button = new VisionControllerAction { Kind = VisionActionKind.ButtonRelease };
+        var shoot = new ControllerState { Buttons = (ushort)VisionSettings.Default.ShootButton };
+        var (both, arbiter) = Start(button);
+        Play(both, arbiter, shoot with { Buttons = (ushort)(shoot.Buttons | move.Buttons) }, 20);
+        Check(!both.Status.IsActive && arbiter.Status.ShotToken != 0, "A script won over a simultaneous shot.");
+        Play(both, arbiter, move, 30); Play(both, arbiter, move, 32);
+        Check(!both.Status.IsActive, "A script held through a shot started afterwards.");
+        Play(both, arbiter, default, 34); Play(both, arbiter, move, 36);
+        Check(both.Status.IsActive, "A fresh press did not start the script after the shot.");
+        // Disconnecting mid-script releases everything and cannot open a shot.
+        Check(Play(both, arbiter, default, 38, connected: false) == default && !both.Status.IsActive && arbiter.Status.ShotToken == 0,
+            "Disconnecting during a script left controls held.");
+        // With assistance off, the shoot button is an ordinary control and scripts keep running.
+        var (manual, off) = Start(button);
+        off.SetArmed(false);
+        Play(manual, off, move, 20); Play(manual, off, shoot, 22);
+        Check(manual.Status.IsActive, "An unassisted button press stopped a script.");
+
+        (MacroEngine, ControllerOutputArbiter) Start(VisionControllerAction action)
+        {
+            var engine = new MacroEngine(); engine.Apply(profile);
+            var a = new ControllerOutputArbiter(1000);
+            a.Configure(VisionSettings.Default with { EstimatedVideoDelayMs = 0, EstimatedInputDelayMs = 0 }, action);
+            a.BeginSession(); Play(engine, a, default, 1);
+            Check(a.SetArmed(true), "Could not arm beside a script.");
+            return (engine, a);
+        }
+        static ControllerState Play(MacroEngine engine, ControllerOutputArbiter a, ControllerState input, long now,
+            PaddleButtons held = PaddleButtons.None, PaddleButtons pressed = PaddleButtons.None, bool connected = true)
+        {
+            var composed = engine.Tick(input, PaddleButtons.None, connected, now, yieldToShot: a.ClaimsShot(input, held, pressed));
+            return a.Sample(input, composed, connected, true, false, now, now, held, pressed);
+        }
+    }
+
     private static VisionPrediction Prediction(ControllerOutputArbiter a, long seq, long t, double tau) =>
         new(a.Status.SessionGeneration, a.Status.ShotToken, seq, t, t, tau, .95, 2, true);
     private static void FractionalAnchor()

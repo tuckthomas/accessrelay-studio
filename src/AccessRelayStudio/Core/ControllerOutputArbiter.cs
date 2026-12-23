@@ -331,6 +331,15 @@ internal sealed class ControllerOutputArbiter
         // A release latch survives reconfiguration/disarming while its physical button is still held.
     }
 
+    /// <summary>Whether the next sample starts or continues an assisted shot, so scripts must release the controller first.</summary>
+    internal bool ClaimsShot(ControllerState physical, PaddleButtons heldPaddles, PaddleButtons pressedPaddles) =>
+        _armed && (_shot != 0 || TriggerDown(physical, heldPaddles)
+            || (_action.ContinueAfterTriggerRelease && (_action.ReservedPaddles & pressedPaddles) != 0));
+
+    private bool TriggerDown(ControllerState physical, PaddleButtons heldPaddles) => _action.Kind == VisionActionKind.RightStickStroke
+        ? _action.IsTriggerStillHeld(physical, heldPaddles, _held)
+        : (physical.Buttons & (ushort)_settings.ShootButton) != 0;
+
     public ControllerState Sample(ControllerState physical, ControllerState composed, bool connected,
         bool outputAvailable, bool conflictingAutomation, long now, long? inputTimestamp = null,
         PaddleButtons heldPaddles = PaddleButtons.None, PaddleButtons pressedPaddles = PaddleButtons.None)
@@ -339,9 +348,7 @@ internal sealed class ControllerOutputArbiter
         _lastSampleAt = now;
         _latched &= physical.Buttons;
         bool usingAssignedTrigger = _action.Kind == VisionActionKind.RightStickStroke && _action.HasAssignedTrigger;
-        bool held = connected && (_action.Kind == VisionActionKind.RightStickStroke
-            ? _action.IsTriggerStillHeld(physical, heldPaddles, _held)
-            : (physical.Buttons & (ushort)_settings.ShootButton) != 0);
+        bool held = connected && TriggerDown(physical, heldPaddles);
         _physicalNeutral = Math.Abs((int)physical.RightY) < 4000 && Math.Abs((int)physical.RightX) < 4000;
         if ((_physicalNeutral && !(usingAssignedTrigger && held)) || !connected) _axisLatched = false;
         bool tap = _action.ContinueAfterTriggerRelease;

@@ -856,7 +856,9 @@ internal sealed class StudioRuntime : IDisposable, IAsyncDisposable
                         var engineHeld = input.HeldPaddles & ~reserved;
                         var enginePressed = input.PressedPaddles & ~reserved;
                         state = VoiceCommandArbiter.Compose(_engine.Tick(bindingInput, engineHeld, input.IsConnected, now, enginePressed,
-                            manual, calibrationTrigger ?? voice.Sequence), voice.Pulse);
+                            manual, calibrationTrigger ?? voice.Sequence,
+                            yieldToShot: !_luaCalibrationControl.HasValue && !VisionMacroConflict()
+                                && _vision.ClaimsShot(input.State, input.HeldPaddles, input.PressedPaddles)), voice.Pulse);
                     }
                     if (pickingUp) state = pickupState;
                     if (_luaCalibrationConsumed is { } consumed && !ControlMap.IsPressed(consumed, input.State, input.HeldPaddles))
@@ -976,7 +978,7 @@ internal sealed class StudioRuntime : IDisposable, IAsyncDisposable
             return "Stop voice commands before turning on assistance.";
         if (_configuringInput || _inputNeedsNeutral)
             return "Release controller controls before turning on assistance.";
-        if (VisionMacroConflict(includePlayerMenu: false))
+        if (_engine.Status.IsActive || VisionMacroConflict(includePlayerMenu: false))
             return "Disable conflicting macro scripts or sticky controls before turning on assistance.";
         return null;
     }
@@ -984,13 +986,15 @@ internal sealed class StudioRuntime : IDisposable, IAsyncDisposable
     private bool VisionMacroConflict(bool includePlayerMenu = true)
     {
         if ((includePlayerMenu && _inPlayerMenu) || _navigation.Enabled || _navigationNeedsNeutral || _configuringInput || _inputNeedsNeutral || _voiceCommands.Enabled) return true;
-        // Right-axis input does not activate an idle digital-button binding. Any
-        // running sequence still suspends the vision owner before output composition.
-        if (_vision.Action.Kind == VisionActionKind.RightStickStroke) return _engine.Status.IsActive;
+        // A running sequence yields when the shot control is pressed, so it does not suspend assistance.
+        // A measured Lua trial must finish without an assisted shot.
+        if (_luaCalibrationControl.HasValue && _engine.Status.IsActive) return true;
+        // Right-axis input does not activate an idle digital-button binding.
+        if (_vision.Action.Kind == VisionActionKind.RightStickStroke) return false;
         if (_visionProfile.StickyControls.Contains(_vision.Settings.ShootButton)) return true;
         if (!_engine.ScriptsEnabled) return false;
         var binding = _visionProfile.GetBinding(_vision.Settings.ShootButton);
-        return _engine.Status.IsActive || (binding.Enabled && binding.Script != ScriptKind.Passthrough);
+        return binding.Enabled && binding.Script != ScriptKind.Passthrough;
     }
 
     private void RequireTrainingStoppedLocked(string action)
