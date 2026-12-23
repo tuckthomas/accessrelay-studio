@@ -14,9 +14,9 @@ if (args is ["--narration-only"] or ["--narration-pack", _, _])
     return;
 }
 
-if (args is ["--voice-models", var convertedSpeech, .. var voiceModels])
+if (args is ["--voice-models" or "--voice-models-untimed", var convertedSpeech, .. var voiceModels])
 {
-    VoiceModelChecks.RunAsync(convertedSpeech, voiceModels).GetAwaiter().GetResult();
+    VoiceModelChecks.RunAsync(convertedSpeech, args[0] == "--voice-models", voiceModels).GetAwaiter().GetResult();
     return;
 }
 

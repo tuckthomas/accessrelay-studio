@@ -1,5 +1,6 @@
-using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Net.Http;
+using System.Runtime.InteropServices;
 using System.Speech.AudioFormat;
 using System.Speech.Synthesis;
 using AccessRelayStudio.Audio;
@@ -10,7 +11,7 @@ using NAudio.Wave;
 /// The folder needs AccessRelay.VoiceHost.exe beside this program.</summary>
 internal static class VoiceModelChecks
 {
-    internal static async Task RunAsync(string output, string[] listings)
+    internal static async Task RunAsync(string output, bool timed, string[] listings)
     {
         Directory.CreateDirectory(output);
         using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false }) { Timeout = Timeout.InfiniteTimeSpan };
@@ -25,30 +26,61 @@ internal static class VoiceModelChecks
             var listing = AudioModelCatalog.Listings.Single(item => item.Id == id);
             await VoiceModelOption.Downloads.InstallAsync(client, new(1, listing.Id, listing.Name, listing.Family, listing.License, listing.File), (_, _, _) => { }, default);
             var option = VoiceModelOption.Installed().Single(item => item.Download?.Id == id);
-            var (typical, slow) = await NeuralVoiceWorker.MeasureAsync(option, default);
-
-            var converted = new ConcurrentQueue<float>();
-            Exception? fault = null;
-            using (var worker = await NeuralVoiceWorker.OpenAsync(option, reference, default))
-            {
-                worker.Start((samples, count) => { for (int index = 0; index < count; index++) converted.Enqueue(samples[index]); }, error => fault = error);
-                for (int start = 0; start < speech.Length && fault is null; start += 960)
-                {
-                    while (worker.IsInputQueueFull && fault is null) await Task.Delay(5);
-                    if (!worker.Capture(speech.AsSpan(start, Math.Min(960, speech.Length - start)))) throw new Exception("The model queue overflowed.");
-                }
-                await worker.FinishAsync(default);
-            }
-            if (fault is not null) throw new Exception(id + " failed.", fault);
-            float[] result = [.. converted];
+            float[] result = await ConvertAsync(option, reference, speech);
             using (var file = new WaveFileWriter(Path.Combine(output, id + ".wav"), new WaveFormat(VoiceSignal.SampleRate, 16, 1)))
                 file.WriteSamples(result, 0, result.Length);
             double level = Level(result), similarity = Similarity(speech, result);
-            Console.WriteLine($"{id}: {typical:0} ms typical and {slow:0} ms slow per 160 ms block, {result.Length / 48000.0:0.0} s from {speech.Length / 48000.0:0.0} s, level {level:0.000} from {Level(speech):0.000}, loudness match {similarity:0.00}");
+            Console.WriteLine($"{id}: {result.Length / 48000.0:0.0} s from {speech.Length / 48000.0:0.0} s, level {level:0.000} from {Level(speech):0.000}, loudness match {similarity:0.00}");
             if (Math.Abs(result.Length - speech.Length) > VoiceSignal.SampleRate) throw new Exception(id + " returned the wrong amount of audio.");
+            if (timed)
+            {
+                // The app's own speed test, with its normal time limits.
+                var (typical, slow) = await NeuralVoiceWorker.MeasureAsync(option, default);
+                Console.WriteLine($"{id}: {typical:0} ms typical and {slow:0} ms slow per 160 ms block");
+            }
             if (level < 0.005 || similarity < 0.4) throw new Exception(id + " didn't return the spoken sentence.");
         }
         Console.WriteLine("PASS real voice models installed and converted speech.");
+    }
+
+    /// <summary>Runs the voice host without the app's time limits, because a software graphics driver can be very slow.</summary>
+    private static async Task<float[]> ConvertAsync(VoiceModelOption option, string reference, float[] speech)
+    {
+        const int block = 7680;
+        var start = option.HostCommand(reference);
+        start.UseShellExecute = false;
+        start.RedirectStandardInput = start.RedirectStandardOutput = true;
+        var clock = Stopwatch.StartNew();
+        using var process = Process.Start(start)!;
+        using var limit = new CancellationTokenSource(TimeSpan.FromMinutes(8));
+        try
+        {
+            var ready = new byte[6];
+            await process.StandardOutput.BaseStream.ReadExactlyAsync(ready, limit.Token);
+            if (!ready.AsSpan().SequenceEqual("READY\n"u8)) throw new Exception("The host started with " + Convert.ToHexString(ready));
+            Console.WriteLine($"{option.Name}: ready after {clock.Elapsed.TotalSeconds:0.0} s");
+            clock.Restart();
+            var converted = new List<float>();
+            int blocks = speech.Length / block + 4;
+            for (int index = 0; index < blocks; index++)
+            {
+                var input = new float[block];
+                if (index * block < speech.Length) speech.AsSpan(index * block, Math.Min(block, speech.Length - index * block)).CopyTo(input);
+                await process.StandardInput.BaseStream.WriteAsync(MemoryMarshal.AsBytes(input.AsSpan()).ToArray(), limit.Token);
+                await process.StandardInput.BaseStream.FlushAsync(limit.Token);
+                var count = new byte[4];
+                await process.StandardOutput.BaseStream.ReadExactlyAsync(count, limit.Token);
+                var samples = new byte[BitConverter.ToInt32(count) * sizeof(float)];
+                await process.StandardOutput.BaseStream.ReadExactlyAsync(samples, limit.Token);
+                converted.AddRange(MemoryMarshal.Cast<byte, float>(samples));
+            }
+            Console.WriteLine($"{option.Name}: {clock.Elapsed.TotalMilliseconds / blocks:0} ms average per block");
+            process.StandardInput.Close();
+            await process.WaitForExitAsync(limit.Token);
+            if (process.ExitCode != 0) throw new Exception("The host ended with code " + process.ExitCode);
+            return [.. converted];
+        }
+        finally { if (!process.HasExited) process.Kill(); }
     }
 
     private static void Speak(string path, int rate, string text)
