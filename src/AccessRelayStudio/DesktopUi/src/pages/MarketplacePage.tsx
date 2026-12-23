@@ -55,8 +55,6 @@ export function MarketplacePage({
   command,
   openGameAddon,
   openTraining,
-  controllerPacks = [],
-  openControllerPacks,
   tabs,
 }: {
   state: any;
@@ -65,12 +63,8 @@ export function MarketplacePage({
   command: (action: string, args?: any) => Promise<any>;
   openGameAddon?: (addon: { gameId: string; pluginId: string; title: string; coverUrl?: string | null }) => Promise<any>;
   openTraining?: (pluginId: string) => Promise<any>;
-  controllerPacks?: { moves?: unknown[]; manifest?: { id?: string } }[];
-  openControllerPacks?: (packId?: string) => void;
   tabs?: ReactNode;
 }) {
-  const hasMoves = (entry: Entry) => entry.installed && !!openControllerPacks
-    && controllerPacks.some(pack => pack.manifest?.id === entry.id && !!pack.moves?.length);
   const [catalog, setCatalog] = useState(state);
   const [query, setQuery] = useState('');
   const [kind, setKind] = useState('all');
@@ -128,7 +122,7 @@ export function MarketplacePage({
         const entry = result?.entries?.find((item: Entry) => item.id === args.id);
         setMessage(updates.some(item => item.id === args.id) ? 'Updated ' + (entry?.name ?? args.id) + '.' : entry?.kind === 'training-plugin'
           ? 'Plugin installed. Open it from Plugins or the game card below.'
-          : 'Package installed. Open Controller → Plugins to use it.');
+          : 'Package installed. Open Controller → Packs or Plugins to use it.');
       }
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : String(reason));
@@ -330,7 +324,6 @@ export function MarketplacePage({
                               </Button>
                             )}
                           </div>
-                          {hasMoves(entry) && <Button onClick={() => openControllerPacks?.(entry.id)}><Icon name="gamepad" size={17} />Set up moves</Button>}
                           {!single && !entry.installed && (
                             <Button
                               variant="primary"
@@ -397,10 +390,6 @@ export function MarketplacePage({
                     {entry.installed && entry.trainingPluginId && openTraining ? (
                       <Button variant="primary" disabled={!!busy} busy={busy === entry.id + ':training'} onClick={() => void launchTraining(entry)}>
                         <Icon name="book" size={17} />Open training
-                      </Button>
-                    ) : hasMoves(entry) ? (
-                      <Button variant="primary" onClick={() => openControllerPacks?.(entry.id)}>
-                        <Icon name="gamepad" size={17} />Set up moves
                       </Button>
                     ) : (
                       <Button

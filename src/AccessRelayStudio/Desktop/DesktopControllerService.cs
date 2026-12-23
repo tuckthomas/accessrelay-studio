@@ -231,15 +231,13 @@ internal sealed class DesktopControllerService : IDesktopModule, IMarketplaceIns
                     binding.Enabled, binding.Consume, binding.RecordingId, binding.LuaScriptId };
             }),
             luaScripts = _active.LuaScripts.Values.OrderBy(script => script.Name).Select(script => new { script.Id, script.Name,
-                training = script.Training?.Summary(script.Source),
-                origin = script.Origin is not { } origin ? null : new { origin.PackId, origin.Version, origin.ManifestSha256, origin.Path,
-                    edited = GamePackMoves.IsEdited(script), script.Tuning } })
+                training = script.Training?.Summary(script.Source) })
         },
         devices = _runtime()?.Latest?.Input.Devices ?? [], selectedDeviceId = _runtime()?.Latest?.Input.DeviceId,
         deadzone = _deadzone, feedback = _feedbackSettings,
         coPilot = _coPilotSettings with { Enabled = _runtime()?.CoPilotSettings.Enabled == true },
-        gamePacks = _packs.Where(pack => pack.Manifest.HasMoves || (pack.Manifest.TrainingAdapter == "none" && string.IsNullOrEmpty(pack.Manifest.GameId))).Select(pack => new { key = pack.Manifest.Id + "@" + pack.Manifest.Version, manifest = pack.Manifest,
-            pack.ManifestSha256, moves = pack.Manifest.HasMoves ? GamePackMoves.List(pack) : [], models = pack.Manifest.Assets.Where(asset => asset.Kind == GamePackAssetKind.VisionManifest).Select(asset => asset.Path) }),
+        gamePacks = _packs.Where(pack => pack.Manifest.TrainingAdapter == "none" && string.IsNullOrEmpty(pack.Manifest.GameId)).Select(pack => new { key = pack.Manifest.Id + "@" + pack.Manifest.Version, manifest = pack.Manifest,
+            pack.ManifestSha256, models = pack.Manifest.Assets.Where(asset => asset.Kind == GamePackAssetKind.VisionManifest).Select(asset => asset.Path) }),
         trainerPacks = _packs.Where(pack => pack.Manifest.ControllerTrainer is not null).Select(pack => new { key = pack.Manifest.Id + "@" + pack.Manifest.Version, manifest = pack.Manifest,
             pack.ManifestSha256 }),
         gamePackErrors = _packErrors,
@@ -388,27 +386,6 @@ internal sealed class DesktopControllerService : IDesktopModule, IMarketplaceIns
                 var values = args.GetProperty("values").Read<Dictionary<string, double>>();
                 Runtime.SetScriptsEnabled(false); Save(pack.Retune(_active, values));
                 _notice = "Pack tuning saved. Sequences are paused; enable them explicitly when ready."; break;
-            }
-            // Moves join the active profile. Run scripts and the controller keep their current state.
-            case "packAddMoves":
-            {
-                RequireEditable(); var pack = FindPack(args.Text("key"));
-                var moves = args.GetProperty("moves").Read<List<GamePackMove>>();
-                Save(pack.AddMoves(_active, moves, args.GetProperty("values").Read<Dictionary<string, double>>()));
-                _notice = (moves.Count == 1 ? "Move added to " : $"{moves.Count} moves added to ") + _active.Name + "."; break;
-            }
-            case "packTuneMoves":
-            {
-                RequireEditable(); var pack = FindPack(args.Text("key"));
-                Save(pack.TuneMoves(_active, args.GetProperty("values").Read<Dictionary<string, double>>()));
-                _notice = "Move tuning saved."; break;
-            }
-            case "packUpdateMoves":
-            {
-                RequireEditable(); var update = FindPack(args.Text("key")).UpdateMoves(_active);
-                Save(update.Profile);
-                _notice = $"Moves updated: {update.Updated}." + (update.KeptEdited == 0 ? "" : $" Kept your edited copies: {update.KeptEdited}.")
-                    + (update.KeptMissing == 0 ? "" : $" Kept moves no longer in the pack: {update.KeptMissing}."); break;
             }
             case "trainerStart":
             {
@@ -664,7 +641,6 @@ internal sealed class DesktopControllerService : IDesktopModule, IMarketplaceIns
             {
                 var source = args.GetProperty("script").Read<LuaControllerScript>();
                 if (source.Id == Guid.Empty) source = source with { Id = Guid.NewGuid() };
-                source = source with { Origin = _active.LuaScripts.GetValueOrDefault(source.Id)?.Origin };
                 _ = new LuaControllerProgram(source); Save(_active.WithLuaScript(source)); break;
             }
             case "luaDelete":

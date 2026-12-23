@@ -67,8 +67,6 @@ public sealed record GamePackManifest
     public ImmutableArray<GamePackBinding> Bindings { get; init; } = [];
     public ImmutableArray<GamePackTuning> Tuning { get; init; } = [];
     public ImmutableArray<GamePackPreset> Presets { get; init; } = [];
-    /// <summary>A pack of standalone Lua moves, with or without a game. Trainers and implementation plugins have their own screens.</summary>
-    internal bool HasMoves => Runtime is null && ControllerTrainer is null && TrainingAdapter == "none" && Assets.Any(asset => asset.Kind == GamePackAssetKind.Lua);
     internal static bool Identifier(string? value, int maximum) => !string.IsNullOrWhiteSpace(value) && value.Length <= maximum
         && value[0] is >= 'a' and <= 'z' or >= '0' and <= '9'
         && value.All(c => c is >= 'a' and <= 'z' or >= '0' and <= '9' or '-' or '_' or '.');
@@ -158,16 +156,6 @@ public sealed record GamePackManifest
         if (overrides.Keys.Any(key => !Tuning.Any(control => control.Id == key))) throw new InvalidDataException("Unknown game-pack tuning control.");
         return Tuning.ToImmutableDictionary(control => control.Id, control =>
         { double value = overrides.TryGetValue(control.Id, out var selected) ? selected : control.Default; ValidateValue(control, value); return value; });
-    }
-    /// <summary>Carries saved values to this version: unknown controls are dropped and the rest move to the nearest value it allows.</summary>
-    internal ImmutableDictionary<string, double> FitTuning(IReadOnlyDictionary<string, double> saved) => ResolveTuning(
-        Tuning.Where(control => saved.ContainsKey(control.Id)).ToDictionary(control => control.Id, control => Fit(control, saved[control.Id])));
-    private static double Fit(GamePackTuning control, double value)
-    {
-        if (control.Kind == GamePackTuningKind.Choice)
-            return control.Choices.Any(choice => choice.Value == value) ? value : control.Default;
-        double steps = Math.Round((Math.Clamp(value, control.Minimum, control.Maximum) - control.Minimum) / control.Step, MidpointRounding.AwayFromZero);
-        return control.Minimum + Math.Min(steps, Math.Floor((control.Maximum - control.Minimum) / control.Step + 1e-6)) * control.Step;
     }
     private static void ValidateValue(GamePackTuning control, double value)
     {

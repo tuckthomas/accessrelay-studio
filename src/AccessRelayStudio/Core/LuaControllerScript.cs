@@ -4,7 +4,7 @@ using MoonSharp.Interpreter;
 
 namespace AccessRelayStudio.Core;
 
-/// <summary>The pack file a move was added from. The source hash tells an edited move from an untouched one after the pack is gone.</summary>
+/// <summary>The pack file a script was added from. Studio 1.9.0-beta.62 saved this, so profiles that contain it must stay readable.</summary>
 public sealed record LuaScriptOrigin(string PackId, string Version, string ManifestSha256, string Path, string SourceSha256)
 {
     internal void Validate()
