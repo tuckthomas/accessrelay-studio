@@ -9,7 +9,7 @@ const actions = () => ({ openProfile: vi.fn(), openLibrary: vi.fn(), openConnect
 it('shows the Xbox picture, falls back to an icon and opens each destination', async () => {
   const props = actions();
   const { container } = render(<ProfileMenu {...props}
-    account={{ signedIn: true, gamertag: 'Example', gamerscore: '1200', imageUrl: 'https://images-eds-ssl.xboxlive.com/image?url=abc' }} />);
+    account={{ signedIn: true, name: 'Example', gamerscore: '1200', imageUrl: 'https://images-eds-ssl.xboxlive.com/image?url=abc' }} />);
   const trigger = screen.getByRole('button', { name: 'Xbox account: Example' });
   fireEvent.error(container.querySelector('img')!);
   expect(container.querySelector('img')).toBeNull();

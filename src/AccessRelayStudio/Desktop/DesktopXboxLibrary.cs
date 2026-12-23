@@ -37,7 +37,7 @@ internal sealed partial class DesktopVisionService
                 ct.ThrowIfCancellationRequested();
                 _profileCard = card;
             }
-            return new { signedIn = true, gamertag = card.Gamertag, gamerscore = card.Gamerscore, imageUrl = card.ImageUrl };
+            return new { signedIn = true, name = card.Name, gamerscore = card.Gamerscore, imageUrl = card.ImageUrl };
         }
         // The menu still works without a picture, for example while offline.
         catch (Exception error) when (error is HttpRequestException or OperationCanceledException or JsonException or InvalidOperationException

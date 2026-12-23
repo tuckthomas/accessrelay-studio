@@ -66,7 +66,7 @@ internal static class XboxLibraryChecks
             {
                 Check(path == "/users/xuid(42)/profile/settings", "Another player's profile was requested.");
                 return new { profileUsers = new[] { new { settings = new[] {
-                    new { id = "Gamertag", value = "Example" }, new { id = "Gamerscore", value = "1200" },
+                    new { id = "GameDisplayName", value = "Example" }, new { id = "Gamerscore", value = "1200" },
                     new { id = "GameDisplayPicRaw", value = "http://images-eds.xboxlive.com/image?url=abc&format=png" } } } } };
             }
             Check(host == "xccs.xboxlive.com", "Unexpected library service.");

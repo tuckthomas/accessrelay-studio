@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { desktop } from './api';
 import { ActionMenu, ActionMenuItem, ConfirmDialog, Icon } from './ui';
 
-export type XboxAccount = { signedIn: boolean; gamertag?: string | null; gamerscore?: string | null; imageUrl?: string | null };
+export type XboxAccount = { signedIn: boolean; name?: string | null; gamerscore?: string | null; imageUrl?: string | null };
 
 /** Rereads the account when Remote Play reports a sign-in or sign-out. */
 export function useXboxAccount(ready: boolean, signedIn?: boolean): [XboxAccount | null, () => void] {
@@ -29,10 +29,10 @@ export function ProfileMenu({ account, openProfile, openLibrary, openConnection,
   const [failedImage, setFailedImage] = useState('');
   const [confirming, setConfirming] = useState(false);
   const signedIn = account?.signedIn === true;
-  const name = account?.gamertag || 'Xbox account';
+  const name = account?.name || 'Xbox account';
   const image = signedIn && account?.imageUrl && account.imageUrl !== failedImage ? account.imageUrl : '';
   return <>
-    <ActionMenu label={signedIn ? (account?.gamertag ? `Xbox account: ${account.gamertag}` : 'Xbox account') : 'Xbox account: signed out'}
+    <ActionMenu label={signedIn ? (account?.name ? `Xbox account: ${account.name}` : 'Xbox account') : 'Xbox account: signed out'}
       triggerClassName="profile-trigger"
       trigger={image ? <img src={image} alt="" onError={() => setFailedImage(image)} /> : <Icon name="user" size={20} />}
       heading={signedIn ? <><strong>{name}</strong>{account?.gamerscore && <span>Gamerscore {Number(account.gamerscore).toLocaleString()}</span>}</> : undefined}>
