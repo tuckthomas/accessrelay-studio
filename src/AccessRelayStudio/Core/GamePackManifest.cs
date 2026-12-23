@@ -157,6 +157,16 @@ public sealed record GamePackManifest
         return Tuning.ToImmutableDictionary(control => control.Id, control =>
         { double value = overrides.TryGetValue(control.Id, out var selected) ? selected : control.Default; ValidateValue(control, value); return value; });
     }
+    /// <summary>Carries saved values to this version: unknown controls are dropped and the rest move to the nearest value it allows.</summary>
+    internal ImmutableDictionary<string, double> FitTuning(IReadOnlyDictionary<string, double> saved) => ResolveTuning(
+        Tuning.Where(control => saved.ContainsKey(control.Id)).ToDictionary(control => control.Id, control => Fit(control, saved[control.Id])));
+    private static double Fit(GamePackTuning control, double value)
+    {
+        if (control.Kind == GamePackTuningKind.Choice)
+            return control.Choices.Any(choice => choice.Value == value) ? value : control.Default;
+        double steps = Math.Round((Math.Clamp(value, control.Minimum, control.Maximum) - control.Minimum) / control.Step, MidpointRounding.AwayFromZero);
+        return control.Minimum + Math.Min(steps, Math.Floor((control.Maximum - control.Minimum) / control.Step + 1e-6)) * control.Step;
+    }
     private static void ValidateValue(GamePackTuning control, double value)
     {
         if (!double.IsFinite(value) || value < control.Minimum || value > control.Maximum

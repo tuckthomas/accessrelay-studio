@@ -87,8 +87,8 @@ internal sealed record GamePackDefinition(string DirectoryPath, GamePackManifest
         }
         throw new InvalidDataException("Resource is outside the pack root.");
     }
-    private Guid ScriptId(string path) => new(SHA256.HashData(Encoding.UTF8.GetBytes(Manifest.Id + ":" + Manifest.Version + ":" + path)).AsSpan(0, 16));
-    private LuaControllerScript Lua(GamePackAsset asset, ImmutableDictionary<string, double> tuning)
+    internal Guid ScriptId(string path) => new(SHA256.HashData(Encoding.UTF8.GetBytes(Manifest.Id + ":" + Manifest.Version + ":" + path)).AsSpan(0, 16));
+    internal LuaControllerScript Lua(GamePackAsset asset, ImmutableDictionary<string, double> tuning)
     {
         using var stream = OpenResource(asset); byte[] bytes = new byte[stream.Length]; stream.ReadExactly(bytes);
         if (!string.Equals(Convert.ToHexStringLower(SHA256.HashData(bytes)), asset.Sha256, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("Lua resource changed after validation.");

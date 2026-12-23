@@ -210,7 +210,7 @@ internal sealed class DesktopControllerService : IDesktopModule, IMarketplaceIns
     internal object HomeState() => new
     {
         activeProfile = new { _active.Id, _active.Name },
-        controls = ControlMap.All.Select(control => new { id = EnumName(control), label = ControlLabel(control), mask = (uint)control }),
+        controls = ControlMap.All.Select(control => new { id = EnumName(control), label = ControlMap.Label(control), mask = (uint)control }),
         driverAvailable = VirtualMicDriver.IsAvailable,
         status = GetStatus(dashboard: true)
     };
@@ -227,7 +227,7 @@ internal sealed class DesktopControllerService : IDesktopModule, IMarketplaceIns
             bindings = ControlMap.All.Select(control =>
             {
                 var binding = _active.GetBinding(control);
-                return new { control = EnumName(control), label = ControlLabel(control), binding.Script,
+                return new { control = EnumName(control), label = ControlMap.Label(control), binding.Script,
                     binding.Enabled, binding.Consume, binding.RecordingId, binding.LuaScriptId };
             }),
             luaScripts = _active.LuaScripts.Values.OrderBy(script => script.Name).Select(script => new { script.Id, script.Name,
@@ -241,7 +241,7 @@ internal sealed class DesktopControllerService : IDesktopModule, IMarketplaceIns
         trainerPacks = _packs.Where(pack => pack.Manifest.ControllerTrainer is not null).Select(pack => new { key = pack.Manifest.Id + "@" + pack.Manifest.Version, manifest = pack.Manifest,
             pack.ManifestSha256 }),
         gamePackErrors = _packErrors,
-        controls = ControlMap.All.Select(control => new { id = EnumName(control), label = ControlLabel(control), mask = (uint)control }),
+        controls = ControlMap.All.Select(control => new { id = EnumName(control), label = ControlMap.Label(control), mask = (uint)control }),
         scripts = new[] { new { id = "passthrough", label = "Normal input" }, new { id = "lua", label = "Lua script" } },
         recordingChannels = Enum.GetValues<RecordingChannels>().Where(value => value != RecordingChannels.None)
             .Select(value => new { id = EnumName(value), label = ChannelLabel(value) }),
@@ -548,7 +548,7 @@ internal sealed class DesktopControllerService : IDesktopModule, IMarketplaceIns
                 Guid? recordingId = Guid.TryParse(args.Text("recordingId"), out var rid) ? rid : null;
                 Guid? luaId = Guid.TryParse(args.Text("luaScriptId"), out var lid) ? lid : null;
                 Save(_active.WithBinding(control, new(script, args.Flag("enabled", true), args.Flag("consume"), recordingId, luaId)));
-                _notice = ControlLabel(control) + " mapping saved."; break;
+                _notice = ControlMap.Label(control) + " mapping saved."; break;
             }
             case "stickySave":
             {
@@ -759,13 +759,6 @@ internal sealed class DesktopControllerService : IDesktopModule, IMarketplaceIns
     { RequireEditable(); if (_disposed || _revision != revision) throw new InvalidOperationException("The selected setup changed while choosing a file. Try again."); }
 
     internal static string EnumName<T>(T value) where T : struct, Enum => JsonNamingPolicy.CamelCase.ConvertName(value.ToString());
-    private static string ControlLabel(ControlId control) => control switch
-    {
-        ControlId.SmallLeft => "Upper left paddle", ControlId.SmallRight => "Upper right paddle",
-        ControlId.LargeLeft => "Lower left paddle", ControlId.LargeRight => "Lower right paddle",
-        ControlId.LeftStick => "Left stick click", ControlId.RightStick => "Right stick click",
-        _ => SplitLabel(control.ToString())
-    };
     private static string ChannelLabel(RecordingChannels value) => value switch
     { RecordingChannels.All => "All controls", RecordingChannels.Buttons => "All buttons", _ => SplitLabel(value.ToString()) };
     private static string SplitLabel(string value) => System.Text.RegularExpressions.Regex.Replace(value, "(?<=[a-z])(?=[A-Z])", " ");

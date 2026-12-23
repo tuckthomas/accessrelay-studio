@@ -4,10 +4,22 @@ using MoonSharp.Interpreter;
 
 namespace AccessRelayStudio.Core;
 
+/// <summary>The pack file a move was added from. The source hash tells an edited move from an untouched one after the pack is gone.</summary>
+public sealed record LuaScriptOrigin(string PackId, string Version, string ManifestSha256, string Path, string SourceSha256)
+{
+    internal void Validate()
+    {
+        if (!GamePackManifest.Identifier(PackId, 60) || !GamePackManifest.Identifier(Version, 40) || !GamePackManifest.Hash(ManifestSha256)
+            || !GamePackManifest.Hash(SourceSha256) || string.IsNullOrWhiteSpace(Path) || Path.Length > 180 || Path.Any(char.IsControl))
+            throw new InvalidDataException("The profile contains an invalid script origin.");
+    }
+}
+
 public sealed record LuaControllerScript(Guid Id, string Name, string Source)
 {
     public ImmutableDictionary<string, double> Tuning { get; init; } = ImmutableDictionary<string, double>.Empty;
     public RecordedInputTraining? Training { get; init; }
+    public LuaScriptOrigin? Origin { get; init; }
     public const int MaxScripts = 32;
     public const int MaxSourceLength = 524288;
 
@@ -15,6 +27,7 @@ public sealed record LuaControllerScript(Guid Id, string Name, string Source)
     {
         GamePackManifest.ValidateNumbers(Tuning);
         Training?.Validate();
+        Origin?.Validate();
         if (Id == Guid.Empty || string.IsNullOrWhiteSpace(Name) || Name.Length > 80 || Name.Any(char.IsControl))
             throw new InvalidDataException("A Lua script needs an ID and a name of up to 80 characters.");
         if (string.IsNullOrWhiteSpace(Source) || Source.Length > MaxSourceLength)

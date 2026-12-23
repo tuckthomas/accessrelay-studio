@@ -55,6 +55,7 @@ var tests = new (string Name, Action Run)[]
     ("Bounded allocation-free runtime lock measurements, epochs, freeze and percentiles", RuntimeLockVerification.Run),
     ("Goal priority, forbidden options, steady choices and progress", GoalEngineVerification.Run),
     ("Versioned game packs, resource integrity, bounded import, tuning, Lua output and legacy profile compatibility", GamePackVerification.Run),
+    ("Pack moves join an existing profile, tune per pack, update safely and outlive the pack", GamePackMovesVerification.Run),
     ("Local voice command bounds, cancellation, synthetic acoustic templates, queue overload and recognizer faults", VoiceCommandVerification.Run),
     ("Co-pilot ownership, disconnects, conflicts, whole-vector axes, persistence and trace provenance", CoPilotVerification.Run),
     ("Feedback opt-in, bounded queue, deduplication, cancellation, faults and PCM limits", FeedbackVerification.Run),

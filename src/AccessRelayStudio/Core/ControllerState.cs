@@ -24,6 +24,14 @@ public enum ControlId : uint
 
 public static class ControlMap
 {
+    internal static string Label(ControlId control) => control switch
+    {
+        ControlId.SmallLeft => "Upper left paddle", ControlId.SmallRight => "Upper right paddle",
+        ControlId.LargeLeft => "Lower left paddle", ControlId.LargeRight => "Lower right paddle",
+        ControlId.LeftStick => "Left stick click", ControlId.RightStick => "Right stick click",
+        _ => System.Text.RegularExpressions.Regex.Replace(control.ToString(), "(?<=[a-z])(?=[A-Z])", " ")
+    };
+
     public static IReadOnlyList<ControlId> All { get; } = Array.AsReadOnly(Enum.GetValues<ControlId>());
 
     public static IReadOnlyList<ControlId> Paddles { get; } = Array.AsReadOnly(new[]
