@@ -173,6 +173,7 @@ export function App() {
   const visionCommand = useCallback((action: string, args?: any) => desktop.command('vision.' + action, args), []);
   const voiceCommand = useCallback((action: string, args?: any) => desktop.command('voice.' + action, args), []);
   const marketplaceCommand = useCallback((action: string, args?: any) => desktop.command('app.marketplace.' + action, args), []);
+  const pcLibraryCommand = useCallback((action: string, args?: any) => desktop.command('app.library.' + action, args), []);
   const appCommand = useCallback((action: string, args?: any) => invoke('app.' + action, args), [invoke]);
   const stopAll = useCallback(async () => {
     setStopMessage('');
@@ -450,7 +451,7 @@ export function App() {
           <Disclosure title="Assistant offline workflows"><TrainingJobsPanel initial={state.settings?.assistant} command={appCommand} /></Disclosure>
         </div>}
         {page === 'voice' && <VoicePage state={state.voice || {}} status={voiceStatus} command={voiceCommand} />}
-        {page === 'library' && <LibraryPage key={String(account?.signedIn)} command={visionCommand} openCapture={() => navigate('vision')} />}
+        {page === 'library' && <LibraryPage key={String(account?.signedIn)} command={visionCommand} pcCommand={pcLibraryCommand} openCapture={() => navigate('vision')} />}
         {page === 'plugins' && <PluginsPage
           marketplace={state.marketplace || {}}
           installedPlugins={state.vision?.plugins || []}

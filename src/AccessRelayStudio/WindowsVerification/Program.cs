@@ -109,6 +109,7 @@ if (args is ["--direct-stream"])
     DirectStreamChecks.Run();
     XboxHomeServiceChecks.Run().GetAwaiter().GetResult();
     XboxLibraryChecks.Run().GetAwaiter().GetResult();
+    PcGameScannerChecks.Run();
     return;
 }
 

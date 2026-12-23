@@ -1200,6 +1200,10 @@ option { background: var(--surface-raised); }
 .library-card-cover { aspect-ratio: 2 / 3; background: var(--surface-inset); overflow: hidden; border-bottom: 1px solid var(--line); }
 .library-card-cover img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .library-card-cover .game-cover-fallback { color: var(--muted); }
+.library-card-cover img.library-card-icon { object-fit: none; }
+.library-platform { display: flex; align-items: center; gap: var(--space-2); }
+.library-folder { display: flex; align-items: center; justify-content: space-between; gap: var(--space-4); }
+.library-folder > div { min-width: 0; overflow-wrap: anywhere; }
 .library-card-body { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-2); padding: var(--space-4); flex: 1; }
 .library-card-body h2 { font-size: var(--text-lg); line-height: 1.3; }
 .library-card-action { width: 100%; margin-top: auto; padding-top: var(--space-2); }

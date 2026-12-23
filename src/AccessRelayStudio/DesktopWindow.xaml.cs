@@ -45,6 +45,7 @@ public sealed partial class DesktopWindow : Window
     private DesktopGameplayWindow? _gameplayWindow;
     private readonly SystemPerformanceMonitor _performance;
     private readonly DesktopPreferenceStore _preferences;
+    private DesktopPcLibrary? _pcLibrary;
     private bool _resourceMonitoringEnabled, _resourcePanelVisible;
     private readonly DispatcherQueueTimer _statusTimer;
     // The icon stays up while the last player reconnects, within these limits.
@@ -611,6 +612,8 @@ public sealed partial class DesktopWindow : Window
             return await _narration.CommandAsync(method[narration.Length..], args, _active && _ready && IsPresenting());
         if (method.StartsWith("app.diagnostics.", StringComparison.Ordinal))
             return await DiagnosticsCommandAsync(method, args);
+        if (method.StartsWith("app.library.", StringComparison.Ordinal))
+            return await (_pcLibrary ??= new(AppWindow.Id, DesktopEnvironment.DataDirectory("Preferences"))).InvokeAsync(method[12..], args);
         if (method.StartsWith("app.marketplace.", StringComparison.Ordinal))
         {
             try { return await (_marketplace ?? throw new InvalidOperationException("Marketplace is unavailable.")).InvokeAsync(method[16..], args); }
@@ -1220,6 +1223,7 @@ public sealed partial class DesktopWindow : Window
             // subscriptions alive until the output and session tasks have finished.
             _runtime?.BeginApplicationExit();
             using (BenchmarkTrace.Measure("close.assistant.stop")) _assistant?.Stop();
+            _pcLibrary?.Dispose();
             using (BenchmarkTrace.Measure("close.marketplace")) _marketplace?.Dispose();
             using (BenchmarkTrace.Measure("close.controller")) Cleanup(() => _controller?.Dispose());
             using (BenchmarkTrace.Measure("close.vision")) Cleanup(() => _vision?.Dispose());

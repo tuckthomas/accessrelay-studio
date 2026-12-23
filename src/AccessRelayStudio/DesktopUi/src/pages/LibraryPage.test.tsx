@@ -11,14 +11,16 @@ const games = [
 ];
 const host = (result: any, library: any = { signedIn: true, installedKnown: true, games }) =>
   vi.fn(async (action: string, _args?: any) => action === 'libraryLoad' ? library : result);
+const racing = { id: 'pc-1', name: 'Space Trip', store: null, program: 'SpaceTrip.exe' };
+const pc = (library: any = { folders: [], games: [] }) => vi.fn(async (action: string, _args?: any): Promise<any> => action === 'load' ? library : null);
 
 it('shows installed games first and lists the rest without a start button', async () => {
   const command = host(null);
-  render(<LibraryPage command={command} openCapture={vi.fn()} />);
+  render(<LibraryPage pcCommand={pc()} command={command} openCapture={vi.fn()} />);
   await screen.findByRole('heading', { name: 'Example Racer' });
   expect(command).toHaveBeenCalledWith('libraryLoad', { refresh: false });
   expect(screen.queryByRole('heading', { name: 'Played Once' })).toBeNull();
-  fireEvent.click(screen.getByRole('tab', { name: /All games/ }));
+  fireEvent.click(screen.getByRole('checkbox', { name: /Hide Xbox games/ }));
   screen.getByRole('heading', { name: 'Played Once' });
   screen.getByText('Not installed');
   expect(screen.queryByRole('button', { name: /Played Once/ })).toBeNull();
@@ -31,7 +33,7 @@ it('shows installed games first and lists the rest without a start button', asyn
 it('asks before replacing a running game and starts only after confirmation', async () => {
   const command = vi.fn(async (action: string, args?: any) => action === 'libraryLoad' ? { signedIn: true, installedKnown: true, games }
     : args.replace ? { result: 'started' } : { result: 'confirm', running: 'Other Game' });
-  render(<LibraryPage command={command} openCapture={vi.fn()} />);
+  render(<LibraryPage pcCommand={pc()} command={command} openCapture={vi.fn()} />);
   fireEvent.click(await screen.findByRole('button', { name: 'Play Example Racer' }));
   await screen.findByText(/Other Game is running/);
   expect(command).not.toHaveBeenCalledWith('libraryPlay', { id: '1', replace: true });
@@ -41,30 +43,68 @@ it('asks before replacing a running game and starts only after confirmation', as
 });
 
 it('explains a refused start and leaves manual start available', async () => {
-  render(<LibraryPage command={host({ result: 'refused' })} openCapture={vi.fn()} />);
+  render(<LibraryPage pcCommand={pc()} command={host({ result: 'refused' })} openCapture={vi.fn()} />);
   fireEvent.click(await screen.findByRole('button', { name: 'Play Example Racer' }));
   await screen.findByText(/did not start the game.*Start Example Racer on your Xbox/);
 });
 
 it('says when installed games are unknown and offers the player for every game', async () => {
   const unknown = games.map(game => ({ ...game, installed: null, canStart: false }));
-  render(<LibraryPage command={host(null, { signedIn: true, installedKnown: false, games: unknown })} openCapture={vi.fn()} />);
-  await screen.findByText(/could not check which games are installed/);
+  render(<LibraryPage pcCommand={pc()} command={host(null, { signedIn: true, installedKnown: false, games: unknown })} openCapture={vi.fn()} />);
+  await screen.findByText(/could not check which Xbox games are installed/);
   expect(screen.getAllByRole('button', { name: /^Open player for/ })).toHaveLength(3);
-  expect(screen.queryByRole('tab')).toBeNull();
+  expect(screen.queryByRole('checkbox')).toBeNull();
 });
 
 it('sends a signed-out person to Capture and recovers from a failed load', async () => {
   const openCapture = vi.fn();
-  const { unmount } = render(<LibraryPage command={host(null, { signedIn: false })} openCapture={openCapture} />);
-  fireEvent.click(await screen.findByRole('button', { name: 'Open Capture' }));
+  const { unmount } = render(<LibraryPage pcCommand={pc()} command={host(null, { signedIn: false })} openCapture={openCapture} />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Sign in to Xbox' }));
   expect(openCapture).toHaveBeenCalled();
   unmount();
   let fail = true;
   const command = vi.fn(async () => { if (fail) throw new Error('Xbox did not return your games.'); return { signedIn: true, installedKnown: true, games }; });
-  render(<LibraryPage command={command} openCapture={openCapture} />);
+  render(<LibraryPage pcCommand={pc()} command={command} openCapture={openCapture} />);
   await screen.findByText('Xbox did not return your games.');
   fail = false;
   fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
   await screen.findByRole('heading', { name: 'Example Racer' });
+});
+
+it('switches between platforms and starts a PC game by its ID only', async () => {
+  const pcCommand = pc({ folders: [{ path: 'D:\\Games', available: true, games: 1 }], games: [racing] });
+  const command = host(null);
+  render(<LibraryPage command={command} pcCommand={pcCommand} openCapture={vi.fn()} />);
+  await screen.findByRole('heading', { name: 'Space Trip' });
+  await screen.findByRole('heading', { name: 'Example Racer' });
+  fireEvent.click(screen.getByRole('tab', { name: /^Xbox/ }));
+  expect(screen.queryByRole('heading', { name: 'Space Trip' })).toBeNull();
+  fireEvent.click(screen.getByRole('tab', { name: /^PC/ }));
+  expect(screen.queryByRole('heading', { name: 'Example Racer' })).toBeNull();
+  screen.getByText('Starts SpaceTrip.exe');
+  fireEvent.click(screen.getByRole('button', { name: 'Play Space Trip on this PC' }));
+  await waitFor(() => expect(pcCommand).toHaveBeenCalledWith('play', { id: 'pc-1' }));
+  await screen.findByText(/choose its window in Capture/);
+  expect(command.mock.calls.some(([action]) => action === 'libraryPlay')).toBe(false);
+  fireEvent.click(screen.getByRole('tab', { name: /^All/ }));
+  screen.getByRole('heading', { name: 'Example Racer' });
+  screen.getByRole('heading', { name: 'Space Trip' });
+});
+
+it('shows PC games while signed out and manages folders', async () => {
+  let library: any = { folders: [], games: [] };
+  const pcCommand = vi.fn(async (action: string, args?: any) => {
+    if (action === 'folderAdd') library = { folders: [{ path: 'D:\\Games', available: true, games: 1 }], games: [racing] };
+    if (action === 'folderRemove' && args.path === 'D:\\Games') library = { folders: [], games: [] };
+    return library;
+  });
+  render(<LibraryPage command={host(null, { signedIn: false })} pcCommand={pcCommand} openCapture={vi.fn()} />);
+  await screen.findByRole('heading', { name: 'Add games to your library' });
+  fireEvent.click(screen.getAllByRole('button', { name: 'Game folders' })[0]);
+  fireEvent.click(screen.getByRole('button', { name: 'Add folder' }));
+  await screen.findByText('1 game');
+  expect(document.querySelector('.library-grid')?.textContent).toContain('Space Trip');
+  fireEvent.click(screen.getByRole('button', { name: 'Remove D:\\Games' }));
+  await screen.findByText('No folders added yet.');
+  expect(document.querySelector('.library-grid')).toBeNull();
 });

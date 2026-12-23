@@ -160,6 +160,7 @@ async function previewCommand(method: string, args: any): Promise<any> {
     throw new Error('Register local files and run jobs in the installed desktop app.');
   }
   if (method === 'vision.accountLoad') return structuredClone(previewState.vision.account ?? { signedIn: false });
+  if (method === 'app.library.load') return structuredClone(previewState.vision.pcLibrary ?? { folders: [], games: [] });
   if (method === 'vision.libraryLoad') return structuredClone(previewState.vision.library ?? { signedIn: false });
   if (method.startsWith('controller.')) {
     if (action === 'profileCreate' || action === 'profileDuplicate') {

@@ -11,7 +11,13 @@ on your console. It uses the Microsoft sign-in from Capture. Games you own but h
 never played or installed do not appear, because the list comes from play history
 and the console. Studio does not save the list to disk.
 
-**Play** opens the player and asks your Xbox to start the game. If another game from
+Use **All**, **Xbox** and **PC** to choose which games are shown. To add PC games,
+open **Game folders** and add one or more folders. Studio recognizes Steam libraries,
+Epic Games and Xbox app installs, and otherwise treats each subfolder as one game. The
+card names the program it will start. Studio saves the folder list, not the games.
+After a PC game starts, choose its window in **Capture** to use Studio with it.
+
+For Xbox games, **Play** opens the player and asks your Xbox to start the game. If another game from
 your library is on screen, Studio asks first. When a game with an installed plugin
 appears in the stream, Studio selects that plugin and opens its menu in the player.
 **Open player** appears when Studio cannot start a game itself.
