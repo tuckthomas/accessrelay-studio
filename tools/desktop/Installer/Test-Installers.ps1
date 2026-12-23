@@ -19,7 +19,7 @@ $zipName = 'AccessRelayStudio-win-x64.zip'
 $silent = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART'
 $logs = Join-Path $env:RUNNER_TEMP 'installer-logs'
 $null = [IO.Directory]::CreateDirectory($logs)
-$userFiles = 'InstalledPacks\example\pack.json', 'Diagnostics\VisionRecordings\clip.txt', 'TrainingSettings.json',
+$userFiles = 'InstalledPacks\keep.txt', 'Diagnostics\VisionRecordings\clip.txt', 'TrainingSettings.json',
     'VirtualMicrophone\AccessRelay.VirtualMicUsbId.txt', 'ShotFeedbackHistory.jsonl'
 
 function Assert([bool]$Condition, [string]$Message) { if (!$Condition) { throw $Message } }
