@@ -1,6 +1,6 @@
 # Studio launch, input and idle work
 
-December 16, 2026 · [Checklist](../plans/in-progress/studio-performance-and-xbox-labs-benchmarks.md) · [Run manifest](2026-12-16-studio-optimization-measurements.csv) · [Idle samples](2026-12-16-studio-optimization-idle.csv) · [Build identities](2026-12-16-studio-optimization-builds.csv) · [Page visits](2026-12-16-studio-optimization-pages.csv)
+December 16, 2026 · [Checklist](../plans/completed/studio-performance-and-xbox-labs-benchmarks.md) · [Run manifest](2026-12-16-studio-optimization-measurements.csv) · [Idle samples](2026-12-16-studio-optimization-idle.csv) · [Build identities](2026-12-16-studio-optimization-builds.csv) · [Page visits](2026-12-16-studio-optimization-pages.csv)
 
 ## Decision
 

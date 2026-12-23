@@ -1,6 +1,6 @@
 # Studio performance qualification
 
-December 16, 2026 · Windows x64 · [Plan](../plans/in-progress/studio-performance-and-xbox-labs-benchmarks.md) · [Prior installation and timings](2026-12-16-studio-optimization-pilot.md#installed-build-after-playback-and-marketplace-changes)
+December 16, 2026 · Windows x64 · [Plan](../plans/completed/studio-performance-and-xbox-labs-benchmarks.md) · [Prior installation and timings](2026-12-16-studio-optimization-pilot.md#installed-build-after-playback-and-marketplace-changes)
 
 ## Reading the results
 

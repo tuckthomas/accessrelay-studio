@@ -1,6 +1,6 @@
 # Studio stability and Xbox Insiders pilot
 
-December 16, 2026 · [Checklist](../plans/in-progress/studio-performance-and-xbox-labs-benchmarks.md) · [Attempts](2026-12-16-studio-xbox-measurements.csv) · [Idle samples](2026-12-16-studio-xbox-idle.csv)
+December 16, 2026 · [Checklist](../plans/completed/studio-performance-and-xbox-labs-benchmarks.md) · [Attempts](2026-12-16-studio-xbox-measurements.csv) · [Idle samples](2026-12-16-studio-xbox-idle.csv)
 
 ## Which Xbox app ran
 

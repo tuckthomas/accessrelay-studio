@@ -1,6 +1,6 @@
 # Studio startup and shutdown pilot
 
-December 15, 2026 · Windows x64 · [In-progress checklist](../plans/in-progress/studio-performance-and-xbox-labs-benchmarks.md)
+December 15, 2026 · Windows x64 · [Checklist](../plans/completed/studio-performance-and-xbox-labs-benchmarks.md)
 
 **Keep the installed release available.** On this PC one validation pass removed
 about 0.8 seconds of startup work. Avoiding an unused GameInput instance reduced
@@ -217,7 +217,7 @@ personal content. Full local runs and the three builds remain under ignored
 ## Software verification
 
 SDK 10.0.303, PowerShell 7.6.9, Node 25.2.1 and pnpm 11.25.0. Use
-[the plan's commands](../plans/in-progress/studio-performance-and-xbox-labs-benchmarks.md#91-run-software-checks-against-an-isolated-release-build)
+[the plan's commands](../plans/completed/studio-performance-and-xbox-labs-benchmarks.md#91-run-software-checks-against-an-isolated-release-build)
 from the repository root, with a separate output for each Release publish.
 
 | Check | Exit | Evidence |

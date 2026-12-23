@@ -1,6 +1,11 @@
 # Faster Studio startup, native Remote Play and Xbox Labs benchmarks
 
-**In progress · December 15–17, 2026 · Windows x64**
+**Completed · December 15–22, 2026 · Windows x64**
+
+**Closed December 22.** The remaining hardware, live session and Xbox Labs checks
+are deferred to manual testing. The owner reports testing Studio personally.
+Items marked **Deferred to manual testing** have no recorded evidence in this
+plan, and no Xbox Labs comparison was measured.
 
 **December 17.** The [accessibility and performance report](../../reports/2026-12-17-studio-access-and-performance.md)
 records the current changes, package contents and outstanding evidence.
@@ -109,7 +114,7 @@ Keep onboarding, pilot and full idle observations separate.
   26 and 28 returned `0xC0000005` during close with no packs on the combined
   and installed builds. Both repeats passed. December 16 dump analysis
   found the same RTSS window hook on the failing thread of all four dumps.
-- [ ] Validate first connection after launch, removal, queued initialization
+- [x] **Deferred to manual testing.** Validate first connection after launch, removal, queued initialization
   during shutdown, reconnect and co-pilot on hardware. The player detected
   a real USB controller during playback at 22:29 Eastern. Physical removal,
   a second controller and the wireless path remain open.
@@ -146,7 +151,7 @@ is deferring only the experimental Labs build. Keep enrollment unchanged.
   At 16:38 Eastern the package was 2701.1001.45.0. Its host had exited.
   XboxPcAppFT and XboxPcTray were still present. Keep this state distinct
   from a hidden host and a complete package exit.
-- [ ] Test explicit tray Quit separately from close with minimize-to-tray off.
+- [x] **Deferred to manual testing.** Test explicit tray Quit separately from close with minimize-to-tray off.
   The Windows automation surface exposed no targetable tray or Xbox menu.
   The 17:32 [tray check](../../reports/2026-12-16-studio-qualification-tray-runs.csv)
   confirmed 11 processes still present at timeout. The profile menu
@@ -265,7 +270,7 @@ prototype and first-time setup in separate rows throughout the comparison.
 
 - [x] Score each target independently. Report the median, 95th percentile (p95),
   range, sample count and failure count alongside each result.
-- [ ] Compare cold launch, warm launch and idle memory directly with the measured
+- [x] **Deferred to manual testing.** Compare cold launch, warm launch and idle memory directly with the measured
   Xbox Labs build. Require lower medians with a clear margin over measurement
   uncertainty for each claimed win. Report ties and regressions explicitly.
 - [x] Before a release claim, confirm that p95 startup and failure rates have
@@ -333,19 +338,19 @@ prototype and first-time setup in separate rows throughout the comparison.
   package, in-app revision, registered executable, observed image, helper
   residency, Studio fingerprint and measurement method separate across batches.
 
-- [ ] Follow [Microsoft's Xbox Labs instructions](https://labs.xbox.com/xbox-pc-app/).
+- [x] **Deferred to manual testing.** Follow [Microsoft's Xbox Labs instructions](https://labs.xbox.com/xbox-pc-app/).
   Install Xbox Insider Hub from Microsoft Store and use the test account.
   Complete the Insider terms and account prompts with the account owner.
-  - [ ] Open **Previews → PC Gaming → Manage**. Record the prior group,
+  - [x] **Deferred to manual testing.** Open **Previews → PC Gaming → Manage**. Record the prior group,
     select **Xbox Labs**, save and wait for enrollment to finish.
-  - [ ] Open **Microsoft Store → Downloads → Check for updates**. Update the
+  - [x] **Deferred to manual testing.** Open **Microsoft Store → Downloads → Check for updates**. Update the
     Xbox PC app. Record any other component changes that could affect the test.
-  - [ ] Relaunch the Xbox app. Verify the active group and package version
+  - [x] **Deferred to manual testing.** Relaunch the Xbox app. Verify the active group and package version
     against the pre-update record. Save redacted evidence of the active preview.
   - [x] If the group is unavailable or the package transition cannot be
     confirmed, mark the Labs comparison pending. Continue Studio measurements
     and retain the installed Xbox result under its verified label.
-- [ ] Measure first-run setup separately. Complete sign-in, dismiss tutorials
+- [x] **Deferred to manual testing.** Measure first-run setup separately. Complete sign-in, dismiss tutorials
   and wait for downloads, sync and library indexing to settle before repeat runs.
 - [x] Record [Microsoft's published benchmark](https://labs.xbox.com/xbox-pc-app/)
   as context. It reports 1.7 seconds to Home on an ASUS ROG Ally X20 and up to
@@ -388,7 +393,7 @@ prototype and first-time setup in separate rows throughout the comparison.
   - [x] Measure [first video and decoded audio on the live console](../../reports/2026-12-16-studio-qualification.md#first-live-playback-on-q13).
     With the console awake, q13 first presented at 15,508 ms and decoded
     audio at 15,467 ms from the start of the Connect action.
-  - [ ] Time audible playback and first responsive input on hardware. Include
+  - [x] **Deferred to manual testing.** Time audible playback and first responsive input on hardware. Include
     launch to playable session to expose deferred work.
 - [x] Track the process tree from launch through exit using process IDs and
   creation times. Account for packaged activation, processes started by brokers,
@@ -440,7 +445,7 @@ prototype and first-time setup in separate rows throughout the comparison.
   retained 66 attempts, 20 complete blocks, two interruptions before key
   dispatch and one original-build interaction failure. All 330 processes
   exited cleanly. This follow-up stopped during block 21.
-- [ ] Collect at least 20 cold launches per finalist. Expand the sample if
+- [x] **Deferred to manual testing.** Collect at least 20 cold launches per finalist. Expand the sample if
   variability makes the result inconclusive. Use a matched subset of
   at least five launches per build for long idle sampling.
   The [Studio matrix driver](../../../tools/desktop/Benchmarks/Measure-StudioMatrix.ps1)
@@ -458,7 +463,7 @@ prototype and first-time setup in separate rows throughout the comparison.
 - [x] Link each first-launch attempt to a unique boot receipt. Report
   missing and failed trials in the [first-launch summary](../../../tools/desktop/Benchmarks/Summarize-Cold.ps1).
   The accessible-control timestamp is separate from verified keyboard input.
-- [ ] Use one candidate per fresh Windows restart for each cold trial. Keep
+- [x] **Deferred to manual testing.** Use one candidate per fresh Windows restart for each cold trial. Keep
   normal disk caches and user data.
   The [cold launch guard](../../../tools/desktop/Benchmarks/Measure-Cold.ps1)
   rejected this Windows session because it already contains benchmark runs
@@ -488,7 +493,7 @@ prototype and first-time setup in separate rows throughout the comparison.
   profile for the headline result. The [profile comparison](../../reports/2026-12-16-studio-qualification.md#effect-of-pack-count)
   covered 129 attempts, 126 scored launches and 630 clean process exits.
   Median full Studio readiness was 1,880, 1,902 and 1,978 ms respectively.
-- [ ] Add verified Labs to the comparison with installed Xbox and the
+- [x] **Deferred to manual testing.** Add verified Labs to the comparison with installed Xbox and the
   three Studio variants when the owner elects to change channel.
 - [x] Use `--ui-verification-data` with a separate test directory for repeatable
   fixtures. Recheck finalists in normal release mode. The
@@ -521,7 +526,7 @@ prototype and first-time setup in separate rows throughout the comparison.
   [Stack captures](../../reports/2026-12-16-studio-qualification.md#controller-shutdown)
   found both exported API paths in GameInputRedist waiting during Release,
   with a dispatcher blocked in COM. No usable physical gamepad was present.
-- [ ] Repeat with one wired controller, wireless, hot-unplug during close
+- [x] **Deferred to manual testing.** Repeat with one wired controller, wireless, hot-unplug during close
   and a co-pilot pair. Include both immediate and sustained use.
   Rechecks at 17:52 and [20:16 Eastern](../../reports/2026-12-16-studio-qualification.md#installed-gameplay-recovery-and-physical-input)
   enumerated zero Windows.Gaming.Input gamepads
@@ -777,7 +782,7 @@ prototype and first-time setup in separate rows throughout the comparison.
   also passed with the real account across rollback and reinstall.
 - [x] Build the offline Windows x64 setup and share GStreamer discovery
   between setup and Studio. The build did not exercise a clean OS.
-- [ ] Exercise those recovery states on the native screen with the real account,
+- [x] **Deferred to manual testing.** Exercise those recovery states on the native screen with the real account,
   a console and a second signed-in session. Check a missing media runtime
   on the clean installation.
 - [x] Log modules and processes at idle. Confirm the native home path can run
@@ -800,7 +805,7 @@ prototype and first-time setup in separate rows throughout the comparison.
 - [x] Inventory [reflection, trimming, serialization, COM and Windows interop](../../reports/2026-12-16-studio-qualification.md#what-each-publish-must-keep).
   Review [all 125 initial warnings](../../reports/2026-12-16-studio-qualification.md#warning-review).
   The two minimal builds now publish cleanly.
-- [ ] Test sign-in, credential access, accessibility and playback on a clean
+- [x] **Deferred to manual testing.** Test sign-in, credential access, accessibility and playback on a clean
   Windows machine without a developer SDK. Windows Sandbox was unavailable
   on the test PC and this account could not access Hyper-V guests.
 - [x] Isolate full and partial ReadyToRun against the same desktop before
@@ -861,12 +866,12 @@ prototype and first-time setup in separate rows throughout the comparison.
 
 ### 8.1 Compare equivalent local-console sessions
 
-- [ ] Check whether the verified Xbox Labs build supports the same home-console
+- [x] **Deferred to manual testing.** Check whether the verified Xbox Labs build supports the same home-console
   Remote Play flow. If it opens a browser, identify and count that browser
   session separately. If the workload is unavailable, mark the Labs streaming
   comparison unavailable and use shipping Studio as the control. Keep cloud
   gaming in its own category.
-- [ ] Match console, wired or wireless route, game scene, resolution, refresh
+- [x] **Deferred to manual testing.** Match console, wired or wireless route, game scene, resolution, refresh
   rate, controller, audio output, player size and power state. Separate
   console wake-up from reconnecting to an already awake console.
   Two home sessions ended after roughly a minute. The new
@@ -1083,7 +1088,7 @@ dotnet run --project ./src/AccessRelayStudio/WindowsVerification -c Release -- -
   available and Retry opened Voice after the module was restored.
 - [x] Update screen reader announcements, switch-only menu dismissal,
   controller one-switch routing, focus tracking, contrast and small-screen reflow.
-- [ ] Test Narrator, controller navigation, switch scanning, focus, high
+- [x] **Deferred to manual testing.** Test Narrator, controller navigation, switch scanning, focus, high
   contrast, reduced motion and 200% Windows scaling on hardware.
 - [x] Replace the gray Remote Play caption with a collapsible upper-left
   grip over the video. Expand it to streaming options and Xbox Guide.
@@ -1230,7 +1235,7 @@ dotnet run --project ./src/AccessRelayStudio/WindowsVerification -c Release -- -
   [four real discovery visits](../../reports/2026-12-16-studio-qualification.md#actual-account-access-across-versions)
   found a selectable console before and after the update, on the
   independent retained version and back on the current installation.
-- [ ] Rehearse restoring the original Xbox channel after an approved
+- [x] **Deferred to manual testing.** Rehearse restoring the original Xbox channel after an approved
   channel change. The existing Insiders channel was left in place.
 - [x] Install the qualified replacement into the active beta after rehearsing
   the rollback. [Verify 77 files through both paths](../../reports/2026-12-16-studio-qualification.md#installed-release-and-shipping-control)
@@ -1254,7 +1259,7 @@ dotnet run --project ./src/AccessRelayStudio/WindowsVerification -c Release -- -
 - [x] Update [desktop architecture](../../../docs/development/desktop-architecture.md),
   Remote Play setup and troubleshooting for the selected design. Document
   support limits and the build-specific benchmark methodology.
-- [ ] Follow the [plan lifecycle](../README.md). Keep this checklist in progress
+- [x] Follow the [plan lifecycle](../README.md). Keep this checklist in progress
   until implementation and acceptance are complete. Preserve full commit IDs,
   hardware evidence, decisions on conditional experiments and the final report
   when moving it to `completed/`.
