@@ -26,7 +26,6 @@
 
     <Icon Id="Studio.ico" SourceFile="$(var.Repository)\src\AccessRelayStudio\Assets\AccessRelayStudio.ico" />
     <Property Id="ARPPRODUCTICON" Value="Studio.ico" />
-    <Property Id="ARPNOMODIFY" Value="1" />
     <Property Id="ARPURLINFOABOUT" Value="https://github.com/tuckthomas/accessrelay-studio" />
 
     <Directory Id="TARGETDIR" Name="SourceDir">
