@@ -98,7 +98,7 @@ export const previewState: StudioState = {
   voice: { devices: { microphones: [], outputs: [] }, models: [], profiles: [], selectedProfileId: null, selectedModelId: null,
     microphoneId: '', outputId: '', destination: 'virtual', settings: { preset: 'clean', pitchSemitones: 0, gainDb: 0, muted: false },
     musicRemovalAvailable: false, profileDirectory: 'Local voice profile storage', clip: null,
-    dataset: { detectionInstalled: false, downloadMegabytes: 36, maxMinutes: 60, referenceMs: 30_000, trainingMs: 600_000, maxTrainingMs: 1_800_000, recordings: [], pieces: null },
+    dataset: { detectionInstalled: false, maxMinutes: 60, referenceMs: 30_000, trainingMs: 600_000, maxTrainingMs: 1_800_000, recordings: [], pieces: null },
     links: { installed: false, downloadMegabytes: 68 },
     training: { installed: false, minimumMs: 60_000, goalMs: 600_000, gpu: { supported: true, name: 'Example GPU', reason: null } },
     status: { isRunning: false, isStarting: false, busy: false, message: 'Voice processing is off.', inputPeak: 0, outputPeak: 0, bufferedMilliseconds: 0 } },
@@ -114,7 +114,9 @@ export const previewModelState = {
     previewModel('voice-full', 'Example voice (Full precision)', 1_629_326_784, 'The same voice model without compression.',
       { level: 'tight', reason: 'Needs about 2.2 GB of video memory, which leaves little for the stream and Vision.' }),
     { ...previewModel('music', 'Music removal', 31_287_081, 'Removes background music from a clip before you save it as a voice.',
-      { level: 'good', reason: 'Runs on your processor, only while you clean a clip.' }), purpose: 'Clip cleanup' }
+      { level: 'good', reason: 'Runs on your processor, only while you clean a clip.' }), purpose: 'Clip cleanup' },
+    { ...previewModel('speaker-detection', 'Speaker detection', 35_589_892, 'Tells people apart in your recordings, so you can build a voice from one of them.',
+      { level: 'good', reason: 'Runs on your processor, only while you build a voice.' }), purpose: 'Voices from recordings', packaged: true }
   ],
   job: null as any
 };

@@ -9,7 +9,8 @@ namespace AccessRelayStudio.Desktop;
 /// <summary>Finds, downloads, tests and removes the AI models that Studio can run. Called from the interface thread.</summary>
 /// <param name="voiceBusy">Whether live voice may be using a model file.</param>
 /// <param name="changed">Called after the installed models change.</param>
-internal sealed class DesktopModelService(Func<bool> voiceBusy, Action changed, HttpClient? http = null) : IDisposable
+/// <param name="packages">Other voice downloads to list, which install themselves.</param>
+internal sealed class DesktopModelService(Func<bool> voiceBusy, Action changed, IVoiceModelPackage[] packages, HttpClient? http = null) : IDisposable
 {
     private const int PageSize = 30;
     private static readonly string MusicRemovalPath = Path.Combine(AppContext.BaseDirectory, "DialogueSeparation", "mrx.int8.onnx");
@@ -36,6 +37,13 @@ internal sealed class DesktopModelService(Func<bool> voiceBusy, Action changed, 
         internal long Bytes, Total;
         internal string? Error;
         internal bool Running = true;
+
+        internal void Report(string stage, long bytes, long total)
+        {
+            Stage = stage;
+            Interlocked.Exchange(ref Total, total);
+            Interlocked.Exchange(ref Bytes, bytes);
+        }
     }
 
     internal bool Busy => _job?.Running == true;
@@ -61,6 +69,7 @@ internal sealed class DesktopModelService(Func<bool> voiceBusy, Action changed, 
             case "cancel": _jobStop?.Cancel(); return State();
             case "remove": Remove(args.Text("id")); return State();
             case "sourceOpen":
+                if (Package(args.Text("id")) is { } listed) { await Windows.System.Launcher.LaunchUriAsync(new Uri(listed.SourceUrl)); return null; }
                 string repository = args.Text("repository");
                 if (!ModelHubClient.ValidRepository(repository)) throw new InvalidDataException("Choose a listed model.");
                 await Windows.System.Launcher.LaunchUriAsync(new Uri(Site(args).Home + repository));
@@ -70,6 +79,8 @@ internal sealed class DesktopModelService(Func<bool> voiceBusy, Action changed, 
     }
 
     private static ModelSite Site(JsonElement args) => ModelSite.Find(args.Text("site", AudioModelFile.HuggingFace));
+
+    private IVoiceModelPackage? Package(string id) => packages.FirstOrDefault(package => package.Id == id);
 
     private static PcHardware ReadHardware()
     {
@@ -98,10 +109,16 @@ internal sealed class DesktopModelService(Func<bool> voiceBusy, Action changed, 
         return new
         {
             hardware = new { pc.GpuName, pc.GpuBytes, pc.MemoryBytes, pc.FreeDiskBytes, pc.HasVulkan },
-            models = listed.Concat(community).ToArray(),
+            models = listed.Concat(packages.Select(package => PackageItem(package, pc))).Concat(community).ToArray(),
             job = _job is { } job ? new { job.Id, job.Name, job.Stage, bytes = Interlocked.Read(ref job.Bytes), total = Interlocked.Read(ref job.Total), job.Running, job.Error } : null
         };
     }
+
+    private static object PackageItem(IVoiceModelPackage package, PcHardware pc) => new
+    {
+        package.Id, package.Name, package.Summary, package.Purpose, package.License, package.Bytes, package.InstalledBytes, packaged = true,
+        package.Installed, removable = package.CanRemove, testable = false, fit = package.Rate(pc)
+    };
 
     private object Item(InstalledAudioModel model, string? summary, bool installed, bool removable, PcHardware pc)
     {
@@ -167,6 +184,7 @@ internal sealed class DesktopModelService(Func<bool> voiceBusy, Action changed, 
     private void StartInstall(string id, string site)
     {
         RequireNoJob();
+        if (Package(id) is { } package) { StartPackage(package); return; }
         var listing = AudioModelCatalog.Listings.FirstOrDefault(entry => entry.Id == id);
         // A site means the file was chosen from that site's own list, even when Studio also lists the same file.
         var model = site.Length == 0 && listing is not null ? new(1, listing.Id, listing.Name, listing.Family, listing.License, listing.File)
@@ -179,16 +197,17 @@ internal sealed class DesktopModelService(Func<bool> voiceBusy, Action changed, 
         if (ModelHardware.Rate(AudioModelCatalog.Family(model.Family)!, model.File.Bytes, _installed.HasEngine, installed: false, pc) is { Level: "no" } fit)
             throw new InvalidOperationException(fit.Reason);
         Start(new(id, model.Name, "model") { Total = model.File.Bytes }, (job, token) =>
-        {
-            void Progress(string stage, long bytes, long total)
-            {
-                job.Stage = stage;
-                Interlocked.Exchange(ref job.Total, total);
-                Interlocked.Exchange(ref job.Bytes, bytes);
-            }
-            return music ? _installed.InstallFileAsync(Client, model.File, MusicRemovalPath, Progress, token)
-                : _installed.InstallAsync(Client, model, Progress, token);
-        }, changed);
+            music ? _installed.InstallFileAsync(Client, model.File, MusicRemovalPath, job.Report, token)
+                : _installed.InstallAsync(Client, model, job.Report, token), changed);
+    }
+
+    private void StartPackage(IVoiceModelPackage package)
+    {
+        if (package.Installed) throw new InvalidOperationException(package.Name + " is already installed.");
+        var pc = _hardware = ReadHardware();
+        _hardwareAt = DateTime.UtcNow;
+        if (package.Rate(pc) is { Level: "no" } fit) throw new InvalidOperationException(fit.Reason);
+        Start(new(package.Id, package.Name, "model") { Total = package.Bytes }, (job, token) => package.InstallAsync(job.Report, token), changed);
     }
 
     private void StartTest(string id)
@@ -227,7 +246,8 @@ internal sealed class DesktopModelService(Func<bool> voiceBusy, Action changed, 
     {
         RequireNoJob();
         if (voiceBusy()) throw new InvalidOperationException("Stop voice processing before removing a model.");
-        if (id == AudioModelCatalog.MusicRemoval) File.Delete(MusicRemovalPath);
+        if (Package(id) is { } package) package.Remove();
+        else if (id == AudioModelCatalog.MusicRemoval) File.Delete(MusicRemovalPath);
         else _installed.Remove(id);
         _speeds.Remove(id);
         _job = null;

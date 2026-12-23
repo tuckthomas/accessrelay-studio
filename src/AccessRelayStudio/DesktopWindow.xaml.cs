@@ -627,7 +627,8 @@ public sealed partial class DesktopWindow : Window
         if (method.StartsWith("app.library.", StringComparison.Ordinal))
             return await (_pcLibrary ??= new(AppWindow.Id, DesktopEnvironment.DataDirectory("Preferences"))).InvokeAsync(method[12..], args);
         if (method.StartsWith("app.models.", StringComparison.Ordinal))
-            return await (_audioModels ??= new(() => _voice?.BusyForUpdates == true, () => { _voice?.ModelsChanged(); PublishSnapshot(); }))
+            return await (_audioModels ??= new(() => _voice?.BusyForUpdates == true, () => { _voice?.ModelsChanged(); PublishSnapshot(); },
+                _voice?.ModelPackages() ?? []))
                 .InvokeAsync(method[11..], args);
         if (method.StartsWith("app.recordings.", StringComparison.Ordinal))
             return await (_recordingFolders ?? throw new InvalidOperationException("Recording is unavailable.")).InvokeAsync(method[15..], args);

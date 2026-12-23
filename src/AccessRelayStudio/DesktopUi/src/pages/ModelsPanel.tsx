@@ -1,16 +1,17 @@
 import { useEffect, useRef, useState } from 'react';
 import {
-  Badge, Button, Card, Checkbox, ConfirmDialog, EmptyState, Field, Icon, Input, Meter, Modal, Notice, Select, SelectOption, StatusText,
+  Badge, Button, Card, Checkbox, ConfirmDialog, EmptyState, Field, Icon, Input, MarketplaceCard, Meter, Modal, Notice, Select, SelectOption, StatusText,
 } from '../ui';
 
 type Fit = { level: 'good' | 'tight' | 'no'; reason: string };
 type SiteId = 'huggingface' | 'modelscope';
 type Model = {
-  id: string; site?: SiteId; name: string; summary?: string; purpose: string; license: string; repository: string; file: string; bytes: number;
+  id: string; site?: SiteId; name: string; summary?: string; purpose: string; license: string; repository?: string; bytes: number;
+  packaged?: boolean; installedBytes?: number;
   installed: boolean; removable: boolean; testable: boolean; fit: Fit;
   speed?: { typicalMs: number; slowMs: number; verdict: Fit['level'] } | null;
 };
-type Job = { id: string; name: string; stage: 'engine' | 'model' | 'test'; bytes: number; total: number; running: boolean; error?: string | null };
+type Job = { id: string; name: string; stage: 'engine' | 'model' | 'setup' | 'test'; bytes: number; total: number; running: boolean; error?: string | null };
 type State = {
   hardware: { gpuName?: string | null; gpuBytes: number; memoryBytes: number; freeDiskBytes: number };
   models: Model[]; job?: Job | null;
@@ -23,9 +24,10 @@ const PAGE = 30;
 const sites: Record<SiteId, string> = { huggingface: 'Hugging Face', modelscope: 'ModelScope' };
 const siteName = (site: SiteId = 'huggingface') => sites[site] ?? 'its website';
 const tones = { good: 'success', tight: 'warning', no: 'danger' } as const;
-const stages = { engine: 'Downloading the voice engine for', model: 'Downloading', test: 'Testing the speed of' };
+const stages = { engine: 'Downloading the voice engine for', model: 'Downloading', setup: 'Setting up', test: 'Testing the speed of' };
 const licenses: Record<string, string> = { mit: 'MIT', 'MIT License': 'MIT', other: 'Custom license', unknown: 'License not stated' };
 const license = (value: string) => !value ? 'License not stated' : licenses[value] ?? value;
+const icons: Record<string, string> = { 'Live voice': 'mic', 'Clip cleanup': 'waves', 'Voices from recordings': 'user', 'Voice training': 'book' };
 const reason = (error: unknown) => error instanceof Error ? error.message : String(error);
 export const size = (bytes: number) => bytes >= 2 ** 30 ? (bytes / 2 ** 30).toFixed(1).replace('.0', '') + ' GB' : Math.round(bytes / 2 ** 20) + ' MB';
 
@@ -34,7 +36,11 @@ function speedText({ typicalMs, slowMs, verdict }: NonNullable<Model['speed']>) 
   return (verdict === 'good' ? 'Keeps up on this PC. ' : verdict === 'tight' ? 'Only just keeps up on this PC. ' : 'Too slow for live voice on this PC. ') + measured;
 }
 
-export function ModelsPanel({ command, openVoice }: { command: (action: string, args?: any) => Promise<any>; openVoice?: () => void }) {
+/** The voice models in Marketplace. The full category also searches model websites. */
+export function ModelsPanel({ command, openVoice, query: filter = '', full = true, onMatches, openAll }: {
+  command: (action: string, args?: any) => Promise<any>; openVoice?: () => void;
+  query?: string; full?: boolean; onMatches?: (count: number) => void; openAll?: () => void;
+}) {
   const [state, setState] = useState<State | null>(null);
   const [error, setError] = useState('');
   const [suitable, setSuitable] = useState(false);
@@ -72,7 +78,8 @@ export function ModelsPanel({ command, openVoice }: { command: (action: string, 
     finally { if (turn === searched.current) setSearching(false); }
   }
 
-  useEffect(() => { void run('load'); void search(); }, []);
+  useEffect(() => { void run('load'); }, []);
+  useEffect(() => { if (full && !results) void search(); }, [full]);
 
   useEffect(() => {
     if (!busy) return;
@@ -92,7 +99,9 @@ export function ModelsPanel({ command, openVoice }: { command: (action: string, 
   const source = (repository: string, from: SiteId = 'huggingface') => void run('sourceOpen', { site: from, repository });
   function chooseSite(value: SiteId) { setSite(value); setResults(null); void search(PAGE, category, value); }
   const pc = state?.hardware;
-  const models = (state?.models ?? []).filter(model => !suitable || model.installed || model.fit.level === 'good');
+  const models = (state?.models ?? []).filter(model => (!full || !suitable || model.installed || model.fit.level === 'good')
+    && ['voice model', model.name, model.summary ?? '', model.purpose].join(' ').toLowerCase().includes(filter.trim().toLowerCase()));
+  useEffect(() => { onMatches?.(models.length); }, [models.length]);
   // Likely matches first. Both sites already sort by downloads.
   const found = (results?.results ?? []).filter(model => model.mayRun || !runnableOnly).sort((a, b) => Number(b.mayRun) - Number(a.mayRun));
 
@@ -102,52 +111,49 @@ export function ModelsPanel({ command, openVoice }: { command: (action: string, 
       actions={job.running && <Button onClick={() => void run('cancel')}><Icon name="x" size={17} />Cancel</Button>}>
       {!job.running ? <StatusText tone="danger" live>{job.error}</StatusText>
         : job.stage === 'test' ? <StatusText>This can take a minute while the model loads.</StatusText>
+          : !job.total ? <StatusText>This can take a few minutes.</StatusText>
           : <Meter label={`${size(job.bytes)} of ${size(job.total)}`} value={job.bytes} max={job.total || 1} />}
     </Card>}
 
-    <section className="page-stack" aria-label="Models for Studio">
+    {(full || !state || models.length > 0) && <section className="page-stack" aria-label="Voice models">
       <div className="model-heading">
         <div>
-          <h2>Models for Studio</h2>
+          <h2>Voice models</h2>
           {pc && <p className="subtle">This PC: {[
             pc.gpuName ? `${pc.gpuName} with ${size(pc.gpuBytes)} of video memory` : 'No graphics card found',
             `${size(pc.memoryBytes)} of memory`, `${size(pc.freeDiskBytes)} of free disk space`,
           ].join(', ')}</p>}
         </div>
-        <label className="check-row"><Checkbox checked={suitable} onChange={event => setSuitable(event.target.checked)} />Recommended for this PC</label>
+        {full ? <label className="check-row"><Checkbox checked={suitable} onChange={event => setSuitable(event.target.checked)} />Recommended for this PC</label>
+          : openAll && <Button onClick={openAll}><Icon name="search" size={17} />Find more voice models</Button>}
       </div>
       {!state ? !error && <Card><p>Checking this PC…</p></Card> : <div className="marketplace-grid">
-        {models.map(model => <Card key={model.id} className="marketplace-item">
-          <div className="marketplace-item-head">
-            <Icon name={model.purpose === 'Live voice' ? 'mic' : 'waves'} size={20} />
-            <h3 className="marketplace-item-title">{model.name}</h3>
-            {model.installed && <Badge tone="success">Installed</Badge>}
-          </div>
-          <p className="subtle">{model.summary}</p>
-          <p className="subtle">{model.purpose} · {size(model.bytes)} · {license(model.license)}</p>
-          {model.speed ? <StatusText tone={tones[model.speed.verdict]} live>{speedText(model.speed)}</StatusText>
+        {models.map(model => <MarketplaceCard key={model.id} title={model.name} icon={icons[model.purpose] ?? 'mic'}
+          badge={model.installed ? <Badge tone="success">Installed</Badge> : undefined} description={model.summary}
+          meta={[model.purpose, size(model.bytes) + (model.installedBytes && model.installedBytes > model.bytes ? ` (${size(model.installedBytes)} installed)` : ''),
+            license(model.license)].join(' · ')}
+          source={{ label: `Source of ${model.name}` + (model.packaged ? '' : ` on ${siteName(model.site)}`),
+            open: () => model.packaged ? void run('sourceOpen', { id: model.id }) : source(model.repository!, model.site) }}
+          status={model.speed ? <StatusText tone={tones[model.speed.verdict]} live>{speedText(model.speed)}</StatusText>
             : <StatusText tone={tones[model.fit.level]}>{model.fit.reason}</StatusText>}
-          <div className="marketplace-item-actions">
+          actions={<>
             {!model.installed && <Button variant="primary" disabled={busy || model.fit.level === 'no'} aria-label={'Install ' + model.name}
               onClick={() => void run('install', { id: model.id })}><Icon name="download" size={17} />Install</Button>}
             {model.testable && <Button disabled={busy} aria-label={'Test speed of ' + model.name} onClick={() => void run('test', { id: model.id })}>
               <Icon name="gauge" size={17} />Test speed</Button>}
             {model.removable && <Button disabled={busy} aria-label={'Remove ' + model.name} onClick={() => setRemoving(model)}>
               <Icon name="trash" size={17} />Remove</Button>}
-            <Button variant="ghost" aria-label={`Source of ${model.name} on ${siteName(model.site)}`} onClick={() => source(model.repository, model.site)}>
-              Source<Icon name="arrowUpRight" size={15} /></Button>
-          </div>
-        </Card>)}
+          </>} />)}
       </div>}
-      {state && !models.length && <p className="subtle">No listed model is a good match for this PC. Clear the filter to see them all.</p>}
+      {state && !models.length && <EmptyState icon="mic" title="No matching voice models" description={suitable ? 'Clear the search or the filter for this PC to see them all.' : 'Change the search, or look on a model website below.'} />}
       <p className="subtle">Your first voice model also downloads a 29 MB voice engine. Models run on this PC, and your voice stays here.</p>
       {openVoice && state?.models.some(model => model.testable) && <div className="row"><Button onClick={openVoice}><Icon name="audio" size={17} />Choose a model in Voice</Button></div>}
-    </section>
+    </section>}
 
-    <section className="page-stack" aria-label="Find more models">
+    {full && <section className="page-stack" aria-label="Find more voice models">
       <div className="model-heading">
         <div>
-          <h2>Find more models</h2>
+          <h2>Find more voice models</h2>
           <p className="subtle">Studio can run voice models in the MeanVC2 and MioCodec families. Others are listed so you can look at them.</p>
         </div>
         <label className="check-row"><Checkbox checked={runnableOnly} onChange={event => setRunnableOnly(event.target.checked)} />Only models that may work</label>
@@ -170,24 +176,19 @@ export function ModelsPanel({ command, openVoice }: { command: (action: string, 
         <Button type="submit" busy={searching}><Icon name="search" size={17} />Search</Button>
       </form>
       {searchError && <Notice tone="danger">{searchError}</Notice>}
-      {found.length > 0 && <ul className="model-results">
-        {found.map(model => <li key={model.id}>
-          <div>
-            <h3>{model.id}</h3>
-            <p className="subtle">{model.downloads.toLocaleString()} downloads · {license(model.license)}</p>
-            <StatusText tone={model.mayRun ? 'success' : 'muted'}>{model.gated ? `Needs a ${siteName(site)} account`
-              : model.mayRun ? 'May work with Studio' : 'Studio can’t run this yet'}</StatusText>
-          </div>
-          <div className="row">
-            {model.mayRun && <Button aria-label={'Check files in ' + model.id} onClick={() => void openFiles(model)}><Icon name="list" size={17} />Check files</Button>}
-            <Button variant="ghost" aria-label={`Source of ${model.id} on ${siteName(site)}`} onClick={() => source(model.id, site)}>Source<Icon name="arrowUpRight" size={15} /></Button>
-          </div>
-        </li>)}
-      </ul>}
+      {found.length > 0 && <div className="marketplace-grid">
+        {found.map(model => <MarketplaceCard key={model.id} title={model.id} icon="mic"
+          meta={`${model.downloads.toLocaleString()} downloads · ${license(model.license)}`}
+          source={{ label: `Source of ${model.id} on ${siteName(site)}`, open: () => source(model.id, site) }}
+          status={<StatusText tone={model.mayRun ? 'success' : 'muted'}>{model.gated ? `Needs a ${siteName(site)} account`
+            : model.mayRun ? 'May work with Studio' : 'Studio can’t run this yet'}</StatusText>}
+          actions={model.mayRun && <Button aria-label={'Check files in ' + model.id} onClick={() => void openFiles(model)}>
+            <Icon name="list" size={17} />Check files</Button>} />)}
+      </div>}
       {!found.length && !searchError && (searching ? <p className="subtle">Searching {siteName(site)}…</p> : results &&
         <EmptyState icon="search" title="No matching models" description={runnableOnly ? 'Include models that Studio can’t run yet, or change the search.' : 'Change the search or model type.'} />)}
       {results?.more && <div className="row"><Button busy={searching} onClick={() => void search(Math.min(96, results.results.length + PAGE))}>Show more</Button></div>}
-    </section>
+    </section>}
 
     <Modal open={!!open} onClose={closeFiles} title={open?.id ?? ''} wide
       description={open ? `Uploaded to ${siteName(site)} by ${open.id.split('/')[0]}. AccessRelay hasn’t checked this upload. ${license(open.license)}.` : undefined}
@@ -212,7 +213,7 @@ export function ModelsPanel({ command, openVoice }: { command: (action: string, 
       {files?.truncated && <p className="subtle">This upload has more files than Studio checks at once.</p>}
     </Modal>
     <ConfirmDialog open={!!removing} title={`Remove ${removing?.name}?`} confirmLabel="Remove" onClose={() => setRemoving(null)}
-      description={`This frees ${size(removing?.bytes ?? 0)}. Your saved voices stay, and you can download the model again.`}
+      description={`This frees up to ${size(removing?.installedBytes ?? removing?.bytes ?? 0)}. Your saved voices stay, and you can download it again.`}
       onConfirm={() => { const id = removing!.id; setRemoving(null); void run('remove', { id }); }} />
   </>;
 }

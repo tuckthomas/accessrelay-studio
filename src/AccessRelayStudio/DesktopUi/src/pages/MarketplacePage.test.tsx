@@ -62,12 +62,13 @@ it('opens a validated installed game while the catalog is loading and after an o
   expect(screen.getAllByRole('button', { name: 'Open Example Game' })).toHaveLength(1);
 });
 
-it('filters scripts/plugins using shared controls and keeps already-installed items disabled', () => {
+it('filters scripts/plugins using shared controls and offers no second install', () => {
   const command = vi.fn();
   render(<MarketplacePage state={{ loaded: true, entries }} command={command} />);
-  selectValue(screen.getByRole('combobox', { name: 'Content type' }), 'plugin');
+  selectValue(screen.getByRole('combobox', { name: 'Category' }), 'plugin');
   expect(screen.queryByRole('heading', { name: 'Pulse script' })).toBeNull();
-  expect((screen.getByRole('button', { name: 'Installed' }) as HTMLButtonElement).disabled).toBe(true);
+  expect(screen.getByText('Installed')).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'Install' })).toBeNull();
   fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'missing' } });
   expect(screen.getByText('No matching add-ons')).toBeTruthy();
   expect(command).not.toHaveBeenCalled();
@@ -83,7 +84,7 @@ it('requires explicit installation before opening a game add-on and filters ever
   expect(screen.queryByRole('button', { name: 'Open Example Game' })).toBeNull();
   expect(screen.queryByRole('button', { name: 'Open training' })).toBeNull();
 
-  selectValue(screen.getByRole('combobox', { name: 'Content type' }), 'training-plugin');
+  selectValue(screen.getByRole('combobox', { name: 'Category' }), 'training-plugin');
   expect(screen.getByRole('heading', { name: 'Example Training' })).toBeTruthy();
   expect(screen.queryByRole('heading', { name: 'Pulse script' })).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'Install' }));
@@ -91,7 +92,7 @@ it('requires explicit installation before opening a game add-on and filters ever
   expect(openGameAddon).not.toHaveBeenCalled();
   expect(openTraining).not.toHaveBeenCalled();
 
-  selectValue(screen.getByRole('combobox', { name: 'Content type' }), 'controller-profile');
+  selectValue(screen.getByRole('combobox', { name: 'Category' }), 'controller-profile');
   expect(screen.getByRole('heading', { name: 'Controller config' })).toBeTruthy();
   selectValue(screen.getByRole('combobox', { name: 'Game' }), 'example-game');
   expect(screen.queryByRole('heading', { name: 'Controller config' })).toBeNull();

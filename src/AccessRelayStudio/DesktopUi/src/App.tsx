@@ -21,7 +21,7 @@ const VisionPage = workspaceModule({ default: GameplayPage }, 'Capture');
 const TrainingJobsPanel = workspaceModule(() => import('./pages/TrainingJobsPanel').then(module => module.TrainingJobsPanel), 'Model Training');
 const LibraryPage = workspaceModule(() => import('./pages/LibraryPage').then(module => module.LibraryPage), 'Library');
 const PluginsPage = workspaceModule(() => import('./pages/PluginsPage').then(module => module.PluginsPage), 'Plugins');
-const MarketplacePage = workspaceModule(() => import('./pages/MarketplacePage').then(module => module.MarketplaceWorkspace), 'Marketplace');
+const MarketplacePage = workspaceModule(() => import('./pages/MarketplacePage').then(module => module.MarketplacePage), 'Marketplace');
 const GameAddonPage = workspaceModule(() => import('./pages/GameAddonPage').then(module => module.GameAddonPage), 'Game Plugin');
 
 type Page = 'dashboard' | 'controller' | 'vision' | 'training' | 'voice' | 'library' | 'plugins' | 'marketplace' | 'gameAddon' | 'settings';
@@ -127,9 +127,9 @@ export function App() {
     preloadPage(next);
     if (hasUnsavedChanges()) setPendingPage({ page: next }); else setPage(next);
   }, [page]);
-  const [marketplaceTab, setMarketplaceTab] = useState<'addons' | 'models'>('addons');
-  const openModels = () => { setMarketplaceTab('models'); navigate('marketplace'); };
-  useEffect(() => { if (page !== 'marketplace') setMarketplaceTab('addons'); }, [page]);
+  const [marketplaceCategory, setMarketplaceCategory] = useState<'all' | 'voice-models'>('all');
+  const openModels = () => { setMarketplaceCategory('voice-models'); navigate('marketplace'); };
+  useEffect(() => { if (page !== 'marketplace') setMarketplaceCategory('all'); }, [page]);
   useEffect(() => {
     if (page !== 'gameAddon') setLastMainPage(page);
   }, [page]);
@@ -472,7 +472,7 @@ export function App() {
           openControllerPacks={() => navigate('controller')}
           openMarketplace={() => navigate('marketplace')} />}
         {page === 'marketplace' && <MarketplacePage state={state.marketplace || {}} installedPlugins={state.vision?.plugins || []} gameDescriptors={state.gamePlugins || []} command={marketplaceCommand}
-          initialTab={marketplaceTab} modelCommand={modelCommand} openVoice={() => navigate('voice')}
+          initialCategory={marketplaceCategory} modelCommand={modelCommand} openVoice={() => navigate('voice')}
           openGameAddon={addon => openPluginTab(addon)}
           openTraining={async pluginId => {
             if (state.vision?.selectedPluginId !== pluginId) await visionCommand('pluginSelect', { id: pluginId });

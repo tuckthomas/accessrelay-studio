@@ -136,7 +136,7 @@ export function VoiceClipModal({
           <Button disabled={blocked || !musicRemovalAvailable || selectionMs < 1000 || selectionMs > 300_000} onClick={onClean}>
             <Icon name="waves" size={17} />Remove background music
           </Button>
-          {!musicRemovalAvailable && <p className="field-hint">Install the optional speech-cleanup model to remove background music.</p>}
+          {!musicRemovalAvailable && <p className="field-hint">To remove background music, get MRX music removal from the voice models in Marketplace.</p>}
           {clip.hasCleaned && (
             <Toggle
               label="Use cleaned speech"

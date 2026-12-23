@@ -168,6 +168,39 @@ export function Card({ title, description, actions, children, className = '' }:
       {description && <p className="subtle">{description}</p>}</div>{actions}</div>}{children}
   </section>;
 }
+/** One thing in Marketplace or Plugins: a game, add-on, script, controller pack or voice model. */
+export function MarketplaceCard({ title, icon, cover, badge, actions, children, ...details }: {
+  title: string; icon?: string; cover?: ReactNode; badge?: ReactNode; actions?: ReactNode; children?: ReactNode;
+} & Omit<Parameters<typeof MarketplaceDetails>[0], 'title' | 'actions'>) {
+  return <Card className="marketplace-card">
+    {cover && <div className="marketplace-card-cover">{cover}</div>}
+    <div className="marketplace-card-body">
+      <div className="marketplace-card-head">
+        {icon && <Icon name={icon} size={20} />}
+        <h3>{title}</h3>
+        {badge}
+      </div>
+      {children ?? <MarketplaceDetails {...details} />}
+      {actions && <div className="marketplace-card-actions">{actions}</div>}
+    </div>
+  </Card>;
+}
+/** The text of a Marketplace card. A card that holds several packages uses one for each. */
+export function MarketplaceDetails({ title, description, meta, source, status, actions }: {
+  title?: string; description?: ReactNode; meta?: ReactNode; source?: { label?: string; open: () => void }; status?: ReactNode; actions?: ReactNode;
+}) {
+  return <div className="marketplace-card-details">
+    {title && <h4>{title}</h4>}
+    {description && <p className="subtle marketplace-card-description">{description}</p>}
+    {(meta || source) && <div className="marketplace-card-meta">
+      <span className="subtle">{meta}</span>
+      {source && <Button variant="ghost" className="marketplace-card-source" aria-label={source.label} onClick={source.open}>
+        Source<Icon name="arrowUpRight" size={15} /></Button>}
+    </div>}
+    {status}
+    {actions}
+  </div>;
+}
 function InfoTip({ info, title }: { info: ReactNode; title?: string }) {
   const [open, setOpen] = useState(false);
   const tipId = useId();

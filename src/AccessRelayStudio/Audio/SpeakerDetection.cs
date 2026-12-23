@@ -36,8 +36,19 @@ internal sealed class SpeakerDetection
         _host = host ?? Path.Combine(AppContext.BaseDirectory, "SpeakerHost", "AccessRelay.SpeakerHost.exe");
     }
 
-    internal static int DownloadMegabytes => (int)Math.Ceiling(Files.Sum(file => file.Bytes) / 1_000_000d);
+    internal static long DownloadBytes => Files.Sum(file => file.Bytes);
     internal bool IsInstalled => Files.All(file => new FileInfo(Path.Combine(_models, file.Name)) is { Exists: true } info && info.Length == file.Bytes);
+
+    internal bool HasFiles => Files.Any(file => File.Exists(Path.Combine(_models, file.Name)));
+
+    internal void Remove()
+    {
+        foreach (var file in Files)
+        {
+            string path = Path.Combine(_models, file.Name);
+            if (File.Exists(path)) File.Delete(path);
+        }
+    }
 
     internal async Task InstallAsync(HttpClient http, Action<int> progress, CancellationToken cancellation)
     {
@@ -82,7 +93,7 @@ internal sealed class SpeakerDetection
 
     internal async Task<SpeakerTurn[]> FindAsync(float[] samples, Action<int> progress, CancellationToken cancellation)
     {
-        if (!IsInstalled) throw new InvalidOperationException("Download speaker detection first.");
+        if (!IsInstalled) throw new InvalidOperationException("Get speaker detection in Marketplace first.");
         if (!File.Exists(_host)) throw new InvalidOperationException("Speaker detection is missing from this copy of Studio. Reinstall Studio.");
         if (samples.Length < SampleRate || samples.Length > (MaxMinutes + 2) * 60 * SampleRate)
             throw new InvalidDataException($"Add between one second and {MaxMinutes} minutes of recordings.");

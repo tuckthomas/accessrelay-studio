@@ -1,6 +1,8 @@
-import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { getGameMeta } from '../games';
-import { Button, Card, Checkbox, EmptyState, Field, Icon, Input, Notice, SectionHeader, Select, SelectOption, Tabs } from '../ui';
+import {
+  Badge, Button, Card, Checkbox, EmptyState, Field, Icon, Input, MarketplaceCard, MarketplaceDetails, Notice, SectionHeader, Select, SelectOption,
+} from '../ui';
 import { ModelsPanel } from './ModelsPanel';
 
 type Entry = {
@@ -30,23 +32,10 @@ const filterKinds: Record<Entry['kind'], string> = {
   'training-plugin': 'Vision add-ons',
 };
 
+const VOICE_MODELS = 'voice-models';
+
 const offerKey = (entry: Entry) => [entry.id, entry.version, entry.manifestSha256].join('@');
 const selection = ({ id, version, manifestSha256 }: Entry) => ({ id, version, manifestSha256 });
-
-/** Marketplace opens on games and add-ons. AI models have their own tab. */
-export function MarketplaceWorkspace({ initialTab = 'addons', modelCommand, openVoice, ...page }:
-  Omit<ComponentProps<typeof MarketplacePage>, 'tabs'> & {
-    initialTab?: 'addons' | 'models'; modelCommand: (action: string, args?: any) => Promise<any>; openVoice?: () => void;
-  }) {
-  const [tab, setTab] = useState<string>(initialTab);
-  const tabs = <Tabs ariaLabel="Marketplace sections" value={tab} onChange={setTab}
-    items={[{ id: 'addons', label: 'Games & add-ons' }, { id: 'models', label: 'AI models' }]} />;
-  return tab === 'models' ? <div className="page-stack">
-    <SectionHeader title="Marketplace" description="AI models that run on this PC." />
-    {tabs}
-    <ModelsPanel command={modelCommand} openVoice={openVoice} />
-  </div> : <MarketplacePage {...page} tabs={tabs} />;
-}
 
 export function MarketplacePage({
   state,
@@ -55,7 +44,9 @@ export function MarketplacePage({
   command,
   openGameAddon,
   openTraining,
-  tabs,
+  initialCategory = 'all',
+  modelCommand,
+  openVoice,
 }: {
   state: any;
   installedPlugins?: { id: string; name?: string }[];
@@ -63,11 +54,14 @@ export function MarketplacePage({
   command: (action: string, args?: any) => Promise<any>;
   openGameAddon?: (addon: { gameId: string; pluginId: string; title: string; coverUrl?: string | null }) => Promise<any>;
   openTraining?: (pluginId: string) => Promise<any>;
-  tabs?: ReactNode;
+  initialCategory?: 'all' | typeof VOICE_MODELS;
+  modelCommand?: (action: string, args?: any) => Promise<any>;
+  openVoice?: () => void;
 }) {
   const [catalog, setCatalog] = useState(state);
   const [query, setQuery] = useState('');
-  const [kind, setKind] = useState('all');
+  const [kind, setKind] = useState<string>(initialCategory);
+  const [modelMatches, setModelMatches] = useState(0);
   const [game, setGame] = useState('all');
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
@@ -180,6 +174,12 @@ export function MarketplacePage({
       .toLowerCase()
       .includes(query.toLowerCase()));
 
+  // Voice models belong to no game.
+  const showModels = !!modelCommand && (kind === VOICE_MODELS || kind === 'all' && game === 'all');
+  const version = (entry: Entry) => 'v' + (entry.installed && entry.installedVersion || entry.version);
+  const badge = (items: Entry[]) => items.some(entry => entry.updateAvailable) ? <Badge tone="warning">Update available</Badge>
+    : items.every(entry => entry.installed) ? <Badge tone="success">Installed</Badge> : undefined;
+
   const gameGroups: { gameId: string; entries: Entry[] }[] = [];
   const groupIndex = new Map<string, number>();
   const generalEntries: Entry[] = [];
@@ -212,13 +212,12 @@ export function MarketplacePage({
   return <div className="page-stack">
     <SectionHeader
       title="Marketplace"
-      description="Game-specific workspaces, vision plugins, and controller packs."
+      description="Game add-ons, scripts, controller packs and voice models."
       actions={<>
         <Button disabled={!!busy} onClick={() => void run('refresh')}><Icon name="refresh" size={17} />Refresh</Button>
         <Button onClick={() => openSource()}><Icon name="code" size={17} />Community repository</Button>
       </>}
     />
-    {tabs}
 
     {catalog?.retryPending && <Notice tone="warning">Studio will check again when it’s idle. You can also choose Refresh.</Notice>}
     {singleUpdate && <Card title={singleUpdate.name + ' update'} description={'Installed ' + singleUpdate.installedVersion + ' · Available ' + singleUpdate.version}>
@@ -258,22 +257,23 @@ export function MarketplacePage({
     </Card>}
     {progress && <Notice>{progress}</Notice>}
 
-    <div className="marketplace-filters">
+    <div className={'marketplace-filters' + (kind === VOICE_MODELS ? ' without-game' : '')}>
       <Field label="Search">
         <Input type="search" placeholder="Search Marketplace" value={query} onChange={event => setQuery(event.target.value)} />
       </Field>
-      <Field label="Content type">
-        <Select value={kind} onValueChange={setKind}>
-          <SelectOption value="all">All types</SelectOption>
+      <Field label="Category">
+        <Select value={kind} onValueChange={value => { setKind(value); if (value === VOICE_MODELS) setGame('all'); }}>
+          <SelectOption value="all">All categories</SelectOption>
           {Object.entries(filterKinds).map(([id, label]) => <SelectOption key={id} value={id}>{label}</SelectOption>)}
+          {modelCommand && <SelectOption value={VOICE_MODELS}>Voice models</SelectOption>}
         </Select>
       </Field>
-      <Field label="Game">
+      {kind !== VOICE_MODELS && <Field label="Game">
         <Select value={game} onValueChange={setGame}>
           <SelectOption value="all">All games</SelectOption>
           {availableGames.map(id => <SelectOption key={id} value={id}>{getGameMeta(id, installedPlugins.find(plugin => plugin.id === id)?.name).title}</SelectOption>)}
         </Select>
-      </Field>
+      </Field>}
     </div>
 
     {error && <Notice tone="danger">{error}</Notice>}
@@ -284,7 +284,9 @@ export function MarketplacePage({
     ) : entries.length ? (
       <>
         {gameGroups.length > 0 && (
-          <section className="addons-games-grid" aria-label="Games">
+          <section className="page-stack" aria-label="Games">
+            <h2>Games</h2>
+            <div className="marketplace-grid">
             {gameGroups.map(group => {
               const primaryEntry = group.entries.find(e => e.kind === 'training-plugin' || e.kind === 'plugin') || group.entries[0];
               const single = group.entries.length === 1;
@@ -296,76 +298,31 @@ export function MarketplacePage({
               const trainingEntry = group.entries.find(e => e.installed && e.trainingPluginId);
               const canOpen = Boolean(interactivePluginId && openGameAddon);
 
-              return (
-                <Card key={group.gameId} className="game-addon-card">
-                  <div className="game-addon-card-cover">
-                    {coverUrl
-                      ? <img src={coverUrl} alt={`${meta.title} cover art`} />
-                      : <div className="game-cover-fallback" style={{ ['--game-accent' as any]: meta.accent }} />}
-                    <div className="game-addon-card-overlay">
-                      <h2>{meta.title}</h2>
-                    </div>
-                  </div>
-                  <div className="game-addon-packages">
-                    {group.entries.map(entry => {
-                      const metaLine = [
-                        !entry.localOnly && entry.author,
-                        entry.installed ? `Installed ${entry.installedVersion || entry.version}` : `v${entry.version}`,
-                      ].filter(Boolean).join(' · ');
-                      return (
-                        <div key={entry.id + entry.version} className="game-addon-package">
-                          {(!single || entry.name !== meta.title) && <h3>{entry.name}</h3>}
-                          <p className="subtle game-addon-package-desc">{entry.description}</p>
-                          <div className="game-addon-meta-row">
-                            <span className="subtle game-addon-package-meta">{metaLine}</span>
-                            {!entry.localOnly && (
-                              <Button variant="ghost" className="game-addon-source-btn" onClick={() => openSource(entry)}>
-                                Source<Icon name="arrowUpRight" size={15} />
-                              </Button>
-                            )}
-                          </div>
-                          {!single && !entry.installed && (
-                            <Button
-                              variant="primary"
-                              disabled={!!busy}
-                              busy={busy === entry.id}
-                              onClick={() => void run('install', selection(entry))}
-                            >
-                              <Icon name="download" size={16} />Install
-                            </Button>
-                          )}
-                        </div>
-                      );
-                    })}
-                  </div>
-                  {(canOpen || (trainingEntry && openTraining) || (single && primaryEntry && !primaryEntry.installed)) && (
-                    <div className="game-addon-card-footer">
-                      {canOpen && (
-                        <Button variant="primary" disabled={!!busy && busy !== 'refresh'} busy={busy === `open:${group.gameId}`}
-                          onClick={() => void launchGame(group.gameId, interactivePluginId!, meta.title, coverUrl)}>
-                          <Icon name="play" size={17} />Open {meta.title}
-                        </Button>
-                      )}
-                      {trainingEntry && openTraining && (
-                        <Button disabled={!!busy} busy={busy === trainingEntry.id + ':training'} onClick={() => void launchTraining(trainingEntry)}>
-                          <Icon name="book" size={17} />Open training
-                        </Button>
-                      )}
-                      {single && primaryEntry && !primaryEntry.installed && (
-                        <Button
-                          variant="primary"
-                          disabled={!!busy}
-                          busy={busy === primaryEntry.id}
-                          onClick={() => void run('install', selection(primaryEntry))}
-                        >
-                          <Icon name="download" size={16} />Install
-                        </Button>
-                      )}
-                    </div>
-                  )}
-                </Card>
-              );
+              const item = (entry: Entry) => ({
+                description: entry.description,
+                meta: [!entry.localOnly && entry.author, version(entry)].filter(Boolean).join(' · '),
+                source: entry.localOnly ? undefined : { open: () => openSource(entry) },
+              });
+              const install = (entry: Entry) => <Button variant="primary" disabled={!!busy} busy={busy === entry.id}
+                onClick={() => void run('install', selection(entry))}><Icon name="download" size={17} />Install</Button>;
+              const actions = <>
+                {canOpen && <Button variant="primary" disabled={!!busy && busy !== 'refresh'} busy={busy === `open:${group.gameId}`}
+                  onClick={() => void launchGame(group.gameId, interactivePluginId!, meta.title, coverUrl)}>
+                  <Icon name="play" size={17} />Open {meta.title}</Button>}
+                {trainingEntry && openTraining && <Button disabled={!!busy} busy={busy === trainingEntry.id + ':training'}
+                  onClick={() => void launchTraining(trainingEntry)}><Icon name="book" size={17} />Open training</Button>}
+                {single && !primaryEntry.installed && install(primaryEntry)}
+              </>;
+              return <MarketplaceCard key={group.gameId} title={meta.title} badge={badge(group.entries)}
+                cover={coverUrl ? <img src={coverUrl} alt={`${meta.title} cover art`} />
+                  : <div className="game-cover-fallback" style={{ ['--game-accent' as any]: meta.accent }} />}
+                actions={canOpen || (trainingEntry && openTraining) || (single && !primaryEntry.installed) ? actions : undefined}>
+                {group.entries.map(entry => <MarketplaceDetails key={entry.id + entry.version} {...item(entry)}
+                  title={!single || entry.name !== meta.title ? entry.name : undefined}
+                  actions={!single && !entry.installed ? install(entry) : undefined} />)}
+              </MarketplaceCard>;
             })}
+            </div>
           </section>
         )}
 
@@ -374,45 +331,21 @@ export function MarketplacePage({
             <h2>Scripts &amp; general add-ons</h2>
             <div className="marketplace-grid">
               {generalEntries.map(entry => (
-                <Card key={entry.id + entry.version} className="marketplace-item">
-                  <div className="marketplace-item-head">
-                    <Icon name={entry.kind === 'script' ? 'code' : entry.kind === 'training-plugin' ? 'book' : 'gamepad'} size={20} />
-                    <h3 className="marketplace-item-title">{entry.name}</h3>
-                  </div>
-                  <p className="subtle marketplace-item-description">{entry.description}</p>
-                  <div className="marketplace-item-meta">
-                    <p className="subtle">{[
-                      entry.author,
-                      entry.installed ? `Installed ${entry.installedVersion || entry.version}` : `v${entry.version}`,
-                    ].filter(Boolean).join(' · ')}</p>
-                  </div>
-                  <div className="marketplace-item-actions">
-                    {entry.installed && entry.trainingPluginId && openTraining ? (
-                      <Button variant="primary" disabled={!!busy} busy={busy === entry.id + ':training'} onClick={() => void launchTraining(entry)}>
-                        <Icon name="book" size={17} />Open training
-                      </Button>
-                    ) : (
-                      <Button
-                        variant="primary"
-                        disabled={!!busy || entry.installed}
-                        busy={busy === entry.id}
-                        onClick={() => void run('install', selection(entry))}
-                      >
-                        <Icon name={entry.installed ? 'check' : 'download'} size={17} />
-                        {entry.installed ? 'Installed' : 'Install'}
-                      </Button>
-                    )}
-                    <Button variant="ghost" onClick={() => openSource(entry)}>
-                      Source<Icon name="arrowUpRight" size={15} />
-                    </Button>
-                  </div>
-                </Card>
+                <MarketplaceCard key={entry.id + entry.version} title={entry.name} badge={badge([entry])}
+                  icon={entry.kind === 'script' ? 'code' : entry.kind === 'training-plugin' ? 'book' : 'gamepad'}
+                  description={entry.description} meta={[entry.author, version(entry)].filter(Boolean).join(' · ')}
+                  source={{ open: () => openSource(entry) }}
+                  actions={entry.installed && entry.trainingPluginId && openTraining
+                    ? <Button variant="primary" disabled={!!busy} busy={busy === entry.id + ':training'} onClick={() => void launchTraining(entry)}>
+                      <Icon name="book" size={17} />Open training</Button>
+                    : !entry.installed && <Button variant="primary" disabled={!!busy} busy={busy === entry.id}
+                      onClick={() => void run('install', selection(entry))}><Icon name="download" size={17} />Install</Button>} />
               ))}
             </div>
           </section>
         )}
       </>
-    ) : (
+    ) : kind !== VOICE_MODELS && !(showModels && modelMatches) && (
       <EmptyState
         headingLevel={2}
         icon="store"
@@ -420,5 +353,8 @@ export function MarketplacePage({
         description={query || kind !== 'all' || game !== 'all' ? 'Change the search or filters.' : 'Use the community repository to contribute a package.'}
       />
     )}
+
+    {showModels && <ModelsPanel command={modelCommand} openVoice={openVoice} query={query} full={kind === VOICE_MODELS}
+      onMatches={setModelMatches} openAll={() => { setKind(VOICE_MODELS); setQuery(''); }} />}
   </div>;
 }

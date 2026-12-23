@@ -15,14 +15,14 @@ const pieces = [
   { id: 1, recording: 0, startMs: 5000, durationMs: 9000, speaker: 7, clarity: 18 },
   { id: 2, recording: 1, startMs: 2000, durationMs: 8000, speaker: 7, clarity: 34 },
 ];
-const base: VoiceDataset = { detectionInstalled: true, downloadMegabytes: 36, maxMinutes: 60, referenceMs: 30_000,
+const base: VoiceDataset = { detectionInstalled: true, maxMinutes: 60, referenceMs: 30_000,
   trainingMs: 600_000, maxTrainingMs: 1_800_000, recordings, pieces: null };
 
 function show(dataset: Partial<VoiceDataset> = {}, run = vi.fn().mockResolvedValue({ id: 'new' }), status: any = {}) {
-  const onSaved = vi.fn(), onCancel = vi.fn();
+  const onSaved = vi.fn(), onCancel = vi.fn(), openModels = vi.fn();
   render(<VoiceRecordingsModal open onClose={() => {}} onSaved={onSaved} dataset={{ ...base, ...dataset }} status={status}
-    error="" busy="" blocked={!!status.busy} run={run} onCancel={onCancel} />);
-  return { run, onSaved, onCancel };
+    error="" busy="" blocked={!!status.busy} run={run} onCancel={onCancel} openModels={openModels} />);
+  return { run, onSaved, onCancel, openModels };
 }
 const button = (name: string | RegExp) => screen.getByRole('button', { name }) as HTMLButtonElement;
 
@@ -34,13 +34,14 @@ describe('building a voice from recordings', () => {
     expect(run).toHaveBeenCalledExactlyOnceWith('datasetAdd');
   });
 
-  it('asks before downloading the detector, and works without it for one person', () => {
-    const { run } = show({ detectionInstalled: false });
+  it('sends people to Marketplace for the detector, and works without it for one person', () => {
+    const { run, openModels } = show({ detectionInstalled: false });
     expect(button('Find speakers').disabled).toBe(true);
-    fireEvent.click(button('Download'));
-    expect(run).toHaveBeenCalledExactlyOnceWith('datasetInstall');
+    fireEvent.click(button('Get speaker detection in Marketplace'));
+    expect(openModels).toHaveBeenCalledOnce();
+    expect(run).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('checkbox', { name: 'Only one person talks in these recordings' }));
-    expect(screen.queryByRole('button', { name: 'Download' })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Marketplace/ })).toBeNull();
     fireEvent.click(button('Find clean speech'));
     expect(run).toHaveBeenLastCalledWith('datasetAnalyze', { singleSpeaker: true });
   });

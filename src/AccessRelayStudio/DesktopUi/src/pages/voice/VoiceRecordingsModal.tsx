@@ -5,7 +5,7 @@ import { Badge, Button, Checkbox, Disclosure, EmptyState, Field, Icon, Input, Me
 interface Piece { id: number; recording: number; startMs: number; durationMs: number; speaker: number; clarity: number }
 interface Recording { id: string; name: string; durationMs: number }
 export interface VoiceDataset {
-  detectionInstalled: boolean; downloadMegabytes: number; maxMinutes: number;
+  detectionInstalled: boolean; maxMinutes: number;
   referenceMs: number; trainingMs: number; maxTrainingMs: number;
   recordings: Recording[]; pieces?: Piece[] | null;
 }
@@ -16,7 +16,7 @@ export const speechTime = (ms: number) => ms < 60_000 ? `${(ms / 1000).toFixed(m
 const total = (pieces: Piece[]) => pieces.reduce((sum, piece) => sum + piece.durationMs, 0);
 const clearest = (pieces: Piece[]) => pieces.reduce((best, piece) => piece.clarity > best.clarity ? piece : best);
 
-export function VoiceRecordingsModal({ open, onClose, onSaved, dataset, links, status, error, busy, blocked, run, onCancel }: {
+export function VoiceRecordingsModal({ open, onClose, onSaved, dataset, links, status, error, busy, blocked, run, onCancel, openModels }: {
   open: boolean;
   onClose: () => void;
   onSaved: () => void;
@@ -28,6 +28,7 @@ export function VoiceRecordingsModal({ open, onClose, onSaved, dataset, links, s
   blocked: boolean;
   run: (action: string, args?: any) => Promise<any>;
   onCancel: () => void;
+  openModels?: () => void;
 }) {
   const { recordings, detectionInstalled } = dataset;
   const pieces = dataset.pieces || undefined;
@@ -124,9 +125,9 @@ export function VoiceRecordingsModal({ open, onClose, onSaved, dataset, links, s
           <Toggle label="Only one person talks in these recordings" description="Skips telling voices apart and just finds the clean speech."
             checked={singleSpeaker} disabled={blocked} onChange={setSingleSpeaker} />
           {needsDownload && (
-            <Notice title="Speaker detection needs a one-time download">
-              <p>It is {dataset.downloadMegabytes} MB and runs on this PC, so your recordings are never uploaded.</p>
-              <Button className="voice-dataset-download" busy={busy === 'datasetInstall'} disabled={blocked} onClick={() => void run('datasetInstall')}><Icon name="download" size={17} />Download</Button>
+            <Notice title="Telling people apart needs speaker detection">
+              <p>Get it from the voice models in Marketplace. It runs on this PC, and your recordings stay here while you do.</p>
+              {openModels && <Button className="voice-dataset-download" disabled={blocked} onClick={openModels}><Icon name="store" size={17} />Get speaker detection in Marketplace</Button>}
             </Notice>
           )}
         </>}

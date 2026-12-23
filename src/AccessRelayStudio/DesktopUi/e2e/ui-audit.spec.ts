@@ -452,11 +452,11 @@ test('audits mixed Dashboard Controls states and populated Marketplace cards', a
       const main = document.querySelector('main.app-main')!;
       const text = main.textContent ?? '';
       const detailsCount = main.querySelectorAll('details').length;
-      const metaRow = main.querySelector('.game-addon-meta-row');
-      const metaText = metaRow?.querySelector('.game-addon-package-meta');
-      const sourceBtn = metaRow?.querySelector('.game-addon-source-btn');
-      const card = main.querySelector('.game-addon-card');
-      const footer = main.querySelector('.game-addon-card-footer');
+      const metaRow = main.querySelector('.marketplace-card-meta');
+      const metaText = metaRow?.querySelector('span');
+      const sourceBtn = metaRow?.querySelector('.marketplace-card-source');
+      const card = main.querySelector('.marketplace-card');
+      const footer = main.querySelector('.marketplace-card-actions');
       const midY = (el: Element | null | undefined) => {
         if (!el) return null;
         const r = el.getBoundingClientRect();
@@ -486,7 +486,7 @@ test('audits mixed Dashboard Controls states and populated Marketplace cards', a
   expect(errors).toEqual([]);
 });
 
-test('audits the AI models tab at desktop and narrow widths', async ({ page }) => {
+test('audits the voice models category at desktop and narrow widths', async ({ page }) => {
   await page.goto('/');
   await waitPageReady(page);
   for (const theme of ['light', 'dark'] as const) {
@@ -494,10 +494,12 @@ test('audits the AI models tab at desktop and narrow widths', async ({ page }) =
     for (const width of [1440, 760]) {
       await page.setViewportSize({ width, height: 930 });
       await page.getByRole('button', { name: 'Marketplace', exact: true }).click();
-      await page.getByRole('tab', { name: 'AI models' }).click();
+      await page.getByRole('heading', { name: 'Example voice (4-bit)' }).waitFor();
+      if (process.env.MODEL_SHOTS) await page.screenshot({ path: `${process.env.MODEL_SHOTS}/all-${theme}-${width}.png`, fullPage: true });
+      await page.getByRole('button', { name: 'Find more voice models' }).click();
       await page.getByRole('button', { name: 'Check files in example/meanvc2-voices' }).waitFor();
       await waitPageReady(page);
-      await auditCurrentView(page, `${theme}:Marketplace:models:${width}`);
+      await auditCurrentView(page, `${theme}:Marketplace:voice-models:${width}`);
       if (process.env.MODEL_SHOTS) await page.screenshot({ path: `${process.env.MODEL_SHOTS}/${theme}-${width}.png`, fullPage: true });
     }
   }

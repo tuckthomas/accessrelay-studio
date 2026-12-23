@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import {
   ActionMenu, ActionMenuItem, Badge, Button, Card, Checkbox, DataTable, DirtyFormFooter,
-  Disclosure, EmptyState, Field, Icon, Input, KeyValueList, ListRow, Meter, MetricGrid,
+  Disclosure, EmptyState, Field, Icon, Input, KeyValueList, ListRow, MarketplaceCard, MarketplaceDetails, Meter, MetricGrid,
   MetricTile, Modal, NavItem, Notice, OnOffButton, ProfilePicker, SectionHeader, Select, SelectGroup, SelectOption,
   SelectableCard, Slider, StatusText, Tabs, Textarea, Toast, Toggle,
 } from './ui';
@@ -210,6 +210,18 @@ export function DesignGallery() {
           </div>}
 
           {tab === 'containers' && <div className="page-stack">
+            <div className="marketplace-grid">
+              <MarketplaceCard title="Marketplace card" icon="mic" badge={<Badge tone="success">Installed</Badge>}
+                description="Games, add-ons, scripts, controller packs and voice models all use this card."
+                meta="Live voice · 327 MB · MIT" source={{ open: () => {} }}
+                status={<StatusText tone="success">Needs about 0.7 GB of your 12 GB of video memory.</StatusText>}
+                actions={<Button><Icon name="trash" size={17} />Remove</Button>} />
+              <MarketplaceCard title="Card with several packages" cover={<div className="game-cover-fallback" />}
+                actions={<Button variant="primary"><Icon name="play" size={17} />Open</Button>}>
+                <MarketplaceDetails title="First package" description="Each package has its own details." meta="v1.0.0" source={{ open: () => {} }} />
+                <MarketplaceDetails title="Second package" description="A line separates them." meta="v1.2.0" source={{ open: () => {} }} />
+              </MarketplaceCard>
+            </div>
             <Card title="Selectable cards, list rows, and disclosure">
               <div className="stack">
                 <div className="form-grid" role="radiogroup" aria-label="Sample capture route">

@@ -1,5 +1,6 @@
 using System.Text.Json;
 using AccessRelayStudio.Audio;
+using AccessRelayStudio.Core;
 using Microsoft.Windows.Storage.Pickers;
 
 namespace AccessRelayStudio.Desktop;
@@ -17,9 +18,12 @@ internal sealed partial class DesktopVoiceService
     private VoiceTrimPreview? _datasetPreview;
     private int? _datasetPiece;
 
+    /// <summary>Downloads for this page that Marketplace lists with the voice models.</summary>
+    internal IVoiceModelPackage[] ModelPackages() => [new SpeakerDetectionPackage(_detection, DownloadHttp)];
+
     private object DatasetState() => new
     {
-        detectionInstalled = _detection.IsInstalled, downloadMegabytes = SpeakerDetection.DownloadMegabytes,
+        detectionInstalled = _detection.IsInstalled,
         maxMinutes = SpeakerDetection.MaxMinutes, referenceMs = 30_000,
         trainingMs = RecommendedTrainingMs, maxTrainingMs = VoiceProfiles.MaxTrainingMinutes * 60_000,
         recordings = _recordings.Select(item => new { item.Id, item.Name, item.DurationMs }),
@@ -50,10 +54,6 @@ internal sealed partial class DesktopVoiceService
                 }
                 return null;
             case "datasetClear": ClearRecordings(); return null;
-            case "datasetInstall":
-                await RunAsync("download", "Downloading speaker detection…", token => _detection.InstallAsync(DownloadHttp,
-                    percent => _message = $"Downloading speaker detection… {percent}%", token));
-                _message = "Speaker detection is ready."; return null;
             case "datasetAnalyze": await AnalyzeAsync(args.Flag("singleSpeaker")); return null;
             case "datasetPlay":
                 var piece = Pieces.FirstOrDefault(item => item.Id == args.Number("piece", -1)) ?? throw new InvalidDataException("Choose a piece of speech to play.");

@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
-import { MarketplaceWorkspace } from './MarketplacePage';
+import { MarketplacePage } from './MarketplacePage';
 import { ModelsPanel } from './ModelsPanel';
 
 const good = { level: 'good', reason: 'Fits this GPU.' };
@@ -56,8 +56,9 @@ it('follows a download, allows cancelling and stops asking when it ends', async 
 it('separates models Studio may run and installs only a checked file', async () => {
   const command = host();
   render(<ModelsPanel command={command} />);
-  const list = within(await screen.findByRole('list'));
-  expect(list.getAllByRole('heading').map(item => item.textContent)).toEqual(['maker/meanvc2', 'other/tts']);
+  await screen.findByRole('heading', { name: 'maker/meanvc2' });
+  const found = within(screen.getByRole('region', { name: 'Find more voice models' }));
+  expect(found.getAllByRole('heading', { level: 3 }).map(item => item.textContent)).toEqual(['maker/meanvc2', 'other/tts']);
   expect(screen.getByText('Studio can’t run this yet')).toBeTruthy();
   expect(screen.queryByRole('button', { name: 'Check files in other/tts' })).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'Check files in maker/meanvc2' }));
@@ -80,13 +81,34 @@ it('keeps installed models usable when Hugging Face is unreachable, and confirms
   await waitFor(() => expect(command).toHaveBeenCalledWith('remove', { id: 'ready' }));
 });
 
-it('opens Marketplace on games and add-ons, with models one tab away', async () => {
-  const command = host();
-  render(<MarketplaceWorkspace state={{ loaded: true, entries: [] }} command={vi.fn()} modelCommand={command} />);
-  expect(screen.getByRole('tab', { name: 'Games & add-ons' }).getAttribute('aria-selected')).toBe('true');
-  expect(command).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByRole('tab', { name: 'AI models' }));
+it('lists voice models as a Marketplace category and searches websites only there', async () => {
+  const command = host(), entry = { id: 'pulse', name: 'Pulse script', description: 'A script', author: 'Maker', version: '1.0.0', kind: 'script', license: '', tags: [], installed: false };
+  render(<MarketplacePage state={{ loaded: true, entries: [entry] }} command={vi.fn()} modelCommand={command} />);
   await screen.findByRole('button', { name: 'Install Small voice' });
+  expect(screen.getByRole('heading', { name: 'Pulse script' })).toBeTruthy();
+  expect(command.mock.calls.map(call => call[0])).toEqual(['load']);
+  const search = screen.getByRole('searchbox', { name: 'Search' });
+  fireEvent.change(search, { target: { value: 'large' } });
+  expect(screen.queryByRole('heading', { name: 'Small voice' })).toBeNull();
+  expect(screen.getByRole('heading', { name: 'Large voice' })).toBeTruthy();
+  expect(screen.queryByText('No matching add-ons')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Find more voice models' }));
+  await screen.findByRole('heading', { name: 'maker/meanvc2' });
+  expect(screen.queryByRole('heading', { name: 'Pulse script' })).toBeNull();
+  expect(screen.queryByRole('combobox', { name: 'Game' })).toBeNull();
+  expect(screen.getByRole('button', { name: 'Install Small voice' })).toBeTruthy();
+});
+
+it('shows other voice downloads beside the models, with their own source and setup progress', async () => {
+  const extra = { id: 'extra', name: 'Extra', purpose: 'Voice training', license: 'MIT', bytes: 2 ** 30, installedBytes: 3 * 2 ** 30, packaged: true, installed: false, removable: true, testable: false, fit: good };
+  const command = host({ load: { ...loaded, models: [extra], job: { id: 'extra', name: 'Extra', stage: 'setup', bytes: 0, total: 0, running: true } } });
+  render(<ModelsPanel command={command} />);
+  await screen.findByText('Voice training · 1 GB (3 GB installed) · MIT');
+  expect(screen.getByRole('heading', { name: 'Setting up Extra' })).toBeTruthy();
+  expect(screen.queryByRole('meter')).toBeNull();
+  expect(screen.getByRole('button', { name: 'Remove Extra' })).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Source of Extra' }));
+  await waitFor(() => expect(command).toHaveBeenCalledWith('sourceOpen', { id: 'extra' }));
 });
 
 it('searches, checks and installs from ModelScope once it is chosen', async () => {

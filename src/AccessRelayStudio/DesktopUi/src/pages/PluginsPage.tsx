@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { getGameMeta } from '../games';
-import { Badge, Button, Card, EmptyState, Icon, Notice, SectionHeader } from '../ui';
+import { Badge, Button, EmptyState, Icon, MarketplaceCard, MarketplaceDetails, Notice, SectionHeader } from '../ui';
 
 type MarketplaceEntry = {
   id: string;
@@ -142,7 +142,9 @@ export function PluginsPage({
     {hasAny ? (
       <>
         {gameGroups.length > 0 && (
-          <section className="addons-games-grid" aria-label="Installed game plugins">
+          <section className="page-stack" aria-label="Installed game plugins">
+            <h2>Games</h2>
+            <div className="marketplace-grid">
             {gameGroups.map(group => {
               const primaryEntry = group.entries.find(e => e.kind === 'training-plugin' || e.kind === 'plugin') || group.entries[0];
               const single = group.entries.length === 1;
@@ -155,51 +157,27 @@ export function PluginsPage({
               const hasUpdate = group.entries.some(e => e.updateAvailable);
               const isRunning = !!runningPluginId && runningPluginId === interactivePluginId;
 
-              return (
-                <Card key={group.gameId} className="game-addon-card">
-                  <div className="game-addon-card-cover">
-                    {coverUrl
-                      ? <img src={coverUrl} alt={`${meta.title} cover art`} />
-                      : <div className="game-cover-fallback" />}
-                    <div className="game-addon-card-overlay">
-                      <h2>{meta.title}</h2>
-                    </div>
-                  </div>
-                  <div className="game-addon-packages">
-                    {group.entries.map(entry => {
-                      const versionText = entry.installedVersion || entry.version;
-                      const metaLine = [!entry.localOnly && entry.author, versionText && `v${versionText}`].filter(Boolean).join(' · ');
-                      return (
-                        <div key={entry.id + entry.version} className="game-addon-package">
-                          {(!single || entry.name !== meta.title) && <h3>{entry.name}</h3>}
-                          <p className="subtle game-addon-package-desc">{entry.description}</p>
-                          <div className="game-addon-meta-row">
-                            <span className="subtle game-addon-package-meta">{metaLine}</span>
-                            {isRunning && <Badge tone="mint">Running</Badge>}
-                            {hasUpdate && !isRunning && <Badge tone="warning">Update available</Badge>}
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                  {(interactivePluginId && openGameAddon) || (trainingEntry && openTraining) ? (
-                    <div className="game-addon-card-footer">
-                      {interactivePluginId && openGameAddon && (
-                        <Button variant="primary" disabled={!!busy} busy={busy === `open:${group.gameId}`}
-                          onClick={() => void launchGame(group.gameId, interactivePluginId, meta.title, coverUrl)}>
-                          <Icon name="play" size={17} />Open {meta.title}
-                        </Button>
-                      )}
-                      {trainingEntry && openTraining && (
-                        <Button disabled={!!busy} busy={busy === `${trainingEntry.id}:training`} onClick={() => void launchTraining(trainingEntry)}>
-                          <Icon name="book" size={17} />Open training
-                        </Button>
-                      )}
-                    </div>
-                  ) : null}
-                </Card>
-              );
+              const canOpen = !!interactivePluginId && !!openGameAddon;
+              const actions = <>
+                {canOpen && <Button variant="primary" disabled={!!busy} busy={busy === `open:${group.gameId}`}
+                  onClick={() => void launchGame(group.gameId, interactivePluginId!, meta.title, coverUrl)}>
+                  <Icon name="play" size={17} />Open {meta.title}</Button>}
+                {trainingEntry && openTraining && <Button disabled={!!busy} busy={busy === `${trainingEntry.id}:training`}
+                  onClick={() => void launchTraining(trainingEntry)}><Icon name="book" size={17} />Open training</Button>}
+              </>;
+              return <MarketplaceCard key={group.gameId} title={meta.title}
+                badge={isRunning ? <Badge tone="mint">Running</Badge> : hasUpdate ? <Badge tone="warning">Update available</Badge> : undefined}
+                cover={coverUrl ? <img src={coverUrl} alt={`${meta.title} cover art`} /> : <div className="game-cover-fallback" />}
+                actions={canOpen || (trainingEntry && openTraining) ? actions : undefined}>
+                {group.entries.map(entry => {
+                  const versionText = entry.installedVersion || entry.version;
+                  return <MarketplaceDetails key={entry.id + entry.version} description={entry.description}
+                    title={!single || entry.name !== meta.title ? entry.name : undefined}
+                    meta={[!entry.localOnly && entry.author, versionText && `v${versionText}`].filter(Boolean).join(' · ')} />;
+                })}
+              </MarketplaceCard>;
             })}
+            </div>
           </section>
         )}
 
@@ -208,56 +186,23 @@ export function PluginsPage({
             {gameGroups.length > 0 && <h2>Scripts &amp; controller packs</h2>}
             <div className="marketplace-grid">
               {generalEntries.map(entry => (
-                <Card key={entry.id + entry.version} className="marketplace-item">
-                  <div className="marketplace-item-head">
-                    <Icon name={entry.kind === 'script' ? 'code' : entry.kind === 'training-plugin' ? 'book' : 'gamepad'} size={20} />
-                    <h3 className="marketplace-item-title">{entry.name}</h3>
-                  </div>
-                  <p className="subtle marketplace-item-description">{entry.description}</p>
-                  <div className="marketplace-item-meta">
-                    <p className="subtle">{[
-                      entry.author,
-                      `v${entry.installedVersion || entry.version}`,
-                      entry.updateAvailable ? 'Update available' : null,
-                    ].filter(Boolean).join(' · ')}</p>
-                  </div>
-                  <div className="marketplace-item-actions">
-                    {entry.trainingPluginId && openTraining ? (
-                      <Button variant="primary" disabled={!!busy} busy={busy === `${entry.id}:training`} onClick={() => void launchTraining(entry)}>
-                        <Icon name="book" size={17} />Open training
-                      </Button>
-                    ) : entry.kind === 'controller-profile' && openControllerPacks ? (
-                      <Button variant="primary" onClick={openControllerPacks}>
-                        <Icon name="gamepad" size={17} />Open in Controller
-                      </Button>
-                    ) : entry.updateAvailable ? (
-                      <Button variant="primary" onClick={openMarketplace}>
-                        <Icon name="download" size={17} />Update in Marketplace
-                      </Button>
-                    ) : (
-                      <Badge tone="mint">Installed</Badge>
-                    )}
-                  </div>
-                </Card>
+                <MarketplaceCard key={entry.id + entry.version} title={entry.name} description={entry.description}
+                  icon={entry.kind === 'script' ? 'code' : entry.kind === 'training-plugin' ? 'book' : 'gamepad'}
+                  badge={entry.updateAvailable ? <Badge tone="warning">Update available</Badge> : undefined}
+                  meta={[entry.author, `v${entry.installedVersion || entry.version}`].filter(Boolean).join(' · ')}
+                  actions={entry.trainingPluginId && openTraining
+                    ? <Button variant="primary" disabled={!!busy} busy={busy === `${entry.id}:training`} onClick={() => void launchTraining(entry)}>
+                      <Icon name="book" size={17} />Open training</Button>
+                    : entry.kind === 'controller-profile' && openControllerPacks
+                      ? <Button variant="primary" onClick={openControllerPacks}><Icon name="gamepad" size={17} />Open in Controller</Button>
+                      : entry.updateAvailable && <Button variant="primary" onClick={openMarketplace}><Icon name="download" size={17} />Update in Marketplace</Button>} />
               ))}
               {standalonePacks.map(pack => (
-                <Card key={pack.key} className="marketplace-item">
-                  <div className="marketplace-item-head">
-                    <Icon name="gamepad" size={20} />
-                    <h3 className="marketplace-item-title">{pack.manifest?.name || pack.manifest?.id || 'Controller pack'}</h3>
-                  </div>
-                  <p className="subtle marketplace-item-description">{pack.manifest?.description || 'Installed controller pack'}</p>
-                  <div className="marketplace-item-meta">
-                    <p className="subtle">{pack.manifest?.version ? `v${pack.manifest.version}` : 'Installed'}</p>
-                  </div>
-                  {openControllerPacks && (
-                    <div className="marketplace-item-actions">
-                      <Button variant="primary" onClick={openControllerPacks}>
-                        <Icon name="gamepad" size={17} />Open in Controller
-                      </Button>
-                    </div>
-                  )}
-                </Card>
+                <MarketplaceCard key={pack.key} title={pack.manifest?.name || pack.manifest?.id || 'Controller pack'} icon="gamepad"
+                  description={pack.manifest?.description || 'Installed controller pack'}
+                  meta={pack.manifest?.version ? `v${pack.manifest.version}` : 'Installed'}
+                  actions={openControllerPacks && <Button variant="primary" onClick={openControllerPacks}>
+                    <Icon name="gamepad" size={17} />Open in Controller</Button>} />
               ))}
             </div>
           </section>

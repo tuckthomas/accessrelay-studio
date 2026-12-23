@@ -171,7 +171,7 @@ export function VoicePage({ state = {}, status: liveStatus, command, openModels 
           )}
           <div className="row">
             <Button onClick={() => changeTab('library')}><Icon name="audio" size={17} />Browse your voices</Button>
-            {openModels && <Button onClick={() => transition(openModels, ['effects', 'clip'])}><Icon name="download" size={17} />Add AI models</Button>}
+            {openModels && <Button onClick={() => transition(openModels, ['effects', 'clip'])}><Icon name="store" size={17} />Get voice models</Button>}
           </div>
         </Card>
 
@@ -403,6 +403,7 @@ export function VoicePage({ state = {}, status: liveStatus, command, openModels 
       blocked={blocked}
       run={run}
       onCancel={() => { void command('cancel').catch(e => setError(String(e))); }}
+      openModels={openModels}
     />}
 
     <DiscardDialog open={nextAction !== null} onKeep={() => setNextAction(null)} onDiscard={() => {

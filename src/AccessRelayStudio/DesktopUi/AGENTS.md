@@ -3,7 +3,7 @@
 - Use the shared UI exports from `src/ui.tsx` on every screen, including game plugins.
   Primitives live in `src/components/ui/`.
 - Shared primitives: `Button`, `NavItem`, `SelectableCard`, `ListRow`, `Disclosure`,
-  `Card`, `Field` (with `valueText`), `Input`, `Textarea`, `Checkbox`, `Slider`,
+  `Card`, `MarketplaceCard` (every Marketplace and Plugins item), `MarketplaceDetails`, `Field` (with `valueText`), `Input`, `Textarea`, `Checkbox`, `Slider`,
   `RangeHandle`, `Select`, `SelectOption`, `SelectGroup`, `Tabs`, `OnOffButton`, `Modal`,
   `ConfirmDialog`, `DiscardDialog`, `ActionMenu`, `ActionMenuItem`, `Notice`, `Toast`,
   `Badge`, `StatusText`, `EmptyState`, `SectionHeader`, `ProfilePicker`, `MetricGrid`,
