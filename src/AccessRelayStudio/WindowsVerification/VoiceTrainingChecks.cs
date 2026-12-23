@@ -54,17 +54,25 @@ internal static class VoiceTrainingChecks
     /// One round is far too little to sound right. This only shows that every step works on Windows.</summary>
     internal static async Task RunRealAsync(string root, string scripts)
     {
+        // Shows the whole output of a step that fails.
+        Trace.Listeners.Add(new ConsoleTraceListener());
         var trainer = new VoiceTraining(Path.Combine(root, "tools"), Path.GetFullPath(scripts)) { AllowProcessor = true };
         using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false }) { Timeout = Timeout.InfiniteTimeSpan };
         var clock = Stopwatch.StartNew();
         string stage = "";
+        double reported = 0;
         void Report(string next)
         {
             if (stage == next) return;
             stage = next;
             Console.WriteLine($"{clock.Elapsed.TotalSeconds:0} s: {stage}");
         }
-        await trainer.InstallAsync(new ModelHubClient(http), (next, _, _) => Report(next), default);
+        await trainer.InstallAsync(new ModelHubClient(http), (next, done, all) =>
+        {
+            Report(next);
+            // The start check comes last and has no size.
+            if (next == "setup" && clock.Elapsed.TotalSeconds >= reported) { reported = clock.Elapsed.TotalSeconds + 20; Console.WriteLine($"{clock.Elapsed.TotalSeconds:0} s: {done / 1e9:0.0} of {all / 1e9:0.0} GB"); }
+        }, default);
         Check(trainer.IsInstalled, "Setup finished without the tools.");
         long size = new DirectoryInfo(Path.Combine(root, "tools")).EnumerateFiles("*", SearchOption.AllDirectories).Sum(file => file.Length);
         Console.WriteLine($"{clock.Elapsed.TotalSeconds:0} s: installed, {size / 1e9:0.00} GB");

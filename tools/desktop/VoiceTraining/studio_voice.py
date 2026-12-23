@@ -17,6 +17,7 @@ import os
 import struct
 import sys
 import threading
+import time
 
 RATE = 48000
 BLOCK = RATE * 160 // 1000
@@ -435,6 +436,9 @@ def convert(args):
 
 
 def check(args):
+    import faulthandler
+    # The first start is slow while Windows scans the new files, but it must end.
+    faulthandler.dump_traceback_later(600, exit=True)
     import librosa, scipy, soundfile, torchaudio, transformers  # noqa: F401, E401
     import torch
     from infer.module import models  # noqa: F401
@@ -456,8 +460,19 @@ def check(args):
 def stop_with_studio():
     """Studio holds stdin open while it runs. Its end means Studio closed, so stop using the graphics card."""
     def wait():
-        while sys.stdin.buffer.read(1):
-            pass
+        if os.name == "nt":
+            # A waiting read would block every library that looks at stdin while it loads, so only peek.
+            import ctypes
+            import msvcrt
+            from ctypes import wintypes
+            peek = ctypes.WinDLL("kernel32").PeekNamedPipe
+            peek.argtypes = [wintypes.HANDLE, wintypes.LPVOID, wintypes.DWORD, wintypes.LPVOID, wintypes.LPVOID, wintypes.LPVOID]
+            pipe = msvcrt.get_osfhandle(sys.stdin.fileno())
+            while peek(pipe, None, 0, None, None, None):
+                time.sleep(1)
+        else:
+            while sys.stdin.buffer.read(1):
+                pass
         os._exit(3)
 
     threading.Thread(target=wait, daemon=True).start()
