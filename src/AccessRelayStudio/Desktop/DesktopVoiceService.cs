@@ -113,7 +113,7 @@ internal sealed partial class DesktopVoiceService : IDesktopModule
             waveform = _waveform?.Bins.Select(bin => new { bin.Minimum, bin.Maximum }),
             hasCleaned = HasCleanedSelection, useCleaned = _useCleaned
         },
-        dataset = DatasetState(), training = _trainer.IsInstalled ? TrainingState() : null, // Hidden until Marketplace offers the download.
+        dataset = DatasetState(), training = TrainingState(),
         links = LinkState(),
         status = GetStatus()
     };

@@ -19,6 +19,8 @@ internal sealed class VoiceTraining
 {
     internal const string ModelFile = "voice-model.pth", SoundsFile = "voice-sounds.npy";
     internal const int MinimumMs = 60_000;
+    // Cards sold as 6 GB report a little less.
+    internal const long MinimumGpuMegabytes = 5500;
     // Change this when a pinned file or package changes, so that existing setups are updated.
     private const string SetupVersion = "rvc-81eed5e-cu118-1";
     private const string PythonVersion = "3.12.13";
@@ -27,6 +29,7 @@ internal sealed class VoiceTraining
     // What requirements-windows.txt downloads, and the space it takes once unpacked. Almost all of it is PyTorch.
     private const long PackageDownloadBytes = 3_000_000_000, PackageInstalledBytes = 6_200_000_000;
     private const long Gigabyte = 1L << 30;
+    private const string RemovedSuffix = ".removed-";
 
     private sealed record SetupFile(string Path, string Url, long Bytes, string Sha256);
 
@@ -77,6 +80,8 @@ internal sealed class VoiceTraining
     internal bool AllowProcessor { get; init; }
     internal static long DownloadBytes => PackageDownloadBytes + Installer.Bytes + Files.Sum(file => file.Bytes);
     internal static long InstalledBytes => PackageInstalledBytes + Files.Sum(file => file.Bytes);
+    /// <summary>Free space for a new setup, with some to spare. Packages are unpacked in the cache and linked into place, so they take their space once.</summary>
+    internal static long NeededBytes => InstalledBytes + 2 * Gigabyte;
     internal bool IsInstalled => File.Exists(Python) && ReadMarker() == SetupVersion;
     /// <summary>Whether an unfinished or older setup is taking up space.</summary>
     internal bool HasFiles => Directory.Exists(_root);
@@ -127,7 +132,7 @@ internal sealed class VoiceTraining
             if (parts.Length < 4 || !Number(parts[0], out double total) || total <= largest) continue;
             largest = total;
             string name = parts[3];
-            best = total < 5500 ? new(false, name, $"{name} has {total / 1024:0.#} GB of memory. Training needs at least 6 GB.")
+            best = total < MinimumGpuMegabytes ? new(false, name, $"{name} has {total / 1024:0.#} GB of memory. Training needs at least 6 GB.")
                 // The pinned PyTorch build has no code for newer generations.
                 : Number(parts[2], out double generation) && generation >= 10 ? new(false, name, $"Training doesn't support {name} yet.")
                 : Number(parts[1], out double used) && total - used < 5000
@@ -143,11 +148,9 @@ internal sealed class VoiceTraining
     /// <param name="progress">The stage (model or setup), then the finished and total bytes. The total is 0 when it can't be measured.</param>
     internal async Task InstallAsync(ModelHubClient client, Action<string, long, long> progress, CancellationToken cancellation)
     {
-        long free = new DriveInfo(Path.GetPathRoot(_root)!).AvailableFreeSpace + (HasFiles ? FolderBytes(_root) : 0);
-        // Packages are unpacked in the cache and linked into place, so they take their space once.
-        long needed = InstalledBytes + 2 * Gigabyte;
-        if (free < needed)
-            throw new InvalidOperationException($"Voice training needs {ModelHardware.Size(needed)} of free space on drive {Path.GetPathRoot(_root)}");
+        DeleteRemoved();
+        if (FreeBytes() is { } free && free + (HasFiles ? FolderBytes(_root) : 0) < NeededBytes)
+            throw new InvalidOperationException($"Voice training needs {ModelHardware.Size(NeededBytes)} of free space on drive {Path.GetPathRoot(_root)}");
         string downloads = Path.Combine(_root, "downloads");
         Directory.CreateDirectory(downloads);
         if (File.Exists(Marker)) File.Delete(Marker);
@@ -210,12 +213,28 @@ internal sealed class VoiceTraining
         }
     }
 
-    internal void Remove()
+    internal long? FreeBytes()
     {
-        if (!HasFiles) return;
-        // The marker goes first, so a removal that Windows interrupts never looks installed.
-        File.Delete(Marker);
-        Directory.Delete(_root, recursive: true);
+        try { return new DriveInfo(Path.GetPathRoot(_root)!).AvailableFreeSpace; }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException) { return null; }
+    }
+
+    /// <summary>Removes the tools at once, then deletes their thousands of files in the background.</summary>
+    internal Task Remove()
+    {
+        if (HasFiles) Directory.Move(_root, _root + RemovedSuffix + Guid.NewGuid().ToString("N"));
+        return Task.Run(DeleteRemoved);
+    }
+
+    /// <summary>Also finishes a removal that was cut off, such as when Studio closed.</summary>
+    internal void DeleteRemoved()
+    {
+        try
+        {
+            foreach (string folder in Directory.EnumerateDirectories(Path.GetDirectoryName(_root)!, Path.GetFileName(_root) + RemovedSuffix + "*"))
+                Directory.Delete(folder, recursive: true);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
     }
 
     /// <summary>Writes the model files to an existing folder.</summary>

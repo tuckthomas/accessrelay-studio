@@ -62,7 +62,7 @@ export function VoiceTrainModal({ profile, onClose, training, job, error, blocke
         <Button onClick={onClose}>Close</Button>
         {training.installed
           ? <Button variant="primary" busy={busy === 'trainStart'} disabled={blocked || running || job?.running || !enough || !gpu?.supported} onClick={() => void start()}>Start training</Button>
-          : openModels && <Button variant="primary" onClick={openModels}><Icon name="download" size={17} />Get RVC training in Marketplace</Button>}
+          : openModels && <Button variant="primary" onClick={openModels}><Icon name="store" size={17} />Get RVC training in Marketplace</Button>}
       </>}
     >
       {error && <Notice tone="danger">{error}</Notice>}

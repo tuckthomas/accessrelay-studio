@@ -26,6 +26,12 @@ internal static class VoiceTrainingChecks
         foreach (string line in (string[])["", "Loading…", "[1]", "null", """{"stage":"other","done":1,"total":2}""", """{"stage":"train","done":1}""", """{"stage":"train","done":1,"total":0}"""])
             Check(VoiceTraining.ReadProgress(line) is null, "Other output was read as progress: " + line);
 
+        var pc = new PcHardware("NVIDIA GeForce RTX 2070", 8L << 30, 0, 16L << 30, 8, 0, true);
+        Check(VoiceTrainingPackage.Rate(pc, 100L << 30).Level == "good" && VoiceTrainingPackage.Rate(pc, null).Level == "good", "Marketplace refused a supported PC.");
+        Check(VoiceTrainingPackage.Rate(pc, 1L << 30).Level == "no", "Marketplace ignored a full drive.");
+        Check(new[] { pc with { GpuName = null }, pc with { GpuName = "AMD Radeon RX 7800 XT" }, pc with { GpuBytes = 4L << 30 }, pc with { GpuName = "NVIDIA GeForce RTX 5070 Ti" } }
+            .All(other => VoiceTrainingPackage.Rate(other, null).Level == "no"), "Marketplace offered training to an unsupported card.");
+
         string root = Directory.CreateTempSubdirectory("studio-voice-training-").FullName;
         try
         {
@@ -35,8 +41,10 @@ internal static class VoiceTrainingChecks
             File.WriteAllText(Path.Combine(root, "tools", "env", "Scripts", "python.exe"), "");
             File.WriteAllText(Path.Combine(root, "tools", "setup.txt"), "an older setup");
             Check(!trainer.IsInstalled && trainer.HasFiles, "An older setup was not replaced.");
-            trainer.Remove();
-            Check(!trainer.HasFiles, "The tools were left behind.");
+            var removal = trainer.Remove();
+            Check(!trainer.HasFiles, "The tools were still listed after removal.");
+            removal.GetAwaiter().GetResult();
+            Check(!Directory.EnumerateFileSystemEntries(root).Any(), "The tools were left behind.");
         }
         finally { Directory.Delete(root, recursive: true); }
         Console.WriteLine("SUCCESS: training graphics card rules, progress and tool removal.");
@@ -115,8 +123,8 @@ internal static class VoiceTrainingChecks
             Check(process.ExitCode == 0, "The trained voice ended with code " + process.ExitCode);
         }
         finally { if (!process.HasExited) process.Kill(entireProcessTree: true); }
-        trainer.Remove();
-        Check(!trainer.HasFiles, "The training tools were not removed.");
+        await trainer.Remove();
+        Check(!trainer.HasFiles && Directory.GetDirectories(root).Length == 1, "The training tools were not removed.");
         Console.WriteLine("SUCCESS: real training setup, one training round, conversion and removal.");
     }
 }

@@ -19,7 +19,11 @@ internal sealed partial class DesktopVoiceService
     private int? _datasetPiece;
 
     /// <summary>Downloads for this page that Marketplace lists with the voice models.</summary>
-    internal IVoiceModelPackage[] ModelPackages() => [new SpeakerDetectionPackage(_detection, DownloadHttp)];
+    internal IVoiceModelPackage[] ModelPackages() => [
+        new SpeakerDetectionPackage(_detection, DownloadHttp),
+        new VoiceTrainingPackage(_trainer, DownloadHttp, () => TrainingActive ? "A voice is training. Wait for it to finish or stop it on the Voice page."
+            : BusyForUpdates ? "Stop voice processing first." : null)
+    ];
 
     private object DatasetState() => new
     {
