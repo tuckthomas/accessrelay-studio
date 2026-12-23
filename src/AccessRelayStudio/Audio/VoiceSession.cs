@@ -207,8 +207,8 @@ public sealed class VoiceSession : IDisposable
     {
         if (!model.UsesReference)
             return null;
-        if (profile?.ReferencePath is not { } reference)
-            throw new InvalidOperationException("Select an imported voice profile for the AI model.");
+        if (model.Source(profile) is not { } reference)
+            throw new InvalidOperationException(model.Trainer is null ? "Select an imported voice profile for the AI model." : "Train this voice before using it with the trained voice model.");
         return await NeuralVoiceWorker.OpenAsync(model, reference, cancellation).ConfigureAwait(false);
     }
 

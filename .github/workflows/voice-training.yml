@@ -1,0 +1,23 @@
+name: Voice training setup
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'src/AccessRelayStudio/Audio/VoiceTraining.cs'
+      - 'src/AccessRelayStudio/WindowsVerification/VoiceTrainingChecks.cs'
+      - 'tools/desktop/VoiceTraining/**'
+      - '.github/workflows/voice-training.yml'
+permissions:
+  contents: read
+jobs:
+  train:
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with:
+          dotnet-version: '10.0.x'
+      # The runner has no GPU, so this trains one round on the processor. Quality and speed need a real card.
+      - name: Download the tools, train a voice and convert speech with it
+        run: dotnet run --project ./src/AccessRelayStudio/WindowsVerification/WindowsVerification.csproj -c Release -- --voice-training "$env:RUNNER_TEMP/voice-training" ./tools/desktop/VoiceTraining

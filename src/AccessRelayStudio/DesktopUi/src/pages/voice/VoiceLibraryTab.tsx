@@ -8,7 +8,7 @@ const seconds = (ms: number) => (ms / 1000).toFixed(3);
 
 export function VoiceLibraryTab({
   profiles, models, selectedProfileId, blocked, routeLocked,
-  onCreateReference, onBuildFromRecordings, onSaveEffects, onUseVoice, onRename, onDuplicate, onAdjustEffects, onTrimCopy, onDelete,
+  onCreateReference, onBuildFromRecordings, onSaveEffects, onUseVoice, onRename, onDuplicate, onAdjustEffects, onTrimCopy, onTrain, trainingId, onDelete,
 }: {
   profiles: any[];
   models: any[];
@@ -23,13 +23,15 @@ export function VoiceLibraryTab({
   onDuplicate: (profile: any) => void;
   onAdjustEffects: (profile: any) => void;
   onTrimCopy: (profile: any) => void;
+  onTrain?: (profile: any) => void;
+  trainingId?: string;
   onDelete: (profile: any) => void;
 }) {
   return <>
     <Card className="voice-library-intro">
       <div>
         <h2>Create a voice</h2>
-        <p className="muted">Save an effects mix, create a reference voice from a short speech clip, or build one from several recordings.</p>
+        <p className="muted">Save an effects mix, create a reference voice from a short speech clip, or build one from several recordings and train it.</p>
       </div>
       <div className="voice-library-actions">
         <Button variant="primary" onClick={onCreateReference} disabled={blocked}><Icon name="plus" size={17} />Create reference voice</Button>
@@ -48,7 +50,10 @@ export function VoiceLibraryTab({
               <span className={'voice-profile-avatar' + (profile.kind === 'reference' ? ' reference' : '')}>
                 <Icon name={profile.kind === 'reference' ? 'audio' : 'sliders'} size={24} />
               </span>
-              {profile.id === selectedProfileId && <Badge tone="success">Selected</Badge>}
+              <div className="row">
+                {profile.trained && <Badge tone="mint">Trained</Badge>}
+                {profile.id === selectedProfileId && <Badge tone="success">Selected</Badge>}
+              </div>
             </div>
             <h3>{profile.name}</h3>
             <p className="muted">
@@ -66,10 +71,13 @@ export function VoiceLibraryTab({
                 {profile.kind === 'effects' && (
                   <ActionMenuItem disabled={blocked} onSelect={() => onAdjustEffects(profile)}><Icon name="sliders" size={16} />Adjust effects</ActionMenuItem>
                 )}
+                {profile.kind === 'reference' && onTrain && (
+                  <ActionMenuItem disabled={blocked || !!trainingId} onSelect={() => onTrain(profile)}><Icon name="activity" size={16} />{profile.trained ? 'Train again' : 'Train this voice'}</ActionMenuItem>
+                )}
                 {profile.kind === 'reference' && (
                   <ActionMenuItem disabled={blocked} onSelect={() => onTrimCopy(profile)}><Icon name="waves" size={16} />Trim a new copy</ActionMenuItem>
                 )}
-                <ActionMenuItem disabled={routeLocked} onSelect={() => onDelete(profile)}><Icon name="trash" size={16} />Delete</ActionMenuItem>
+                <ActionMenuItem disabled={routeLocked || profile.id === trainingId} onSelect={() => onDelete(profile)}><Icon name="trash" size={16} />Delete</ActionMenuItem>
               </ActionMenu>
             </div>
           </Card>

@@ -182,7 +182,7 @@ export function VoiceRecordingsModal({ open, onClose, onSaved, dataset, links, s
               {candidates.length > shown && <Button onClick={() => setShown(shown + PAGE)}>Show more</Button>}
             </Disclosure>
             <Toggle label="Keep extra speech for training" checked={keepTraining} disabled={blocked} onChange={setKeepTraining}
-              description={`Saves up to ${dataset.maxTrainingMs / 60_000} minutes with this voice. Studio can't train voices yet, so this only stores the audio.`} />
+              description={`Saves up to ${dataset.maxTrainingMs / 60_000} minutes with this voice. You can then choose Train this voice from its menu.`} />
             <Field label="Voice name" hint="Use your own voice or one you have permission to use. Your recordings stay unchanged.">
               <Input value={name} maxLength={80} disabled={blocked} onChange={event => setName(event.target.value)} />
             </Field>

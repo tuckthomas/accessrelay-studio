@@ -99,6 +99,11 @@
       <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
     </None>
   </ItemGroup>
+  <ItemGroup>
+    <!-- Runs in the optional Python that people add from the Voice page. -->
+    <Content Include="../../tools/desktop/VoiceTraining/studio_voice.py;../../tools/desktop/VoiceTraining/requirements-windows.txt;../../tools/desktop/VoiceTraining/Notices/*.txt"
+             Link="VoiceTraining/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
   <Target Name="PublishUpdateWorker" AfterTargets="Publish" Condition="'$(StudioPlaybackFixture)' != 'true'">
     <MSBuild Projects="../../tools/desktop/Updater/AccessRelayUpdater.csproj" Targets="Restore;Build"
              RemoveProperties="RuntimeIdentifier;SelfContained;PublishReadyToRun;TargetFramework;WindowsAppSDKSelfContained"

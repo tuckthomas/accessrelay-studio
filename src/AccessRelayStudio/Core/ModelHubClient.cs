@@ -131,6 +131,11 @@ internal sealed partial class ModelHubClient(HttpClient http)
     internal Task DownloadEngineAsync(string partial, Action<long> progress, CancellationToken cancellation) =>
         DownloadAsync(GitHub, AudioEnginePackage.Url, AudioEnginePackage.Bytes, AudioEnginePackage.Sha256, partial, progress, cancellation);
 
+    /// <summary>Downloads a file that Studio pins itself, from Hugging Face or GitHub.</summary>
+    internal Task DownloadAsync(string url, long bytes, string sha256, string partial, Action<long> progress, CancellationToken cancellation) =>
+        DownloadAsync(new Uri(url).Host.Equals("huggingface.co", StringComparison.OrdinalIgnoreCase) ? ModelSite.HuggingFace : GitHub,
+            url, bytes, sha256, partial, progress, cancellation);
+
     /// <summary>Continues an interrupted file, and accepts it only when its size and SHA-256 match.</summary>
     private async Task DownloadAsync(ModelSite site, string url, long bytes, string sha256, string partial,
         Action<long> progress, CancellationToken cancellation)

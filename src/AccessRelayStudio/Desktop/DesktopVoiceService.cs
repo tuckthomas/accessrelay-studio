@@ -62,8 +62,10 @@ internal sealed partial class DesktopVoiceService : IDesktopModule
         if (previous is not null) { previous.Dispose(); _commandRetiring = previous.Completion; }
     }
 
-    internal DesktopVoiceService(WindowId owner, Func<StudioRuntime?> runtime)
+    /// <param name="changed">Called when a background job changes the saved voices.</param>
+    internal DesktopVoiceService(WindowId owner, Func<StudioRuntime?> runtime, Action changed)
     {
+        _changed = changed;
         _runtime = runtime;
         _owner = owner;
     }
@@ -80,9 +82,8 @@ internal sealed partial class DesktopVoiceService : IDesktopModule
             var selection = _profiles.LoadSelection();
             var selected = _availableProfiles.FirstOrDefault(profile => profile.Id == selection?.ProfileId);
             _selectedProfileId = selected?.Id.ToString();
-            _selectedModelId = _models.FirstOrDefault(model => model.SelectionKey == selection?.ModelPackage)?.SelectionKey
-                ?? (selected?.Effects is null && selected is not null ? _models.FirstOrDefault(model => model.UsesReference)?.SelectionKey : null)
-                ?? "builtin";
+            var saved = _models.FirstOrDefault(model => model.SelectionKey == selection?.ModelPackage);
+            _selectedModelId = (saved is not null && (selected is null || Fits(saved, selected)) ? saved : selected is { Effects: null } ? ModelFor(selected) : null)?.SelectionKey ?? "builtin";
             if ((selected?.Effects ?? selected?.Processing) is { } settings) _settings = settings with { Muted = false };
         }
         catch (Exception error) { _message = "Voice setup could not be loaded. " + error.Message; }
@@ -97,10 +98,10 @@ internal sealed partial class DesktopVoiceService : IDesktopModule
     {
         commands = new { profileId = _commandProfile, profileName = _runtime()?.ActiveProfileName, settings = _commandSettings, engines = VoiceCommandSession.Engines(), error = _commandLoadError },
         devices = _devices,
-        models = _models.Select(model => new { id = ModelId(model), model.Name, model.Description, model.UsesReference, model.IsAvailable }),
+        models = _models.Select(model => new { id = ModelId(model), model.Name, model.Description, model.UsesReference, model.IsAvailable, trained = model.Trainer is not null }),
         profiles = _availableProfiles.Select(profile => new { profile.Id, profile.Name, durationMs = profile.Duration.TotalMilliseconds,
             kind = profile.Effects is null ? "reference" : "effects", profile.Effects,
-            trainingMs = profile.Training.TotalMilliseconds }),
+            trainingMs = profile.Training.TotalMilliseconds, trained = profile.TrainedPath is not null }),
         selectedProfileId = _selectedProfileId, selectedModelId = _selectedModelId,
         microphoneId = _microphoneId, outputId = _outputId, destination = _destination, settings = _settings,
         musicRemovalAvailable = VoiceMusicRemoval.IsAvailable, profileDirectory = _profiles.DirectoryPath,
@@ -112,7 +113,7 @@ internal sealed partial class DesktopVoiceService : IDesktopModule
             waveform = _waveform?.Bins.Select(bin => new { bin.Minimum, bin.Maximum }),
             hasCleaned = HasCleanedSelection, useCleaned = _useCleaned
         },
-        dataset = DatasetState(),
+        dataset = DatasetState(), training = _trainer.IsInstalled ? TrainingState() : null, // Hidden until Marketplace offers the download.
         links = LinkState(),
         status = GetStatus()
     };
@@ -136,6 +137,7 @@ internal sealed partial class DesktopVoiceService : IDesktopModule
             clipPlaying = _clipPreview?.IsPlaying == true,
             clipPositionMs = (_clipPreview?.Position.TotalMilliseconds ?? 0) + (_useCleaned ? _cleanedStartMs : 0),
             clipError = _clipPreview?.ErrorMessage,
+            training = TrainingStatus(),
             datasetPiece = _datasetPreview?.IsPlaying == true ? _datasetPiece : null, datasetError = _datasetPreview?.ErrorMessage
         };
     }
@@ -168,7 +170,7 @@ internal sealed partial class DesktopVoiceService : IDesktopModule
                     StopPreviewForVoiceChange();
                     RequireStopped();
                     _selectedModelId = newModel.SelectionKey ?? "builtin";
-                    if (SelectedProfile is { } profile && (profile.Effects is null) != SelectedModel.UsesReference)
+                    if (SelectedProfile is { } profile && !Fits(newModel, profile))
                         _selectedProfileId = null;
                     SaveSelection(); return null;
                 case "profileSelect": await SelectProfileAsync(args.Id()); return null;
@@ -290,6 +292,7 @@ internal sealed partial class DesktopVoiceService : IDesktopModule
                     ReloadProfiles(); _message = "Voice profile duplicated."; return new { copy.Id };
                 case "profileDelete":
                     RequireStopped(); var deleted = FindProfile(args.Id());
+                    if (IsTraining(deleted.Id)) throw new InvalidOperationException("Stop training this voice before deleting it.");
                     _clipPreview?.Pause(); _profiles.Delete(deleted.Id);
                     if (_selectedProfileId == deleted.Id.ToString()) _selectedProfileId = null;
                     ReloadProfiles(); SaveSelection(); _message = "Voice profile deleted."; return null;
@@ -350,6 +353,7 @@ internal sealed partial class DesktopVoiceService : IDesktopModule
                     SelectSaved(saved); _message = $"Saved {saved.Name} ({saved.Duration.TotalSeconds:0.000} seconds)."; return new { saved.Id };
                 case "clipClear": RequireIdle(); ClearClip(); _message = "Reference editor cleared."; return null;
                 case "linkInstall" or "clipLink" or "datasetLink": return await LinkAsync(action, args);
+                case var train when train.StartsWith("train", StringComparison.Ordinal): return await TrainingAsync(train, args);
                 case var dataset when dataset.StartsWith("dataset", StringComparison.Ordinal): return await DatasetAsync(dataset, args);
                 default: throw new InvalidOperationException("This voice command is not supported.");
             }
@@ -369,15 +373,14 @@ internal sealed partial class DesktopVoiceService : IDesktopModule
     private void SelectSaved(VoiceProfile saved)
     {
         ReloadProfiles();
-        if ((_models.FirstOrDefault(model => model.UsesReference && ModelId(model) == _selectedModelId)
-            ?? _models.FirstOrDefault(model => model.UsesReference)) is { } installed)
+        if (ModelFor(_availableProfiles.FirstOrDefault(profile => profile.Id == saved.Id) ?? saved) is { } installed)
         { _selectedModelId = ModelId(installed); _selectedProfileId = saved.Id.ToString(); }
         SaveSelection();
     }
 
     private void Refresh()
     {
-        _devices = VoiceSession.Discover(); _models = VoiceModelOption.Installed();
+        _devices = VoiceSession.Discover(); _models = InstalledModels();
         _microphoneId = Pick(_devices.Microphones, _microphoneId)?.Id;
         _outputId = Pick(_devices.Outputs, _outputId)?.Id;
         ReloadProfiles();
@@ -387,9 +390,9 @@ internal sealed partial class DesktopVoiceService : IDesktopModule
     internal void ModelsChanged()
     {
         if (_disposed || !_prepared) return;
-        _models = VoiceModelOption.Installed();
+        _models = InstalledModels();
         if (_models.Any(model => ModelId(model) == _selectedModelId)) return;
-        _selectedModelId = SelectedProfile is { Effects: null } ? _models.FirstOrDefault(model => model.UsesReference)?.SelectionKey ?? "builtin" : "builtin";
+        _selectedModelId = SelectedProfile is { Effects: null } reference ? ModelFor(reference)?.SelectionKey ?? "builtin" : "builtin";
         if (_selectedModelId == "builtin" && SelectedProfile is { Effects: null }) _selectedProfileId = null;
         SaveSelection();
     }
@@ -407,7 +410,8 @@ internal sealed partial class DesktopVoiceService : IDesktopModule
         if (!_devices.Microphones.Any(item => item.Id == _microphoneId)) throw new InvalidDataException("Choose a microphone first.");
         var model = SelectedModel;
         var profile = SelectedProfile;
-        if (model.UsesReference && profile?.ReferencePath is null) throw new InvalidDataException("Choose a reference voice profile for this model.");
+        if (model.UsesReference && model.Source(profile) is null) throw new InvalidDataException("Choose a reference voice profile for this model.");
+        RequireGraphicsCardFor(model);
         if (record && _destination != "headphones")
             throw new InvalidOperationException("Choose headphones or speakers as the destination before recording.");
         if (_destination == "headphones" && !_devices.Outputs.Any(item => item.Id == _outputId))
@@ -445,8 +449,7 @@ internal sealed partial class DesktopVoiceService : IDesktopModule
         RequireIdle();
         var profile = FindProfile(id);
         var model = profile.Effects is not null ? _models.FirstOrDefault(item => !item.UsesReference)
-            : _models.FirstOrDefault(item => item.UsesReference && ModelId(item) == _selectedModelId)
-                ?? _models.FirstOrDefault(item => item.UsesReference);
+            : ModelFor(profile);
         if (model is null) throw new InvalidOperationException("No installed reference-voice model is available. The saved profile is retained.");
         bool stoppedPreview = StopPreviewForVoiceChange();
         if (_session.Status.IsRunning)
@@ -455,6 +458,7 @@ internal sealed partial class DesktopVoiceService : IDesktopModule
                 throw new InvalidOperationException("Stop voice before switching between built-in effects and a reference model.");
             if (model.UsesReference)
             {
+                RequireGraphicsCardFor(model);
                 await RunAsync("switch", $"Loading {profile.Name}…", token => _session.SwitchVirtualProfileAsync(model, profile, token));
             }
         }
@@ -610,6 +614,7 @@ internal sealed partial class DesktopVoiceService : IDesktopModule
     {
         if (_disposed) return;
         _disposed = true;
+        _trainingStop?.Cancel();
         StopCommands();
         try { _operation?.Cancel(); }
         finally

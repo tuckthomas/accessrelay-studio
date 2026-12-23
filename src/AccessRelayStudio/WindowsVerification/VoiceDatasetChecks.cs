@@ -105,11 +105,20 @@ internal static class VoiceDatasetChecks
         using (var training = new WaveFileReader(Path.Combine(profiles.DirectoryPath, saved.Id.ToString("N"), "training.wav")))
             Check(training.WaveFormat is { SampleRate: 48_000, Channels: 1, BitsPerSample: 16 }, "Training speech has the wrong format.");
 
+        // The model files that training leaves in a voice's folder.
+        string folder = Path.Combine(profiles.DirectoryPath, saved.Id.ToString("N"));
+        File.WriteAllText(Path.Combine(folder, VoiceTraining.ModelFile), "model");
+        Check(profiles.LoadAll().Single().TrainedPath is null, "Half a trained model was accepted.");
+        File.WriteAllText(Path.Combine(folder, VoiceTraining.SoundsFile), "sounds");
+        Check(profiles.LoadAll().Single().TrainedPath == folder, "A trained model was not found.");
+
         var plain = profiles.CreateFromPieces("Short", [first], [pieces[0]], keepTraining: false, default);
         Check(plain.Training == TimeSpan.Zero && plain.Duration == TimeSpan.FromSeconds(5), "A short reference was changed.");
         profiles.CopyTraining(saved.Id, plain.Id);
         Check(profiles.LoadAll().Single(item => item.Id == plain.Id).Training == saved.Training &&
             File.Exists(Path.Combine(profiles.DirectoryPath, plain.Id.ToString("N"), "training.wav")), "A duplicate lost its training speech.");
+        Check(profiles.LoadAll().Single(item => item.Id == plain.Id).TrainedPath is { } copied && File.ReadAllText(Path.Combine(copied, VoiceTraining.ModelFile)) == "model",
+            "A duplicate lost its trained model.");
         profiles.Delete(saved.Id); profiles.Delete(plain.Id);
         Check(!Directory.EnumerateFileSystemEntries(profiles.DirectoryPath).Any(), "Deleting a voice left audio behind.");
     }

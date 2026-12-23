@@ -1,0 +1,8 @@
+# Direct dependencies of studio_voice.py. Versions match the setup tested with RVC 81eed5e.
+torch==2.7.1
+torchaudio==2.7.1
+librosa==0.10.2.post1
+numpy==1.26.4
+scipy>=1.13.1,<2
+soundfile>=0.13.0,<1
+transformers==4.49.0

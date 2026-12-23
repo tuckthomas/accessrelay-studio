@@ -42,6 +42,7 @@
     <Compile Include="VoiceEffectsChecks.cs" />
     <Compile Include="VoiceDatasetChecks.cs" />
     <Compile Include="YouTubeAudioChecks.cs" />
+    <Compile Include="VoiceTrainingChecks.cs" />
     <Compile Include="NarrationChecks.cs" />
     <Compile Include="VoiceModelChecks.cs" />
     <Compile Include="GpuPreprocessingChecks.cs" />

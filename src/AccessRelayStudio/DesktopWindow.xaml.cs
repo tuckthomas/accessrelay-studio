@@ -480,7 +480,7 @@ public sealed partial class DesktopWindow : Window
                 PrepareInput();
                 SetDesktopSplashStage(0.84, "Preparing dashboard…");
                 using (BenchmarkTrace.Measure("service.voice"))
-                    _voice ??= new DesktopVoiceService(AppWindow.Id, () => _runtime);
+                    _voice ??= new DesktopVoiceService(AppWindow.Id, () => _runtime, PublishSnapshot);
                 using (BenchmarkTrace.Measure("service.marketplace"))
                     _marketplace ??= new DesktopMarketplaceService(_controller, gamePlugins, RequireMarketplaceIdle,
                         offline: DesktopEnvironment.IsVerification && Environment.GetCommandLineArgs().Contains("--ui-offline", StringComparer.Ordinal));
@@ -863,7 +863,7 @@ public sealed partial class DesktopWindow : Window
     {
         if (_closing || !_ready || _nativeHome?.Visible == true || _vision?.AssistantBusy == true ||
             _controller?.CanCheckUpdates != true ||
-            _marketplace?.Busy != false || _audioModels?.Busy == true || _voice?.BusyForUpdates == true) return false;
+            _marketplace?.Busy != false || _audioModels?.Busy == true || _voice?.BusyForUpdates == true || _voice?.TrainingActive == true) return false;
         try { RequireMarketplaceIdle(); return true; }
         catch (InvalidOperationException) { return false; }
     }

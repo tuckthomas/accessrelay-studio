@@ -94,7 +94,8 @@ jobs:
             'Scene/Viewer/viewer.bundle.js', 'Scene/Model/XboxOne.glb',
             'AccessRelayStudio.Application.dll', 'Mcp/AccessRelayStudio.Mcp.exe', 'Mcp/AccessRelayStudio.Mcp.dll',
             'Mcp/Notices/ModelContextProtocol-LICENSE.txt', 'SpeakerHost/AccessRelay.SpeakerHost.exe',
-            'SpeakerHost/sherpa-onnx-c-api.dll', 'SpeakerHost/onnxruntime.dll', 'SpeakerHost/Notices/sherpa-onnx.LICENSE.txt')
+            'SpeakerHost/sherpa-onnx-c-api.dll', 'SpeakerHost/onnxruntime.dll', 'SpeakerHost/Notices/sherpa-onnx.LICENSE.txt',
+            'VoiceTraining/studio_voice.py', 'VoiceTraining/requirements-windows.txt', 'VoiceTraining/RVC.LICENSE.txt')
           foreach ($relative in $required) {
             if (-not (Test-Path -LiteralPath (Join-Path ./artifacts/Run $relative) -PathType Leaf)) {
               throw "Published asset is missing: $relative"

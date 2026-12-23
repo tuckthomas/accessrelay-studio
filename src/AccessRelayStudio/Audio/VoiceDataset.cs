@@ -219,12 +219,46 @@ public sealed partial class VoiceProfiles
         }, cancellation);
     }
 
-    /// <summary>Copies the training speech to a duplicated voice.</summary>
+    private const string TrainingFolderPrefix = ".train-";
+    private static readonly string[] TrainedFiles = [VoiceTraining.SoundsFile, VoiceTraining.ModelFile];
+    private static bool HasTrained(string directory) => TrainedFiles.All(file =>
+        new FileInfo(Path.Combine(directory, file)) is { Exists: true, Length: > 0 } info && (info.Attributes & FileAttributes.ReparsePoint) == 0);
+
+    /// <summary>Trains a model from a voice's kept speech. The voice only changes once training has finished.</summary>
+    internal async Task TrainAsync(Guid id, VoiceTraining trainer, int epochs, Action<TrainingProgress> progress, CancellationToken cancellation)
+    {
+        string audio = Path.Combine(Folder(id), TrainingFile);
+        if (Read(id, Folder(id)) is not { } profile || !File.Exists(audio) || IsLink(audio))
+            throw new InvalidOperationException("This voice has no speech saved for training. Build it from recordings first.");
+        if (profile.Training.TotalMilliseconds < VoiceTraining.MinimumMs)
+            throw new InvalidOperationException("Training needs at least one minute of clean speech.");
+        foreach (string old in Directory.EnumerateDirectories(DirectoryPath, TrainingFolderPrefix + "*")) TryRemoveTraining(old);
+        string output = Path.Combine(DirectoryPath, TrainingFolderPrefix + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(output);
+        try
+        {
+            await trainer.TrainAsync(audio, output, epochs, progress, cancellation).ConfigureAwait(false);
+            cancellation.ThrowIfCancellationRequested();
+            if (Read(id, Folder(id)) is null) throw new InvalidOperationException("The voice was deleted while it was training.");
+            foreach (string file in TrainedFiles) File.Move(Path.Combine(output, file), Path.Combine(Folder(id), file), overwrite: true);
+        }
+        finally { TryRemoveTraining(output); }
+    }
+
+    private static void TryRemoveTraining(string folder)
+    {
+        try { if (!IsLink(folder)) Directory.Delete(folder, recursive: true); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+    }
+
+    /// <summary>Copies the training speech and the trained model to a duplicated voice.</summary>
     internal void CopyTraining(Guid from, Guid to)
     {
         string source = Path.Combine(Folder(from), TrainingFile), metadata = Path.Combine(Folder(to), MetadataFile);
         if (Read(from, Folder(from)) is not { Training.Ticks: > 0 } original || !File.Exists(source) || IsLink(source) || IsLink(metadata)) return;
         File.Copy(source, Path.Combine(Folder(to), TrainingFile));
+        if (original.TrainedPath is { } trained)
+            foreach (string file in TrainedFiles) File.Copy(Path.Combine(trained, file), Path.Combine(Folder(to), file));
         var document = JsonSerializer.Deserialize<ProfileDocument>(File.ReadAllText(metadata), Json)
             ?? throw new InvalidDataException("Voice metadata is invalid.");
         File.WriteAllText(metadata, JsonSerializer.Serialize(document with { TrainingMs = (int)original.Training.TotalMilliseconds }, Json));

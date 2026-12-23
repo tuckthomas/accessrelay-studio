@@ -9,6 +9,7 @@ import {
 } from '../ui';
 import { VoiceLibraryTab } from './voice/VoiceLibraryTab';
 import { VoiceClipModal } from './voice/VoiceClipModal';
+import { TrainingNotice, VoiceTrainModal } from './voice/VoiceTrainModal';
 import { VoiceRecordingsModal } from './voice/VoiceRecordingsModal';
 
 const presetLabels: Record<string, string> = { clean: 'Natural', warm: 'Warm', bright: 'Bright', deep: 'Deep', radio: 'Radio' };
@@ -26,6 +27,7 @@ export function VoicePage({ state = {}, status: liveStatus, command, openModels 
   const [editorOpen, setEditorOpen] = useState(false);
   const [editorName, setEditorName] = useState('');
   const [recordingsOpen, setRecordingsOpen] = useState(false);
+  const [trainId, setTrainId] = useState('');
   const [effectsOpen, setEffectsOpen] = useState(false);
   const [effectsName, setEffectsName] = useState('');
   const [replaceEffects, setReplaceEffects] = useState(false);
@@ -41,6 +43,7 @@ export function VoicePage({ state = {}, status: liveStatus, command, openModels 
   const models: any[] = state.models || [];
   const selected = profiles.find(profile => profile.id === state.selectedProfileId);
   const model = models.find(item => item.id === state.selectedModelId);
+  const training = status.training;
   const neural = model?.usesReference === true;
   const clip = state.clip;
   const isRunning = status.isRunning === true;
@@ -112,7 +115,7 @@ export function VoicePage({ state = {}, status: liveStatus, command, openModels 
     setEffectsName(name); setReplaceEffects(replace); setEffectsBaseline({ name, replace }); setEffectsOpen(true);
   }
 
-  const showPageNotices = !editorOpen && !recordingsOpen;
+  const showPageNotices = !editorOpen && !recordingsOpen && !trainId;
 
   return <div className="page-stack voice-page">
     <SectionHeader
@@ -137,6 +140,8 @@ export function VoicePage({ state = {}, status: liveStatus, command, openModels 
       </Notice>
     )}
 
+    {tab !== 'commands' && <TrainingNotice job={training} onCancel={() => void run('trainCancel')} onDismiss={() => void run('trainDismiss')} />}
+
     {tab === 'commands' && <VoiceCommands state={state} status={status} command={command} />}
 
     {tab === 'live' && <>
@@ -153,14 +158,14 @@ export function VoicePage({ state = {}, status: liveStatus, command, openModels 
               transition(() => { void run(id ? 'profileSelect' : 'profileClear', id ? { id } : {}); }, ['effects']);
             }}>
               <SelectOption value="">Custom built-in effects</SelectOption>
-              {profiles.map(profile => <SelectOption key={profile.id} value={profile.id}>{profile.name}{profile.kind === 'reference' ? ' · Reference' : ''}</SelectOption>)}
+              {profiles.map(profile => <SelectOption key={profile.id} value={profile.id}>{profile.name}{profile.trained ? ' · Trained' : profile.kind === 'reference' ? ' · Reference' : ''}</SelectOption>)}
             </Select>
           </Field>
           {neural && (
             <Field label="Reference model" hint={model.description}>
               <Select value={state.selectedModelId || ''} disabled={blocked || isRecording || (isRunning && route.destination !== 'headphones')}
                 onValueChange={id => { transition(() => { void run('modelSelect', { id }); }, ['effects']); }}>
-                {models.filter(item => item.usesReference).map(item => <SelectOption key={item.id} value={item.id}>{item.name}</SelectOption>)}
+                {models.filter(item => item.usesReference && (!item.trained || selected?.trained)).map(item => <SelectOption key={item.id} value={item.id}>{item.name}</SelectOption>)}
               </Select>
             </Field>
           )}
@@ -280,6 +285,8 @@ export function VoicePage({ state = {}, status: liveStatus, command, openModels 
         onDuplicate={profile => setNameAction({ action: 'profileDuplicate', id: profile.id, name: profile.name + ' copy', originalName: profile.name + ' copy' })}
         onAdjustEffects={profile => transition(() => { void execute('profileSelect', async () => { await command('profileSelect', { id: profile.id }); setTab('live'); }); }, ['effects'])}
         onTrimCopy={profile => transition(() => { setEditorOpen(true); void run('clipOpenProfile', { id: profile.id }); }, ['clip'])}
+        onTrain={state.training ? profile => { setError(''); setTrainId(profile.id); void run('trainPrepare'); } : undefined}
+        trainingId={training?.running ? training.profileId : undefined}
         onDelete={setDeleteProfile}
       />
     )}
@@ -370,6 +377,19 @@ export function VoicePage({ state = {}, status: liveStatus, command, openModels 
       onClean={() => void execute('clipClean', async () => { await saveTrim(); await command('clipClean'); })}
       onUseCleaned={enabled => void run('clipUseCleaned', { enabled })}
     />
+
+    {state.training && <VoiceTrainModal
+      profile={profiles.find(profile => profile.id === trainId)}
+      onClose={() => setTrainId('')}
+      training={state.training}
+      job={training}
+      error={error}
+      blocked={blocked}
+      running={isRunning}
+      busy={busy}
+      run={run}
+      openModels={openModels && (() => { setTrainId(''); transition(openModels, ['effects', 'clip']); })}
+    />}
 
     {state.dataset && <VoiceRecordingsModal
       open={recordingsOpen}

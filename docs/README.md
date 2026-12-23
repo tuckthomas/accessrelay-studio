@@ -17,6 +17,7 @@
 
 - [Voice commands and personal sounds](voice/voice-commands.md)
 - [Build a voice from recordings](voice/recorded-voices.md)
+- [Train a voice](voice/voice-training.md)
 - [YouTube links as voice clips](voice/youtube-links.md)
 - [Live voice effects](voice/live-voice-effects.md)
 - [Optional voice models](voice/voice-models.md)

@@ -9,7 +9,7 @@ Go to **Voice → Your voices → Build from recordings**.
 
 Studio drops speech where people overlap, pieces shorter than a second, clipped or very quiet audio, and speech that is not clearly above the background. The clearest piece opens the reference because some models only listen to the start.
 
-**Keep extra speech for training** also saves up to 30 minutes as `training.wav` (48 kHz mono) in the voice's folder. Studio does not train voice models yet. Ten minutes is the amount shown as the goal.
+**Keep extra speech for training** also saves up to 30 minutes as `training.wav` (48 kHz mono) in the voice's folder. You can then [train the voice](voice-training.md). Ten minutes is the amount shown as the goal.
 
 Everything runs on this PC on the CPU. Use your own voice or a voice you have permission to use.
 

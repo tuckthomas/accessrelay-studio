@@ -10,6 +10,8 @@ public sealed record VoiceProfile(Guid Id, string Name, string? ReferencePath, T
     internal VoiceSettings? Effects { get; init; }
     internal VoiceSettings? Processing { get; init; }
     internal TimeSpan Training { get; init; }
+    /// <summary>The folder with this voice's trained model, when it has one.</summary>
+    internal string? TrainedPath { get; init; }
 }
 internal sealed record VoiceProfileSelection(Guid? ProfileId, string? ModelPackage);
 public readonly record struct VoiceWaveformBin(float Minimum, float Maximum);
@@ -462,7 +464,7 @@ public sealed partial class VoiceProfiles
     private static VoiceProfile ToProfile(Guid id, string directory, ProfileDocument document) => document.Effects is { } effects
         ? new(id, document.Name, null, TimeSpan.Zero) { Effects = effects }
         : new(id, document.Name, Path.Combine(directory, ReferenceFile), TimeSpan.FromSeconds((double)document.Samples / ReferenceSampleRate)) 
-            { Processing = document.Processing, Training = TimeSpan.FromMilliseconds(document.TrainingMs) };
+            { Processing = document.Processing, Training = TimeSpan.FromMilliseconds(document.TrainingMs), TrainedPath = HasTrained(directory) ? directory : null };
 
     private string Folder(Guid id) => Path.Combine(DirectoryPath, id.ToString("N"));
 
@@ -470,6 +472,7 @@ public sealed partial class VoiceProfiles
     {
         File.Delete(Path.Combine(directory, ReferenceFile));
         File.Delete(Path.Combine(directory, TrainingFile));
+        foreach (string file in TrainedFiles) File.Delete(Path.Combine(directory, file));
         File.Delete(Path.Combine(directory, MetadataFile));
         Directory.Delete(directory);
     }

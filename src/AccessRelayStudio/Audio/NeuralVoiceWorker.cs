@@ -10,8 +10,13 @@ namespace AccessRelayStudio.Audio;
 
 internal sealed record VoiceModelOption(string Name, string Description, string? Package = null, string? Executable = null,
     int OutputPrimeMilliseconds = 20, string? ModelFile = null, string? Variant = null,
-    InstalledAudioModel? Download = null)
+    InstalledAudioModel? Download = null, VoiceTraining? Trainer = null)
 {
+    internal const string TrainedKey = "trained-rvc";
+    /// <summary>Runs voices that were trained on this PC. Each voice brings its own model.</summary>
+    internal static VoiceModelOption Trained(VoiceTraining trainer) => new("Trained voice (RVC)",
+        "Uses the model you trained for this voice, in 160 ms blocks. Requires an NVIDIA GPU.", OutputPrimeMilliseconds: 40, Trainer: trainer);
+
     /// <summary>Models that people add from Marketplace.</summary>
     internal static InstalledAudioModels Downloads { get; } = new(Path.Combine(AppContext.BaseDirectory, "NeuralVoice"));
     private const string DownloadHost = "AccessRelay.VoiceHost.exe";
@@ -29,10 +34,12 @@ internal sealed record VoiceModelOption(string Name, string Description, string?
             "MioCodec", "PlaySignal.MioCodecHost.exe", ModelFile: "miocodec-25hz-44khz-v2-q8_0.gguf")
     ];
 
-    public bool UsesReference => Executable is not null;
-    public string? SelectionKey => Download is { } download ? "hub-" + download.Id : Variant is null ? Package : $"{Package}-{Variant}";
+    public bool UsesReference => Executable is not null || Trainer is not null;
+    /// <summary>What the voice host needs from a saved voice: its trained model or its reference clip.</summary>
+    internal string? Source(VoiceProfile? profile) => Trainer is null ? profile?.ReferencePath : profile?.TrainedPath;
+    public string? SelectionKey => Trainer is not null ? TrainedKey : Download is { } download ? "hub-" + download.Id : Variant is null ? Package : $"{Package}-{Variant}";
     public string PathOnDisk => Path.Combine(AppContext.BaseDirectory, "NeuralVoice", Package ?? "");
-    public bool IsAvailable => !UsesReference || Download is { } download && Downloads.HasEngine && File.Exists(Downloads.WeightsPath(download)) ||
+    public bool IsAvailable => Trainer is not null ? Trainer.IsInstalled : !UsesReference || Download is { } download && Downloads.HasEngine && File.Exists(Downloads.WeightsPath(download)) ||
         File.Exists(Path.Combine(PathOnDisk, Executable!)) &&
         File.Exists(Path.Combine(PathOnDisk, "audiocpp.dll")) &&
         ModelFile is { } model && File.Exists(Path.Combine(PathOnDisk, model));
@@ -50,6 +57,7 @@ internal sealed record VoiceModelOption(string Name, string Description, string?
 
     internal ProcessStartInfo HostCommand(string reference)
     {
+        if (Trainer is not null) return Trainer.ConvertCommand(reference);
         string folder = Download is null ? PathOnDisk : AppContext.BaseDirectory;
         var start = new ProcessStartInfo(Path.Combine(folder, Executable!)) { WorkingDirectory = folder };
         if (Download is { } model)
@@ -93,7 +101,7 @@ internal sealed class NeuralVoiceWorker : IDisposable
     {
         if (!model.UsesReference || !model.IsAvailable)
             throw new InvalidOperationException("The selected AI model package is missing.");
-        if (!File.Exists(reference))
+        if (model.Trainer is null ? !File.Exists(reference) : !Directory.Exists(reference))
             throw new InvalidOperationException("The voice profile’s reference clip is missing. Import the clip again.");
 
         var start = model.HostCommand(reference);
