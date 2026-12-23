@@ -12,7 +12,7 @@ namespace AccessRelayStudio.Desktop;
 /// <param name="packages">Other voice downloads to list, which install themselves.</param>
 internal sealed class DesktopModelService(Func<bool> voiceBusy, Action changed, IVoiceModelPackage[] packages, HttpClient? http = null) : IDisposable
 {
-    private const int PageSize = 30;
+    private const int PageSize = 30, DetailsLimit = 100;
     private static readonly string MusicRemovalPath = Path.Combine(AppContext.BaseDirectory, "DialogueSeparation", "mrx.int8.onnx");
     private static readonly TimeSpan HardwareAge = TimeSpan.FromSeconds(30);
 
@@ -22,6 +22,8 @@ internal sealed class DesktopModelService(Func<bool> voiceBusy, Action changed, 
     private readonly Dictionary<string, Speed> _speeds = [];
     // Only files that Studio listed itself can be installed. The interface sends back their site and id.
     private readonly Dictionary<(string Site, string Id), InstalledAudioModel> _offered = [];
+    private readonly Dictionary<(string Site, string Repository), ModelDetails> _details = [];
+    private readonly SemaphoreSlim _detailSlots = new(6);
     private CancellationTokenSource? _search, _jobStop;
     private PcHardware? _hardware;
     private DateTime _hardwareAt;
@@ -64,6 +66,7 @@ internal sealed class DesktopModelService(Func<bool> voiceBusy, Action changed, 
                 return State();
             case "search": return await SearchAsync(Site(args), args.Text("category", "voice"), args.Text("query"), args.Number("limit", PageSize));
             case "files": return await FilesAsync(Site(args), args.Text("repository"));
+            case "details": return await DetailsAsync(Site(args), args.GetProperty("repositories").Read<string[]>());
             case "install": StartInstall(args.Text("id"), args.Text("site")); return State();
             case "test": StartTest(args.Text("id")); return State();
             case "cancel": _jobStop?.Cancel(); return State();
@@ -152,6 +155,22 @@ internal sealed class DesktopModelService(Func<bool> voiceBusy, Action changed, 
             return new { results = found, more = found.Length >= limit && limit < 96 };
         }
         finally { if (ReferenceEquals(_search, search)) _search = null; }
+    }
+
+    /// <summary>Descriptions and scan results, kept for as long as Studio is open. An upload that can't be read has no scan state.</summary>
+    private async Task<object> DetailsAsync(ModelSite site, string[] repositories)
+    {
+        if (repositories.Length > DetailsLimit) throw new InvalidDataException("Ask for fewer models at once.");
+        var client = Client;
+        var found = await Task.WhenAll(repositories.Distinct().Select(async repository =>
+        {
+            if (_details.TryGetValue((site.Id, repository), out var known)) return known;
+            await _detailSlots.WaitAsync(_stop.Token);
+            try { return _details[(site.Id, repository)] = await client.DetailsAsync(site, repository, _stop.Token); }
+            catch (Exception error) when (error is HttpRequestException or InvalidDataException or IOException) { return new(repository, null, new("failed", [])); }
+            finally { _detailSlots.Release(); }
+        }));
+        return new { details = found };
     }
 
     private async Task<object> FilesAsync(ModelSite site, string repository)

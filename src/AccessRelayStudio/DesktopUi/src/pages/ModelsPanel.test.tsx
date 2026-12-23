@@ -16,9 +16,10 @@ const files = { model: results.results[1], truncated: false, files: [
   { id: 'shared-1', name: 'shared', file: 'a/shared.gguf', bytes: 1e8, runnable: true, installed: false, fit: good },
   { id: 'a/x.gguf', name: 'x.gguf', file: 'a/x.gguf', bytes: 1e8, runnable: false }] };
 const host = (answers: Record<string, any> = {}) => vi.fn(async (action: string, _args?: any) => {
-  const answer = action in answers ? answers[action] : action === 'search' ? results : action === 'files' ? files : loaded;
+  const answer = action in answers ? answers[action] : action === 'search' ? results : action === 'files' ? files
+    : action === 'details' ? { details: _args.repositories.map((id: string) => ({ id, description: 'About ' + id, scan: { state: 'done', issues: [] } })) } : loaded;
   if (answer instanceof Error) throw answer;
-  return typeof answer === 'function' ? answer() : answer;
+  return typeof answer === 'function' ? answer(_args) : answer;
 });
 afterEach(() => { cleanup(); vi.useRealTimers(); });
 
@@ -28,7 +29,7 @@ it('shows this PC, explains why a model does not fit, and only installs after a 
   await screen.findByText(/Test GPU with 8 GB of video memory/);
   expect(screen.getByRole('button', { name: 'Install Large voice' })).toHaveProperty('disabled', true);
   expect(screen.getByText('Needs about 12 GB of video memory.')).toBeTruthy();
-  expect(command.mock.calls.map(call => call[0]).sort()).toEqual(['load', 'search']);
+  expect(new Set(command.mock.calls.map(call => call[0]))).toEqual(new Set(['load', 'search', 'details']));
   fireEvent.click(screen.getByRole('checkbox', { name: 'Recommended for this PC' }));
   expect(screen.queryByText('Large voice')).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'Install Small voice' }));
@@ -86,7 +87,7 @@ it('lists voice models as a Marketplace category and searches websites only ther
   render(<MarketplacePage state={{ loaded: true, entries: [entry] }} command={vi.fn()} modelCommand={command} />);
   await screen.findByRole('button', { name: 'Install Small voice' });
   expect(screen.getByRole('heading', { name: 'Pulse script' })).toBeTruthy();
-  expect(command.mock.calls.map(call => call[0])).toEqual(['load']);
+  expect(command.mock.calls.some(call => call[0] === 'search')).toBe(false);
   const search = screen.getByRole('searchbox', { name: 'Search' });
   fireEvent.change(search, { target: { value: 'large' } });
   expect(screen.queryByRole('heading', { name: 'Small voice' })).toBeNull();
@@ -126,4 +127,33 @@ it('searches, checks and installs from ModelScope once it is chosen', async () =
   const dialog = within(await screen.findByRole('dialog', { hidden: true }));
   fireEvent.click(await dialog.findByRole('button', { name: 'Install shared', hidden: true }));
   await waitFor(() => expect(command).toHaveBeenCalledWith('install', { site: 'modelscope', id: 'shared-1' }));
+});
+
+it('describes uploads and never shows a missing scan as a clean one', async () => {
+  const scans: Record<string, any> = {
+    'maker/small': { state: 'unfinished', issues: [] },
+    'maker/meanvc2': { state: 'done', issues: [{ path: 'a/shared.gguf', level: 'unsafe' }, { path: 'b.pkl', level: 'unsafe' }, { path: 'c.pkl', level: 'unsafe' }, { path: 'd.py', level: 'caution' }] },
+  };
+  const command = host({ details: (args: any) => ({ details: args.repositories.filter((id: string) => scans[id]).map((id: string) => ({ id, description: '<b>About</b> ' + id, scan: scans[id] })) }) });
+  render(<ModelsPanel command={command} />);
+  await screen.findByText('<b>About</b> maker/meanvc2');
+  expect(screen.getByText('Warning: Hugging Face’s scan marked 3 files as unsafe: shared.gguf, b.pkl and 1 more')).toBeTruthy();
+  expect(screen.getAllByText('Not fully scanned by Hugging Face yet.')).toHaveLength(3);
+  expect(screen.getByText('Studio couldn’t get a scan result.')).toBeTruthy();
+  expect(screen.queryByText(/found no problems/)).toBeNull();
+
+  fireEvent.click(screen.getByRole('button', { name: 'Check files in maker/meanvc2' }));
+  const dialog = within(await screen.findByRole('dialog', { name: 'maker/meanvc2', hidden: true }));
+  await dialog.findByText('Warning: Hugging Face’s scan marked this file as unsafe.');
+  expect(dialog.getByText('Hugging Face’s scan found no problems in this file.')).toBeTruthy();
+  fireEvent.click(dialog.getByRole('button', { name: 'Install shared', hidden: true }));
+  expect(command).not.toHaveBeenCalledWith('install', expect.anything());
+  fireEvent.click(await screen.findByRole('button', { name: 'Install anyway', hidden: true }));
+  await waitFor(() => expect(command).toHaveBeenCalledWith('install', { site: 'huggingface', id: 'shared-1' }));
+});
+
+it('says that ModelScope shares no scan results', async () => {
+  const command = host({ load: { ...loaded, models: [{ ...model, site: 'modelscope' }] }, details: (args: any) => ({ details: args.repositories.map((id: string) => ({ id, scan: { state: 'none', issues: [] } })) }) });
+  render(<ModelsPanel command={command} full={false} />);
+  await screen.findByText('Not scanned. ModelScope doesn’t share scan results.');
 });

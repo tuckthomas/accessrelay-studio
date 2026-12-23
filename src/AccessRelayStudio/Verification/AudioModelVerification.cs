@@ -24,6 +24,8 @@ internal static class AudioModelVerification
         {
             await SearchAndFiles();
             await ModelScope();
+            Descriptions();
+            await Details();
             await Downloads(root);
             Installs(root);
         }
@@ -56,6 +58,17 @@ internal static class AudioModelVerification
                     Console.WriteLine($"{listing.Id} on {site.Name}: size, SHA-256 and family match");
                 }
             }
+        }
+        // Hugging Face's own test upload holds files that its scan flags.
+        var flagged = await client.DetailsAsync(ModelSite.HuggingFace, "mcpotato/42-eicar-street", default);
+        Require(flagged.Scan.Issues.Any(issue => issue is { Path: "eicar_test_file", Level: "unsafe" }), "Hugging Face's unsafe files were missed: " + flagged);
+        foreach (var site in ModelSite.All)
+        {
+            var details = await client.DetailsAsync(site, AudioModelCatalog.Conversions, default);
+            Require(details.Description is not null && (site == ModelSite.HuggingFace) == (details.Scan.State != "none"), $"{site.Name} details were misread: {details}");
+            Console.WriteLine($"{site.Name}: scan {details.Scan.State} with {details.Scan.Issues.Length} issues. {details.Description}");
+            foreach (var model in (await client.SearchAsync(site, "voice", "", 12, default)).Take(12))
+                Console.WriteLine($"  {model.Id}: {(await client.DetailsAsync(site, model.Id, default)).Description ?? "(no description)"}");
         }
         // A small file at its exact commit, stopped partway and then continued.
         var small = new AudioModelFile("iic/speech_eres2net_sv_en_voxceleb_16k", "d218897d786c80ad5c936d8d8aae0564ec9097a8", "pretrained_eres2net.ckpt",
@@ -197,6 +210,51 @@ internal static class AudioModelVerification
         using var stray = new Hub(_ => Redirect("https://cdn.hf.co/x"));
         await ThrowsAsync(() => new ModelHubClient(stray.Http).FilesAsync(ModelSite.ModelScope, "maker/voices", default));
         Throws(() => ModelSite.Find("elsewhere"));
+    }
+
+    private static void Descriptions()
+    {
+        const string words = "This model changes one voice into another while you speak, using a short reference clip.";
+        void Is(string? expected, string markdown) => Require(ModelCard.Describe(markdown) == expected, $"Described as {ModelCard.Describe(markdown)}");
+        Is(words, "---\nlicense: mit\ndescription: not this one, which is only metadata for the website\n---\n# Title\n\n[![badge](https://a.b/c.svg)](https://a.b)\n\n<p align=\"center\"><img src=\"x\"></p>\n\n" + words + "\n\nMore text.");
+        Is(words, "\uFEFF" + words.Replace("one voice", "**one** [voice](https://example.com/a)").Replace("while you", "while\r\nyou"));
+        Is(words, "```\npip install something and then run this long command line\n```\n- a list item that is long enough to look like prose\n| a | table row that is long enough too |\n<!-- hidden words that are long enough to be shown -->\n" + words);
+        Is("Tom & <b>Jerry</b> is shown exactly as written, because the page treats it as text.", "Tom &amp; &lt;b&gt;Jerry&lt;/b&gt; is shown exactly\u202E as written, because the page treats\u0007 it as text.");
+        Is(null, "# Only a title\n\nShort.");
+        Is(null, "---\nnever closed\n" + words);
+        Is(null, "This model card has been automatically generated. More Information Needed, so there is nothing to show.");
+        Require(ModelCard.Describe(string.Concat(Enumerable.Repeat("words that go on ", 60))) is { Length: <= 281 } cut && cut.EndsWith('…'), "A long description was not shortened.");
+        Require(ModelCard.Describe(new string('声', 400)) is { Length: <= 281 }, "A Chinese description was refused.");
+        Require(ModelCard.FromTags("text-to-speech", "maker/voice") == "Text to speech model, based on maker/voice." && ModelCard.FromTags("<b>", null) is null, "Tags were misread.");
+        foreach (string hostile in new[] { new string('<', 60_000), new string('[', 60_000), string.Concat(Enumerable.Repeat("![a](", 12_000)), string.Concat(Enumerable.Repeat("<!--", 15_000)) })
+        {
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            _ = ModelCard.Describe(hostile);
+            Require(clock.Elapsed < TimeSpan.FromSeconds(3), "A hostile description took too long.");
+        }
+    }
+
+    private static async Task Details()
+    {
+        string scan = "";
+        using var hub = new Hub(request =>
+        {
+            string url = request.RequestUri!.AbsoluteUri;
+            if (url.EndsWith("/README.md")) return new(HttpStatusCode.NotFound);
+            if (url.Contains("modelscope.cn")) return Json("""{"data":{"id":"maker/voices","tasks":["text-to-speech"],"description":"","readme":"A voice model whose page has one plain sentence for people to read."}}""");
+            return Json($$$"""{"id":"maker/voices","sha":"{{{Commit}}}","pipeline_tag":"text-to-speech","cardData":{"base_model":["maker/base"]},"siblings":[{"rfilename":"README.md"}]{{{scan}}}}""");
+        });
+        var client = new ModelHubClient(hub.Http);
+        async Task<ModelDetails> Ask(string answer) { scan = answer; return await client.DetailsAsync(ModelSite.HuggingFace, "maker/voices", default); }
+        var details = await Ask(",\"securityRepoStatus\":{\"scansDone\":true,\"filesWithIssues\":[{\"path\":\"b.py\",\"level\":\"caution\"},{\"path\":\"a.pkl\",\"level\":\"unsafe\"},{\"path\":\"c\",\"level\":\"brand-new\"}]}");
+        Require(details.Scan is { State: "done", Issues: [{ Path: "a.pkl", Level: "unsafe" }, { Level: "caution" }, { Path: "c", Level: "caution" }] }, "Scan results were misread.");
+        Require(details.Description == "Text to speech model, based on maker/base." && hub.Requests[0].EndsWith("?securityStatus=true"), "A missing page lost the scan or description.");
+        Require((await Ask(",\"securityRepoStatus\":{\"scansDone\":true,\"filesWithIssues\":[]}")).Scan is { State: "done", Issues: [] }, "A clean scan was misread.");
+        // Anything short of a finished answer must not read as a clean scan.
+        foreach (string answer in new[] { ",\"securityRepoStatus\":{\"scansDone\":false,\"filesWithIssues\":[]}", ",\"securityRepoStatus\":{\"scansDone\":true}", ",\"securityRepoStatus\":{\"scansDone\":true,\"filesWithIssues\":[{\"path\":\"a\",\"level\":\"queued\"}]}", ",\"securityRepoStatus\":null", "" })
+            Require((await Ask(answer)).Scan.State != "done", "Read as a clean scan: " + answer);
+        details = await client.DetailsAsync(ModelSite.ModelScope, "maker/voices", default);
+        Require(details is { Scan.State: "none", Description: "A voice model whose page has one plain sentence for people to read." }, "ModelScope details were misread.");
     }
 
     private static async Task Downloads(string root)

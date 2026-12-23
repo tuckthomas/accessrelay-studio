@@ -6,7 +6,7 @@ import {
 type Fit = { level: 'good' | 'tight' | 'no'; reason: string };
 type SiteId = 'huggingface' | 'modelscope';
 type Model = {
-  id: string; site?: SiteId; name: string; summary?: string; purpose: string; license: string; repository?: string; bytes: number;
+  id: string; site?: SiteId; name: string; summary?: string; purpose: string; license: string; repository?: string; file?: string; bytes: number;
   packaged?: boolean; installedBytes?: number;
   installed: boolean; removable: boolean; testable: boolean; fit: Fit;
   speed?: { typicalMs: number; slowMs: number; verdict: Fit['level'] } | null;
@@ -18,12 +18,34 @@ type State = {
 };
 type HubModel = { id: string; downloads: number; license: string; gated: boolean; mayRun: boolean };
 type HubFile = { id: string; name: string; file: string; bytes: number; runnable: boolean; installed?: boolean; fit?: Fit };
+type Issue = { path: string; level: 'unsafe' | 'suspicious' | 'caution' };
+type Details = { id: string; description?: string | null; scan: { state: 'done' | 'unfinished' | 'none' | 'failed'; issues: Issue[] } };
 type HubFiles = { model: HubModel; files: HubFile[]; truncated: boolean };
 
 const PAGE = 30;
 const sites: Record<SiteId, string> = { huggingface: 'Hugging Face', modelscope: 'ModelScope' };
 const siteName = (site: SiteId = 'huggingface') => sites[site] ?? 'its website';
 const tones = { good: 'success', tight: 'warning', no: 'danger' } as const;
+const scanWords = { unsafe: 'unsafe', suspicious: 'suspicious', caution: 'needing caution' };
+const fileName = (path: string) => path.split('/').pop()!;
+
+/** A website's scan result. Only a finished scan that found nothing counts as a clean one. */
+function ScanStatus({ details, file, site }: { details?: Details; file?: string; site?: SiteId }) {
+  const name = siteName(site);
+  if (!details) return <StatusText>{`Checking for a scan result from ${name}…`}</StatusText>;
+  const { state, issues: all } = details.scan;
+  const issues = file ? all.filter(issue => issue.path === file) : all;
+  if (issues.length) {
+    const level = (['unsafe', 'suspicious', 'caution'] as const).find(item => issues.some(issue => issue.level === item))!;
+    const worst = issues.filter(issue => issue.level === level);
+    const names = worst.slice(0, 2).map(issue => fileName(issue.path)).join(', ') + (worst.length > 2 ? ` and ${worst.length - 2} more` : '');
+    return <StatusText tone={level === 'caution' ? 'warning' : 'danger'}>{'Warning: ' + (file ? `${name}’s scan marked this file as ${scanWords[level]}.`
+      : `${name}’s scan marked ${worst.length === 1 ? '1 file' : worst.length + ' files'} as ${scanWords[level]}: ${names}`)}</StatusText>;
+  }
+  return <StatusText>{state === 'done' ? `${name}’s scan found no problems` + (file ? ' in this file.' : '.')
+    : state === 'unfinished' ? `Not fully scanned by ${name} yet.`
+      : state === 'failed' ? 'Studio couldn’t get a scan result.' : `Not scanned. ${name} doesn’t share scan results.`}</StatusText>;
+}
 const stages = { engine: 'Downloading the voice engine for', model: 'Downloading', setup: 'Setting up', test: 'Testing the speed of' };
 const licenses: Record<string, string> = { mit: 'MIT', 'MIT License': 'MIT', other: 'Custom license', unknown: 'License not stated' };
 const license = (value: string) => !value ? 'License not stated' : licenses[value] ?? value;
@@ -55,6 +77,9 @@ export function ModelsPanel({ command, openVoice, query: filter = '', full = tru
   const [open, setOpen] = useState<HubModel | null>(null);
   const [files, setFiles] = useState<HubFiles | null>(null);
   const [filesError, setFilesError] = useState('');
+  const [details, setDetails] = useState<Record<string, Details>>({});
+  const [flagged, setFlagged] = useState<{ file: HubFile; site: SiteId; level: Issue['level'] } | null>(null);
+  const asked = useRef(new Set<string>());
   const searched = useRef(0);
   const opened = useRef('');
   const job = state?.job;
@@ -80,6 +105,34 @@ export function ModelsPanel({ command, openVoice, query: filter = '', full = tru
 
   useEffect(() => { void run('load'); }, []);
   useEffect(() => { if (full && !results) void search(); }, [full]);
+
+  const about = (from: SiteId | undefined, repository = '') => details[`${from ?? 'huggingface'}:${repository}`];
+  async function describe(from: SiteId, repositories: string[]) {
+    const wanted = [...new Set(repositories)].filter(id => !asked.current.has(`${from}:${id}`));
+    if (!wanted.length) return;
+    for (const id of wanted) asked.current.add(`${from}:${id}`);
+    let found: Details[] = [];
+    try { found = (await command('details', { site: from, repositories: wanted }))?.details ?? []; } catch { /* Shown as a missing result. */ }
+    const answers = wanted.map(id => found.find(item => item.id === id) ?? { id, scan: { state: 'failed' as const, issues: [] } });
+    setDetails(current => ({ ...current, ...Object.fromEntries(answers.map(item => [`${from}:${item.id}`, item])) }));
+  }
+  const listed = (state?.models ?? []).filter(model => model.repository && !model.packaged);
+  const sources = listed.map(model => `${model.site ?? 'huggingface'}:${model.repository}`).join();
+  useEffect(() => {
+    for (const from of ['huggingface', 'modelscope'] as const) void describe(from, listed.filter(model => (model.site ?? 'huggingface') === from).map(model => model.repository!));
+  }, [sources]);
+  // In small groups, so the first cards fill in without waiting for the last.
+  useEffect(() => {
+    const ids = (results?.results ?? []).map(model => model.id);
+    for (let start = 0; start < ids.length; start += 6) void describe(site, ids.slice(start, start + 6));
+  }, [results]);
+
+  function installFile(file: HubFile) {
+    const level = about(site, open?.id)?.scan.issues.find(issue => issue.path === file.file)?.level;
+    closeFiles();
+    if (level === 'unsafe' || level === 'suspicious') setFlagged({ file, site, level });
+    else void run('install', { site, id: file.id });
+  }
 
   useEffect(() => {
     if (!busy) return;
@@ -134,8 +187,11 @@ export function ModelsPanel({ command, openVoice, query: filter = '', full = tru
             license(model.license)].join(' · ')}
           source={{ label: `Source of ${model.name}` + (model.packaged ? '' : ` on ${siteName(model.site)}`),
             open: () => model.packaged ? void run('sourceOpen', { id: model.id }) : source(model.repository!, model.site) }}
-          status={model.speed ? <StatusText tone={tones[model.speed.verdict]} live>{speedText(model.speed)}</StatusText>
-            : <StatusText tone={tones[model.fit.level]}>{model.fit.reason}</StatusText>}
+          status={<>
+            {model.speed ? <StatusText tone={tones[model.speed.verdict]} live>{speedText(model.speed)}</StatusText>
+              : <StatusText tone={tones[model.fit.level]}>{model.fit.reason}</StatusText>}
+            {model.repository && !model.packaged && <ScanStatus details={about(model.site, model.repository)} file={model.file} site={model.site} />}
+          </>}
           actions={<>
             {!model.installed && <Button variant="primary" disabled={busy || model.fit.level === 'no'} aria-label={'Install ' + model.name}
               onClick={() => void run('install', { id: model.id })}><Icon name="download" size={17} />Install</Button>}
@@ -178,10 +234,14 @@ export function ModelsPanel({ command, openVoice, query: filter = '', full = tru
       {searchError && <Notice tone="danger">{searchError}</Notice>}
       {found.length > 0 && <div className="marketplace-grid">
         {found.map(model => <MarketplaceCard key={model.id} title={model.id} icon="mic"
+          description={about(site, model.id) ? about(site, model.id).description || 'The publisher hasn’t described this model.' : 'Reading the description…'}
           meta={`${model.downloads.toLocaleString()} downloads · ${license(model.license)}`}
           source={{ label: `Source of ${model.id} on ${siteName(site)}`, open: () => source(model.id, site) }}
-          status={<StatusText tone={model.mayRun ? 'success' : 'muted'}>{model.gated ? `Needs a ${siteName(site)} account`
-            : model.mayRun ? 'May work with Studio' : 'Studio can’t run this yet'}</StatusText>}
+          status={<>
+            <StatusText tone={model.mayRun ? 'success' : 'muted'}>{model.gated ? `Needs a ${siteName(site)} account`
+              : model.mayRun ? 'May work with Studio' : 'Studio can’t run this yet'}</StatusText>
+            <ScanStatus details={about(site, model.id)} site={site} />
+          </>}
           actions={model.mayRun && <Button aria-label={'Check files in ' + model.id} onClick={() => void openFiles(model)}>
             <Icon name="list" size={17} />Check files</Button>} />)}
       </div>}
@@ -203,15 +263,20 @@ export function ModelsPanel({ command, openVoice, query: filter = '', full = tru
                   <h3>{file.name}</h3>
                   <p className="subtle">{file.file} · {size(file.bytes)}</p>
                   <StatusText tone={file.fit ? tones[file.fit.level] : 'muted'}>{file.fit?.reason ?? 'Studio can’t run this file.'}</StatusText>
+                  <ScanStatus details={about(site, open?.id)} file={file.file} site={site} />
                 </div>
                 {file.runnable && (installed ? <Badge tone="success">Installed</Badge>
                   : <Button variant="primary" disabled={busy || file.fit?.level === 'no'} aria-label={'Install ' + file.name}
-                    onClick={() => { closeFiles(); void run('install', { site, id: file.id }); }}><Icon name="download" size={17} />Install</Button>)}
+                    onClick={() => installFile(file)}><Icon name="download" size={17} />Install</Button>)}
               </li>;
             })}
           </ul>}
+      {!!files?.files.length && <p className="subtle">Studio downloads only the file you choose, not the rest of the upload.</p>}
       {files?.truncated && <p className="subtle">This upload has more files than Studio checks at once.</p>}
     </Modal>
+    <ConfirmDialog open={!!flagged} title={`Install ${flagged?.file.name}?`} confirmLabel="Install anyway" onClose={() => setFlagged(null)}
+      description={`${siteName(flagged?.site)}’s scan marked this file as ${flagged?.level}. Install it only if you trust the publisher.`}
+      onConfirm={() => { const { file, site: from } = flagged!; setFlagged(null); void run('install', { site: from, id: file.id }); }} />
     <ConfirmDialog open={!!removing} title={`Remove ${removing?.name}?`} confirmLabel="Remove" onClose={() => setRemoving(null)}
       description={`This frees up to ${size(removing?.installedBytes ?? removing?.bytes ?? 0)}. Your saved voices stay, and you can download it again.`}
       onConfirm={() => { const id = removing!.id; setRemoving(null); void run('remove', { id }); }} />

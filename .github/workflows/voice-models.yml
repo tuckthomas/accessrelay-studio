@@ -6,6 +6,7 @@ on:
       - 'src/AccessRelayStudio/Core/AudioModelCatalog.cs'
       - 'src/AccessRelayStudio/Core/ModelHubClient.cs'
       - 'src/AccessRelayStudio/Core/ModelScopeHub.cs'
+      - 'src/AccessRelayStudio/Core/ModelDetails.cs'
       - 'src/AccessRelayStudio/Core/InstalledAudioModels.cs'
       - 'src/AccessRelayStudio/Audio/NeuralVoiceWorker.cs'
       - 'src/AccessRelayStudio/WindowsVerification/VoiceModelChecks.cs'
