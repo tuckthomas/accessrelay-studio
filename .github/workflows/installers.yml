@@ -1,0 +1,109 @@
+name: Windows installers
+
+# Publishing a Studio release adds the EXE and MSI installers to it. The signed ZIP
+# and .update files that Studio's updater reads are never changed.
+on:
+  release:
+    types: [published]
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/installers.yml
+      - scripts/New-StudioInstallers.ps1
+      - scripts/Install-XboxRemotePlay.ps1
+      - tools/desktop/Installer/**
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release to package, such as studio-v1.9.0-beta.61. Leave empty for the newest.
+        type: string
+      attach:
+        description: Add the installers to that release
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: github.event_name != 'release' || startsWith(github.event.release.tag_name, 'studio-v')
+    runs-on: windows-2025
+    timeout-minutes: 60
+    outputs:
+      tag: ${{ steps.release.outputs.tag }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - name: Download the signed release and the one before it
+        id: release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
+        run: |
+          $tags = @(gh api "repos/$env:GITHUB_REPOSITORY/releases?per_page=30" --jq '.[] | select(.draft | not) | .tag_name | select(startswith("studio-v"))')
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $tag = $env:TAG ? $env:TAG : $tags[0]
+          if ($tag -cnotmatch '^studio-v\d+\.\d+\.\d+(-beta\.\d+)?$') { throw 'Choose a Studio release tag.' }
+          $index = $tags.IndexOf($tag)
+          if ($index -lt 0) { throw "$tag is not a published Studio release." }
+          gh release download $tag --repo $env:GITHUB_REPOSITORY --dir release --pattern 'AccessRelayStudio-win-x64.*'
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          "tag=$tag" >> $env:GITHUB_OUTPUT
+          if ($index + 1 -lt $tags.Count) {
+            gh release download $tags[$index + 1] --repo $env:GITHUB_REPOSITORY --dir previous --pattern 'AccessRelayStudio-win-x64.*'
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            "previous=$($tags[$index + 1])" >> $env:GITHUB_OUTPUT
+          }
+          Write-Output "Packaging $tag"
+      - name: Build the installers
+        shell: pwsh
+        run: |
+          ./scripts/New-StudioInstallers.ps1 -Package release -Prerequisites prerequisites -OutputDirectory installers
+          if ("studio-v$((Get-Content release/AccessRelayStudio-win-x64.update)[1])" -cne '${{ steps.release.outputs.tag }}') {
+            throw 'The release tag and its signed version differ.'
+          }
+      - name: Build installers for the previous release to update from
+        if: steps.release.outputs.previous
+        shell: pwsh
+        run: ./scripts/New-StudioInstallers.ps1 -Package previous -Prerequisites prerequisites -OutputDirectory previous-installers -Fast
+      - name: Install, self-update, upgrade and uninstall with both installers
+        if: steps.release.outputs.previous
+        shell: pwsh
+        run: ./tools/desktop/Installer/Test-Installers.ps1 -PreviousPackage previous -Package release -PreviousInstallers previous-installers -Installers installers
+      - name: Keep the setup logs from a failed check
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: installer-logs
+          path: ${{ runner.temp }}/installer-logs
+          if-no-files-found: ignore
+          retention-days: 7
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: studio-installers
+          path: installers/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  # Only this job can change a release. It never checks out or runs repository code.
+  attach:
+    needs: build
+    if: github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && inputs.attach)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
+        with:
+          name: studio-installers
+          path: installers
+      - name: Add the installers to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.build.outputs.tag }}
+        run: |
+          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber \
+            installers/AccessRelayStudio-Setup-win-x64.exe installers/AccessRelayStudio-Setup-win-x64.msi

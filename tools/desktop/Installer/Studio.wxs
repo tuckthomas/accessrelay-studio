@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Runs the EXE installer silently and removes it again. Windows Installer never
+     tracks Studio's own files, so it cannot repair away a self-update. -->
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi" xmlns:util="http://schemas.microsoft.com/wix/UtilExtension">
+  <Product Id="*" Name="AccessRelay Studio" Language="1033" Version="$(var.MsiVersion)" Manufacturer="AccessRelay Studio"
+           UpgradeCode="5DF60E4D-6423-4184-BC5D-7E8AF5137CF4">
+    <Package InstallerVersion="500" Compressed="yes" InstallScope="perUser" Platform="x64"
+             Description="AccessRelay Studio $(var.Version)" />
+    <MajorUpgrade Schedule="afterInstallInitialize" AllowSameVersionUpgrades="no"
+                  DowngradeErrorMessage="A newer version of AccessRelay Studio is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+
+    <!-- This runtime is an MSI itself, which Windows cannot install from inside this one. -->
+    <Property Id="VISUALCPP">
+      <RegistrySearch Id="VisualCpp" Root="HKLM" Key="SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\x64"
+                      Name="Version" Type="raw" Win64="yes" />
+    </Property>
+    <Condition Message="AccessRelay Studio needs the Microsoft Visual C++ x64 runtime, version 14.44 or later. Install it from https://aka.ms/vc14/vc_redist.x64.exe and try again, or use AccessRelayStudio-Setup-win-x64.exe, which installs it for you.">
+      <![CDATA[Installed OR VISUALCPP >= "v14.44"]]>
+    </Condition>
+    <Property Id="STUDIOUNINSTALLER">
+      <DirectorySearch Id="StudioFolder" Path="[LocalAppDataFolder]Programs\AccessRelay Studio\App" Depth="0">
+        <FileSearch Id="StudioUninstaller" Name="unins000.exe" />
+      </DirectorySearch>
+    </Property>
+
+    <Icon Id="Studio.ico" SourceFile="$(var.Repository)\src\AccessRelayStudio\Assets\AccessRelayStudio.ico" />
+    <Property Id="ARPPRODUCTICON" Value="Studio.ico" />
+    <Property Id="ARPNOMODIFY" Value="1" />
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/tuckthomas/accessrelay-studio" />
+
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="LocalAppDataFolder">
+        <Component Id="Registration" Guid="0510895A-5367-4062-85B9-A48F7EA4BD1A">
+          <RegistryValue Root="HKCU" Key="Software\AccessRelay Studio\Setup" Name="Msi" Type="string" Value="$(var.Version)" KeyPath="yes" />
+        </Component>
+      </Directory>
+    </Directory>
+    <Feature Id="Studio" Level="1"><ComponentRef Id="Registration" /></Feature>
+
+    <Binary Id="StudioSetup" SourceFile="$(var.Setup)" />
+    <CustomAction Id="InstallStudio" BinaryKey="StudioSetup" ExeCommand="/MSI=1 /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-"
+                  Execute="deferred" Impersonate="yes" Return="check" />
+    <CustomAction Id="RemoveStudio" Directory="LocalAppDataFolder"
+                  ExeCommand="&quot;[STUDIOUNINSTALLER]&quot; /VERYSILENT /SUPPRESSMSGBOXES /NORESTART"
+                  Execute="deferred" Impersonate="yes" Return="check" />
+    <util:CloseApplication Id="CloseStudio" Target="AccessRelayStudio.exe" CloseMessage="no" RebootPrompt="no" PromptToContinue="yes"
+                           Description="Save your work and close AccessRelay Studio to continue." />
+    <InstallExecuteSequence>
+      <Custom Action="RemoveStudio" After="InstallInitialize">REMOVE~="ALL" AND NOT UPGRADINGPRODUCTCODE AND STUDIOUNINSTALLER</Custom>
+      <Custom Action="InstallStudio" Before="InstallFinalize">NOT REMOVE~="ALL"</Custom>
+    </InstallExecuteSequence>
+
+    <WixVariable Id="WixUILicenseRtf" Value="$(var.License)" />
+    <Property Id="WIXUI_EXITDIALOGOPTIONALTEXT" Value="Open AccessRelay Studio from the Start menu. Xbox Remote Play also needs GStreamer, which AccessRelayStudio-Setup-win-x64.exe can install." />
+    <UI>
+      <UIRef Id="WixUI_Minimal" />
+      <ProgressText Action="InstallStudio">Installing AccessRelay Studio. This can take a few minutes.</ProgressText>
+      <ProgressText Action="RemoveStudio">Removing AccessRelay Studio</ProgressText>
+    </UI>
+  </Product>
+</Wix>
