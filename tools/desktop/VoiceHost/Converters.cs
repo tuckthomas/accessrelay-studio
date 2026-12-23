@@ -48,7 +48,10 @@ internal abstract class Converter : IDisposable
                     return Prepare(new MeanVc2(model, "cpu", speech));
                 }
             case "miocodec":
-                return Prepare(new MioCodec(model, Wav.ReadReference(reference, 3, MioCodec.ModelRate)));
+                var voice = Wav.ReadReference(reference, 3, MioCodec.ModelRate);
+                try { return Prepare(new MioCodec(model, voice)); }
+                catch (InvalidOperationException error) when (error.Message.Contains("Vulkan backend requested"))
+                { throw new InvalidOperationException("This model needs a graphics card with a working Vulkan driver. Install the latest driver for your GPU.", error); }
             default: throw new ArgumentException("This voice model family is not supported.");
         }
     }

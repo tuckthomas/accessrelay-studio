@@ -104,7 +104,8 @@ internal sealed class NeuralVoiceWorker : IDisposable
         var process = Process.Start(start) ?? throw new InvalidOperationException("Windows could not start the AI voice host.");
         var worker = new NeuralVoiceWorker(process, model.OutputPrimeMilliseconds);
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
-        deadline.CancelAfter(TimeSpan.FromSeconds(75));
+        // Without a GPU, preparing the reference voice alone can take a minute. The interface waits three.
+        deadline.CancelAfter(TimeSpan.FromSeconds(170));
         try
         {
             var errors = process.StandardError.ReadToEndAsync();
@@ -202,7 +203,7 @@ internal sealed class NeuralVoiceWorker : IDisposable
     public static async Task<(double TypicalMs, double SlowMs)> MeasureAsync(VoiceModelOption model, CancellationToken cancellation)
     {
         // A buzz with a moving pitch. Its content doesn't matter, only the time it takes.
-        var sound = new float[VoiceSignal.SampleRate * 10];
+        var sound = new float[VoiceSignal.SampleRate * 7];
         double phase = 0;
         for (int index = 0; index < sound.Length; index++)
         {

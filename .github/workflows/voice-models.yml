@@ -56,8 +56,13 @@ jobs:
           gh release download --repo pal1000/mesa-dist-win --pattern 'mesa3d-*-release-msvc.7z' --output "$folder/mesa.7z"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           7z x "$folder/mesa.7z" "-o$folder/mesa" 'x64/*' | Out-Null
-          $env:VK_DRIVER_FILES = (Get-ChildItem "$folder/mesa/x64" -Filter 'lvp_icd*.json' | Select-Object -First 1).FullName
-          if (!$env:VK_DRIVER_FILES) { throw 'The software Vulkan driver is missing.' }
+          $driver = (Get-ChildItem "$folder/mesa/x64" -Filter 'lvp_icd*.json' | Select-Object -First 1).FullName
+          if (!$driver) { throw 'The software Vulkan driver is missing.' }
+          # The loader ignores driver variables in elevated processes, which runners use.
+          $null = New-Item HKLM:/SOFTWARE/Khronos/Vulkan/Drivers -Force
+          $null = New-ItemProperty HKLM:/SOFTWARE/Khronos/Vulkan/Drivers -Name $driver -Value 0 -PropertyType DWord
+          # The engine skips software devices unless one is chosen.
+          $env:GGML_VK_VISIBLE_DEVICES = '0'
           & $env:CHECK_PROGRAM --voice-models-untimed "$env:RUNNER_TEMP/converted" miocodec-q8
           exit $LASTEXITCODE
       - name: Keep the converted speech for listening

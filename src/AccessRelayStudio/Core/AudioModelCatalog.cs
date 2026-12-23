@@ -105,7 +105,7 @@ internal static class ModelHardware
         bool gpu = pc.GpuBytes >= 2 * Gigabyte;
         if (!gpu)
             return family.NeedsGpu ? Result("no", "Needs a graphics card with at least 2 GB of its own memory.")
-                : Result("tight", "No suitable graphics card was found, so it would use your processor and may not keep up.");
+                : Result("tight", "No suitable graphics card was found, so it would use your processor. It can take a minute to start and may not keep up.");
         if (memory > pc.GpuBytes)
             return Result("no", $"Needs about {Size(memory)} of video memory. Your GPU has {Size(pc.GpuBytes)}.");
         if (memory > GpuShare(pc.GpuBytes))
