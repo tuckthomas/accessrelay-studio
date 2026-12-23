@@ -121,12 +121,12 @@ function previewModels(action: string, args: any) {
   if (action === 'search') return { more: false, results: [
     { id: 'example/popular-voice', downloads: 48210, license: 'apache-2.0', gated: false, mayRun: false },
     { id: 'example/meanvc2-voices', downloads: 312, license: 'mit', gated: false, mayRun: true }
-  ].filter(item => item.id.includes(String(args.query).toLowerCase())) };
+  ].map(item => args.site === 'modelscope' ? { ...item, id: item.id.replace('example', 'example-studio') } : item).filter(item => item.id.includes(String(args.query).toLowerCase())) };
   if (action === 'files') return { truncated: false, model: { id: args.repository, downloads: 312, license: 'mit', gated: false, mayRun: true }, files: [
     { id: 'meanvc2-shared', name: 'meanvc2-shared', file: 'models/meanvc2-shared.gguf', bytes: 342_368_032, runnable: true, installed: false, fit: state.models[0].fit },
     { id: 'models/other.gguf', name: 'other.gguf', file: 'models/other.gguf', bytes: 90_000_000, runnable: false }
   ] };
-  if (action === 'sourceOpen') throw new Error('Open Hugging Face from the installed app.');
+  if (action === 'sourceOpen') throw new Error('Open model websites from the installed app.');
   if (action === 'install' && model) state.job = { id: model.id, name: model.name, stage: 'model', bytes: 0, total: model.bytes, running: true };
   if (action === 'test' && model) model.speed = { typicalMs: 38, slowMs: 52, verdict: 'good' };
   if (action === 'remove' && model) Object.assign(model, { installed: false, removable: false, testable: false, speed: null });

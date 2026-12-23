@@ -15,7 +15,7 @@ internal static class VoiceModelChecks
     {
         Directory.CreateDirectory(output);
         using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false }) { Timeout = Timeout.InfiniteTimeSpan };
-        var client = new HuggingFaceClient(http);
+        var client = new ModelHubClient(http);
         string reference = Path.Combine(output, "reference.wav"), spoken = Path.Combine(output, "spoken.wav");
         Speak(reference, 24_000, "The reference voice reads one calm sentence, so the model can learn how it sounds.");
         Speak(spoken, VoiceSignal.SampleRate, "Pass the ball to the left wing, then set a screen near the top of the key.");

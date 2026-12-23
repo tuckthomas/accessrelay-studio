@@ -20,7 +20,10 @@ $silent = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART'
 $logs = Join-Path $env:RUNNER_TEMP 'installer-logs'
 $null = [IO.Directory]::CreateDirectory($logs)
 $userFiles = 'InstalledPacks\keep.txt', 'Diagnostics\VisionRecordings\clip.txt', 'TrainingSettings.json',
-    'VirtualMicrophone\AccessRelay.VirtualMicUsbId.txt', 'ShotFeedbackHistory.jsonl'
+    'VirtualMicrophone\AccessRelay.VirtualMicUsbId.txt', 'ShotFeedbackHistory.jsonl',
+    # Models that the person downloaded, their engine, and a download still in progress.
+    'NeuralVoice\Models\mine\model.gguf', 'NeuralVoice\Models\mine\model.json', 'NeuralVoice\Engine\0.9.4\audiocpp.dll',
+    'NeuralVoice\.downloads\mine.partial', 'DialogueSeparation\mrx.int8.onnx'
 
 function Assert([bool]$Condition, [string]$Message) { if (!$Condition) { throw $Message } }
 function Invoke-Program([string]$File, [string]$Arguments) {
@@ -69,6 +72,13 @@ function Add-UserFiles {
         Set-Content -LiteralPath $path -Value 'mine'
     }
 }
+function Assert-UserFiles {
+    foreach ($name in $userFiles) {
+        $path = Join-Path $app $name
+        Assert (Test-Path -LiteralPath $path -PathType Leaf) "Lost the user's $name."
+        Assert ((Get-Content -LiteralPath $path -Raw).Trim() -eq 'mine') "Changed the user's $name."
+    }
+}
 function Assert-Removed {
     # The uninstaller deletes its own file moments after it reports success.
     for ($i = 0; $i -lt 30 -and (Test-Path -LiteralPath "$app\unins000.exe"); $i++) { Start-Sleep -Seconds 1 }
@@ -77,7 +87,7 @@ function Assert-Removed {
     $left = @(Get-ChildItem -LiteralPath $app -Recurse -File | ForEach-Object { [IO.Path]::GetRelativePath($app, $_.FullName) })
     $extra = @($left | Where-Object { $_ -notin $userFiles })
     Assert ($extra.Count -eq 0) "Files left behind: $($extra -join ', ')"
-    Assert ($left.Count -eq $userFiles.Count) 'Uninstalling removed user files.'
+    Assert-UserFiles
     Remove-Item -LiteralPath $app -Recurse
 }
 
@@ -101,9 +111,11 @@ Add-UserFiles
 Write-Host "EXE: update with Studio's own updater"
 Update-Installed
 Assert-Installed $Package
+Assert-UserFiles
 Write-Host 'EXE: refuse to replace a newer build'
 Assert ((Invoke-Program $oldExe "$silent /LOG=""$logs\exe-downgrade.log""") -ne 0) 'An older EXE replaced a newer build.'
 Assert-Installed $Package
+Assert-UserFiles
 Write-Host 'EXE: stop while Studio is open'
 $open = [IO.File]::Open((Join-Path $app 'AccessRelayStudio.exe'), 'Open', 'Read', 'Read')
 try { Assert ((Invoke-Program $newExe "$silent /MERGETASKS=""!remoteplay"" /LOG=""$logs\exe-open.log""") -eq 7) 'The EXE ran while Studio was open.' }
@@ -111,6 +123,7 @@ finally { $open.Dispose() }
 Write-Host 'EXE: reinstall over the update, with GStreamer'
 Assert ((Invoke-Program $newExe "$silent /MERGETASKS=""remoteplay"" /LOG=""$logs\exe-new.log""") -eq 0) 'The EXE failed to reinstall.'
 Assert-Installed $Package
+Assert-UserFiles
 $media = 'gstreamer\1.0\msvc_x86_64\bin\gstwebrtc-1.0-0.dll'
 Assert ((Test-Path "$env:ProgramFiles\$media") -or (Test-Path "$env:SystemDrive\$media")) 'GStreamer was not installed.'
 Write-Host 'EXE: uninstall'
@@ -124,12 +137,15 @@ Add-UserFiles
 Write-Host "MSI: update with Studio's own updater"
 Update-Installed
 Assert-Installed $Package
+Assert-UserFiles
 Write-Host 'MSI: repair keeps the newer build'
 Assert ((Invoke-Msi "/fa ""$oldMsi""" 'msi-repair') -eq 0) 'The MSI failed to repair.'
 Assert-Installed $Package
+Assert-UserFiles
 Write-Host 'MSI: upgrade to the new MSI'
 Assert ((Invoke-Msi "/i ""$newMsi""" 'msi-new') -eq 0) 'The MSI failed to upgrade.'
 Assert-Installed $Package
+Assert-UserFiles
 Write-Host 'MSI: uninstall'
 Assert ((Invoke-Msi "/x ""$newMsi""" 'msi-remove') -eq 0) 'The MSI failed to uninstall.'
 Assert-Removed

@@ -19,8 +19,8 @@ internal sealed class DesktopModelService(Func<bool> voiceBusy, Action changed, 
     private readonly CancellationTokenSource _stop = new();
     private readonly InstalledAudioModels _installed = VoiceModelOption.Downloads;
     private readonly Dictionary<string, Speed> _speeds = [];
-    // Only files that Studio listed itself can be installed. The interface sends back their id.
-    private readonly Dictionary<string, InstalledAudioModel> _offered = [];
+    // Only files that Studio listed itself can be installed. The interface sends back their site and id.
+    private readonly Dictionary<(string Site, string Id), InstalledAudioModel> _offered = [];
     private CancellationTokenSource? _search, _jobStop;
     private PcHardware? _hardware;
     private DateTime _hardwareAt;
@@ -39,7 +39,7 @@ internal sealed class DesktopModelService(Func<bool> voiceBusy, Action changed, 
     }
 
     internal bool Busy => _job?.Running == true;
-    private HuggingFaceClient Client => new(_http);
+    private ModelHubClient Client => new(_http);
 
     internal async Task<object?> InvokeAsync(string action, JsonElement args)
     {
@@ -54,20 +54,22 @@ internal sealed class DesktopModelService(Func<bool> voiceBusy, Action changed, 
                     _hardwareAt = DateTime.UtcNow;
                 }
                 return State();
-            case "search": return await SearchAsync(args.Text("category", "voice"), args.Text("query"), args.Number("limit", PageSize));
-            case "files": return await FilesAsync(args.Text("repository"));
-            case "install": StartInstall(args.Text("id")); return State();
+            case "search": return await SearchAsync(Site(args), args.Text("category", "voice"), args.Text("query"), args.Number("limit", PageSize));
+            case "files": return await FilesAsync(Site(args), args.Text("repository"));
+            case "install": StartInstall(args.Text("id"), args.Text("site")); return State();
             case "test": StartTest(args.Text("id")); return State();
             case "cancel": _jobStop?.Cancel(); return State();
             case "remove": Remove(args.Text("id")); return State();
             case "sourceOpen":
                 string repository = args.Text("repository");
-                if (!HuggingFaceClient.ValidRepository(repository)) throw new InvalidDataException("Choose a listed model.");
-                await Windows.System.Launcher.LaunchUriAsync(new Uri(HuggingFaceClient.Site + repository));
+                if (!ModelHubClient.ValidRepository(repository)) throw new InvalidDataException("Choose a listed model.");
+                await Windows.System.Launcher.LaunchUriAsync(new Uri(Site(args).Home + repository));
                 return null;
             default: throw new InvalidDataException("Unknown model action.");
         }
     }
+
+    private static ModelSite Site(JsonElement args) => ModelSite.Find(args.Text("site", AudioModelFile.HuggingFace));
 
     private static PcHardware ReadHardware()
     {
@@ -87,11 +89,12 @@ internal sealed class DesktopModelService(Func<bool> voiceBusy, Action changed, 
         var listed = AudioModelCatalog.Listings.Select(listing =>
         {
             bool script = ScriptInstalled(listing);
-            bool installed = script || (listing.Family == AudioModelCatalog.MusicRemoval ? File.Exists(MusicRemovalPath) : downloaded.Any(model => model.Id == listing.Id));
-            return Item(new(1, listing.Id, listing.Name, listing.Family, listing.License, listing.File), listing.Summary, installed, removable: installed && !script, pc);
+            var download = downloaded.FirstOrDefault(model => model.Id == listing.Id);
+            bool installed = script || (listing.Family == AudioModelCatalog.MusicRemoval ? File.Exists(MusicRemovalPath) : download is not null);
+            return Item(new(1, listing.Id, listing.Name, listing.Family, listing.License, download?.File ?? listing.File), listing.Summary, installed, removable: installed && !script, pc);
         });
         var community = downloaded.Where(model => AudioModelCatalog.Listings.All(listing => listing.Id != model.Id))
-            .Select(model => Item(model, "Added from Hugging Face. AccessRelay hasn’t checked this upload.", installed: true, removable: true, pc));
+            .Select(model => Item(model, $"Added from {ModelSite.All.FirstOrDefault(site => site.Id == model.File.Site)?.Name ?? "another site"}. AccessRelay hasn’t checked this upload.", installed: true, removable: true, pc));
         return new
         {
             hardware = new { pc.GpuName, pc.GpuBytes, pc.MemoryBytes, pc.FreeDiskBytes, pc.HasVulkan },
@@ -105,7 +108,7 @@ internal sealed class DesktopModelService(Func<bool> voiceBusy, Action changed, 
         var family = AudioModelCatalog.Family(model.Family)!;
         return new
         {
-            model.Id, model.Name, summary, purpose = family.Purpose, model.License, model.File.Repository, file = model.File.Path, model.File.Bytes,
+            model.Id, model.Name, summary, purpose = family.Purpose, model.License, model.File.Site, model.File.Repository, file = model.File.Path, model.File.Bytes,
             installed, removable, testable = installed && family.Purpose == AudioModelCatalog.LiveVoice,
             fit = ModelHardware.Rate(family, model.File.Bytes, _installed.HasEngine, installed, pc), speed = _speeds.GetValueOrDefault(model.Id)
         };
@@ -121,23 +124,23 @@ internal sealed class DesktopModelService(Func<bool> voiceBusy, Action changed, 
         return VoiceModelOption.Installed().FirstOrDefault(option => option is { Download: null, ModelFile: { } file } && Path.GetFullPath(Path.Combine(option.PathOnDisk, file)) == path);
     }
 
-    private async Task<object> SearchAsync(string category, string query, int limit)
+    private async Task<object> SearchAsync(ModelSite site, string category, string query, int limit)
     {
         _search?.Cancel();
         using var search = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
         _search = search;
         try
         {
-            var found = await Client.SearchAsync(category, query, limit, search.Token);
+            var found = await Client.SearchAsync(site, category, query, limit, search.Token);
             return new { results = found, more = found.Length >= limit && limit < 96 };
         }
         finally { if (ReferenceEquals(_search, search)) _search = null; }
     }
 
-    private async Task<object> FilesAsync(string repository)
+    private async Task<object> FilesAsync(ModelSite site, string repository)
     {
         var pc = _hardware ?? throw new InvalidOperationException("Load the model list first.");
-        var found = await Client.FilesAsync(repository, _stop.Token);
+        var found = await Client.FilesAsync(site, repository, _stop.Token);
         var installed = _installed.Read();
         return new
         {
@@ -150,7 +153,7 @@ internal sealed class DesktopModelService(Func<bool> voiceBusy, Action changed, 
                 var listing = AudioModelCatalog.Listings.FirstOrDefault(entry => entry.File.Sha256 == item.File.Sha256);
                 var model = new InstalledAudioModel(1, listing?.Id ?? InstalledAudioModels.IdFor(item.File),
                     listing?.Name ?? Path.GetFileNameWithoutExtension(item.File.Name), item.Family!, listing?.License ?? found.Model.License, item.File);
-                _offered[model.Id] = model;
+                _offered[(site.Id, model.Id)] = model;
                 bool has = installed.Any(entry => entry.Id == model.Id) || listing is not null && ScriptInstalled(listing);
                 return new
                 {
@@ -161,12 +164,13 @@ internal sealed class DesktopModelService(Func<bool> voiceBusy, Action changed, 
         };
     }
 
-    private void StartInstall(string id)
+    private void StartInstall(string id, string site)
     {
         RequireNoJob();
         var listing = AudioModelCatalog.Listings.FirstOrDefault(entry => entry.Id == id);
-        var model = listing is not null ? new(1, listing.Id, listing.Name, listing.Family, listing.License, listing.File)
-            : _offered.GetValueOrDefault(id) ?? throw new InvalidDataException("Open the model’s files again, then choose Install.");
+        // A site means the file was chosen from that site's own list, even when Studio also lists the same file.
+        var model = site.Length == 0 && listing is not null ? new(1, listing.Id, listing.Name, listing.Family, listing.License, listing.File)
+            : _offered.GetValueOrDefault((site, id)) ?? throw new InvalidDataException("Open the model’s files again, then choose Install.");
         bool music = model.Family == AudioModelCatalog.MusicRemoval;
         if (music ? File.Exists(MusicRemovalPath) : _installed.Read().Any(entry => entry.Id == id) || listing is not null && ScriptInstalled(listing))
             throw new InvalidOperationException("This model is already installed.");

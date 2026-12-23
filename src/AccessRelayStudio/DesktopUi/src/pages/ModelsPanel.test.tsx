@@ -65,7 +65,7 @@ it('separates models Studio may run and installs only a checked file', async () 
   await dialog.findByText('Studio can’t run this file.');
   expect(dialog.getByText(/AccessRelay hasn’t checked this upload/)).toBeTruthy();
   fireEvent.click(dialog.getByRole('button', { name: 'Install shared', hidden: true }));
-  await waitFor(() => expect(command).toHaveBeenCalledWith('install', { id: 'shared-1' }));
+  await waitFor(() => expect(command).toHaveBeenCalledWith('install', { site: 'huggingface', id: 'shared-1' }));
 });
 
 it('keeps installed models usable when Hugging Face is unreachable, and confirms removal', async () => {
@@ -87,4 +87,21 @@ it('opens Marketplace on games and add-ons, with models one tab away', async () 
   expect(command).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole('tab', { name: 'AI models' }));
   await screen.findByRole('button', { name: 'Install Small voice' });
+});
+
+it('searches, checks and installs from ModelScope once it is chosen', async () => {
+  const command = host({ load: { ...loaded, models: [{ ...model, site: 'modelscope' }] } });
+  render(<ModelsPanel command={command} />);
+  await screen.findByRole('button', { name: 'Source of Small voice on ModelScope' });
+  fireEvent.click(screen.getByRole('combobox', { name: 'Website' }));
+  fireEvent.click(await screen.findByRole('option', { name: 'ModelScope' }));
+  await waitFor(() => expect(command).toHaveBeenCalledWith('search', { site: 'modelscope', category: 'voice', query: '', limit: 30 }));
+  expect(screen.getByRole('searchbox', { name: 'Search ModelScope' })).toBeTruthy();
+  fireEvent.click(await screen.findByRole('button', { name: 'Source of other/tts on ModelScope' }));
+  expect(command).toHaveBeenCalledWith('sourceOpen', { site: 'modelscope', repository: 'other/tts' });
+  fireEvent.click(screen.getByRole('button', { name: 'Check files in maker/meanvc2' }));
+  expect(command).toHaveBeenCalledWith('files', { site: 'modelscope', repository: 'maker/meanvc2' });
+  const dialog = within(await screen.findByRole('dialog', { hidden: true }));
+  fireEvent.click(await dialog.findByRole('button', { name: 'Install shared', hidden: true }));
+  await waitFor(() => expect(command).toHaveBeenCalledWith('install', { site: 'modelscope', id: 'shared-1' }));
 });

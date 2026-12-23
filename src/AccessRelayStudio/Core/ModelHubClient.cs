@@ -12,16 +12,32 @@ internal sealed record HubModel(string Id, string Revision, long Downloads, long
 internal sealed record HubFile(AudioModelFile File, string? Family);
 internal sealed record HubFiles(HubModel Model, HubFile[] Files, bool Truncated);
 
-/// <summary>Anonymous, read-only access to public Hugging Face models. Sends no account or PC details.</summary>
-internal sealed partial class HuggingFaceClient(HttpClient http)
+/// <summary>A public site that Studio can find and download models from.</summary>
+/// <param name="Home">The address that a model's name follows on its own page.</param>
+/// <param name="Hosts">Domains the site serves files from, including their subdomains.</param>
+internal sealed record ModelSite(string Id, string Name, string Home, params string[] Hosts)
 {
-    internal const string Site = "https://huggingface.co/";
+    internal static readonly ModelSite HuggingFace = new(AudioModelFile.HuggingFace, "Hugging Face", "https://huggingface.co/", "huggingface.co", "hf.co");
+    internal static readonly ModelSite ModelScope = new(AudioModelFile.ModelScope, "ModelScope", "https://modelscope.cn/models/", "modelscope.cn");
+    internal static readonly ModelSite[] All = [HuggingFace, ModelScope];
+
+    internal static ModelSite Find(string id) => All.FirstOrDefault(site => site.Id == id) ?? throw new InvalidDataException("Choose a listed model site.");
+    internal bool Serves(string host) => Hosts.Any(domain => host.Equals(domain, StringComparison.OrdinalIgnoreCase)
+        || host.EndsWith("." + domain, StringComparison.OrdinalIgnoreCase));
+}
+
+/// <summary>Anonymous, read-only access to public models on Hugging Face and ModelScope. Sends no account or PC details.</summary>
+internal sealed partial class ModelHubClient(HttpClient http)
+{
+    private static readonly ModelSite GitHub = new("github", "GitHub", "https://github.com/", "github.com", "githubusercontent.com");
     private const int ApiLimit = 32 * 1024 * 1024, HeaderBytes = 64 * 1024, MaxChecked = 40, MaxRedirects = 5;
     private static readonly TimeSpan StallLimit = TimeSpan.FromSeconds(60);
 
-    internal static readonly (string Id, string Query)[] Categories =
+    internal static readonly (string Id, string HuggingFace, string ModelScope)[] Categories =
     [
-        ("voice", "filter=voice-conversion"), ("speech", "pipeline_tag=text-to-speech"), ("cleanup", "pipeline_tag=audio-to-audio")
+        ("voice", "filter=voice-conversion", "filter.custom_tag=voice-conversion"),
+        ("speech", "pipeline_tag=text-to-speech", "filter.task=text-to-speech"),
+        ("cleanup", "pipeline_tag=audio-to-audio", "filter.task=acoustic-noise-suppression")
     ];
 
     [GeneratedRegex(@"\A[A-Za-z0-9][A-Za-z0-9._-]{0,95}/[A-Za-z0-9._-]{1,96}\z")] private static partial Regex RepositoryName();
@@ -30,22 +46,25 @@ internal sealed partial class HuggingFaceClient(HttpClient http)
 
     internal static bool ValidRepository(string id) => RepositoryName().IsMatch(id) && !id.Contains("..", StringComparison.Ordinal);
 
-    internal async Task<HubModel[]> SearchAsync(string category, string text, int limit, CancellationToken cancellation)
+    internal async Task<HubModel[]> SearchAsync(ModelSite site, string category, string text, int limit, CancellationToken cancellation)
     {
-        string filter = Categories.FirstOrDefault(item => item.Id == category).Query ?? throw new InvalidDataException("Choose a model category.");
+        var filters = Categories.FirstOrDefault(item => item.Id == category);
+        if (filters.Id is null) throw new InvalidDataException("Choose a model category.");
         text = text.Trim();
         if (text.Length > 100) throw new InvalidDataException("Search with 100 characters or fewer.");
-        string url = $"{Site}api/models?{filter}&sort=downloads&direction=-1&full=true&limit={Math.Clamp(limit, 1, 96)}"
+        if (site == ModelSite.ModelScope) return await SearchModelScopeAsync(filters.ModelScope, text, limit, cancellation).ConfigureAwait(false);
+        string url = $"{site.Home}api/models?{filters.HuggingFace}&sort=downloads&direction=-1&full=true&limit={Math.Clamp(limit, 1, 96)}"
             + (text.Length == 0 ? "" : "&search=" + Uri.EscapeDataString(text));
-        using var json = await ReadJsonAsync(url, cancellation).ConfigureAwait(false);
+        using var json = await ReadJsonAsync(site, url, cancellation).ConfigureAwait(false);
         if (json.RootElement.ValueKind != JsonValueKind.Array) throw new InvalidDataException("Hugging Face returned an unexpected answer.");
         return [.. json.RootElement.EnumerateArray().Select(ReadModel).OfType<HubModel>()];
     }
 
-    internal async Task<HubFiles> FilesAsync(string repository, CancellationToken cancellation)
+    internal async Task<HubFiles> FilesAsync(ModelSite site, string repository, CancellationToken cancellation)
     {
         if (!ValidRepository(repository)) throw new InvalidDataException("Choose a listed model.");
-        using var info = await ReadJsonAsync($"{Site}api/models/{repository}", cancellation).ConfigureAwait(false);
+        if (site == ModelSite.ModelScope) return await ModelScopeFilesAsync(repository, cancellation).ConfigureAwait(false);
+        using var info = await ReadJsonAsync(site, $"{site.Home}api/models/{repository}", cancellation).ConfigureAwait(false);
         var model = ReadModel(info.RootElement) ?? throw new InvalidDataException("Hugging Face returned an unexpected answer.");
         var names = FileNames(info.RootElement).Where(name => name.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase)).ToArray();
         if (model.Gated || names.Length == 0) return new(model, [], false);
@@ -59,7 +78,7 @@ internal sealed partial class HuggingFaceClient(HttpClient http)
         {
             if (candidates.Count >= MaxChecked) { truncated = true; break; }
             string path = folder.Length == 0 ? "" : "/" + EscapePath(folder);
-            using var tree = await ReadJsonAsync($"{Site}api/models/{repository}/tree/{model.Revision}{path}", cancellation).ConfigureAwait(false);
+            using var tree = await ReadJsonAsync(site, $"{site.Home}api/models/{repository}/tree/{model.Revision}{path}", cancellation).ConfigureAwait(false);
             if (tree.RootElement.ValueKind != JsonValueKind.Array) continue;
             foreach (var item in tree.RootElement.EnumerateArray())
             {
@@ -70,8 +89,13 @@ internal sealed partial class HuggingFaceClient(HttpClient http)
                 if (Digest().IsMatch(digest) && bytes > 0) candidates.Add(new(repository, model.Revision, name, bytes, digest));
             }
         }
-        if (candidates.Count > MaxChecked) { truncated = true; candidates.RemoveRange(MaxChecked, candidates.Count - MaxChecked); }
+        return await CheckAsync(model, candidates, truncated, cancellation).ConfigureAwait(false);
+    }
 
+    /// <summary>Reads the start of each file to learn which model family it holds.</summary>
+    private async Task<HubFiles> CheckAsync(HubModel model, List<AudioModelFile> candidates, bool truncated, CancellationToken cancellation)
+    {
+        if (candidates.Count > MaxChecked) { truncated = true; candidates.RemoveRange(MaxChecked, candidates.Count - MaxChecked); }
         using var slots = new SemaphoreSlim(6);
         var files = await Task.WhenAll(candidates.Select(async file =>
         {
@@ -86,7 +110,7 @@ internal sealed partial class HuggingFaceClient(HttpClient http)
     {
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
         limit.CancelAfter(TimeSpan.FromSeconds(30));
-        using var response = await SendAsync(FileUrl(file), new RangeHeaderValue(0, HeaderBytes - 1), HuggingFaceHost, limit.Token).ConfigureAwait(false);
+        using var response = await SendAsync(ModelSite.Find(file.Site), FileUrl(file), new RangeHeaderValue(0, HeaderBytes - 1), limit.Token).ConfigureAwait(false);
         await using var body = await response.Content.ReadAsStreamAsync(limit.Token).ConfigureAwait(false);
         var data = new byte[HeaderBytes];
         int count = await body.ReadAtLeastAsync(data, data.Length, throwOnEndOfStream: false, limit.Token).ConfigureAwait(false);
@@ -97,17 +121,18 @@ internal sealed partial class HuggingFaceClient(HttpClient http)
     {
         if (!ValidRepository(file.Repository) || !Commit().IsMatch(file.Revision) || file.Path.Split('/').Any(part => part is "" or "." or ".."))
             throw new InvalidDataException("The model file has an invalid address.");
-        return $"{Site}{file.Repository}/resolve/{file.Revision}/{EscapePath(file.Path)}";
+        return file.Site == AudioModelFile.ModelScope ? ModelScopeFileUrl(file)
+            : $"{ModelSite.Find(file.Site).Home}{file.Repository}/resolve/{file.Revision}/{EscapePath(file.Path)}";
     }
 
     internal Task DownloadAsync(AudioModelFile file, string partial, Action<long> progress, CancellationToken cancellation) =>
-        DownloadAsync(FileUrl(file), file.Bytes, file.Sha256, partial, HuggingFaceHost, progress, cancellation);
+        DownloadAsync(ModelSite.Find(file.Site), FileUrl(file), file.Bytes, file.Sha256, partial, progress, cancellation);
 
     internal Task DownloadEngineAsync(string partial, Action<long> progress, CancellationToken cancellation) =>
-        DownloadAsync(AudioEnginePackage.Url, AudioEnginePackage.Bytes, AudioEnginePackage.Sha256, partial, GitHubHost, progress, cancellation);
+        DownloadAsync(GitHub, AudioEnginePackage.Url, AudioEnginePackage.Bytes, AudioEnginePackage.Sha256, partial, progress, cancellation);
 
     /// <summary>Continues an interrupted file, and accepts it only when its size and SHA-256 match.</summary>
-    private async Task DownloadAsync(string url, long bytes, string sha256, string partial, Func<string, bool> allowed,
+    private async Task DownloadAsync(ModelSite site, string url, long bytes, string sha256, string partial,
         Action<long> progress, CancellationToken cancellation)
     {
         await using var output = new FileStream(partial, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None, 1 << 16, useAsync: true);
@@ -124,7 +149,7 @@ internal sealed partial class HuggingFaceClient(HttpClient http)
                 long before = output.Length;
                 try
                 {
-                    using var response = await SendAsync(url, before == 0 ? null : new RangeHeaderValue(before, null), allowed, cancellation).ConfigureAwait(false);
+                    using var response = await SendAsync(site, url, before == 0 ? null : new RangeHeaderValue(before, null), cancellation).ConfigureAwait(false);
                     if (before > 0 && (response.StatusCode != HttpStatusCode.PartialContent || response.Content.Headers.ContentRange?.From != before))
                     {
                         // The server ignored the range and sent the whole file again.
@@ -164,39 +189,39 @@ internal sealed partial class HuggingFaceClient(HttpClient http)
     private static bool Transient(Exception error) => error is OperationCanceledException or HttpRequestException { StatusCode: null or >= HttpStatusCode.InternalServerError }
         || error is IOException && error.HResult is not (unchecked((int)0x80070070) or unchecked((int)0x80070027));
 
-    private async Task<JsonDocument> ReadJsonAsync(string url, CancellationToken cancellation)
+    private async Task<JsonDocument> ReadJsonAsync(ModelSite site, string url, CancellationToken cancellation)
     {
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
         limit.CancelAfter(TimeSpan.FromSeconds(30));
         try
         {
-            using var response = await SendAsync(url, null, HuggingFaceHost, limit.Token).ConfigureAwait(false);
+            using var response = await SendAsync(site, url, null, limit.Token).ConfigureAwait(false);
             await using var input = await response.Content.ReadAsStreamAsync(limit.Token).ConfigureAwait(false);
             using var body = new MemoryStream();
             var buffer = new byte[64 * 1024];
             int read;
             while ((read = await input.ReadAsync(buffer, limit.Token).ConfigureAwait(false)) > 0)
             {
-                if (body.Length + read > ApiLimit) throw new InvalidDataException("Hugging Face returned too much data.");
+                if (body.Length + read > ApiLimit) throw new InvalidDataException($"{site.Name} returned too much data.");
                 body.Write(buffer, 0, read);
             }
             body.Position = 0;
             return JsonDocument.Parse(body);
         }
         catch (OperationCanceledException) when (!cancellation.IsCancellationRequested)
-        { throw new HttpRequestException("Hugging Face took too long to answer. Try again."); }
-        catch (JsonException error) { throw new InvalidDataException("Hugging Face returned an unexpected answer.", error); }
+        { throw new HttpRequestException($"{site.Name} took too long to answer. Try again."); }
+        catch (JsonException error) { throw new InvalidDataException($"{site.Name} returned an unexpected answer.", error); }
         catch (HttpRequestException error) when (error.StatusCode is null && error.InnerException is not null)
-        { throw new HttpRequestException("Studio couldn't reach Hugging Face. Check your internet connection.", error); }
+        { throw new HttpRequestException($"Studio couldn't reach {site.Name}. Check your internet connection.", error); }
     }
 
     // Redirects are followed here so that every hop stays on HTTPS and on a known host.
-    private async Task<HttpResponseMessage> SendAsync(string url, RangeHeaderValue? range, Func<string, bool> allowed, CancellationToken cancellation)
+    private async Task<HttpResponseMessage> SendAsync(ModelSite site, string url, RangeHeaderValue? range, CancellationToken cancellation)
     {
         var target = new Uri(url);
         for (int hop = 0; hop <= MaxRedirects; hop++)
         {
-            if (target.Scheme != Uri.UriSchemeHttps || !allowed(target.Host)) throw new InvalidDataException("The download was sent to an unexpected address.");
+            if (target.Scheme != Uri.UriSchemeHttps || !site.Serves(target.Host)) throw new InvalidDataException("The download was sent to an unexpected address.");
             using var request = new HttpRequestMessage(HttpMethod.Get, target);
             request.Headers.UserAgent.ParseAdd("AccessRelayStudio/1");
             request.Headers.Range = range;
@@ -211,19 +236,15 @@ internal sealed partial class HuggingFaceClient(HttpClient http)
                 }
                 throw new HttpRequestException(response.StatusCode switch
                 {
-                    HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden => "This model needs a Hugging Face account, which Studio doesn't support yet.",
-                    HttpStatusCode.NotFound => "This model is no longer available on Hugging Face.",
-                    HttpStatusCode.TooManyRequests => "Hugging Face is limiting requests. Try again in a few minutes.",
+                    HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden => $"This model needs a {site.Name} account, which Studio doesn't support yet.",
+                    HttpStatusCode.NotFound => $"This model is no longer available on {site.Name}.",
+                    HttpStatusCode.TooManyRequests => $"{site.Name} is limiting requests. Try again in a few minutes.",
                     _ => $"The server answered with an error ({(int)response.StatusCode}). Try again later."
                 }, null, response.StatusCode);
             }
         }
         throw new HttpRequestException("The download was redirected too many times.");
     }
-
-    private static bool HuggingFaceHost(string host) => host is "huggingface.co" || host.EndsWith(".huggingface.co", StringComparison.OrdinalIgnoreCase)
-        || host.EndsWith(".hf.co", StringComparison.OrdinalIgnoreCase);
-    private static bool GitHubHost(string host) => host is "github.com" || host.EndsWith(".githubusercontent.com", StringComparison.OrdinalIgnoreCase);
 
     private static HubModel? ReadModel(JsonElement item)
     {

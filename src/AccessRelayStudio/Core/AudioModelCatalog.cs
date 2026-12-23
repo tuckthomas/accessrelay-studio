@@ -4,8 +4,11 @@ using System.Text;
 namespace AccessRelayStudio.Core;
 
 /// <summary>One downloadable file. The revision and SHA-256 fix its exact contents.</summary>
-internal sealed record AudioModelFile(string Repository, string Revision, string Path, long Bytes, string Sha256)
+/// <param name="Site">Where to download it. Models installed before ModelScope was added have no site, and came from Hugging Face.</param>
+internal sealed record AudioModelFile(string Repository, string Revision, string Path, long Bytes, string Sha256, string Site = AudioModelFile.HuggingFace)
 {
+    internal const string HuggingFace = "huggingface", ModelScope = "modelscope";
+
     public string Name => Path[(Path.LastIndexOf('/') + 1)..];
 }
 
@@ -31,7 +34,7 @@ internal static class AudioModelCatalog
             "Separates speech from background music.")
     ];
 
-    private const string Conversions = "audio-cpp/audio.cpp-gguf";
+    internal const string Conversions = "audio-cpp/audio.cpp-gguf";
     private const string MeanRevision = "a27679cead37af35763d022bf632cd024ffaf482";
     private const string MioRevision = "11e3c47bb075d56ca5ecce2a71efd10a912188a9";
     private const string MeanLicense = "Apache-2.0, with speaker parts under CC BY-SA 3.0";

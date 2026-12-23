@@ -4,8 +4,9 @@ import {
 } from '../ui';
 
 type Fit = { level: 'good' | 'tight' | 'no'; reason: string };
+type SiteId = 'huggingface' | 'modelscope';
 type Model = {
-  id: string; name: string; summary?: string; purpose: string; license: string; repository: string; file: string; bytes: number;
+  id: string; site?: SiteId; name: string; summary?: string; purpose: string; license: string; repository: string; file: string; bytes: number;
   installed: boolean; removable: boolean; testable: boolean; fit: Fit;
   speed?: { typicalMs: number; slowMs: number; verdict: Fit['level'] } | null;
 };
@@ -19,9 +20,11 @@ type HubFile = { id: string; name: string; file: string; bytes: number; runnable
 type HubFiles = { model: HubModel; files: HubFile[]; truncated: boolean };
 
 const PAGE = 30;
+const sites: Record<SiteId, string> = { huggingface: 'Hugging Face', modelscope: 'ModelScope' };
+const siteName = (site: SiteId = 'huggingface') => sites[site] ?? 'its website';
 const tones = { good: 'success', tight: 'warning', no: 'danger' } as const;
 const stages = { engine: 'Downloading the voice engine for', model: 'Downloading', test: 'Testing the speed of' };
-const licenses: Record<string, string> = { mit: 'MIT', other: 'Custom license', unknown: 'License not stated' };
+const licenses: Record<string, string> = { mit: 'MIT', 'MIT License': 'MIT', other: 'Custom license', unknown: 'License not stated' };
 const license = (value: string) => !value ? 'License not stated' : licenses[value] ?? value;
 const reason = (error: unknown) => error instanceof Error ? error.message : String(error);
 export const size = (bytes: number) => bytes >= 2 ** 30 ? (bytes / 2 ** 30).toFixed(1).replace('.0', '') + ' GB' : Math.round(bytes / 2 ** 20) + ' MB';
@@ -36,6 +39,7 @@ export function ModelsPanel({ command, openVoice }: { command: (action: string, 
   const [error, setError] = useState('');
   const [suitable, setSuitable] = useState(false);
   const [removing, setRemoving] = useState<Model | null>(null);
+  const [site, setSite] = useState<SiteId>('huggingface');
   const [category, setCategory] = useState('voice');
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<{ results: HubModel[]; more: boolean } | null>(null);
@@ -58,11 +62,11 @@ export function ModelsPanel({ command, openVoice }: { command: (action: string, 
     } catch (failure) { setError(reason(failure)); }
   }
 
-  async function search(limit = PAGE, kind = category) {
+  async function search(limit = PAGE, kind = category, from = site) {
     const turn = ++searched.current;
     setSearching(true); setSearchError('');
     try {
-      const next = await command('search', { category: kind, query: query.trim(), limit });
+      const next = await command('search', { site: from, category: kind, query: query.trim(), limit });
       if (turn === searched.current) setResults(next);
     } catch (failure) { if (turn === searched.current) { setResults(null); setSearchError(reason(failure)); } }
     finally { if (turn === searched.current) setSearching(false); }
@@ -80,15 +84,16 @@ export function ModelsPanel({ command, openVoice }: { command: (action: string, 
     opened.current = model.id;
     setOpen(model); setFiles(null); setFilesError('');
     try {
-      const next = await command('files', { repository: model.id });
+      const next = await command('files', { site, repository: model.id });
       if (opened.current === model.id) setFiles(next);
     } catch (failure) { if (opened.current === model.id) setFilesError(reason(failure)); }
   }
   const closeFiles = () => { opened.current = ''; setOpen(null); };
-  const source = (repository: string) => void run('sourceOpen', { repository });
+  const source = (repository: string, from: SiteId = 'huggingface') => void run('sourceOpen', { site: from, repository });
+  function chooseSite(value: SiteId) { setSite(value); setResults(null); void search(PAGE, category, value); }
   const pc = state?.hardware;
   const models = (state?.models ?? []).filter(model => !suitable || model.installed || model.fit.level === 'good');
-  // Likely matches first. Hugging Face already sorts by downloads.
+  // Likely matches first. Both sites already sort by downloads.
   const found = (results?.results ?? []).filter(model => model.mayRun || !runnableOnly).sort((a, b) => Number(b.mayRun) - Number(a.mayRun));
 
   return <>
@@ -129,7 +134,7 @@ export function ModelsPanel({ command, openVoice }: { command: (action: string, 
               <Icon name="gauge" size={17} />Test speed</Button>}
             {model.removable && <Button disabled={busy} aria-label={'Remove ' + model.name} onClick={() => setRemoving(model)}>
               <Icon name="trash" size={17} />Remove</Button>}
-            <Button variant="ghost" aria-label={`Source of ${model.name} on Hugging Face`} onClick={() => source(model.repository)}>
+            <Button variant="ghost" aria-label={`Source of ${model.name} on ${siteName(model.site)}`} onClick={() => source(model.repository, model.site)}>
               Source<Icon name="arrowUpRight" size={15} /></Button>
           </div>
         </Card>)}
@@ -139,16 +144,22 @@ export function ModelsPanel({ command, openVoice }: { command: (action: string, 
       {openVoice && state?.models.some(model => model.testable) && <div className="row"><Button onClick={openVoice}><Icon name="audio" size={17} />Choose a model in Voice</Button></div>}
     </section>
 
-    <section className="page-stack" aria-label="Hugging Face">
+    <section className="page-stack" aria-label="Find more models">
       <div className="model-heading">
         <div>
-          <h2>Find more on Hugging Face</h2>
+          <h2>Find more models</h2>
           <p className="subtle">Studio can run voice models in the MeanVC2 and MioCodec families. Others are listed so you can look at them.</p>
         </div>
         <label className="check-row"><Checkbox checked={runnableOnly} onChange={event => setRunnableOnly(event.target.checked)} />Only models that may work</label>
       </div>
       <form className="model-search" onSubmit={event => { event.preventDefault(); void search(); }}>
-        <Field label="Search Hugging Face"><Input type="search" value={query} maxLength={100} placeholder="Model or creator" onChange={event => setQuery(event.target.value)} /></Field>
+        <Field label="Website">
+          <Select value={site} onValueChange={value => chooseSite(value as SiteId)}>
+            <SelectOption value="huggingface">Hugging Face</SelectOption>
+            <SelectOption value="modelscope">ModelScope</SelectOption>
+          </Select>
+        </Field>
+        <Field label={'Search ' + siteName(site)}><Input type="search" value={query} maxLength={100} placeholder="Model or creator" onChange={event => setQuery(event.target.value)} /></Field>
         <Field label="Model type">
           <Select value={category} onValueChange={value => { setCategory(value); void search(PAGE, value); }}>
             <SelectOption value="voice">Voice changing</SelectOption>
@@ -164,22 +175,22 @@ export function ModelsPanel({ command, openVoice }: { command: (action: string, 
           <div>
             <h3>{model.id}</h3>
             <p className="subtle">{model.downloads.toLocaleString()} downloads · {license(model.license)}</p>
-            <StatusText tone={model.mayRun ? 'success' : 'muted'}>{model.gated ? 'Needs a Hugging Face account'
+            <StatusText tone={model.mayRun ? 'success' : 'muted'}>{model.gated ? `Needs a ${siteName(site)} account`
               : model.mayRun ? 'May work with Studio' : 'Studio can’t run this yet'}</StatusText>
           </div>
           <div className="row">
             {model.mayRun && <Button aria-label={'Check files in ' + model.id} onClick={() => void openFiles(model)}><Icon name="list" size={17} />Check files</Button>}
-            <Button variant="ghost" aria-label={`Source of ${model.id} on Hugging Face`} onClick={() => source(model.id)}>Source<Icon name="arrowUpRight" size={15} /></Button>
+            <Button variant="ghost" aria-label={`Source of ${model.id} on ${siteName(site)}`} onClick={() => source(model.id, site)}>Source<Icon name="arrowUpRight" size={15} /></Button>
           </div>
         </li>)}
       </ul>}
-      {!found.length && !searchError && (searching ? <p className="subtle">Searching Hugging Face…</p> : results &&
+      {!found.length && !searchError && (searching ? <p className="subtle">Searching {siteName(site)}…</p> : results &&
         <EmptyState icon="search" title="No matching models" description={runnableOnly ? 'Include models that Studio can’t run yet, or change the search.' : 'Change the search or model type.'} />)}
       {results?.more && <div className="row"><Button busy={searching} onClick={() => void search(Math.min(96, results.results.length + PAGE))}>Show more</Button></div>}
     </section>
 
     <Modal open={!!open} onClose={closeFiles} title={open?.id ?? ''} wide
-      description={open ? `Uploaded by ${open.id.split('/')[0]}. AccessRelay hasn’t checked this upload. ${license(open.license)}.` : undefined}
+      description={open ? `Uploaded to ${siteName(site)} by ${open.id.split('/')[0]}. AccessRelay hasn’t checked this upload. ${license(open.license)}.` : undefined}
       footer={<Button onClick={closeFiles}>Close</Button>}>
       {filesError ? <Notice tone="danger">{filesError}</Notice> : !files ? <p>Checking which files Studio can run…</p>
         : !files.files.length ? <p>This upload has no files that Studio can run.</p>
@@ -194,7 +205,7 @@ export function ModelsPanel({ command, openVoice }: { command: (action: string, 
                 </div>
                 {file.runnable && (installed ? <Badge tone="success">Installed</Badge>
                   : <Button variant="primary" disabled={busy || file.fit?.level === 'no'} aria-label={'Install ' + file.name}
-                    onClick={() => { closeFiles(); void run('install', { id: file.id }); }}><Icon name="download" size={17} />Install</Button>)}
+                    onClick={() => { closeFiles(); void run('install', { site, id: file.id }); }}><Icon name="download" size={17} />Install</Button>)}
               </li>;
             })}
           </ul>}

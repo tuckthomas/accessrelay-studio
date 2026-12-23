@@ -279,7 +279,7 @@ internal static class Program
     {
         foreach (var name in new[] { "../app.dll", "C:/file", "/file", "path\\file", "app.dll:stream", "a//b",
             "NUL.txt", "dir./a", "InstalledPacks/file", "VirtualMicrophone/AccessRelay.VirtualMicUsbId.txt",
-            "CudaRuntime/foo", "NeuralVoice/x", "TrainingData/take", ".studio-update/x" })
+            "CudaRuntime/foo", "NeuralVoice/x", "NeuralVoice/Models/mine/model.gguf", "DialogueSeparation/mrx.int8.onnx", "TrainingData/take", ".studio-update/x" })
         {
             try { InstallTransaction.Destination(root, name); }
             catch (InvalidDataException) { continue; }

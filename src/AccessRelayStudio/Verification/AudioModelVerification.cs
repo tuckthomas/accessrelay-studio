@@ -7,7 +7,7 @@ using System.Text;
 using System.Text.Json;
 using AccessRelayStudio.Core;
 
-/// <summary>Checks model listings, hardware advice, downloads and installs against a scripted Hugging Face.</summary>
+/// <summary>Checks model listings, hardware advice, downloads and installs against scripted model sites.</summary>
 internal static class AudioModelVerification
 {
     private const string Commit = "0123456789abcdef0123456789abcdef01234567";
@@ -23,6 +23,7 @@ internal static class AudioModelVerification
         try
         {
             await SearchAndFiles();
+            await ModelScope();
             await Downloads(root);
             Installs(root);
         }
@@ -33,24 +34,44 @@ internal static class AudioModelVerification
     internal static async Task RunLiveAsync(string root, string listingId)
     {
         using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = Timeout.InfiniteTimeSpan };
-        var client = new HuggingFaceClient(http);
-        foreach (var (id, _) in HuggingFaceClient.Categories)
+        var client = new ModelHubClient(http);
+        foreach (var site in ModelSite.All)
         {
-            var found = await client.SearchAsync(id, "", 30, default);
-            Require(found.Length > 0, "Hugging Face returned no models for " + id);
-            Console.WriteLine($"{id}: {found.Length} models, first {found[0].Id}, {found.Count(model => model.MayRun)} may run");
-        }
-        foreach (var group in AudioModelCatalog.Listings.Where(item => item.Family != AudioModelCatalog.MusicRemoval).GroupBy(item => item.File.Repository))
-        {
-            var files = await client.FilesAsync(group.Key, default);
-            foreach (var listing in group)
+            foreach (var (id, _, _) in ModelHubClient.Categories)
             {
-                var file = files.Files.FirstOrDefault(item => item.File.Path == listing.File.Path);
-                Require(file is not null && file.File.Bytes == listing.File.Bytes && file.File.Sha256 == listing.File.Sha256 && file.Family == listing.Family,
-                    $"{listing.Id} no longer matches Hugging Face: {file}");
-                Console.WriteLine($"{listing.Id}: size, SHA-256 and family match");
+                var found = await client.SearchAsync(site, id, "", 30, default);
+                Require(found.Length > 0, $"{site.Name} returned no models for {id}");
+                Console.WriteLine($"{site.Name}, {id}: {found.Length} models, first {found[0].Id}, {found.Count(model => model.MayRun)} may run");
+            }
+            Require((await client.SearchAsync(site, "voice", "", 30, default)).Any(model => model.MayRun), $"{site.Name} listed no voice model that may run.");
+            // Both sites carry the collection that Studio's own list uses.
+            foreach (var group in AudioModelCatalog.Listings.Where(item => item.Family != AudioModelCatalog.MusicRemoval).GroupBy(item => item.File.Repository))
+            {
+                var files = await client.FilesAsync(site, group.Key, default);
+                foreach (var listing in group)
+                {
+                    var file = files.Files.FirstOrDefault(item => item.File.Path == listing.File.Path);
+                    Require(file is not null && file.File.Bytes == listing.File.Bytes && file.File.Sha256 == listing.File.Sha256 && file.Family == listing.Family,
+                        $"{listing.Id} no longer matches {site.Name}: {file}");
+                    Console.WriteLine($"{listing.Id} on {site.Name}: size, SHA-256 and family match");
+                }
             }
         }
+        // A small file at its exact commit, stopped partway and then continued.
+        var small = new AudioModelFile("iic/speech_eres2net_sv_en_voxceleb_16k", "d218897d786c80ad5c936d8d8aae0564ec9097a8", "pretrained_eres2net.ckpt",
+            26_725_867, "d8941f5952e31820173c8854562cb6d7897aaa58cd65c18f30d5a2e52d30847d", AudioModelFile.ModelScope);
+        string partial = new InstalledAudioModels(root).PartialPath(small.Sha256);
+        using (var stop = new CancellationTokenSource())
+        {
+            try { await client.DownloadAsync(small, partial, bytes => { if (bytes > 1_000_000) stop.Cancel(); }, stop.Token); }
+            catch (OperationCanceledException) { }
+        }
+        long kept = new FileInfo(partial).Length, first = -1;
+        Require(kept > 0 && kept < small.Bytes, "The ModelScope download did not stop partway.");
+        await client.DownloadAsync(small, partial, bytes => { if (first < 0 && bytes > kept) first = bytes; }, default);
+        Require(first > kept && first < kept + 1_000_000, "The ModelScope download started again instead of continuing.");
+        File.Delete(partial);
+        Console.WriteLine($"ModelScope: continued a download from {kept:N0} bytes and verified it");
         var chosen = AudioModelCatalog.Listings.Single(item => item.Id == listingId);
         var installed = new InstalledAudioModels(root);
         await installed.InstallAsync(client, new(1, chosen.Id, chosen.Name, chosen.Family, chosen.License, chosen.File), (_, _, _) => { }, default);
@@ -65,12 +86,12 @@ internal static class AudioModelVerification
         {
             Require(AudioModelCatalog.Family(listing.Family) is not null, listing.Id + " has no family.");
             Require(listing.File.Sha256.Length == 64 && listing.File.Bytes > 0 && listing.License.Length > 0, listing.Id + " is incomplete.");
-            Require(HuggingFaceClient.FileUrl(listing.File).StartsWith(HuggingFaceClient.Site + listing.File.Repository + "/resolve/" + listing.File.Revision + "/", StringComparison.Ordinal), listing.Id + " has a bad address.");
+            Require(ModelHubClient.FileUrl(listing.File).StartsWith(ModelSite.HuggingFace.Home + listing.File.Repository + "/resolve/" + listing.File.Revision + "/", StringComparison.Ordinal), listing.Id + " has a bad address.");
         }
         foreach (string repository in new[] { "../a", "a/..", "a", "a/b/c", "a/b?x", "" })
-            Require(!HuggingFaceClient.ValidRepository(repository), "Accepted repository " + repository);
-        Throws(() => HuggingFaceClient.FileUrl(new("a/b", Commit, "../x.gguf", 1, new('0', 64))));
-        Throws(() => HuggingFaceClient.FileUrl(new("a/b", "main", "x.gguf", 1, new('0', 64))));
+            Require(!ModelHubClient.ValidRepository(repository), "Accepted repository " + repository);
+        Throws(() => ModelHubClient.FileUrl(new("a/b", Commit, "../x.gguf", 1, new('0', 64))));
+        Throws(() => ModelHubClient.FileUrl(new("a/b", "main", "x.gguf", 1, new('0', 64))));
     }
 
     private static void Hardware()
@@ -135,15 +156,47 @@ internal static class AudioModelVerification
             if (url.Contains("huggingface.co/maker/voices/resolve/")) return Redirect("https://cdn.hf.co/" + (url.EndsWith("a.gguf") ? "a" : "b"));
             return Bytes(request, url.EndsWith("/a") ? runnable : other);
         });
-        var client = new HuggingFaceClient(hub.Http);
-        var found = await client.SearchAsync("voice", "my & voice", 30, default);
+        var client = new ModelHubClient(hub.Http);
+        var found = await client.SearchAsync(ModelSite.HuggingFace, "voice", "my & voice", 30, default);
         Require(found is [{ Id: "maker/voices", Downloads: 12, License: "mit", MayRun: true, Gated: false }], "Search results were misread.");
         Require(hub.Requests[0].Contains("search=my%20%26%20voice") && hub.Requests[0].Contains("filter=voice-conversion"), "The search was not escaped.");
-        var files = await client.FilesAsync("maker/voices", default);
+        var files = await client.FilesAsync(ModelSite.HuggingFace, "maker/voices", default);
         Require(files.Files.Length == 2 && files.Files.Single(item => item.File.Path.EndsWith("a.gguf")).Family == "meanvc2"
             && files.Files.Single(item => item.File.Path.EndsWith("b.gguf")).Family == "something", "Model files were not checked.");
-        await ThrowsAsync(() => client.SearchAsync("unknown", "", 30, default));
-        await ThrowsAsync(() => client.FilesAsync("../x", default));
+        await ThrowsAsync(() => client.SearchAsync(ModelSite.HuggingFace, "unknown", "", 30, default));
+        await ThrowsAsync(() => client.FilesAsync(ModelSite.HuggingFace, "../x", default));
+    }
+
+    private static async Task ModelScope()
+    {
+        byte[] runnable = Gguf("meanvc2", 500);
+        string later = new('a', 40);
+        string Model(string id, string extra) => $$$"""{"id":"{{{id}}}","downloads":7,"likes":1,"license":"Apache License 2.0","gated":false,"private":false,"tasks":["text-to-speech"],"tags":[{{{extra}}}]}""";
+        using var hub = new Hub(request =>
+        {
+            string url = request.RequestUri!.AbsoluteUri;
+            if (url.Contains("openapi/v1/models?")) return Json($$$"""{"success":true,"data":{"total_count":3,"models":[{{{Model("maker/voices", "\"library:gguf\"")}}},{{{Model("maker/weights", "\"library:pytorch\"")}}},{"bad":1}]}}""");
+            if (url.Contains("openapi/v1/models/")) return Json("{\"data\":" + Model(url.EndsWith("maker/voices") ? "maker/voices" : AudioModelCatalog.Conversions, "") + "}");
+            if (url.Contains("/repo/files?")) return Json(JsonSerializer.Serialize(new { Code = 200, Data = new { Files = new object[] {
+                new { Path = "sub", Size = 0, Sha256 = "", Revision = "", Type = "tree" },
+                new { Path = "sub/meanvc2 a.gguf", Size = runnable.Length, Sha256 = Hash(runnable), Revision = later, Type = "blob" },
+                new { Path = "sub/meanvc2-bad.gguf", Size = 5, Sha256 = "", Revision = later, Type = "blob" } } } }));
+            return url.StartsWith("https://cdn.modelscope.cn/") ? Bytes(request, runnable) : Redirect("https://cdn.modelscope.cn/x");
+        });
+        var client = new ModelHubClient(hub.Http);
+        var found = await client.SearchAsync(ModelSite.ModelScope, "voice", "", 30, default);
+        Require(found.Select(model => (model.Id, model.MayRun)).SequenceEqual([(AudioModelCatalog.Conversions, true), ("maker/voices", true), ("maker/weights", false)]),
+            "ModelScope search results were misread.");
+        Require(!hub.Requests.Any(url => url.Contains("maker/weights")), "Looked for GGUF files in an upload without any.");
+        found = await client.SearchAsync(ModelSite.ModelScope, "voice", "my & voice", 30, default);
+        Require(found.Length == 2 && hub.Requests.Any(url => url.EndsWith("&search=my%20%26%20voice") && !url.Contains("filter.")), "A typed ModelScope search was wrong.");
+        var files = await client.FilesAsync(ModelSite.ModelScope, "maker/voices", default);
+        Require(files.Files is [{ Family: "meanvc2", File: { Site: AudioModelFile.ModelScope } file }] && file.Revision == later && file.Bytes == runnable.Length, "ModelScope files were misread.");
+        Require(hub.Requests.Contains($"https://modelscope.cn/api/v1/models/maker/voices/repo?Revision={later}&FilePath=sub%2Fmeanvc2%20a.gguf"), "The ModelScope file address is wrong.");
+        // An address on the other site is refused.
+        using var stray = new Hub(_ => Redirect("https://cdn.hf.co/x"));
+        await ThrowsAsync(() => new ModelHubClient(stray.Http).FilesAsync(ModelSite.ModelScope, "maker/voices", default));
+        Throws(() => ModelSite.Find("elsewhere"));
     }
 
     private static async Task Downloads(string root)
@@ -159,28 +212,28 @@ internal static class AudioModelVerification
         using (var hub = new Hub(request => served++ == 0 ? new(HttpStatusCode.OK) { Content = new ByteArrayContent(data, 0, 100_000) } : Bytes(request, data)))
         {
             long last = 0;
-            await new HuggingFaceClient(hub.Http).DownloadAsync(file, partial, bytes => last = bytes, default);
+            await new ModelHubClient(hub.Http).DownloadAsync(file, partial, bytes => last = bytes, default);
             Require(last == data.Length && File.ReadAllBytes(partial).AsSpan().SequenceEqual(data) && hub.Ranges[^1] == "bytes=100000-", "The download did not resume.");
         }
         // A server that ignores the range starts the file again.
         File.WriteAllBytes(partial, data[..50_000]);
         using (var hub = new Hub(_ => new(HttpStatusCode.OK) { Content = new ByteArrayContent(data) }))
-            await new HuggingFaceClient(hub.Http).DownloadAsync(file, partial, _ => { }, default);
+            await new ModelHubClient(hub.Http).DownloadAsync(file, partial, _ => { }, default);
         Require(File.ReadAllBytes(partial).AsSpan().SequenceEqual(data), "A full reply corrupted the download.");
 
         // Wrong content is discarded, so the next try starts clean.
         File.Delete(partial);
         using (var hub = new Hub(request => Bytes(request, new byte[data.Length])))
-            await ThrowsAsync(() => new HuggingFaceClient(hub.Http).DownloadAsync(file, partial, _ => { }, default));
+            await ThrowsAsync(() => new ModelHubClient(hub.Http).DownloadAsync(file, partial, _ => { }, default));
         Require(new FileInfo(partial).Length == 0, "A file with the wrong contents was kept.");
         using (var hub = new Hub(request => Bytes(request, new byte[data.Length + 1])))
-            await ThrowsAsync(() => new HuggingFaceClient(hub.Http).DownloadAsync(file with { Bytes = 10 }, partial, _ => { }, default));
+            await ThrowsAsync(() => new ModelHubClient(hub.Http).DownloadAsync(file with { Bytes = 10 }, partial, _ => { }, default));
 
         foreach (string target in new[] { "http://cdn.hf.co/x", "https://example.com/x", "https://hf.co.example.com/x" })
         {
             File.Delete(partial);
             using var hub = new Hub(_ => Redirect(target));
-            await ThrowsAsync(() => new HuggingFaceClient(hub.Http).DownloadAsync(file, partial, _ => { }, default));
+            await ThrowsAsync(() => new ModelHubClient(hub.Http).DownloadAsync(file, partial, _ => { }, default));
             Require(hub.Requests.Count == 1, "Followed a redirect to " + target);
         }
 
@@ -189,7 +242,7 @@ internal static class AudioModelVerification
         using (var stop = new CancellationTokenSource())
         using (var hub = new Hub(request => Bytes(request, data)))
         {
-            try { await new HuggingFaceClient(hub.Http).DownloadAsync(file, partial, bytes => { if (bytes > 0) stop.Cancel(); }, stop.Token); throw new Exception("Cancel was ignored."); }
+            try { await new ModelHubClient(hub.Http).DownloadAsync(file, partial, bytes => { if (bytes > 0) stop.Cancel(); }, stop.Token); throw new Exception("Cancel was ignored."); }
             catch (OperationCanceledException) { }
         }
         Require(new FileInfo(partial).Length is > 0 and < 300_000, "Cancelling lost the partial download.");
@@ -209,6 +262,11 @@ internal static class AudioModelVerification
         void Put() { string partial = store.PartialPath(file.Sha256); File.WriteAllBytes(partial, data); store.Add(model, partial); }
         Put();
         Require(store.Read().Single() == model, "The installed model was not listed.");
+        // Models installed before ModelScope was added have no site.
+        string listing = Path.Combine(Path.GetDirectoryName(store.WeightsPath(model))!, "model.json");
+        string text = File.ReadAllText(listing);
+        File.WriteAllText(listing, System.Text.RegularExpressions.Regex.Replace(text, ",\\s*\"site\": \"huggingface\"", ""));
+        Require(!File.ReadAllText(listing).Contains("site") && store.Read().Single() == model, "A model from an earlier version was not listed.");
         File.WriteAllBytes(store.WeightsPath(model), data[..100]);
         Require(store.Read().Length == 0, "An incomplete model was listed.");
         Put();

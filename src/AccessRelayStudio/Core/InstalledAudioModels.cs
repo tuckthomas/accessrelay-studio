@@ -80,7 +80,7 @@ internal sealed partial class InstalledAudioModels(string root)
     }
 
     /// <summary>Downloads the shared engine when it is missing, then the model. Cancelling keeps the partial file for next time.</summary>
-    internal async Task InstallAsync(HuggingFaceClient client, InstalledAudioModel model, Action<string, long, long> progress, CancellationToken cancellation)
+    internal async Task InstallAsync(ModelHubClient client, InstalledAudioModel model, Action<string, long, long> progress, CancellationToken cancellation)
     {
         if (!HasEngine)
         {
@@ -92,14 +92,14 @@ internal sealed partial class InstalledAudioModels(string root)
     }
 
     /// <summary>Installs a model that is one plain file outside this folder and needs no voice engine.</summary>
-    internal Task InstallFileAsync(HuggingFaceClient client, AudioModelFile file, string destination, Action<string, long, long> progress, CancellationToken cancellation) =>
+    internal Task InstallFileAsync(ModelHubClient client, AudioModelFile file, string destination, Action<string, long, long> progress, CancellationToken cancellation) =>
         DownloadAsync(client, file, partial =>
         {
             Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
             File.Move(partial, destination, overwrite: true);
         }, progress, cancellation);
 
-    private async Task DownloadAsync(HuggingFaceClient client, AudioModelFile file, Action<string> finish, Action<string, long, long> progress, CancellationToken cancellation)
+    private async Task DownloadAsync(ModelHubClient client, AudioModelFile file, Action<string> finish, Action<string, long, long> progress, CancellationToken cancellation)
     {
         string partial = PartialPath(file.Sha256);
         await client.DownloadAsync(file, partial, bytes => progress("model", bytes, file.Bytes), cancellation).ConfigureAwait(false);

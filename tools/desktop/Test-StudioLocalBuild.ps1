@@ -57,7 +57,7 @@ try {
         Assert-Rejected { Assert-StudioTarget $enrollment $source $install @("$run\DesktopUi") } 'direct output'
     } finally { Remove-Item -LiteralPath $run }
     foreach ($path in '..\other','C:\file','\root','InstalledPacks\pack.json','RemotePlay\GStreamer\plugin.dll',
-        'VirtualMicrophone\AccessRelay.VirtualMicUsbId.txt','DialogueSeparation\model.onnx','Profiles\user') {
+        'VirtualMicrophone\AccessRelay.VirtualMicUsbId.txt','DialogueSeparation\model.onnx','NeuralVoice\Models\mine\model.gguf','Profiles\user') {
         Assert-Rejected { Get-StudioAppPath $install $path } 'unexpected local'
     }
     $link = Join-Path $install 'Assets'

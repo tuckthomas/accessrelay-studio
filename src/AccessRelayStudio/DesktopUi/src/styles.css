@@ -1212,7 +1212,7 @@ option { background: var(--surface-raised); }
 
 .model-heading { display: flex; align-items: flex-end; justify-content: space-between; gap: var(--space-4); flex-wrap: wrap; }
 .model-heading p { margin-top: var(--space-1); }
-.model-search { display: grid; grid-template-columns: minmax(0, 1fr) minmax(180px, 240px) auto; gap: var(--space-4); align-items: end; }
+.model-search { display: grid; grid-template-columns: minmax(150px, 190px) minmax(0, 1fr) minmax(170px, 210px) auto; gap: var(--space-4); align-items: end; }
 .model-results { display: grid; gap: var(--space-3); margin: 0; padding: 0; list-style: none; }
 .model-results > li { display: flex; align-items: center; justify-content: space-between; gap: var(--space-4); padding: var(--space-4); border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--surface); }
 .model-results > li > div:first-child { min-width: 0; display: grid; gap: var(--space-1); }
