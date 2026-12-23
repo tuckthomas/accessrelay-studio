@@ -116,6 +116,8 @@ jobs:
           dotnet run --project ./src/AccessRelayStudio/WindowsVerification/WindowsVerification.csproj -c Release -- --input-lifetime
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           dotnet run --project ./src/AccessRelayStudio/WindowsVerification/WindowsVerification.csproj -c Release --no-build -- --idle-wake
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          dotnet run --project ./src/AccessRelayStudio/WindowsVerification/WindowsVerification.csproj -c Release --no-build -- --signal-context
       - name: Check direct Xbox frame and input paths
         run: dotnet run --project ./src/AccessRelayStudio/WindowsVerification/WindowsVerification.csproj -c Release -- --direct-stream
       - name: Check actual D3D11 RGB shader parity and GPU frame ownership
