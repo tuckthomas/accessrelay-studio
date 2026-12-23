@@ -75,3 +75,22 @@ The Windows input loop still targets 4 ms (250 Hz). `wait(1)` means resume on th
 The verification program checks timed outputs, manual input preservation, live reads, state, script cancellation/takeover, instruction budgets, errors, and profile persistence. It also prints a warmed CPU-only benchmark of 10000 Lua samples. The benchmark excludes input hardware, scheduling, drivers, and output transport; its result varies by machine and script.
 
 The C# host and Rust virtual-device helper remain in place. A native engine rewrite should follow profiling of polling, script execution, allocation/GC, and report delivery. Native code can reduce allocation pressure and improve timing control, but changing the language does not change the polling period or remove Windows and USB scheduling delays.
+
+## Moves from a pack
+
+A pack can hold standalone Lua moves. Open **Controller → Plugins**, choose the pack, tick the moves you want and pick a
+button for each. The moves join your current controller profile. Its other scripts and buttons stay as they are, and
+**Run scripts** keeps its current state.
+
+- A button that already has a mapping is refused by name. A profile holds up to 32 scripts.
+- Tuning is shared by the moves of one pack in one profile. Other packs and profiles are not changed.
+- A newer pack version changes nothing until you choose **Update moves**. Buttons are kept, and tuning outside the new
+  range moves to the nearest allowed value. A move you edited is never replaced; you can add a fresh copy beside it.
+- Moves keep working after the pack is removed. Profiles that contain them are saved in format 8, which earlier Studio
+  versions cannot open.
+
+## Scripts and assisted shots
+
+While shot assistance is on, pressing its control stops a running script and starts the shot on the same input sample.
+The movement the script sent stays in the shot's movement history. Scripts cannot start until the shot has finished and
+its control is released.
