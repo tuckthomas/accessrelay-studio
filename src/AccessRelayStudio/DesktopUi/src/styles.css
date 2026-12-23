@@ -1107,6 +1107,18 @@ option { background: var(--surface-raised); }
 .voice-profile-avatar.reference { color: var(--navy); }
 .voice-library-card-actions { display: flex; justify-content: space-between; align-items: center; margin-top: auto; gap: var(--space-2); }
 
+.voice-dataset-download { margin-top: var(--space-3); }
+.voice-dataset-section { display: grid; gap: var(--space-3); }
+.voice-dataset-heading { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); flex-wrap: wrap; }
+.voice-dataset-list { display: grid; gap: var(--space-2); margin: 0; padding: 0; list-style: none; max-height: 260px; overflow-y: auto; }
+.voice-dataset-list li { display: flex; align-items: center; gap: var(--space-3); min-width: 0; }
+.voice-dataset-list li > input { flex: none; }
+.voice-dataset-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.voice-speaker-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-3); }
+.voice-speaker { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
+.voice-speaker > .ui-selectable-card { flex: 1; min-width: 0; display: flex; align-items: center; gap: var(--space-3); text-align: left; }
+.voice-speaker .ui-selectable-card > span { flex: 1; display: grid; gap: var(--space-1); min-width: 0; }
+.voice-speaker small { font-size: var(--text-sm); color: var(--muted); }
 .voice-editor-content { display: flex; flex-direction: column; gap: var(--space-5); }
 .voice-editor-file { display: flex; align-items: center; justify-content: space-between; gap: var(--space-4); flex-wrap: wrap; }
 .voice-editor-file > span { display: flex; gap: var(--space-2); align-items: center; flex-wrap: wrap; }
@@ -1320,7 +1332,7 @@ html[data-surface="gameplay"], html[data-surface="gameplay"] body, html[data-sur
 
 @media (max-width: 880px) {
   .session-list, .split-grid, .controller-layout, .lua-layout, .device-readout, .marketplace-grid, .marketplace-filters, .model-search,
-  .voice-effect-grid, .voice-library-grid, .voice-destinations, .voice-meter-pair { grid-template-columns: minmax(0, 1fr); }
+  .voice-effect-grid, .voice-library-grid, .voice-destinations, .voice-meter-pair, .voice-speaker-grid { grid-template-columns: minmax(0, 1fr); }
   .mapping-editor { position: static; }
   .section-header { flex-direction: column; gap: var(--space-4); }
   .header-actions, .profile-picker { width: 100%; }

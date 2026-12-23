@@ -1,0 +1,127 @@
+using System.Text.Json;
+using AccessRelayStudio.Audio;
+using Microsoft.Windows.Storage.Pickers;
+
+namespace AccessRelayStudio.Desktop;
+
+/// <summary>Builds one voice from several recordings: find the people, pick one, splice their clean speech.</summary>
+internal sealed partial class DesktopVoiceService
+{
+    private const int MaxRecordings = 50;
+    private const int RecommendedTrainingMs = 10 * 60_000;
+    private sealed record DatasetRecording(Guid Id, string Path, string Name, int DurationMs);
+    private static readonly HttpClient DownloadHttp = new();
+    private readonly SpeakerDetection _detection = new(DesktopEnvironment.DataDirectory("SpeakerDetection"));
+    private readonly List<DatasetRecording> _recordings = [];
+    private SpeechPiece[]? _pieces;
+    private VoiceTrimPreview? _datasetPreview;
+    private int? _datasetPiece;
+
+    private object DatasetState() => new
+    {
+        detectionInstalled = _detection.IsInstalled, downloadMegabytes = SpeakerDetection.DownloadMegabytes,
+        maxMinutes = SpeakerDetection.MaxMinutes, referenceMs = 30_000,
+        trainingMs = RecommendedTrainingMs, maxTrainingMs = VoiceProfiles.MaxTrainingMinutes * 60_000,
+        recordings = _recordings.Select(item => new { item.Id, item.Name, item.DurationMs }),
+        pieces = _pieces?.Select(piece => new { piece.Id, piece.Recording, piece.StartMs, piece.DurationMs, piece.Speaker, piece.Clarity })
+    };
+
+    private async Task<object?> DatasetAsync(string action, JsonElement args)
+    {
+        if (action == "datasetPause") { _datasetPreview?.Pause(); return null; }
+        RequireIdle();
+        switch (action)
+        {
+            case "datasetAdd":
+                var picker = new FileOpenPicker(_owner) { SuggestedStartLocation = PickerLocationId.MusicLibrary };
+                foreach (string extension in VoiceProfiles.ClipExtensions) picker.FileTypeFilter.Add(extension);
+                var chosen = await RunAsync("browse", "Choose audio or video recordings…", async token =>
+                {
+                    var files = await picker.PickMultipleFilesAsync();
+                    token.ThrowIfCancellationRequested();
+                    return files.Select(file => file.Path).ToArray();
+                });
+                await AddRecordingsAsync(chosen);
+                return null;
+            case "datasetRemove":
+                if (_recordings.RemoveAll(item => item.Id == args.Id()) > 0) ResetPieces();
+                return null;
+            case "datasetClear": _recordings.Clear(); ResetPieces(); return null;
+            case "datasetInstall":
+                await RunAsync("download", "Downloading speaker detection…", token => _detection.InstallAsync(DownloadHttp,
+                    percent => _message = $"Downloading speaker detection… {percent}%", token));
+                _message = "Speaker detection is ready."; return null;
+            case "datasetAnalyze": await AnalyzeAsync(args.Flag("singleSpeaker")); return null;
+            case "datasetPlay":
+                var piece = Pieces.FirstOrDefault(item => item.Id == args.Number("piece", -1)) ?? throw new InvalidDataException("Choose a piece of speech to play.");
+                _clipPreview?.Pause(); _session.StopRecordingPlayback(); _datasetPreview?.Dispose();
+                _datasetPreview = new(_recordings[piece.Recording].Path); _datasetPiece = piece.Id;
+                await RunAsync("audition", "Preparing the selected speech…", token => _datasetPreview.PlayAsync(
+                    TimeSpan.FromMilliseconds(piece.StartMs), TimeSpan.FromMilliseconds(piece.EndMs), TimeSpan.FromMilliseconds(piece.StartMs), token));
+                _message = "Playing the selected speech through the Windows default playback device."; return null;
+            case "datasetSave":
+                string name = ValidName(args.Text("name"));
+                var wanted = args.GetProperty("pieces").Read<int[]>().ToHashSet();
+                var selected = Pieces.Where(item => wanted.Contains(item.Id)).ToArray();
+                bool keepTraining = args.Flag("keepTraining");
+                string[] paths = [.. _recordings.Select(item => item.Path)];
+                _datasetPreview?.Pause();
+                var saved = await RunAsync("save", "Splicing the chosen speech…", token =>
+                    Task.Run(() => _profiles.CreateFromPieces(name, paths, selected, keepTraining, token), token));
+                SelectSaved(saved); _recordings.Clear(); ResetPieces();
+                _message = $"Saved {saved.Name} ({saved.Duration.TotalSeconds:0.0} seconds of reference speech)."; return new { saved.Id };
+            default: throw new InvalidOperationException("This voice command is not supported.");
+        }
+    }
+
+    private SpeechPiece[] Pieces => _pieces ?? throw new InvalidOperationException("Find the speakers first.");
+
+    private async Task AddRecordingsAsync(string[] paths)
+    {
+        string[] added = [.. paths.Where(path => !_recordings.Any(item => item.Path.Equals(path, StringComparison.OrdinalIgnoreCase)))];
+        if (added.Length == 0) return;
+        if (_recordings.Count + added.Length > MaxRecordings) throw new InvalidDataException($"Use up to {MaxRecordings} recordings at a time.");
+        var read = await RunAsync("analysis", "Reading the recordings…", token => Task.Run(() => added.Select(path =>
+        {
+            token.ThrowIfCancellationRequested();
+            string name = Path.GetFileName(path);
+            double length;
+            try { length = VoiceProfiles.ReadDuration(path).TotalMilliseconds; }
+            catch (InvalidDataException error) { throw new InvalidDataException($"{name}: {error.Message}", error); }
+            if (length < 1000) throw new InvalidDataException($"{name} is shorter than one second.");
+            return new DatasetRecording(Guid.NewGuid(), path, name, (int)Math.Min(length, int.MaxValue));
+        }).ToArray(), token));
+        if (_recordings.Concat(read).Sum(item => (long)item.DurationMs) > SpeakerDetection.MaxMinutes * 60_000L)
+            throw new InvalidDataException($"Keep all the recordings together under {SpeakerDetection.MaxMinutes} minutes.");
+        _recordings.AddRange(read); ResetPieces();
+        _message = "Recordings added. Find the speakers when you are ready.";
+    }
+
+    private async Task AnalyzeAsync(bool singleSpeaker)
+    {
+        if (_recordings.Count == 0) throw new InvalidOperationException("Add at least one recording first.");
+        string[] paths = [.. _recordings.Select(item => item.Path)];
+        ResetPieces();
+        var pieces = await RunAsync("speakers", "Reading the recordings…", token => Task.Run(async () =>
+        {
+            // Allow for containers that round their length down.
+            int room = (SpeakerDetection.MaxMinutes * 60 + 60) * SpeakerDetection.SampleRate;
+            var recordings = new List<float[]>();
+            foreach (string path in paths)
+            {
+                recordings.Add(VoiceProfiles.ReadRecording(path, room, token));
+                room -= recordings[^1].Length;
+            }
+            if (singleSpeaker) return SpeechPieces.Find(recordings, SpeechPieces.SingleSpeaker(recordings));
+            _message = "Finding the speakers…";
+            var turns = await _detection.FindAsync(SpeechPieces.Join(recordings), percent => _message = $"Finding the speakers… {percent}%", token).ConfigureAwait(false);
+            return SpeechPieces.Find(recordings, turns);
+        }, token));
+        if (pieces.Length == 0)
+            throw new InvalidDataException("No clean speech was found. Try recordings with less background sound, or with one person talking at a time.");
+        _pieces = pieces;
+        _message = "Choose whose voice you want.";
+    }
+
+    private void ResetPieces() { _datasetPreview?.Dispose(); _datasetPreview = null; _datasetPiece = null; _pieces = null; }
+}

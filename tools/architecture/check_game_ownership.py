@@ -50,9 +50,10 @@ IMPLEMENTATION = re.compile(
     r"|IGameControllerPlugin|IVisionFeedbackSession|IReplayPractice|IVisionCaptureProfile"
     r"|IVisionLivePredictor|IVisionClassifiedPredictor|IVisionPosePredictor|IVisionCaptureGapTiming|IVisionRegionTracker)\b")
 # Detect accidental dependencies even for a title not known to this checker.
+# The sherpa-onnx NuGet package ID ends like a model file, so its exact name is allowed.
 LINK = re.compile(r"accessrelaymarketplace[-_]source|accessrelay-marketplace/(?:plugins|packages)/"
                   r"|(?:^|[./'\"\s])(?:games|plugins|gamepacks|installedpacks)/[a-z0-9_-]+/"
-                  r"|(?:include|update|import|from|src|href)\s*=?\s*['\"][^\"'\n]*(?:\.lua|pack\.json|\.onnx)\b", re.I)
+                  r"|(?:include|update|import|from|src|href)\s*=?\s*['\"](?!org\.k2fsa\.sherpa\.onnx['\"])[^\"'\n]*(?:\.lua|pack\.json|\.onnx)\b", re.I)
 BINDING = re.compile(r"""\b(?:[Gg]ameId|[Pp]luginId|[Pp]ackId|[Tt]rainingAdapter)\s*(?:===?|=|is|:)\s*["'](?!none["'])([a-z][a-z0-9_-]*)["']""")
 PRESET = re.compile(r"\bnew\s+ScriptTiming\s*\(|\bShotVariant\.\w+|\b(?:[A-Za-z]+)?(?:Preset|Default)Timings?\b"
                     r"|\bnamespace\s+[\w.]*\.Packs\.\w+|\b(?:Timing|Tempo)Feedback\s+switch\b")

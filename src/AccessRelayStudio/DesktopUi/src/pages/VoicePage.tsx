@@ -9,6 +9,7 @@ import {
 } from '../ui';
 import { VoiceLibraryTab } from './voice/VoiceLibraryTab';
 import { VoiceClipModal } from './voice/VoiceClipModal';
+import { VoiceRecordingsModal } from './voice/VoiceRecordingsModal';
 
 const presetLabels: Record<string, string> = { clean: 'Natural', warm: 'Warm', bright: 'Bright', deep: 'Deep', radio: 'Radio' };
 const level = (peak: number = 0) => peak > 0 ? Math.min(100, Math.max(0, (20 * Math.log10(peak) + 60) / 60 * 100)) : 0;
@@ -24,6 +25,7 @@ export function VoicePage({ state = {}, status: liveStatus, command, openModels 
   const { settings } = live;
   const [editorOpen, setEditorOpen] = useState(false);
   const [editorName, setEditorName] = useState('');
+  const [recordingsOpen, setRecordingsOpen] = useState(false);
   const [effectsOpen, setEffectsOpen] = useState(false);
   const [effectsName, setEffectsName] = useState('');
   const [replaceEffects, setReplaceEffects] = useState(false);
@@ -110,7 +112,7 @@ export function VoicePage({ state = {}, status: liveStatus, command, openModels 
     setEffectsName(name); setReplaceEffects(replace); setEffectsBaseline({ name, replace }); setEffectsOpen(true);
   }
 
-  const showPageNotices = !editorOpen;
+  const showPageNotices = !editorOpen && !recordingsOpen;
 
   return <div className="page-stack voice-page">
     <SectionHeader
@@ -271,6 +273,7 @@ export function VoicePage({ state = {}, status: liveStatus, command, openModels 
         blocked={blocked}
         routeLocked={routeLocked}
         onCreateReference={importReference}
+        onBuildFromRecordings={() => { setError(''); setRecordingsOpen(true); }}
         onSaveEffects={() => openEffects(false)}
         onUseVoice={profile => transition(() => { void execute('profileSelect', async () => { await command('profileSelect', { id: profile.id }); setTab('live'); }); }, ['effects'])}
         onRename={profile => setNameAction({ action: 'profileRename', id: profile.id, name: profile.name, originalName: profile.name })}
@@ -365,6 +368,19 @@ export function VoicePage({ state = {}, status: liveStatus, command, openModels 
       onClean={() => void execute('clipClean', async () => { await saveTrim(); await command('clipClean'); })}
       onUseCleaned={enabled => void run('clipUseCleaned', { enabled })}
     />
+
+    {state.dataset && <VoiceRecordingsModal
+      open={recordingsOpen}
+      onClose={() => { if (!blocked) { setRecordingsOpen(false); void command('datasetPause').catch(() => {}); } }}
+      onSaved={() => { setRecordingsOpen(false); setTab('library'); }}
+      dataset={state.dataset}
+      status={status}
+      error={error}
+      busy={busy}
+      blocked={blocked}
+      run={run}
+      onCancel={() => { void command('cancel').catch(e => setError(String(e))); }}
+    />}
 
     <DiscardDialog open={nextAction !== null} onKeep={() => setNextAction(null)} onDiscard={() => {
       const action = nextAction; setNextAction(null); action?.();

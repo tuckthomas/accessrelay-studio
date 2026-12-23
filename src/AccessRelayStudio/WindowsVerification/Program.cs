@@ -190,6 +190,12 @@ if (args.Contains("--gpu-preprocessing-only", StringComparer.Ordinal))
     return;
 }
 
+if (args is ["--voice-dataset"]) { VoiceDatasetChecks.RunAsync().GetAwaiter().GetResult(); return; }
+if (args is ["--voice-dataset-worker", var speakerHost, var speakerModels, var speakerOutput, .. var speakerFiles])
+{
+    VoiceDatasetChecks.RunWorkerAsync(speakerHost, speakerModels, speakerOutput, speakerFiles).GetAwaiter().GetResult();
+    return;
+}
 if (args.Contains("--voice-effects-only", StringComparer.Ordinal))
 {
     VoiceEffectsChecks.Run();

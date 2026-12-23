@@ -113,6 +113,16 @@
     <MSBuild Projects="../AccessRelayStudio.Mcp/AccessRelayStudio.Mcp.csproj" Targets="Restore;Publish"
              Properties="Configuration=$(Configuration);TargetFramework=net10.0;RuntimeIdentifier=win-x64;SelfContained=true;PublishDir=$([MSBuild]::EnsureTrailingSlash('$(PublishDir)'))Mcp/" />
   </Target>
+  <Target Name="PublishSpeakerHost" AfterTargets="Publish" Condition="'$(StudioPlaybackFixture)' != 'true'">
+    <!-- Restore first in its own evaluation, so the trimmer package it brings in is visible to the publish. -->
+    <PropertyGroup>
+      <_SpeakerHost>../../tools/desktop/SpeakerHost/AccessRelay.SpeakerHost.csproj</_SpeakerHost>
+      <_SpeakerHostProperties>Configuration=$(Configuration);TargetFramework=net10.0;RuntimeIdentifier=win-x64;SelfContained=true;PublishReadyToRun=false</_SpeakerHostProperties>
+    </PropertyGroup>
+    <MSBuild Projects="$(_SpeakerHost)" Targets="Restore" Properties="$(_SpeakerHostProperties);SpeakerHostRestore=true" />
+    <MSBuild Projects="$(_SpeakerHost)" Targets="Publish"
+             Properties="$(_SpeakerHostProperties);PublishDir=$([MSBuild]::EnsureTrailingSlash('$(PublishDir)'))SpeakerHost/" />
+  </Target>
   <Target Name="ValidateXamlOutputPath" BeforeTargets="PrepareForBuild">
     <!-- WinUI appends resource names to OutputPath when compiling XAML. -->
     <Error Condition="'$(OutputPath)' != '' And !HasTrailingSlash('$(OutputPath)')"

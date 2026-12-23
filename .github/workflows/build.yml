@@ -91,7 +91,8 @@ jobs:
             'NAudio.Wasapi.dll', 'System.Speech.dll', 'DesktopUi/index.html', 'Scene/Viewer/index.html',
             'Scene/Viewer/viewer.bundle.js', 'Scene/Model/XboxOne.glb',
             'AccessRelayStudio.Application.dll', 'Mcp/AccessRelayStudio.Mcp.exe', 'Mcp/AccessRelayStudio.Mcp.dll',
-            'Mcp/Notices/ModelContextProtocol-LICENSE.txt')
+            'Mcp/Notices/ModelContextProtocol-LICENSE.txt', 'SpeakerHost/AccessRelay.SpeakerHost.exe',
+            'SpeakerHost/sherpa-onnx-c-api.dll', 'SpeakerHost/onnxruntime.dll', 'SpeakerHost/Notices/sherpa-onnx.LICENSE.txt')
           foreach ($relative in $required) {
             if (-not (Test-Path -LiteralPath (Join-Path ./artifacts/Run $relative) -PathType Leaf)) {
               throw "Published asset is missing: $relative"
@@ -149,6 +150,19 @@ jobs:
           }
       - name: Check native runtime with simulated devices
         run: dotnet run --project ./src/AccessRelayStudio/WindowsVerification/WindowsVerification.csproj -c Release -- --no-capture
+      - name: Check multi-recording voices and the published speaker detection worker
+        shell: pwsh
+        run: |
+          $checks = './src/AccessRelayStudio/WindowsVerification/WindowsVerification.csproj'
+          dotnet run --project $checks -c Release -- --voice-dataset
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $speech = @(foreach ($name in '1-two-speakers-en.wav', '2-two-speakers-en.wav') {
+            $file = Join-Path $env:RUNNER_TEMP $name
+            Invoke-WebRequest "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-segmentation-models/$name" -OutFile $file
+            $file
+          })
+          dotnet run --project $checks -c Release --no-build -- --voice-dataset-worker ./artifacts/Run/SpeakerHost/AccessRelay.SpeakerHost.exe `
+            "$env:RUNNER_TEMP/speaker-models" "$env:RUNNER_TEMP/speaker-voices" @speech
       - name: Check native helpers
         run: cargo test --locked --manifest-path ./src/AccessRelayStudio/Audio/VirtualMicHost/Cargo.toml
       - name: Package the tested main build

@@ -1,3 +1,4 @@
+import { speechTime } from './VoiceRecordingsModal';
 import { ActionMenu, ActionMenuItem, Badge, Button, Card, EmptyState, Icon, Notice } from '../../ui';
 
 const presets: Record<string, string> = {
@@ -7,7 +8,7 @@ const seconds = (ms: number) => (ms / 1000).toFixed(3);
 
 export function VoiceLibraryTab({
   profiles, models, selectedProfileId, blocked, routeLocked,
-  onCreateReference, onSaveEffects, onUseVoice, onRename, onDuplicate, onAdjustEffects, onTrimCopy, onDelete,
+  onCreateReference, onBuildFromRecordings, onSaveEffects, onUseVoice, onRename, onDuplicate, onAdjustEffects, onTrimCopy, onDelete,
 }: {
   profiles: any[];
   models: any[];
@@ -15,6 +16,7 @@ export function VoiceLibraryTab({
   blocked: boolean;
   routeLocked: boolean;
   onCreateReference: () => void;
+  onBuildFromRecordings: () => void;
   onSaveEffects: () => void;
   onUseVoice: (profile: any) => void;
   onRename: (profile: any) => void;
@@ -27,10 +29,11 @@ export function VoiceLibraryTab({
     <Card className="voice-library-intro">
       <div>
         <h2>Create a voice</h2>
-        <p className="muted">Save an effects mix, or create a reference voice from a short speech clip.</p>
+        <p className="muted">Save an effects mix, create a reference voice from a short speech clip, or build one from several recordings.</p>
       </div>
       <div className="voice-library-actions">
         <Button variant="primary" onClick={onCreateReference} disabled={blocked}><Icon name="plus" size={17} />Create reference voice</Button>
+        <Button onClick={onBuildFromRecordings} disabled={blocked}><Icon name="audio" size={17} />Build from recordings</Button>
         <Button onClick={onSaveEffects} disabled={blocked}><Icon name="sliders" size={17} />Save an effects voice</Button>
       </div>
     </Card>
@@ -50,7 +53,7 @@ export function VoiceLibraryTab({
             <h3>{profile.name}</h3>
             <p className="muted">
               {profile.kind === 'reference'
-                ? `${seconds(profile.durationMs)} seconds of reference speech`
+                ? `${seconds(profile.durationMs)} seconds of reference speech` + (profile.trainingMs ? ` · ${speechTime(profile.trainingMs)} for training` : '')
                 : `${presets[profile.effects?.preset] || profile.effects?.preset || 'Custom'} built-in effects`}
             </p>
             <div className="voice-library-card-actions">

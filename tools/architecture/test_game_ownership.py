@@ -36,6 +36,11 @@ class GameOwnership(unittest.TestCase):
                 issues = self.scan(relative, contents)
                 self.assertTrue(issues and relative in issues[0], issues)
 
+    def test_allows_only_the_exact_sherpa_package_id(self):
+        self.assertFalse(self.scan("tools/desktop/Host.csproj", '<PackageReference Include="org.k2fsa.sherpa.onnx" Version="2.0.4" />'))
+        self.assertTrue(self.scan("tools/desktop/Host.csproj", '<Content Include="models/org.k2fsa.sherpa.onnx" />'))
+        self.assertTrue(self.scan("tools/desktop/Host.csproj", '<Content Include="detector.onnx" />'))
+
     def test_rejects_any_game_service_implementation(self):
         for service in ("IVisionGamePlugin", "IGamePluginFactory", "IVisionCaptureProfile",
                         "IVisionFeedbackSession", "IGameControllerPlugin", "IReplayPractice",

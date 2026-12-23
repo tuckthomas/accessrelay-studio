@@ -9,6 +9,7 @@ public sealed record VoiceProfile(Guid Id, string Name, string? ReferencePath, T
 {
     internal VoiceSettings? Effects { get; init; }
     internal VoiceSettings? Processing { get; init; }
+    internal TimeSpan Training { get; init; }
 }
 internal sealed record VoiceProfileSelection(Guid? ProfileId, string? ModelPackage);
 public readonly record struct VoiceWaveformBin(float Minimum, float Maximum);
@@ -460,13 +461,15 @@ public sealed partial class VoiceProfiles
 
     private static VoiceProfile ToProfile(Guid id, string directory, ProfileDocument document) => document.Effects is { } effects
         ? new(id, document.Name, null, TimeSpan.Zero) { Effects = effects }
-        : new(id, document.Name, Path.Combine(directory, ReferenceFile), TimeSpan.FromSeconds((double)document.Samples / ReferenceSampleRate)) { Processing = document.Processing };
+        : new(id, document.Name, Path.Combine(directory, ReferenceFile), TimeSpan.FromSeconds((double)document.Samples / ReferenceSampleRate)) 
+            { Processing = document.Processing, Training = TimeSpan.FromMilliseconds(document.TrainingMs) };
 
     private string Folder(Guid id) => Path.Combine(DirectoryPath, id.ToString("N"));
 
     private static void RemoveFiles(string directory)
     {
         File.Delete(Path.Combine(directory, ReferenceFile));
+        File.Delete(Path.Combine(directory, TrainingFile));
         File.Delete(Path.Combine(directory, MetadataFile));
         Directory.Delete(directory);
     }
@@ -494,5 +497,6 @@ public sealed partial class VoiceProfiles
         }
     }
 
-    private sealed record ProfileDocument(int Version, string Name, int Samples, VoiceSettings? Effects = null, VoiceSettings? Processing = null);
+    private sealed record ProfileDocument(int Version, string Name, int Samples, VoiceSettings? Effects = null, VoiceSettings? Processing = null,
+        int TrainingMs = 0);
 }

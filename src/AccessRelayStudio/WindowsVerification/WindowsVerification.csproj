@@ -39,6 +39,7 @@
     <Compile Include="ProfileSaveChecks.cs" />
     <Compile Include="TestCaptureProfile.cs" />
     <Compile Include="VoiceEffectsChecks.cs" />
+    <Compile Include="VoiceDatasetChecks.cs" />
     <Compile Include="NarrationChecks.cs" />
     <Compile Include="VoiceModelChecks.cs" />
     <Compile Include="GpuPreprocessingChecks.cs" />

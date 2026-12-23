@@ -9,7 +9,7 @@ using Microsoft.Windows.Storage.Pickers;
 namespace AccessRelayStudio.Desktop;
 
 /// <summary>UI-independent voice routes and local profile preparation. No browser audio processing.</summary>
-internal sealed class DesktopVoiceService : IDesktopModule
+internal sealed partial class DesktopVoiceService : IDesktopModule
 {
     private readonly WindowId _owner;
     private readonly VoiceSession _session = new();
@@ -99,7 +99,8 @@ internal sealed class DesktopVoiceService : IDesktopModule
         devices = _devices,
         models = _models.Select(model => new { id = ModelId(model), model.Name, model.Description, model.UsesReference, model.IsAvailable }),
         profiles = _availableProfiles.Select(profile => new { profile.Id, profile.Name, durationMs = profile.Duration.TotalMilliseconds,
-            kind = profile.Effects is null ? "reference" : "effects", profile.Effects }),
+            kind = profile.Effects is null ? "reference" : "effects", profile.Effects,
+            trainingMs = profile.Training.TotalMilliseconds }),
         selectedProfileId = _selectedProfileId, selectedModelId = _selectedModelId,
         microphoneId = _microphoneId, outputId = _outputId, destination = _destination, settings = _settings,
         musicRemovalAvailable = VoiceMusicRemoval.IsAvailable, profileDirectory = _profiles.DirectoryPath,
@@ -111,6 +112,7 @@ internal sealed class DesktopVoiceService : IDesktopModule
             waveform = _waveform?.Bins.Select(bin => new { bin.Minimum, bin.Maximum }),
             hasCleaned = HasCleanedSelection, useCleaned = _useCleaned
         },
+        dataset = DatasetState(),
         status = GetStatus()
     };
     }
@@ -132,7 +134,8 @@ internal sealed class DesktopVoiceService : IDesktopModule
             status.InputPeak, status.OutputPeak, status.BufferedMilliseconds, destination = _destination,
             clipPlaying = _clipPreview?.IsPlaying == true,
             clipPositionMs = (_clipPreview?.Position.TotalMilliseconds ?? 0) + (_useCleaned ? _cleanedStartMs : 0),
-            clipError = _clipPreview?.ErrorMessage
+            clipError = _clipPreview?.ErrorMessage,
+            datasetPiece = _datasetPreview?.IsPlaying == true ? _datasetPiece : null, datasetError = _datasetPreview?.ErrorMessage
         };
     }
 
@@ -238,10 +241,10 @@ internal sealed class DesktopVoiceService : IDesktopModule
                 }
                 case "stop":
                     StopCommands();
-                    _operation?.Cancel(); _clipPreview?.Pause(); _session.Stop();
+                    _operation?.Cancel(); _clipPreview?.Pause(); _datasetPreview?.Pause(); _session.Stop();
                     _message = "Voice processing stopped."; return null;
                 case "cancel":
-                    _operation?.Cancel(); _clipPreview?.Pause(); _message = "Cancelling the current voice operation…"; return null;
+                    _operation?.Cancel(); _clipPreview?.Pause(); _datasetPreview?.Pause(); _message = "Cancelling the current voice operation…"; return null;
                 case "settingsSave":
                     _settings = ReadSettings(args.TryGetProperty("settings", out var config) ? config : args);
                     _session.SetSettings(EffectiveSettings()); return null;
@@ -282,6 +285,7 @@ internal sealed class DesktopVoiceService : IDesktopModule
                     var copy = original.Effects is { } originalEffects ? _profiles.SaveEffects(copyName, originalEffects)
                         : await RunAsync("save", "Duplicating the voice profile…", token => _profiles.ImportAsync(copyName, original.ReferencePath!, token));
                     if (original.Processing is { } processing) { ReloadProfiles(); UpdateMetadata(copy.Id, copyName, null, processing); }
+                    if (original.Training > TimeSpan.Zero) await RunAsync("save", "Copying the training speech…", token => Task.Run(() => _profiles.CopyTraining(original.Id, copy.Id), token));
                     ReloadProfiles(); _message = "Voice profile duplicated."; return new { copy.Id };
                 case "profileDelete":
                     RequireStopped(); var deleted = FindProfile(args.Id());
@@ -342,12 +346,9 @@ internal sealed class DesktopVoiceService : IDesktopModule
                     string savedPath = _useCleaned && HasCleanedSelection ? _cleaned!.Path : _source!;
                     var saved = await RunAsync("save", "Saving the trimmed reference voice…", token => _profiles.ImportAsync(clipName,
                         savedPath, TimeSpan.FromMilliseconds(_startMs - savedOffset), TimeSpan.FromMilliseconds(_endMs - savedOffset), token));
-                    ReloadProfiles();
-                    if ((_models.FirstOrDefault(model => model.UsesReference && ModelId(model) == _selectedModelId)
-                        ?? _models.FirstOrDefault(model => model.UsesReference)) is { } installed)
-                    { _selectedModelId = ModelId(installed); _selectedProfileId = saved.Id.ToString(); }
-                    SaveSelection(); _message = $"Saved {saved.Name} ({saved.Duration.TotalSeconds:0.000} seconds)."; return new { saved.Id };
+                    SelectSaved(saved); _message = $"Saved {saved.Name} ({saved.Duration.TotalSeconds:0.000} seconds)."; return new { saved.Id };
                 case "clipClear": RequireIdle(); ClearClip(); _message = "Reference editor cleared."; return null;
+                case var dataset when dataset.StartsWith("dataset", StringComparison.Ordinal): return await DatasetAsync(dataset, args);
                 default: throw new InvalidOperationException("This voice command is not supported.");
             }
         }
@@ -361,6 +362,15 @@ internal sealed class DesktopVoiceService : IDesktopModule
             if (!_disposed) _message = error.Message;
             throw;
         }
+    }
+
+    private void SelectSaved(VoiceProfile saved)
+    {
+        ReloadProfiles();
+        if ((_models.FirstOrDefault(model => model.UsesReference && ModelId(model) == _selectedModelId)
+            ?? _models.FirstOrDefault(model => model.UsesReference)) is { } installed)
+        { _selectedModelId = ModelId(installed); _selectedProfileId = saved.Id.ToString(); }
+        SaveSelection();
     }
 
     private void Refresh()
@@ -591,7 +601,7 @@ internal sealed class DesktopVoiceService : IDesktopModule
         finally { if (File.Exists(temporary)) File.Delete(temporary); }
     }
 
-    public void SetVisible(bool visible) { if (!visible) _clipPreview?.Pause(); }
+    public void SetVisible(bool visible) { if (!visible) { _clipPreview?.Pause(); _datasetPreview?.Pause(); } }
     public DesktopMedia? ReadMedia(string path) => null;
     public void Dispose()
     {
@@ -601,7 +611,7 @@ internal sealed class DesktopVoiceService : IDesktopModule
         try { _operation?.Cancel(); }
         finally
         {
-            try { ClearClip(); }
+            try { _datasetPreview?.Dispose(); ClearClip(); }
             finally { _session.Dispose(); }
         }
     }
