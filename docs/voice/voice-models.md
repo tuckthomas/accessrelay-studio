@@ -4,10 +4,10 @@ AccessRelay Studio includes built-in voice effects. Add models for reference voi
 
 ## Add models in Studio
 
-Open **Marketplace** and choose **AI models**, or choose **Add AI models** in **Voice**. No compiler, Python or website account is needed. AccessRelay doesn't include any models. Each one downloads from its publisher to this PC.
+Open **Marketplace** and set **Category** to **Voice models**, or choose **Get voice models** in **Voice**. No compiler, Python or website account is needed. AccessRelay doesn't include any models. Each one downloads from its publisher to this PC.
 
-- **Models for Studio** lists the models that Studio can run. Each shows its size, license, and how well it suits this PC's graphics memory, memory and disk space.
-- **Find more models** searches public models on Hugging Face or ModelScope. **Check files** reads the start of each likely file and offers Install only for the MeanVC2 and MioCodec families. AccessRelay hasn't checked community uploads. Your search words go to the website you choose.
+- **Voice models** lists the models that Studio can run, and other downloads that the Voice page uses, such as speaker detection. Each shows its size, license, and how well it suits this PC's graphics memory, memory and disk space.
+- **Find more voice models** searches public models on Hugging Face or ModelScope. **Check files** reads the start of each likely file and offers Install only for the MeanVC2 and MioCodec families. AccessRelay hasn't checked community uploads. Your search words go to the website you choose.
 - **Test speed** runs an installed voice model for a moment. Live voice needs each 160 ms of speech to take less than 160 ms.
 
 A stopped download continues where it left off. Studio accepts a file only if its size and SHA-256 match the listing. Voice models go in `NeuralVoice/Models` in the app folder, and the music removal model goes in `DialogueSeparation`. Studio's own updates, both installers and a repair keep these folders, and so does uninstalling. If you unzip Studio into a new folder by hand, copy `NeuralVoice` and `DialogueSeparation` across. The first voice model also adds the audio.cpp engine to `NeuralVoice/Engine`. `AccessRelay.VoiceHost.exe` runs each model in its own process.

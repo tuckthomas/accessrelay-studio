@@ -210,6 +210,8 @@ export function DesignGallery() {
           </div>}
 
           {tab === 'containers' && <div className="page-stack">
+            <section className="page-stack" aria-label="Marketplace cards">
+            <h2>Marketplace cards</h2>
             <div className="marketplace-grid">
               <MarketplaceCard title="Marketplace card" icon="mic" badge={<Badge tone="success">Installed</Badge>}
                 description="Games, add-ons, scripts, controller packs and voice models all use this card."
@@ -222,6 +224,7 @@ export function DesignGallery() {
                 <MarketplaceDetails title="Second package" description="A line separates them." meta="v1.2.0" source={{ open: () => {} }} />
               </MarketplaceCard>
             </div>
+            </section>
             <Card title="Selectable cards, list rows, and disclosure">
               <div className="stack">
                 <div className="form-grid" role="radiogroup" aria-label="Sample capture route">

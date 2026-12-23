@@ -493,6 +493,7 @@ test('audits the voice models category at desktop and narrow widths', async ({ p
     if (theme === 'dark') await page.getByRole('button', { name: 'Switch to dark mode' }).click();
     for (const width of [1440, 760]) {
       await page.setViewportSize({ width, height: 930 });
+      await page.getByRole('button', { name: 'Dashboard', exact: true }).click();
       await page.getByRole('button', { name: 'Marketplace', exact: true }).click();
       await page.getByRole('heading', { name: 'Example voice (4-bit)' }).waitFor();
       if (process.env.MODEL_SHOTS) await page.screenshot({ path: `${process.env.MODEL_SHOTS}/all-${theme}-${width}.png`, fullPage: true });
