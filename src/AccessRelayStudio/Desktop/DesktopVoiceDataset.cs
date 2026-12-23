@@ -83,7 +83,7 @@ internal sealed partial class DesktopVoiceService
 
     private SpeechPiece[] Pieces => _pieces ?? throw new InvalidOperationException("Find the speakers first.");
 
-    private async Task AddRecordingsAsync(string[] paths, string? title = null)
+    private async Task AddRecordingsAsync(string[] paths, YouTubeClip? link = null)
     {
         string[] added = [.. paths.Where(path => !_recordings.Any(item => item.Path.Equals(path, StringComparison.OrdinalIgnoreCase)))];
         if (added.Length == 0) return;
@@ -91,10 +91,12 @@ internal sealed partial class DesktopVoiceService
         var read = await RunAsync("analysis", "Reading the recordings…", token => Task.Run(() => added.Select(path =>
         {
             token.ThrowIfCancellationRequested();
-            string name = title ?? Path.GetFileName(path);
+            string name = link?.Title ?? Path.GetFileName(path);
             double length;
             try { length = VoiceProfiles.ReadDuration(path).TotalMilliseconds; }
             catch (InvalidDataException error) { throw new InvalidDataException($"{name}: {error.Message}", error); }
+            // Windows can report too short a length, or none, for the way YouTube lays out its audio.
+            if (link is not null) length = Math.Max(length, link.Duration.TotalMilliseconds);
             if (length < 1000) throw new InvalidDataException($"{name} is shorter than one second.");
             return new DatasetRecording(Guid.NewGuid(), path, name, (int)Math.Min(length, int.MaxValue));
         }).ToArray(), token));

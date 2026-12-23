@@ -9,8 +9,9 @@ internal static class YouTubeAudioChecks
     internal static async Task RunAsync()
     {
         string clip = Path.Combine(AppContext.BaseDirectory, "Fixtures", "youtube-layout.m4a");
-        double length = VoiceProfiles.ReadDuration(clip).TotalSeconds;
-        Check(length is > 11.5 and < 12.5, $"The length was read as {length:F2} s.");
+        // Windows versions disagree on this layout's length: 0 s on Server 2025, and 10 s of 12 on a Windows 11 PC.
+        // Studio uses the length YouTube gives, so only decoding has to be complete.
+        Console.WriteLine($"Windows reports {VoiceProfiles.ReadDuration(clip).TotalSeconds:F2} s for the 12-second fixture.");
         var samples = VoiceProfiles.ReadRecording(clip, 20 * SpeakerDetection.SampleRate, default);
         Check(samples.Length / (double)SpeakerDetection.SampleRate is > 11.5 and < 12.5, $"{samples.Length} samples were decoded.");
         Check(samples.Skip(10 * SpeakerDetection.SampleRate).Max() > 0.2f, "The later fragments are silent.");
@@ -36,9 +37,9 @@ internal static class YouTubeAudioChecks
         var timer = Stopwatch.StartNew();
         var clip = await audio.FetchAsync(YouTubeAudio.VideoId(link), TimeSpan.FromMinutes(SpeakerDetection.MaxMinutes), _ => { }, default);
         Console.WriteLine($"{Path.GetExtension(clip.Path)}, {new FileInfo(clip.Path).Length / 1e6:F1} MB in {timer.Elapsed.TotalSeconds:F1} s: {clip.Title}");
-        double reported = VoiceProfiles.ReadDuration(clip.Path).TotalSeconds;
+        double expected = clip.Duration.TotalSeconds;
         double decoded = (await VoiceProfiles.ReadWaveformAsync(clip.Path, default)).Duration.TotalSeconds;
-        Check(decoded > 1 && Math.Abs(reported - decoded) < 1, $"The length was reported as {reported:F1} s but {decoded:F1} s were decoded.");
+        Check(decoded > 1 && Math.Abs(expected - decoded) < 2, $"YouTube gave the length as {expected:F1} s but {decoded:F1} s were decoded.");
         audio.Discard(clip.Path);
         Check(!File.Exists(clip.Path), "The audio was not deleted.");
         Console.WriteLine($"SUCCESS: {decoded:F1} s of real YouTube audio was read and deleted.");

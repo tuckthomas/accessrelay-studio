@@ -10,7 +10,7 @@ using System.Text.RegularExpressions;
 namespace AccessRelayStudio.Core;
 
 /// <summary>The audio of one video, in a temporary folder that <see cref="YouTubeAudio.Discard"/> removes.</summary>
-internal sealed record YouTubeClip(string Path, string Title);
+internal sealed record YouTubeClip(string Path, string Title, TimeSpan Duration);
 
 /// <summary>Gets the audio track of one public YouTube video with yt-dlp, which needs Deno to read YouTube's player.
 /// Both are an optional download from their own GitHub releases. Nothing signs in or works around a restriction.</summary>
@@ -139,13 +139,14 @@ internal sealed partial class YouTubeAudio
         await RunAsync(["--dump-single-json", "--no-playlist", "--", "https://www.youtube.com/watch?v=" + id],
             line => output.AppendLine(line), cancellation).ConfigureAwait(false);
         string json = output.ToString(), title;
+        double seconds;
         try
         {
             using var document = JsonDocument.Parse(json);
             var video = document.RootElement;
             if (Text(video, "live_status") is "is_live" or "is_upcoming" or "post_live")
                 throw new InvalidDataException("That is a live stream. Try again once YouTube has the finished recording.");
-            if (!video.TryGetProperty("duration", out var length) || !length.TryGetDouble(out double seconds) || seconds <= 0)
+            if (!video.TryGetProperty("duration", out var length) || !length.TryGetDouble(out seconds) || seconds <= 0)
                 throw new InvalidDataException("YouTube didn't say how long that video is, so Studio can't use it.");
             if (seconds > longest.TotalSeconds)
                 throw new InvalidDataException(longest < TimeSpan.FromMinutes(1) ? "There is no room left for another recording. Remove one first."
@@ -168,7 +169,7 @@ internal sealed partial class YouTubeAudio
         File.Delete(info);
         string path = Directory.EnumerateFiles(folder, id + ".*").FirstOrDefault(file => Path.GetExtension(file) is ".m4a" or ".mp4")
             ?? throw new ToolException();
-        return new(path, title);
+        return new(path, title, TimeSpan.FromSeconds(seconds));
 
         static string? Text(JsonElement item, string name) =>
             item.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;

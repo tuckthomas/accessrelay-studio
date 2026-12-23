@@ -100,7 +100,7 @@ internal static class YouTubeAudioVerification
 
         var messages = new List<string>();
         var clip = await audio.FetchAsync(Good, Hour, messages.Add, default);
-        Check(clip.Title == "My “café” talk" && Path.GetFileName(clip.Path) == Good + ".m4a" && File.ReadAllText(clip.Path) == "audio", "The audio was not returned.");
+        Check(clip.Title == "My “café” talk" && clip.Duration == TimeSpan.FromSeconds(90) && Path.GetFileName(clip.Path) == Good + ".m4a" && File.ReadAllText(clip.Path) == "audio", "The audio was not returned.");
         Check(messages.Contains("Getting the audio from YouTube… 50%"), "Progress was not reported.");
         Check(Directory.GetFiles(Path.GetDirectoryName(clip.Path)!).Length == 1, "Working files were kept beside the audio.");
         string chosen = Path.Combine(root, "mine.m4a");

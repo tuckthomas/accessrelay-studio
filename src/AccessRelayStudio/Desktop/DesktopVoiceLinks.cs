@@ -34,7 +34,7 @@ internal sealed partial class DesktopVoiceService
         bool used = false;
         try
         {
-            if (dataset) await AddRecordingsAsync([clip.Path], clip.Title);
+            if (dataset) await AddRecordingsAsync([clip.Path], clip);
             else await LoadClipAsync(clip.Path, clip.Title);
             used = true;
         }
