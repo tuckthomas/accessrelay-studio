@@ -1,7 +1,7 @@
-using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO.Compression;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -197,13 +197,13 @@ internal sealed partial class YouTubeAudio
         cancellation.ThrowIfCancellationRequested();
         Process? started;
         try { started = Process.Start(start); }
-        catch (Win32Exception error) { throw new InvalidOperationException("Windows blocked yt-dlp from starting. Check Windows Security, then try again.", error); }
+        catch (ExternalException error) { throw new InvalidOperationException("Windows blocked yt-dlp from starting. Check Windows Security, then try again.", error); }
         using var process = started ?? throw new InvalidOperationException("Windows could not start yt-dlp.");
         // yt-dlp runs as two processes and starts Deno, so the whole tree has to stop.
         using var registration = cancellation.Register(() =>
         {
             try { process.Kill(entireProcessTree: true); }
-            catch (Exception error) when (error is InvalidOperationException or Win32Exception or AggregateException) { }
+            catch (Exception error) when (error is InvalidOperationException or ExternalException or AggregateException) { }
         });
         string? failure = null;
         async Task ReadErrorsAsync()
