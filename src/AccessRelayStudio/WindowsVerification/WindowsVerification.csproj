@@ -26,6 +26,7 @@
     <Compile Include="DiagnosticRecordingChecks.cs" />
     <Compile Include="ShotClipChecks.cs" />
     <Compile Include="GameRecordingChecks.cs" />
+    <Compile Include="RecordingMoveChecks.cs" />
     <Compile Include="RuntimeSignalContextChecks.cs" />
     <Compile Include="RuntimeTrainingChecks.cs" />
     <Compile Include="RuntimeAccessibilityChecks.cs" />

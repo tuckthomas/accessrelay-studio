@@ -2,7 +2,8 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import { GameRecordingCard, duration, timeLeft } from './GameRecordingCard';
+import { GameRecordingCard } from './GameRecordingCard';
+import { duration, timeLeft } from './recordingFormat';
 
 const saved = { id: 'game-20261222-190000-abc123', startedUtc: '2026-12-23T00:00:00Z', source: 'Xbox', seconds: 3725, bytes: 11.9e9, width: 2560, height: 1440, recording: false, interrupted: false };
 const library = { folder: 'D:\\Games', freeBytes: 49e9, reservedBytes: 5e9, totalBytes: 11.9e9, recordings: [saved] };

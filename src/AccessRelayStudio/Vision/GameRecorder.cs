@@ -80,7 +80,16 @@ internal sealed partial class GameRecorder : IStreamRecorder
         new Thread(Run) { IsBackground = true, Priority = ThreadPriority.BelowNormal, Name = "Game recording" }.Start();
     }
 
-    internal static long FreeBytes(string path) => new DriveInfo(Path.GetPathRoot(Path.GetFullPath(path))!).AvailableFreeSpace;
+    /// <summary>Free space for this folder. Unlike a drive letter, it also covers network folders and drives mounted in a folder.</summary>
+    internal static long FreeBytes(string path)
+    {
+        string? folder = Path.GetFullPath(path);
+        while (folder is not null && !Directory.Exists(folder)) folder = Path.GetDirectoryName(folder);
+        if (folder is null) throw new DirectoryNotFoundException("The drive is not available.");
+        return GetDiskFreeSpaceEx(Path.TrimEndingDirectorySeparator(folder) + Path.DirectorySeparatorChar, out long available, 0, 0) ? available : throw new IOException("The free space is unavailable.", Marshal.GetHRForLastWin32Error());
+    }
+    [DllImport("kernel32.dll", EntryPoint = "GetDiskFreeSpaceExW", SetLastError = true, CharSet = CharSet.Unicode, ExactSpelling = true)]
+    private static extern bool GetDiskFreeSpaceEx(string folder, out long available, nint total, nint free);
     private static string Gigabytes(long bytes) => (bytes / 1e9).ToString("0.#", CultureInfo.InvariantCulture) + " GB";
 
     // Stream thread. Never wait, write or keep a reference to the native picture: the decoder

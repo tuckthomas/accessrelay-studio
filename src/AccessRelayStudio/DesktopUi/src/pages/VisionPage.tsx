@@ -11,7 +11,9 @@ import {
 import type { VisionMode } from '../game-plugins/api';
 export type { VisionMode, VisionWorkspaceProps } from '../game-plugins/api';
 
-export function VisionPage({ state = {}, status, command, mode = 'live', captureWindow, openMarketplace }: PageProps & { mode?: VisionMode; captureWindow?: GameplayWindowControls; openMarketplace?: () => void }) {
+export function VisionPage({ state = {}, status, command, mode = 'live', captureWindow, openMarketplace, openRecordingSettings }: PageProps & {
+  mode?: VisionMode; captureWindow?: GameplayWindowControls; openMarketplace?: () => void; openRecordingSettings?: () => void;
+}) {
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
   const [pending, setPending] = useState<{ action: string; id: string } | null>(null);
@@ -108,7 +110,7 @@ export function VisionPage({ state = {}, status, command, mode = 'live', capture
         ? <Button active={true} aria-pressed={undefined} disabled={!!live.stopping} onClick={() => void run('stop')}><Icon name="stop" size={17} />Stop capture</Button>
         : <Button active={false} aria-pressed={undefined} disabled={!sourceId || working} busy={busy === 'start'} onClick={() => void run('start', { loadModel: false })}><Icon name="play" size={17} />Start capture</Button>} />
     )}
-    {mode === 'live' && live.gameRecording && <GameRecordingCard status={live.gameRecording} command={command} />}
+    {mode === 'live' && live.gameRecording && <GameRecordingCard status={live.gameRecording} command={command} openSettings={openRecordingSettings} />}
 
     <DiscardDialog open={pending !== null} onKeep={() => setPending(null)} onDiscard={() => {
       const next = pending; setPending(null); setDraftEpoch(value => value + 1);

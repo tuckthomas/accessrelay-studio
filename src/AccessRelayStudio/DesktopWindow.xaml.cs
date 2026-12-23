@@ -46,6 +46,7 @@ public sealed partial class DesktopWindow : Window
     private readonly SystemPerformanceMonitor _performance;
     private readonly DesktopPreferenceStore _preferences;
     private DesktopPcLibrary? _pcLibrary;
+    private DesktopRecordingFolders? _recordingFolders;
     private bool _resourceMonitoringEnabled, _resourcePanelVisible;
     private readonly DispatcherQueueTimer _statusTimer;
     // The icon stays up while the last player reconnects, within these limits.
@@ -257,6 +258,7 @@ public sealed partial class DesktopWindow : Window
                     await _session.CollectAsync("manual", _lifetime.Token), ReportContact()), OpenDraft, SaveReportAsync),
                 PlaybackInterrupted = RecordPlaybackInterruption
             };
+        _recordingFolders ??= new(AppWindow.Id, _vision, IsPlaying, () => { if (_ready && !_closing) Post(new { type = "recordingsChanged" }); });
     }
 
     private void RestoreHomeFocus()
@@ -572,7 +574,7 @@ public sealed partial class DesktopWindow : Window
                 ? supplied.Clone() : JsonSerializer.SerializeToElement(new { });
             object? result;
             if ((method.StartsWith("controller.", StringComparison.Ordinal) || method.StartsWith("vision.", StringComparison.Ordinal) || method.StartsWith("voice.", StringComparison.Ordinal))
-                && method.Split('.')[1] is not ("state" or "recordGet" or "luaGet" or "trajectory" or "libraryLoad" or "accountLoad" or "gameRecordList"))
+                && method.Split('.')[1] is not ("state" or "recordGet" or "luaGet" or "trajectory" or "libraryLoad" or "accountLoad" or "gameRecordList" or "diagnosticList"))
                 _assistant?.ForegroundCommand();
             if (method is "controller.profileSelect" or "controller.profileCreate" or "controller.profileDuplicate"
                 or "controller.profileDelete" or "controller.profileImport" or "controller.packImport"
@@ -593,7 +595,7 @@ public sealed partial class DesktopWindow : Window
             bool sent = Post(new { type = "response", id, ok = true, result }, initial ? "bridge.initial" : "bridge.response");
             // Bootstrap already contains a full snapshot. Start the periodic interval on successful delivery.
             if (initial && sent) _snapshotAt = Stopwatch.GetTimestamp();
-            if (!method.StartsWith("app.diagnostics.", StringComparison.Ordinal)
+            if (!method.StartsWith("app.diagnostics.", StringComparison.Ordinal) && !method.StartsWith("app.recordings.", StringComparison.Ordinal)
                 && (!method.StartsWith("app.narration.", StringComparison.Ordinal) || method is "app.narration.configure" or "app.narration.pause" or "app.narration.resume")
                 && method is not ("app.firstFrame" or "app.page" or "app.bootstrap" or "app.draftState" or "app.themeSet" or "app.benchmark" or "app.resourceVisibility")) PublishSnapshot();
         }
@@ -614,6 +616,8 @@ public sealed partial class DesktopWindow : Window
             return await DiagnosticsCommandAsync(method, args);
         if (method.StartsWith("app.library.", StringComparison.Ordinal))
             return await (_pcLibrary ??= new(AppWindow.Id, DesktopEnvironment.DataDirectory("Preferences"))).InvokeAsync(method[12..], args);
+        if (method.StartsWith("app.recordings.", StringComparison.Ordinal))
+            return await (_recordingFolders ?? throw new InvalidOperationException("Recording is unavailable.")).InvokeAsync(method[15..], args);
         if (method.StartsWith("app.marketplace.", StringComparison.Ordinal))
         {
             try { return await (_marketplace ?? throw new InvalidOperationException("Marketplace is unavailable.")).InvokeAsync(method[16..], args); }
@@ -816,6 +820,8 @@ public sealed partial class DesktopWindow : Window
             throw new InvalidOperationException("Stop playback and controller output before updating add-ons.");
         _vision?.RequirePluginIdle();
     }
+
+    private bool IsPlaying() => _vision!.Player.Connected || _vision.HasActiveGameRecording || _vision.Capturing || _runtime?.HasOutput == true || _voice?.BusyForUpdates == true;
 
     private bool IdleForUpdates()
     {
@@ -1225,6 +1231,7 @@ public sealed partial class DesktopWindow : Window
             _runtime?.BeginApplicationExit();
             using (BenchmarkTrace.Measure("close.assistant.stop")) _assistant?.Stop();
             _pcLibrary?.Dispose();
+            if (_recordingFolders is not null) await _recordingFolders.DisposeAsync();
             using (BenchmarkTrace.Measure("close.marketplace")) _marketplace?.Dispose();
             using (BenchmarkTrace.Measure("close.controller")) Cleanup(() => _controller?.Dispose());
             using (BenchmarkTrace.Measure("close.vision")) Cleanup(() => _vision?.Dispose());

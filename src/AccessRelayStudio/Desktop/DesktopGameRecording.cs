@@ -21,6 +21,12 @@ internal sealed partial class DesktopVisionService
     /// <summary>Completes once the last recording is playable on disk.</summary>
     internal Task GameRecordingShutdown => _gameRecordingClosed;
     internal void StopGameRecording() => _gameRecorder?.Stop();
+    internal bool Capturing => _session?.Status.Running == true;
+    /// <summary>Whether a recording is being moved, or waits for it.</summary>
+    internal Func<string, bool>? IsMoving { get; set; }
+    /// <summary>The folders that are being written now.</summary>
+    internal (string? Game, string? Diagnostics) ActiveRecordings => (_gameRecorder?.Status is { IsFinished: false } game ? game.Folder : null,
+        _session?.DiagnosticSnapshot is { IsFinalized: false } diagnostics ? diagnostics.DirectoryPath : null);
 
     private bool CanRecordGame => _direct ? _xbox is { Stopping: false, Peer: not null } : _selectedSourceId.Length != 0;
 
@@ -55,8 +61,19 @@ internal sealed partial class DesktopVisionService
                 string folder = RecordingFolder(args.Text("id"));
                 if (_gameRecorder?.Status is { IsFinished: false } active && SamePath(active.Folder, folder))
                     throw new InvalidOperationException("Stop this recording before deleting it.");
+                if (IsMoving?.Invoke(args.Text("id")) == true) throw new InvalidOperationException("This recording is being moved. Stop the move before deleting it.");
                 await Task.Run(() => DeleteRecording(folder));
                 return await ListGameRecordingsAsync();
+            }
+            case "diagnosticList": return await ListDiagnosticsAsync();
+            case "diagnosticOpen":
+            {
+                string folder = DiagnosticRoot();
+                if (args.Text("id") is { Length: > 0 } id) folder = DiagnosticName().IsMatch(id) ? Path.Combine(folder, id) : throw new InvalidDataException("Choose a saved recording.");
+                else Directory.CreateDirectory(folder);
+                if (!Directory.Exists(folder)) throw new InvalidOperationException("That recording is no longer on this PC.");
+                await Windows.System.Launcher.LaunchFolderPathAsync(folder);
+                return null;
             }
             default: throw new InvalidOperationException("That recording action is unavailable.");
         }
@@ -73,7 +90,7 @@ internal sealed partial class DesktopVisionService
         var window = _direct ? null : SelectedSource();
         var profile = _profile?.ExportProfile();
         string title = SelectedSourceTitle;
-        var context = new { profile, notes, titleId = peer?.Title?.Id };
+        var context = new { profile, notes, titleId = peer?.Title?.Id, game = _plugin?.Name };
         string? plugin = _plugin?.Id;
         var runtime = _runtime();
         var input = new GameInputLog();
@@ -147,15 +164,29 @@ internal sealed partial class DesktopVisionService
     private static void SaveRecordingRoot(string folder)
     {
         folder = Path.GetFullPath(folder);
-        // Find out now, not at tip-off, that a folder cannot be written.
-        string probe = Path.Combine(folder, "accessrelay-" + Guid.NewGuid().ToString("N") + ".tmp");
-        try { File.WriteAllBytes(probe, []); File.Delete(probe); }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
-        { throw new InvalidOperationException("Studio cannot save to that folder. Choose another one.", error); }
+        RequireWritable(folder);
         Directory.CreateDirectory(Path.GetDirectoryName(RecordingPreference)!);
         string temporary = RecordingPreference + ".tmp";
         File.WriteAllText(temporary, JsonSerializer.Serialize(new { folder }));
         File.Move(temporary, RecordingPreference, overwrite: true);
+    }
+
+    // Find out now, not at tip-off, that a folder cannot be written.
+    private static void RequireWritable(string folder)
+    {
+        string probe = Path.Combine(folder, "accessrelay-" + Guid.NewGuid().ToString("N") + ".tmp");
+        try { File.WriteAllBytes(probe, []); File.Delete(probe); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        { throw new InvalidOperationException("Studio cannot save to that folder. Choose another one.", error); }
+    }
+
+    /// <summary>Checks a folder that finished recordings are moved to.</summary>
+    internal static void RequireSeparateFolder(string folder, string kind)
+    {
+        string own = Path.TrimEndingDirectorySeparator(Path.GetFullPath(kind == RecordingMover.Diagnostics ? DiagnosticRoot() : RecordingRoot())) + Path.DirectorySeparatorChar;
+        if ((Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder)) + Path.DirectorySeparatorChar).StartsWith(own, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("Studio already records to that folder. Choose a different one to move recordings to.");
+        RequireWritable(folder);
     }
 
     private static string RecordingFolder(string id)
@@ -189,6 +220,77 @@ internal sealed partial class DesktopVisionService
             try { free = GameRecorder.FreeBytes(root); }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException) { }
             return new { folder = root, freeBytes = free, reservedBytes = GameRecorder.ReservedDiskBytes, totalBytes = recordings.Sum(item => item.bytes), recordings };
+        });
+    }
+
+    private static string DiagnosticRoot() => DesktopEnvironment.DataDirectory("VisionDiagnostics")
+        ?? Path.Combine(AppContext.BaseDirectory, "Diagnostics", "VisionRecordings");
+    [GeneratedRegex(@"\Adiagnostic-\d{8}-\d{6}-[0-9a-f]{8}\z")] private static partial Regex DiagnosticName();
+    private sealed record DiagnosticSummary(string Folder, string Id, DateTimeOffset StartedUtc, string? PluginId, string Game, string Source, int Shots, bool Finished, long Bytes);
+
+    private static DiagnosticSummary ReadDiagnostic(DirectoryInfo folder)
+    {
+        DateTimeOffset started = folder.CreationTimeUtc;
+        string game = "", source = ""; string? plugin = null; int shots = 0; bool finished = false;
+        try
+        {
+            var manifest = new FileInfo(Path.Combine(folder.FullName, "diagnostic.json"));
+            if (manifest.Exists && manifest.Length < 64 * 1024 * 1024)
+            {
+                using var document = JsonDocument.Parse(File.ReadAllBytes(manifest.FullName));
+                var root = document.RootElement;
+                if (root.TryGetProperty("createdAtUtc", out var created) && created.TryGetDateTimeOffset(out var given)) started = given;
+                finished = root.Flag("finalized");
+                if (root.TryGetProperty("clips", out var clips) && clips.ValueKind == JsonValueKind.Array) shots = clips.GetArrayLength();
+                if (root.TryGetProperty("context", out var context) && context.ValueKind == JsonValueKind.Object
+                    && context.TryGetProperty("selection", out var selection) && selection.ValueKind == JsonValueKind.Object)
+                { plugin = selection.Text("pluginId"); game = selection.Text("game"); source = selection.Text("source"); }
+            }
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException) { }
+        return new(folder.FullName, folder.Name, started, plugin, game, source, shots, finished, folder.EnumerateFiles("*", SearchOption.AllDirectories).Sum(file => file.Length));
+    }
+
+    private static IEnumerable<DirectoryInfo> DiagnosticFolders() => Directory.Exists(DiagnosticRoot())
+        ? new DirectoryInfo(DiagnosticRoot()).EnumerateDirectories("diagnostic-*").Where(folder => DiagnosticName().IsMatch(folder.Name)).OrderByDescending(folder => folder.Name, StringComparer.Ordinal) : [];
+
+    private Task<object> ListDiagnosticsAsync()
+    {
+        string? active = ActiveRecordings.Diagnostics;
+        return Task.Run<object>(() =>
+        {
+            string root = DiagnosticRoot();
+            var recordings = DiagnosticFolders().Select(ReadDiagnostic).Select(item => new
+            {
+                id = item.Id, startedUtc = item.StartedUtc, source = item.Source, shots = item.Shots, bytes = item.Bytes,
+                recording = active is not null && SamePath(active, item.Folder)
+            }).ToArray();
+            long? free = null;
+            try { free = GameRecorder.FreeBytes(root); }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException) { }
+            return new { folder = root, freeBytes = free, totalBytes = recordings.Sum(item => item.bytes), recordings };
+        });
+    }
+
+    /// <summary>Recordings that are complete, or were cut off some time ago. One that is still being written is left out.</summary>
+    internal Task<SavedRecording[]> SavedRecordingsAsync(string kind)
+    {
+        var (game, diagnostics) = ActiveRecordings;
+        var names = _plugins().ToDictionary(plugin => plugin.Id, plugin => plugin.Name);
+        string Title(string saved, string? plugin) => saved.Length > 0 ? saved : plugin is not null && names.TryGetValue(plugin, out string? name) ? name : "";
+        // The program that writes these files may be another copy of Studio, or have only just stopped.
+        static bool Settled(DirectoryInfo folder) => folder.EnumerateFiles().All(file => DateTime.UtcNow - file.LastWriteTimeUtc > TimeSpan.FromMinutes(2));
+        return Task.Run(() =>
+        {
+            if (kind == RecordingMover.Diagnostics) return DiagnosticFolders().Where(folder => diagnostics is null || !SamePath(diagnostics, folder.FullName))
+                .Select(folder => (folder, item: ReadDiagnostic(folder))).Where(pair => pair.item.Finished || Settled(pair.folder))
+                .Select(pair => new SavedRecording(pair.item.Id, pair.item.Folder, pair.item.StartedUtc, Title(pair.item.Game, pair.item.PluginId), pair.item.Source, 0)).ToArray();
+            string root = RecordingRoot();
+            return !Directory.Exists(root) ? [] : new DirectoryInfo(root).EnumerateDirectories("game-*")
+                .Where(folder => RecordingName().IsMatch(folder.Name) && (game is null || !SamePath(game, folder.FullName)))
+                .Select(folder => (folder, manifest: GameRecorder.ReadManifest(folder.FullName))).Where(pair => pair.manifest?.Finished == true || Settled(pair.folder))
+                .Select(pair => new SavedRecording(pair.folder.Name, pair.folder.FullName, pair.manifest?.StartedUtc ?? pair.folder.CreationTimeUtc,
+                    Title(pair.manifest?.Context?.Text("game") ?? "", pair.manifest?.PluginId), pair.manifest?.Source ?? "", (pair.manifest?.DurationMs ?? 0) / 1000)).ToArray();
         });
     }
 

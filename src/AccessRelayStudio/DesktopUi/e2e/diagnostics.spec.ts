@@ -4,6 +4,7 @@ test('diagnostic preview is keyboard accessible and consent is reset on Escape',
   await page.setViewportSize({ width: 800, height: 600 });
   await page.goto('/');
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await page.getByRole('tab', { name: 'Diagnostics', exact: true }).click();
   const keep = page.getByRole('checkbox', { name: 'Keep recent reports on this PC' });
   await expect(keep).not.toBeChecked();
   const opener = page.getByRole('button', { name: 'Review current report' });

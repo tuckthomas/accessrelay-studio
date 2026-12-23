@@ -73,6 +73,7 @@ if (args is ["--focus-frames", var window, var processId, var x, var y, var csv]
 }
 
 if (args is ["--game-recording", var gameRecordings]) { GameRecordingChecks.Run(gameRecordings); return; }
+if (args is ["--recording-moves", var movedRecordings, .. var otherDrive]) { await RecordingMoveChecks.RunAsync(movedRecordings, otherDrive.FirstOrDefault()); return; }
 if (args is ["--game-recording-large", var largeRecordings, var gigabytes])
 { GameRecordingChecks.RunLarge(largeRecordings, double.Parse(gigabytes, System.Globalization.CultureInfo.InvariantCulture)); return; }
 if (args is ["--game-recording-interrupted", var interrupted]) { GameRecordingChecks.RunUntilKilled(interrupted); return; }

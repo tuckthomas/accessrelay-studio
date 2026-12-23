@@ -56,6 +56,7 @@ function TraceCommit() {
 
 export function App() {
   const [navigationRequest, setNavigationRequest] = useState(0);
+  const [settingsTab, setSettingsTab] = useState<import('./pages/SettingsPage').SettingsTab>('general');
   const [collapsedNav, setCollapsedNav] = useState(() =>
     typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(max-width: 1080px)').matches);
   useEffect(() => {
@@ -445,7 +446,8 @@ export function App() {
         {page === 'dashboard' && <DashboardPage state={state} status={{ controller: controllerStatus, voice: voiceStatus, vision: visionStatus, system: status.system || state.system }}
           command={invoke} navigate={navigate} onStopAll={() => void stopAll()} />}
         {page === 'controller' && <ControllerPage state={{ ...state.controller, directXbox: (status.vision?.xbox ?? state.vision?.xbox)?.direct }} status={controllerStatus} command={controllerCommand} />}
-        {page === 'vision' && <VisionPage state={state.vision || {}} status={visionStatus} command={visionCommand} mode="live" captureWindow={captureWindow} />}
+        {page === 'vision' && <VisionPage state={state.vision || {}} status={visionStatus} command={visionCommand} mode="live" captureWindow={captureWindow}
+          openRecordingSettings={() => { setSettingsTab('recording'); navigate('settings'); }} />}
         {page === 'training' && <div className="page-stack">
           <VisionPage state={state.vision || {}} status={visionStatus} command={visionCommand} mode="training" captureWindow={captureWindow} openMarketplace={() => navigate('marketplace')} />
           <Disclosure title="Assistant offline workflows"><TrainingJobsPanel initial={state.settings?.assistant} command={appCommand} /></Disclosure>
@@ -481,7 +483,8 @@ export function App() {
             navigate('training');
           }} />}
         {page === 'settings' && <SettingsPage state={{ ...state.settings, studioUpdate: state.studioUpdate, narrationStatus: status.narration, version: state.version, controller: state.controller }}
-          status={controllerStatus} command={appCommand} openSwitchNavigation={() => setNavigationRequest(value => value + 1)} />}
+          status={controllerStatus} command={appCommand} tab={settingsTab} onTab={setSettingsTab} openCapture={() => navigate('vision')}
+          openSwitchNavigation={() => setNavigationRequest(value => value + 1)} />}
         </>}
       </div></main>
     </div>

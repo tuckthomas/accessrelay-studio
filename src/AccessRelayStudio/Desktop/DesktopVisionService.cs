@@ -197,7 +197,7 @@ internal sealed partial class DesktopVisionService : IDesktopModule
             if (_gameRecordingForDiagnostics) StopGameRecording();
             return null;
         }
-        if (action.StartsWith("gameRecord", StringComparison.Ordinal)) return await InvokeGameRecordingAsync(action, args);
+        if (action.StartsWith("gameRecord", StringComparison.Ordinal) || action is "diagnosticList" or "diagnosticOpen") return await InvokeGameRecordingAsync(action, args);
         // Recording only observes the live session, so it never waits its turn behind another action.
         // The library never touches live view. A start waits for the game, so it must not hold up plugin selection.
         if (action == "accountLoad") return await LoadAccountAsync();
@@ -579,8 +579,7 @@ internal sealed partial class DesktopVisionService : IDesktopModule
         while (_session?.Status.Running != true && Volatile.Read(ref _busy) != 0 && Stopwatch.GetElapsedTime(began).TotalSeconds < 10)
             await Task.Delay(25, cancellation);
         var session = _session ?? throw new InvalidOperationException("Start the preview before recording diagnostics.");
-        string destination = DesktopEnvironment.DataDirectory("VisionDiagnostics")
-            ?? Path.Combine(AppContext.BaseDirectory, "Diagnostics", "VisionRecordings");
+        string destination = DiagnosticRoot();
         // Shot clips keep working when the whole game cannot be saved, for example on a full drive.
         string gameProblem = "";
         bool startedGame = false;
@@ -588,7 +587,7 @@ internal sealed partial class DesktopVisionService : IDesktopModule
             try { await StartGameRecordingAsync(args, forDiagnostics: true); startedGame = true; }
             catch (Exception error) when (error is InvalidOperationException or IOException or UnauthorizedAccessException)
             { gameProblem = " The whole game is not being recorded. " + error.Message; }
-        var context = new { pluginId = _plugin?.Id, profile = _profile?.ExportProfile(), source = SelectedSourceTitle,
+        var context = new { pluginId = _plugin?.Id, game = _plugin?.Name, profile = _profile?.ExportProfile(), source = SelectedSourceTitle,
             gameRecording = _gameRecorder?.Status is { IsFinished: false } game ? game.Folder : null };
         try { await session.StartDiagnosticRecordingAsync(destination, context, cancellation); }
         catch { if (startedGame) StopGameRecording(); throw; }

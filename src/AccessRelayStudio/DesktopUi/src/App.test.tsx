@@ -195,6 +195,7 @@ describe('workspace draft and capture visibility', () => {
   it('selects CPU color conversion for Direct Xbox in Settings', async () => {
     render(<App />); await screen.findByRole('heading', { name: 'Dashboard' });
     fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
+    fireEvent.click(await screen.findByRole('tab', { name: 'Devices' }));
     const selector = await screen.findByRole('combobox', { name: 'Capture color conversion' });
     expect(selector.textContent).toContain('Automatic');
     selectValue(selector, 'cpu');
@@ -346,6 +347,7 @@ it('shows a ready Studio update without interrupting the workspace and checks ag
   state.studioUpdate = { phase: 'current', message: 'Studio is up to date.' };
   emit({ type: 'snapshot', state });
   fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
+  fireEvent.click(await screen.findByRole('tab', { name: 'Updates and about' }));
   fireEvent.click(await screen.findByRole('button', { name: 'Check for Studio updates' }));
   expect(harness.command.mock.calls.some(([m]) => m === 'app.checkStudioUpdate')).toBe(true);
 });
@@ -354,6 +356,7 @@ it('updates a local installation only on request and keeps the update button bus
   state.studioUpdate = { phase: 'local', commit: 'e32a18dc9' + 'c'.repeat(31), message: 'Save your work first.' };
   render(<App />);
   fireEvent.click(await screen.findByRole('button', { name: 'Settings' }));
+  fireEvent.click(await screen.findByRole('tab', { name: 'Updates and about' }));
   const button = await screen.findByRole('button', { name: 'Update and restart Studio' });
   expect(screen.getByText('e32a18dc9')).toBeTruthy();
   expect(screen.queryByRole('button', { name: 'Check for Studio updates' })).toBeNull();
@@ -401,6 +404,7 @@ it('shows the installed commit for a development installation and pauses even a 
     version: 'bb43def62', message: 'Verified main build bb43def62 is ready.' };
   render(<App />);
   fireEvent.click(await screen.findByRole('button', { name: 'Settings' }));
+  fireEvent.click(await screen.findByRole('tab', { name: 'Updates and about' }));
   expect(await screen.findByText('Development · main')).toBeTruthy();
   expect(screen.getByText('71da39839')).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: 'Pause development updates' }));

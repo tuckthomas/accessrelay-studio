@@ -16,7 +16,7 @@ export interface StudioUpdateStatus {
 export interface StudioState { addOnUpdates?: { count: number; key: string; name?: string | null } | null; studioUpdate?: StudioUpdateStatus; preparedPage?: string; version: string; controller: any; vision: any; voice: any; settings: any; marketplace?: any; gamePlugins?: import('./game-plugins/api').GameUiDescriptor[]; system?: SystemStatus; gameplayWindow?: { detached: boolean } }
 export interface StudioStatus { controller?: any; vision?: any; voice?: any; narration?: import('./narration').NarrationStatus; system?: SystemStatus; gameplayWindow?: { detached: boolean }; theme?: 'light' | 'dark' }
 type HostMessage = { type: 'snapshot'; state: StudioState } | { type: 'status'; status: StudioStatus }
-  | { type: 'closeRequested' } | { type: 'diagnosticsChanged' }
+  | { type: 'closeRequested' } | { type: 'diagnosticsChanged' } | { type: 'recordingsChanged' }
   | { type: 'response'; id: string; ok: boolean; result?: any; error?: string };
 const getWebView = () => window.chrome?.webview;
 export const isDesignPreview = !getWebView() && import.meta.env.DEV;
@@ -33,7 +33,7 @@ export class DesktopBridge {
       if (!pending) return;
       window.clearTimeout(pending.timer); this.pending.delete(message.id);
       if (message.ok) pending.resolve(message.result); else pending.reject(new Error(message.error || 'The action could not be completed.'));
-    } else if (message.type === 'snapshot' || message.type === 'status' || message.type === 'closeRequested' || message.type === 'diagnosticsChanged') this.listeners.forEach(listener => listener(message));
+    } else if (message.type === 'snapshot' || message.type === 'status' || message.type === 'closeRequested' || message.type === 'diagnosticsChanged' || message.type === 'recordingsChanged') this.listeners.forEach(listener => listener(message));
   };
   subscribe(listener: (message: HostMessage) => void) {
     this.listeners.add(listener);
@@ -45,7 +45,7 @@ export class DesktopBridge {
     if (!webview) {
       if (!isDesignPreview) throw new Error('The desktop connection is unavailable. Close this window and reopen AccessRelay Studio.');
       const result = await previewCommand(method, params);
-      if (method !== 'app.bootstrap' && method !== 'app.firstFrame' && !method.startsWith('app.diagnostics.')
+      if (method !== 'app.bootstrap' && method !== 'app.firstFrame' && !method.startsWith('app.diagnostics.') && !method.startsWith('app.recordings.')
         && !['app.narration.speak', 'app.narration.interrupt', 'app.narration.choices'].includes(method))
         this.listeners.forEach(listener => listener({ type: 'snapshot', state: structuredClone(previewState) }));
       return result;
@@ -67,6 +67,7 @@ export class DesktopBridge {
 }
 export const desktop = new DesktopBridge();
 
+export const previewFolders: import('./hooks/useRecordingFolders').RecordingFoldersState = { hold: null, folders: { recordings: null, diagnostics: null }, moves: [] };
 const controls = [
   ['a', 'A button'], ['b', 'B button'], ['x', 'X button'], ['y', 'Y button'], ['leftBumper', 'Left bumper'],
   ['rightBumper', 'Right bumper'], ['leftTrigger', 'Left trigger'], ['rightTrigger', 'Right trigger'],
@@ -159,6 +160,12 @@ async function previewCommand(method: string, args: any): Promise<any> {
     if (action === 'assistantDiscard') { assistant.drafts = assistant.drafts.filter((item: any) => item.id !== args.id); return structuredClone(assistant); }
     throw new Error('Register local files and run jobs in the installed desktop app.');
   }
+  if (method.startsWith('app.recordings.')) {
+    if (method === 'app.recordings.folder') previewFolders.folders = { ...previewFolders.folders, [args.kind]: `R:\\AccessRelay Studio\\${args.kind === 'recordings' ? 'Recordings' : 'Diagnostics'}` };
+    if (method === 'app.recordings.folderClear') previewFolders.folders = { ...previewFolders.folders, [args.kind]: null };
+    return structuredClone(previewFolders);
+  }
+  if (method === 'vision.diagnosticList') return structuredClone(previewState.vision.diagnosticRecordings ?? { folder: 'Diagnostics', freeBytes: null, totalBytes: 0, recordings: [] });
   if (method === 'vision.gameRecordList') return structuredClone(previewState.vision.recordings ?? { folder: 'Videos', freeBytes: null, reservedBytes: 5 * 2 ** 30, totalBytes: 0, recordings: [] });
   if (method === 'vision.accountLoad') return structuredClone(previewState.vision.account ?? { signedIn: false });
   if (method === 'app.library.load') return structuredClone(previewState.vision.pcLibrary ?? { folders: [], games: [] });

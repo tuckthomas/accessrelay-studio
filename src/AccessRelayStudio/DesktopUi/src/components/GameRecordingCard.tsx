@@ -1,4 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
+import { isMoving, movedAway, movesFor, useRecordingFolders } from '../hooks/useRecordingFolders';
+import { MoveButton, MoveStatus } from './RecordingFolders';
+import { duration, gigabytes, timeLeft } from './recordingFormat';
 import { Button, Card, ConfirmDialog, DataTable, EmptyState, Icon, KeyValueList, Notice, StatusText } from '../ui';
 
 interface Recording {
@@ -7,20 +10,8 @@ interface Recording {
 }
 interface RecordingLibrary { folder: string; freeBytes?: number | null; reservedBytes: number; totalBytes: number; recordings: Recording[] }
 
-const gigabytes = (bytes: number) => bytes < 1e8 ? `${(bytes / 1e6).toFixed(0)} MB` : `${(bytes / 1e9).toFixed(1)} GB`;
-export function duration(seconds: number) {
-  const whole = Math.max(0, Math.floor(seconds));
-  const [h, m, s] = [Math.floor(whole / 3600), Math.floor(whole / 60) % 60, whole % 60];
-  return h ? `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}` : `${m}:${String(s).padStart(2, '0')}`;
-}
-/** Uses the rate of this recording. Before it has one, the usual Xbox rate of 11.5 GB an hour. */
-export function timeLeft(freeBytes: number, reservedBytes: number, current?: { seconds: number; bytes: number } | null) {
-  const rate = current && current.seconds > 10 ? current.bytes / current.seconds : 11.5e9 / 3600;
-  const minutes = Math.floor(Math.max(0, freeBytes - reservedBytes) / rate / 60);
-  return minutes >= 120 ? `about ${Math.floor(minutes / 60)} hours` : `about ${minutes} minutes`;
-}
-
-export function GameRecordingCard({ status, command }: { status: any; command: (action: string, args?: any) => Promise<any> }) {
+export function GameRecordingCard({ status, command, openSettings }: { status: any; command: (action: string, args?: any) => Promise<any>; openSettings?: () => void }) {
+  const folders = useRecordingFolders();
   const [library, setLibrary] = useState<RecordingLibrary | null>(null);
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
@@ -33,8 +24,10 @@ export function GameRecordingCard({ status, command }: { status: any; command: (
     try { setLibrary(await command('gameRecordList')); }
     catch (e) { setError(message(e)); }
   }, [command]);
-  // The list changes when a recording begins and when it is saved.
-  useEffect(() => { void refresh(); }, [refresh, current?.id, current?.isFinished]);
+  // The list changes when a recording begins, when it is saved, and when it leaves this PC.
+  const moves = movesFor(folders, 'recordings');
+  const onThisPc = [...moves.values()].filter(move => move.onThisPc).length;
+  useEffect(() => { void refresh(); }, [refresh, current?.id, current?.isFinished, onThisPc]);
 
   async function run(action: string, args?: any) {
     setError(''); setBusy(action);
@@ -46,6 +39,15 @@ export function GameRecordingCard({ status, command }: { status: any; command: (
   }
 
   const free = active ? current.freeBytes : library?.freeBytes;
+  const showMoves = !!folders.state?.folders.recordings || moves.size > 0;
+  const here = new Set(library?.recordings.map(item => item.id));
+  const rows = [
+    ...(library?.recordings ?? []).map(item => ({ ...item, onThisPc: true })),
+    ...movedAway(moves).filter(move => !here.has(move.id)).map(move => ({
+      id: move.id, startedUtc: move.startedUtc, source: move.source, seconds: move.seconds, bytes: move.bytes, width: 0, height: 0,
+      recording: false, interrupted: false, onThisPc: false })),
+  ].sort((a, b) => b.startedUtc.localeCompare(a.startedUtc));
+  const copied = removing && moves.get(removing.id)?.state === 'moved';
   return <Card title="Game recording">
     <div className="stack">
       <p className="subtle">
@@ -58,13 +60,13 @@ export function GameRecordingCard({ status, command }: { status: any; command: (
           <Icon name={active ? 'stop' : 'play'} size={17} />{active ? 'Stop recording' : 'Record game'}
         </Button>
         <Button onClick={() => void run('gameRecordOpen')}>Open folder</Button>
-        <Button disabled={active} busy={busy === 'gameRecordFolder'} onClick={() => void run('gameRecordFolder')}>Change folder…</Button>
+        {openSettings && <Button onClick={openSettings}>Recording settings</Button>}
       </div>
       {!active && !status?.available && <StatusText>Connect to your Xbox or choose a game window to record.</StatusText>}
       {current && <StatusText live tone={current.failed ? 'danger' : 'muted'}>{current.message}</StatusText>}
       {active && <StatusText>{duration(current.seconds)} · {gigabytes(current.bytes)}{current.height > 0 ? ` · ${current.width}×${current.height}` : ''}</StatusText>}
       {current?.missedFrames > 0 && <StatusText tone="warning">{current.missedFrames} pictures were missed because the drive could not keep up.</StatusText>}
-      {error && <Notice tone="danger">{error}</Notice>}
+      {(error || folders.error) && <Notice tone="danger">{error || folders.error}</Notice>}
       {library && <>
         <KeyValueList items={[
           { label: 'Folder', value: library.folder },
@@ -72,24 +74,26 @@ export function GameRecordingCard({ status, command }: { status: any; command: (
           { label: 'Free on this drive', value: free == null ? 'Unavailable'
             : `${gigabytes(free)}, ${timeLeft(free, library.reservedBytes, active ? current : null)} of recording` },
         ]} />
-        <StatusText>Studio never deletes a recording by itself. It stops recording when {gigabytes(library.reservedBytes)} is left on the drive.</StatusText>
-        {library.recordings.length === 0
+        {rows.length === 0
           ? <EmptyState title="No recordings yet" description="Recorded games appear here." icon="folder" />
-          : <DataTable caption="Saved recordings" headers={['Recorded', 'Source', 'Length', 'Size', 'Actions']} rows={library.recordings.map(item => ({
-            key: item.id, cells: [
-              new Date(item.startedUtc).toLocaleString(), item.source || 'Unknown',
+          : <DataTable caption="Saved recordings" headers={['Recorded', 'Source', 'Length', 'Size', ...(showMoves ? ['Saved in'] : []), 'Actions']} rows={rows.map(item => {
+            const when = new Date(item.startedUtc).toLocaleString(), move = moves.get(item.id);
+            return { key: item.id, cells: [
+              when, item.source || 'Unknown',
               item.recording ? 'Recording now' : duration(item.seconds) + (item.interrupted ? ' (interrupted)' : ''),
               gigabytes(item.recording ? current?.bytes ?? item.bytes : item.bytes),
+              ...(showMoves ? [<MoveStatus move={move} folders={folders} />] : []),
               <div className="button-group">
-                <Button aria-label={`Open the recording from ${new Date(item.startedUtc).toLocaleString()}`} onClick={() => void run('gameRecordOpen', { id: item.id })}>Open</Button>
-                <Button variant="danger" disabled={item.recording} aria-label={`Delete the recording from ${new Date(item.startedUtc).toLocaleString()}`} onClick={() => setRemoving(item)}>Delete</Button>
+                {item.onThisPc && <Button aria-label={`Open the recording from ${when}`} onClick={() => void run('gameRecordOpen', { id: item.id })}>Open</Button>}
+                <MoveButton id={item.id} kind="recordings" when={when} move={move} folders={folders} disabled={item.recording} />
+                {item.onThisPc && <Button variant="danger" disabled={item.recording || isMoving(move)} aria-label={`Delete the recording from ${when}`} onClick={() => setRemoving(item)}>Delete</Button>}
               </div>,
-            ],
-          }))} />}
+            ] };
+          })} />}
       </>}
     </div>
     <ConfirmDialog open={removing !== null} title="Delete this recording?" confirmLabel="Delete recording"
-      description={removing ? `The recording from ${new Date(removing.startedUtc).toLocaleString()} (${gigabytes(removing.bytes)}) will be permanently deleted. It does not go to the Recycle Bin.` : ''}
+      description={removing ? `The recording from ${new Date(removing.startedUtc).toLocaleString()} (${gigabytes(removing.bytes)}) will be permanently deleted from this PC. It does not go to the Recycle Bin.${copied ? ' The copy in your chosen folder stays.' : ''}` : ''}
       onClose={() => setRemoving(null)}
       onConfirm={async () => { if (removing) setLibrary(await command('gameRecordDelete', { id: removing.id })); }} />
   </Card>;

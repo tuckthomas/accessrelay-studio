@@ -3,6 +3,7 @@ import { expect, test } from '@playwright/test';
 test('assistant access is explicit and drafts require review before inactive apply and undo', async ({ page }) => {
   await page.goto('/');
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await page.getByRole('tab', { name: 'Assistant', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Assistant access', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Enable assistant access', exact: true })).toBeDisabled();
   await page.evaluate(async () => {

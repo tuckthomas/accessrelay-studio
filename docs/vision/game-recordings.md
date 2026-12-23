@@ -19,13 +19,34 @@ other running. A short message in the player says when a recording is saved or s
 
 ## Folder and disk space
 
-Recordings go to `Videos\AccessRelay Studio` until you choose another folder. The Capture page shows the
-space used, the space left and about how long you can still record. Studio never deletes a recording by
-itself. **Delete** asks first and removes the files permanently. A recording stops, and is saved, when the
-drive has 5 GiB left.
+Recordings go to `Videos\AccessRelay Studio` until you choose another folder in **Settings**, **Recording**.
+The Capture page shows the space used, the space left and about how long you can still record. **Delete**
+asks first and removes the files permanently. A recording stops, and is saved, when the drive has 5 GiB left.
 
 If Studio or Windows stops unexpectedly, `game.mp4` still plays up to about its last second. The list
 marks it as interrupted.
+
+## Move finished recordings to another drive
+
+In **Settings**, **Recording** and **Diagnostics** each have a folder that finished recordings are moved to.
+Any folder that Windows can write to works, such as another disk, a network share, or a cloud drive with a
+drive letter. Studio always records to this PC first, so a slow connection cannot interrupt a recording.
+
+- Studio creates `AccessRelay Studio\Recordings` and `AccessRelay Studio\Diagnostics` in the chosen folder.
+  Each recording gets its own folder, such as `2026-12-22 21.04 Example Game`. If that name is taken, Studio adds
+  a number. It never replaces something that is already there.
+- Only recordings made after you choose the folder move by themselves. **Move** in a list moves an older one.
+- Moving waits while Studio is connected to a console, previewing, recording or sending controller input.
+- Studio reads the copy back and compares every file (SHA-256) before it removes the original. It keeps the
+  original when a file is open, has changed, does not match or does not fit.
+- If the drive is not connected, the recording stays on this PC and Studio keeps trying. Unfinished moves
+  continue after Studio restarts.
+
+A cloud drive usually accepts files into a cache on this PC and uploads them afterwards. Studio can check the
+copy in that cache, but not the upload. The cache needs room for the whole recording.
+
+The choices and the list of moved recordings are in
+`%LOCALAPPDATA%\AccessRelayStudio\Preferences\recording-folders.json`.
 
 ## What is in a recording folder
 
@@ -61,7 +82,7 @@ not have it.
 `status.gameRecording` has `available`, `starting`, `forDiagnostics` and `current`. `current` describes the
 running or last recording: `id`, `folder`, `isRecording`, `isFinished`, `failed`, `message`, `seconds`,
 `bytes`, `frames`, `missedFrames`, `width`, `height` and `freeBytes`. Only one recording runs at a time.
-Leave deleting recordings and changing the folder to the Capture page.
+Leave deleting recordings to the Capture page, and the folders to Settings.
 
 ## Checks
 
@@ -70,6 +91,7 @@ $checks = "src/AccessRelayStudio/WindowsVerification/WindowsVerification.csproj"
 dotnet run --project $checks -c Release -- --game-recording $newFolder
 dotnet run --project $checks -c Release -- --game-recording-large $newFolder 4.6
 dotnet run --project $checks -c Release -- --game-recording-window $newFolder $windowHandle 20
+dotnet run --project $checks -c Release -- --recording-moves $newFolder $newFolderOnAnotherDrive
 dotnet run --project $checks -c Release -- --recording-schedule $withoutRecording
 dotnet run --project $checks -c Release -- --recording-schedule $withRecording $newFolder
 ```
