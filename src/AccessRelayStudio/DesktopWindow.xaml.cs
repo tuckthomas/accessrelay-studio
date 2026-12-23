@@ -99,7 +99,7 @@ public sealed partial class DesktopWindow : Window
         _statusTimer = DispatcherQueue.CreateTimer(); _statusTimer.Interval = TimeSpan.FromMilliseconds(250);
         _statusTimer.Tick += (_, _) => PublishStatus();
         _autoConnectTimer = DispatcherQueue.CreateTimer(); _autoConnectTimer.Interval = TimeSpan.FromMilliseconds(250);
-        _autoConnectTimer.Tick += async (_, _) => { _controller?.UpdateHiding(); await AutoConnectControllerAsync(); };
+        _autoConnectTimer.Tick += async (_, _) => { _controller?.UpdateOutput(); _controller?.UpdateHiding(); await AutoConnectControllerAsync(); };
         _autoConnectTimer.Start();
         DesktopRoot.Loaded += DesktopLoaded;
         DesktopReport.Click += async (_, _) => await ReviewFailureAsync();
@@ -695,8 +695,6 @@ public sealed partial class DesktopWindow : Window
                 if (!_vision.Player.Direct)
                 {
                     _vision.RequirePluginIdle();
-                    if (_runtime?.HasOutput == true)
-                        throw new InvalidOperationException("Stop controller output before switching to Xbox Remote Play.");
                 }
                 await OpenNativeHomeAsync(); return null;
             case "app.page":
@@ -897,7 +895,6 @@ public sealed partial class DesktopWindow : Window
 
     private async Task AutoConnectControllerAsync()
     {
-        // Vision decides whether input goes to the Xbox or to the virtual controller.
         if (_closing || _vision is null || _controller is not { } controller || !controller.AutoConnectDue()) return;
         _assistant?.ForegroundCommand();
         PauseBackgroundChecks();

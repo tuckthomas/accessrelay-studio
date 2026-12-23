@@ -65,7 +65,7 @@ var tests = new (string Name, Action Run)[]
     ("Local voice command bounds, cancellation, synthetic acoustic templates, queue overload and recognizer faults", VoiceCommandVerification.Run),
     ("AI model listings, hardware advice, resumable checked downloads, redirects and installs", AudioModelVerification.Run),
     ("Co-pilot ownership, disconnects, conflicts, whole-vector axes, persistence and trace provenance", CoPilotVerification.Run),
-    ("Automatic controller start: new connections, manual stops, Xbox sessions and persistence", AutoConnectVerification.Run),
+    ("Automatic controller start: new connections, manual stops and persistence", AutoConnectVerification.Run),
     ("Hiding the physical controller: driver lists, other tools, failures, crashes and lost input", ControllerIsolationVerification.Run),
     ("Feedback opt-in, bounded queue, deduplication, cancellation, faults and PCM limits", FeedbackVerification.Run),
     ("Switch navigation ordering, debounce, bounded history and fresh physical edges", SwitchNavigationVerification.Run),

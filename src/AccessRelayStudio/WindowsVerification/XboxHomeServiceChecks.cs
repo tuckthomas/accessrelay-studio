@@ -78,7 +78,6 @@ internal static class XboxHomeServiceChecks
         private readonly TaskCompletionSource _ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private readonly TaskCompletionSource _completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public bool Stopping => Completion.IsCompleted;
-        public bool ControllerAttached { get; set; }
         public Task Ready => _ready.Task;
         public Task Completion => _completion.Task;
         internal void Present() => _ready.TrySetResult();
@@ -89,42 +88,30 @@ internal static class XboxHomeServiceChecks
     {
         var owner = new XboxPlaybackOwner<TestPlayback>();
         int created = 0, released = 0, stopped = 0;
-        Task<bool> Open(string id = "one", bool waiting = false, CancellationToken ct = default) =>
-            owner.ConnectAsync(id, () => { created++; return new TestPlayback(); },
+        Task Open(bool waiting = false, CancellationToken ct = default) =>
+            owner.ConnectAsync(() => { created++; return new TestPlayback(); },
                 playback => { if (!waiting) playback.Present(); }, _ => released++, () => stopped++, ct);
-        Check(!await Open(), "An initial connection enabled output.");
+        await Open();
         var first = owner.Current!;
-        first.ControllerAttached = true;
         try { await Open(); throw new Exception("A second surface opened a second stream."); }
         catch (InvalidOperationException) { }
         Check(created == 1, "A duplicate connection allocated a player.");
-        await owner.DisconnectAsync("one");
-        Check(await Open(), "The same console lost a deliberate reconnect request.");
-        var second = owner.Current!;
-        owner.Stop(first, "one");
-        Check(owner.Current == second && !second.Stopping, "A stale window closed a newer session.");
-        second.ControllerAttached = true;
-        second.Cancel(); // The transport disappeared while controller output was active.
-        await owner.Shutdown;
-        Check(!await Open(), "Transport loss re-enabled output.");
-        owner.Current!.ControllerAttached = true;
-        await owner.DisconnectAsync("one");
-        Check(!await Open("two"), "Output moved to another console.");
-        owner.Current!.ControllerAttached = true;
-        await owner.DisconnectAsync("two");
-        var pending = Open("two", waiting: true);
-        owner.ForgetController();
-        owner.Current!.Present();
-        Check(!await pending, "Stop All left an output request pending.");
         await owner.DisconnectAsync();
+        await Open();
+        var second = owner.Current!;
+        owner.Stop(first);
+        Check(owner.Current == second && !second.Stopping, "A stale window closed a newer session.");
+        second.Cancel(); // The transport disappeared.
+        await owner.Shutdown;
+        Check(stopped == 2, "Transport loss did not release the controller.");
         using var cancel = new CancellationTokenSource();
         var interrupted = Open(waiting: true, ct: cancel.Token);
         cancel.Cancel();
         try { await interrupted; throw new Exception("Cancelled playback reached ready."); }
         catch (OperationCanceledException) { }
-        Check(owner.Current == null && owner.Shutdown.IsCompleted && created == 6 && stopped == created && released == created,
+        Check(owner.Current == null && owner.Shutdown.IsCompleted && created == 3 && stopped == created && released == created,
             "A connection was lost or released more than once.");
-        Console.WriteLine("PASS single player ownership, deliberate reconnect, stale close, loss, Stop All and cancellation.");
+        Console.WriteLine("PASS single player ownership, stale close, loss and cancellation.");
     }
 
     private static void CheckMediaProgress()

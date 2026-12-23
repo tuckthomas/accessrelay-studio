@@ -4,11 +4,24 @@
 
 On the **Controller** page, select **Start automatically when connected** to skip
 **Start controller**. It turns on controller output and mapped scripts when Studio
-opens with a controller connected, when a controller connects later, and when an
-Xbox session connects. It is off by default and applies to every controller profile.
+opens with a controller connected and when a controller connects later. It is off by
+default and applies to every controller profile.
 
-**Stop controller** and **Stop All** keep the controller stopped until the controller
-or the Xbox connects again. During a recording, the start waits until it ends.
+**Stop controller** and **Stop All** keep the controller stopped until it connects
+again. During a recording, the start waits until it ends.
+
+## Where controller input goes
+
+The controller and its scripts do not need a console. Input goes to the virtual
+controller on this PC, for games and other apps. When an Xbox connects in Studio's
+player, input moves to it. When the Xbox leaves, input returns to the PC. Only one
+receives input at a time, and scripts keep running. The virtual controller needs the
+driver from **Settings**. Without it, scripts run and wait for the Xbox.
+
+A wired controller that Windows identifies as an Xbox 360 controller cannot be read
+while the virtual controller is on, because both have the same identity.
+
+## Automatic start and connections
 
 It works with every controller Studio can read, by cable and by Bluetooth. If the
 controller you chose in the list is away, Studio uses the one that is connected. If

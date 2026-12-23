@@ -28,8 +28,9 @@ internal sealed partial class DesktopVisionService
     private readonly XboxPlaybackOwner<XboxRemoteConnection> _playback = new();
     private XboxRemoteConnection? _xbox => _playback.Current;
     private DesktopXboxPlayer? _xboxPlayer;
-    private string? _activeConsole, _disconnectedConsole;
-    private bool _disconnectedResumeController, _playerClosedByUser;
+    private string? _activeConsole;
+    private XboxRemoteConnection? _releasedConnection;
+    private bool _playerClosedByUser;
     internal Task XboxShutdown => _playback.Shutdown;
     internal Func<Task>? StopAllFromPlayer { private get; init; }
     internal DesktopNarration? PlayerNarration { private get; init; }
@@ -40,7 +41,6 @@ internal sealed partial class DesktopVisionService
     internal Task StopPlayerAsync()
     {
         _playerClosedByUser = true;
-        _playback.ForgetController();
         CloseDisconnectedPlayer();
         return DisconnectXboxAsync();
     }
@@ -280,8 +280,6 @@ internal sealed partial class DesktopVisionService
 
     private void CloseDisconnectedPlayer()
     {
-        _disconnectedConsole = null;
-        _disconnectedResumeController = false;
         if (_xboxPlayer is { } player)
         {
             _xboxPlayer = null;
@@ -292,7 +290,7 @@ internal sealed partial class DesktopVisionService
     private Task ReconnectPlayerAsync() =>
         _disposed ? Task.CompletedTask : InvokeAsync("xboxConnect", default);
 
-    private Task<bool> OpenXboxPlayerAsync(XboxHomeService service, string console, CancellationToken ct)
+    private Task OpenXboxPlayerAsync(XboxHomeService service, string console, CancellationToken ct)
     {
         _playerClosedByUser = false;
         bool reused = _xboxPlayer is { IsClosing: false };
@@ -317,8 +315,8 @@ internal sealed partial class DesktopVisionService
                 window.CloseRequested += () =>
                 {
                     _playerClosedByUser = true;
-                    if (_xbox is { } active && _activeConsole is { } targetConsole)
-                        _playback.Stop(active, targetConsole);
+                    if (_xbox is { } active)
+                        _playback.Stop(active);
                     else
                         CloseDisconnectedPlayer();
                 };
@@ -370,11 +368,6 @@ internal sealed partial class DesktopVisionService
                 (connection.Interruption != null || reused);
             if (keepOpen)
             {
-                if (connection.Interruption != null && connection.ControllerAttached)
-                {
-                    _disconnectedConsole = console;
-                    _disconnectedResumeController = true;
-                }
                 try { window!.ShowDisconnected(connection.Status); }
                 finally
                 {
@@ -384,8 +377,6 @@ internal sealed partial class DesktopVisionService
                 return;
             }
             if (_xboxPlayer == window) _xboxPlayer = null;
-            _disconnectedConsole = null;
-            _disconnectedResumeController = false;
             try { window!.Destroy(); }
             finally
             {
@@ -393,14 +384,30 @@ internal sealed partial class DesktopVisionService
                 if (!_disposed && connection.Interruption is { } category) PlaybackInterrupted?.Invoke(category);
             }
         }
-        return _playback.ConnectAsync(console, Create, Present, Release,
-            () => { if (!_disposed) _luaController?.StopOutput(); }, ct);
+        return _playback.ConnectAsync(Create, Present, Release,
+            () =>
+            {
+                if (_disposed) return;
+                // The transport stays open briefly after it is asked to close.
+                _releasedConnection = _xbox;
+                _luaController?.Output.LeaveConsole();
+            }, ct);
+    }
+
+    private bool ControllerReady => _runtime()?.HasOutput == true && (!_direct || _xbox?.ControllerAttached == true);
+
+    // A new session selects its source after the channel is ready.
+    private Output.IControllerOutput? AttachXboxController()
+    {
+        if (!_direct || _selectedSourceId.Length == 0 || _xbox is not { Stopping: false, Peer: { } peer } connection
+            || connection == _releasedConnection) return null;
+        try { return peer.AttachController(); }
+        catch (InvalidOperationException) { return null; } // The channel is not accepting input yet.
     }
 
     private void ClearConsoles()
     {
         _selection.Clear(); _checkedAt = null; _lastDiscovery = null; _consoleMessage = "";
-        _playback.ForgetController();
     }
 
     // Entry, manual retry and Connect share one in-flight check. This is
@@ -503,7 +510,6 @@ internal sealed partial class DesktopVisionService
             ct.ThrowIfCancellationRequested();
             string? previous = _console?.Id;
             _selection.Update(consoles);
-            if (previous != _console?.Id) _playback.ForgetController();
             _lastDiscovery = DateTimeOffset.Now;
             _checkedAt = Stopwatch.GetTimestamp();
             Core.BenchmarkTrace.Record("xbox.listReady", new { count = consoles.Count, selected = _console != null });
@@ -527,7 +533,6 @@ internal sealed partial class DesktopVisionService
         RequireStopped();
         if (!_direct || !_signedIn || _xbox is not null)
             throw new InvalidOperationException("Disconnect before changing consoles.");
-        if (_console?.Id != id) _playback.ForgetController();
         _selection.Select(id);
         _consoleMessage = _notice = "";
     }
@@ -560,7 +565,7 @@ internal sealed partial class DesktopVisionService
         }
         if (action == "xboxControllerDisconnect")
         {
-            if (_direct) { _playback.ForgetController(); _luaController?.StopOutput(); }
+            if (_direct) { _luaController?.StopOutput(); }
             return;
         }
         RequireStopped();
@@ -575,9 +580,8 @@ internal sealed partial class DesktopVisionService
                 _signedIn = _xboxAccount.HasAccount;
                 if (!_signedIn) ClearConsoles();
                 _windowSelection = _selectedSourceId; _consoleMessage = "";
-                _luaController?.StopOutput();
             }
-            else { _playerClosedByUser = true; CloseDisconnectedPlayer(); await CancelDiscoveryAsync(); await DisconnectXboxAsync(); _playback.ForgetController(); }
+            else { _playerClosedByUser = true; CloseDisconnectedPlayer(); await CancelDiscoveryAsync(); await DisconnectXboxAsync(); }
             _direct = direct; InvalidateSource(direct ? "" : _windowSelection);
             _selection.RememberSource(direct);
             if (!direct) RefreshSources();
@@ -628,16 +632,11 @@ internal sealed partial class DesktopVisionService
                         : "Choose a console in Capture first."));
                 var client = await XboxServiceAsync(ct);
                 ct.ThrowIfCancellationRequested();
-                bool restoreFaultController = _disconnectedResumeController && string.Equals(_disconnectedConsole, selected, StringComparison.Ordinal);
-                _disconnectedConsole = null;
-                _disconnectedResumeController = false;
-                bool resumeController = await OpenXboxPlayerAsync(client, selected, ct) || restoreFaultController;
+                await OpenXboxPlayerAsync(client, selected, ct);
                 _selection.RememberChoice();
                 InvalidateSource(DirectSourceId); _notice = "Xbox connected. Start capture to observe the stream.";
-                // The automatic start also turns scripts back on, so leave a new session to it.
-                if (resumeController && _luaController?.AutoConnect != true && _runtime()?.Latest?.Input.IsConnected == true) await _connectOutput();
                 break;
-            case "xboxDisconnect": _playerClosedByUser = true; CloseDisconnectedPlayer(); await _playback.DisconnectAsync(_console?.Id); _consoleMessage = _notice = "Xbox disconnected."; break;
+            case "xboxDisconnect": _playerClosedByUser = true; CloseDisconnectedPlayer(); await _playback.DisconnectAsync(); _consoleMessage = _notice = "Xbox disconnected."; break;
             case "xboxSignOut":
                 _playerClosedByUser = true; CloseDisconnectedPlayer(); await CancelDiscoveryAsync(); await DisconnectXboxAsync(); ClearConsoles(); ForgetLibrary(); _xboxAccount.SignOut(); _signedIn = false; InvalidateSource("");
                 _consoleMessage = _notice = "Signed out of Xbox."; break;

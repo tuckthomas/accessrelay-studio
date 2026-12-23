@@ -11,7 +11,6 @@ export function DashboardPage({ state, status, command, navigate, onStopAll }: {
   const profile = state.controller?.activeProfile;
   const [pending, setPending] = useState<Record<Feature, Pending>>({ controller: null, vision: null, voice: null });
   const operations = useRef({ controller: 0, vision: 0, voice: 0 });
-  const openingXbox = useRef(false);
   const [monitorBusy, setMonitorBusy] = useState(false);
   const monitorEnabled = state.settings?.resourceMonitoringEnabled !== false;
   const resources = useRef<HTMLDivElement>(null);
@@ -78,9 +77,7 @@ export function DashboardPage({ state, status, command, navigate, onStopAll }: {
     || !!controller.training || !!recording || !!savingClip || !!vision.busy;
   const unavailable = {
     controller: controller.training ? 'Finish the training clip before connecting output.'
-      : !controller.connected ? 'Connect a gamepad in Controller.' : xbox?.direct ? (xbox.connected ? ''
-        : xbox.closing ? 'Waiting for the Xbox player to close.'
-        : xbox.discovering || pending.vision === 'start' ? 'Waiting for your Xbox to connect.' : '') : !state.controller?.driverAvailable ? 'Install the output driver in Settings.' : '',
+      : !controller.connected ? 'Connect a gamepad in Controller.' : !xbox?.direct && !state.controller?.driverAvailable ? 'Install the output driver in Settings.' : '',
     vision: vision.stopping || savingClip || xbox?.closing ? 'Waiting for capture and player shutdown to finish.'
       : vision.busy ? 'Capture setup is busy.'
       : xbox?.direct
@@ -108,16 +105,6 @@ export function DashboardPage({ state, status, command, navigate, onStopAll }: {
           if (xbox?.connected) await command('vision.xboxDisconnect');
         }
       } else {
-        if (feature === 'controller' && start && xbox?.direct && !xbox.connected) {
-          // Controller output is part of the Xbox stream, so the player has to open first.
-          openingXbox.current = true;
-          try { await command('vision.xboxConnect'); }
-          finally { if (operations.current.controller === operation) openingXbox.current = false; }
-          if (operations.current.controller !== operation) return;
-        } else if (feature === 'controller' && !start && openingXbox.current) {
-          openingXbox.current = false;
-          await command('vision.xboxCancel');
-        }
         const method = feature === 'controller' ? 'controller.' + (start ? 'scriptsSet' : 'outputStop')
           : feature + '.' + (start ? 'start' : 'stop');
         await command(method, feature === 'controller' && start ? { enabled: true } : undefined);
@@ -135,7 +122,6 @@ export function DashboardPage({ state, status, command, navigate, onStopAll }: {
   }
   const stopAll = () => {
     operations.current.controller++;
-    openingXbox.current = false;
     setPending(value => ({ ...value, controller: null }));
     if (onStopAll) { onStopAll(); return; }
     window.dispatchEvent(new Event('accessrelay-stop-all'));
@@ -144,9 +130,7 @@ export function DashboardPage({ state, status, command, navigate, onStopAll }: {
 
   const rows: { id: Feature; label: string; icon: string; detail: string }[] = [
     { id: 'controller', label: 'Controller', icon: 'gamepad', detail: runningState.controller
-      ? controller.deviceName || 'Virtual controller connected' : engaged.controller ? 'Connecting output…' : unavailable.controller || (xbox?.direct && !xbox.connected
-        ? (xbox.signedIn ? 'Controller detected. Connect also opens your Xbox.' : 'Controller detected. Sign in to Xbox in Capture first.')
-        : profile?.name ? `${profile.name} · Output is off` : 'Output is off') },
+      ? controller.deviceName || 'Virtual controller connected' : engaged.controller ? 'Connecting output…' : unavailable.controller || (profile?.name ? `${profile.name} · Output is off` : 'Output is off') },
     { id: 'vision', label: 'Capture', icon: 'camera', detail: recording ? 'Recording a training clip'
       : visionRunning ? 'Capture is running'
       : xbox?.connected ? 'Xbox Remote Play is open'

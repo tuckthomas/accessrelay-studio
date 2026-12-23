@@ -121,6 +121,7 @@ export function ControllerPage({ state, status, command }: PageProps) {
     </div>
 
     {!state.directXbox && !state.driverAvailable && <Notice tone="warning" title="One-time device setup">Open Settings to install the virtual device driver before connecting output.</Notice>}
+    {state.directXbox && !state.driverAvailable && <Notice tone="warning" title="PC games need the virtual controller">The controller and scripts can run now. To send them to games and apps on this PC, install the virtual device driver in Settings.</Notice>}
     {live.training && <Notice tone="warning">Gameplay training is recording manual input. Finish that clip before changing controller profiles or scripts.</Notice>}
 
     <Tabs

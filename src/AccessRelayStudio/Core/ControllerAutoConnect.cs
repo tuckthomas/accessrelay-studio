@@ -1,7 +1,7 @@
 namespace AccessRelayStudio.Core;
 
 /// <summary>Decides when a controller that has just become available should start on its own.</summary>
-/// <remarks>Each arrival is used once, so stopping the controller keeps it stopped until it, or the Xbox, connects again.</remarks>
+/// <remarks>Each arrival is used once, so stopping the controller keeps it stopped until it connects again.</remarks>
 internal sealed class ControllerAutoConnect
 {
     // Attaching or removing the virtual controller can hide the physical one for a moment.
@@ -9,11 +9,9 @@ internal sealed class ControllerAutoConnect
     private long? _absentSince;
     private bool _arrival = true;
 
-    /// <param name="destination">False while there is nowhere to send input, such as before the Xbox connects.</param>
     /// <param name="blocked">True while a recording owns the controller. The arrival is kept for later.</param>
-    internal bool Observe(bool enabled, bool connected, bool destination, bool running, bool blocked, long nowMs)
+    internal bool Observe(bool enabled, bool connected, bool running, bool blocked, long nowMs)
     {
-        if (!destination) { _arrival = true; _absentSince = null; return false; }
         if (running) { _arrival = false; _absentSince = null; return false; }
         if (!connected)
         {

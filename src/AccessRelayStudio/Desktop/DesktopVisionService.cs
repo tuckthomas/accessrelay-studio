@@ -67,10 +67,11 @@ internal sealed partial class DesktopVisionService : IDesktopModule
         DesktopControllerService? controller = null)
     {
         _owner = owner; _runtime = runtime; _activeProfile = activeProfile; _connectOutput = connectOutput; _plugins = plugins; _installedPlugins = installedPlugins; _luaController = controller;
-        if (controller is not null) controller.DirectOutput = () => !_direct ? null : (_xbox?.Peer?.AttachController()
-            ?? throw new InvalidOperationException("Connect to your Xbox before enabling direct controller output."));
-        // A new session selects its source after the channel is ready.
-        if (controller is not null) controller.HasOutputDestination = () => !_direct || (_selectedSourceId.Length != 0 && _xbox is { Stopping: false, Peer: not null });
+        if (controller is not null)
+        {
+            controller.Output.Console = AttachXboxController;
+            controller.Output.ConsoleSelected = () => _direct;
+        }
         LoadSettings();
         if (!DesktopEnvironment.XboxUnavailable && _selection.RestoreDirect())
         {
@@ -134,7 +135,6 @@ internal sealed partial class DesktopVisionService : IDesktopModule
     {
         if (!_disposed && _direct && _selectedSourceId.Length != 0 && _xbox?.Peer is null)
         {
-            _luaController?.StopOutput();
             InvalidateSource("");
         }
         if (!_disposed && !_direct && _visible && _session?.Status.Running != true &&
@@ -151,7 +151,7 @@ internal sealed partial class DesktopVisionService : IDesktopModule
             xbox = XboxSnapshot(), sources = _sources.Select(source => new { id = SourceId(source), source.Title, source.ProcessId }),
             selectedSourceId = _selectedSourceId, captureLayoutConfirmed = _settings.TrainingCapture.Configured,
             stopping = _session?.IsStopping == true, output = _runtime()?.VisionStatus,
-            controllerConnection = new { connected = _runtime()?.HasOutput == true,
+            controllerConnection = new { connected = ControllerReady,
                 inputConnected = _runtime()?.Latest?.Input.IsConnected == true,
                 message = _runtime()?.Latest?.OutputStatus ?? "Controller output is off." },
             training = _session?.TrainingSnapshot, diagnosticRecording = _session?.DiagnosticSnapshot,
@@ -223,7 +223,6 @@ internal sealed partial class DesktopVisionService : IDesktopModule
         }
         if (action is "stop" or "recordStop")
         {
-            if (action == "stop") _playback.ForgetController();
             CancelOperation();
             if (action == "recordStop") { _session?.StopTraining(); _notice = "Saving your clip. Keep the window open until it is saved."; }
             else { _feedbackOcr?.Stop(); _session?.StopTraining(); _session?.Stop(); _runtime()?.SetVisionArmed(false); _runtime()?.PauseLuaCalibrationTrial(); _notice = "Live view stopped. Saved clip status is shown below."; }
@@ -303,7 +302,6 @@ internal sealed partial class DesktopVisionService : IDesktopModule
                         {
                             await CancelDiscoveryAsync();
                             await DisconnectXboxAsync();
-                            _playback.ForgetController();
                             _direct = false;
                             _selection.RememberSource(false);
                             _notice = "";
@@ -546,7 +544,7 @@ internal sealed partial class DesktopVisionService : IDesktopModule
                 }
                 case "connectOutput":
                     await _connectOutput();
-                    if (_runtime()?.HasOutput != true) throw new InvalidOperationException("Controller output did not connect. Check the controller page for the device error.");
+                    if (_runtime()?.HasOutput != true || (_xbox?.Peer is not null && !ControllerReady)) throw new InvalidOperationException("Controller output did not connect. Check the controller page for the device error.");
                     _notice = "Controller output is connected.";
                     return new { connected = true, message = _notice };
                 case "armedSet":
@@ -969,7 +967,7 @@ internal sealed partial class DesktopVisionService : IDesktopModule
     private async Task ArmWhenReadyAsync(CancellationToken cancellation, double maximumSeconds = 3)
     {
         var session = _session ?? throw new InvalidOperationException("Start gameplay capture before enabling assistance.");
-        if (_runtime()?.HasOutput != true)
+        if (!ControllerReady)
             throw new InvalidOperationException("Connect controller output before enabling assistance.");
         _waitingToArm = true;
         try { await session.WaitForArmReadinessAsync(cancellation, maximumSeconds); }
@@ -1651,8 +1649,7 @@ internal sealed partial class DesktopVisionService : IDesktopModule
         if (!DesktopEnvironment.IsVerification && _direct && _xbox is { Stopping: false, Peer: not null }) _selection.RememberPlayer();
         _disposed = true; CancelOperation();
         StopGameRecording();
-        if (_luaController is not null) { _luaController.DirectOutput = null; _luaController.HasOutputDestination = null; }
-        _playback.ForgetController();
+        if (_luaController is not null) { _luaController.Output.Console = null; _luaController.Output.ConsoleSelected = null; }
         _playerClosedByUser = true;
         if (_xbox is null) CloseDisconnectedPlayer();
         else _xbox.Cancel();

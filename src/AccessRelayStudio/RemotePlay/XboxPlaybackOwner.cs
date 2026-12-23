@@ -5,7 +5,6 @@ internal interface IXboxPlayback
     Task Ready { get; }
     Task Completion { get; }
     bool Stopping { get; }
-    bool ControllerAttached { get; }
     void Cancel();
 }
 
@@ -15,13 +14,10 @@ internal sealed class XboxPlaybackOwner<T> where T : class, IXboxPlayback
 {
     internal T? Current { get; private set; }
     internal Task Shutdown { get; private set; } = Task.CompletedTask;
-    private string? _resumeOn;
     private Action? _neutralize;
     private bool _opening;
 
-    internal void ForgetController() => _resumeOn = null;
-
-    internal async Task<bool> ConnectAsync(string console, Func<T> create, Action<T> present,
+    internal async Task ConnectAsync(Func<T> create, Action<T> present,
         Action<T> release, Action neutralize, CancellationToken cancellation)
     {
         if (_opening || Current != null || !Shutdown.IsCompleted)
@@ -42,7 +38,6 @@ internal sealed class XboxPlaybackOwner<T> where T : class, IXboxPlayback
                 cancellation.ThrowIfCancellationRequested();
                 if (Current != connection || connection.Stopping)
                     throw new OperationCanceledException("Xbox playback closed.");
-                return _resumeOn == console;
             }
             catch
             {
@@ -50,22 +45,20 @@ internal sealed class XboxPlaybackOwner<T> where T : class, IXboxPlayback
                 throw;
             }
         }
-        finally { _opening = false; ForgetController(); }
+        finally { _opening = false; }
     }
 
-    // Only a deliberate disconnect may request restoration on the same console.
     // A late close callback from a previous window cannot stop its replacement.
-    internal void Stop(T connection, string? resumeOn = null)
+    internal void Stop(T connection)
     {
         if (Current != connection || connection.Stopping) return;
-        _resumeOn = connection.ControllerAttached ? resumeOn : null;
         try { Neutralize(); }
         finally { connection.Cancel(); }
     }
 
-    internal Task DisconnectAsync(string? resumeOn = null)
+    internal Task DisconnectAsync()
     {
-        if (Current is { } connection) Stop(connection, resumeOn);
+        if (Current is { } connection) Stop(connection);
         return Shutdown;
     }
 

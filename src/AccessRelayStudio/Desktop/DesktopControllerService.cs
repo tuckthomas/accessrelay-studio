@@ -30,9 +30,7 @@ internal sealed class DesktopControllerService : IDesktopModule, IMarketplaceIns
     private bool _hideController;
     private string? _hideError;
     private Task _hiding = Task.CompletedTask;
-    private CancellationTokenSource? _outputStart;
     private readonly CancellationTokenSource _lifetime = new();
-    private Task? _outputTask;
     private string _notice = "Ready. Controller output and scripts start only when you turn them on.";
     private bool _disposed;
     private int _revision;
@@ -56,7 +54,7 @@ internal sealed class DesktopControllerService : IDesktopModule, IMarketplaceIns
         Save(_active.WithLuaScript(script));
     }
     internal long AssistantRevision => _revision;
-    internal bool AssistantStarting => _outputTask is { IsCompleted: false } || _packOperation is not null;
+    internal bool AssistantStarting => Output.Opening || _packOperation is not null;
     internal void ApplyAssistantProfile(StudioProfile profile)
     {
         if (profile.Id != _active.Id) throw new InvalidOperationException("The selected setup changed.");
@@ -195,6 +193,8 @@ internal sealed class DesktopControllerService : IDesktopModule, IMarketplaceIns
     {
         _owner = owner; _runtime = runtime; _stopAll = stopAll; _importPackModel = importPackModel; _gamePlugins = gamePlugins ?? (() => []);
         _store = startup.Store;
+        Output = new(runtime, cancellation => VirtualOutput.TryOpenAsync(cancellation))
+        { Stopped = message => _notice = _autoConnectError = "The controller stopped because it could not return to this PC: " + message };
         _deadzone = _store.LoadStickDeadzone();
         _feedbackSettings = _store.LoadFeedbackSettings();
         _coPilotSettings = _store.LoadCoPilotSettings();
@@ -281,7 +281,7 @@ internal sealed class DesktopControllerService : IDesktopModule, IMarketplaceIns
             devices = sample?.Input.Devices ?? [], selectedDeviceId = sample?.Input.DeviceId,
             input = sample?.Input.State ?? default, output = sample?.Output ?? default,
             outputActive = runtime?.HasOutput == true, scriptsEnabled = runtime?.ScriptsEnabled == true,
-            isStarting = _outputTask is { IsCompleted: false }, autoConnectError = _autoConnectError, hideControllerError = HideError, outputStatus = sample?.OutputStatus ?? "Controller output is off.",
+            isStarting = Output.Opening, autoConnectError = _autoConnectError, hideControllerError = HideError, outputStatus = sample?.OutputStatus ?? "Controller output is off.",
             macro = sample?.Macro, meanPollMs = dashboard ? null : sample?.MeanPollMs,
             p95PollMs = dashboard ? null : sample?.P95PollMs, p99PollMs = dashboard ? null : sample?.P99PollMs,
             paddles = sample?.Input.HeldPaddles ?? PaddleButtons.None, paddlePulse = sample?.PaddlePulse ?? 0,
@@ -676,10 +676,7 @@ internal sealed class DesktopControllerService : IDesktopModule, IMarketplaceIns
         return new { message = _notice };
     }
 
-    internal Func<IControllerOutput?>? DirectOutput { get; set; }
-    // False while direct Xbox play is selected without a connected Xbox.
-    internal Func<bool>? HasOutputDestination { get; set; }
-    internal bool AutoConnect => _autoConnect;
+    internal ControllerOutputRouter Output { get; }
 
     private async Task StartControllerAsync()
     {
@@ -697,8 +694,7 @@ internal sealed class DesktopControllerService : IDesktopModule, IMarketplaceIns
     internal bool AutoConnectDue()
     {
         if (_disposed || _runtime() is not { Latest: { } sample } runtime) return false;
-        return _arrivals.Observe(_autoConnect, sample.Input.IsConnected, HasOutputDestination?.Invoke() != false,
-            runtime.HasOutput || _outputTask is { IsCompleted: false },
+        return _arrivals.Observe(_autoConnect, sample.Input.IsConnected, runtime.HasOutput || Output.On || Output.Opening,
             runtime.IsVisionTrainingRecording || runtime.Recording.IsRecording, Environment.TickCount64);
     }
 
@@ -747,48 +743,25 @@ internal sealed class DesktopControllerService : IDesktopModule, IMarketplaceIns
         }
     }
 
-    internal Task StartOutputAsync()
+    internal void UpdateOutput() { if (!_disposed) Output.Update(Environment.TickCount64); }
+
+    internal async Task StartOutputAsync()
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        if (Runtime.HasOutput) return Task.CompletedTask;
-        if (DirectOutput?.Invoke() is { } direct)
-        {
-            Runtime.Attach(direct); _notice = direct.Status; return Task.CompletedTask;
-        }
-        if (_outputTask is { IsCompleted: false }) return _outputTask;
-        _outputStart?.Dispose();
-        var cancellation = _outputStart = new CancellationTokenSource();
-        return _outputTask = OpenOutputAsync(cancellation);
-    }
-
-    private async Task OpenOutputAsync(CancellationTokenSource cancellation)
-    {
-        var runtime = Runtime;
-        IControllerOutput? output = null;
-        _notice = "Connecting the virtual controller…";
-        try
-        {
-            runtime.ReserveVirtualOutput();
-            output = await VirtualOutput.TryOpenAsync(cancellation.Token);
-            cancellation.Token.ThrowIfCancellationRequested();
-            ObjectDisposedException.ThrowIf(_disposed, this);
-            if (!output.IsAvailable) throw new InvalidOperationException(output.Status);
-            _notice = output.Status; runtime.Attach(output); output = null;
-        }
-        finally
-        {
-            output?.Dispose(); runtime.ReleaseVirtualOutputReservation();
-        }
+        _notice = "Connecting the controller…";
+        await Output.StartAsync();
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        _notice = "Controller output is connected.";
     }
 
     internal void StopOutput()
     {
         _packOperation?.Cancel();
-        _outputStart?.Cancel(); _runtime()?.StopOutput(stopScripts: true);
+        Output.Stop();
         _notice = "Controller output stopped.";
     }
 
-    internal Task WaitForOutputAsync() => _outputTask ?? Task.CompletedTask;
+    internal Task WaitForOutputAsync() => Output.Pending;
     private StudioRuntime Runtime => _runtime() ?? throw new InvalidOperationException("The controller engine is not available.");
     private GamePackDefinition FindPack(string key) => _packs.FirstOrDefault(pack => pack.Manifest.Id + "@" + pack.Manifest.Version == key)
         ?? throw new InvalidOperationException("Choose an installed game pack.");
@@ -854,7 +827,7 @@ internal sealed class DesktopControllerService : IDesktopModule, IMarketplaceIns
     public void Dispose()
     {
         if (_disposed) return;
-        _disposed = true; _lifetime.Cancel(); _outputStart?.Cancel(); _packOperation?.Cancel(); _lifetime.Dispose();
+        _disposed = true; _lifetime.Cancel(); Output.Stop(); _packOperation?.Cancel(); _lifetime.Dispose();
         // Runs on the thread pool, so a pending change finishes first without needing this thread.
         // The record on disk covers a change that takes longer.
         Task.Run(async () => { await _hiding.ConfigureAwait(false); ChangeIsolation(_isolation.Release); }).Wait(TimeSpan.FromSeconds(3));

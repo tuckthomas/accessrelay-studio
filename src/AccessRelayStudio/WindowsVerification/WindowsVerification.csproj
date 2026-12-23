@@ -35,6 +35,7 @@
     <Compile Include="RuntimeTestDevices.cs" />
     <Compile Include="InputLifetimeChecks.cs" />
     <Compile Include="SdlGamepadChecks.cs" />
+    <Compile Include="OutputRouteChecks.cs" />
     <Compile Include="FocusFrameObserver.cs" />
     <Compile Include="PlayerFrameObserver.cs" />
     <Compile Include="RuntimeShotTrainerChecks.cs" />

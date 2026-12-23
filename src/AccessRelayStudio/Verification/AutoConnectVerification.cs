@@ -20,12 +20,6 @@ internal static class AutoConnectVerification
         Equal(true, Tick(lost, 0)); Equal(false, Tick(lost, 250, connected: false, running: true));
         Equal(false, Tick(lost, 9_000, connected: false, running: true)); Equal(false, Tick(lost, 9_250, running: true));
 
-        // Each Xbox session is a new destination.
-        var xbox = new ControllerAutoConnect();
-        Equal(false, Tick(xbox, 0, destination: false)); Equal(true, Tick(xbox, 250));
-        Equal(false, Tick(xbox, 500, running: true)); Equal(false, Tick(xbox, 750));
-        Equal(false, Tick(xbox, 1000, destination: false)); Equal(true, Tick(xbox, 1250));
-
         // Turning the option on applies from the next connection. Recording postpones it.
         var later = new ControllerAutoConnect();
         Equal(false, Tick(later, 0, enabled: false)); Equal(false, Tick(later, 250));
@@ -45,7 +39,7 @@ internal static class AutoConnectVerification
     }
 
     private static bool Tick(ControllerAutoConnect policy, long now, bool enabled = true, bool connected = true,
-        bool destination = true, bool running = false, bool blocked = false) =>
-        policy.Observe(enabled, connected, destination, running, blocked, now);
+        bool running = false, bool blocked = false) =>
+        policy.Observe(enabled, connected, running, blocked, now);
     private static void Equal<T>(T expected, T actual) { if (!EqualityComparer<T>.Default.Equals(expected, actual)) throw new Exception($"Expected {expected}; got {actual}."); }
 }

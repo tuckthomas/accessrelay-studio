@@ -140,7 +140,7 @@ if (args is ["--direct-stream"])
     return;
 }
 
-if (args is ["--input-lifetime"]) { InputLifetimeChecks.Run(); SdlGamepadChecks.Run(); return; }
+if (args is ["--input-lifetime"]) { InputLifetimeChecks.Run(); SdlGamepadChecks.Run(); await OutputRouteChecks.RunAsync(); return; }
 if (args is ["--idle-wake"]) { RuntimeAccessibilityChecks.CheckIdleWake(); return; }
 if (args is ["--shot-trainer"]) { RuntimeShotTrainerChecks.Run(); return; }
 if (args is ["--profile-save-checks"]) { ProfileSaveChecks.Run(); return; }
