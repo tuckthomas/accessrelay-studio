@@ -50,6 +50,16 @@ internal static partial class PhysicalGamepadInventory
         return new(devices.ToArray(), virtualIds);
     }
 
+    // Windows gives every device built into the PC this container.
+    private static readonly Guid InternalDevices = new("00000000-0000-0000-FFFF-FFFFFFFFFFFF");
+
+    /// <summary>Every present USB and HID device that belongs to the same physical controller.</summary>
+    internal static string[] FindInstances(Guid container) =>
+        container == Guid.Empty || container == InternalDevices ? [] : GetPresentDeviceIds()
+            .Where(id => (id.StartsWith(@"HID\", StringComparison.OrdinalIgnoreCase) || id.StartsWith(@"USB\", StringComparison.OrdinalIgnoreCase))
+                && !IsVirtualNode(id) && TryGetContainerId(id, out var owner) && owner == container)
+            .ToArray();
+
     internal static bool TryGetContainerId(string instance, out Guid container)
     {
         container = Guid.Empty;

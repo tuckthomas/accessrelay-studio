@@ -28,6 +28,9 @@ public readonly record struct ControllerSample(
     public string CompanionDeviceId { get; init; } = "";
     public ControllerState NavigationState { get; init; }
     public bool NavigationConnected { get; init; }
+    /// <summary>The Windows device container of the selected controller, or empty when it is ambiguous.</summary>
+    public Guid Container { get; init; }
+    public Guid CompanionContainer { get; init; }
 }
 
 /// <summary>Reads standardized physical Windows gamepads and Elite paddles, either directly
@@ -48,6 +51,7 @@ public sealed class EliteInputMonitor : IControllerInput
     private readonly RawHidGamepadInput _rawHid = new();
     private Gamepad? _gamepad;
     private ControllerDevice? _device;
+    private Guid _container;
     private IReadOnlyList<ControllerDevice> _devices = Array.Empty<ControllerDevice>();
     private sealed record Selection(string Id, bool Exact);
     private Selection? _selection;
@@ -125,7 +129,7 @@ public sealed class EliteInputMonitor : IControllerInput
         }
 
         ControllerState state = default;
-        bool directPaddles = _paddles is not null && _device is { IsElite: true } && _background.SupportsPaddles;
+        bool directPaddles = _paddles is not null && _device is not null && _background.SupportsPaddles;
         var heldDirect = PaddleButtons.None;
         if (_gamepad is not null)
         {
@@ -179,7 +183,7 @@ public sealed class EliteInputMonitor : IControllerInput
             _device?.Id ?? string.Empty,
             directPaddles || (supportsKeypad && paddles.IsPresent),
             supportsKeypad && paddles.IsPresent ? paddles.Source : directPaddles ? "Read directly from the controller"
-                : supportsKeypad ? paddles.Source : "Connect a single Elite Series 2 to use its paddles",
+                : supportsKeypad ? paddles.Source : "This controller does not report paddles",
             heldPaddles,
             previousVersion == _connectionVersion ? pressedPaddles : PaddleButtons.None,
             _connectionVersion)
@@ -187,6 +191,7 @@ public sealed class EliteInputMonitor : IControllerInput
             Device = _device,
             Devices = _devices,
             PrimaryConnected = connected, NavigationState = navigationState, NavigationConnected = connected,
+            Container = connected ? _container : Guid.Empty,
             SupportsBackgroundInput = _background.IsBound || _rawHid.IsBound
         };
     }
@@ -283,6 +288,7 @@ public sealed class EliteInputMonitor : IControllerInput
             if (selected.Device is { } device)
             {
                 SetController(selected.Gamepad, device, $"{device.Name} · {device.Transport} · {device.VendorId:X4}:{device.ProductId:X4}");
+                _container = selected.UniqueIdentity ? ContainerOf(new(device.VendorId, device.ProductId)) : Guid.Empty;
                 RefreshBackgroundBinding(device, selected.UniqueIdentity,
                     refreshTopology && windowsGamepads.Any(candidate => candidate.Id == device.Id));
             }
@@ -315,15 +321,17 @@ public sealed class EliteInputMonitor : IControllerInput
             var hardware = new HardwareId(device.VendorId, device.ProductId);
             if (refreshTopology || !_rawHid.IsBound)
             {
-                var container = _inventory.Physical.Where(p => p.Hardware == hardware).Select(p => p.Container).Distinct().FirstOrDefault();
-                _rawHid.Bind(container);
+                _rawHid.Bind(ContainerOf(hardware));
             }
             if (refreshTopology || !_background.IsBound || _rawHid.IsBound)
                 _background.Refresh(hardware, _rawHid.IsBound, _rawHid.TryRead(out _), now,
-                    wantsPaddles: _paddles is not null && device.IsElite);
+                    wantsPaddles: _paddles is not null);
             _nextBackgroundBind = now + (_background.WaitingForReport ? Stopwatch.Frequency / 4 : Stopwatch.Frequency);
         }
     }
+
+    private Guid ContainerOf(HardwareId hardware) =>
+        _inventory.Physical.Where(device => device.Hardware == hardware).Select(device => device.Container).FirstOrDefault();
 
     private bool IsReserved(HardwareId hardware) =>
         IsReserved(hardware, Volatile.Read(ref _outputActive) != 0);

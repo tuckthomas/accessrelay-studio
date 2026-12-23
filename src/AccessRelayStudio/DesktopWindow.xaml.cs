@@ -99,7 +99,7 @@ public sealed partial class DesktopWindow : Window
         _statusTimer = DispatcherQueue.CreateTimer(); _statusTimer.Interval = TimeSpan.FromMilliseconds(250);
         _statusTimer.Tick += (_, _) => PublishStatus();
         _autoConnectTimer = DispatcherQueue.CreateTimer(); _autoConnectTimer.Interval = TimeSpan.FromMilliseconds(250);
-        _autoConnectTimer.Tick += async (_, _) => await AutoConnectControllerAsync();
+        _autoConnectTimer.Tick += async (_, _) => { _controller?.UpdateHiding(); await AutoConnectControllerAsync(); };
         _autoConnectTimer.Start();
         DesktopRoot.Loaded += DesktopLoaded;
         DesktopReport.Click += async (_, _) => await ReviewFailureAsync();

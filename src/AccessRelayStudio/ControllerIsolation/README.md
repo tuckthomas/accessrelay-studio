@@ -5,6 +5,21 @@ the physical controller's direct path to Remote Play. This requires verification
 in the destination application; installation and configuration alone are insufficient.
 The signed upstream installer and license are bundled in `Package/`.
 
+## In Studio
+
+**Hide it from other apps while started**, on the Controller page, hides whichever
+controller Studio is using, by cable or Bluetooth. It is off by default and needs the
+HidHide driver. Hiding starts with controller output and ends when output stops or
+Studio closes. Studio records its additions in `hidden-controller.restore` in the
+profile folder and removes only those, so the next start undoes a crashed session.
+If Studio stops receiving the controller within ten seconds of hiding it, the
+controller is shown again. A program that opened the controller earlier can keep
+reading it until the controller reconnects.
+
+The script below remains for manual inspection of one wired Elite Series 2.
+
+## Manual setup
+
 Install the client tools into this project's `ControllerIsolation/HidHide/`
 directory. This is a project-local client installation, not a portable driver:
 Windows still registers a system filter driver. Installation requires Windows

@@ -21,6 +21,7 @@ public sealed class ProfileStore
     private const string FeedbackFile = "accessibility-feedback.json";
     private const string CoPilotFile = "co-pilot-input.json";
     private const string AutoConnectFile = "controller-auto-connect.json";
+    private const string HideControllerFile = "controller-hide-original.json";
     private const string ImportedFile = "earlier-profiles-imported.txt";
     private sealed record ProfileDocument(int Version, StudioProfile Profile);
 
@@ -119,17 +120,22 @@ public sealed class ProfileStore
         WriteAtomically(Path.Combine(DirectoryPath, CoPilotFile), stream => JsonSerializer.Serialize(stream, settings, Format));
     }
 
-    internal bool LoadAutoConnect()
+    internal bool LoadAutoConnect() => LoadFlag(AutoConnectFile);
+    internal void SaveAutoConnect(bool enabled) => SaveFlag(AutoConnectFile, enabled);
+    internal bool LoadHideController() => LoadFlag(HideControllerFile);
+    internal void SaveHideController(bool enabled) => SaveFlag(HideControllerFile, enabled);
+
+    private bool LoadFlag(string name)
     {
         try
         {
-            using var stream = File.Open(Path.Combine(DirectoryPath, AutoConnectFile), FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+            using var stream = File.Open(Path.Combine(DirectoryPath, name), FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
             return stream.Length <= 16 && JsonSerializer.Deserialize<bool>(stream);
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException) { return false; }
     }
-    internal void SaveAutoConnect(bool enabled) =>
-        WriteAtomically(Path.Combine(DirectoryPath, AutoConnectFile), stream => JsonSerializer.Serialize(stream, enabled));
+    private void SaveFlag(string name, bool enabled) =>
+        WriteAtomically(Path.Combine(DirectoryPath, name), stream => JsonSerializer.Serialize(stream, enabled));
 
     public Guid? LoadSelectedId()
     {

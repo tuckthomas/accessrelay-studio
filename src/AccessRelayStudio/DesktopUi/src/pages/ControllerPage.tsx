@@ -74,6 +74,7 @@ export function ControllerPage({ state, status, command }: PageProps) {
     />
     {error && <Notice tone="danger">{error}</Notice>}
     {!error && live.autoConnectError && <Notice tone="warning">{live.autoConnectError}</Notice>}
+    {!error && live.hideControllerError && <Notice tone="warning">{live.hideControllerError}</Notice>}
 
     <div className="controller-topline">
       <div className="controller-device">
@@ -94,6 +95,11 @@ export function ControllerPage({ state, status, command }: PageProps) {
         <Checkbox checked={!!state.autoConnect} disabled={busy === 'autoConnectSet'}
           onChange={event => perform('autoConnectSet', { enabled: event.target.checked })} />
         Start automatically when connected
+      </label>
+      <label className="check-row" title={state.canHideController ? undefined : 'Requires the HidHide driver'}>
+        <Checkbox checked={!!state.hideController} disabled={busy === 'hideControllerSet' || (!state.canHideController && !state.hideController)}
+          onChange={event => perform('hideControllerSet', { enabled: event.target.checked })} />
+        Hide it from other apps while started
       </label>
       <div className="split-divider" />
       {live.outputActive && (

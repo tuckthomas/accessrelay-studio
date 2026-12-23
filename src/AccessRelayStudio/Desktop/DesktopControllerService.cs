@@ -2,6 +2,7 @@ using System.Collections.Immutable;
 using System.Text.Json;
 using AccessRelayStudio.Audio;
 using AccessRelayStudio.Core;
+using AccessRelayStudio.Input;
 using AccessRelayStudio.Output;
 using Microsoft.UI;
 using Microsoft.Windows.Storage.Pickers;
@@ -24,6 +25,11 @@ internal sealed class DesktopControllerService : IDesktopModule, IMarketplaceIns
     private readonly ControllerAutoConnect _arrivals = new();
     private bool _autoConnect;
     private string? _autoConnectError;
+    private readonly ControllerIsolationPolicy _hidingPolicy = new();
+    private readonly ControllerIsolation _isolation;
+    private bool _hideController;
+    private string? _hideError;
+    private Task _hiding = Task.CompletedTask;
     private CancellationTokenSource? _outputStart;
     private readonly CancellationTokenSource _lifetime = new();
     private Task? _outputTask;
@@ -193,6 +199,10 @@ internal sealed class DesktopControllerService : IDesktopModule, IMarketplaceIns
         _feedbackSettings = _store.LoadFeedbackSettings();
         _coPilotSettings = _store.LoadCoPilotSettings();
         _autoConnect = _store.LoadAutoConnect();
+        _hideController = _store.LoadHideController();
+        _isolation = new(new HidHideDriver(), () => HidHideDriver.KernelPath(Environment.ProcessPath!), Path.Combine(_store.DirectoryPath, "hidden-controller.restore"));
+        // Undo a session that ended without cleaning up.
+        if (_isolation.NeedsRestore) _hiding = Task.Run(() => ChangeIsolation(_isolation.Release));
         ApplyInventory(inventory);
         try
         {
@@ -238,7 +248,7 @@ internal sealed class DesktopControllerService : IDesktopModule, IMarketplaceIns
                 training = script.Training?.Summary(script.Source) })
         },
         devices = _runtime()?.Latest?.Input.Devices ?? [], selectedDeviceId = _runtime()?.Latest?.Input.DeviceId,
-        autoConnect = _autoConnect, deadzone = _deadzone, feedback = _feedbackSettings,
+        autoConnect = _autoConnect, hideController = _hideController, canHideController = HidHideDriver.IsInstalled, deadzone = _deadzone, feedback = _feedbackSettings,
         coPilot = _coPilotSettings with { Enabled = _runtime()?.CoPilotSettings.Enabled == true },
         gamePacks = _packs.Where(pack => pack.Manifest.TrainingAdapter == "none" && string.IsNullOrEmpty(pack.Manifest.GameId)).Select(pack => new { key = pack.Manifest.Id + "@" + pack.Manifest.Version, manifest = pack.Manifest,
             pack.ManifestSha256, models = pack.Manifest.Assets.Where(asset => asset.Kind == GamePackAssetKind.VisionManifest).Select(asset => asset.Path) }),
@@ -271,7 +281,7 @@ internal sealed class DesktopControllerService : IDesktopModule, IMarketplaceIns
             devices = sample?.Input.Devices ?? [], selectedDeviceId = sample?.Input.DeviceId,
             input = sample?.Input.State ?? default, output = sample?.Output ?? default,
             outputActive = runtime?.HasOutput == true, scriptsEnabled = runtime?.ScriptsEnabled == true,
-            isStarting = _outputTask is { IsCompleted: false }, autoConnectError = _autoConnectError, outputStatus = sample?.OutputStatus ?? "Controller output is off.",
+            isStarting = _outputTask is { IsCompleted: false }, autoConnectError = _autoConnectError, hideControllerError = HideError, outputStatus = sample?.OutputStatus ?? "Controller output is off.",
             macro = sample?.Macro, meanPollMs = dashboard ? null : sample?.MeanPollMs,
             p95PollMs = dashboard ? null : sample?.P95PollMs, p99PollMs = dashboard ? null : sample?.P99PollMs,
             paddles = sample?.Input.HeldPaddles ?? PaddleButtons.None, paddlePulse = sample?.PaddlePulse ?? 0,
@@ -488,6 +498,11 @@ internal sealed class DesktopControllerService : IDesktopModule, IMarketplaceIns
                 _store.SaveAutoConnect(args.Flag("enabled")); _autoConnect = args.Flag("enabled"); _autoConnectError = null;
                 _notice = _autoConnect ? "The controller starts by itself the next time it connects." : "The controller starts only when you choose Start controller.";
                 break;
+            case "hideControllerSet":
+                if (args.Flag("enabled") && !HidHideDriver.IsInstalled) throw new InvalidOperationException("Install HidHide to hide the controller from other apps.");
+                _store.SaveHideController(args.Flag("enabled")); _hideController = args.Flag("enabled"); _hideError = null;
+                _notice = _hideController ? "Studio hides the original controller from other apps while the controller is started." : "Other apps can use the original controller.";
+                break;
             case "outputStart": await StartOutputAsync(); break;
             case "outputStop": StopOutput(); break;
             case "stopAll": await _stopAll(); break;
@@ -687,6 +702,40 @@ internal sealed class DesktopControllerService : IDesktopModule, IMarketplaceIns
             runtime.IsVisionTrainingRecording || runtime.Recording.IsRecording, Environment.TickCount64);
     }
 
+    private string? HideError => _hidingPolicy.LostInput
+        ? "Studio stopped receiving the controller after hiding it, so it is visible to other apps again." : _hideError;
+
+    /// <summary>Hides or shows the physical controller to match controller output. Called regularly from the window thread.</summary>
+    internal void UpdateHiding()
+    {
+        if (_disposed || !_hiding.IsCompleted) return;
+        var input = _runtime()?.Latest?.Input;
+        Guid[] containers = input is null ? [] : [.. new[] { input.Value.Container, input.Value.CompanionContainer }.Where(id => id != Guid.Empty)];
+        string? controller = input is { IsConnected: true } connected ? $"{connected.ConnectionVersion}|{string.Join('|', containers)}" : null;
+        switch (_hidingPolicy.Observe(_hideController, _runtime()?.HasOutput == true, controller, Environment.TickCount64))
+        {
+            case IsolationStep.Hide:
+                _hideError = null;
+                _hiding = HideAsync(containers);
+                break;
+            case IsolationStep.Release:
+                _hiding = Task.Run(() => ChangeIsolation(_isolation.Release));
+                break;
+        }
+    }
+
+    private async Task HideAsync(Guid[] containers)
+    {
+        if (!await Task.Run(() => ChangeIsolation(() => _isolation.Hide([.. containers.SelectMany(PhysicalGamepadInventory.FindInstances)]))))
+            _hidingPolicy.Failed();
+    }
+
+    private bool ChangeIsolation(Action change)
+    {
+        try { change(); return true; }
+        catch (Exception error) { _hideError = "The original controller could not be hidden or shown: " + error.Message; return false; }
+    }
+
     internal async Task AutoStartAsync()
     {
         _autoConnectError = null;
@@ -802,5 +851,12 @@ internal sealed class DesktopControllerService : IDesktopModule, IMarketplaceIns
     private static string SplitLabel(string value) => System.Text.RegularExpressions.Regex.Replace(value, "(?<=[a-z])(?=[A-Z])", " ");
     public void SetVisible(bool visible) { }
     public DesktopMedia? ReadMedia(string path) => null;
-    public void Dispose() { _disposed = true; _lifetime.Cancel(); _outputStart?.Cancel(); _packOperation?.Cancel(); _lifetime.Dispose(); }
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true; _lifetime.Cancel(); _outputStart?.Cancel(); _packOperation?.Cancel(); _lifetime.Dispose();
+        // Runs on the thread pool, so a pending change finishes first without needing this thread.
+        // The record on disk covers a change that takes longer.
+        Task.Run(async () => { await _hiding.ConfigureAwait(false); ChangeIsolation(_isolation.Release); }).Wait(TimeSpan.FromSeconds(3));
+    }
 }

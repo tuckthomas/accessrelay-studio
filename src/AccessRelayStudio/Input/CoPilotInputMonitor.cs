@@ -88,6 +88,7 @@ internal sealed class CoPilotInputMonitor(EliteInputMonitor primary, Func<GameIn
                 Source = _source,
                 DeviceId = settings.PrimaryDeviceId, Device = first.Device ?? second.Device, Devices = _devices,
                 PrimaryConnected = first.IsConnected, CompanionConnected = second.IsConnected, CompanionDeviceId = settings.CompanionDeviceId,
+                CompanionContainer = second.Container,
                 NavigationState = first.NavigationState, NavigationConnected = first.IsConnected,
                 SupportsBackgroundInput = (!first.IsConnected || first.SupportsBackgroundInput) && (!second.IsConnected || second.SupportsBackgroundInput)
             };

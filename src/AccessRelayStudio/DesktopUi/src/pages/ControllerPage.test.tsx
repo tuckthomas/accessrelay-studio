@@ -157,6 +157,15 @@ describe('controller workflows', () => {
     fireEvent.click(screen.getByLabelText(label));
     await waitFor(() => expect(command).toHaveBeenLastCalledWith('autoConnectSet', { enabled: false }));
   });
+  it('offers to hide the original controller only when HidHide is installed, and explains a failure', async () => {
+    const state = setup(), command = vi.fn().mockResolvedValue(null), label = 'Hide it from other apps while started';
+    const { rerender } = render(<ControllerPage state={state} status={state.status} command={command} />);
+    expect((screen.getByLabelText(label) as HTMLInputElement).disabled).toBe(true);
+    rerender(<ControllerPage state={{ ...state, canHideController: true }} status={{ ...state.status, hideControllerError: 'HidHide is in use.' }} command={command} />);
+    fireEvent.click(screen.getByLabelText(label));
+    await waitFor(() => expect(command.mock.calls).toEqual([['hideControllerSet', { enabled: true }]]));
+    expect(screen.getByText('HidHide is in use.')).toBeTruthy();
+  });
   it('saves the selected mapping using the native command shape', async () => {
     const state = setup(), command = vi.fn().mockResolvedValue(null);
     render(<ControllerPage state={state} status={{ ...state.status, connected: true }} command={command} />);
