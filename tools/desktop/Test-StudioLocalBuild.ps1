@@ -74,6 +74,36 @@ try {
     Assert-StudioInterface $stage $entries
     Write-Host 'Verified that stale entry-page references fail.'
 
+    & {
+        # Studio can report an exit while Windows still lists it and holds its files.
+        $studio = [pscustomobject]@{ Windows = [Collections.ArrayList]@(2, 1); HasExited = $false; Closed = [Diagnostics.Stopwatch]::new() }
+        $studio | Add-Member ScriptProperty MainWindowHandle { if ($this.Windows.Count) { [IntPtr]$this.Windows[0] } else { [IntPtr]::Zero } }
+        $studio | Add-Member ScriptMethod Refresh {}
+        $studio | Add-Member ScriptMethod CloseMainWindow {
+            $this.Windows.RemoveAt(0)
+            if (!$this.Windows.Count) { $this.HasExited = $true; $this.Closed.Start() }
+            $true
+        }
+        $studio | Add-Member ScriptMethod WaitForExit { param($ms) Start-Sleep -Milliseconds 50; $this.Closed.ElapsedMilliseconds -ge 600 }
+        if (!(Close-StudioApp $studio 10000) -or $studio.Closed.ElapsedMilliseconds -lt 600) { throw 'Studio was treated as closed too early.' }
+
+        $probe = @{ Clock = [Diagnostics.Stopwatch]::StartNew(); Opened = 0 }
+        function Get-StudioProcesses {
+            if ($probe.Clock.ElapsedMilliseconds -lt 600) { [pscustomobject]@{ Id = 1; MainWindowHandle = [IntPtr]::Zero; Responding = $true } }
+            elseif ($probe.Opened) { [pscustomobject]@{ Id = 2; MainWindowHandle = [IntPtr]1; Responding = $true } }
+        }
+        function Open-InstalledStudio { $probe.Opened++ }
+        Start-InstalledStudio $install
+        if ($probe.Opened -ne 1) { throw "Studio opened $($probe.Opened) times." }
+    }
+    $held = Join-Path $root 'held.exe'
+    Set-Content -LiteralPath $held 'held'
+    $busy = [IO.File]::Open($held, 'Open', 'ReadWrite', 'None')
+    try { Assert-Rejected { Lock-StudioHost $held 300 } 'used by another process|being used' }
+    finally { $busy.Dispose() }
+    (Lock-StudioHost $held 300).Dispose()
+    Write-Host 'Verified closing both windows, waiting for a full exit and reopening once.'
+
     $library = Join-Path $install 'App.dll'
     $extra = Join-Path $install 'Added.dll'
     [void][IO.Directory]::CreateDirectory((Join-Path $install 'DesktopUi/assets'))

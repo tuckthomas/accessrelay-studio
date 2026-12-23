@@ -252,19 +252,27 @@ function Get-StudioProcesses([string]$Install) {
     }
 }
 
-function Start-InstalledStudio([string]$Install) {
-    if (!(Get-StudioProcesses $Install)) {
-        $launch = Join-Path $Install 'AccessRelayStudio.exe'
-        $pin = Join-Path ([Environment]::GetFolderPath('ApplicationData')) 'Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar\AccessRelay Studio.lnk'
-        if ([IO.File]::Exists($pin)) {
-            $link = (New-Object -ComObject WScript.Shell).CreateShortcut($pin)
-            if (!$link.Arguments -and $link.TargetPath -and (Resolve-StudioPath $link.TargetPath) -eq $launch) { $launch = $pin }
-        }
-        Start-Process -FilePath $launch -WorkingDirectory $Install -WindowStyle Normal
+function Open-InstalledStudio([string]$Install) {
+    $launch = Join-Path $Install 'AccessRelayStudio.exe'
+    $pin = Join-Path ([Environment]::GetFolderPath('ApplicationData')) 'Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar\AccessRelay Studio.lnk'
+    if ([IO.File]::Exists($pin)) {
+        $link = (New-Object -ComObject WScript.Shell).CreateShortcut($pin)
+        if (!$link.Arguments -and $link.TargetPath -and (Resolve-StudioPath $link.TargetPath) -eq $launch) { $launch = $pin }
     }
+    Start-Process -FilePath $launch -WorkingDirectory $Install -WindowStyle Normal
+}
+
+function Start-InstalledStudio([string]$Install) {
+    $launched = $false
     $timer = [Diagnostics.Stopwatch]::StartNew()
     do {
         $opened = @(Get-StudioProcesses $Install)
+        # The old process can stay listed while Windows finishes closing it. Open Studio once it is gone.
+        if (!$opened.Count -and !$launched) {
+            Open-InstalledStudio $Install
+            $launched = $true
+            $timer.Restart()
+        }
         if ($opened.Count -eq 1 -and $opened[0].MainWindowHandle -ne [IntPtr]::Zero -and $opened[0].Responding) {
             Write-Host "Reopened the enrolled Studio installation (PID $($opened[0].Id))."
             return
@@ -280,13 +288,25 @@ function Close-StudioApp($App, [int]$TimeoutMs = 30000) {
     $asked = [Collections.Generic.HashSet[IntPtr]]::new()
     $timer = [Diagnostics.Stopwatch]::StartNew()
     do {
+        # HasExited can turn true before Windows releases the program files. Only WaitForExit is final.
+        if ($App.WaitForExit(500)) { return $true }
         $App.Refresh()
-        if ($App.HasExited) { return $true }
         $window = $App.MainWindowHandle
         if ($window -ne [IntPtr]::Zero -and $asked.Add($window)) { [void]$App.CloseMainWindow() }
-        if ($App.WaitForExit(500)) { return $true }
     } while ($timer.ElapsedMilliseconds -lt $TimeoutMs)
-    $false
+    $App.WaitForExit(500)
+}
+
+function Lock-StudioHost([string]$Path, [int]$TimeoutMs = 15000) {
+    # Windows or a virus scanner can hold the program briefly after Studio exits.
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    while ($true) {
+        try { return [IO.File]::Open($Path, 'Open', 'ReadWrite', 'None') }
+        catch [IO.IOException] {
+            if (($_.Exception.HResult -band 0xffff) -ne 32 -or $timer.ElapsedMilliseconds -ge $TimeoutMs) { throw }
+        }
+        Start-Sleep -Milliseconds 250
+    }
 }
 
 function Confirm-StudioRestart([string]$Pipe, [int]$ProcessId) {
@@ -315,6 +335,7 @@ function Install-StudioPayload([string]$Install, [string]$Stage, [string]$Work, 
         if ((Get-StudioFileHash $pending) -cne $Payload.Files[$name]) { throw "Staged file changed. Check $name." }
     }
     $restart = $false
+    $installed = $false
     $undo = [Collections.Generic.Stack[object]]::new()
     $lease = $null
     try {
@@ -333,7 +354,7 @@ function Install-StudioPayload([string]$Install, [string]$Stage, [string]$Work, 
                 }
                 $restart = $true
             }
-            $lease = [IO.File]::Open((Join-Path $Install 'AccessRelayStudio.exe'), 'Open', 'ReadWrite', 'None')
+            $lease = Lock-StudioHost (Join-Path $Install 'AccessRelayStudio.exe')
             foreach ($name in $names) {
                 $dest = Get-StudioAppPath $Install $name
                 $pending = Join-Path $Work "new\$name"
@@ -355,6 +376,7 @@ function Install-StudioPayload([string]$Install, [string]$Stage, [string]$Work, 
             $lease.Dispose()
         }
         & $Verify
+        $installed = $true
     } catch {
         if ($lease) { $lease.Dispose() }
         $failed = $false
@@ -375,6 +397,13 @@ function Install-StudioPayload([string]$Install, [string]$Stage, [string]$Work, 
         throw
     } finally {
         if ($lease) { $lease.Dispose() }
-        if ($restart) { Start-InstalledStudio $Install }
+        if ($restart) {
+            try { Start-InstalledStudio $Install }
+            catch {
+                # A reopening error must not replace the reason the install failed.
+                if ($installed) { throw }
+                Write-Warning $_.Exception.Message
+            }
+        }
     }
 }
