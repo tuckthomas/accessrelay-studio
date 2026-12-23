@@ -17,6 +17,8 @@
     <Compile Include="../AccessRelayStudio/WindowsVerification/LocalAudioCues.cs" Condition="'$(StudioPlaybackFixture)' == 'true'" Link="Verification/LocalAudioCues.cs" />
     <Compile Include="../AccessRelayStudio/Vision/*.cs" Link="Vision/%(Filename)%(Extension)" />
     <EmbeddedResource Include="../AccessRelayStudio/Vision/DiagnosticReview.html" LogicalName="VisionDiagnosticReview.html" />
+    <None Include="../AccessRelayStudio/Input/SDL/SDL3.dll" Link="SDL3.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Include="../AccessRelayStudio/Input/SDL/SDL3-LICENSE.txt" Link="Assets/SDL3-LICENSE.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <PackageReference Include="Microsoft.ML.OnnxRuntime.Managed" Version="1.31.1" />
     <PackageReference Include="NAudio.Wasapi" Version="2.2.1" />
     <PackageReference Include="System.Speech" Version="10.0.0" />

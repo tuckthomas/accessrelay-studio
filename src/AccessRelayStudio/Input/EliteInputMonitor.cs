@@ -50,8 +50,11 @@ public sealed class EliteInputMonitor : IControllerInput
     private bool _probeGameInput;
     private readonly RawHidGamepadInput _rawHid = new();
     private Gamepad? _gamepad;
+    private SdlGamepads.SdlGamepad? _sdl;
+    private readonly SdlControllerFilter _sdlFilter = new();
     private ControllerDevice? _device;
     private Guid _container;
+    private bool _sdlPaddles;
     private IReadOnlyList<ControllerDevice> _devices = Array.Empty<ControllerDevice>();
     private sealed record Selection(string Id, bool Exact);
     private Selection? _selection;
@@ -96,8 +99,10 @@ public sealed class EliteInputMonitor : IControllerInput
 
     public Action<double>? CreateVibrationSink(long connectionVersion)
     {
+        if (Volatile.Read(ref _connectionVersion) != connectionVersion) return null;
+        if (Volatile.Read(ref _sdl) is { } sdl) return sdl.Rumble;
         var target = Volatile.Read(ref _gamepad);
-        if (target is null || Volatile.Read(ref _connectionVersion) != connectionVersion) return null;
+        if (target is null) return null;
         return strength => target.Vibration = new GamepadVibration { LeftMotor = strength, RightMotor = strength * .5 };
     }
 
@@ -147,6 +152,16 @@ public sealed class EliteInputMonitor : IControllerInput
                 RequestScan();
             }
         }
+        else if (_sdl is { } sdl)
+        {
+            if (sdl.TryRead(out state, out heldDirect))
+                directPaddles = _paddles is not null && _sdlPaddles;
+            else
+            {
+                SetController(null, null, "Physical controller disconnected");
+                RequestScan();
+            }
+        }
 
         if (_device is { } selected && IsReserved(new(selected.VendorId, selected.ProductId)))
         {
@@ -163,7 +178,7 @@ public sealed class EliteInputMonitor : IControllerInput
                 _connectionVersion++;
         }
 
-        bool connected = _gamepad is not null;
+        bool connected = _gamepad is not null || _sdl is not null;
         if (!connected || previousVersion != _connectionVersion)
         {
             _paddleSource.Reset();
@@ -172,7 +187,9 @@ public sealed class EliteInputMonitor : IControllerInput
         var (heldPaddles, pressedPaddles) = _paddleSource.Sample(connected ? heldDirect : PaddleButtons.None,
             connected && supportsKeypad ? paddles.Held : PaddleButtons.None,
             connected && supportsKeypad ? paddles.Pressed : PaddleButtons.None);
-        bool guidePressed = connected && TryReadPhysicalGuidePressed();
+        bool guidePressed = (state.Buttons & GuideButtonBit) != 0 || (_gamepad is not null && TryReadPhysicalGuidePressed());
+        // Guide drives Studio's own navigation and is never passed on from the physical controller.
+        state = state with { Buttons = (ushort)(state.Buttons & ~GuideButtonBit) };
         ControllerState navigationState = guidePressed
             ? state with { Buttons = (ushort)(state.Buttons | GuideButtonBit) }
             : state;
@@ -192,7 +209,7 @@ public sealed class EliteInputMonitor : IControllerInput
             Devices = _devices,
             PrimaryConnected = connected, NavigationState = navigationState, NavigationConnected = connected,
             Container = connected ? _container : Guid.Empty,
-            SupportsBackgroundInput = _background.IsBound || _rawHid.IsBound
+            SupportsBackgroundInput = _sdl is not null || _background.IsBound || _rawHid.IsBound
         };
     }
 
@@ -230,7 +247,7 @@ public sealed class EliteInputMonitor : IControllerInput
                 _inventory = PhysicalGamepadInventory.Find(requested);
             }
 
-            var verified = new List<(ControllerDevice Device, Gamepad Gamepad, bool UniqueIdentity)>();
+            var verified = new List<(ControllerDevice Device, Gamepad? Gamepad, bool UniqueIdentity)>();
             foreach (var group in windowsGamepads.GroupBy(device => device.Hardware))
             {
                 var physical = _inventory.Physical.Where(device => device.Hardware == group.Key).ToArray();
@@ -269,6 +286,10 @@ public sealed class EliteInputMonitor : IControllerInput
                 }
             }
 
+            var recognized = _sdlFilter.Update(SdlGamepads.List(), windowsGamepads.Select(candidate => candidate.Hardware), now);
+            foreach (var pad in recognized)
+                verified.Add((pad.Device, null, true));
+
             verified = verified.OrderByDescending(candidate => candidate.Device.SupportsEliteKeypad)
                 .ThenBy(candidate => candidate.Device.Name, StringComparer.CurrentCultureIgnoreCase)
                 .ThenBy(candidate => candidate.Device.Id, StringComparer.Ordinal).ToList();
@@ -285,9 +306,23 @@ public sealed class EliteInputMonitor : IControllerInput
             var selected = verified.FirstOrDefault(candidate => candidate.Device.Id == wantedId);
             if (selected.Device is null && selectedId is null)
                 selected = verified.FirstOrDefault();
-            if (selected.Device is { } device)
+            if (selected.Device is { } recognizedDevice && recognized.FirstOrDefault(pad => pad.Device == recognizedDevice) is { } match)
             {
-                SetController(selected.Gamepad, device, $"{device.Name} · {device.Transport} · {device.VendorId:X4}:{device.ProductId:X4}");
+                if (_sdl is null || _device != recognizedDevice)
+                {
+                    // SDL may already have the pad open for the previous connection.
+                    SetController(null, null, "Opening controller");
+                    var opened = SdlGamepads.Open(match.Instance);
+                    if (opened is null) return;
+                    SetController(null, recognizedDevice, Describe(recognizedDevice));
+                    _sdlPaddles = opened.HasPaddles;
+                    Volatile.Write(ref _sdl, opened);
+                }
+                _container = match.Container;
+            }
+            else if (selected.Device is { } device)
+            {
+                SetController(selected.Gamepad, device, Describe(device));
                 _container = selected.UniqueIdentity ? ContainerOf(new(device.VendorId, device.ProductId)) : Guid.Empty;
                 RefreshBackgroundBinding(device, selected.UniqueIdentity,
                     refreshTopology && windowsGamepads.Any(candidate => candidate.Id == device.Id));
@@ -295,8 +330,8 @@ public sealed class EliteInputMonitor : IControllerInput
             else
                 SetController(null, null, selectedId is not null ? "Selected controller is disconnected or unavailable" :
                     windowsGamepads.Length > 0 ? "Windows reported a gamepad with unverified or virtual hardware identity" :
-                    rawControllers.Length > 0 ? "Windows reported a controller without a standard gamepad layout" :
-                    "Connect a Windows-compatible gamepad by USB or Bluetooth");
+                    rawControllers.Length > 0 ? "This controller's layout is not recognized" :
+                    "Connect a controller by USB or Bluetooth");
         }
         catch (COMException)
         {
@@ -355,8 +390,17 @@ public sealed class EliteInputMonitor : IControllerInput
             new(raw.HardwareVendorId, raw.HardwareProductId), raw.IsWireless, gamepad);
     }
 
+    private static string Describe(ControllerDevice device) =>
+        $"{device.Name} · {device.Transport} · {device.VendorId:X4}:{device.ProductId:X4}";
+
     private void SetController(Gamepad? controller, ControllerDevice? device, string source)
     {
+        // Only the scan opens an SDL pad, right after this call.
+        if (_sdl is { } previous)
+        {
+            Volatile.Write(ref _sdl, null);
+            previous.Dispose();
+        }
         if (device != _device)
         {
             _connectionVersion++;
@@ -408,7 +452,11 @@ public sealed class EliteInputMonitor : IControllerInput
 
     internal void EndPolling(List<Action>? releases = null)
     {
-        if (_ownsBackground) _background.EndPolling(releases);
+        if (_ownsBackground)
+        {
+            _background.EndPolling(releases);
+            SdlGamepads.Stop();
+        }
     }
 
     void IControllerInput.EndPolling() => EndPolling();
@@ -423,6 +471,7 @@ public sealed class EliteInputMonitor : IControllerInput
         RawGameController.RawGameControllerRemoved -= OnControllerChanged;
         lock (_deviceChanged) _deviceChanged.Dispose();
         EndPolling();
+        _sdl?.Dispose();
         _rawHid.Dispose();
         _paddles?.Dispose();
     }

@@ -5,6 +5,7 @@
     <SupportedOSPlatformVersion>10.0.19041.0</SupportedOSPlatformVersion>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
   </PropertyGroup>
   <ItemGroup>
@@ -33,6 +34,7 @@
     <Compile Include="RuntimeAccessibilityChecks.cs" />
     <Compile Include="RuntimeTestDevices.cs" />
     <Compile Include="InputLifetimeChecks.cs" />
+    <Compile Include="SdlGamepadChecks.cs" />
     <Compile Include="FocusFrameObserver.cs" />
     <Compile Include="PlayerFrameObserver.cs" />
     <Compile Include="RuntimeShotTrainerChecks.cs" />

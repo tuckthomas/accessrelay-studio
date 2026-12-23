@@ -17,6 +17,9 @@
 /src/AccessRelayStudio/ControllerIsolation/**/*.sys binary
 /src/AccessRelayStudio/ControllerIsolation/**/*.cat binary
 
+# Keep the official SDL release byte-for-byte.
+/src/AccessRelayStudio/Input/SDL/* binary
+
 # Preserve the pnpm patch and the reproducible Three.js build on Windows.
 /src/AccessRelayStudio/Viewer/patches/*.patch text eol=lf
 /src/AccessRelayStudio/Viewer/viewer.bundle.js text eol=lf linguist-generated

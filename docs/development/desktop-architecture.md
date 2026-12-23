@@ -86,6 +86,11 @@ without interpolation.
 The disconnected input worker
 releases its 4 ms timer only when there are no devices or active operations.
 A device-change notification wakes it immediately, with a 100 ms fallback.
+`SdlGamepads` recognizes controllers that Windows does not offer as a standard
+gamepad, such as PlayStation and Nintendo Switch pads, with the bundled SDL 3
+library and its layout list. Windows' own reader takes priority, and Xbox
+hardware never goes through SDL. A pad waits one second before it is offered so
+that Windows can list it first. The primary reader stops SDL when polling ends.
 Attached devices, output, recording, navigation and co-pilot retain active
 sampling. The polling thread creates the GameInput fallback only when the
 selected pad lacks usable raw input, and beside HID when the

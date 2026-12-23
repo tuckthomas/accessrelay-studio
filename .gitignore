@@ -53,5 +53,6 @@ AccessRelay.VirtualMicUsbId.txt
 !/src/AccessRelayStudio/ControllerIsolation/Package/HidHide_1.5.230_x64.exe
 !/src/AccessRelayStudio/ControllerIsolation/HidHide/**/*.exe
 !/src/AccessRelayStudio/ControllerIsolation/HidHide/**/*.dll
+!/src/AccessRelayStudio/Input/SDL/SDL3.dll
 !/src/AccessRelayStudio/ControllerIsolation/HidHide/x64/HidHide/*.sys
 !/src/AccessRelayStudio/ControllerIsolation/HidHide/x64/HidHide/*.cat

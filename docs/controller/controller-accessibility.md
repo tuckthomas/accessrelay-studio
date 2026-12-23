@@ -14,6 +14,18 @@ It works with every controller Studio can read, by cable and by Bluetooth. If th
 controller you chose in the list is away, Studio uses the one that is connected. If
 several others are connected, choose one in the list.
 
+## Supported controllers
+
+Studio recognizes Xbox, PlayStation, Nintendo Switch and most other USB and
+Bluetooth gamepads without the maker's app. Buttons map by position, so the
+bottom face button is always A. Back paddles are read directly when the
+controller reports them.
+
+**Hide it from other apps while started** stops games from reading the original
+controller as well as Studio's output. It is off by default and needs the HidHide
+driver. An app that was already open can keep reading the original until the
+controller reconnects.
+
 ## Nonvisual feedback
 
 In **Controller → Accessibility → Nonvisual feedback**, enable audio cues,

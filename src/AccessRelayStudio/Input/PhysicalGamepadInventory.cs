@@ -60,6 +60,27 @@ internal static partial class PhysicalGamepadInventory
                 && !IsVirtualNode(id) && TryGetContainerId(id, out var owner) && owner == container)
             .ToArray();
 
+    /// <summary>Finds the physical device behind a device interface path. Virtual devices are refused.</summary>
+    internal static bool TryDescribe(string path, out Guid container, out string transport)
+    {
+        container = Guid.Empty;
+        transport = "";
+        string instance = InstanceId(path);
+        if (instance.Length == 0 || IsVirtualNode(instance) || CM_Locate_DevNodeW(out uint node, instance, 0) != Success
+            || PhysicalTransport(node, out _) is not { } bus)
+            return false;
+        transport = bus;
+        return TryGetContainerId(instance, out container);
+    }
+
+    /// <summary>Turns \\?\HID#VID_054C#7#{class} into HID\VID_054C\7.</summary>
+    internal static string InstanceId(string path)
+    {
+        if (!path.StartsWith(@"\\?\", StringComparison.Ordinal)) return "";
+        int end = path.LastIndexOf("#{", StringComparison.Ordinal);
+        return end < 4 ? "" : path[4..end].Replace('#', '\\');
+    }
+
     internal static bool TryGetContainerId(string instance, out Guid container)
     {
         container = Guid.Empty;
