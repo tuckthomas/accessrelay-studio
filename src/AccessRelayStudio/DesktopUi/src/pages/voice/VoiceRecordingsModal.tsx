@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { VoiceLinkForm, type VoiceLinks } from './VoiceLinkForm';
 import { Badge, Button, Checkbox, Disclosure, EmptyState, Field, Icon, Input, Meter, Modal, Notice, SelectableCard, Toggle, useUnsavedChanges } from '../../ui';
 
 interface Piece { id: number; recording: number; startMs: number; durationMs: number; speaker: number; clarity: number }
@@ -15,11 +16,12 @@ export const speechTime = (ms: number) => ms < 60_000 ? `${(ms / 1000).toFixed(m
 const total = (pieces: Piece[]) => pieces.reduce((sum, piece) => sum + piece.durationMs, 0);
 const clearest = (pieces: Piece[]) => pieces.reduce((best, piece) => piece.clarity > best.clarity ? piece : best);
 
-export function VoiceRecordingsModal({ open, onClose, onSaved, dataset, status, error, busy, blocked, run, onCancel }: {
+export function VoiceRecordingsModal({ open, onClose, onSaved, dataset, links, status, error, busy, blocked, run, onCancel }: {
   open: boolean;
   onClose: () => void;
   onSaved: () => void;
   dataset: VoiceDataset;
+  links?: VoiceLinks;
   status: any;
   error: string;
   busy: string;
@@ -57,6 +59,8 @@ export function VoiceRecordingsModal({ open, onClose, onSaved, dataset, status, 
   const toggle = (list: number[], value: number) => list.includes(value) ? list.filter(item => item !== value) : [...list, value];
   const needsDownload = !detectionInstalled && !singleSpeaker;
 
+  const linkForm = links && <VoiceLinkForm action="datasetLink" links={links} busy={busy} blocked={blocked} run={run} />;
+
   async function save() {
     const saved = await run('datasetSave', { name, pieces: kept.map(piece => piece.id), keepTraining });
     if (saved) { setName(''); onSaved(); }
@@ -83,7 +87,7 @@ export function VoiceRecordingsModal({ open, onClose, onSaved, dataset, status, 
     {error && <Notice tone="danger">{error}</Notice>}
     {status.datasetError && <Notice tone="danger">{status.datasetError}</Notice>}
     {status.busy && <Notice title={status.message} announce={false}><Button variant="ghost" onClick={onCancel}>Cancel</Button></Notice>}
-    {!recordings.length ? (
+    {!recordings.length ? <>
       <EmptyState
         icon="audio"
         title="Add one or more recordings"
@@ -92,7 +96,8 @@ export function VoiceRecordingsModal({ open, onClose, onSaved, dataset, status, 
           <Icon name="plus" size={17} />Add recordings
         </Button>}
       />
-    ) : (
+      {linkForm}
+    </> : (
       <div className="voice-editor-content">
         <section className="voice-dataset-section" aria-label="Recordings">
           <div className="voice-dataset-heading">
@@ -112,6 +117,7 @@ export function VoiceRecordingsModal({ open, onClose, onSaved, dataset, status, 
               </Button>
             </li>)}
           </ul>
+          {linkForm}
         </section>
 
         {!pieces && <>

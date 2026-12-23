@@ -44,9 +44,12 @@ internal sealed partial class DesktopVoiceService
                 await AddRecordingsAsync(chosen);
                 return null;
             case "datasetRemove":
-                if (_recordings.RemoveAll(item => item.Id == args.Id()) > 0) ResetPieces();
+                if (_recordings.FirstOrDefault(item => item.Id == args.Id()) is { } removed)
+                {
+                    _recordings.Remove(removed); ResetPieces(); _youTube.Discard(removed.Path);
+                }
                 return null;
-            case "datasetClear": _recordings.Clear(); ResetPieces(); return null;
+            case "datasetClear": ClearRecordings(); return null;
             case "datasetInstall":
                 await RunAsync("download", "Downloading speaker detection…", token => _detection.InstallAsync(DownloadHttp,
                     percent => _message = $"Downloading speaker detection… {percent}%", token));
@@ -68,7 +71,7 @@ internal sealed partial class DesktopVoiceService
                 _datasetPreview?.Pause();
                 var saved = await RunAsync("save", "Splicing the chosen speech…", token =>
                     Task.Run(() => _profiles.CreateFromPieces(name, paths, selected, keepTraining, token), token));
-                SelectSaved(saved); _recordings.Clear(); ResetPieces();
+                SelectSaved(saved); ClearRecordings();
                 _message = $"Saved {saved.Name} ({saved.Duration.TotalSeconds:0.0} seconds of reference speech)."; return new { saved.Id };
             default: throw new InvalidOperationException("This voice command is not supported.");
         }
@@ -76,7 +79,7 @@ internal sealed partial class DesktopVoiceService
 
     private SpeechPiece[] Pieces => _pieces ?? throw new InvalidOperationException("Find the speakers first.");
 
-    private async Task AddRecordingsAsync(string[] paths)
+    private async Task AddRecordingsAsync(string[] paths, string? title = null)
     {
         string[] added = [.. paths.Where(path => !_recordings.Any(item => item.Path.Equals(path, StringComparison.OrdinalIgnoreCase)))];
         if (added.Length == 0) return;
@@ -84,7 +87,7 @@ internal sealed partial class DesktopVoiceService
         var read = await RunAsync("analysis", "Reading the recordings…", token => Task.Run(() => added.Select(path =>
         {
             token.ThrowIfCancellationRequested();
-            string name = Path.GetFileName(path);
+            string name = title ?? Path.GetFileName(path);
             double length;
             try { length = VoiceProfiles.ReadDuration(path).TotalMilliseconds; }
             catch (InvalidDataException error) { throw new InvalidDataException($"{name}: {error.Message}", error); }
@@ -121,6 +124,13 @@ internal sealed partial class DesktopVoiceService
             throw new InvalidDataException("No clean speech was found. Try recordings with less background sound, or with one person talking at a time.");
         _pieces = pieces;
         _message = "Choose whose voice you want.";
+    }
+
+    private void ClearRecordings()
+    {
+        string[] paths = [.. _recordings.Select(item => item.Path)];
+        _recordings.Clear(); ResetPieces();
+        foreach (string path in paths) _youTube.Discard(path);
     }
 
     private void ResetPieces() { _datasetPreview?.Dispose(); _datasetPreview = null; _datasetPiece = null; _pieces = null; }

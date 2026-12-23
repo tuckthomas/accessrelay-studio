@@ -163,6 +163,14 @@ jobs:
           })
           dotnet run --project $checks -c Release --no-build -- --voice-dataset-worker ./artifacts/Run/SpeakerHost/AccessRelay.SpeakerHost.exe `
             "$env:RUNNER_TEMP/speaker-models" "$env:RUNNER_TEMP/speaker-voices" @speech
+      - name: Check YouTube links, the audio format and the real downloader
+        shell: pwsh
+        run: |
+          dotnet run --project ./src/AccessRelayStudio/Verification/Verification.csproj -c Release --no-build -- --youtube-audio
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          dotnet run --project ./src/AccessRelayStudio/WindowsVerification/WindowsVerification.csproj -c Release --no-build -- --youtube-audio
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          dotnet run --project ./src/AccessRelayStudio/Verification/Verification.csproj -c Release --no-build -- --youtube-audio-live "$env:RUNNER_TEMP/youtube"
       - name: Check native helpers
         run: cargo test --locked --manifest-path ./src/AccessRelayStudio/Audio/VirtualMicHost/Cargo.toml
       - name: Package the tested main build

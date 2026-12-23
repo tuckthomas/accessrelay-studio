@@ -2,7 +2,7 @@
 
 Go to **Voice → Your voices → Build from recordings**.
 
-1. **Add recordings.** Use up to 50 audio files or downloaded videos, up to 60 minutes in total.
+1. **Add recordings.** Use up to 50 audio files, downloaded videos or [YouTube links](youtube-links.md), up to 60 minutes in total.
 2. **Find speakers.** The first use downloads the 36 MB detection models. Studio then tells voices apart across all the recordings, so the same person keeps one entry. If only one person talks, turn on **Only one person talks in these recordings**. That needs no download.
 3. **Pick a person.** Play each speaker to check. Choose two entries if one person was heard as two.
 4. **Save.** Studio splices the clearest speech into a reference of up to 30 seconds. Open **Choose the pieces yourself** to leave pieces out.

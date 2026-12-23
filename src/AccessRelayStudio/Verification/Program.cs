@@ -48,6 +48,9 @@ if (args is ["--marketplace", var marketplaceOutput])
 }
 
 
+if (args is ["--ignore-config", ..]) { YouTubeAudioVerification.ActAsTool(args); return; }
+if (args is ["--youtube-audio"]) { YouTubeAudioVerification.Run(); return; }
+if (args is ["--youtube-audio-live", var youTubeRoot]) { await YouTubeAudioVerification.RunLiveAsync(youTubeRoot); return; }
 if (args is ["--audio-models"]) { AudioModelVerification.Run(); Console.WriteLine("SUCCESS AI model downloads."); return; }
 if (args is ["--audio-models-live", var modelRoot, var modelListing]) { await AudioModelVerification.RunLiveAsync(modelRoot, modelListing); return; }
 

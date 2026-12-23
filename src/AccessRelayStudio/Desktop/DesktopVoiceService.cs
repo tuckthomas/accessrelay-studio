@@ -113,6 +113,7 @@ internal sealed partial class DesktopVoiceService : IDesktopModule
             hasCleaned = HasCleanedSelection, useCleaned = _useCleaned
         },
         dataset = DatasetState(),
+        links = LinkState(),
         status = GetStatus()
     };
     }
@@ -348,6 +349,7 @@ internal sealed partial class DesktopVoiceService : IDesktopModule
                         savedPath, TimeSpan.FromMilliseconds(_startMs - savedOffset), TimeSpan.FromMilliseconds(_endMs - savedOffset), token));
                     SelectSaved(saved); _message = $"Saved {saved.Name} ({saved.Duration.TotalSeconds:0.000} seconds)."; return new { saved.Id };
                 case "clipClear": RequireIdle(); ClearClip(); _message = "Reference editor cleared."; return null;
+                case "linkInstall" or "clipLink" or "datasetLink": return await LinkAsync(action, args);
                 case var dataset when dataset.StartsWith("dataset", StringComparison.Ordinal): return await DatasetAsync(dataset, args);
                 default: throw new InvalidOperationException("This voice command is not supported.");
             }
@@ -556,13 +558,14 @@ internal sealed partial class DesktopVoiceService : IDesktopModule
     {
         var preview = _clipPreview;
         var cleaned = _cleaned;
+        string? source = _source;
         // Detach/reset first so repeated cleanup remains safe even if a native device
         // or temporary-file cleanup reports an error.
         _clipPreview = null; _cleaned = null;
         _source = null; _waveform = null; _clipName = _clipId = "";
         _startMs = _endMs = _cleanedStartMs = _cleanedEndMs = 0; _useCleaned = false;
         try { preview?.Dispose(); }
-        finally { cleaned?.Dispose(); }
+        finally { cleaned?.Dispose(); _youTube.Discard(source); }
     }
     private static string ValidName(string name)
     {
@@ -611,7 +614,7 @@ internal sealed partial class DesktopVoiceService : IDesktopModule
         try { _operation?.Cancel(); }
         finally
         {
-            try { _datasetPreview?.Dispose(); ClearClip(); }
+            try { ClearRecordings(); ClearClip(); }
             finally { _session.Dispose(); }
         }
     }
