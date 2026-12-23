@@ -80,7 +80,7 @@ export function InputResponse({ state, status, command }: PageProps) {
         </div>
       </Card>
 
-      <Card title="Elite paddle check" description="Check the keypad paddle signals from a wired Elite controller.">
+      <Card title="Elite paddle check" description="Check that Studio sees each paddle on an Elite controller.">
         {probe ? (
           <div className="stack">
             <div>
@@ -94,10 +94,10 @@ export function InputResponse({ state, status, command }: PageProps) {
           </div>
         ) : (
           <div className="stack">
-            <p className="subtle">Select the controller's PC Profile and disconnect virtual output before checking the four paddles.</p>
+            <p className="subtle">Use the controller's default profile, with no profile lights on. If the paddles aren't seen, use a USB cable and a profile that maps them to the number pad.</p>
             <div className="card-footer-bar">
               <span className="saved-note">
-                {status.outputActive ? 'Stop controller output first' : !status.supportsEliteKeypad ? 'Requires wired Elite controller' : 'Ready to check'}
+                {status.outputActive ? 'Stop controller output first' : !status.supportsEliteKeypad ? 'Requires Elite controller paddles' : 'Ready to check'}
               </span>
               <Button disabled={!status.supportsEliteKeypad || status.outputActive} onClick={() => {
                 setProbeStep(0); probePulse.current = status.paddlePulse; setProbe(true); setMessage(''); setError('');

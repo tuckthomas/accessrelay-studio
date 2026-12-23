@@ -30,7 +30,8 @@ public readonly record struct ControllerSample(
     public bool NavigationConnected { get; init; }
 }
 
-/// <summary>Reads standardized physical Windows gamepads and the optional wired Elite keypad.</summary>
+/// <summary>Reads standardized physical Windows gamepads and Elite paddles, either directly
+/// from the controller or through the wired Xbox Accessories keypad.</summary>
 /// <remarks>Construct and dispose on the HWND thread. Poll from one engine thread.</remarks>
 public sealed class EliteInputMonitor : IControllerInput
 {
@@ -40,6 +41,7 @@ public sealed class EliteInputMonitor : IControllerInput
     private const ushort GuideButtonBit = 0x0400;
     private static readonly XInputGetStateExDelegate? ReadXInputEx = LoadXInputEx();
     private readonly RawPaddleInput? _paddles;
+    private readonly PaddleSourceSelector _paddleSource = new();
     private readonly GameInputFallback _background;
     private readonly bool _ownsBackground;
     private bool _probeGameInput;
@@ -114,13 +116,17 @@ public sealed class EliteInputMonitor : IControllerInput
         }
 
         ControllerState state = default;
+        bool directPaddles = _paddles is not null && _device is { IsElite: true } && _background.SupportsPaddles;
+        var heldDirect = PaddleButtons.None;
         if (_gamepad is not null)
         {
             try
             {
-                state = _rawHid.TryRead(out var hidState) ? hidState
-                    : ConvertReading(_background.TryRead(out var reading)
-                        ? reading : _gamepad.GetCurrentReading());
+                bool hasHid = _rawHid.TryRead(out var hidState);
+                GamepadReading reading = default;
+                bool hasBackground = (!hasHid || directPaddles) && _background.TryRead(out reading);
+                state = hasHid ? hidState : ConvertReading(hasBackground ? reading : _gamepad.GetCurrentReading());
+                if (hasBackground && directPaddles) heldDirect = _background.Paddles;
             }
             catch (COMException)
             {
@@ -145,6 +151,14 @@ public sealed class EliteInputMonitor : IControllerInput
         }
 
         bool connected = _gamepad is not null;
+        if (!connected || previousVersion != _connectionVersion)
+        {
+            _paddleSource.Reset();
+            directPaddles &= connected;
+        }
+        var (heldPaddles, pressedPaddles) = _paddleSource.Sample(connected ? heldDirect : PaddleButtons.None,
+            connected && supportsKeypad ? paddles.Held : PaddleButtons.None,
+            connected && supportsKeypad ? paddles.Pressed : PaddleButtons.None);
         bool guidePressed = connected && TryReadPhysicalGuidePressed();
         ControllerState navigationState = guidePressed
             ? state with { Buttons = (ushort)(state.Buttons | GuideButtonBit) }
@@ -154,10 +168,11 @@ public sealed class EliteInputMonitor : IControllerInput
             state,
             _source,
             _device?.Id ?? string.Empty,
-            supportsKeypad && paddles.IsPresent,
-            supportsKeypad ? paddles.Source : "The Xbox Accessories keypad is available for a single wired Elite Series 2",
-            connected && supportsKeypad ? paddles.Held : PaddleButtons.None,
-            connected && supportsKeypad && previousVersion == _connectionVersion ? paddles.Pressed : PaddleButtons.None,
+            directPaddles || (supportsKeypad && paddles.IsPresent),
+            supportsKeypad && paddles.IsPresent ? paddles.Source : directPaddles ? "Read directly from the controller"
+                : supportsKeypad ? paddles.Source : "Connect a single Elite Series 2 to use its paddles",
+            heldPaddles,
+            previousVersion == _connectionVersion ? pressedPaddles : PaddleButtons.None,
             _connectionVersion)
         {
             Device = _device,
@@ -284,7 +299,8 @@ public sealed class EliteInputMonitor : IControllerInput
                 _rawHid.Bind(container);
             }
             if (refreshTopology || !_background.IsBound || _rawHid.IsBound)
-                _background.Refresh(hardware, _rawHid.IsBound, _rawHid.TryRead(out _), now);
+                _background.Refresh(hardware, _rawHid.IsBound, _rawHid.TryRead(out _), now,
+                    wantsPaddles: _paddles is not null && device.IsElite);
             _nextBackgroundBind = now + (_background.WaitingForReport ? Stopwatch.Frequency / 4 : Stopwatch.Frequency);
         }
     }

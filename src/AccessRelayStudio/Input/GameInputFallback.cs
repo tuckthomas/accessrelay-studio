@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using AccessRelayStudio.Core;
 using Windows.Gaming.Input;
 
 namespace AccessRelayStudio.Input;
@@ -8,6 +9,11 @@ internal interface IGameInputReader : IDisposable
     bool IsBound { get; }
     void Bind(HardwareId? hardware);
     bool TryRead(out GamepadReading reading);
+    /// <summary>The runtime can report paddles, whether or not the bound device has any.</summary>
+    bool CanReportPaddles => false;
+    bool SupportsPaddles => false;
+    /// <summary>Paddles held in the last successful read.</summary>
+    PaddleButtons Paddles => PaddleButtons.None;
     void DisposeForExit(List<Action> releases) => Dispose();
 }
 
@@ -20,13 +26,20 @@ internal sealed class GameInputFallback(Func<IGameInputReader?>? create = null) 
     private bool _attempted, _disposed;
     public bool IsBound => _reader?.IsBound == true;
     public bool WaitingForReport => _waitingSince.HasValue;
+    public bool SupportsPaddles => _reader?.SupportsPaddles == true;
+    public PaddleButtons Paddles => _reader?.Paddles ?? PaddleButtons.None;
 
-    public void Refresh(HardwareId identity, bool hidOpen, bool hasReport, long now)
+    public void Refresh(HardwareId identity, bool hidOpen, bool hasReport, long now, bool wantsPaddles = false)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         if (hasReport)
         {
-            Reset();
+            // HID supplies the sticks and buttons but has no paddles. Keep a single
+            // GameInput binding for those, and don't rebind it on every scan.
+            _waitingSince = null;
+            if (wantsPaddles) EnsureCreated();
+            if (!wantsPaddles || _reader?.CanReportPaddles != true) Reset();
+            else if (!_reader.IsBound) _reader.Bind(identity);
             return;
         }
 

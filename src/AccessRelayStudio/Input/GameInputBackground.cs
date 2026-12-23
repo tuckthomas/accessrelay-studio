@@ -13,6 +13,9 @@ internal sealed class GameInputBackground : IGameInputReader
     private const uint BlockingEnumeration = 2;
     private const uint DefaultFocusPolicy = 0;
     private const ulong CallbackWaitUs = 1_000_000;
+    private const uint PaddleLeft1 = 0x04000000, PaddleLeft2 = 0x08000000;
+    private const uint PaddleRight1 = 0x10000000, PaddleRight2 = 0x20000000;
+    private const int GamepadInfoCapacity = 256; // GameInputGamepadInfo v4 is 116 bytes.
     private static readonly Guid GameInputV0 = new("11BE2A7E-4254-445A-9C09-FFC40F006918");
     private static readonly Guid GameInputV4 = new("F2DAAE4C-4D21-4250-8953-4F791E6279AB");
 
@@ -112,8 +115,15 @@ internal sealed class GameInputBackground : IGameInputReader
 
     public bool IsBound => _device != 0 && (_redistDevices is null || _redistDevices.IsSelected(_redistDevice!));
 
+    // Only the redistributable API from v3 on names the paddles.
+    public bool CanReportPaddles => _redistDevices is not null;
+    public bool SupportsPaddles { get; private set; }
+    public PaddleButtons Paddles { get; private set; }
+
     public void Bind(HardwareId? hardware)
     {
+        SupportsPaddles = false;
+        Paddles = PaddleButtons.None;
         Release(_device);
         _device = 0;
         _deviceStatus = null;
@@ -125,6 +135,7 @@ internal sealed class GameInputBackground : IGameInputReader
         {
             _redistDevice = _redistDevices.AcquireUnique(identity);
             _device = _redistDevice?.Pointer ?? 0;
+            SupportsPaddles = _device != 0 && HasPaddles(_device);
             return;
         }
 
@@ -148,6 +159,7 @@ internal sealed class GameInputBackground : IGameInputReader
     public bool TryRead(out GamepadReading reading)
     {
         reading = default;
+        Paddles = PaddleButtons.None;
         if (_input == 0)
             return false;
 
@@ -170,6 +182,8 @@ internal sealed class GameInputBackground : IGameInputReader
             if (!_gamepadState!(sample, out var state))
                 return false;
 
+            if (SupportsPaddles)
+                Paddles = ConvertPaddles(state.Buttons);
             reading = new GamepadReading
             {
                 Timestamp = _timestamp!(sample), Buttons = (GamepadButtons)state.Buttons,
@@ -180,6 +194,23 @@ internal sealed class GameInputBackground : IGameInputReader
             return true;
         }
         finally { Release(sample); }
+    }
+
+    internal static PaddleButtons ConvertPaddles(uint buttons) =>
+        ((buttons & PaddleLeft1) != 0 ? PaddleButtons.SmallLeft : 0)
+        | ((buttons & PaddleRight1) != 0 ? PaddleButtons.SmallRight : 0)
+        | ((buttons & PaddleLeft2) != 0 ? PaddleButtons.LargeLeft : 0)
+        | ((buttons & PaddleRight2) != 0 ? PaddleButtons.LargeRight : 0);
+
+    private static bool HasPaddles(nint device)
+    {
+        nint info = Marshal.AllocHGlobal(GamepadInfoCapacity);
+        try
+        {
+            // supportedLayout is the first field.
+            return Method<GamepadInfo>(device, 32)(device, info) && ConvertPaddles((uint)Marshal.ReadInt32(info)) != 0;
+        }
+        finally { Marshal.FreeHGlobal(info); }
     }
 
     public void Dispose() => DisposeForExit(null);
@@ -445,6 +476,10 @@ internal sealed class GameInputBackground : IGameInputReader
     [UnmanagedFunctionPointer(CallingConvention.Winapi)]
     [return: MarshalAs(UnmanagedType.U1)]
     private delegate bool IsDeviceConnected(nint device);
+
+    [UnmanagedFunctionPointer(CallingConvention.Winapi)]
+    [return: MarshalAs(UnmanagedType.U1)]
+    private delegate bool GamepadInfo(nint device, nint info);
 
     [UnmanagedFunctionPointer(CallingConvention.Winapi)]
     private delegate nint DeviceInfo(nint device);

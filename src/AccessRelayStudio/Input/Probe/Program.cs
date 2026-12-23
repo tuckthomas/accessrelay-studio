@@ -137,7 +137,7 @@ try
     else if (args.Length != 0) throw new ArgumentException("Usage: EliteInputProbe [--inventory-json|--background-backends-json|--lifecycle-json new-report.json]");
     Console.WriteLine($"Physical gamepad selected: {sample.IsConnected} · {sample.Source}");
     Console.WriteLine($"Verified selectable gamepads: {sample.Devices.Count}");
-    Console.WriteLine($"Controller keyboard found: {sample.IsPaddleInterfacePresent} · {sample.PaddleSource}");
+    Console.WriteLine($"Paddles available: {sample.IsPaddleInterfacePresent} · {sample.PaddleSource}");
     foreach (var raw in RawGameController.RawGameControllers)
         Console.WriteLine($"WGI: {raw.DisplayName} {raw.HardwareVendorId:X4}:{raw.HardwareProductId:X4}");
     Console.WriteLine($"Raw keyboard devices: {RawPaddleInput.ReadDeviceList().Count(device => device.Type == 1)}");
@@ -196,7 +196,7 @@ try
     var inventory = PhysicalGamepadInventory.Find(presentUsbIdentities);
     Console.WriteLine($"Read-only Configuration Manager matched {inventory.Physical.Length} physical USB/Bluetooth device identities.");
 
-    if (sample.IsPaddleInterfacePresent)
+    if (RawPaddleInput.IsControllerKeyboard(sample.PaddleSource))
     {
         using var input = new RawPaddleInput(hwnd);
         var keyboard = RawPaddleInput.ReadDeviceList().Single(device =>

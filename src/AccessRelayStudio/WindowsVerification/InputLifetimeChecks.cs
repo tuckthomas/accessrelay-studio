@@ -12,13 +12,15 @@ internal static class InputLifetimeChecks
     public static void Run()
     {
         TestSelection();
+        TestPaddleBinding();
+        TestPaddleSource();
         for (int i = 0; i < 5; i++)
         {
             TestShutdown(initializing: false, failRelease: false);
             TestShutdown(initializing: true, failRelease: false);
         }
         TestShutdown(initializing: false, failRelease: true);
-        Console.WriteLine("PASS lazy fallback, HID reports, missing APIs, identity replacement, 10 repeated asynchronous shutdowns, release failure and output neutrality");
+        Console.WriteLine("PASS lazy fallback, HID reports, paddle binding and source selection, missing APIs, identity replacement, 10 repeated asynchronous shutdowns, release failure and output neutrality");
     }
 
     private static void TestSelection()
@@ -51,6 +53,45 @@ internal static class InputLifetimeChecks
         using var unavailable = new GameInputFallback(() => { missing++; return null; });
         for (int i = 0; i < 3; i++) unavailable.Refresh(First, false, false, i);
         Check(missing == 1 && !unavailable.TryRead(out _), "Unavailable API retried every scan");
+    }
+
+    private static void TestPaddleBinding()
+    {
+        var reader = new Reader { CanReportPaddles = true };
+        using var slot = new GameInputFallback(() => reader);
+        for (int i = 0; i < 3; i++) slot.Refresh(First, true, true, i, wantsPaddles: true);
+        Check(reader.Identity == First && reader.Binds == 1, "Valid HID dropped or repeated the paddle binding");
+        slot.Refresh(First, true, true, 4);
+        Check(!slot.IsBound, "A controller without paddles kept GameInput bound");
+
+        int created = 0;
+        var inbox = new Reader();
+        using var unsupported = new GameInputFallback(() => { created++; return inbox; });
+        for (int i = 0; i < 3; i++) unsupported.Refresh(First, true, true, i, wantsPaddles: true);
+        Check(created == 1 && !unsupported.IsBound, "A runtime without paddles was bound beside valid HID");
+
+        Check(GameInputBackground.ConvertPaddles(0x04000000) == PaddleButtons.SmallLeft
+            && GameInputBackground.ConvertPaddles(0x10000000) == PaddleButtons.SmallRight
+            && GameInputBackground.ConvertPaddles(0x08000000) == PaddleButtons.LargeLeft
+            && GameInputBackground.ConvertPaddles(0x20000000) == PaddleButtons.LargeRight
+            && GameInputBackground.ConvertPaddles(0x03FFFFFF) == PaddleButtons.None, "Paddle bits misread");
+    }
+
+    private static void TestPaddleSource()
+    {
+        const PaddleButtons none = PaddleButtons.None, left = PaddleButtons.SmallLeft, right = PaddleButtons.LargeRight;
+        var source = new PaddleSourceSelector();
+        Check(source.Sample(left, none, none) == (left, left) && source.Sample(left, none, none) == (left, none)
+            && source.Sample(none, none, none) == (none, none), "Direct press did not give one edge");
+        Check(source.Sample(none, none, right) == (none, right), "Keypad tap between polls was lost");
+
+        source.Reset();
+        Check(source.Sample(left, none, none) == (left, left) && source.Sample(left, left, left) == (left, none)
+            && source.Sample(none, none, none) == (none, none), "One paddle reported twice started two presses");
+        Check(source.Sample(left, none, none) == (none, none) && source.Sample(left, right, right) == (right, right)
+            && source.Sample(none, none, none) == (none, none), "Direct paddle fired beside a different keypad mapping");
+        Check(source.Sample(left, none, none).Pressed == none && source.Sample(none, none, none).Held == none
+            && source.Sample(left, none, none) == (left, left), "Default profile did not take the paddles back");
     }
 
     private static void TestShutdown(bool initializing, bool failRelease)
@@ -90,9 +131,10 @@ internal static class InputLifetimeChecks
         private readonly int _owner = Environment.CurrentManagedThreadId;
         public HardwareId? Identity;
         public bool IsBound => Identity.HasValue;
-        public int Disposals;
+        public int Disposals, Binds;
+        public bool CanReportPaddles { get; init; }
         private void Owner() => Check(_owner == Environment.CurrentManagedThreadId && Disposals == 0, "Wrong thread or use after release");
-        public void Bind(HardwareId? hardware) { Owner(); Identity = hardware; }
+        public void Bind(HardwareId? hardware) { Owner(); Identity = hardware; if (hardware.HasValue) Binds++; }
         public bool TryRead(out GamepadReading reading) { Owner(); reading = default; return IsBound; }
         public void Dispose() { Owner(); Identity = null; Disposals++; }
     }

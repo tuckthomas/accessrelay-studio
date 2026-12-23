@@ -88,8 +88,11 @@ releases its 4 ms timer only when there are no devices or active operations.
 A device-change notification wakes it immediately, with a 100 ms fallback.
 Attached devices, output, recording, navigation and co-pilot retain active
 sampling. The polling thread creates the GameInput fallback only when the
-selected pad lacks usable raw input. A newly opened HID device gets 250 ms
-to supply a first report. A report or device change clears the binding.
+selected pad lacks usable raw input, or when it is an Elite controller, because
+HID reports carry no paddles. An Elite keeps that binding beside HID when the
+runtime can report paddles. The Xbox Accessories keypad remains the backup, and only
+one source is used for a press. A newly opened HID device gets 250 ms
+to supply a first report. Otherwise a report or device change clears the binding.
 A registered runtime stays with its polling owner through cleanup. After the
 user accepts a close, Studio stops controller output and cancels polling while
 the other services shut down. The window stays visible until Studio calls
