@@ -234,6 +234,7 @@ internal sealed class VoiceTraining
             foreach (string folder in Directory.EnumerateDirectories(Path.GetDirectoryName(_root)!, Path.GetFileName(_root) + RemovedSuffix + "*"))
                 DeleteFolder(new(folder));
         }
+        catch (DirectoryNotFoundException) { }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException) { Trace.TraceWarning("Old voice training files remain: {0}", error.Message); }
     }
 

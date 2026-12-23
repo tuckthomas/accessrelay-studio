@@ -14,7 +14,7 @@ Use your own voice or a voice you have permission to use. Recordings and trained
 ## Requirements
 
 - An NVIDIA graphics card with at least 6 GB of memory. RTX 50 cards are not supported yet, because the pinned PyTorch build has no code for them.
-- In a test on an RTX 2070, 11 minutes of speech took about 10 minutes for the standard 20 rounds and used 4.6 GB of graphics memory. **Train for longer** runs 60 rounds.
+- In a test on an RTX 2070, 11 minutes of speech took about 9 minutes for the standard 20 rounds and used about 4.4 GB of graphics memory. **Train for longer** runs 60 rounds.
 
 ## How it works
 

@@ -143,6 +143,6 @@ internal static class VoiceTrainingChecks
         finally { if (!process.HasExited) process.Kill(entireProcessTree: true); }
         await trainer.Remove();
         Check(!trainer.HasFiles && Directory.GetDirectories(root).Length == 1, "The training tools were not removed.");
-        Console.WriteLine("SUCCESS: real training setup, one training round, conversion and removal.");
+        Console.WriteLine("SUCCESS: real training setup, training, conversion and removal.");
     }
 }
