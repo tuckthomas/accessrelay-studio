@@ -234,7 +234,7 @@ internal sealed partial class DesktopVisionService
                 return;
             }
             if (HasPendingEdits?.Invoke() == true || (_plugin != match &&
-                (_session?.Status.Running == true || _runtime()?.VisionStatus.Armed == true || HasActiveTrainingRecording)))
+                (_session?.Status.Running == true || _runtime()?.VisionStatus.Armed == true || HasActiveClipRecording)))
             {
                 XboxRemoteConnection.Trace($"Xbox title {title.Id}: skipped while editing or running another plugin.");
                 return;
@@ -258,7 +258,9 @@ internal sealed partial class DesktopVisionService
     private VisionPlayerMenu? GetPlayerMenu()
     {
         if (_disposed || _plugin is not { } plugin) return null;
-        return plugin.DescribePlayerMenu(_settings, _runtime()?.VisionStatus.Armed == true);
+        if (plugin.DescribePlayerMenu(_settings, _runtime()?.VisionStatus.Armed == true) is not { } menu) return null;
+        return PlayerRecordingControls.Add(menu, CanRecordGame && !_gameRecordingStarting && _gameRecorder?.Status is not { IsRecording: false, IsFinished: false },
+            _gameRecorder?.Status.IsRecording == true, _session?.DiagnosticSnapshot?.IsRecording == true);
     }
 
     private Task<VisionPlayerMenu?> ApplyPlayerControlFromPlayerAsync(string controlId, System.Text.Json.JsonElement value)
@@ -268,7 +270,9 @@ internal sealed partial class DesktopVisionService
 
         async Task<VisionPlayerMenu?> ApplyAsync()
         {
-            await InvokeAsync("playerControlSet", System.Text.Json.JsonSerializer.SerializeToElement(new { controlId, value }));
+            if (controlId is PlayerRecordingControls.Game or PlayerRecordingControls.Diagnostics)
+                await SetPlayerRecordingAsync(controlId, value.ValueKind == System.Text.Json.JsonValueKind.True);
+            else await InvokeAsync("playerControlSet", System.Text.Json.JsonSerializer.SerializeToElement(new { controlId, value }));
             return GetPlayerMenu();
         }
     }

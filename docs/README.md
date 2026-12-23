@@ -38,6 +38,7 @@
 - [Capture, model validation and calibration](vision/vision-model-workflow.md)
 - [Model experiments](vision/vision-model-experiments.md)
 - [Training evidence](vision/vision-training-evidence-design.md)
+- [Game recordings](vision/game-recordings.md)
 - [Gameplay diagnostic recordings](vision/vision-diagnostic-recordings.md)
 - [Capture and inference architecture](vision/remote-play-vision-implementation-plan.md)
 - [Vision validation](vision/remote-play-vision-validation.md)

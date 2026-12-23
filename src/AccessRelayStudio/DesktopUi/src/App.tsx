@@ -490,7 +490,7 @@ export function App() {
     {error && <div className="toast"><Toast message={error} tone="danger" onDismiss={() => setError('')} /></div>}
     <DiscardDialog open={pendingPage !== null} onKeep={() => setPendingPage(null)} onDiscard={() => { if (pendingPage) applyPendingNavigation(pendingPage); setPendingPage(null); }} />
     <Modal open={closeRequested} onClose={() => { if (!closing) setCloseRequested(false); }} title="Close Studio and discard unsaved work?"
-      description="There are edits or controller recordings that have not been saved. Keep editing to save them before you close."
+      description="There is a running recording, or edits that have not been saved. Closing saves a game recording up to this point. Keep editing to save the rest before you close."
       footer={<><Button variant="danger" busy={closing} onClick={async () => { setClosing(true); try { await appCommand('close', { discard: true }); } catch { setClosing(false); } }}>Close and discard</Button>
         <Button variant="primary" disabled={closing} onClick={() => setCloseRequested(false)}>Keep editing</Button></>} />
   </div></AnnouncementContext.Provider></GamePluginProvider>;

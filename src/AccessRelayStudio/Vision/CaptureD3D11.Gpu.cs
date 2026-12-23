@@ -23,6 +23,32 @@ internal sealed partial class CaptureD3D11
         finally { Release(ref texture); Release(ref access); Release(ref surface); }
     }
 
+    // A texture the video encoder's color conversion can read.
+    internal nint CreateShared(int width, int height)
+    {
+        var description = new TextureDescription { Width = (uint)width, Height = (uint)height, MipLevels = 1, ArraySize = 1, Format = 87, SampleCount = 1,
+            BindFlags = 0x8 | 0x20 }; // SHADER_RESOURCE | RENDER_TARGET
+        Marshal.ThrowExceptionForHR(_createTexture!(_device, ref description, 0, out nint texture));
+        return texture;
+    }
+
+    internal bool CopyTo(Direct3D11CaptureFrame frame, nint destination, int width, int height)
+    {
+        nint surface = WinRT.MarshalInterface<IDirect3DSurface>.FromManaged(frame.Surface), access = 0, texture = 0;
+        try
+        {
+            Guid accessId = new("a9b3d012-3df2-4ee3-b8d1-8695f457d3c1"), textureId = new("6f15aaf2-d208-4e89-9ab4-489535d34f9c");
+            Marshal.ThrowExceptionForHR(Marshal.QueryInterface(surface, in accessId, out access));
+            Marshal.ThrowExceptionForHR(Method<GetInterface>(access, 3)(access, ref textureId, out texture));
+            Method<GetTextureDescription>(texture, 10)(texture, out var description);
+            if (width > description.Width || height > description.Height || description.Format != 87 || description.SampleCount != 1) return false;
+            var box = new D3D11ComputeNative.Box { Right = (uint)width, Bottom = (uint)height, Back = 1 };
+            Method<D3D11ComputeNative.CopyRegion>(_context, 46)(_context, destination, 0, 0, 0, 0, texture, 0, ref box);
+            return true;
+        }
+        finally { Release(ref texture); Release(ref access); Release(ref surface); }
+    }
+
     internal void ReadTexture(nint texture, int width, int height, byte[] destination)
     {
         lock (Sync)

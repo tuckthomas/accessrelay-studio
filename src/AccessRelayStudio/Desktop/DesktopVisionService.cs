@@ -55,7 +55,8 @@ internal sealed partial class DesktopVisionService : IDesktopModule
     private int _busy, _encodingPreview, _version;
     private long _sourcesRefreshedAt, _performanceRefreshedAt;
     private CancellationTokenSource _operation = new();
-    internal bool HasActiveTrainingRecording => _session?.TrainingSnapshot.IsRecording == true || _session?.DiagnosticSnapshot is { IsFinalized: false };
+    private bool HasActiveClipRecording => _session?.TrainingSnapshot.IsRecording == true || _session?.DiagnosticSnapshot is { IsFinalized: false };
+    internal bool HasActiveTrainingRecording => HasActiveClipRecording || HasActiveGameRecording;
     internal bool AssistantBusy => Volatile.Read(ref _busy) != 0 || _session?.IsStopping == true || _trainingJob.Running;
     internal (bool Running, bool ModelReady, bool CanArm, bool SourceStale) AssistantFacts =>
         (_session?.Status.Running == true, _session?.Status.ModelReady == true, _session?.Status.CanArm == true, _session?.Status.SourceStale == true);
@@ -147,6 +148,7 @@ internal sealed partial class DesktopVisionService : IDesktopModule
                 inputConnected = _runtime()?.Latest?.Input.IsConnected == true,
                 message = _runtime()?.Latest?.OutputStatus ?? "Controller output is off." },
             training = _session?.TrainingSnapshot, diagnosticRecording = _session?.DiagnosticSnapshot,
+            gameRecording = GameRecordingSnapshot(),
             diagnosticShotClips = _session?.UsesShotClips == true, performance = _performance, comparison,
             tracking = preview?.Tracking ?? _session?.Tracking,
             signal = _session?.Signal, lastAction = _runtime()?.LastVisionAction, lastAttempt = _runtime()?.LastVisionAttempt,
@@ -189,13 +191,19 @@ internal sealed partial class DesktopVisionService : IDesktopModule
         if (action.StartsWith("luaCalibration", StringComparison.Ordinal)) return InvokeLuaCalibration(action, args);
         if (action == "trainingCancel") { _trainingJob.Cancel(); return null; }
         // Stop never waits behind model import, native pickers or startup waits.
-        if (action == "diagnosticStop") { _session?.StopDiagnosticRecording(); return null; }
+        if (action == "diagnosticStop")
+        {
+            _session?.StopDiagnosticRecording();
+            if (_gameRecordingForDiagnostics) StopGameRecording();
+            return null;
+        }
+        if (action.StartsWith("gameRecord", StringComparison.Ordinal)) return await InvokeGameRecordingAsync(action, args);
         // Recording only observes the live session, so it never waits its turn behind another action.
         // The library never touches live view. A start waits for the game, so it must not hold up plugin selection.
         if (action == "accountLoad") return await LoadAccountAsync();
         if (action == "libraryLoad") return await LoadLibraryAsync(args.Flag("refresh"));
         if (action == "libraryPlay") return await PlayFromLibraryAsync(args.Text("id"), args.Flag("replace"));
-        if (action == "diagnosticStart") { await StartDiagnosticsAsync(_operation.Token); return null; }
+        if (action == "diagnosticStart") { await StartDiagnosticsAsync(args, _operation.Token); return null; }
         if (action == "armedSet" && !args.Flag("armed"))
         {
             if (_waitingToArm) CancelOperation();
@@ -564,7 +572,7 @@ internal sealed partial class DesktopVisionService : IDesktopModule
         }
     }
 
-    private async Task StartDiagnosticsAsync(CancellationToken cancellation)
+    private async Task StartDiagnosticsAsync(JsonElement args, CancellationToken cancellation)
     {
         // Another action may be starting or restarting the session.
         long began = Stopwatch.GetTimestamp();
@@ -573,9 +581,18 @@ internal sealed partial class DesktopVisionService : IDesktopModule
         var session = _session ?? throw new InvalidOperationException("Start the preview before recording diagnostics.");
         string destination = DesktopEnvironment.DataDirectory("VisionDiagnostics")
             ?? Path.Combine(AppContext.BaseDirectory, "Diagnostics", "VisionRecordings");
-        var context = new { pluginId = _plugin?.Id, profile = _profile?.ExportProfile(), source = SelectedSourceTitle };
-        await session.StartDiagnosticRecordingAsync(destination, context, cancellation);
-        _notice = session.DiagnosticSnapshot?.Message ?? "Recording diagnostics.";
+        // Shot clips keep working when the whole game cannot be saved, for example on a full drive.
+        string gameProblem = "";
+        bool startedGame = false;
+        if (args.ValueKind == JsonValueKind.Object && args.Flag("wholeGame") && !HasActiveGameRecording)
+            try { await StartGameRecordingAsync(args, forDiagnostics: true); startedGame = true; }
+            catch (Exception error) when (error is InvalidOperationException or IOException or UnauthorizedAccessException)
+            { gameProblem = " The whole game is not being recorded. " + error.Message; }
+        var context = new { pluginId = _plugin?.Id, profile = _profile?.ExportProfile(), source = SelectedSourceTitle,
+            gameRecording = _gameRecorder?.Status is { IsFinished: false } game ? game.Folder : null };
+        try { await session.StartDiagnosticRecordingAsync(destination, context, cancellation); }
+        catch { if (startedGame) StopGameRecording(); throw; }
+        _notice = (session.DiagnosticSnapshot?.Message ?? "Recording diagnostics.") + gameProblem;
     }
 
     private async Task ApplyPlayerControlAsync(string controlId, JsonElement value, int version, CancellationToken cancellation)
@@ -1536,6 +1553,7 @@ internal sealed partial class DesktopVisionService : IDesktopModule
         // Closing Studio is not a disconnect. The next start restores this player.
         if (!DesktopEnvironment.IsVerification && _direct && _xbox is { Stopping: false, Peer: not null }) _selection.RememberPlayer();
         _disposed = true; CancelOperation();
+        StopGameRecording();
         if (_luaController is not null) _luaController.DirectOutput = null;
         _playback.ForgetController();
         _playerClosedByUser = true;

@@ -39,6 +39,7 @@ internal sealed partial class GStreamerPeer : IDecodedVideoTrack, IXboxInputChan
     private Action<DecodedBgraFrame>? _frame;
     private TryPublishTexture? _texture;
     private bool? _classified;
+    private GameRecorder? _recorder;
     private Action? _ended;
     private XboxStreamControllerOutput? _writer;
     private OutputLease? _output;
@@ -183,7 +184,10 @@ internal sealed partial class GStreamerPeer : IDecodedVideoTrack, IXboxInputChan
         };
         _beforeDecode = (_, buffer, _) =>
         {
-            _stats.Frame(buffer, false);
+            long arrived = Stopwatch.GetTimestamp();
+            _stats.FrameAt(XboxStatsCollector.PresentationTimestamp(buffer), false, arrived);
+            // Copy the picture before the local decoder setting below edits its header.
+            Volatile.Read(ref _recorder)?.Offer(buffer, arrived, _before);
             _headers.Observe(_before, buffer, reserveSlot && IsDirectXDecoder(Volatile.Read(ref _decoderName)));
         };
         _afterDecode = (_, buffer, _) => { _stats.Frame(buffer, true, _headers.Reserved); timing?.Video(buffer); };
@@ -485,6 +489,26 @@ internal sealed partial class GStreamerPeer : IDecodedVideoTrack, IXboxInputChan
         catch (IOException) { /* A failed recovery request must not end a working session. */ }
     }
 
+    // A recording can only begin on a complete picture. The console otherwise sends one rarely.
+    private void RequestRecordingStart()
+    {
+        if (Volatile.Read(ref _recorder)?.TakeKeyframeRequest() != true) return;
+        try { RequestKeyframe(); }
+        catch (IOException) { /* The recorder asks again. */ }
+    }
+
+    /// <summary>Saves the received video as it arrives. The recorder ends itself when this session does.</summary>
+    internal void Record(GameRecorder recorder)
+    {
+        lock (_gate)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            if (_recorder is { Status.IsFinished: false }) throw new InvalidOperationException("A game recording is already running.");
+            Volatile.Write(ref _recorder, recorder);
+        }
+    }
+    internal void StopRecording(GameRecorder recorder) => Interlocked.CompareExchange(ref _recorder, null, recorder);
+
     private nint ReadPlaybackError()
     {
         const uint latency = 1u << 19; // GST_MESSAGE_LATENCY
@@ -556,7 +580,7 @@ internal sealed partial class GStreamerPeer : IDecodedVideoTrack, IXboxInputChan
         if (state == 3 && !_authorized) return false;
         if (state >= 3) throw new XboxPlaybackFault("connectionLost",
             $"Xbox {(_authorized ? "Remote Play stopped" : "could not start Remote Play")}. {TransportDescription()}");
-        if (_authorized) RecoverVideo();
+        if (_authorized) { RecoverVideo(); RequestRecordingStart(); }
         return true;
     }
 
@@ -871,6 +895,7 @@ internal sealed partial class GStreamerPeer : IDecodedVideoTrack, IXboxInputChan
             ended = _ended; _frame = null; _ended = null; _texture = null;
         }
         ended?.Invoke();
+        Interlocked.Exchange(ref _recorder, null)?.SourceEnded("The Xbox connection ended.");
         if (_pipeline != 0) gst_element_set_state(_pipeline, 1);
         if (_windowHandler is not null && _bus != 0) gst_bus_set_sync_handler(_bus, null, 0, 0);
         if (_elementHandler != 0) g_signal_handler_disconnect(_pipeline, _elementHandler);

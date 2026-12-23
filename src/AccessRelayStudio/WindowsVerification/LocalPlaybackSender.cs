@@ -24,6 +24,7 @@ internal sealed class LocalPlaybackSender : IDisposable
         if (responseFolder != null && !GStreamerPeer.LocalCuesMuted)
             throw new InvalidOperationException("The response test requires a non-playing audio sink.");
         _responseFolder = responseFolder;
+        Initialize(); // The simulated console can answer before Studio creates its own player.
         _pipeline = gst_parse_launch(LocalPlaybackMedia.Pipeline(highDefinition, responseFolder != null), out var error);
         if (error != 0 || _pipeline == 0)
         {

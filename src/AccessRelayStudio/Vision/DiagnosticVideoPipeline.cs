@@ -34,7 +34,7 @@ internal sealed class DiagnosticVideoPipeline : IDisposable
     internal string Name { get; }
     internal bool IsOpen => _pipeline != 0;
 
-    private DiagnosticVideoPipeline(string name, string pipeline, string? destination = null)
+    private DiagnosticVideoPipeline(string name, string pipeline, string? destination = null, string? caps = null)
     {
         Name = name;
         try
@@ -45,6 +45,7 @@ internal sealed class DiagnosticVideoPipeline : IDisposable
             _sink = gst_bin_get_by_name(_pipeline, "sink");
             _bus = gst_element_get_bus(_pipeline);
             if (_source == 0 || _sink == 0 || _bus == 0) throw new IOException($"Incomplete {name} pipeline.");
+            if (caps is not null) gst_util_set_object_arg(_source, "caps", caps);
             if (destination is not null) gst_util_set_object_arg(_sink, "location", destination);
             if (gst_element_set_state(_pipeline, 4) == 0) throw new IOException($"Cannot start {name}.");
         }
@@ -182,10 +183,35 @@ internal sealed class DiagnosticVideoPipeline : IDisposable
             var packet = samples[i].Packet;
             mux.Push(packet, packet.Length, pts, duration);
         }
-        mux.Finish();
-        nint message = gst_bus_timed_pop_filtered(mux._bus, 15_000_000_000UL, 1 | 2);
-        if (message == 0) throw new IOException("Timed out finalizing the diagnostic MP4.");
-        try { if (MessageType(message) != 1) throw new IOException("Cannot write the diagnostic MP4. Check free disk space."); }
+        mux.Complete(TimeSpan.FromSeconds(15));
+    }
+
+    // A long recording. Each second is complete on disk, so an interrupted file still plays.
+    // Finishing it turns the file into an ordinary MP4.
+    internal static DiagnosticVideoPipeline Mp4Stream(string path, string caps)
+    {
+        Initialize();
+        return new("MP4", "max-bytes=0 block=false ! h264parse ! video/x-h264,stream-format=avc,alignment=au ! " +
+            "mp4mux trak-timescale=90000 fragment-duration=1000 fragment-mode=first-moov-then-finalise ! filesink name=sink sync=false", path, caps);
+    }
+
+    internal ulong BufferedBytes { get { GetSize(_source, "current-level-bytes", out ulong bytes, 0); return bytes; } }
+    internal void Write(byte[] data, int length, long ptsNs) => Push(data, length, ptsNs, FrameNs);
+
+    internal void ThrowIfFailed()
+    {
+        nint error = gst_bus_timed_pop_filtered(_bus, 0, 2);
+        if (error == 0) return;
+        gst_mini_object_unref(error);
+        throw new IOException($"{Name} could not write the video.");
+    }
+
+    internal void Complete(TimeSpan timeout)
+    {
+        Finish();
+        nint message = gst_bus_timed_pop_filtered(_bus, (ulong)timeout.TotalNanoseconds, 1 | 2);
+        if (message == 0) throw new IOException("Timed out finalizing the MP4.");
+        try { if (MessageType(message) != 1) throw new IOException("Cannot write the MP4. Check free disk space."); }
         finally { gst_mini_object_unref(message); }
     }
 

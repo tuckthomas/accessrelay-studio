@@ -1,6 +1,7 @@
 import { CaptureSourceControls } from '../components/CaptureSourceControls';
 import { useState } from 'react';
 import { useGamePluginRetry, useGameVisionWorkspace, useGamePluginError } from '../game-plugins/registry';
+import { GameRecordingCard } from '../components/GameRecordingCard';
 import { GameplayPreview, type GameplayWindowControls } from '../components/GameplayPreview';
 import {
   Button, Card, DiscardDialog, Disclosure, Field, Icon, Notice, SectionHeader,
@@ -107,6 +108,7 @@ export function VisionPage({ state = {}, status, command, mode = 'live', capture
         ? <Button active={true} aria-pressed={undefined} disabled={!!live.stopping} onClick={() => void run('stop')}><Icon name="stop" size={17} />Stop capture</Button>
         : <Button active={false} aria-pressed={undefined} disabled={!sourceId || working} busy={busy === 'start'} onClick={() => void run('start', { loadModel: false })}><Icon name="play" size={17} />Start capture</Button>} />
     )}
+    {mode === 'live' && live.gameRecording && <GameRecordingCard status={live.gameRecording} command={command} />}
 
     <DiscardDialog open={pending !== null} onKeep={() => setPending(null)} onDiscard={() => {
       const next = pending; setPending(null); setDraftEpoch(value => value + 1);

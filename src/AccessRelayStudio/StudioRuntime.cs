@@ -64,6 +64,7 @@ internal sealed class StudioRuntime : IDisposable, IAsyncDisposable
     private int _selectionVersion;
     private bool _visionTrainingRecording;
     private VisionTrainingTrace? _visionTrainingTrace;
+    private GameInputLog? _gameInputLog;
     private long _visionTrainingTraceAttachedAt, _latestInputSampleTicks;
     private ControlId? _luaCalibrationControl, _luaCalibrationTrigger, _luaCalibrationConsumed;
     private Guid _luaCalibrationScript;
@@ -463,6 +464,10 @@ internal sealed class StudioRuntime : IDisposable, IAsyncDisposable
         }
         _releaseScheduler.Signal();
     }
+
+    // The input loop writes under the same lock, so detaching also fences the last change.
+    internal void AttachGameInputLog(GameInputLog log) { lock (_sync) _gameInputLog = log; }
+    internal void DetachGameInputLog(GameInputLog log) { lock (_sync) if (_gameInputLog == log) _gameInputLog = null; }
 
     internal void SetVisionTrainingTrace(VisionTrainingTrace? trace)
     {
@@ -1063,7 +1068,9 @@ internal sealed class StudioRuntime : IDisposable, IAsyncDisposable
         var trace = _visionTrainingTrace;
         if (trace is null || sampleTicks < _visionTrainingTraceAttachedAt)
         {
-            return WriteOutputLocked(state);
+            bool sent = WriteOutputLocked(state);
+            RecordGameInputLocked(state, sampleTicks, input, sent);
+            return sent;
         }
         bool outputAvailable = _output?.IsAvailable == true;
         long before = Stopwatch.GetTimestamp();
@@ -1075,8 +1082,12 @@ internal sealed class StudioRuntime : IDisposable, IAsyncDisposable
             trace.Record(new(kind, sampleTicks, before, after, input.State, state,
                 input.IsConnected, input.ConnectionVersion, input.HeldPaddles, input.PressedPaddles,
                 outputAvailable, accepted));
+            RecordGameInputLocked(state, sampleTicks, input, accepted);
         }
     }
+
+    private void RecordGameInputLocked(ControllerState state, long sampleTicks, ControllerSample input, bool accepted) =>
+        _gameInputLog?.Record(new(sampleTicks, Stopwatch.GetTimestamp(), input.State, state, input.HeldPaddles, input.IsConnected, accepted));
 
     private bool WriteOutputLocked(ControllerState state)
     {

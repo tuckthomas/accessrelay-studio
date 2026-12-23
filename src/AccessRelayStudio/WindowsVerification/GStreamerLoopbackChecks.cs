@@ -152,7 +152,7 @@ internal static class GStreamerLoopbackChecks
     }
 
     internal static async Task Run(nint window = 0, int renderSeconds = 1, bool forceCpu = false,
-        string? schedule = null, int watchOnlySeconds = 0, bool main1440p = false, bool preferSoftware = false)
+        string? schedule = null, int watchOnlySeconds = 0, bool main1440p = false, bool preferSoftware = false, string? recordTo = null, bool heavy = false)
     {
         XboxVideoPreferences video = main1440p
             ? new(XboxVideoResolution.P1440, XboxVideoFrameRate.Fps60, XboxVideoDecoder.Hardware)
@@ -160,7 +160,7 @@ internal static class GStreamerLoopbackChecks
         using var client = new GStreamerPeer(window != 0, null, window, forceCpu, video: video);
         client.UseLoopbackOnly();
         (int width, int height) = main1440p ? (2560, 1440) : schedule == null ? (320, 180) : (1920, 1080);
-        var server = gst_parse_launch(LocalPlaybackMedia.Pipeline(schedule != null, main1440p: main1440p), out var error);
+        var server = gst_parse_launch(LocalPlaybackMedia.Pipeline(schedule != null, main1440p: main1440p, heavy: heavy), out var error);
         if (server == 0 || error != 0) throw Error(error, "Install the full GStreamer fixture encoder and audio plugins.");
         var remote = gst_bin_get_by_name(server, "remote");
         ConcurrentQueue<short> received = new();
@@ -234,6 +234,9 @@ internal static class GStreamerLoopbackChecks
             if (playback.Width != width || playback.Height != height ||
                 playback.VideoDecoder?.StartsWith("d3d12h264dec", StringComparison.Ordinal) == true && playback.VideoMemory != "D3D12")
                 throw new Exception("Playback-only video lost its dimensions or Direct3D surface: " + playback);
+            var inputLog = new GameInputLog();
+            var recorder = recordTo is null ? null : new GameRecorder(recordTo, new("Loopback", "copy"), inputLog, 0);
+            if (recorder is not null) client.Record(recorder);
             if (watchOnlySeconds > 0)
             {
                 // Two home sessions ended around the one-minute mark without
@@ -317,6 +320,7 @@ internal static class GStreamerLoopbackChecks
             }
             using var device = new FakeControllerInput();
             using var runtime = new StudioRuntime(device, StudioProfile.CreateDefault() with { ScriptsEnabled = false }, new(0, 0));
+            if (recorder is not null) runtime.AttachGameInputLog(inputLog);
             runtime.Attach(client.AttachController());
             while (runtime.Latest is not { Input.IsConnected: true, OutputActive: true } || received.IsEmpty) await Task.Delay(5, ct);
             if (schedule == null) await CheckGuideAsync(true);
@@ -341,6 +345,14 @@ internal static class GStreamerLoopbackChecks
                 int down = Array.IndexOf(reports, (short)-32767), up = Array.IndexOf(reports, short.MaxValue);
                 if (down < 0 || up <= down || Array.IndexOf(reports, (short)0, up) <= up
                     || runtime.Latest?.Input is not { State.RightX: 0, State.RightY: 0, HeldPaddles: PaddleButtons.LargeRight }) throw new Exception("Peer missed the P4 down/up/neutral sequence.");
+            }
+            if (recorder is not null)
+            {
+                runtime.DetachGameInputLog(inputLog);
+                client.StopRecording(recorder); recorder.Stop();
+                await recorder.Completion.WaitAsync(ct);
+                if (recorder.Status is not { Failed: false, MissedFrames: 0, Frames: > 60 }) throw new Exception("Incomplete recording: " + recorder.Status);
+                Console.WriteLine("PASS recorded the received stream. " + recorder.Status);
             }
             var afterShot = client.ReadStats(ct);
             if (schedule is null && afterShot.Path is not { Frames: > 0, MarkerToDecodeMs: >= 0,

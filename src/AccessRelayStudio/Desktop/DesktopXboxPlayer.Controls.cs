@@ -626,7 +626,7 @@ public sealed partial class DesktopXboxPlayer
         catch (Exception) { if (!_closing && id == _reviewId) DesktopAnnouncement.Update(Consent, FeedbackPanel, "The report could not be prepared. Try again."); }
     }
 
-    private async void ShowNotice(string text)
+    internal async void ShowNotice(string text)
     {
         if (_closing) return;
         var id = ++_notice;

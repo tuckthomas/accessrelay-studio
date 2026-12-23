@@ -572,12 +572,12 @@ public sealed partial class DesktopWindow : Window
                 ? supplied.Clone() : JsonSerializer.SerializeToElement(new { });
             object? result;
             if ((method.StartsWith("controller.", StringComparison.Ordinal) || method.StartsWith("vision.", StringComparison.Ordinal) || method.StartsWith("voice.", StringComparison.Ordinal))
-                && method.Split('.')[1] is not ("state" or "recordGet" or "luaGet" or "trajectory" or "libraryLoad" or "accountLoad"))
+                && method.Split('.')[1] is not ("state" or "recordGet" or "luaGet" or "trajectory" or "libraryLoad" or "accountLoad" or "gameRecordList"))
                 _assistant?.ForegroundCommand();
             if (method is "controller.profileSelect" or "controller.profileCreate" or "controller.profileDuplicate"
                 or "controller.profileDelete" or "controller.profileImport" or "controller.packImport"
                 or "controller.packCreateSetup" or "controller.outputStart" or "controller.scriptsSet"
-                or "controller.recordStart" or "controller.trainerStart" or "voice.start" or "vision.diagnosticStart"
+                or "controller.recordStart" or "controller.trainerStart" or "voice.start" or "vision.diagnosticStart" or "vision.gameRecordStart"
                 or "vision.xboxConnect" or "vision.libraryPlay" or "vision.start" or "vision.recordStart" or "vision.trainingStart"
                 or "vision.profileSelect" or "vision.profileDuplicate" or "vision.profileDelete" or "app.stopAll")
                 PauseBackgroundChecks();
@@ -958,6 +958,7 @@ public sealed partial class DesktopWindow : Window
         _narration.Interrupt(pause: true);
         try { _assistant?.Stop(); } catch (Exception error) { failures.Add(error); }
         try { _controller?.StopOutput(); } catch (Exception error) { failures.Add(error); }
+        _vision?.StopGameRecording();
         try { if (_vision is not null) await _vision.InvokeAsync("stop", JsonSerializer.SerializeToElement(new { })); } catch (Exception error) { failures.Add(error); }
         try { if (_voice is not null) await _voice.InvokeAsync("stop", JsonSerializer.SerializeToElement(new { })); } catch (Exception error) { failures.Add(error); }
         try { _runtime?.SetScriptsEnabled(false); } catch (Exception error) { failures.Add(error); }
@@ -1233,6 +1234,8 @@ public sealed partial class DesktopWindow : Window
             if (_preferenceMigration != null) await _preferenceMigration;
             browserClosed = CloseBrowserAsync();
             if (_vision is not null) using (BenchmarkTrace.Measure("close.xbox")) await _vision.XboxShutdown;
+            // Finishing the file takes a moment. Without it the video still plays, up to its last second.
+            if (_vision is not null) await Task.WhenAny(_vision.GameRecordingShutdown, Task.Delay(TimeSpan.FromSeconds(30)));
             if (_assistant is not null) using (BenchmarkTrace.Measure("close.assistant")) await _assistant.DisposeAsync();
             try { if (_controller is not null) using (BenchmarkTrace.Measure("close.output.wait")) await _controller.WaitForOutputAsync(); } catch (Exception) { }
         }

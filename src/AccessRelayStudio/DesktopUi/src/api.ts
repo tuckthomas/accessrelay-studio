@@ -93,7 +93,7 @@ export const previewState: StudioState = {
     driverAvailable: true, profileDirectory: 'Local profile storage', status: disconnected
   },
   vision: { plugins: [], selectedPluginId: '', sources: [], profiles: [], models: [], selectedProfileId: null,
-    selectedSource: null, settings: {}, status: { running: false, message: 'Choose your Remote Play window to begin.' } },
+    selectedSource: null, settings: {}, status: { running: false, message: 'Choose your Remote Play window to begin.', gameRecording: { available: false, current: null } } },
   voice: { devices: { microphones: [], outputs: [] }, models: [], profiles: [], selectedProfileId: null, selectedModelId: null,
     microphoneId: '', outputId: '', destination: 'virtual', settings: { preset: 'clean', pitchSemitones: 0, gainDb: 0, muted: false },
     musicRemovalAvailable: false, profileDirectory: 'Local voice profile storage', clip: null,
@@ -159,6 +159,7 @@ async function previewCommand(method: string, args: any): Promise<any> {
     if (action === 'assistantDiscard') { assistant.drafts = assistant.drafts.filter((item: any) => item.id !== args.id); return structuredClone(assistant); }
     throw new Error('Register local files and run jobs in the installed desktop app.');
   }
+  if (method === 'vision.gameRecordList') return structuredClone(previewState.vision.recordings ?? { folder: 'Videos', freeBytes: null, reservedBytes: 5 * 2 ** 30, totalBytes: 0, recordings: [] });
   if (method === 'vision.accountLoad') return structuredClone(previewState.vision.account ?? { signedIn: false });
   if (method === 'app.library.load') return structuredClone(previewState.vision.pcLibrary ?? { folders: [], games: [] });
   if (method === 'vision.libraryLoad') return structuredClone(previewState.vision.library ?? { signedIn: false });

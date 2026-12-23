@@ -122,6 +122,13 @@ internal static class GStreamerNative
     [DllImport(Gst)] internal static extern nint gst_structure_from_string(string value, nint end);
     [DllImport(Gst)] internal static extern void gst_structure_free(nint structure);
     [DllImport(Gst)] internal static extern nint gst_caps_from_string(string caps);
+    [DllImport(Gst)] internal static extern nint gst_caps_to_string(nint caps);
+    [DllImport(Gst)] internal static extern nuint gst_buffer_get_size(nint buffer);
+    [DllImport(Gst)] internal static extern nint gst_buffer_new();
+    [DllImport(Gst)] internal static extern void gst_buffer_append_memory(nint buffer, nint memory);
+    [DllImport(Gst)] internal static extern void gst_element_set_context(nint element, nint context);
+    [DllImport(Gst)] internal static extern nint gst_sample_get_segment(nint sample);
+    [DllImport(Gst)] internal static extern ulong gst_segment_to_running_time(nint segment, int format, ulong position);
     [DllImport(Gst)] internal static extern nint gst_caps_get_structure(nint caps, uint index);
     [DllImport(Gst)] internal static extern nint gst_caps_get_features(nint caps, uint index);
     [DllImport(Gst)] internal static extern int gst_caps_features_contains(nint features, string name);
@@ -149,6 +156,9 @@ internal static class GStreamerNative
     [DllImport(D3D11)] internal static extern uint gst_d3d11_memory_get_subresource_index(nint memory);
     [DllImport(D3D11)] internal static extern nint gst_d3d11_device_get_device_handle(nint device);
     [DllImport(D3D11)] internal static extern nint gst_d3d11_device_get_device_context_handle(nint device);
+    [DllImport(D3D11)] internal static extern nint gst_d3d11_device_new_wrapped(nint device);
+    [DllImport(D3D11)] internal static extern nint gst_d3d11_context_new(nint device);
+    [DllImport(D3D11)] internal static extern nint gst_d3d11_allocator_alloc_wrapped(nint allocator, nint device, nint texture, nuint size, nint handle, ReleaseBuffer notify);
     [DllImport(D3D11)] internal static extern void gst_d3d11_device_lock(nint device);
     [DllImport(D3D11)] internal static extern void gst_d3d11_device_unlock(nint device);
     [DllImport(Gst)] internal static extern nint gst_buffer_new_allocate(nint allocator, nuint size, nint parameters);

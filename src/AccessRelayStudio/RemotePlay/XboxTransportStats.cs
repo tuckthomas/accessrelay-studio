@@ -138,6 +138,7 @@ internal sealed class XboxStatsCollector
     }
     private static readonly int PtsOffset = checked((int)Marshal.OffsetOf<BufferPrefix>(nameof(BufferPrefix.Pts)));
     internal static long PresentationTimestamp(nint buffer) => Marshal.ReadInt64(buffer, PtsOffset);
+    internal static void StampBuffer(nint buffer, long ns) => Marshal.WriteInt64(buffer, PtsOffset, ns);
 
     internal void Frame(nint buffer, bool decoded, bool reserved = false) =>
         FrameAt(PresentationTimestamp(buffer), decoded, Stopwatch.GetTimestamp(), reserved);

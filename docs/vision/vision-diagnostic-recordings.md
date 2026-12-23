@@ -4,6 +4,9 @@ Start a preview and choose **Record diagnostics**. Recording keeps the current
 assistance state. Use **Stop diagnostic recording** to finish. Training clips and
 diagnostics cannot run together. An installed add-on interprets its own feedback.
 
+Diagnostics save a short clip of each shot. An add-on can also save the [whole game](game-recordings.md)
+at the same time.
+
 **Open diagnostic folder** opens the saved evidence under
 `Diagnostics/VisionRecordings/diagnostic-*` in the application installation.
 Open `review.html`, then select the recording folder. The offline viewer shows

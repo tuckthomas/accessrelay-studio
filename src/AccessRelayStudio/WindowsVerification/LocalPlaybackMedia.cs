@@ -67,7 +67,7 @@ internal static class LocalPlaybackMedia
         return candidates;
     }
 
-    internal static string Pipeline(bool highDefinition, bool response = false, bool main1440p = false)
+    internal static string Pipeline(bool highDefinition, bool response = false, bool main1440p = false, bool heavy = false)
     {
         var bars = Path.Combine(AppContext.BaseDirectory, "Fixtures", "bars-320x180.h264").Replace('\\', '/');
         if (!File.Exists(bars)) throw new FileNotFoundException("Missing local playback fixture.");
@@ -75,14 +75,14 @@ internal static class LocalPlaybackMedia
             "audiotestsrc name=tone is-live=true wave=sine volume=0 freq=480 samplesperbuffer=480 ! audio/x-raw,format=S16LE,rate=48000,channels=1" :
             "audiotestsrc is-live=true wave=silence";
         string source = response ? "videotestsrc name=choice pattern=solid-color foreground-color=0xff17294d" :
-            "videotestsrc pattern=ball";
+            heavy ? "videotestsrc pattern=snow" : "videotestsrc pattern=ball";
         // The smaller fixture is a repeated IDR frame. It needs no optional encoder.
         string video = main1440p
             ? source + " is-live=true ! video/x-raw,format=NV12,width=2560,height=1440,framerate=60/1 ! " +
               "nvh264enc bitrate=27000 gop-size=60 bframes=0 zerolatency=true ! video/x-h264,profile=main,level=(string)5.1 ! "
             : highDefinition || response
                 ? source + " is-live=true ! video/x-raw,format=NV12,width=1920,height=1080,framerate=60/1 ! " +
-                  "nvh264enc bitrate=10000 gop-size=60 bframes=0 zerolatency=true ! "
+                  (heavy ? "nvh264enc preset=p1 rc-mode=cbr bitrate=27000" : "nvh264enc bitrate=10000") + " gop-size=60 bframes=0 zerolatency=true ! "
                 : $"multifilesrc location=\"{bars}\" start-index=0 stop-index=0 loop=true do-timestamp=true ! identity sleep-time=33333 ! video/x-h264,stream-format=byte-stream,alignment=au,framerate=30/1 ! ";
         int payload = main1440p ? 98 : 96;
         return "webrtcbin name=remote bundle-policy=max-bundle " +

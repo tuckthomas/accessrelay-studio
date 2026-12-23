@@ -72,6 +72,24 @@ if (args is ["--focus-frames", var window, var processId, var x, var y, var csv]
     return;
 }
 
+if (args is ["--game-recording", var gameRecordings]) { GameRecordingChecks.Run(gameRecordings); return; }
+if (args is ["--game-recording-large", var largeRecordings, var gigabytes])
+{ GameRecordingChecks.RunLarge(largeRecordings, double.Parse(gigabytes, System.Globalization.CultureInfo.InvariantCulture)); return; }
+if (args is ["--game-recording-interrupted", var interrupted]) { GameRecordingChecks.RunUntilKilled(interrupted); return; }
+if (args is ["--game-recording-window", var windowRecordings, var gameWindow, var windowSeconds])
+{ GameRecordingChecks.RunWindow(windowRecordings, (nint)long.Parse(gameWindow), int.Parse(windowSeconds)); return; }
+if (args is ["--xbox-webrtc-loopback", "--main-1440p", "--record", var streamRecordings])
+{
+    GStreamerLoopbackChecks.Run(main1440p: true, renderSeconds: 20, recordTo: streamRecordings).GetAwaiter().GetResult();
+    return;
+}
+// Compare shot timing with and without a recording, on a picture as heavy as the real stream (1080p60, about 27 Mbps).
+if (args is ["--recording-schedule", var recordedSchedule, .. var recordInto] && recordInto.Length <= 1)
+{
+    if (File.Exists(recordedSchedule)) throw new IOException("Use a new scheduling output file.");
+    GStreamerLoopbackChecks.Run(schedule: recordedSchedule, recordTo: recordInto.FirstOrDefault(), heavy: true).GetAwaiter().GetResult();
+    return;
+}
 if (args is ["--xbox-webrtc-schedule", "auto" or "cpu", var schedule])
 {
     if (File.Exists(schedule)) throw new IOException("Use a new scheduling output file.");
