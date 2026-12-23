@@ -133,7 +133,7 @@ internal static partial class PhysicalGamepadInventory
         return [];
     }
 
-    [GeneratedRegex(@"(?:^|[\&\\_])VID(?:_|&[0-9A-F]{4})(?<vendor>[0-9A-F]{4})[&_]+PID[_&](?<product>[0-9A-F]{4})(?=$|[&\\_])",
+    [GeneratedRegex(@"(?:^|[\&\\_])VID(?:_|&[0-9A-F]{2}(?:[0-9A-F]{2})?)(?<vendor>[0-9A-F]{4})[&_]+PID[_&](?<product>[0-9A-F]{4})(?=$|[&\\_])",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex HardwarePattern();
 

@@ -12,6 +12,7 @@ internal static class InputLifetimeChecks
     public static void Run()
     {
         TestSelection();
+        TestCableAndBluetooth();
         TestPaddleBinding();
         TestPaddleSource();
         for (int i = 0; i < 5; i++)
@@ -21,6 +22,26 @@ internal static class InputLifetimeChecks
         }
         TestShutdown(initializing: false, failRelease: true);
         Console.WriteLine("PASS lazy fallback, HID reports, paddle binding and source selection, missing APIs, identity replacement, 10 repeated asynchronous shutdowns, release failure and output neutrality");
+    }
+
+    private static void TestCableAndBluetooth()
+    {
+        ControllerDevice cable = new("cable", "Xbox", 0x045E, 0x0B12, "USB", false, false),
+            bluetooth = new("bluetooth", "Xbox", 0x045E, 0x0B13, "Bluetooth", false, false),
+            other = new("other", "Another brand", 0x2DC8, 0x3106, "USB", false, false);
+        Check(EliteInputMonitor.Choose([bluetooth], "cable") == bluetooth && EliteInputMonitor.Choose([cable], "bluetooth") == cable,
+            "The chosen controller was lost when it changed connection");
+        Check(EliteInputMonitor.Choose([other], "cable") == other, "A replacement controller was ignored");
+        Check(EliteInputMonitor.Choose([other, cable], "cable") == cable, "A present choice was replaced");
+        Check(EliteInputMonitor.Choose([other, bluetooth], "cable") is null && EliteInputMonitor.Choose([], "cable") is null,
+            "Studio guessed between several controllers");
+        foreach (var (instance, vendor, product) in new (string, ushort, ushort)[] {
+            (@"USB\VID_2DC8&PID_3106\0123", 0x2DC8, 0x3106),
+            (@"HID\{00001812-0000-1000-8000-00805F9B34FB}&DEV&VID_045E&PID_0B13&REV_0517&IG_00\9&1", 0x045E, 0x0B13),
+            (@"BTHLEDEVICE\{00001812-0000-1000-8000-00805F9B34FB}_DEV_VID&02045E_PID&0B13_REV&0517\9&1", 0x045E, 0x0B13),
+            (@"HID\{00001124-0000-1000-8000-00805F9B34FB}_VID&0002054C_PID&0CE6\9&1", 0x054C, 0x0CE6) })
+            Check(PhysicalGamepadInventory.TryReadHardwareId(instance, out var hardware) && hardware == new HardwareId(vendor, product),
+                "A controller connection was not recognized: " + instance);
     }
 
     private static void TestSelection()

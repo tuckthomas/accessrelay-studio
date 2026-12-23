@@ -34,13 +34,14 @@ internal sealed class CoPilotInputMonitor(EliteInputMonitor primary, Func<GameIn
             if (settings.Enabled && (_companion is null || _settings.CompanionDeviceId != settings.CompanionDeviceId))
             {
                 replacement = createCompanion(_companionBackground);
-                replacement.SelectDevice(settings.CompanionDeviceId);
+                replacement.SelectDevice(settings.CompanionDeviceId, exact: true);
                 replacement.SetVirtualOutputActive(Volatile.Read(ref _reserved) != 0);
             }
             var retired = !settings.Enabled || replacement is not null ? _companion : null;
             if (replacement is not null) _companion = replacement;
             if (!settings.Enabled) _companion = null;
-            if ((settings.Enabled || _settings.Enabled) && settings.PrimaryDeviceId.Length != 0) primary.SelectDevice(settings.PrimaryDeviceId);
+            if ((settings.Enabled || _settings.Enabled) && settings.PrimaryDeviceId.Length != 0)
+                primary.SelectDevice(settings.PrimaryDeviceId, exact: settings.Enabled);
             Volatile.Write(ref _settings, settings); _version++;
             // Polling is fenced by _gate; no retired reader can be in a native call.
             if (retired is not null)

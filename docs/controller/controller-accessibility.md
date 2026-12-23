@@ -10,6 +10,10 @@ Xbox session connects. It is off by default and applies to every controller prof
 **Stop controller** and **Stop All** keep the controller stopped until the controller
 or the Xbox connects again. During a recording, the start waits until it ends.
 
+It works with every controller Studio can read, by cable and by Bluetooth. If the
+controller you chose in the list is away, Studio uses the one that is connected. If
+several others are connected, choose one in the list.
+
 ## Nonvisual feedback
 
 In **Controller → Accessibility → Nonvisual feedback**, enable audio cues,

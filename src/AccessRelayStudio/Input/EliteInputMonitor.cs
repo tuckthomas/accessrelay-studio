@@ -49,11 +49,12 @@ public sealed class EliteInputMonitor : IControllerInput
     private Gamepad? _gamepad;
     private ControllerDevice? _device;
     private IReadOnlyList<ControllerDevice> _devices = Array.Empty<ControllerDevice>();
-    private string? _selectedId;
+    private sealed record Selection(string Id, bool Exact);
+    private Selection? _selection;
     private string _source = "Searching for physical controllers";
     private string[] _lastIds = [];
     private GamepadInventory _inventory = GamepadInventory.Empty;
-    private long _nextScan;
+    private long _nextScan, _nextInventory, _inventoryDeadline;
     private long _nextBackgroundBind;
     private long _connectionVersion;
     private long _paddleVersion;
@@ -75,11 +76,19 @@ public sealed class EliteInputMonitor : IControllerInput
         RawGameController.RawGameControllerRemoved += OnControllerChanged;
     }
 
-    public void SelectDevice(string? id)
+    public void SelectDevice(string? id) => SelectDevice(id, exact: false);
+
+    /// <param name="exact">Co-pilot assigns roles to two devices, so neither may stand in for the other.</param>
+    internal void SelectDevice(string? id, bool exact)
     {
-        Volatile.Write(ref _selectedId, string.IsNullOrWhiteSpace(id) ? null : id);
+        Volatile.Write(ref _selection, string.IsNullOrWhiteSpace(id) ? null : new(id, exact));
         RequestScan();
     }
+
+    // The choice is a preference. Windows gives one controller a different identity by cable and by
+    // Bluetooth, and another controller may replace it. With several others present, the player chooses.
+    internal static ControllerDevice? Choose(IReadOnlyList<ControllerDevice> devices, string selectedId) =>
+        devices.FirstOrDefault(device => device.Id == selectedId) ?? (devices.Count == 1 ? devices[0] : null);
 
     public Action<double>? CreateVibrationSink(long connectionVersion)
     {
@@ -201,8 +210,14 @@ public sealed class EliteInputMonitor : IControllerInput
             var windowsGamepads = rawControllers.Select(ToCandidate)
                 .OfType<GamepadCandidate>().ToArray();
             var ids = windowsGamepads.Select(device => device.Id).Order(StringComparer.Ordinal).ToArray();
-            if (refreshTopology || !ids.SequenceEqual(_lastIds))
+            long now = Stopwatch.GetTimestamp();
+            bool changed = refreshTopology || !ids.SequenceEqual(_lastIds);
+            if (changed) _inventoryDeadline = now + 10 * Stopwatch.Frequency;
+            // A controller can appear here before Windows finishes adding its device. Look again briefly.
+            bool settling = _device is null && ids.Length != 0 && now < _inventoryDeadline && now >= _nextInventory;
+            if (changed || settling)
             {
+                _nextInventory = now + Stopwatch.Frequency;
                 _lastIds = ids;
                 var requested = windowsGamepads.Select(device => device.Hardware).ToHashSet();
                 if (_device is { } current && (_background.IsBound || _rawHid.IsBound))
@@ -233,9 +248,10 @@ public sealed class EliteInputMonitor : IControllerInput
 
             // Windows.Gaming.Input can omit the physical pad when this window loses focus.
             // Keep the same already verified device while its background handle still reads.
-            string? selectedId = Volatile.Read(ref _selectedId);
+            var selection = Volatile.Read(ref _selection);
+            string? selectedId = selection?.Id;
             if (_device is { } bound && _gamepad is { } previous && (_background.IsBound || _rawHid.IsBound) &&
-                (selectedId is null || selectedId == bound.Id))
+                (selection is not { Exact: true } || selectedId == bound.Id))
             {
                 var identity = new HardwareId(bound.VendorId, bound.ProductId);
                 if (windowsGamepads.All(candidate => candidate.Hardware != identity))
@@ -255,9 +271,13 @@ public sealed class EliteInputMonitor : IControllerInput
             if (!_devices.SequenceEqual(descriptors))
                 _devices = Array.AsReadOnly(descriptors);
 
-            var selected = selectedId is null
-                ? verified.FirstOrDefault(candidate => candidate.Device.Id == _device?.Id)
-                : verified.FirstOrDefault(candidate => candidate.Device.Id == selectedId);
+            string? wantedId = selection switch
+            {
+                null => _device?.Id,
+                { Exact: true } => selection.Id,
+                _ => Choose(descriptors, selection.Id)?.Id
+            };
+            var selected = verified.FirstOrDefault(candidate => candidate.Device.Id == wantedId);
             if (selected.Device is null && selectedId is null)
                 selected = verified.FirstOrDefault();
             if (selected.Device is { } device)
