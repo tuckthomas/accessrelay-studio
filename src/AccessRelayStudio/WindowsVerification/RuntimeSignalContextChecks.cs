@@ -57,7 +57,7 @@ internal static class RuntimeSignalContextChecks
     }
     private static void ShotStopsScript()
     {
-        var script = new LuaControllerScript(Guid.NewGuid(), "Move", "output.axis('RightX', 80) output.axis('LeftX', -90) wait(20000)");
+        var script = new LuaControllerScript(Guid.NewGuid(), "Move", "output.axis('RightX', 80) output.axis('LeftX', -90) wait(9000)");
         var profile = StudioProfile.CreateDefault().WithLuaScript(script)
             .WithBinding(ControlId.RightBumper, new(ScriptKind.Lua, Consume: true, LuaScriptId: script.Id)) with { ScriptsEnabled = true };
         using var input = new FakeControllerInput();
