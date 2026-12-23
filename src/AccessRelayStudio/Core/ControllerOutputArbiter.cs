@@ -195,10 +195,13 @@ internal sealed class ControllerOutputArbiter
         if (action is not null) _action = action;
         return true;
     }
-    internal bool StageFeedbackTiming(VisionActionReceipt receipt, double timing)
+    // A review may follow a cancelled press or the opening of the player's
+    // controls, so it must match the last attempt's session, not its ID.
+    internal bool StageFeedbackTiming(VisionActionReceipt receipt, double timing, bool review = false)
     {
         if (receipt.Outcome != VisionActionOutcome.Completed || !receipt.EligibleForFeedback
-            || receipt.RunId != _runId || LastAttempt?.Id != receipt.Id || receipt.SessionGeneration != _generation
+            || receipt.RunId != _runId || (review ? LastAttempt?.SessionGeneration != receipt.SessionGeneration
+                : LastAttempt?.Id != receipt.Id || receipt.SessionGeneration != _generation)
             || receipt.CorrectionMs != _settings.CorrectionMs || receipt.TempoCorrectionMs != _settings.TempoCorrectionMs
             || _nextShotSettings is not null || !VisionSettings.ValidFeedbackCorrection(timing)) return false;
         var next = _settings.WithActiveFeedback(timing);

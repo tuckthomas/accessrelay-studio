@@ -151,6 +151,9 @@ internal sealed class DesktopPluginMenuRenderer
                 case VisionPlayerControlKind.Stepper:
                     _panel.Children.Add(BuildStepper(control));
                     break;
+                case VisionPlayerControlKind.Action:
+                    _panel.Children.Add(BuildAction(control));
+                    break;
             }
         }
         _onLayoutChanged?.Invoke();
@@ -467,6 +470,24 @@ internal sealed class DesktopPluginMenuRenderer
         row.Children.Add(toggle);
         FocusTargets.Add(toggle);
         return row;
+    }
+
+    private UIElement BuildAction(VisionPlayerControl control)
+    {
+        var action = new PlayerOverlayButton
+        {
+            Style = _optionButtonStyle,
+            Height = 38,
+            Padding = new Thickness(12, 0, 12, 0),
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            HorizontalContentAlignment = HorizontalAlignment.Center,
+            Content = control.Label,
+            IsEnabled = control.Enabled && !_busy
+        };
+        AutomationProperties.SetName(action, control.Label);
+        action.Click += async (_, _) => await RunControlAsync(control.Id, JsonSerializer.SerializeToElement(true));
+        FocusTargets.Add(action);
+        return action;
     }
 
     private UIElement BuildStepper(VisionPlayerControl control)

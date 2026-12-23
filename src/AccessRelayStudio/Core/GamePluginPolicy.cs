@@ -15,6 +15,10 @@ public interface IVisionFeedbackSession
     JsonElement? CaptureTimingSettings(FeedbackContext context) => null;
     // Serialized with Evaluate, only after the new preference was saved.
     void FeedbackTuningChanged(VisionSettings settings) { }
+    // Contract 19. The player asked to correct timing from the last shot. The
+    // host passes that shot again, after Evaluate, with the correction now in
+    // use. Return null when the plugin cannot review a shot.
+    FeedbackDecision? ReviewLast(FeedbackContext context) => null;
 }
 
 public sealed record FeedbackObservation(long StartedAt, object? Result, VisionTextRegion? Heading = null);

@@ -389,6 +389,17 @@ internal static class InputSchedulingVerification
         Poll(valid, 215); Poll(valid, 225, false);
         Check(valid.LastAttempt is { Outcome: VisionActionOutcome.Cancelled, AnchorTimestamp: 0, ActualStartedTimestamp: 0, ActualAnchorTimestamp: 0 },
             "A cancelled press inherited its predecessor's planned or actual anchor.");
+        var reviewed = receipt with { CorrectionMs = -1020.125 };
+        Check(!valid.StageFeedbackTiming(reviewed, 5) && !valid.StageFeedbackTiming(receipt, 5, review: true) &&
+            !valid.StageFeedbackTiming(reviewed with { SessionGeneration = reviewed.SessionGeneration + 1 }, 5, review: true) &&
+            valid.StageFeedbackTiming(reviewed, 5, review: true), "A review of the last shot was not limited to its own session and timing.");
+        // Opening the player's controls suspends assistance and starts a new
+        // session generation. The last shot can still be reviewed from there.
+        Poll(valid, 226, false);
+        valid.Sample(default, default, true, true, conflictingAutomation: true, 228);
+        reviewed = receipt with { CorrectionMs = 5 };
+        Check(valid.Status.SessionGeneration != receipt.SessionGeneration && !valid.StageFeedbackTiming(reviewed, 7) &&
+            valid.StageFeedbackTiming(reviewed, 7, review: true), "The last shot could not be reviewed from the player's controls.");
         var unobserved = Paddle();
         unobserved.Submit(Prediction(unobserved, 1, 100, 48), 100);
         for (int t = 100; t <= 206; t += 2) unobserved.Sample(default, default, true, true, false, t, heldPaddles: PaddleButtons.LargeRight);

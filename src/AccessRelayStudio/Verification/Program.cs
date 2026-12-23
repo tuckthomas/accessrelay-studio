@@ -85,6 +85,7 @@ var tests = new (string Name, Action Run)[]
     ("Live input retains quick presses and projects both sticks", LiveFeedback),
     ("Stick output returns to zero at center while preserving movement and buttons", CenteredStickOutput),
     ("Player recording switches lead every plugin menu and keep its own controls", PlayerRecordingSwitches),
+    ("The player can ask to re-examine the last shot", PlayerShotReview),
     ("Profile round-trip, in-place save and import", Persistence),
     ("Profiles from the folder used before the rename are imported once without overwriting anything", ProfilesFromEarlierFolder),
     ("Profile deletion only removes the matching file and respects open handles", ProfileDeletion)
@@ -106,6 +107,15 @@ static void PlayerRecordingSwitches()
     var game = PlayerRecordingControls.Add(menu, canRecord: false, recordingGame: true, recordingDiagnostics: false);
     Equal((true, true, false, false), (game.Controls[0].Enabled, game.Controls[0].BoolValue, game.Controls[1].Enabled, game.Controls[1].BoolValue));
     Equal(3, PlayerRecordingControls.Add(idle, true, false, false).Controls.Count);
+}
+
+static void PlayerShotReview()
+{
+    var menu = new VisionPlayerMenu("Game", "", [new("profile", "Profile", VisionPlayerControlKind.Choice)], "profile");
+    var added = PlayerReviewControl.Add(PlayerReviewControl.Add(menu, false), true);
+    Equal("studio.reviewLastShot,profile", string.Join(',', added.Controls.Select(c => c.Id)));
+    Equal((VisionPlayerControlKind.Action, true), (added.Controls[0].Kind, added.Controls[0].Enabled));
+    Equal(false, PlayerReviewControl.Add(menu, false).Controls[0].Enabled);
 }
 
 static void CenteredStickOutput()

@@ -52,6 +52,7 @@ output.clear()
 | `output.release("RightY")` | Relinquish one axis or button to normal input. |
 | `output.clear()` | Relinquish every overridden channel. |
 | `wait(80)` | Yield until at least 80 ms later. Values are 0–10000 ms; zero resumes on a later input sample. |
+| `shot.review_last()` | Ask Studio to correct shot timing from the last finished shot. Sends nothing to the game. |
 | `elapsed()` | Milliseconds since the current trigger. |
 | `state.get("count")` | Read a persistent numeric value, defaulting to zero. |
 | `state.set("count", 1)` | Save a finite number. Up to 64 keys, each 1–64 characters. |
@@ -67,6 +68,13 @@ Scripts compile when checked or applied, outside the sampling loop. Each press s
 The current engine runs one script at a time. A different bound control takes over using the existing trigger priority. A completed script, runtime error, stop, disconnect, or profile apply releases its overrides. Controls the script does not override continue following manual input. An output followed immediately by script completion is released on that same sample: use `wait()` to make a press observable.
 
 A resume may execute at most 4000 interpreter instructions before it must yield through `wait()`. An unyielding loop stops with an error. Each run also stops after 60 seconds. A profile holds up to 32 scripts, each at most 524288 source characters. These limits protect the input loop from common mistakes; this in-process interpreter does **not** impose a hard memory quota or isolate hostile code. Run trusted scripts.
+
+## Re-examine the last shot
+
+In **Controller → Button mapping**, choose a control, pick **Re-examine last shot**, then save. It needs **Run scripts** on.
+Press it after a shot to correct the timing by the gap Studio measured, however small. It works while assistance is on and
+does not turn it off. A press during a shot is ignored. Pressing again for the same shot changes nothing more. The player's
+plugin menu has a button that does the same.
 
 ## Timing and performance
 

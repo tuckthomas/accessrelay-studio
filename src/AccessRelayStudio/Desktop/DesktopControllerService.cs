@@ -245,6 +245,7 @@ internal sealed class DesktopControllerService : IDesktopModule, IMarketplaceIns
         gamePackErrors = _packErrors,
         controls = ControlMap.All.Select(control => new { id = EnumName(control), label = ControlMap.Label(control), mask = (uint)control }),
         scripts = new[] { new { id = "passthrough", label = "Normal input" }, new { id = "lua", label = "Lua script" } },
+        builtInScripts = BuiltInScripts.All.Select(script => new { script.Id, script.Name }),
         recordingChannels = Enum.GetValues<RecordingChannels>().Where(value => value != RecordingChannels.None)
             .Select(value => new { id = EnumName(value), label = ChannelLabel(value) }),
         driverAvailable = VirtualMicDriver.IsAvailable, profileDirectory = _store.DirectoryPath, status = GetStatus(),
@@ -570,7 +571,8 @@ internal sealed class DesktopControllerService : IDesktopModule, IMarketplaceIns
                 if (script is not (ScriptKind.Passthrough or ScriptKind.Lua)) throw new InvalidDataException("Choose normal input or a Lua script.");
                 Guid? recordingId = Guid.TryParse(args.Text("recordingId"), out var rid) ? rid : null;
                 Guid? luaId = Guid.TryParse(args.Text("luaScriptId"), out var lid) ? lid : null;
-                Save(_active.WithBinding(control, new(script, args.Flag("enabled", true), args.Flag("consume"), recordingId, luaId)));
+                var profile = script == ScriptKind.Lua && luaId is { } chosen ? BuiltInScripts.Include(_active, chosen) : _active;
+                Save(profile.WithBinding(control, new(script, args.Flag("enabled", true), args.Flag("consume"), recordingId, luaId)));
                 _notice = ControlMap.Label(control) + " mapping saved."; break;
             }
             case "stickySave":

@@ -44,7 +44,7 @@ public interface IVisionCaptureProfile : ITrainingCaptureProfile
     int ReferenceDelayMs => 0;
 }
 
-public enum VisionPlayerControlKind { Toggle, Choice, Stepper }
+public enum VisionPlayerControlKind { Toggle, Choice, Stepper, Action }
 
 public sealed record VisionPlayerControlOption(string Id, string Label, string? IconGeometry = null);
 

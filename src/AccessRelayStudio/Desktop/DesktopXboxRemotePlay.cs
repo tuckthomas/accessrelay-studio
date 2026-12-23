@@ -259,7 +259,7 @@ internal sealed partial class DesktopVisionService
     {
         if (_disposed || _plugin is not { } plugin) return null;
         if (plugin.DescribePlayerMenu(_settings, _runtime()?.VisionStatus.Armed == true) is not { } menu) return null;
-        return PlayerRecordingControls.Add(menu, CanRecordGame && !_gameRecordingStarting && _gameRecorder?.Status is not { IsRecording: false, IsFinished: false },
+        return PlayerRecordingControls.Add(PlayerReviewControl.Add(menu, CanReviewLastShot), CanRecordGame && !_gameRecordingStarting && _gameRecorder?.Status is not { IsRecording: false, IsFinished: false },
             _gameRecorder?.Status.IsRecording == true, _session?.DiagnosticSnapshot?.IsRecording == true);
     }
 
@@ -272,6 +272,7 @@ internal sealed partial class DesktopVisionService
         {
             if (controlId is PlayerRecordingControls.Game or PlayerRecordingControls.Diagnostics)
                 await SetPlayerRecordingAsync(controlId, value.ValueKind == System.Text.Json.JsonValueKind.True);
+            else if (controlId == PlayerReviewControl.Id) RequestShotReview();
             else await InvokeAsync("playerControlSet", System.Text.Json.JsonSerializer.SerializeToElement(new { controlId, value }));
             return GetPlayerMenu();
         }

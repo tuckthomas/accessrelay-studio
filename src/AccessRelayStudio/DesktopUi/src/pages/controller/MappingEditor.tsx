@@ -40,6 +40,8 @@ export function MappingEditor({ state, status, command, openScript }: PageProps 
     if (dirty) setNextControl(control); else setSelected(control);
   };
   const selectedScript = draft.script === 'lua' ? 'lua:' + draft.luaScriptId : draft.script;
+  // Studio's own scripts join the profile the first time one is assigned.
+  const builtIn = (state.builtInScripts || []).filter((item: any) => !profile.luaScripts?.some((script: any) => script.id === item.id));
   const scriptName = (item: any) => item.script === 'lua'
     ? profile.luaScripts?.find((script: any) => script.id === item.luaScriptId)?.name || 'Lua script'
     : 'Normal input';
@@ -96,6 +98,11 @@ export function MappingEditor({ state, status, command, openScript }: PageProps 
                 {profile.luaScripts.map((item: any) => <SelectOption key={item.id} value={'lua:' + item.id}>{item.name}</SelectOption>)}
               </SelectGroup>
             )}
+            {builtIn.length > 0 && (
+              <SelectGroup label="Built into Studio">
+                {builtIn.map((item: any) => <SelectOption key={item.id} value={'lua:' + item.id}>{item.name}</SelectOption>)}
+              </SelectGroup>
+            )}
           </Select>
         </Field>
         <Toggle label="Use this mapping" checked={draft.enabled !== false} disabled={status.training} onChange={enabled => setDraft({ ...draft, enabled })} />
@@ -111,7 +118,7 @@ export function MappingEditor({ state, status, command, openScript }: PageProps 
         {draft.script !== 'passthrough' && (
           <>
             <StatusText>{!status.outputActive ? 'Start controller to use this mapping.' : !status.scriptsEnabled ? 'Scripts are paused. Turn on Run scripts to use this mapping.' : 'Runs when you press this control.'}</StatusText>
-            <Button variant="ghost" onClick={() => openScript(draft.luaScriptId)}><Icon name="code" size={17} />Edit script<Icon name="arrowRight" size={16} /></Button>
+            {!builtIn.some((item: any) => item.id === draft.luaScriptId) && <Button variant="ghost" onClick={() => openScript(draft.luaScriptId)}><Icon name="code" size={17} />Edit script<Icon name="arrowRight" size={16} /></Button>}
           </>
         )}
         <DirtyFormFooter

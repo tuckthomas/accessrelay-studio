@@ -5,6 +5,7 @@ namespace AccessRelayStudio.Vision;
 
 internal sealed class LiveFeedbackOcr(IVisionFeedbackSession? policy,
     Action<IVisionFeedbackSession, VisionActionReceipt, object?, long, double, string?> onFeedback,
+    Action<IVisionFeedbackSession?, string?>? onReview = null,
     IVisionEnvironmentMonitor? environmentMonitor = null,
     Action<VisionEnvironmentUpdate>? onEnvironmentChange = null) : IDisposable
 {
@@ -16,6 +17,9 @@ internal sealed class LiveFeedbackOcr(IVisionFeedbackSession? policy,
     private long _clearedAt;
     private string _status = "Loading the feedback reader.";
     internal string Status => Volatile.Read(ref _status);
+    private int _reviewRequested;
+    /// <summary>Correct timing from the last shot. A result still being read is graded first.</summary>
+    internal void RequestReview() => Volatile.Write(ref _reviewRequested, 1);
     internal void FeedbackTuningChanged(VisionSettings settings) => policy?.FeedbackTuningChanged(settings);
     private VisionCrop? _searchRegion;
     internal VisionCrop? SearchRegion { get { lock (_gate) return _searchRegion; } }
@@ -23,12 +27,12 @@ internal sealed class LiveFeedbackOcr(IVisionFeedbackSession? policy,
     internal void Start(VisionSession session, StudioRuntime runtime,
         Func<VisionAnalysisModels> loadModels)
     {
-        long cursor = runtime.LastVisionAttempt?.Id ?? 0;
-        _worker = Task.Run(() => RunAsync(session, runtime, loadModels, cursor, _stop.Token));
+        long cursor = runtime.LastVisionAttempt?.Id ?? 0, reviews = runtime.ShotReviewRequests;
+        _worker = Task.Run(() => RunAsync(session, runtime, loadModels, cursor, reviews, _stop.Token));
     }
 
     private async Task RunAsync(VisionSession session, StudioRuntime runtime,
-        Func<VisionAnalysisModels> loadModels, long cursor, CancellationToken ct)
+        Func<VisionAnalysisModels> loadModels, long cursor, long reviews, CancellationToken ct)
     {
         string? unavailable = null;
         string? envUnavailable = null;
@@ -48,6 +52,12 @@ internal sealed class LiveFeedbackOcr(IVisionFeedbackSession? policy,
             if (pending is not { } attempt || policy is null) return;
             pending = null;
             onFeedback(policy, attempt, null, 0, 0, reason);
+        }
+        void Review()
+        {
+            // The script and the player's button ask for the same correction.
+            if (runtime.ShotReviewRequests is var asked && asked != reviews) { reviews = asked; RequestReview(); }
+            if (pending is null && Interlocked.Exchange(ref _reviewRequested, 0) != 0) onReview?.Invoke(policy, unavailable);
         }
         void Collect(long through)
         {
@@ -81,6 +91,7 @@ internal sealed class LiveFeedbackOcr(IVisionFeedbackSession? policy,
             while (!ct.IsCancellationRequested)
             {
                 Collect(Stopwatch.GetTimestamp());
+                Review();
                 await TryCheckEnvironmentAsync(session, runtime, ct).ConfigureAwait(false);
                 if (unavailable is not null || policy is null)
                 { await Task.Delay(80, ct).ConfigureAwait(false); continue; }
@@ -121,6 +132,7 @@ internal sealed class LiveFeedbackOcr(IVisionFeedbackSession? policy,
                 while (!ct.IsCancellationRequested)
                 {
                     Collect(Stopwatch.GetTimestamp());
+                    Review();
                     await TryCheckEnvironmentAsync(session, runtime, ct).ConfigureAwait(false);
                     await Task.Delay(80, ct).ConfigureAwait(false);
                 }

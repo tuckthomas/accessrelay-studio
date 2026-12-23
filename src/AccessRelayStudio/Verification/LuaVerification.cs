@@ -10,6 +10,7 @@ internal static class LuaVerification
         TimedOutputs();
         LiveInputsAndState();
         CancellationAndTakeover();
+        ShotReview();
         InvalidPrograms();
         Persistence();
         Benchmark();
@@ -119,6 +120,37 @@ internal static class LuaVerification
         repeatEngine.Tick(default, PaddleButtons.LargeRight, true, 1);
         repeatEngine.Tick(default, PaddleButtons.None, true, 60001);
         Check(repeatEngine.Status.Error?.Contains("60 seconds") == true, "Long-running scripts stop.");
+    }
+
+    // The built-in script asks Studio for a review and never touches the controller.
+    private static void ShotReview()
+    {
+        var script = BuiltInScripts.ReviewLastShot;
+        script.Validate();
+        Equal(script, BuiltInScripts.Find(script.Id));
+        Check(BuiltInScripts.Find(Guid.NewGuid()) is null, "Only built-in scripts are found by ID.");
+        var profile = BuiltInScripts.Include(StudioProfile.CreateDefault() with { ScriptsEnabled = true }, script.Id)
+            .WithBinding(ControlId.LargeRight, new(ScriptKind.Lua, LuaScriptId: script.Id));
+        profile.Validate();
+        var renamed = profile.WithLuaScript(script with { Name = "My review" });
+        Equal(renamed, BuiltInScripts.Include(renamed, script.Id));
+        var engine = new MacroEngine();
+        engine.Apply(profile); engine.Tick(default, PaddleButtons.None, true, 0);
+        Equal(0L, engine.ShotReviewRequests);
+        var physical = new ControllerState((ushort)ControlId.B, 8, 31, 10000, -12000, 4321, 12345);
+        Equal(physical, engine.Tick(physical, PaddleButtons.LargeRight, true, 1));
+        Equal(1L, engine.ShotReviewRequests);
+        Check(!engine.Status.IsActive && engine.Status.Error is null, "The review leaves nothing running.");
+        // Holding the button does not repeat it, and a shot ignores the press.
+        engine.Tick(physical, PaddleButtons.LargeRight, true, 2);
+        engine.Tick(physical, PaddleButtons.None, true, 3);
+        Equal(1L, engine.ShotReviewRequests);
+        Equal(physical, engine.Tick(physical, PaddleButtons.LargeRight, true, 4, yieldToShot: true));
+        engine.Tick(physical, PaddleButtons.LargeRight, true, 5);
+        Equal(1L, engine.ShotReviewRequests);
+        engine.Tick(physical, PaddleButtons.None, true, 6);
+        engine.Tick(physical, PaddleButtons.LargeRight, true, 7);
+        Equal(2L, engine.ShotReviewRequests);
     }
 
     private static void InvalidPrograms()

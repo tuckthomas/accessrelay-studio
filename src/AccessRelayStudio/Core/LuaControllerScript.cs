@@ -177,6 +177,9 @@ internal sealed class LuaControllerProgram
         });
         _vm.Globals["elapsed"] = Callback(_ => DynValue.NewNumber(_now - _started));
         // Persistent, bounded numeric state survives successive triggers until profile apply.
+        var shot = new Table(_vm);
+        shot["review_last"] = Callback(_ => { ReviewRequested = true; return DynValue.Nil; });
+        _vm.Globals["shot"] = shot;
         var state = new Table(_vm);
         state["get"] = Callback(args => DynValue.NewNumber(_state.GetValueOrDefault(StateKey(args))));
         state["set"] = Callback(args =>
@@ -199,12 +202,15 @@ internal sealed class LuaControllerProgram
 
     internal string Name { get; }
     internal bool IsRunning => _routine is not null;
+    /// <summary>The script called shot.review_last(). The engine clears it after each sample.</summary>
+    internal bool ReviewRequested { get; set; }
 
     internal void Start(ControlId trigger, long timestampMs)
     {
         Cancel();
         _trigger = trigger;
         _started = _wakeAt = timestampMs;
+        ReviewRequested = false;
         _routine = _vm.CreateCoroutine(_chunk).Coroutine;
         _routine.AutoYieldCounter = InstructionsPerTick;
     }

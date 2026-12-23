@@ -44,7 +44,8 @@ internal sealed partial class DesktopVisionService : IDesktopModule
     private CalibrationProposal? _calibration;
     private VisionPerformanceSnapshot? _performance;
     private LiveFeedbackOcr? _feedbackOcr;
-    private object? _lastOcrFeedback;
+    private object? _lastOcrFeedback, _lastFinishedEntry;
+    private (IVisionFeedbackSession Policy, VisionActionReceipt Receipt, object? Result, long Captured, double ProcessingMs)? _lastFinishedShot;
     private string? _feedbackActionKey;
     private volatile bool _poseOverlayDesired;
     private double? _sessionCorrection;
@@ -1404,7 +1405,8 @@ internal sealed partial class DesktopVisionService : IDesktopModule
         var policy = _plugin?.CreateFeedbackSession(_settings);
         var monitor = _plugin?.CreateEnvironmentMonitor(_settings);
         if (policy is null && monitor is null) return;
-        _feedbackOcr = new(policy, HandleOcrFeedback, monitor, QueueEnvironmentUpdate);
+        _feedbackOcr = new(policy, (session, receipt, result, captured, elapsed, disposition) => HandleOcrFeedback(session, receipt, result, captured, elapsed, disposition),
+            ReviewLastShot, monitor, QueueEnvironmentUpdate);
         _feedbackOcr.Start(session, runtime, () =>
         {
             if (plugins is null || id is null || plugins.FeedbackModels(id) is not { } set)
@@ -1443,9 +1445,11 @@ internal sealed partial class DesktopVisionService : IDesktopModule
 
     private object[] SnapshotOcrHistory() { lock (_ocrGate) return [.. _ocrHistory]; }
 
-    private void RecordOcrEntryLocked(object entry)
+    private void RecordOcrEntryLocked(object entry, object? replaces = null)
     {
-        _ocrHistory.Add(entry);
+        // A review describes the last shot again. It is not another shot.
+        if (replaces is not null && _ocrHistory.LastIndexOf(replaces) is >= 0 and var index) _ocrHistory[index] = entry;
+        else _ocrHistory.Add(entry);
         if (_ocrHistory.Count > 100) _ocrHistory.RemoveAt(0);
         Volatile.Write(ref _lastOcrFeedback, entry);
         try
@@ -1472,18 +1476,23 @@ internal sealed partial class DesktopVisionService : IDesktopModule
     }
 
     private void HandleOcrFeedback(IVisionFeedbackSession policy, VisionActionReceipt receipt,
-        object? result, long captured, double processingMs, string? disposition)
+        object? result, long captured, double processingMs, string? disposition, bool review = false)
     {
         lock (_ocrGate)
         {
             var runtime = _runtime();
+            if (!review && receipt.Outcome == VisionActionOutcome.Completed)
+                _lastFinishedShot = (policy, receipt, result, captured, processingMs);
             bool current = !_disposed && _session?.Status.Running == true && runtime?.LastVisionAttempt is { } active
                 && receipt.ConfigurationKey == _feedbackActionKey && active.SessionGeneration == receipt.SessionGeneration
-                && active.Id == receipt.Id && active.RunId == receipt.RunId;
+                && (review || active.Id == receipt.Id) && active.RunId == receipt.RunId;
             var before = EffectiveCorrection();
+            // This shot may already have moved the timing. A review starts from the value now in use.
+            if (review) receipt = receipt with { CorrectionMs = before };
             var context = new FeedbackContext(receipt, result, captured, processingMs, disposition, _settings,
                 before, current, runtime?.VisionAction.HasAssignedTrigger == true, _profile?.Id, _profile?.Name);
-            var plan = policy.Evaluate(context);
+            if ((review ? policy.ReviewLast(context) : policy.Evaluate(context)) is not { } plan)
+            { ShowReview("This add-on cannot re-examine shots. Check Add-Ons for an update."); return; }
             string message = plan.Message;
             var applied = before;
             if (plan.ProposedCorrectionMs is { } value)
@@ -1491,7 +1500,7 @@ internal sealed partial class DesktopVisionService : IDesktopModule
                 // A plugin proposes a correction. Only the host can validate and stage it for the next attempt.
                 if (!context.CanAdjust(value) ||
                     (plan.AcceptTimingSettings is not null && (_profile is null || _profile.Id != _settingsProfile)) ||
-                    runtime?.StageVisionFeedbackTiming(receipt, value) != true)
+                    runtime?.StageVisionFeedbackTiming(receipt, value, review) != true)
                     message = "Timing update was not applied because the result or controller session changed.";
                 else
                 {
@@ -1542,8 +1551,37 @@ internal sealed partial class DesktopVisionService : IDesktopModule
             }
             var entry = plan.Describe(applied, message);
             _session?.RecordDiagnosticFeedback(receipt, captured, entry);
-            RecordOcrEntryLocked(entry);
+            RecordOcrEntryLocked(entry, replaces: review ? _lastFinishedEntry : null);
+            if (review || receipt.Outcome == VisionActionOutcome.Completed) _lastFinishedEntry = entry;
+            if (review) ShowReview(message);
         }
+    }
+
+    // Called by the feedback reader after any result still being read, so the
+    // assigned script and the player's button always correct the same shot.
+    private void ReviewLastShot(IVisionFeedbackSession? policy, string? unavailable)
+    {
+        lock (_ocrGate)
+        {
+            if (unavailable is not null) ShowReview(unavailable);
+            else if (policy is null || _lastFinishedShot is not { } shot || shot.Policy != policy) ShowReview("No finished shot to re-examine yet.");
+            else HandleOcrFeedback(policy, shot.Receipt, shot.Result, shot.Captured, shot.ProcessingMs, null, review: true);
+        }
+    }
+
+    private bool CanReviewLastShot => _session?.Status.Running == true && _feedbackOcr is not null && _profile is not null;
+
+    private void RequestShotReview()
+    {
+        if (!CanReviewLastShot) throw new InvalidOperationException("Start assistance and take a shot first.");
+        _feedbackOcr!.RequestReview();
+    }
+
+    // Someone playing cannot see the Capture page, so answer in the player too.
+    private void ShowReview(string message)
+    {
+        _notice = message; _version++;
+        _dispatcher?.TryEnqueue(() => _xboxPlayer?.ShowNotice(message));
     }
 
     public void Dispose()

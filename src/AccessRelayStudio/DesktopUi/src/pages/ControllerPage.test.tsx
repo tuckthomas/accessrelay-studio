@@ -22,6 +22,20 @@ describe('controller workflows', () => {
     expect(screen.queryByLabelText('Hold down')).toBeNull();
     expect(command.mock.calls.some(([action])=>['outputStart','scriptsSet'].includes(action))).toBe(false);
   });
+  it('assigns the built-in shot review to a chosen control without adding a script by hand', async () => {
+    const reviewId='6f0c1f7e-3f5b-4d0e-9a53-5b1f8a2c7d10';
+    const state={...setup(),builtInScripts:[{id:reviewId,name:'Re-examine last shot'}]}, command=vi.fn().mockResolvedValue(null);
+    const { rerender }=render(<ControllerPage state={state} status={state.status} command={command}/>);
+    fireEvent.click(screen.getByRole('button',{name:/^Large left paddle:/}));
+    await selectValue(screen.getByLabelText('What should it do?'),'lua:'+reviewId);
+    expect(screen.queryByRole('button',{name:'Edit script'})).toBeNull();
+    fireEvent.click(screen.getByRole('button',{name:'Save mapping'}));
+    await waitFor(()=>expect(command).toHaveBeenCalledWith('bindingSave',expect.objectContaining({control:'largeLeft',script:'lua',luaScriptId:reviewId})));
+    // Once the profile has it, it is listed with the player's own scripts only.
+    const saved=structuredClone(state); saved.activeProfile.luaScripts.push({id:reviewId,name:'Re-examine last shot'} as any);
+    rerender(<ControllerPage state={saved} status={state.status} command={command}/>);
+    expect(screen.queryByText('Built into Studio')).toBeNull();
+  });
   it('saves captured controller input directly as Lua and opens it without a recording editor', async () => {
     const state=setup(), saved={id:'7c79ba32-2222-4444-a111-45b238950fa1',name:'Captured action',source:'output.replay(80, "RightY", [[\n0,-32768\n]])'};
     const status={...state.status,recording:{isRecording:false,pending:{durationMs:80,frameCount:1}}};

@@ -39,6 +39,10 @@ public sealed class MacroEngine
     private bool? _enabledOverride;
     private bool _nextAlternate;
     private bool _externalRun;
+    private long _shotReviewRequests;
+
+    /// <summary>How many times a script has asked to re-examine the last shot. The feedback reader watches for a change.</summary>
+    internal long ShotReviewRequests => Interlocked.Read(ref _shotReviewRequests);
 
     internal void CancelExternal()
     {
@@ -218,6 +222,12 @@ public sealed class MacroEngine
     {
         var lua = _lua!;
         output = lua.Tick(input, paddles, output, timestampMs, out var error);
+        if (lua.ReviewRequested)
+        {
+            // At most one request per sample, however often a script calls it.
+            lua.ReviewRequested = false;
+            Interlocked.Increment(ref _shotReviewRequests);
+        }
         _status = new(ScriptKind.Lua, lua.IsRunning ? _luaControl : null, false, 0,
             (int)Math.Min(int.MaxValue, Math.Max(0, timestampMs - _luaStarted)), 0, null, lua.Name, error);
         if (!lua.IsRunning)
