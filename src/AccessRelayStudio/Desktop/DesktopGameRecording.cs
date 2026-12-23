@@ -11,8 +11,7 @@ namespace AccessRelayStudio.Desktop;
 internal sealed partial class DesktopVisionService
 {
     private const int MaximumContextBytes = 16 * 1024;
-    private static readonly string RecordingPreference = Path.Combine(DesktopEnvironment.DataDirectory("Preferences") ?? Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AccessRelayStudio", "Preferences"), "game-recording.json");
+    private static readonly string RecordingPreference = PreferenceFile("game-recording.json"), DiagnosticPreference = PreferenceFile("diagnostic-recording.json");
     private GameRecorder? _gameRecorder;
     private Task _gameRecordingClosed = Task.CompletedTask;
     private bool _gameRecordingStarting, _gameRecordingForDiagnostics;
@@ -44,9 +43,8 @@ internal sealed partial class DesktopVisionService
             case "gameRecordList": return await ListGameRecordingsAsync();
             case "gameRecordFolder":
             {
-                var picked = await new FolderPicker(_owner).PickSingleFolderAsync();
-                if (picked is null) return null;
-                await Task.Run(() => SaveRecordingRoot(picked.Path));
+                if (await PickFolderAsync(args) is not { } picked) return null;
+                await Task.Run(() => SaveRoot(RecordingPreference, picked));
                 return await ListGameRecordingsAsync();
             }
             case "gameRecordOpen":
@@ -66,6 +64,12 @@ internal sealed partial class DesktopVisionService
                 return await ListGameRecordingsAsync();
             }
             case "diagnosticList": return await ListDiagnosticsAsync();
+            case "diagnosticFolder":
+            {
+                if (await PickFolderAsync(args) is not { } picked) return null;
+                await Task.Run(() => SaveRoot(DiagnosticPreference, picked));
+                return await ListDiagnosticsAsync();
+            }
             case "diagnosticOpen":
             {
                 string folder = DiagnosticRoot();
@@ -146,29 +150,38 @@ internal sealed partial class DesktopVisionService
     [GeneratedRegex(@"\Agame-\d{8}-\d{6}-[0-9a-f]{6}\z")] private static partial Regex RecordingName();
     private static bool SamePath(string a, string b) => string.Equals(Path.GetFullPath(a), Path.GetFullPath(b), StringComparison.OrdinalIgnoreCase);
 
-    private static string RecordingRoot()
+    private static string PreferenceFile(string name) => Path.Combine(DesktopEnvironment.DataDirectory("Preferences") ?? Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AccessRelayStudio", "Preferences"), name);
+
+    // Isolated test copies name the folder, because a script cannot use the Windows folder window.
+    private async Task<string?> PickFolderAsync(JsonElement args) => DesktopEnvironment.IsVerification && args.Text("path") is { Length: > 0 } path ? path
+        : (await new FolderPicker(_owner).PickSingleFolderAsync())?.Path;
+
+    private static string RecordingRoot() => SavedRoot(RecordingPreference) ?? DesktopEnvironment.DataDirectory("GameRecordings") ??
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyVideos), "AccessRelay Studio");
+
+    private static string? SavedRoot(string preference)
     {
         try
         {
-            if (File.Exists(RecordingPreference) && new FileInfo(RecordingPreference).Length < 4096)
+            if (File.Exists(preference) && new FileInfo(preference).Length < 4096)
             {
-                using var saved = JsonDocument.Parse(File.ReadAllText(RecordingPreference));
+                using var saved = JsonDocument.Parse(File.ReadAllText(preference));
                 if (saved.RootElement.Text("folder") is { Length: > 0 } folder && Path.IsPathFullyQualified(folder)) return folder;
             }
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException) { }
-        return DesktopEnvironment.DataDirectory("GameRecordings") ??
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyVideos), "AccessRelay Studio");
+        return null;
     }
 
-    private static void SaveRecordingRoot(string folder)
+    private static void SaveRoot(string preference, string folder)
     {
         folder = Path.GetFullPath(folder);
         RequireWritable(folder);
-        Directory.CreateDirectory(Path.GetDirectoryName(RecordingPreference)!);
-        string temporary = RecordingPreference + ".tmp";
+        Directory.CreateDirectory(Path.GetDirectoryName(preference)!);
+        string temporary = preference + ".tmp";
         File.WriteAllText(temporary, JsonSerializer.Serialize(new { folder }));
-        File.Move(temporary, RecordingPreference, overwrite: true);
+        File.Move(temporary, preference, overwrite: true);
     }
 
     // Find out now, not at tip-off, that a folder cannot be written.
@@ -223,7 +236,7 @@ internal sealed partial class DesktopVisionService
         });
     }
 
-    private static string DiagnosticRoot() => DesktopEnvironment.DataDirectory("VisionDiagnostics")
+    private static string DiagnosticRoot() => SavedRoot(DiagnosticPreference) ?? DesktopEnvironment.DataDirectory("VisionDiagnostics")
         ?? Path.Combine(AppContext.BaseDirectory, "Diagnostics", "VisionRecordings");
     [GeneratedRegex(@"\Adiagnostic-\d{8}-\d{6}-[0-9a-f]{8}\z")] private static partial Regex DiagnosticName();
     private sealed record DiagnosticSummary(string Folder, string Id, DateTimeOffset StartedUtc, string? PluginId, string Game, string Source, int Shots, bool Finished, long Bytes);

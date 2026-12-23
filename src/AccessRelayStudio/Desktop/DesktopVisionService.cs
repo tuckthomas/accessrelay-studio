@@ -202,7 +202,7 @@ internal sealed partial class DesktopVisionService : IDesktopModule
             if (_gameRecordingForDiagnostics) StopGameRecording();
             return null;
         }
-        if (action.StartsWith("gameRecord", StringComparison.Ordinal) || action is "diagnosticList" or "diagnosticOpen") return await InvokeGameRecordingAsync(action, args);
+        if (action.StartsWith("gameRecord", StringComparison.Ordinal) || action is "diagnosticList" or "diagnosticFolder" or "diagnosticOpen") return await InvokeGameRecordingAsync(action, args);
         // Recording only observes the live session, so it never waits its turn behind another action.
         // The library never touches live view. A start waits for the game, so it must not hold up plugin selection.
         if (action == "accountLoad") return await LoadAccountAsync();

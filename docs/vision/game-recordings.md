@@ -20,6 +20,7 @@ other running. A short message in the player says when a recording is saved or s
 ## Folder and disk space
 
 Recordings go to `Videos\AccessRelay Studio` until you choose another folder in **Settings**, **Recording**.
+Diagnostics have their own **Change folder** in **Settings**, **Diagnostics**. Recordings that already exist stay in the earlier folder.
 The Capture page shows the space used, the space left and about how long you can still record. **Delete**
 asks first and removes the files permanently. A recording stops, and is saved, when the drive has 5 GiB left.
 

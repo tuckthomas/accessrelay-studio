@@ -12,11 +12,13 @@ interface Library { folder: string; freeBytes?: number | null; totalBytes: numbe
 export function DiagnosticsSettings({ command }: Pick<PageProps, 'command'>) {
   const folders = useRecordingFolders();
   const [library, setLibrary] = useState<Library | null>(null);
+  const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
   const run = useCallback(async (action: string, args?: object) => {
-    setError('');
+    setBusy(action); setError('');
     try { const next = await desktop.command('vision.' + action, args); if (next?.recordings) setLibrary(next); }
     catch (reason) { setError(reason instanceof Error ? reason.message : 'Studio could not finish that action.'); }
+    finally { setBusy(''); }
   }, []);
   const moves = movesFor(folders, 'diagnostics');
   const onThisPc = [...moves.values()].filter(move => move.onThisPc).length;
@@ -30,15 +32,23 @@ export function DiagnosticsSettings({ command }: Pick<PageProps, 'command'>) {
       .map(move => ({ id: move.id, startedUtc: move.startedUtc, shots: '', bytes: move.bytes, recording: false, onThisPc: false })),
   ].sort((a, b) => b.startedUtc.localeCompare(a.startedUtc));
   return <>
-    <Card title="Diagnostic recordings" description="Shot clips and timing details from Record diagnostics.">
+    <Card title="Record to" description="Use a folder on this PC, so a slow connection cannot interrupt a recording.">
       <div className="stack">
         {library && <KeyValueList items={[
-          { label: 'Folder on this PC', value: library.folder },
+          { label: 'Folder', value: library.folder },
           { label: 'Used by diagnostics', value: gigabytes(library.totalBytes) },
           { label: 'Free on this drive', value: library.freeBytes == null ? 'Unavailable' : gigabytes(library.freeBytes) },
         ]} />}
-        <div className="button-group"><Button onClick={() => void run('diagnosticOpen')}>Open folder</Button></div>
+        <div className="button-group">
+          <Button busy={busy === 'diagnosticFolder'} onClick={() => void run('diagnosticFolder')}>Change folder…</Button>
+          <Button onClick={() => void run('diagnosticOpen')}>Open folder</Button>
+        </div>
         {error && <Notice tone="danger">{error}</Notice>}
+      </div>
+    </Card>
+    <Card title="Move finished diagnostics"><MoveFolder kind="diagnostics" folders={folders} /></Card>
+    <Card title="Diagnostic recordings" description="Shot clips and timing details from Record diagnostics.">
+      <div className="stack">
         {library && (rows.length === 0
           ? <EmptyState title="No diagnostic recordings yet" description="Recorded diagnostics appear here." icon="folder" />
           : <DataTable caption="Diagnostic recordings" headers={['Recorded', 'Shots', 'Size', ...(showMoves ? ['Saved in'] : []), 'Actions']} rows={rows.map(item => {
@@ -54,7 +64,6 @@ export function DiagnosticsSettings({ command }: Pick<PageProps, 'command'>) {
           })} />)}
       </div>
     </Card>
-    <Card title="Move finished diagnostics"><MoveFolder kind="diagnostics" folders={folders} /></Card>
     <DiagnosticsPanel command={command} />
   </>;
 }

@@ -8,7 +8,8 @@ Diagnostics save a short clip of each shot. An add-on can also save the [whole g
 at the same time.
 
 **Open diagnostic folder** opens the saved evidence under
-`Diagnostics/VisionRecordings/diagnostic-*` in the application installation.
+`Diagnostics/VisionRecordings/diagnostic-*` in the application installation, or in the
+folder chosen in **Settings**, **Diagnostics**.
 Open `review.html`, then select the recording folder. The offline viewer shows
 the fill graph, region outline, forecast and output decisions, controller axes
 and frame timing.

@@ -23,6 +23,7 @@ beforeEach(() => {
     if (method === 'app.recordings.folderClear') folders = { ...folders, folders: { ...folders.folders, [args.kind]: null } };
     if (method.startsWith('app.recordings.')) return structuredClone(folders);
     if (method === 'vision.gameRecordList') return { folder: 'D:\\Games', freeBytes: 1.05e11, reservedBytes: 5e9, totalBytes: 0, recordings: [] };
+    if (method === 'vision.diagnosticFolder') return { ...diagnostics, folder: 'E:\\Clips', recordings: [] };
     return method === 'vision.diagnosticList' ? diagnostics : null;
   });
 });
@@ -40,7 +41,7 @@ test('keeps every earlier setting, grouped into tabs', async () => {
     ['General', ['Switch and controller navigation', 'Your saved work']],
     ['Devices', ['Virtual devices', 'Direct Xbox Remote Play']],
     ['Recording', ['Record to', 'Move finished recordings']],
-    ['Diagnostics', ['Diagnostic recordings', 'Move finished diagnostics', 'Diagnostic reports']],
+    ['Diagnostics', ['Record to', 'Move finished diagnostics', 'Diagnostic recordings', 'Diagnostic reports']],
     ['Assistant', ['Assistant access']],
     ['Updates and about', ['Studio updates', 'About this Studio']],
   ] as const) {
@@ -62,6 +63,18 @@ test('recordings and diagnostics each have their own folder', async () => {
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Stop moving diagnostics' })); });
   await open('Recording');
   expect(await screen.findByText('R:\\recordings')).toBeTruthy();
+});
+
+test('the folder on this PC can be changed for recordings and for diagnostics', async () => {
+  await act(async () => { render(<Page />); });
+  await open('Recording');
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Change folder…' })); });
+  expect(host.command).toHaveBeenCalledWith('vision.gameRecordFolder');
+  await open('Diagnostics');
+  expect(await screen.findByText('C:\\Diagnostics')).toBeTruthy();
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Change folder…' })); });
+  expect(host.command).toHaveBeenCalledWith('vision.diagnosticFolder', undefined);
+  expect(screen.getByText('E:\\Clips')).toBeTruthy();
 });
 
 test('shows each move, and keeps a recording that is only in the chosen folder', async () => {
