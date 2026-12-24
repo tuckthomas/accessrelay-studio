@@ -18,7 +18,8 @@ internal static class VoiceModelChecks
         var client = new ModelHubClient(http);
         string reference = Path.Combine(output, "reference.wav"), spoken = Path.Combine(output, "spoken.wav");
         Speak(reference, 24_000, "The reference voice reads one calm sentence, so the model can learn how it sounds.");
-        Speak(spoken, VoiceSignal.SampleRate, "Pass the ball to the left wing, then set a screen near the top of the key.");
+        // Untimed models can need most of a minute per block on a processor. The short sentence still fills their whole window.
+        Speak(spoken, VoiceSignal.SampleRate, timed ? "Pass the ball to the left wing, then set a screen near the top of the key." : "Pass the ball to the left wing.");
         float[] speech = Read(spoken);
 
         foreach (string id in listings)
