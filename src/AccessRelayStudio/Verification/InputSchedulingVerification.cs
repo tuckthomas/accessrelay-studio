@@ -925,6 +925,45 @@ internal static class InputSchedulingVerification
             && replayReceipt.EligibleForFeedback && replayReceipt.ActualAnchorTimestamp == replayReceipt.AnchorTimestamp
             && replayMaxX >= 1000 && replayMaxX <= expectedMaxTemplateX,
             $"Template replay mismatch: {replayReceipt}, maxX={replayMaxX}, expectedMax={expectedMaxTemplateX}.");
+
+        // 5. OCR-gated capture: countdown ignores stick movement, discards bad grades, completes on targetCount, isolates profiles.
+        static void PushSyntheticFlick(VisionStrokeCapture cap, long start)
+        {
+            cap.Observe(new ControllerState { RightX = 0, RightY = short.MinValue }, start);
+            cap.Observe(new ControllerState { RightX = 200, RightY = -28000 }, start + 4);
+            for (int i = 1; i <= 8; i++)
+            {
+                double u = i / 8.0;
+                short ry = (short)Math.Clamp((int)Math.Round(short.MinValue + u * u * (3 - 2 * u) * ushort.MaxValue), short.MinValue, short.MaxValue);
+                cap.Observe(new ControllerState { RightX = 400, RightY = ry }, start + 4 + i * 6);
+            }
+            cap.Observe(new ControllerState { RightX = 200, RightY = short.MaxValue }, start + 60);
+            cap.Observe(new ControllerState { RightX = 0, RightY = 10000 }, start + 95);
+        }
+        var gated = new VisionStrokeCapture(1000);
+        gated.Start(0, requireFeedback: true, targetCount: 2, existingCount: 0, countdownSeconds: 3, profileId: "profile-a");
+        Check(gated.Status(0) is { Phase: "Countdown", CountdownSeconds: 3, Active: true }, "Countdown did not start at 3.");
+        PushSyntheticFlick(gated, 500);
+        Check(gated.PendingStroke(1000) is null && gated.Status(1000).CountdownSeconds == 2, "Countdown accepted a stick flick before Go.");
+        Check(gated.Status(3000) is { Phase: "Listening", CountdownSeconds: 0 }, "Countdown did not transition to Listening.");
+        // First flick discarded (Too Fast).
+        PushSyntheticFlick(gated, 3100);
+        var p1 = gated.PendingStroke(3200) ?? throw new Exception("First gated flick did not await feedback.");
+        var d1 = gated.ResolvePending(p1.Id, accepted: false, label: "Too Fast", now: 3500) ?? throw new Exception("Could not resolve discarded flick.");
+        Check(d1 is { Count: 0, DiscardedCount: 1, Active: true, Completed: false, LastOutcome: "discarded" }, $"Unexpected discard status: {d1}.");
+        // Second flick accepted -> 1 / 2 kept.
+        PushSyntheticFlick(gated, 3600);
+        var p2 = gated.PendingStroke(3700) ?? throw new Exception("Second gated flick did not await feedback.");
+        var k1 = gated.ResolvePending(p2.Id, accepted: true, label: "Excellent Tempo", now: 4000) ?? throw new Exception("Could not resolve kept flick 1.");
+        Check(k1 is { Count: 1, TotalKept: 1, Active: true, Completed: false, LastOutcome: "kept" }, $"Unexpected kept-1 status: {k1}.");
+        // Third flick accepted -> 2 / 2 complete!
+        PushSyntheticFlick(gated, 4100);
+        var p3 = gated.PendingStroke(4200) ?? throw new Exception("Third gated flick did not await feedback.");
+        var k2 = gated.ResolvePending(p3.Id, accepted: true, label: "Excellent Tempo", now: 4500) ?? throw new Exception("Could not resolve kept flick 2.");
+        Check(k2 is { Count: 2, TotalKept: 2, Active: false, Completed: true, Phase: "Completed" }, $"Unexpected completed status: {k2}.");
+        // Switching profileId clears previous profile's captured templates.
+        gated.Start(5000, requireFeedback: true, targetCount: 2, existingCount: 0, countdownSeconds: 0, profileId: "profile-b");
+        Check(gated.Status(5000) is { ProfileId: "profile-b", Count: 0, TotalKept: 0, Completed: false }, "Switching profile did not clear captured flicks.");
     }
     private static void Check(bool pass, string message) { if (!pass) throw new InvalidOperationException(message); }
 }

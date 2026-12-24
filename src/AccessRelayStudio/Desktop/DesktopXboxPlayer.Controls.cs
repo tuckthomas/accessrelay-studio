@@ -71,7 +71,8 @@ public sealed partial class DesktopXboxPlayer
         PoseOverlayText.Text = "Show pose overlay";
         SplashOverlay.Visibility = Visibility.Collapsed;
         Rail.Visibility = Options.Visibility = Details.Visibility = PluginMenu.Visibility =
-            PoseModal.Visibility = ControllerPrompt.Visibility = PluginNotice.Visibility = StatusPanel.Visibility = Visibility.Collapsed;
+            PoseModal.Visibility = ControllerPrompt.Visibility = PluginNotice.Visibility = StatusPanel.Visibility =
+            StrokeCaptureHud.Visibility = Visibility.Collapsed;
         DisconnectedMessage.Text = string.IsNullOrWhiteSpace(message)
             ? "Xbox Remote Play ended unexpectedly. Choose Reconnect to start a new session."
             : message;
@@ -136,7 +137,7 @@ public sealed partial class DesktopXboxPlayer
                 Narration.Focus(string.IsNullOrWhiteSpace(name) ? button.Content as string ?? "" : name);
             };
         }
-        foreach (var element in new FrameworkElement[] { Rail, Options, Details, PluginMenu, StatusPanel, ControllerPrompt, PluginNotice, PoseModalCard, DisconnectedModalCard, SplashOverlay })
+        foreach (var element in new FrameworkElement[] { Rail, Options, Details, PluginMenu, StatusPanel, ControllerPrompt, PluginNotice, StrokeCaptureHud, PoseModalCard, DisconnectedModalCard, SplashOverlay })
             element.SizeChanged += (_, _) => QueueClip();
         PlayerRoot.PreviewKeyDown += (_, e) =>
         {
@@ -664,6 +665,63 @@ public sealed partial class DesktopXboxPlayer
             await Task.Delay(4000);
             if (_closing || id != _pluginNotice) return;
             PluginNotice.Hide();
+            QueueClip();
+        }
+    }
+
+    private int _strokeHudToken;
+
+    internal void UpdateStrokeCaptureHud(Core.StrokeCaptureStatus? status)
+    {
+        if (_closing) return;
+        if (status is null || _disconnected || (!status.Active && !status.Completed))
+        {
+            _strokeHudToken++;
+            if (StrokeCaptureHud.Visibility != Visibility.Collapsed)
+            {
+                StrokeCaptureHud.Visibility = Visibility.Collapsed;
+                QueueClip();
+            }
+            return;
+        }
+        bool changed = StrokeCaptureHud.Visibility != Visibility.Visible;
+        if (status.Phase == "Countdown" && status.CountdownSeconds > 0)
+        {
+            string countText = status.CountdownSeconds.ToString();
+            changed |= StrokeCaptureCountdown.Visibility != Visibility.Visible || StrokeCaptureCountdown.Text != countText;
+            StrokeCaptureCountdown.Text = countText;
+            StrokeCaptureCountdown.Visibility = Visibility.Visible;
+            StrokeCaptureTitle.Text = "Recording physical flicks";
+            StrokeCaptureDetail.Text = "Get ready — shoot with the right stick";
+        }
+        else if (status.Completed)
+        {
+            string title = $"Capture complete · {status.TotalKept} / {status.TargetCount} flicks";
+            string detail = "Return to Studio and save your profile to keep them.";
+            changed |= StrokeCaptureCountdown.Visibility != Visibility.Collapsed || StrokeCaptureTitle.Text != title || StrokeCaptureDetail.Text != detail;
+            StrokeCaptureCountdown.Visibility = Visibility.Collapsed;
+            StrokeCaptureTitle.Text = title;
+            StrokeCaptureDetail.Text = detail;
+            int token = ++_strokeHudToken;
+            _ = HideStrokeHudLaterAsync(token);
+        }
+        else
+        {
+            string title = $"Recording flicks · {status.TotalKept} / {status.TargetCount}";
+            string detail = status.DiscardedCount > 0 ? $"{status.Message} ({status.DiscardedCount} discarded)" : status.Message;
+            changed |= StrokeCaptureCountdown.Visibility != Visibility.Collapsed || StrokeCaptureTitle.Text != title || StrokeCaptureDetail.Text != detail;
+            StrokeCaptureCountdown.Visibility = Visibility.Collapsed;
+            StrokeCaptureTitle.Text = title;
+            StrokeCaptureDetail.Text = detail;
+        }
+        if (StrokeCaptureHud.Visibility != Visibility.Visible) StrokeCaptureHud.Visibility = Visibility.Visible;
+        if (changed) QueueClip();
+
+        async Task HideStrokeHudLaterAsync(int token)
+        {
+            await Task.Delay(6000);
+            if (_closing || token != _strokeHudToken) return;
+            StrokeCaptureHud.Visibility = Visibility.Collapsed;
             QueueClip();
         }
     }

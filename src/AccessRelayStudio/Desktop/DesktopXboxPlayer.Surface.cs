@@ -214,6 +214,7 @@ public sealed partial class DesktopXboxPlayer
             if (StatusPanel.Visibility == Visibility.Visible) Cut(StatusPanel, 9);
             if (ControllerPrompt.IsShown) Cut(ControllerPrompt, 9);
             if (PluginNotice.IsShown) Cut(PluginNotice, 9, interactive: false);
+            if (StrokeCaptureHud.Visibility == Visibility.Visible) Cut(StrokeCaptureHud, 12, interactive: false);
             if (SplashOverlay.Visibility == Visibility.Visible) Cut(SplashOverlay, 0, interactive: false);
             if (_showRegions)
             {

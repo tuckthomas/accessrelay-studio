@@ -7,7 +7,8 @@ internal sealed class LiveFeedbackOcr(IVisionFeedbackSession? policy,
     Action<IVisionFeedbackSession, VisionActionReceipt, object?, long, double, string?> onFeedback,
     Action<IVisionFeedbackSession?, string?>? onReview = null,
     IVisionEnvironmentMonitor? environmentMonitor = null,
-    Action<VisionEnvironmentUpdate>? onEnvironmentChange = null) : IDisposable
+    Action<VisionEnvironmentUpdate>? onEnvironmentChange = null,
+    Action<StrokeCaptureStatus>? onStrokeCaptureChanged = null) : IDisposable
 {
     private readonly CancellationTokenSource _stop = new();
     private readonly object _gate = new();
@@ -46,6 +47,7 @@ internal sealed class LiveFeedbackOcr(IVisionFeedbackSession? policy,
         string? pendingEnvKey = null;
         int pendingEnvCount = 0;
         bool wasArmed = false;
+        long lastCapturedId = 0;
         Task? probeWorker = null;
         using var probeStop = CancellationTokenSource.CreateLinkedTokenSource(ct);
         void Finish(string reason)
@@ -100,7 +102,20 @@ internal sealed class LiveFeedbackOcr(IVisionFeedbackSession? policy,
                     after = Stopwatch.GetTimestamp();
                 if (pending is not null && Stopwatch.GetElapsedTime(after) > policy.ReadWindow)
                     Finish("No fresh recognition result was confirmed before the feedback window closed.");
-                var crop = policy.SearchRegion(pending is null ? null : firstRead ? TimeSpan.Zero : Stopwatch.GetElapsedTime(after));
+                var pendingCapture = pending is null ? runtime.PendingCapturedStroke : null;
+                if (pendingCapture is { } cap && Stopwatch.GetElapsedTime(cap.CompletedAt) > policy.ReadWindow)
+                {
+                    if (runtime.ResolveCapturedStroke(cap.Id, false, "No feedback banner read") is { } expired)
+                        onStrokeCaptureChanged?.Invoke(expired);
+                    pendingCapture = null;
+                }
+                TimeSpan? regionElapsed = pending is not null
+                    ? (firstRead ? TimeSpan.Zero : Stopwatch.GetElapsedTime(after))
+                    : pendingCapture is { } c
+                        ? (c.Id != lastCapturedId ? TimeSpan.Zero : Stopwatch.GetElapsedTime(c.CompletedAt))
+                        : null;
+                if (pendingCapture is { } tracked) lastCapturedId = tracked.Id;
+                var crop = policy.SearchRegion(regionElapsed);
                 crop.Validate();
                 lock (_gate) _searchRegion = crop;
                 firstRead = false;
@@ -118,7 +133,14 @@ internal sealed class LiveFeedbackOcr(IVisionFeedbackSession? policy,
                     pending = null;
                     onFeedback(policy, receipt, result, frame.CaptureTicks, Stopwatch.GetElapsedTime(began).TotalMilliseconds, null);
                 }
-                await Task.Delay(pending is not null ? 10 : 90, ct).ConfigureAwait(false);
+                else if (pending is null && pendingCapture is { } c2 && observed.Result is { } capResult
+                    && observed.StartedAt > c2.CompletedAt && observed.StartedAt <= frame.CaptureTicks)
+                {
+                    var verdict = policy.EvaluateCapturedStroke(capResult);
+                    if (runtime.ResolveCapturedStroke(c2.Id, verdict?.Accepted == true, verdict?.Label ?? "Not accepted") is { } updated)
+                        onStrokeCaptureChanged?.Invoke(updated);
+                }
+                await Task.Delay(pending is not null || pendingCapture is not null ? 10 : 90, ct).ConfigureAwait(false);
             }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { }

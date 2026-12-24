@@ -1,5 +1,22 @@
 namespace AccessRelayStudio.Core;
 
+internal sealed record StrokeCaptureStatus(
+    bool Active,
+    string Phase,
+    int CountdownSeconds,
+    string ProfileId,
+    int Count,
+    int TotalKept,
+    int TargetCount,
+    int DiscardedCount,
+    bool Completed,
+    string LastOutcome,
+    string LastGrade,
+    double LastDurationMs,
+    double LastHoldMs,
+    string Message,
+    VisionStrokeTemplate[] Templates);
+
 /// <summary>Zero-allocation poll observer that captures physical down-to-up stick sweeps into normalized templates.</summary>
 internal sealed class VisionStrokeCapture
 {
@@ -10,19 +27,21 @@ internal sealed class VisionStrokeCapture
     private const short UpThreshold = 26000;
     private const short ReleaseThreshold = 20000;
 
-    private enum CapturePhase { Idle, HoldingDown, SweepingUp, HoldingUp }
+    private enum CapturePhase { Idle, Countdown, Listening, HoldingDown, SweepingUp, HoldingUp, AwaitingFeedback, Completed }
 
     private readonly long _frequency;
     private readonly (long Tick, short X, short Y)[] _buffer = new (long, short, short)[512];
     private readonly List<VisionStrokeTemplate> _templates = new(MaxTemplates);
     private CapturePhase _phase;
-    private bool _active;
-    private int _count;
-    private long _lastDownTick, _sweepStartTick, _upTick;
+    private bool _active, _requireFeedback, _completed;
+    private int _count, _targetCount = 15, _existingCount, _discardedCount, _countdownSeconds;
+    private long _lastDownTick, _sweepStartTick, _upTick, _countdownEndTicks, _pendingSeq;
     private short _lastDownX, _lastDownY;
     private bool _rosePastLow;
     private double _lastDurationMs, _lastHoldMs;
+    private string _profileId = "", _lastOutcome = "", _lastGrade = "";
     private string _message = "Press Record, then flick the right stick down and smoothly up.";
+    private (long Id, VisionStrokeTemplate Template, long CompletedAt)? _pending;
 
     public VisionStrokeCapture(long timestampFrequency)
     {
@@ -32,41 +51,127 @@ internal sealed class VisionStrokeCapture
 
     public bool Active => _active;
 
-    public void Start(long now)
+    public void Start(long now, bool requireFeedback = false, int targetCount = 15, int existingCount = 0,
+        int countdownSeconds = 0, string profileId = "")
     {
+        string nextProfile = (profileId ?? "").Trim();
+        if (nextProfile.Length > 0 && nextProfile != _profileId)
+        {
+            _templates.Clear();
+            _lastDurationMs = _lastHoldMs = 0;
+        }
+        _profileId = nextProfile;
+        _requireFeedback = requireFeedback;
+        _existingCount = Math.Clamp(existingCount, 0, MaxTemplates);
+        _targetCount = Math.Clamp(targetCount, 1, MaxTemplates);
+        if (_existingCount + _templates.Count >= _targetCount)
+            _targetCount = Math.Min(MaxTemplates, _existingCount + _templates.Count + 1);
+        _discardedCount = 0;
+        _completed = false;
+        _pending = null;
+        _lastOutcome = "";
+        _lastGrade = "";
         _active = true;
         ResetSweep();
-        _message = _templates.Count >= MaxTemplates
-            ? $"Maximum of {MaxTemplates} captured flicks reached."
-            : "Pull the right stick down, then flick smoothly up. Hold briefly at the top and release.";
+        if (_templates.Count >= MaxTemplates)
+        {
+            _active = false;
+            _completed = true;
+            _phase = CapturePhase.Completed;
+            _message = $"Maximum of {MaxTemplates} captured flicks reached.";
+            return;
+        }
+        if (countdownSeconds > 0)
+        {
+            _countdownSeconds = Math.Clamp(countdownSeconds, 1, 10);
+            _countdownEndTicks = now + _countdownSeconds * _frequency;
+            _phase = CapturePhase.Countdown;
+            _message = $"Starting in {_countdownSeconds}...";
+        }
+        else
+        {
+            _countdownSeconds = 0;
+            _countdownEndTicks = 0;
+            _phase = CapturePhase.Listening;
+            _message = "Go! Pull the right stick down and flick smoothly up.";
+        }
     }
 
     public void Stop()
     {
         _active = false;
+        _pending = null;
+        _countdownSeconds = 0;
+        _countdownEndTicks = 0;
         ResetSweep();
-        _message = _templates.Count == 0
+        _phase = _completed ? CapturePhase.Completed : CapturePhase.Idle;
+        int total = _existingCount + _templates.Count;
+        _message = total == 0
             ? "Recording stopped. No flicks captured yet."
-            : $"Recording stopped with {_templates.Count} captured {(_templates.Count == 1 ? "flick" : "flicks")}.";
+            : $"Recording stopped with {total} captured {(total == 1 ? "flick" : "flicks")}.";
     }
 
     public void Clear()
     {
         _templates.Clear();
+        _existingCount = 0;
+        _discardedCount = 0;
+        _completed = false;
+        _pending = null;
+        _lastOutcome = "";
+        _lastGrade = "";
         _lastDurationMs = _lastHoldMs = 0;
         ResetSweep();
+        _phase = _active ? CapturePhase.Listening : CapturePhase.Idle;
         _message = _active
             ? "Cleared. Pull the right stick down, then flick smoothly up."
             : "Cleared captured flicks.";
     }
 
+    public void Tick(long now)
+    {
+        if (!_active || _phase != CapturePhase.Countdown) return;
+        double remainingMs = Milliseconds(_countdownEndTicks - now);
+        int seconds = remainingMs <= 0 ? 0 : Math.Max(1, (int)Math.Ceiling(remainingMs / 1000.0));
+        if (seconds <= 0)
+        {
+            _countdownSeconds = 0;
+            _countdownEndTicks = 0;
+            _phase = CapturePhase.Listening;
+            _message = "Go! Pull the right stick down and flick smoothly up.";
+        }
+        else if (seconds != _countdownSeconds)
+        {
+            _countdownSeconds = seconds;
+            _message = $"Starting in {_countdownSeconds}...";
+        }
+    }
+
     public void Observe(ControllerState physical, long now)
     {
+        Tick(now);
         if (!_active || _templates.Count >= MaxTemplates) return;
+        if (_phase == CapturePhase.Countdown || _phase == CapturePhase.Completed) return;
         short x = physical.RightX, y = physical.RightY;
         switch (_phase)
         {
+            case CapturePhase.AwaitingFeedback:
+                if (y <= DownThreshold)
+                {
+                    _pending = null;
+                    _discardedCount++;
+                    _lastOutcome = "discarded";
+                    _lastGrade = "Next attempt started";
+                    _phase = CapturePhase.HoldingDown;
+                    _lastDownTick = now;
+                    _lastDownX = x;
+                    _lastDownY = y;
+                    _message = "Discarded · Next attempt started.";
+                }
+                break;
+
             case CapturePhase.Idle:
+            case CapturePhase.Listening:
                 if (y <= DownThreshold)
                 {
                     _phase = CapturePhase.HoldingDown;
@@ -105,6 +210,7 @@ internal sealed class VisionStrokeCapture
                 if ((_rosePastLow && y <= AbortDownThreshold) || elapsedMs > 400 || _count >= _buffer.Length)
                 {
                     ResetSweep();
+                    _phase = CapturePhase.Listening;
                     _message = "Flick smoothly from full down to full up.";
                     break;
                 }
@@ -120,46 +226,123 @@ internal sealed class VisionStrokeCapture
                 double holdMs = Milliseconds(now - _upTick);
                 if (y < ReleaseThreshold || holdMs >= 300)
                 {
-                    FinalizeFlick(holdMs);
+                    bool waiting = FinalizeFlick(holdMs, now);
                     ResetSweep();
+                    if (!waiting && _active) _phase = CapturePhase.Listening;
                 }
                 break;
         }
     }
 
-    public object Snapshot() => new
+    public (long Id, long CompletedAt)? PendingStroke(long now)
     {
-        active = _active,
-        phase = _phase.ToString(),
-        count = _templates.Count,
-        maxCount = MaxTemplates,
-        lastDurationMs = Math.Round(_lastDurationMs, 1),
-        lastHoldMs = Math.Round(_lastHoldMs, 1),
-        message = _message,
-        templates = _templates.Select(t => new
+        Tick(now);
+        return _active && _pending is { } p ? (p.Id, p.CompletedAt) : null;
+    }
+
+    public StrokeCaptureStatus? ResolvePending(long id, bool accepted, string label, long now)
+    {
+        Tick(now);
+        if (_pending is not { } p || p.Id != id) return null;
+        _pending = null;
+        if (accepted)
         {
-            id = t.Id,
-            durationMs = t.DurationMs,
-            endHoldMs = t.EndHoldMs,
-            samples = t.Samples.Select(s => new { t = s.T, x = s.X, y = s.Y }).ToArray(),
-        }).ToArray(),
-    };
+            _templates.Add(p.Template);
+            _lastDurationMs = p.Template.DurationMs;
+            _lastHoldMs = p.Template.EndHoldMs;
+            _lastGrade = label;
+            int total = _existingCount + _templates.Count;
+            if (total >= _targetCount || _templates.Count >= MaxTemplates)
+            {
+                _completed = true;
+                _active = false;
+                _phase = CapturePhase.Completed;
+                _lastOutcome = "completed";
+                _message = $"Capture complete! {total} / {_targetCount} verified flicks ready.";
+            }
+            else
+            {
+                _phase = CapturePhase.Listening;
+                _lastOutcome = "kept";
+                _message = $"Kept {total} / {_targetCount} · {label} ({p.Template.DurationMs:F0} ms).";
+            }
+        }
+        else
+        {
+            _discardedCount++;
+            _lastGrade = label;
+            _lastOutcome = "discarded";
+            _phase = _active ? CapturePhase.Listening : CapturePhase.Idle;
+            _message = $"Discarded · {label}.";
+        }
+        return Status(now);
+    }
+
+    public StrokeCaptureStatus Status(long now)
+    {
+        Tick(now);
+        return new(
+            _active,
+            _phase.ToString(),
+            _countdownSeconds,
+            _profileId,
+            _templates.Count,
+            _existingCount + _templates.Count,
+            _targetCount,
+            _discardedCount,
+            _completed,
+            _lastOutcome,
+            _lastGrade,
+            Math.Round(_lastDurationMs, 1),
+            Math.Round(_lastHoldMs, 1),
+            _message,
+            [.. _templates]);
+    }
+
+    public object Snapshot(long now = 0)
+    {
+        var s = Status(now);
+        return new
+        {
+            active = s.Active,
+            phase = s.Phase,
+            countdownSeconds = s.CountdownSeconds,
+            profileId = s.ProfileId,
+            count = s.Count,
+            totalKept = s.TotalKept,
+            targetCount = s.TargetCount,
+            discardedCount = s.DiscardedCount,
+            completed = s.Completed,
+            lastOutcome = s.LastOutcome,
+            lastGrade = s.LastGrade,
+            maxCount = MaxTemplates,
+            lastDurationMs = s.LastDurationMs,
+            lastHoldMs = s.LastHoldMs,
+            message = s.Message,
+            templates = s.Templates.Select(t => new
+            {
+                id = t.Id,
+                durationMs = t.DurationMs,
+                endHoldMs = t.EndHoldMs,
+                samples = t.Samples.Select(pt => new { t = pt.T, x = pt.X, y = pt.Y }).ToArray(),
+            }).ToArray(),
+        };
+    }
 
     private void ResetSweep()
     {
-        _phase = CapturePhase.Idle;
         _count = 0;
         _rosePastLow = false;
         _lastDownTick = _sweepStartTick = _upTick = 0;
     }
 
-    private void FinalizeFlick(double holdMs)
+    private bool FinalizeFlick(double holdMs, long now)
     {
         double durationMs = Milliseconds(_upTick - _sweepStartTick);
         if (_count < 4 || durationMs is < 15 or > 350)
         {
             _message = "Flick smoothly from full down to full up.";
-            return;
+            return false;
         }
         var samples = new VisionStrokeSample[NormalizedPoints];
         long startTick = _buffer[0].Tick;
@@ -182,7 +365,7 @@ internal sealed class VisionStrokeCapture
         if (samples[0].Y > 0.25 || samples[^1].Y < 0.85)
         {
             _message = "Flick smoothly from full down to full up.";
-            return;
+            return false;
         }
         double roundedDuration = Math.Round(durationMs, 1);
         double roundedHold = Math.Round(Math.Clamp(holdMs, 0, 300), 1);
@@ -194,14 +377,23 @@ internal sealed class VisionStrokeCapture
         catch (InvalidDataException)
         {
             _message = "Flick smoothly from full down to full up.";
-            return;
+            return false;
+        }
+        if (_requireFeedback)
+        {
+            _pending = (++_pendingSeq, template, now);
+            _phase = CapturePhase.AwaitingFeedback;
+            _message = $"Flick detected ({roundedDuration:F0} ms) — reading feedback...";
+            return true;
         }
         _templates.Add(template);
         _lastDurationMs = roundedDuration;
         _lastHoldMs = roundedHold;
+        _lastOutcome = "kept";
         _message = _templates.Count >= MaxTemplates
             ? $"Captured flick #{_templates.Count} ({roundedDuration:F0} ms sweep, {roundedHold:F0} ms hold). Limit reached."
             : $"Captured flick #{_templates.Count} ({roundedDuration:F0} ms sweep, {roundedHold:F0} ms hold).";
+        return false;
     }
 
     private double Milliseconds(long ticks) => ticks * 1000.0 / _frequency;

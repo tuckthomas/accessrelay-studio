@@ -19,7 +19,11 @@ public interface IVisionFeedbackSession
     // host passes that shot again, after Evaluate, with the correction now in
     // use. Return null when the plugin cannot review a shot.
     FeedbackDecision? ReviewLast(FeedbackContext context) => null;
+    // Evaluate an unassisted physical stick stroke against the recognized feedback banner.
+    StrokeFeedbackVerdict? EvaluateCapturedStroke(object result) => null;
 }
+
+public sealed record StrokeFeedbackVerdict(bool Accepted, string Label);
 
 public sealed record FeedbackObservation(long StartedAt, object? Result, VisionTextRegion? Heading = null);
 

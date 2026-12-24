@@ -410,10 +410,22 @@ internal sealed class StudioRuntime : IDisposable, IAsyncDisposable
         _releaseScheduler.Signal();
     }
 
-    public object StartStrokeCapture() { lock (_sync) { _strokeCapture.Start(Stopwatch.GetTimestamp()); return _strokeCapture.Snapshot(); } }
-    public object StopStrokeCapture() { lock (_sync) { _strokeCapture.Stop(); return _strokeCapture.Snapshot(); } }
-    public object ClearStrokeCapture() { lock (_sync) { _strokeCapture.Clear(); return _strokeCapture.Snapshot(); } }
-    public object StrokeCaptureSnapshot() { lock (_sync) return _strokeCapture.Snapshot(); }
+    public object StartStrokeCapture(bool requireFeedback = false, int targetCount = 15, int existingCount = 0,
+        int countdownSeconds = 0, string profileId = "")
+    {
+        lock (_sync)
+        {
+            long now = Stopwatch.GetTimestamp();
+            _strokeCapture.Start(now, requireFeedback, targetCount, existingCount, countdownSeconds, profileId);
+            return _strokeCapture.Snapshot(now);
+        }
+    }
+    public object StopStrokeCapture() { lock (_sync) { _strokeCapture.Stop(); return _strokeCapture.Snapshot(Stopwatch.GetTimestamp()); } }
+    public object ClearStrokeCapture() { lock (_sync) { _strokeCapture.Clear(); return _strokeCapture.Snapshot(Stopwatch.GetTimestamp()); } }
+    public object StrokeCaptureSnapshot() { lock (_sync) return _strokeCapture.Snapshot(Stopwatch.GetTimestamp()); }
+    internal (long Id, long CompletedAt)? PendingCapturedStroke { get { lock (_sync) return _strokeCapture.PendingStroke(Stopwatch.GetTimestamp()); } }
+    internal StrokeCaptureStatus? ResolveCapturedStroke(long id, bool accepted, string label) { lock (_sync) return _strokeCapture.ResolvePending(id, accepted, label, Stopwatch.GetTimestamp()); }
+    internal StrokeCaptureStatus StrokeCaptureStatusSnapshot() { lock (_sync) return _strokeCapture.Status(Stopwatch.GetTimestamp()); }
 
     public bool SetVisionArmed(bool armed)
     {

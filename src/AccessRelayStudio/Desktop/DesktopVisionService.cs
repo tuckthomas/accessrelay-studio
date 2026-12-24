@@ -44,6 +44,10 @@ internal sealed partial class DesktopVisionService : IDesktopModule
     private CalibrationProposal? _calibration;
     private VisionPerformanceSnapshot? _performance;
     private LiveFeedbackOcr? _feedbackOcr;
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _strokeCaptureHudTimer;
+    private string _lastStrokeHudPhase = "", _lastStrokeHudOutcome = "";
+    private int _lastStrokeHudCountdown = -1, _lastStrokeHudKept = -1, _lastStrokeHudDiscarded = -1;
+    private bool _strokeHudCompletionNotified;
     private object? _lastOcrFeedback, _lastFinishedEntry;
     private (IVisionFeedbackSession Policy, VisionActionReceipt Receipt, object? Result, long Captured, double ProcessingMs)? _lastFinishedShot;
     private string? _feedbackActionKey;
@@ -217,13 +221,34 @@ internal sealed partial class DesktopVisionService : IDesktopModule
         if (action == "feedbackHistoryRead") return ReadFeedbackHistory(args);
         if (action == "strokeCaptureStart")
         {
+            if (_session?.Status.Running != true)
+                throw new InvalidOperationException("Start live gameplay capture before recording flicks.");
+            if (_feedbackOcr is null)
+                throw new InvalidOperationException("Shot feedback reader is not ready yet.");
             var rt = _runtime() ?? throw new InvalidOperationException("Connect a physical controller before recording flicks.");
-            if (rt.Latest?.Input.IsConnected != true) throw new InvalidOperationException("Connect a physical controller before recording flicks.");
-            if (rt.VisionStatus.Armed) throw new InvalidOperationException("Turn off live assistance before recording flicks.");
-            return rt.StartStrokeCapture();
+            if (rt.Latest?.Input.IsConnected != true)
+                throw new InvalidOperationException("Connect a physical controller before recording flicks.");
+            if (rt.VisionStatus.Armed)
+                throw new InvalidOperationException("Turn off live assistance before recording flicks.");
+            int targetCount = Math.Clamp(args.Number("targetCount", 15), 1, 32);
+            int existingCount = Math.Clamp(args.Number("existingCount", 0), 0, 32);
+            int countdownSeconds = Math.Clamp(args.Number("countdownSeconds", 3), 0, 10);
+            string profileId = args.Text("profileId");
+            if (profileId.Length == 0 && _profile is { } prof) profileId = prof.Id.ToString();
+            var snapshot = rt.StartStrokeCapture(requireFeedback: true, targetCount, existingCount, countdownSeconds, profileId);
+            StartStrokeCaptureHudTimer();
+            return snapshot;
         }
-        if (action == "strokeCaptureStop") return _runtime()?.StopStrokeCapture();
-        if (action == "strokeCaptureClear") return _runtime()?.ClearStrokeCapture();
+        if (action == "strokeCaptureStop")
+        {
+            StopStrokeCaptureHudTimer(clearHud: true);
+            return _runtime()?.StopStrokeCapture();
+        }
+        if (action == "strokeCaptureClear")
+        {
+            StopStrokeCaptureHudTimer(clearHud: true);
+            return _runtime()?.ClearStrokeCapture();
+        }
         if (action == "diagnosticStart") { await StartDiagnosticsAsync(args, _operation.Token); return null; }
         // Pausing never waits behind a profile change that is about to turn assistance back on.
         if ((action == "armedSet" && !args.Flag("armed")) ||
@@ -239,7 +264,12 @@ internal sealed partial class DesktopVisionService : IDesktopModule
         {
             CancelOperation();
             if (action == "recordStop") { _session?.StopTraining(); _notice = "Saving your clip. Keep the window open until it is saved."; }
-            else { _feedbackOcr?.Stop(); _session?.StopTraining(); _session?.Stop(); _runtime()?.SetVisionArmed(false); _runtime()?.PauseLuaCalibrationTrial(); _notice = "Live view stopped. Saved clip status is shown below."; }
+            else
+            {
+                _runtime()?.StopStrokeCapture();
+                StopStrokeCaptureHudTimer(clearHud: true);
+                _feedbackOcr?.Stop(); _session?.StopTraining(); _session?.Stop(); _runtime()?.SetVisionArmed(false); _runtime()?.PauseLuaCalibrationTrial(); _notice = "Live view stopped. Saved clip status is shown below.";
+            }
             return null;
         }
         if (Interlocked.CompareExchange(ref _busy, 1, 0) != 0)
@@ -848,6 +878,9 @@ internal sealed partial class DesktopVisionService : IDesktopModule
     {
         string? previous = _profile?.ConfigurationFingerprint;
         RequirePlugin().SelectProfile(id); LoadSettings();
+        _runtime()?.StopStrokeCapture();
+        _runtime()?.ClearStrokeCapture();
+        StopStrokeCaptureHudTimer(clearHud: true);
         Volatile.Write(ref _lastOcrFeedback, null);
         if (previous != _profile?.ConfigurationFingerprint) { ClearPreview(); _calibration = null; }
         _version++;
@@ -1476,7 +1509,7 @@ internal sealed partial class DesktopVisionService : IDesktopModule
         var monitor = _plugin?.CreateEnvironmentMonitor(_settings);
         if (policy is null && monitor is null) return;
         _feedbackOcr = new(policy, (session, receipt, result, captured, elapsed, disposition) => HandleOcrFeedback(session, receipt, result, captured, elapsed, disposition),
-            ReviewLastShot, monitor, QueueEnvironmentUpdate);
+            ReviewLastShot, monitor, QueueEnvironmentUpdate, OnStrokeCaptureResolved);
         _feedbackOcr.Start(session, runtime, () =>
         {
             if (plugins is null || id is null || plugins.FeedbackModels(id) is not { } set)
@@ -1727,12 +1760,92 @@ internal sealed partial class DesktopVisionService : IDesktopModule
 
     internal StudioNotifications? Notifications { private get; init; }
 
+    private void OnStrokeCaptureResolved(StrokeCaptureStatus status)
+    {
+        if (_disposed) return;
+        if (_dispatcher is { } dispatcher)
+            dispatcher.TryEnqueue(() => UpdateStrokeCaptureHud(status));
+    }
+
+    private void StartStrokeCaptureHudTimer()
+    {
+        _lastStrokeHudPhase = _lastStrokeHudOutcome = "";
+        _lastStrokeHudCountdown = _lastStrokeHudKept = _lastStrokeHudDiscarded = -1;
+        _strokeHudCompletionNotified = false;
+        if (_dispatcher is not { } dispatcher) return;
+        dispatcher.TryEnqueue(() =>
+        {
+            if (_disposed) return;
+            if (_strokeCaptureHudTimer is null)
+            {
+                _strokeCaptureHudTimer = dispatcher.CreateTimer();
+                _strokeCaptureHudTimer.Interval = TimeSpan.FromMilliseconds(200);
+                _strokeCaptureHudTimer.Tick += (_, _) => TickStrokeCaptureHud();
+            }
+            TickStrokeCaptureHud();
+            if (!_strokeCaptureHudTimer.IsRunning) _strokeCaptureHudTimer.Start();
+        });
+    }
+
+    private void StopStrokeCaptureHudTimer(bool clearHud)
+    {
+        if (_dispatcher is not { } dispatcher) return;
+        dispatcher.TryEnqueue(() =>
+        {
+            _strokeCaptureHudTimer?.Stop();
+            if (clearHud) _xboxPlayer?.UpdateStrokeCaptureHud(null);
+        });
+    }
+
+    private void TickStrokeCaptureHud()
+    {
+        if (_disposed || _runtime() is not { } rt) { _strokeCaptureHudTimer?.Stop(); return; }
+        UpdateStrokeCaptureHud(rt.StrokeCaptureStatusSnapshot());
+    }
+
+    private void UpdateStrokeCaptureHud(StrokeCaptureStatus status)
+    {
+        if (_disposed) return;
+        _xboxPlayer?.UpdateStrokeCaptureHud(status);
+        bool changed = status.Phase != _lastStrokeHudPhase
+            || status.CountdownSeconds != _lastStrokeHudCountdown
+            || status.LastOutcome != _lastStrokeHudOutcome
+            || status.TotalKept != _lastStrokeHudKept
+            || status.DiscardedCount != _lastStrokeHudDiscarded;
+        _lastStrokeHudPhase = status.Phase;
+        _lastStrokeHudCountdown = status.CountdownSeconds;
+        _lastStrokeHudOutcome = status.LastOutcome;
+        _lastStrokeHudKept = status.TotalKept;
+        _lastStrokeHudDiscarded = status.DiscardedCount;
+        if (status.Completed && !_strokeHudCompletionNotified)
+        {
+            _strokeHudCompletionNotified = true;
+            if (_xboxPlayer is null)
+                ShowPlayerNotice($"Capture complete: {status.TotalKept}/{status.TargetCount} verified flicks ready. Save your profile in Studio.");
+            _strokeCaptureHudTimer?.Stop();
+            return;
+        }
+        if (!status.Active && !status.Completed)
+        {
+            _strokeCaptureHudTimer?.Stop();
+            return;
+        }
+        if (changed && _xboxPlayer is null)
+        {
+            string message = status.Phase == "Countdown" && status.CountdownSeconds > 0
+                ? $"Recording flicks in {status.CountdownSeconds}..."
+                : status.Message;
+            ShowPlayerNotice(message);
+        }
+    }
+
     public void Dispose()
     {
         if (_disposed) return;
         // Closing Studio is not a disconnect. The next start restores this player.
         if (!DesktopEnvironment.IsVerification && _direct && _xbox is { Stopping: false, Peer: not null }) _selection.RememberPlayer();
         _disposed = true; CancelOperation();
+        _strokeCaptureHudTimer?.Stop();
         CloseGameOverlay();
         StopGameRecording();
         if (_luaController is not null) { _luaController.Output.Console = null; _luaController.Output.ConsoleSelected = null; }
