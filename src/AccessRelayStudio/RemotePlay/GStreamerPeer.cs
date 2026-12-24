@@ -365,7 +365,12 @@ internal sealed partial class GStreamerPeer : IDecodedVideoTrack, IXboxInputChan
             using var registration = deadline.Token.Register(() => gst_promise_interrupt(promise));
             if (gst_promise_wait(promise) != 2) { deadline.Token.ThrowIfCancellationRequested(); throw new InvalidOperationException("WebRTC could not finish " + signal + "."); }
             var reply = gst_promise_get_reply(promise);
-            if (reply != 0 && gst_structure_get_value(reply, "error") != 0) throw new InvalidOperationException("WebRTC rejected " + signal + ".");
+            if (reply != 0 && gst_structure_get_value(reply, "error") is var error and not 0)
+            {
+                // GError: domain, code, then the message pointer.
+                nint detail = g_value_get_boxed(error);
+                throw new InvalidOperationException($"WebRTC rejected {signal}: {(detail == 0 ? "" : Text(Marshal.ReadIntPtr(detail, 8)))}");
+            }
             return read(reply);
         }
         finally { gst_mini_object_unref(promise); }

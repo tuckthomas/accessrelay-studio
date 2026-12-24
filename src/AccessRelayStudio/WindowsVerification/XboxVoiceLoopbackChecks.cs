@@ -11,6 +11,20 @@ internal static class XboxVoiceLoopbackChecks
     internal static async Task Run(bool answersBothWaysFirst)
     {
         CheckAnswers();
+        for (int attempt = 1; ; attempt++)
+        {
+            try { await ConnectAsync(answersBothWaysFirst); return; }
+            catch (TimeoutException) when (attempt < 4)
+            {
+                // GStreamer 1.26 can stall as the sending peer when its media starts before DTLS. It also happens
+                // with a receive-only offer. A console is not a GStreamer peer.
+                Console.WriteLine("The test sender stalled before Voice started. Connecting again.");
+            }
+        }
+    }
+
+    private static async Task ConnectAsync(bool answersBothWaysFirst)
+    {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(50));
         var ct = timeout.Token;
         using var client = new GStreamerPeer(present: false, null, 0, forceCpu: true);
@@ -85,6 +99,7 @@ internal static class XboxVoiceLoopbackChecks
             await Task.Delay(500, ct);
             client.CheckTransport();
             var stats = client.ReadStats(ct);
+            if (earlier is null && i > 10) throw new TimeoutException("The test sender sent no media.");
             if (i > 0 && stats.DecodedFps is > 0 && stats.DecodedAudioBuffers > (earlier?.DecodedAudioBuffers ?? 0)) return stats;
         }
     }
