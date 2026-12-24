@@ -8,6 +8,7 @@ import {
   hasUnsavedChanges, useUnsavedChanges, type PageProps,
 } from '../ui';
 import { VoiceLibraryTab } from './voice/VoiceLibraryTab';
+import { SpeechTab, emptySpeech } from './voice/SpeechTab';
 import { VoiceClipModal } from './voice/VoiceClipModal';
 import { TrainingNotice, VoiceTrainModal } from './voice/VoiceTrainModal';
 import { VoiceRecordingsModal } from './voice/VoiceRecordingsModal';
@@ -38,6 +39,7 @@ export function VoicePage({ state = {}, status: liveStatus, command, openModels 
   const [deleteProfile, setDeleteProfile] = useState<any>(null);
   const [trim, setTrim] = useState({ startMs: 0, endMs: 0 });
   const [playhead, setPlayhead] = useState(0);
+  const [speech, setSpeech] = useState(emptySpeech);
 
   const profiles: any[] = state.profiles || [];
   const models: any[] = state.models || [];
@@ -132,6 +134,7 @@ export function VoicePage({ state = {}, status: liveStatus, command, openModels 
       onChange={changeTab}
       items={[
         { id: 'live', label: 'Live voice' },
+        { id: 'speech', label: 'Text to speech' },
         { id: 'library', label: 'Your voices', count: profiles.length },
         { id: 'commands', label: 'Voice commands' },
       ]}
@@ -283,6 +286,19 @@ export function VoicePage({ state = {}, status: liveStatus, command, openModels 
         <VoiceEffectsPanel settings={settings} disabled={blocked} update={live.update} />
       </Card>
     </>}
+
+    {tab === 'speech' && <SpeechTab
+      speech={state.speech}
+      status={status.speech}
+      profiles={profiles}
+      outputName={outputs.find(device => device.id === state.outputId)?.name}
+      xboxConnected={status.xboxPlayerConnected === true}
+      draft={speech}
+      setDraft={setSpeech}
+      blocked={blocked}
+      run={run}
+      openModels={openModels && (() => transition(openModels, ['effects', 'clip']))}
+    />}
 
     {tab === 'library' && (
       <VoiceLibraryTab

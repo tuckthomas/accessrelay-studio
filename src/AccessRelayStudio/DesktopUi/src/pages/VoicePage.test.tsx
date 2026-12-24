@@ -277,3 +277,83 @@ describe('voice workflows', () => {
 });
 
 function defaultEffects() { return { preset: 'clean', pitchSemitones: 0, gainDb: 0 }; }
+
+describe('text to speech', () => {
+  const speech = {
+    models: [{ id: 'small', name: 'Small speaker', ownVoice: true, savedVoices: true, needsWords: false }],
+    modelId: 'small', profileId: null, destination: 'headphones', maxText: 1000, transcripts: [{ id: 'coach', text: 'Hello there.' }],
+  };
+  const profiles = [{ id: 'coach', name: 'Coach', kind: 'reference' }, { id: 'warm', name: 'Warm mix', kind: 'effects' }];
+  const open = (state: any, command: any, openModels?: () => void) => {
+    const view = render(<VoicePage state={state} status={state.status} command={command} openModels={openModels} />);
+    fireEvent.click(screen.getByRole('tab', { name: 'Text to speech' }));
+    return view;
+  };
+
+  it('offers the Marketplace when no speech model is installed', () => {
+    const openModels = vi.fn();
+    open(fixture({ speech: { ...speech, models: [] } }), vi.fn().mockResolvedValue(null), openModels);
+    expect(screen.queryByLabelText('Message')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Get voice models' }));
+    expect(openModels).toHaveBeenCalledOnce();
+  });
+
+  it('speaks the message on Enter, and Shift with Enter only adds a line', async () => {
+    const command = vi.fn().mockResolvedValue(null);
+    open(fixture({ speech, profiles }), command);
+    const message = screen.getByRole('textbox', { name: /Message/ });
+    fireEvent.keyDown(message, { key: 'Enter' });
+    expect(command).not.toHaveBeenCalled();
+    fireEvent.change(message, { target: { value: 'I am open on the wing' } });
+    fireEvent.keyDown(message, { key: 'Enter', shiftKey: true });
+    expect(command).not.toHaveBeenCalled();
+    fireEvent.keyDown(message, { key: 'Enter' });
+    await waitFor(() => expect(command).toHaveBeenCalledExactlyOnceWith('speechSay', { text: 'I am open on the wing', modelId: 'small', destination: 'headphones' }));
+  });
+
+  it('sends the saved voice with the words of its clip, and keeps the message when switching tabs', async () => {
+    const command = vi.fn().mockResolvedValue(null);
+    open(fixture({ speech: { ...speech, profileId: 'coach' }, profiles }), command);
+    expect((screen.getByRole('textbox', { name: /Words in the saved clip/ }) as HTMLTextAreaElement).value).toBe('Hello there.');
+    fireEvent.change(screen.getByRole('textbox', { name: /Message/ }), { target: { value: 'Set a screen' } });
+    fireEvent.click(screen.getByRole('radio', { name: /Xbox player/ }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Live voice' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Text to speech' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Speak' }));
+    await waitFor(() => expect(command).toHaveBeenCalledExactlyOnceWith('speechSay',
+      { text: 'Set a screen', modelId: 'small', destination: 'xbox', profileId: 'coach', transcript: 'Hello there.' }));
+  });
+
+  it('asks for what each model needs before it speaks', () => {
+    const model = { id: 'copy', name: 'Copy', ownVoice: false, savedVoices: true, needsWords: true };
+    const state = fixture({ speech: { ...speech, models: [model], modelId: 'copy' } });
+    const { rerender } = open(state, vi.fn());
+    const speak = () => screen.getByRole('button', { name: 'Speak' }) as HTMLButtonElement;
+    fireEvent.change(screen.getByRole('textbox', { name: /Message/ }), { target: { value: 'Hi' } });
+    expect(screen.getByText(/Create one from a clip in Your voices first/)).toBeTruthy();
+    expect(speak().disabled).toBe(true);
+    rerender(<VoicePage state={{ ...state, profiles }} status={state.status} command={vi.fn()} />);
+    expect(speak().disabled).toBe(false);
+    fireEvent.change(screen.getByRole('textbox', { name: /Words in the saved clip/ }), { target: { value: '' } });
+    expect(speak().disabled).toBe(true);
+    rerender(<VoicePage state={{ ...state, profiles, speech: { ...speech, models: [{ ...model, ownVoice: true, savedVoices: false }] } }} status={state.status} command={vi.fn()} />);
+    expect(screen.queryByRole('textbox', { name: /Words in the saved clip/ })).toBeNull();
+    expect(speak().disabled).toBe(false);
+  });
+
+  it('stops from the same button, then offers the last message again and shows a failure', async () => {
+    const command = vi.fn().mockResolvedValue(null);
+    const state = fixture({ speech, profiles });
+    const { rerender } = open(state, command);
+    const speak = screen.getByRole('button', { name: 'Speak' });
+    rerender(<VoicePage state={state} status={{ ...state.status, speech: { stage: 'loading' } }} command={command} />);
+    expect(screen.getByRole('button', { name: 'Stop speaking' })).toBe(speak);
+    fireEvent.click(speak);
+    await waitFor(() => expect(command).toHaveBeenCalledExactlyOnceWith('speechStop', undefined));
+    command.mockClear();
+    rerender(<VoicePage state={state} status={{ ...state.status, speech: { stage: 'idle', hasAudio: true, error: 'This model has no voice of its own.' } }} command={command} />);
+    expect(await screen.findByText('This model has no voice of its own.')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Say it again' }));
+    await waitFor(() => expect(command).toHaveBeenCalledExactlyOnceWith('speechReplay', { destination: 'headphones' }));
+  });
+});

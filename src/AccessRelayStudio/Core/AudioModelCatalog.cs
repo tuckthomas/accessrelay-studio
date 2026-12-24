@@ -12,19 +12,30 @@ internal sealed record AudioModelFile(string Repository, string Revision, string
     public string Name => Path[(Path.LastIndexOf('/') + 1)..];
 }
 
+/// <summary>How a family speaks typed text.</summary>
+/// <param name="OwnVoice">It can speak without a saved voice.</param>
+/// <param name="SavedVoices">It can copy a saved voice.</param>
+/// <param name="NeedsWords">It copies a voice only when it also gets the words in that voice's clip.</param>
+internal sealed record SpeechAbility(bool OwnVoice, bool SavedVoices, bool NeedsWords = false);
+
 /// <summary>A model family that Studio has code to run.</summary>
 /// <param name="Id">For voice engine models, the exact family name that audio.cpp writes inside its GGUF files.</param>
+/// <param name="Speech">Set when it can speak typed text, whatever its main purpose is.</param>
 /// <param name="LoadedShare">The rough part of the file that stays in memory. Some files hold several models, and live voice loads one.</param>
 internal sealed record AudioModelFamily(string Id, string Name, string Purpose, bool NeedsGpu, int OutputPrimeMilliseconds, string Description,
-    double LoadedShare = 1);
+    double LoadedShare = 1, SpeechAbility? Speech = null);
 
+/// <param name="Extras">Other files that the model needs beside its main one, under their own names.</param>
 internal sealed record AudioModelListing(string Id, string Name, string Family, string Summary, string License, AudioModelFile File,
-    string? ScriptInstallPath = null);
+    string? ScriptInstallPath = null, AudioModelFile[]? Extras = null)
+{
+    internal InstalledAudioModel ToInstall() => new(1, Id, Name, Family, License, File, Extras);
+}
 
 /// <summary>The models Studio can run, and the exact files it offers for them.</summary>
 internal static class AudioModelCatalog
 {
-    internal const string LiveVoice = "Live voice", ClipCleanup = "Clip cleanup";
+    internal const string LiveVoice = "Live voice", ClipCleanup = "Clip cleanup", TextToSpeech = "Text to speech";
     internal const string MusicRemoval = "mrx";
 
     /// <summary>The one list of what Studio can run. Search results, file checks and installs all follow it, so add a family here once its host can run it.</summary>
@@ -40,6 +51,30 @@ internal static class AudioModelCatalog
             "Reference-voice conversion in 160 ms blocks. Needs a fast GPU, so test its speed first.", LoadedShare: 0.35),
         new("chatterbox", "Chatterbox", LiveVoice, NeedsGpu: true, OutputPrimeMilliseconds: 60,
             "Reference-voice conversion in 160 ms blocks. Needs a fast GPU, so test its speed first.", LoadedShare: 0.35),
+        new("moss_tts_nano", "MOSS-TTS-Nano", TextToSpeech, NeedsGpu: false, OutputPrimeMilliseconds: 0,
+            "Small and quick, in its own voice or a saved one.", Speech: new(OwnVoice: true, SavedVoices: true)),
+        new("pocket_tts", "PocketTTS", TextToSpeech, NeedsGpu: false, OutputPrimeMilliseconds: 0,
+            "Small and quick, in a saved voice.", Speech: new(OwnVoice: false, SavedVoices: true)),
+        new("gradium_phonon", "Phonon", TextToSpeech, NeedsGpu: false, OutputPrimeMilliseconds: 0,
+            "Very small and quick, in its own voice.", Speech: new(OwnVoice: true, SavedVoices: false)),
+        new("soprano_tts", "Soprano", TextToSpeech, NeedsGpu: false, OutputPrimeMilliseconds: 0,
+            "Small and quick, in its own voice.", Speech: new(OwnVoice: true, SavedVoices: false)),
+        new("supertonic", "Supertonic", TextToSpeech, NeedsGpu: false, OutputPrimeMilliseconds: 0,
+            "Small and quick, in its own voice.", Speech: new(OwnVoice: true, SavedVoices: false)),
+        new("sopro_tts", "Sopro", TextToSpeech, NeedsGpu: false, OutputPrimeMilliseconds: 0,
+            "Small and quick, in a saved voice.", Speech: new(OwnVoice: false, SavedVoices: true)),
+        new("xtts_v2", "XTTS v2", TextToSpeech, NeedsGpu: false, OutputPrimeMilliseconds: 0,
+            "Copies a saved voice.", Speech: new(OwnVoice: false, SavedVoices: true)),
+        new("chatterbox_turbo", "Chatterbox Turbo", TextToSpeech, NeedsGpu: true, OutputPrimeMilliseconds: 0,
+            "Natural speech in its own voice.", Speech: new(OwnVoice: true, SavedVoices: false)),
+        new("voxcpm1", "VoxCPM", TextToSpeech, NeedsGpu: true, OutputPrimeMilliseconds: 0,
+            "Its own voice, or a saved one with the words in its clip.", Speech: new(OwnVoice: true, SavedVoices: true, NeedsWords: true)),
+        new("omnivoice", "OmniVoice", TextToSpeech, NeedsGpu: true, OutputPrimeMilliseconds: 0,
+            "Its own voice, or a saved one with the words in its clip.", Speech: new(OwnVoice: true, SavedVoices: true, NeedsWords: true)),
+        new("voxcpm2", "VoxCPM2", TextToSpeech, NeedsGpu: true, OutputPrimeMilliseconds: 0,
+            "High quality, in its own voice or a saved one.", Speech: new(OwnVoice: true, SavedVoices: true)),
+        new("qwen3_tts", "Qwen3-TTS", TextToSpeech, NeedsGpu: true, OutputPrimeMilliseconds: 0,
+            "High quality, in a saved voice with the words in its clip.", Speech: new(OwnVoice: false, SavedVoices: true, NeedsWords: true)),
         new(MusicRemoval, "MRX", ClipCleanup, NeedsGpu: false, OutputPrimeMilliseconds: 0,
             "Separates speech from background music.")
     ];
@@ -73,6 +108,33 @@ internal static class AudioModelCatalog
         new("chatterbox-q8", "Chatterbox (8-bit)", "chatterbox", "Changes your live voice to match a few seconds of a saved voice. Needs a fast graphics card.",
             "MIT", new(Conversions, WholeClipRevision, "Chatterbox-GGUF/chatterbox-q8_0.gguf", 2_088_399_204,
                 "45d71d8d248ba831014813bbbbba74c7d786dd9447c02090fe05c44344f69453")),
+        new("moss-tts-nano-q8", "MOSS-TTS-Nano (8-bit)", "moss_tts_nano", "Says what you type, in its own voice or a saved one. Small enough for most PCs.",
+            "Apache-2.0", new(Conversions, WholeClipRevision, "MOSS-TTS-Nano-100M-GGUF/moss-tts-nano-100m-q8_0.gguf", 193_343_328, "823b0de64f01f1ee9a168356c1199be500d71ec2f769f0183b416c9e6dbc0abc")),
+        new("pocket-tts-q8", "PocketTTS English (8-bit)", "pocket_tts", "Says what you type in one of your saved voices. A very small download.",
+            "CC BY 4.0", new(Conversions, WholeClipRevision, "PocketTTS-GGUF/english/pocket-tts-english-q8_0.gguf", 127_867_968, "3f71cf6a51f93c2f2e554e98970a3f49fb9a98d0c64bed5a815e65be3d2ff588")),
+        new("phonon-q8", "Phonon English (8-bit)", "gradium_phonon", "Says what you type in its own voice. The smallest option.",
+            "Apache-2.0", new("gradium/phonon-31m-en-audiocpp", "55e1eabdb970e2bc5e8e5578f80798f0487ea5fa", "phonon-31m-en-q8_0.gguf", 85_204_768, "0545ad0c500015477b4fbef004810d8d1ba6aca5ccc7cbcde1dc9c7ba9556b05"),
+            Extras: [new("gradium/phonon-31m-en-audiocpp", "55e1eabdb970e2bc5e8e5578f80798f0487ea5fa", "default-voice.safetensors", 256_136, "f739e8c4c76ee7f92e7c94a82002748c8cd22e99582ac49f7b9b94cd63786e18")]),
+        new("soprano-q8", "Soprano (8-bit)", "soprano_tts", "Says what you type in its own voice. A very small download.",
+            "Apache-2.0", new("WalkingCat/Soprano-1.1-80M-GGUF", "36c6f47cf91421b7f0cf3d862d28ae2e41aab3f2", "Soprano-1.1-80M-GGUF/soprano-1.1-80m-q8_0.gguf", 123_162_336, "4758ad908395dc73a1b973d9a29ce96941f4328594d1c6c1223e7b7710a6a131")),
+        new("supertonic-3", "Supertonic 3", "supertonic", "Says what you type in its own voice.",
+            "OpenRAIL-M, with use restrictions", new(Conversions, WholeClipRevision, "Supertonic-3-GGUF/supertonic-3-orig.gguf", 454_076_228, "ceede06706a11590dd055220152b44c37a5fb8ac33bb61e19a334e5258901b09")),
+        new("sopro-v2-turbo-f16", "Sopro V2 Turbo (16-bit)", "sopro_tts", "Says what you type in one of your saved voices. A small download.",
+            "Apache-2.0", new("samuel-vitorino/sopro-v2-turbo", "c12d0dc7c4a33b3cb6ea3d11ceb70bc60c7c6312", "sopro-v2-turbo-f16.gguf", 317_653_216, "4cbf818ee5e86952ac125d1a0645e7d7b03fcbdfb8fc87ad2076597bd2a700ee")),
+        new("xtts-v2-q8", "XTTS v2 (8-bit)", "xtts_v2", "Says what you type in one of your saved voices.",
+            "Coqui Public Model License, non-commercial use only", new("onicubag/xTTSv2-GGUF", "e7e11a2d65a7a1b1284a7dd6433d278a6b86f703", "q8_0/xtts-v2-gpt-q8_0.gguf", 491_865_632, "4ab27baa84418c974e3a8aadfba4f5af2cda5e912df8c7b4e40c9cfaf030328c"),
+            Extras: [new("onicubag/xTTSv2-GGUF", "e7e11a2d65a7a1b1284a7dd6433d278a6b86f703", "q8_0/xtts-v2-vocoder-f16.gguf", 76_195_712, "974fa63a7331b17c76ac706b9eee66514da68ab2b3b4d0d53d53ebd9cf330a8f"),
+                new("onicubag/xTTSv2-GGUF", "e7e11a2d65a7a1b1284a7dd6433d278a6b86f703", "q8_0/mel_norms.bin", 320, "c8d1452681391f3a4ea084d606b8f560f555fcb4f3ac9274839b75d12bd1af7e")]),
+        new("chatterbox-turbo-q8", "Chatterbox Turbo (8-bit)", "chatterbox_turbo", "Says what you type in its own voice.",
+            "MIT", new(Conversions, WholeClipRevision, "Chatterbox-Turbo-GGUF/chatterbox-turbo-q8_0.gguf", 699_102_368, "acf02bed2b9ac94e271a01f556526818161a28009120f2337b9e8e10035c42b6")),
+        new("voxcpm-q8", "VoxCPM 0.5B (8-bit)", "voxcpm1", "Says what you type, in its own voice or a saved one.",
+            "Apache-2.0", new(Conversions, WholeClipRevision, "VoxCPM1-GGUF/voxcpm-0.5b-q8_0-audiovae-f16.gguf", 847_888_768, "c5cd54e0b011a1f5c43cce41f7deb24d2dfbd74b635fcc6b5229b57a4ec37d11")),
+        new("omnivoice-q8", "OmniVoice (8-bit)", "omnivoice", "Says what you type, in its own voice or a saved one.",
+            "CC BY-NC, non-commercial use only", new(Conversions, WholeClipRevision, "OmniVoice-GGUF/omnivoice-q8_0.gguf", 1_350_296_096, "0e5a721edd1b08d9067ef66f40ded609a6b14f5a8445c703f9869736cabd350a")),
+        new("voxcpm2-q8", "VoxCPM2 (8-bit)", "voxcpm2", "Says what you type, in its own voice or a saved one, with 48 kHz sound.",
+            "Apache-2.0", new(Conversions, WholeClipRevision, "VoxCPM2-GGUF/voxcpm2-q8_0.gguf", 2_955_007_488, "8df1faf274e1bdeedef1fd9ddd6aba6632536f66f2e080991d2352af35ceef72")),
+        new("qwen3-tts-q8", "Qwen3-TTS 1.7B (8-bit)", "qwen3_tts", "Says what you type in one of your saved voices.",
+            "Apache-2.0", new(Conversions, WholeClipRevision, "Qwen3-TTS-12Hz-1.7B-Base-GGUF/qwen3-tts-12hz-1.7b-base-q8_0_v2.gguf", 2_695_186_240, "92641a8022d521efd79a5db45e952589b3f2b781680f9abfcf26f075d37b86c6")),
         new("mrx", "MRX music removal", MusicRemoval, "Removes background music from a clip before you save it as a voice.",
             "MIT", new("audiojs/mrx", "dedc823a0bea2ed085d19e8b7f32589d35169ee8", "mrx.int8.onnx", 31_287_081,
                 "d876c92d224f5d8cd2207d528b23369da895a6de71fb24132416fcb16f9f8424"))

@@ -122,7 +122,7 @@ internal sealed partial class DesktopVoiceService : IDesktopModule
             waveform = _waveform?.Bins.Select(bin => new { bin.Minimum, bin.Maximum }),
             hasCleaned = HasCleanedSelection, useCleaned = _useCleaned
         },
-        dataset = DatasetState(), training = TrainingState(),
+        dataset = DatasetState(), training = TrainingState(), speech = SpeechState(),
         audioSources = SourceState(),
         status = GetStatus()
     };
@@ -149,7 +149,7 @@ internal sealed partial class DesktopVoiceService : IDesktopModule
             clipPlaying = _clipPreview?.IsPlaying == true,
             clipPositionMs = (_clipPreview?.Position.TotalMilliseconds ?? 0) + (_useCleaned ? _cleanedStartMs : 0),
             clipError = _clipPreview?.ErrorMessage,
-            training = TrainingStatus(),
+            training = TrainingStatus(), speech = SpeechStatus(),
             datasetPiece = _datasetPreview?.IsPlaying == true ? _datasetPiece : null, datasetError = _datasetPreview?.ErrorMessage
         };
     }
@@ -255,7 +255,7 @@ internal sealed partial class DesktopVoiceService : IDesktopModule
                     finally { _commandLearning = null; _commandSession = null; }
                 }
                 case "stop":
-                    StopCommands();
+                    StopCommands(); StopSpeech();
                     _operation?.Cancel(); _clipPreview?.Pause(); _datasetPreview?.Pause(); _session.Stop();
                     _message = "Voice processing stopped."; return null;
                 case "cancel":
@@ -300,6 +300,7 @@ internal sealed partial class DesktopVoiceService : IDesktopModule
                     var copy = original.Effects is { } originalEffects ? _profiles.SaveEffects(copyName, originalEffects)
                         : await RunAsync("save", "Duplicating the voice profile…", token => _profiles.ImportAsync(copyName, original.ReferencePath!, token));
                     if (original.Processing is { } processing) { ReloadProfiles(); UpdateMetadata(copy.Id, copyName, null, processing); }
+                    if (_profiles.Transcript(original.Id) is { Length: > 0 } words) _profiles.SaveTranscript(copy.Id, words);
                     if (original.Training > TimeSpan.Zero) await RunAsync("save", "Copying the training speech…", token => Task.Run(() => _profiles.CopyTraining(original.Id, copy.Id), token));
                     ReloadProfiles(); _message = "Voice profile duplicated."; return new { copy.Id };
                 case "profileDelete":
@@ -365,6 +366,7 @@ internal sealed partial class DesktopVoiceService : IDesktopModule
                     SelectSaved(saved); _message = $"Saved {saved.Name} ({saved.Duration.TotalSeconds:0.000} seconds)."; return new { saved.Id };
                 case "clipClear": RequireIdle(); ClearClip(); _message = "Reference editor cleared."; return null;
                 case "sourceSetUp" or "clipFetch" or "datasetFetch": return await SourceAsync(action, args);
+                case var speech when speech.StartsWith("speech", StringComparison.Ordinal): return await SpeechAsync(speech, args);
                 case var train when train.StartsWith("train", StringComparison.Ordinal): return await TrainingAsync(train, args);
                 case var dataset when dataset.StartsWith("dataset", StringComparison.Ordinal): return await DatasetAsync(dataset, args);
                 default: throw new InvalidOperationException("This voice command is not supported.");
@@ -429,6 +431,9 @@ internal sealed partial class DesktopVoiceService : IDesktopModule
         if (_destination == "headphones" && !_devices.Outputs.Any(item => item.Id == _outputId))
             throw new InvalidDataException("Choose headphones or speakers first.");
         _clipPreview?.Pause();
+        // Typed speech uses the same Xbox chat, virtual microphone and graphics card.
+        StopSpeech();
+        if (model.UsesReference && !SpeechActive) UnloadSpeech();
         await RunAsync("start", model.UsesReference ? "Loading the reference model and voice profile…" : "Starting the voice route…", async token =>
         {
             if (record)
@@ -632,6 +637,9 @@ internal sealed partial class DesktopVoiceService : IDesktopModule
         if (_disposed) return;
         _disposed = true;
         _trainingStop?.Cancel();
+        _speechIdleStop?.Cancel();
+        StopSpeech();
+        if (!SpeechActive) UnloadSpeech();
         StopCommands();
         try { _operation?.Cancel(); }
         finally

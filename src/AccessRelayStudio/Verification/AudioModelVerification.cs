@@ -95,7 +95,7 @@ internal static class AudioModelVerification
         Console.WriteLine($"ModelScope: continued a download from {kept:N0} bytes and verified it");
         var chosen = AudioModelCatalog.Listings.Single(item => item.Id == listingId);
         var installed = new InstalledAudioModels(root);
-        await installed.InstallAsync(client, new(1, chosen.Id, chosen.Name, chosen.Family, chosen.License, chosen.File), (_, _, _) => { }, default);
+        await installed.InstallAsync(client, chosen.ToInstall(), (_, _, _) => { }, default);
         Require(installed.HasEngine && installed.Read().Any(model => model.Id == chosen.Id), "The model did not install.");
         Console.WriteLine($"SUCCESS: installed {chosen.Name} and its engine in {root}");
     }
@@ -107,6 +107,7 @@ internal static class AudioModelVerification
         {
             Require(AudioModelCatalog.Family(listing.Family) is not null, listing.Id + " has no family.");
             Require(listing.File.Sha256.Length == 64 && listing.File.Bytes > 0 && listing.License.Length > 0, listing.Id + " is incomplete.");
+            foreach (var extra in listing.Extras ?? []) Require(extra.Sha256.Length == 64 && extra.Bytes > 0 && ModelHubClient.FileUrl(extra).Length > 0, listing.Id + " has an incomplete extra file.");
             Require(ModelHubClient.FileUrl(listing.File).StartsWith(ModelSite.HuggingFace.Home + listing.File.Repository + "/resolve/" + listing.File.Revision + "/", StringComparison.Ordinal), listing.Id + " has a bad address.");
         }
         foreach (string repository in new[] { "../a", "a/..", "a", "a/b/c", "a/b?x", "" })
@@ -371,6 +372,20 @@ internal static class AudioModelVerification
         store.Remove(model.Id);
         Require(store.Read().Length == 0 && !File.Exists(store.WeightsPath(model)), "The model was not removed.");
         Throws(() => store.Remove("../Engine"));
+        // A model with a second file is listed only while both are there, and both go when it is removed.
+        string Partial() { string path = store.PartialPath(Hash(data) + "x"); File.WriteAllBytes(path, data); return path; }
+        void PutPair(InstalledAudioModel pair) { string main = store.PartialPath(file.Sha256); File.WriteAllBytes(main, data); store.Add(pair, main, Partial()); }
+        var both = model with { Extras = [file with { Path = "Sub Folder/vocoder-f16.gguf" }] };
+        PutPair(both);
+        string beside = Path.Combine(Path.GetDirectoryName(store.WeightsPath(both))!, "vocoder-f16.gguf");
+        Require(both.TotalBytes == data.Length * 2 && store.Read().Single().Extras!.Single() == both.Extras![0] && File.Exists(beside), "The extra file was not installed.");
+        File.Delete(beside);
+        Require(store.Read().Length == 0, "A model without its extra file was listed.");
+        PutPair(both);
+        store.Remove(both.Id);
+        Require(!File.Exists(beside), "The extra file was not removed.");
+        foreach (string name in new[] { "model.gguf", "model.json", "..", "a b.bin" })
+            Throws(() => PutPair(model with { Extras = [file with { Path = name }] }));
         string source = store.PartialPath(new('1', 64));
         File.WriteAllBytes(source, data);
         Throws(() => store.Add(model with { Id = "../escape" }, source));

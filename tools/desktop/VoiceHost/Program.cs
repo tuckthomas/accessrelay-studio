@@ -9,6 +9,7 @@ internal static class Program
     {
         try
         {
+            if (Array.IndexOf(args, "--speak") >= 0) return Speaker.Serve(args);
             // Checks add --backend cpu, for PCs without a GPU.
             bool cpu = args.Length == 10 && args[8] == "--backend" && args[9] == "cpu";
             if (args.Length != 8 && !cpu || args[0] != "--engine" || args[2] != "--family" || args[4] != "--model" || args[6] != "--reference")

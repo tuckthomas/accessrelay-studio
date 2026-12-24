@@ -13,6 +13,6 @@
     <ApplicationIcon>../../../src/AccessRelayStudio/Assets/AccessRelayStudio.ico</ApplicationIcon>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="Program.cs;Converters.cs;LiveWindow.cs;AudioCpp.cs" />
+    <Compile Include="Program.cs;Converters.cs;LiveWindow.cs;Speaker.cs;AudioCpp.cs" />
   </ItemGroup>
 </Project>

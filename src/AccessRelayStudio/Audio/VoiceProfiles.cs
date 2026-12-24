@@ -28,6 +28,8 @@ public sealed partial class VoiceProfiles
     private const string MetadataFile = "profile.json";
     private const string ReferenceFile = "reference.wav";
     private const string SelectionFile = "selection.json";
+    private const string TranscriptFile = "transcript.txt";
+    internal const int MaxTranscript = 1000;
     private static readonly WaveFormat ReferenceFormat = new(ReferenceSampleRate, 16, 1);
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
@@ -99,6 +101,28 @@ public sealed partial class VoiceProfiles
             }
         }
         return profiles.OrderBy(profile => profile.Name, StringComparer.OrdinalIgnoreCase).ThenBy(profile => profile.Id).ToArray();
+    }
+
+    /// <summary>The words spoken in a voice's reference clip, or an empty string when nobody has typed them.</summary>
+    internal string Transcript(Guid id)
+    {
+        string path = Path.Combine(Folder(id), TranscriptFile);
+        try
+        {
+            return new FileInfo(path) is { Exists: true, Length: <= MaxTranscript * 4 } && !IsLink(Folder(id)) && !IsLink(path) ? File.ReadAllText(path) : "";
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return ""; }
+    }
+
+    internal void SaveTranscript(Guid id, string text)
+    {
+        text = string.Join(' ', text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+        if (text.Length > MaxTranscript) throw new InvalidDataException($"Use {MaxTranscript} characters or fewer for the words in the clip.");
+        if (text == Transcript(id)) return;
+        string path = Path.Combine(Folder(id), TranscriptFile);
+        if (IsLink(Folder(id)) || File.Exists(path) && IsLink(path)) throw new InvalidDataException("The voice profile folder is not a regular directory.");
+        if (text.Length == 0) File.Delete(path);
+        else File.WriteAllText(path, text);
     }
 
     internal void Delete(Guid id)
@@ -471,6 +495,7 @@ public sealed partial class VoiceProfiles
     private static void RemoveFiles(string directory)
     {
         File.Delete(Path.Combine(directory, ReferenceFile));
+        File.Delete(Path.Combine(directory, TranscriptFile));
         File.Delete(Path.Combine(directory, TrainingFile));
         foreach (string file in TrainedFiles) File.Delete(Path.Combine(directory, file));
         File.Delete(Path.Combine(directory, MetadataFile));

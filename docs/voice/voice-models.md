@@ -1,6 +1,6 @@
 # Optional voice models
 
-AccessRelay Studio includes built-in voice effects. Add models for reference voices and music removal from inside the app.
+AccessRelay Studio includes built-in voice effects. Add models for reference voices, text to speech and music removal from inside the app.
 
 ## Add models in Studio
 
@@ -15,6 +15,27 @@ A stopped download continues where it left off. Studio accepts a file only if it
 MeanVC2 changes a voice as a stream. MioCodec V2, Tone Color, Seed-VC and Chatterbox change whole clips, so Studio runs them again for each 160 ms on the last second or so of speech and joins the results. That is more work: Seed-VC and Chatterbox need a fast graphics card.
 
 Voice models need a graphics driver with Vulkan. The memory figures are estimates, so use **Test speed** to be sure.
+
+## Text to speech
+
+Install a **Text to speech** model in Marketplace, then open **Voice** and choose **Text to speech**. Type a message and press Enter. Studio says it in your headphones, in your Xbox game or party chat, or through the virtual microphone. **Say it again** repeats the last message, and **Save as WAV** keeps it.
+
+Some models speak in their own voice, some copy a voice from **Your voices**, and some do both. OmniVoice, Qwen3-TTS and VoxCPM 0.5B copy a voice only when you also type the words said in its clip. Studio remembers those words with the voice. Use a voice only with its owner's permission.
+
+The first message takes longer, because the model has to load. Studio unloads it after 5 minutes without a message. A message can have up to 1,000 characters. Live voice and typed speech can't use the Xbox chat or the virtual microphone at the same time.
+
+| Model | Voice | Download | Terms |
+| --- | --- | --- | --- |
+| Phonon (English), Soprano, Supertonic 3 | Its own | 85, 123 and 454 MB | Apache-2.0, Apache-2.0 and OpenRAIL-M with use restrictions |
+| Chatterbox Turbo | Its own | 699 MB | MIT |
+| MOSS-TTS-Nano | Its own or a saved one | 193 MB | Apache-2.0 |
+| PocketTTS (English), Sopro V2 Turbo | A saved one | 128 and 318 MB | CC BY 4.0 and Apache-2.0 |
+| XTTS v2 | A saved one | 568 MB | Coqui Public Model License, non-commercial use only |
+| VoxCPM 0.5B | Its own, or a saved one with its words | 848 MB | Apache-2.0 |
+| OmniVoice | Its own, or a saved one with its words | 1.4 GB | CC BY-NC, non-commercial use only |
+| Qwen3-TTS 1.7B | A saved one with its words | 2.7 GB | Apache-2.0 |
+| VoxCPM2 | Its own or a saved one | 3 GB | Apache-2.0 |
+Files and SHA-256 values are fixed in `Core/AudioModelCatalog.cs`. XTTS and Phonon need more than one file, and Studio installs them together. Models that need the separate eSpeak NG library, such as Kokoro, Piper and Kitten, don't run in Studio yet.
 
 ## Setup command
 

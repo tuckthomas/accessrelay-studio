@@ -5,7 +5,10 @@ using System.Text.RegularExpressions;
 
 namespace AccessRelayStudio.Core;
 
-internal sealed record InstalledAudioModel(int Format, string Id, string Name, string Family, string License, AudioModelFile File);
+internal sealed record InstalledAudioModel(int Format, string Id, string Name, string Family, string License, AudioModelFile File, AudioModelFile[]? Extras = null)
+{
+    internal long TotalBytes => File.Bytes + (Extras?.Sum(extra => extra.Bytes) ?? 0);
+}
 
 /// <summary>Voice models and their shared engine, kept in Studio's NeuralVoice folder. App updates leave this folder alone.</summary>
 internal sealed partial class InstalledAudioModels(string root)
@@ -20,7 +23,12 @@ internal sealed partial class InstalledAudioModels(string root)
 
     [GeneratedRegex(@"\A[a-z0-9][a-z0-9-]{0,79}\z")] private static partial Regex Identifier();
 
+    [GeneratedRegex(@"\A[A-Za-z0-9_][A-Za-z0-9_.-]{0,79}\z")] private static partial Regex ExtraName();
+
     internal string WeightsPath(InstalledAudioModel model) => Path.Combine(Models, model.Id, Weights);
+
+    private string ExtraPath(InstalledAudioModel model, AudioModelFile extra) => Path.Combine(Models, model.Id, extra.Name);
+    private static bool ValidExtra(AudioModelFile extra) => extra is { Path.Length: > 0, Bytes: > 0 } && extra.Name is not (Weights or Metadata) && ExtraName().IsMatch(extra.Name);
 
     internal string PartialPath(string sha256)
     {
@@ -41,7 +49,8 @@ internal sealed partial class InstalledAudioModels(string root)
                 var model = JsonSerializer.Deserialize<InstalledAudioModel>(File.ReadAllBytes(file.FullName), Json);
                 if (model is { Format: 1, File: not null, Name.Length: > 0 and <= 120 } && model.Id == Path.GetFileName(directory)
                     && Identifier().IsMatch(model.Id) && AudioModelCatalog.Family(model.Family) is not null
-                    && new FileInfo(WeightsPath(model)) is { Exists: true } weights && weights.Length == model.File.Bytes)
+                    && new FileInfo(WeightsPath(model)) is { Exists: true } weights && weights.Length == model.File.Bytes
+                    && (model.Extras ?? []).All(extra => ValidExtra(extra) && new FileInfo(ExtraPath(model, extra)) is { Exists: true } beside && beside.Length == extra.Bytes))
                     found.Add(model);
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException) { }
@@ -57,12 +66,16 @@ internal sealed partial class InstalledAudioModels(string root)
         return (name.Length == 0 ? "model" : name) + "-" + file.Sha256[..12];
     }
 
-    internal void Add(InstalledAudioModel model, string verifiedDownload)
+    /// <param name="verifiedExtras">The downloads of the model's extra files, in their order.</param>
+    internal void Add(InstalledAudioModel model, string verifiedDownload, params string[] verifiedExtras)
     {
         if (!Identifier().IsMatch(model.Id)) throw new InvalidDataException("The model has an invalid name.");
+        var extras = model.Extras ?? [];
+        if (extras.Length != verifiedExtras.Length || !extras.All(ValidExtra)) throw new InvalidDataException("The model has invalid extra files.");
         string directory = Path.Combine(Models, model.Id);
         Directory.CreateDirectory(directory);
         File.Move(verifiedDownload, WeightsPath(model), overwrite: true);
+        foreach (var (extra, download) in extras.Zip(verifiedExtras)) File.Move(download, ExtraPath(model, extra), overwrite: true);
         // The listing is written last, so an interrupted install never looks complete.
         string temporary = Path.Combine(directory, Metadata + ".new");
         File.WriteAllBytes(temporary, JsonSerializer.SerializeToUtf8Bytes(model, Json));
@@ -75,6 +88,7 @@ internal sealed partial class InstalledAudioModels(string root)
         string directory = Path.Combine(Models, model.Id);
         // The large file goes first. If Windows still has it open, the model stays listed and can be removed later.
         File.Delete(WeightsPath(model));
+        foreach (var extra in model.Extras ?? []) File.Delete(ExtraPath(model, extra));
         File.Delete(Path.Combine(directory, Metadata));
         if (!Directory.EnumerateFileSystemEntries(directory).Any()) Directory.Delete(directory);
     }
@@ -88,7 +102,16 @@ internal sealed partial class InstalledAudioModels(string root)
             await client.DownloadEngineAsync(archive, bytes => progress("engine", bytes, AudioEnginePackage.Bytes), cancellation).ConfigureAwait(false);
             AddEngine(archive);
         }
-        await DownloadAsync(client, model.File, partial => Add(model, partial), progress, cancellation).ConfigureAwait(false);
+        long done = 0;
+        var extras = new List<string>();
+        foreach (var extra in model.Extras ?? [])
+        {
+            string partial = PartialPath(extra.Sha256);
+            await client.DownloadAsync(extra, partial, bytes => progress("model", done + bytes, model.TotalBytes), cancellation).ConfigureAwait(false);
+            done += extra.Bytes;
+            extras.Add(partial);
+        }
+        await DownloadAsync(client, model.File, partial => Add(model, partial, [.. extras]), (stage, bytes, _) => progress(stage, done + bytes, model.TotalBytes), cancellation).ConfigureAwait(false);
     }
 
     /// <summary>Installs a model that is one plain file outside this folder and needs no voice engine.</summary>
