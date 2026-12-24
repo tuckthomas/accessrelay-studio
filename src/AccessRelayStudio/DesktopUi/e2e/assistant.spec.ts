@@ -37,3 +37,27 @@ test('assistant access is explicit and drafts require review before inactive app
   await expect(page.getByRole('button', { name: 'Revoke assistant access', exact: true })).toBeDisabled();
   expect(await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth)).toBe(false);
 });
+
+test('a settings suggestion shows its values and reason, and can be applied and undone', async ({ page }) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await page.getByRole('tab', { name: 'Assistant', exact: true }).click();
+  await page.evaluate(async () => {
+    const api = await import('/src/api.ts' as string);
+    api.previewState.settings.assistant = { access: { enabled: true, drafts: true }, bridgeAvailable: true, drafts: [], jobs: [], canUndo: false,
+      registration: { inputs: [] }, clientConfiguration: '{}', settingDrafts: [{ id: 'fixture-setting', group: 'Xbox streaming',
+        takesEffect: 'Takes effect the next time you connect to the Xbox.',
+        reason: '42 video packets arrived too late in your last 20 minutes. A 40 ms buffer gives them time to arrive. You will see the picture about 15 ms later.',
+        changes: [{ id: 'streamBuffer', label: 'Stream buffer', from: '25 ms (default)', to: '40 ms',
+          help: 'A longer buffer gives late or resent video more time to arrive on weak Wi-Fi, but you see the picture later.' }] }] };
+  });
+  const suggestion = page.getByRole('region', { name: 'Suggested Xbox streaming changes', exact: true });
+  await expect(suggestion.getByText('25 ms (default) to 40 ms', { exact: true })).toBeVisible();
+  if (process.env.ASSISTANT_SHOT) { await suggestion.scrollIntoViewIfNeeded(); await page.screenshot({ path: process.env.ASSISTANT_SHOT }); }
+  await suggestion.getByRole('button', { name: 'Apply changes', exact: true }).click();
+  await expect(suggestion).not.toBeVisible();
+  await expect(page.getByText('Last assistant change: Stream buffer, 25 ms (default) to 40 ms')).toBeVisible();
+  await page.getByRole('button', { name: 'Undo last assistant change', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Undo last assistant change', exact: true })).toBeDisabled();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth)).toBe(false);
+});

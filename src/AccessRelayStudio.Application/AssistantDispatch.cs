@@ -11,6 +11,8 @@ public sealed partial class StudioAssistantService
         {
             case "status": return await ReadStatusAsync(cancellation);
             case "draftControls": return await CreateDraftAsync(AssistantJson.Read<ProfileDraftRequest>(request.Arguments), cancellation);
+            case "tuning": return await ReadTuningAsync(cancellation);
+            case "draftSettings": return await CreateSettingDraftAsync(AssistantJson.Read<SettingDraftRequest>(request.Arguments), cancellation);
             case "simulateLua":
             {
                 var grant = Access.Require(drafts: true);

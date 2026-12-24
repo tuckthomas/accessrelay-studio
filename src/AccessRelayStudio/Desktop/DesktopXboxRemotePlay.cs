@@ -357,6 +357,7 @@ internal sealed partial class DesktopVisionService
         }
         void Release(XboxRemoteConnection connection)
         {
+            RememberStream(connection);
             if (_observedConnection == connection)
             {
                 _observedConnection = null;

@@ -35,6 +35,12 @@ public sealed class StudioTools
     [McpServerTool(Name = "draft_controls", OpenWorld = false), Description("Propose sticky/smoothing controls and optional Lua mapping. Requires draft permission. Returns an expiring draft; user reviews/applies in Studio. No activation or direct apply.")]
     public static Task<CallToolResult> Draft(ProfileDraftRequest request, CancellationToken cancellation) => Bridge.Call("draftControls", request, cancellation);
 
+    [McpServerTool(Name = "read_tunable_settings", ReadOnly = true, OpenWorld = false), Description("Read the settings an assistant may tune: current value, default, allowed values, trade-offs, when a change takes effect, and measurements from recent sessions. Read this before draft_settings. Covers Xbox streaming settings such as the stream buffer. Requires Studio access; changes nothing.")]
+    public static Task<CallToolResult> Tuning(CancellationToken cancellation) => Bridge.Call("tuning", new { }, cancellation);
+
+    [McpServerTool(Name = "draft_settings", OpenWorld = false), Description("Propose setting changes for the user to review in Studio. Use only group ids, setting ids and values from read_tunable_settings, and give a short plain reason that cites the measurements. Requires draft permission. Never applies anything: the user applies or undoes it under Settings > Assistant. Prefer one change at a time. Read accessrelay://docs/tuning-guide first.")]
+    public static Task<CallToolResult> DraftSettings(SettingDraftRequest request, CancellationToken cancellation) => Bridge.Call("draftSettings", request, cancellation);
+
     [McpServerTool(Name = "simulate_lua", ReadOnly = true, OpenWorld = false), Description("Rehearse the actual Lua engine in a bounded isolated process using synthetic physical events. No hardware execution or general safety certification.")]
     public static Task<CallToolResult> Simulate(LuaSimulationRequest request, CancellationToken cancellation) => Bridge.Call("simulateLua", request, cancellation);
 
@@ -63,6 +69,8 @@ public sealed class StudioResources
     public static Task<string> Status(CancellationToken cancellation) => Bridge.Resource("status", cancellation);
     [McpServerResource(UriTemplate = "accessrelay://docs/lua-contract", Name = "lua_contract", MimeType = "text/markdown"), Description("The actual shipped Lua engine contract and limits.")]
     public static string Lua() => StudioAssistantService.LuaContract();
+    [McpServerResource(UriTemplate = "accessrelay://docs/tuning-guide", Name = "tuning_guide", MimeType = "text/markdown"), Description("How to fine-tune Studio settings from measurements, one reviewed change at a time.")]
+    public static string Tuning() => StudioAssistantService.TuningGuide();
     [McpServerResource(UriTemplate = "accessrelay://studio/capabilities", Name = "capabilities", MimeType = "application/json"), Description("Actual assistant capabilities and excluded device/deployment operations.")]
     public static string Capabilities() => JsonSerializer.Serialize(new { schemaVersion = 1,
         transport = "stdio to current-user-only app pipe", activation = "Settings opt-in, time-limited",
@@ -76,6 +84,8 @@ public sealed class StudioPrompts
 {
     [McpServerPrompt(Name = "accommodation_planner"), Description("Plan a small reversible change around comfortable controls and user goals.")]
     public static string Accommodation() => StudioAssistantService.Prompts["accommodation_planner"];
+    [McpServerPrompt(Name = "tune_settings"), Description("Fine-tune Studio settings, such as Xbox streaming, from measurements and the user's own description.")]
+    public static string Tune() => StudioAssistantService.Prompts["tune_settings"];
     [McpServerPrompt(Name = "diagnose_studio"), Description("Explain actual runtime blockers without guessing or bypassing gates.")]
     public static string Diagnose() => StudioAssistantService.Prompts["diagnose_studio"];
     [McpServerPrompt(Name = "dataset_coverage_coach"), Description("Identify useful independent recordings and retain label review/held-out isolation.")]

@@ -17,32 +17,15 @@ public sealed partial class DesktopXboxPlayer
     // since connecting. The running connection owns a separate immutable snapshot.
     private VideoMenu[] VideoMenus() =>
     [
-        new(ResolutionPicker, ResolutionValue, "Preferred resolution",
-            "Automatic lets Xbox choose. The console can send a different resolution from the one you request.",
-            [("Automatic", _savedVideo with { Resolution = XboxVideoResolution.Automatic }),
-             ("720p", _savedVideo with { Resolution = XboxVideoResolution.P720 }),
-             ("1080p", _savedVideo with { Resolution = XboxVideoResolution.P1080 }),
-             ("1440p", _savedVideo with { Resolution = XboxVideoResolution.P1440 })]),
-        new(RatePicker, RateValue, "Preferred frame rate",
-            "Automatic lets Xbox choose. Select 60 FPS to request up to 60 frames per second.",
-            [("Automatic", _savedVideo with { FrameRate = XboxVideoFrameRate.Automatic }),
-             ("60 FPS", _savedVideo with { FrameRate = XboxVideoFrameRate.Fps60 })]),
-        new(DecoderPicker, DecoderValue, "Video decoder",
-            "Hardware uses a video chip. Software uses the CPU. If your choice is unavailable, Studio tries another compatible decoder.",
-            [("Automatic", _savedVideo with { Decoder = XboxVideoDecoder.Automatic }),
-             ("Hardware", _savedVideo with { Decoder = XboxVideoDecoder.Hardware }),
-             ("Software", _savedVideo with { Decoder = XboxVideoDecoder.Software })]),
-        new(StreamBufferPicker, StreamBufferValue, "Stream buffer",
-            "A longer buffer gives late or resent video more time to arrive on weak Wi-Fi, but you see the picture later. Try 40 ms if the picture stutters or freezes. Try 15 ms only on a wired network.",
-            [("15 ms", _savedVideo with { StreamBuffer = XboxStreamBuffer.Low }),
-             ("25 ms (default)", _savedVideo with { StreamBuffer = XboxStreamBuffer.Standard }),
-             ("40 ms", _savedVideo with { StreamBuffer = XboxStreamBuffer.High }),
-             ("60 ms", _savedVideo with { StreamBuffer = XboxStreamBuffer.Highest })]),
-        new(AudioBufferPicker, AudioBufferValue, "Audio buffer",
-            "Choose Smoother if game audio crackles or cuts out. Sound plays slightly later.",
-            [("Low delay (default)", _savedVideo with { AudioBuffer = XboxAudioBuffer.Standard }),
-             ("Smoother", _savedVideo with { AudioBuffer = XboxAudioBuffer.Smooth })])
+        Menu(ResolutionPicker, ResolutionValue, XboxVideoChoice.Resolution),
+        Menu(RatePicker, RateValue, XboxVideoChoice.FrameRate),
+        Menu(DecoderPicker, DecoderValue, XboxVideoChoice.Decoder),
+        Menu(StreamBufferPicker, StreamBufferValue, XboxVideoChoice.StreamBuffer),
+        Menu(AudioBufferPicker, AudioBufferValue, XboxVideoChoice.AudioBuffer)
     ];
+
+    private VideoMenu Menu(Button picker, TextBlock value, XboxVideoChoice choice) => new(picker, value, choice.Title, choice.Hint,
+        choice.Options.Select(option => (option.Label, option.Set(_savedVideo))).ToArray());
 
     private void RefreshVideoSettings()
     {

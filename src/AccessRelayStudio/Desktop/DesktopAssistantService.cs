@@ -8,7 +8,7 @@ using Microsoft.Windows.Storage.Pickers;
 namespace AccessRelayStudio.Desktop;
 
 /// <summary>UI ownership and native pickers only. Shared application services own assistant use cases.</summary>
-internal sealed class DesktopAssistantService : IStudioApplicationContext, IAsyncDisposable
+internal sealed class DesktopAssistantService : IStudioApplicationContext, ITunableSettings, IAsyncDisposable
 {
     private readonly Guid _instance = Guid.NewGuid();
     private readonly WindowId _owner;
@@ -28,7 +28,7 @@ internal sealed class DesktopAssistantService : IStudioApplicationContext, IAsyn
         DesktopVisionService vision, DesktopVoiceService voice, Func<StudioRuntime?> runtime, Func<bool> dirty)
     {
         _owner = owner; _dispatcher = dispatcher; _controller = controller; _vision = vision; _voice = voice; _runtime = runtime; _dirty = dirty;
-        Service = new(this, _access) { Rehearsal = File.Exists(_bridgePath) ? new IsolatedLuaRehearsal(_bridgePath) : null };
+        Service = new(this, _access) { Rehearsal = File.Exists(_bridgePath) ? new IsolatedLuaRehearsal(_bridgePath) : null, Tunables = this };
         _offline = new(_access, "", _vision.OfflineWorkflow);
         Service.OfflineDispatch = async (request, cancellation) =>
         {
@@ -41,6 +41,7 @@ internal sealed class DesktopAssistantService : IStudioApplicationContext, IAsyn
     internal object UiState() => new
     {
         access = _access.Status, bridgeAvailable = File.Exists(_bridgePath), drafts = Service.Drafts(),
+        settingDrafts = Service.SettingDrafts(), lastSettings = Service.LastAppliedSettings,
         canUndo = Service.CanUndoFor(_instance, _controller.ActiveProfile.Id, _controller.AssistantRevision, _runtime()?.Latest?.Input.ConnectionVersion ?? 0),
         registration = _offline.RegistrationState(includePaths: true), jobs = _offline.Jobs(),
         clientConfiguration = JsonSerializer.Serialize(new { mcpServers = new Dictionary<string, object> {
@@ -114,6 +115,15 @@ internal sealed class DesktopAssistantService : IStudioApplicationContext, IAsyn
         // Once committed, return its exact snapshot even if the caller cancels; retain a reliable undo record.
         return await Bind(applied);
     }
+    Task<TunableGroup[]> ITunableSettings.ReadAsync(CancellationToken cancellation) =>
+        OnUi<TunableGroup[]>(() => [_vision.ReadStreamTuning()], cancellation);
+    Task ITunableSettings.ApplyAsync(string group, IReadOnlyDictionary<string, string> expected, IReadOnlyDictionary<string, string> values,
+        CancellationToken cancellation) => OnUi(() =>
+    {
+        if (group != DesktopVisionService.StreamTuningId) throw new AssistantException("unknownGroup", "These settings are unavailable.");
+        _vision.ApplyStreamTuning(expected, values);
+        return true;
+    }, cancellation);
     private Task<T> OnUi<T>(Func<T> action, CancellationToken cancellation)
     {
         if (_closing) throw new AssistantException("studioClosing", "Studio is closing.");

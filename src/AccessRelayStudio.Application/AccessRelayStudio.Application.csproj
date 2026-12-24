@@ -3,5 +3,6 @@
   <ItemGroup>
     <ProjectReference Include="../AccessRelayStudio.Engine/AccessRelayStudio.Engine.csproj" />
     <EmbeddedResource Include="../../docs/controller/lua-scripting.md" LogicalName="LuaContract.md" />
+    <EmbeddedResource Include="../../docs/extensions/tune-studio-settings/SKILL.md" LogicalName="TuningSkill.md" />
   </ItemGroup>
 </Project>

@@ -21,6 +21,7 @@ Check(StudioAssistantService.LuaContract().Contains("output.button") && !StudioA
 StudioAssistantService.RequireIdle(host.State.Runtime with { NavigationActive = true });
 Reject(() => StudioAssistantService.RequireIdle(host.State.Runtime with { ProcessingTransition = true }), "processingActive");
 Console.WriteLine("PASS shared diagnostic projection, monotonic expiry, permission scopes, revocation and actual Lua contract.");
+await SettingDraftChecks.Run();
 await AssistantIntegrationChecks.Run(args);
 
 

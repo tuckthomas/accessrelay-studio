@@ -55,6 +55,17 @@ static class AssistantIntegrationChecks
         var prompts = await client.ListPromptsAsync(cancellationToken: timeout.Token); Check(prompts.Count >= 5, "Coaching prompts missing.");
         var rpcDraft = await client.CallToolAsync("draft_controls", new Dictionary<string, object?> { ["request"] = new { stickyControls = new[] { "a" }, leftSmoothingMs = 10, rightSmoothingMs = 0 } }, cancellationToken: timeout.Token);
         Check(rpcDraft.IsError != true && service.Drafts().Length == 1, "SDK draft creation failed.");
+        var tunables = new FakeTunables(); service.Tunables = tunables;
+        var tuning = await client.CallToolAsync("read_tunable_settings", cancellationToken: timeout.Token);
+        Check(tuning.IsError != true && tuning.StructuredContent?.GetProperty("groups")[0].GetProperty("settings")[0].GetProperty("choices").GetArrayLength() == 2
+            && tuning.StructuredContent?.GetProperty("groups")[0].GetProperty("measurements").GetProperty("latePackets").GetInt32() == 42, "SDK settings read failed: " + Describe(tuning));
+        async Task<CallToolResult> Propose(string value) => await client.CallToolAsync("draft_settings", new Dictionary<string, object?> { ["request"] = new {
+            group = "stream", changes = new[] { new { id = "buffer", value } }, reason = "Late packets" } }, cancellationToken: timeout.Token);
+        var refused = await Propose("400ms");
+        Check(refused.IsError == true && Describe(refused).Contains("invalidValue") && Describe(refused).Contains("40ms"), "The SDK accepted a value outside the allowed list.");
+        var proposed = await Propose("40ms");
+        Check(proposed.IsError != true && service.SettingDrafts().Length == 1 && tunables.Values["buffer"] == "25ms", "SDK settings proposal failed or applied itself: " + Describe(proposed));
+        Check(resources.Any(item => item.Uri == "accessrelay://docs/tuning-guide") && prompts.Any(item => item.Name == "tune_settings"), "Tuning guidance missing.");
         var legacyArgs = command == bridge ? new List<string>() : new List<string> { bridge };
         legacyArgs.AddRange(["--pipe", pipe]);
         await using var legacy = await McpClient.CreateAsync(new StdioClientTransport(new() { Command = command, Arguments = legacyArgs,

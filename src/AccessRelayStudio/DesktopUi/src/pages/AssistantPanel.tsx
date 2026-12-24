@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Button, Card, Disclosure, Field, Modal, Notice, Select, SelectOption, StatusText, Textarea, Toggle } from '../ui';
+import { Button, Card, Disclosure, Field, KeyValueList, Modal, Notice, Select, SelectOption, StatusText, Textarea, Toggle } from '../ui';
 import { isDesignPreview } from '../api';
 import { useAssistantState } from '../hooks/useAssistantState';
 
@@ -16,19 +16,20 @@ export function AssistantPanel({ initial, command }: { initial: any; command: (a
   const run = async (action: string, args: any = {}) => {
     setBusy(action); setError(''); setMessage('');
     try {
-      const value = await command(action, args);
+      const { settings: _, ...request } = args;
+      const value = await command(action, request);
       if (action === 'assistantReview') setReview(value);
       else {
         if (value?.access) setPanel(value);
-        if (action === 'assistantApply') { setReview(null); setMessage('Draft applied. Output and scripts remain off. Undo is available until this profile changes.'); }
-        else if (action === 'assistantUndo') setMessage('The previous profile was restored with processing off.');
+        if (action === 'assistantApply') { setReview(null); setMessage(args.settings ? `Changes applied. ${args.settings}` : 'Draft applied. Output and scripts remain off. Undo is available until this profile changes.'); }
+        else if (action === 'assistantUndo') setMessage(panel?.lastSettings ? `Your previous settings are back. ${panel.lastSettings.takesEffect}` : 'The previous profile was restored with processing off.');
       }
     } catch (failure) { setError(failure instanceof Error ? failure.message : 'The assistant action could not finish.'); }
     finally { setBusy(''); }
   };
 
   const access = panel?.access;
-  return <Card className="assistant-panel" title="Assistant access" description="Let an MCP assistant inspect Studio, suggest reversible changes, and help review local training work.">
+  return <Card className="assistant-panel" title="Assistant access" description="Let an MCP assistant inspect Studio, fine-tune settings with your approval, and help review local training work.">
     <div className="stack">
       {isDesignPreview && <StatusText tone="warning">Design preview: assistant controls are sample data. No MCP bridge is running.</StatusText>}
       {!panel?.bridgeAvailable && <Notice tone="warning">Open the complete published app to include the assistant bridge and rehearsal worker.</Notice>}
@@ -64,7 +65,7 @@ export function AssistantPanel({ initial, command }: { initial: any; command: (a
       </Disclosure>
       <div className="stack-sm">
         <h3>Proposed changes</h3>
-        {!panel?.drafts?.length && <p className="subtle">No pending drafts.</p>}
+        {!panel?.drafts?.length && !panel?.settingDrafts?.length && <p className="subtle">No pending drafts.</p>}
         {panel?.drafts?.map((draft: any) => (
           <div className="detail-line" key={draft.id}>
             <span>{draft.profileName} · {draft.changes.join(' ')}</span>
@@ -74,6 +75,22 @@ export function AssistantPanel({ initial, command }: { initial: any; command: (a
             </div>
           </div>
         ))}
+        {panel?.settingDrafts?.map((draft: any) => (
+          <section className="stack-sm" aria-label={`Suggested ${draft.group} changes`} key={draft.id}>
+            <h4>{draft.group}</h4>
+            <KeyValueList items={draft.changes.map((change: any) => ({ label: change.label, value: `${change.from} to ${change.to}` }))} />
+            <p><strong>The assistant’s reason:</strong> {draft.reason}</p>
+            {draft.changes.map((change: any) => <p className="subtle" key={change.id}>{change.label}: {change.help}</p>)}
+            <p className="subtle">{draft.takesEffect}</p>
+            <div className="row">
+              <Button variant="primary" busy={busy === 'assistantApply'} onClick={() => void run('assistantApply', { id: draft.id, settings: draft.takesEffect })}>Apply changes</Button>
+              <Button onClick={() => void run('assistantDiscard', { id: draft.id })}>Discard changes</Button>
+            </div>
+          </section>
+        ))}
+        {panel?.lastSettings && (
+          <p>Last assistant change: {panel.lastSettings.changes.map((change: any) => `${change.label}, ${change.from} to ${change.to}`).join('; ')}</p>
+        )}
         <div className="row">
           <Button disabled={!panel?.canUndo} busy={busy === 'assistantUndo'} onClick={() => void run('assistantUndo')}>Undo last assistant change</Button>
         </div>

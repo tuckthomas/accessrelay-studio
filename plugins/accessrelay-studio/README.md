@@ -29,7 +29,9 @@ resources work while access is off; live status, drafts and jobs require access.
 The plugin cannot grant itself permissions, activate hardware, apply drafts or
 promote models. Enable draft/offline permissions only for the workflows requested.
 
-Ask Codex to read Studio status. Additional tools support reviewed controller drafts,
+Ask Codex to read Studio status, or to fine-tune your Xbox stream. The included
+`tune-studio-settings` skill teaches it to work from measurements, one reviewed change
+at a time. Additional tools support reviewed controller drafts,
 production-engine Lua rehearsal, registered dataset audits and bounded offline jobs.
 See [the assistant guide](https://github.com/tuckthomas/accessrelay-studio/blob/main/docs/extensions/mcp-assistant.md) for the actual tool contract.
 

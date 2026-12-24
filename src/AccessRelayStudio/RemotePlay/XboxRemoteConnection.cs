@@ -53,6 +53,7 @@ internal sealed class XboxRemoteConnection : IXboxPlayback
     internal string? Interruption { get; private set; }
     internal XboxTransportStats? Stats => Volatile.Read(ref _stats);
     internal XboxVideoPreferences Video { get; }
+    internal XboxStreamSession Measurements { get; }
     private GStreamerPeer? _livePeer;
     internal GStreamerPeer? Peer => Volatile.Read(ref _livePeer);
     internal bool Ended => _worker.IsCompleted;
@@ -64,6 +65,7 @@ internal sealed class XboxRemoteConnection : IXboxPlayback
     internal XboxRemoteConnection(XboxHomeService service, string console, XboxVideoTarget target, bool forceCpu)
     {
         Video = service.Video;
+        Measurements = new(Video, DateTimeOffset.UtcNow);
         _worker = Task.Run(async () =>
         {
             Trace("Opening Xbox Remote Play.", start: true);
@@ -321,13 +323,17 @@ internal sealed class XboxRemoteConnection : IXboxPlayback
                         double? renderFps = stats.RenderedFrames is ulong rendered && lastRendered is ulong previous && rendered >= previous
                             ? (rendered - previous) / Stopwatch.GetElapsedTime(lastReport, sample).TotalSeconds : null;
                         lastRendered = stats.RenderedFrames;
+                        long overruns = peer.TakeDisplayOverruns();
+                        Measurements.Add(new(Stopwatch.GetElapsedTime(lastReport, sample).TotalSeconds, video.Fps, video.MaxGapMs, stats.RttMs,
+                            stats.JitterMs, stats.DecodeMs, video.Packets, video.Lost, video.Late, video.Repaired, overruns));
                         string input = peer.HasControllerOutput && stats.ControllerWrites is { Samples: > 1 } writes
                             ? $"{writes.Accepted} controller writes, {stats.ControllerStateChanges} state changes, {writes.Rejected} rejected, local handoff p95 {Value(writes.P95Ms)} ms" : "no active controller measurements";
                         Trace($"Stream sample: {Value(video.Fps)} FPS, RTT {Value(stats.RttMs)} ms ({stats.RttSource ?? "unavailable"}), " +
                             $"jitter {Value(stats.JitterMs)} ms, jitter buffer {Value(stats.JitterBufferMs)} ms, decode {Value(stats.DecodeMs)} ms, " +
                             $"loss {Value(video.LossPercent)}% ({video.Lost?.ToString() ?? "unknown"} packets), " +
+                            $"{video.Late?.ToString() ?? "unknown"} late, {video.Repaired?.ToString() ?? "unknown"} resent in time, " +
                             $"video {Value(video.Mbps)} Mbps, longest decode gap {Value(video.MaxGapMs)} ms, " +
-                            $"renderer {Value(renderFps)} FPS, {peer.TakeDisplayOverruns()} display queue overruns, " +
+                            $"renderer {Value(renderFps)} FPS, {overruns} display queue overruns, " +
                             $"{XboxPresentationStats.Read(peer.SwapChain)}, {stats.RenderedFrames?.ToString() ?? "unknown"} frames rendered, " +
                             $"{stats.RenderDroppedFrames?.ToString() ?? "unknown"} dropped by player, capture conversion {stats.ColorConversion ?? "pending"}, {input}.");
                         lastReport = sample;

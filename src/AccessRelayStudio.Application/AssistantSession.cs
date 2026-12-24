@@ -98,14 +98,22 @@ public sealed partial class StudioAssistantService(IStudioApplicationContext con
     public static IReadOnlyDictionary<string, string> Prompts { get; } = new Dictionary<string, string>
     {
         ["accommodation_planner"] = "Ask which movements and controls are comfortable and the user's task. Read current capabilities/status. Propose small reversible sticky/smoothing or Lua drafts, explain responsiveness tradeoffs, then ask the user to review in Studio. Never diagnose a condition, infer a universal tremor frequency, enable output, or claim a physical test passed.",
+        ["tune_settings"] = "Help the user fine-tune Studio settings. Follow this guide exactly.\n\n" + TuningGuide(),
         ["diagnose_studio"] = "Read Studio status and use returned blocker codes as evidence. Distinguish disabled output, stale/context mismatches, missing model evidence, recording and navigation. Ask for the exact action when evidence is missing. Never manufacture a root cause from a screenshot or recommend bypassing model gates.",
         ["dataset_coverage_coach"] = "Audit explicitly registered training/validation sessions. Suggest the next useful independently recorded session based on missing camera/build/scene coverage and user effort. Preserve held-out isolation. AI labels and user corrections are review candidates, not measured timing or ground truth.",
         ["personal_sound_coach"] = "Ask about intended clicks/hums/phrases, comfortable effort and microphone conditions. Suggest a small repeatable trial and the smallest useful additional sample for confused commands. Existing DTW scores are not probabilities; no diagnostic/accuracy claim. Do not request or transmit raw audio through this release.",
         ["review_model_experiment"] = "Compare reproducible validation results for the same corpus and thresholds. Explain timing-error/coverage/false-release/resource tradeoffs and missing evidence. Keep candidates observation-only, never tune on held-out results or certify hardware timing, and never promote a model or enable assistance."
     };
-    public static string LuaContract()
+    public static string LuaContract() => Document("LuaContract.md");
+    /// <summary>The body of the skill shipped in the plugin, without its client metadata.</summary>
+    public static string TuningGuide()
     {
-        using var stream = typeof(StudioAssistantService).Assembly.GetManifestResourceStream("LuaContract.md")!;
+        string skill = Document("TuningSkill.md").ReplaceLineEndings("\n");
+        return skill[(skill.IndexOf("\n---\n", StringComparison.Ordinal) + 5)..].Trim();
+    }
+    private static string Document(string name)
+    {
+        using var stream = typeof(StudioAssistantService).Assembly.GetManifestResourceStream(name)!;
         using var reader = new StreamReader(stream); return reader.ReadToEnd();
     }
 }

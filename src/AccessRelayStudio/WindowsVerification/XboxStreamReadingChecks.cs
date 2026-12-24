@@ -22,6 +22,10 @@ internal static class XboxStreamReadingChecks
             stats.TakeVideoInterval().Mbps != 24)
             throw new Exception("Invalid byte deltas leaked into the next bitrate reading.");
 
+        CheckRecovery();
+        CheckSessionSummary();
+        CheckVideoChoices();
+
         byte[] bytes = Convert.FromHexString("000000010910000000016742C033DA00A002D6C05A808080A0000003002000000F11E306540000000168CE3C80");
         byte[] avc = [1, 66, 192, 51, 255, 225, 0, 27, ..bytes[10..37]];
         var baseline = GStreamerH264Headers.ParseSequence(bytes, false, out _);
@@ -36,6 +40,59 @@ internal static class XboxStreamReadingChecks
         bytes[12] = 0x80;
         if (GStreamerH264Headers.ParseSequence(bytes, false, out _)?.VideoCodec != baseline.VideoCodec)
             throw new Exception("The profile constraint flags were ignored.");
-        Console.WriteLine("PASS live Xbox bitrate, interval accounting and received H.264 profile.");
+        Console.WriteLine("PASS live Xbox bitrate, interval accounting, late and resent packets, session summaries, shared video choices and received H.264 profile.");
+    }
+
+    private static void Check(bool value, string message) { if (!value) throw new Exception(message); }
+
+    private static void CheckRecovery()
+    {
+        var stats = new XboxStatsCollector();
+        stats.SampleRecovery(false, 5, 9);
+        Check(stats.TakeVideoInterval() is { Late: null, Repaired: null }, "A new stream's running total was reported as an interval.");
+        stats.SampleRecovery(true, 7, 9);
+        stats.SampleRecovery(true, 8, 12);
+        Check(stats.TakeVideoInterval() is { Late: 3, Repaired: 3 }, "Late or resent packets were miscounted.");
+        stats.SampleRecovery(true, 8, 12);
+        Check(stats.TakeVideoInterval() is { Late: 0, Repaired: 0 }, "A clean interval must be a measured zero.");
+        stats.SampleRecovery(true, 0, null);
+        Check(stats.TakeVideoInterval() is { Late: null, Repaired: null }, "A reset or missing counter became a measurement.");
+    }
+
+    private static void CheckSessionSummary()
+    {
+        var video = new XboxVideoPreferences(StreamBuffer: XboxStreamBuffer.High);
+        var session = new XboxStreamSession(video, DateTimeOffset.UnixEpoch);
+        session.Add(new(10, 1, 9000, 1, 1, 1, 1, 1, 1, 1, 50));
+        Check(session.Summary(false) is null, "Connection startup was reported as playback.");
+        for (int i = 1; i <= 20; i++) session.Add(new(10, 40 + i, i, null, 1, 2, 100, 2, i == 20 ? null : 1, 3, 1));
+        var result = session.Summary(true)!;
+        Check(result is { Live: true, MeasuredSeconds: 200, Packets: 2000, LostPackets: 40, LatePackets: 19, RepairedPackets: 60, DisplayOverruns: 20, RttMs: null }
+            && result.Video == video, "Session totals are wrong.");
+        Check(result.LongestGapMs == new XboxMetricSummary(20, 10.5, 19, 20), "A high-is-worse summary is wrong.");
+        Check(result.Fps == new XboxMetricSummary(20, 50.5, 42, 41), "A low frame rate must be the worst one.");
+    }
+
+    private static void CheckVideoChoices()
+    {
+        Check(XboxVideoChoice.All.Select(choice => choice.Id).Distinct().Count() == typeof(XboxVideoPreferences).GetConstructors().Max(item => item.GetParameters().Length),
+            "A video setting is missing from the shared choices.");
+        foreach (var choice in XboxVideoChoice.All)
+        {
+            var saved = new XboxVideoPreferences();
+            Check(choice.Options.Select(option => option.Set(saved)).Distinct().Count() == choice.Options.Length, "Two choices do the same thing.");
+            foreach (var option in choice.Options)
+            {
+                var next = XboxVideoChoice.With(saved, new Dictionary<string, string> { [choice.Id] = option.Value })!;
+                Check(next.Valid && choice.Selected(next) == option && XboxVideoChoice.All.Where(other => other != choice).All(other => other.Selected(next) == other.Selected(saved)),
+                    $"{choice.Id} {option.Value} is invalid or changed another setting.");
+                Check(XboxVideoChoice.Matches(next, new Dictionary<string, string> { [choice.Id] = option.Value }), "A saved choice did not match itself.");
+            }
+        }
+        var current = new XboxVideoPreferences();
+        Check(XboxVideoChoice.With(current, new Dictionary<string, string> { ["streamBuffer"] = "400ms" }) is null
+            && XboxVideoChoice.With(current, new Dictionary<string, string> { ["other"] = "25ms" }) is null
+            && !XboxVideoChoice.Matches(current, new Dictionary<string, string> { ["other"] = "25ms" })
+            && !XboxVideoChoice.Matches(current, new Dictionary<string, string> { ["streamBuffer"] = "40ms" }), "An unknown or outdated choice was accepted.");
     }
 }

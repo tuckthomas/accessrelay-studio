@@ -26,7 +26,7 @@ AccessRelay Studio is a Windows accessibility app for players who want more ways
 - **Accessible navigation.** Use [one or two switches](docs/controller/assistive-input.md) to move through Studio. [Narration](docs/voice/narration.md) reads controls and status changes through a selected voice and works without a microphone.
 - **Capture and Remote Play.** Preview an application window or connect directly to a home Xbox. The [Remote Play player](docs/remote-play/xbox-remote-play.md) has a resizable window, its own taskbar button, and full-screen controls.
 - **Add-ons and training.** Install game tools from [AccessRelay Marketplace](https://github.com/tuckthomas/accessrelay-marketplace). Studio supplies capture, clip review, inference, and the [training workspace](docs/vision/vision-model-workflow.md). Each add-on supplies its game profiles and detection rules.
-- **Assistant access.** The optional [MCP bridge](docs/extensions/mcp-assistant.md) lets a compatible client inspect redacted status, propose controller edits for review, and rehearse Lua against simulated input.
+- **Assistant access.** The optional [MCP bridge](docs/extensions/mcp-assistant.md) lets a compatible client inspect redacted status, fine-tune Xbox streaming settings and propose controller edits for your review, and rehearse Lua against simulated input.
 
 ## Architecture
 

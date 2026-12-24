@@ -57,6 +57,8 @@ public sealed partial class StudioAssistantService
         var status = Access.Status;
         foreach (var item in _drafts.Where(item => !status.Enabled || item.Value.Grant.Generation != status.Generation
             || System.Diagnostics.Stopwatch.GetElapsedTime(item.Value.CreatedAt) >= TimeSpan.FromMinutes(15)).ToArray()) _drafts.Remove(item.Key);
+        foreach (var item in _settingDrafts.Where(item => !status.Enabled || item.Value.Grant.Generation != status.Generation
+            || System.Diagnostics.Stopwatch.GetElapsedTime(item.Value.CreatedAt) >= TimeSpan.FromMinutes(15)).ToArray()) _settingDrafts.Remove(item.Key);
     }
     public object ReviewDraft(Guid id)
     {
@@ -71,11 +73,11 @@ public sealed partial class StudioAssistantService
                 warning = "Rehearsal covers specified synthetic events, not hardware or general safety. Applying requires all processing stopped and does not activate sequences." };
         }
     }
-    public void DiscardDraft(Guid id) { lock (_draftGate) _drafts.Remove(id); }
-    public bool CanUndo { get { lock (_draftGate) return _undo is not null; } }
+    public void DiscardDraft(Guid id) { lock (_draftGate) { _drafts.Remove(id); _settingDrafts.Remove(id); } }
+    public bool CanUndo { get { lock (_draftGate) return _undo is not null || _settingUndo is not null; } }
     public bool CanUndoFor(Guid instance, Guid profile, long revision, long inputGeneration)
     {
-        lock (_draftGate) return _undo is { } undo && undo.Expected.InstanceId == instance && undo.Expected.ProfileId == profile
+        lock (_draftGate) return _settingUndo is not null || _undo is { } undo && undo.Expected.InstanceId == instance && undo.Expected.ProfileId == profile
             && undo.Expected.Revision == revision && undo.Expected.InputGeneration == inputGeneration;
     }
     // Only the Studio UI calls apply/undo. Neither is exported as an MCP tool.
@@ -85,13 +87,16 @@ public sealed partial class StudioAssistantService
         try
         {
             ProfileDraft draft;
+            SettingDraft? setting;
+            lock (_draftGate) { Prune(); setting = _settingDrafts.GetValueOrDefault(id); }
+            if (setting is not null) { await ApplySettingDraftAsync(setting, cancellation); return; }
             lock (_draftGate) { Prune(); draft = _drafts.GetValueOrDefault(id) ?? throw new AssistantException("draftExpired", "This draft expired or was revoked."); }
             Access.Check(draft.Grant);
             var current = await ReadContextAsync(draft.Grant, cancellation);
             RequireMatch(draft.Expected, current.Token); RequireIdle(current.Runtime);
             using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellation, draft.Grant.Cancellation);
             var updated = await context.ApplyAsync(draft.Expected, draft.After with { ScriptsEnabled = false }, linked.Token);
-            lock (_draftGate) { _drafts.Remove(id); _undo = (updated.Token, draft.Before with { ScriptsEnabled = false }); }
+            lock (_draftGate) { _drafts.Remove(id); _settingUndo = null; _undo = (updated.Token, draft.Before with { ScriptsEnabled = false }); }
         }
         finally { _apply.Release(); }
     }
@@ -100,6 +105,7 @@ public sealed partial class StudioAssistantService
         await _apply.WaitAsync(cancellation);
         try
         {
+            if (await UndoSettingsAsync(cancellation)) return;
             (StudioContextToken Expected, StudioProfile Original) undo;
             lock (_draftGate) undo = _undo ?? throw new AssistantException("nothingToUndo", "There is no assistant change to undo.");
             var current = await context.ReadAsync(cancellation);

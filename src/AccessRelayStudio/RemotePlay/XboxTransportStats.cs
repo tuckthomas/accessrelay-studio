@@ -60,6 +60,10 @@ internal sealed class XboxStatsCollector
     internal readonly record struct VideoInterval(double Fps, double? MaxGapMs, double? LossPercent, long? Lost, double? Mbps,
         long SameInput, long NextInput, long LaterInput, long Unmatched, double? NextGapMs, double? AfterNextMs)
     {
+        internal long? Packets { get; init; }
+        // Late packets arrived after the buffer gave up on them. Repaired ones were resent in time.
+        internal long? Late { get; init; }
+        internal long? Repaired { get; init; }
         internal string Buffering => $"later inputs at output 0={SameInput}, 1={NextInput}, 2+={LaterInput}, unmatched={Unmatched}" +
             (NextInput > 0 ? FormattableString.Invariant($", mean time to next input {NextGapMs:0.000} ms, mean output after next input {AfterNextMs:0.000} ms") : "");
     }
@@ -79,7 +83,7 @@ internal sealed class XboxStatsCollector
     private string? _streamId;
     private double? _bufferSeconds, _bufferCount;
 
-    private double? _received, _lost, _bytes;
+    private double? _received, _lost, _bytes, _late, _repaired, _intervalLate, _intervalRepaired;
     private long _lastDecodedAt, _maxGap, _intervalFrames, _intervalStart = Stopwatch.GetTimestamp();
     private double _intervalPackets, _intervalLost, _intervalBytes, _byteSeconds;
     private long _byteTime;
@@ -208,6 +212,14 @@ internal sealed class XboxStatsCollector
         return mbps;
     }
 
+    internal void SampleRecovery(bool sameStream, double? late, double? repaired)
+    {
+        if (sameStream && late >= _late) _intervalLate = (_intervalLate ?? 0) + late.Value - _late.Value;
+        if (sameStream && repaired >= _repaired) _intervalRepaired = (_intervalRepaired ?? 0) + repaired.Value - _repaired.Value;
+        _late = late;
+        _repaired = repaired;
+    }
+
     // The UI samples once a second. The log needs all ten seconds, including dry spells.
     internal VideoInterval TakeVideoInterval()
     {
@@ -222,11 +234,16 @@ internal sealed class XboxStatsCollector
                 _byteSeconds > 0 ? _intervalBytes * 8 / _byteSeconds / 1e6 : null,
                 _sameInput, _nextInput, _laterInput, _intervalFrames - _sameInput - _nextInput - _laterInput,
                 _nextInput > 0 ? _nextGapTicks * 1000d / Stopwatch.Frequency / _nextInput : null,
-                _nextInput > 0 ? _afterNextTicks * 1000d / Stopwatch.Frequency / _nextInput : null);
+                _nextInput > 0 ? _afterNextTicks * 1000d / Stopwatch.Frequency / _nextInput : null)
+            {
+                Packets = _intervalPackets > 0 ? (long)_intervalPackets : null,
+                Late = (long?)_intervalLate, Repaired = (long?)_intervalRepaired
+            };
             _sameInput = _nextInput = _laterInput = _nextGapTicks = _afterNextTicks = 0;
             _intervalStart = now;
             _intervalFrames = _maxGap = 0;
             _intervalPackets = _intervalLost = _intervalBytes = _byteSeconds = 0;
+            _intervalLate = _intervalRepaired = null;
             return result;
         }
     }
@@ -286,6 +303,7 @@ internal sealed class XboxStatsCollector
                 _intervalPackets += total;
                 _intervalLost += missing;
             }
+            SampleRecovery(_streamId == key, Number(report, "packets-discarded"), Number(report, "packets-repaired"));
             videoMbps = SampleVideoBytes(_streamId == key, Number(report, "bytes-received"), Stopwatch.GetTimestamp());
             _received = received; _lost = lost;
             _streamId = key; _bufferSeconds = seconds; _bufferCount = count;

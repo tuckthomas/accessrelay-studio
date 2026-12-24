@@ -2,7 +2,7 @@
 
 AccessRelay includes an opt-in MCP server bridge for assistants. Studio provides
 tools, context and coaching prompts; it does not include an AI model or hosted
-chat service. The initial release supports diagnostics, reviewed controller drafts,
+chat service. It supports diagnostics, reviewed settings tuning, reviewed controller drafts,
 actual-engine Lua rehearsal, dataset audits and bounded CPU experiment jobs.
 
 ## Connect
@@ -77,6 +77,8 @@ Studio's local Settings panel. Worker logs remain in the chosen output workspace
 | --- | --- |
 | `read_studio_status` | Redacted effective configuration, connection/processing flags and evidence-based blocker codes. Counters describe the current context, not a proven cause of one particular action. |
 | `draft_controls` | Propose sticky controls, per-stick elapsed-time smoothing, and optional Lua source/mapping. Returns a pending draft; never applies or activates it. |
+| `read_tunable_settings` | Current, default and allowed values for the settings an assistant may tune, their trade-offs, when a change takes effect, and measurements from recent sessions. |
+| `draft_settings` | Propose changes to those settings with a plain reason. Accepts only listed values. Requires draft permission; never applies them. |
 | `simulate_lua` | Run the actual Lua engine in an isolated worker with deterministic synthetic physical events. Requires draft permission. |
 | `list_training_inputs` | Return opaque IDs for inputs explicitly registered in Settings. Requires offline permission. |
 | `audit_dataset` | Start a local audit of registered train/validation sessions using the actual provenance/label validators. |
@@ -84,15 +86,42 @@ Studio's local Settings panel. Worker logs remain in the chosen output workspace
 | `read_training_job` | Read bounded state/aggregate metrics from this access window's job. |
 | `cancel_training_job` | Cancel the job and terminate its owned processes. Existing artifacts remain for review. |
 
-Resources are `accessrelay://studio/status`, `accessrelay://studio/capabilities` and
-`accessrelay://docs/lua-contract`. The last serves the actual shipped Lua contract,
-including `input`, `output`, `wait`, state and instruction limits. Prompts cover
+Resources are `accessrelay://studio/status`, `accessrelay://studio/capabilities`,
+`accessrelay://docs/tuning-guide` and `accessrelay://docs/lua-contract`. The last
+serves the actual shipped Lua contract, including `input`, `output`, `wait`, state and instruction limits. Prompts cover
 accommodation planning, diagnosis, dataset coverage, personal-sound trials and
-experiment review. They do not add capabilities beyond the tools above.
+experiment review, plus `tune_settings` for the workflow below. They do not add capabilities beyond the tools above.
+
+## Tune settings
+
+Ask the assistant to improve your Xbox stream, or use the `tune_settings` prompt.
+It reads the measurements from your last few connections, suggests a change and says
+why. In Settings → Assistant you see each current and proposed value, the reason and
+the trade-off. Choose **Apply changes** or **Discard changes**. **Undo last assistant
+change** restores the earlier values, unless you have since picked something else
+yourself. Your newer choice always wins.
+
+The first group is Xbox streaming: resolution, frame rate, decoder, stream buffer and
+audio buffer. Studio refuses to apply or undo these while the Xbox player is open, so
+nothing changes during a game. They take effect the next time you connect.
+
+Studio keeps measurements from the last six connections until it closes: frame rate,
+picture gaps, round trip, jitter, decode time, display drops, and lost, late and resent
+packets. Each is stored with the settings that connection used, so two sessions can be
+compared. They contain no console name, address or account.
+
+The guidance lives in one file,
+[`SKILL.md`](tune-studio-settings/SKILL.md).
+The desktop plugin installs it as a skill, and the MCP server serves the same text as
+the resource and the prompt.
+
+To add another group, extend `ReadAsync` and `ApplyAsync` of `ITunableSettings` in the
+desktop adapter. The settings' own code must keep owning the values, choices and
+storage. The tools, review screen and undo need no change.
 
 ## Draft review and Lua rehearsal
 
-Drafts bind to the exact app instance, controller setup/revision, profile digest
+Controller drafts bind to the exact app instance, controller setup/revision, profile digest
 and input generation. At most 16 pending drafts are retained, with a monotonic
 15-minute expiry. Revocation/renewal invalidates pending drafts.
 
