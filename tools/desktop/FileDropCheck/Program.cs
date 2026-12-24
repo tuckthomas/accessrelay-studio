@@ -7,16 +7,20 @@ using System.Text.Json;
 
 // Drags a real file from one window into Studio's Create a reference voice dialog, as a person would from File Explorer.
 // Moves the mouse, so run it on a test machine. Studio runs with its own empty data folder.
-if (args is not [var studio, var evidence]) throw new ArgumentException("Pass AccessRelayStudio.exe and a folder for the screenshots.");
+// Pass AccessRelayStudio.exe and a folder for the screenshots.
+if (args is not [var studio, var evidence, .. var mode]) throw new ArgumentException("Pass AccessRelayStudio.exe and a folder for the screenshots.");
+if (Environment.IsPrivilegedProcess && mode is []) return RunAsNormalUser();
 Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
 Directory.CreateDirectory(evidence);
-// WinUI apps running as administrator don't get dropped files, and test machines run everything that way. So the check starts Studio as a normal user.
 string data = Directory.CreateTempSubdirectory("AccessRelay-drop-").FullName, clip = Path.Combine(data, "dropped clip.wav");
 WriteTone(clip);
 int port = Random.Shared.Next(18500, 32000);
-using var app = StartAsNormalUser();
+using var app = Process.Start(new ProcessStartInfo(Path.GetFullPath(studio), ["--ui-verification-data", data, "--ui-offline", "--ui-debug-port", port.ToString()])
+    { WorkingDirectory = Path.GetDirectoryName(Path.GetFullPath(studio))! })!;
+Console.WriteLine("Running as administrator: " + Environment.IsPrivilegedProcess + ".");
 try
 {
+    CheckDrag();
     using var page = await Page.ConnectAsync(port, app);
     nint window = app.MainWindowHandle;
     Native.MoveWindow(window, 200, 0, 1000, 720, true);
@@ -34,6 +38,7 @@ try
     Native.GetWindowRect(window, out var area);
     var target = new Point((area.Left + area.Right) / 2, (area.Top + area.Bottom) / 2);
     Console.WriteLine($"Dropping at {target}, on {Native.Describe(target)}. Studio is process {app.Id}, at {area.Left},{area.Top} to {area.Right},{area.Bottom}.");
+    foreach (string line in Native.DropTargets(app.Id)) Console.WriteLine("Accepts drops: " + line);
     Drag(clip, target);
     Console.WriteLine("The page saw " + await page.ReadAsync("JSON.stringify(dropLog)"));
     await page.WaitAsync("document.querySelector('dialog[open]')?.innerText.includes('dropped clip')", "the dropped clip");
@@ -47,15 +52,48 @@ finally
     try { Directory.Delete(data, recursive: true); } catch (IOException) { }
 }
 
-Process StartAsNormalUser()
+return 0;
+
+// Windows blocks drops into a WinUI app that runs as administrator, and test machines run everything that way.
+int RunAsNormalUser()
 {
-    string file = Path.GetFullPath(studio);
-    var before = Process.GetProcessesByName("AccessRelayStudio").Select(process => process.Id).ToHashSet();
-    string command = $"\"{file}\" --ui-verification-data \"{data}\" --ui-offline --ui-debug-port {port}";
-    using (var runas = Process.Start(new ProcessStartInfo("runas", ["/trustlevel:0x20000", command]) { WorkingDirectory = Path.GetDirectoryName(file)! })!) runas.WaitForExit();
-    for (var clock = Stopwatch.StartNew(); clock.Elapsed < TimeSpan.FromSeconds(20); Thread.Sleep(200))
-        if (Process.GetProcessesByName("AccessRelayStudio").FirstOrDefault(process => !before.Contains(process.Id)) is { } started) return started;
-    throw new TimeoutException("Studio didn't start as a normal user.");
+    string log = Path.Combine(Path.GetFullPath(evidence), "log.txt");
+    Directory.CreateDirectory(evidence);
+    File.Delete(log);
+    // runas takes one command, so a script holds the quoted paths.
+    string script = Path.Combine(Path.GetFullPath(evidence), "run.cmd");
+    File.WriteAllLines(script, ["@echo off", $"\"{Environment.ProcessPath}\" \"{Path.GetFullPath(studio)}\" \"{Path.GetFullPath(evidence)}\" --normal-user > \"{log}\" 2>&1", $"echo done>> \"{log}\""]);
+    using (var runas = Process.Start("runas", ["/trustlevel:0x20000", $"cmd /c \"{script}\""])) runas.WaitForExit();
+    string text = "";
+    for (var clock = Stopwatch.StartNew(); clock.Elapsed < TimeSpan.FromMinutes(5) && !text.TrimEnd().EndsWith("done", StringComparison.Ordinal); Thread.Sleep(1000))
+        try { text = File.ReadAllText(log); } catch (IOException) { }
+    Console.WriteLine(text);
+    return text.Contains("PASS a file dropped", StringComparison.Ordinal) ? 0 : 1;
+}
+
+// Shows that the simulated drag itself works, by dropping the file on a plain window first.
+void CheckDrag()
+{
+    string? got = null;
+    using var ready = new ManualResetEventSlim();
+    Form? plain = null;
+    var thread = new Thread(() =>
+    {
+        plain = new Form { StartPosition = FormStartPosition.Manual, Bounds = new(400, 200, 300, 300), TopMost = true, AllowDrop = true };
+        plain.DragEnter += (_, args) => args.Effect = DragDropEffects.Copy;
+        plain.DragDrop += (_, args) => got = (args.Data?.GetData(DataFormats.FileDrop) as string[])?[0];
+        plain.Shown += (_, _) => ready.Set();
+        Application.Run(plain);
+    });
+    thread.SetApartmentState(ApartmentState.STA);
+    thread.Start();
+    ready.Wait();
+    Drag(clip, new Point(550, 350));
+    Thread.Sleep(500);
+    plain!.Invoke(plain.Close);
+    thread.Join();
+    if (got != clip) throw new Exception("The simulated drag doesn't work on this machine.");
+    Console.WriteLine("The simulated drag works on a plain window.");
 }
 
 void Shot(string name)
@@ -184,6 +222,29 @@ internal static partial class Native
     [DllImport("user32")] private static extern nint WindowFromPoint(Point point);
     [DllImport("user32")] private static extern bool IsWindowVisible(nint window);
     [DllImport("user32", CharSet = CharSet.Unicode)] private static extern int GetClassName(nint window, StringBuilder name, int length);
+
+    [DllImport("user32")] private static extern bool EnumChildWindows(nint parent, Visit visit, nint state);
+    [DllImport("user32", CharSet = CharSet.Unicode)] private static extern nint GetProp(nint window, string name);
+
+    /// <summary>The windows of a process that registered for drops with OLE.</summary>
+    internal static List<string> DropTargets(int process)
+    {
+        var found = new List<string>();
+        bool Look(nint window, nint state)
+        {
+            var name = new StringBuilder(128);
+            _ = GetClassName(window, name, name.Capacity);
+            if (GetProp(window, "OleDropTargetInterface") != 0) { GetWindowRect(window, out var area); found.Add($"{name} at {area.Left},{area.Top} to {area.Right},{area.Bottom}"); }
+            return true;
+        }
+        EnumWindows((window, state) =>
+        {
+            _ = GetWindowThreadProcessId(window, out int owner);
+            if (owner == process) { Look(window, 0); EnumChildWindows(window, Look, 0); }
+            return true;
+        }, 0);
+        return found;
+    }
 
     internal static string Describe(Point point)
     {
