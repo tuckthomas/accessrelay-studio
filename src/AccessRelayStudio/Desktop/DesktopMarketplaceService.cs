@@ -143,7 +143,7 @@ internal sealed class DesktopMarketplaceService(IMarketplaceInstallation control
             var installed = controller.InstalledMarketplacePack(entry.Id);
             if (installed is not null && !IsUpdate(entry, installed)
                 && !controller.HasMarketplacePack(entry.Id, entry.Version, entry.ManifestSha256))
-                throw new InvalidOperationException("A newer or different package is already installed. Refresh Add-Ons.");
+                throw new InvalidOperationException("A newer or different package is already installed. Refresh Marketplace.");
             if (controller.HasMarketplacePack(entry.Id, entry.Version, entry.ManifestSha256))
             {
                 requirePluginIdle?.Invoke();

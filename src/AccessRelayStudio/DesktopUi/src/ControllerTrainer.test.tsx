@@ -32,15 +32,15 @@ describe('recorded action trainer', () => {
     state.activeProfile.gamePack.version = '1.0.1';
     state.gamePacks.unshift({ ...pack, key: 'test-game@1.0.1', manifest: { ...pack.manifest, version: '1.0.1', name: 'Older fixed script', controllerTrainer: undefined } });
     render(<ControllerPage state={state} status={status} command={vi.fn()} />);
-    fireEvent.click(screen.getByRole('tab', { name: 'Plugins' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Add-ons' }));
     expect((screen.getByLabelText('Installed package') as HTMLButtonElement).value).toBe(pack.key);
     expect((screen.getByRole('button', { name: 'Create profile from pack' }) as HTMLButtonElement).disabled).toBe(false);
     expect(screen.queryByRole('tab', { name: 'First Action' })).toBeNull();
   });
-  it('appears inside Controller Plugins with three independent action types and starts no processing on open', () => {
+  it('appears inside Controller Add-ons with three independent action types and starts no processing on open', () => {
     const { state, status } = setup(), command = vi.fn();
     render(<ControllerPage state={state} status={status} command={command} />);
-    fireEvent.click(screen.getByRole('tab', { name: 'Plugins' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Add-ons' }));
     for (const name of ['First Action', 'Hold', 'Sweep']) expect(screen.getByRole('tab', { name })).toBeTruthy();
     expect(command).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('tab', { name: 'Hold' }));

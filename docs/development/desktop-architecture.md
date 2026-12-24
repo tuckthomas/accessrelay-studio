@@ -14,7 +14,7 @@ initializes on its owning thread. Only a checked pack may reach the extension
 factory. Startup validates the preferred implementation per game, falls back
 after an invalid resource, and checks any older pack pinned by the active
 controller setup. A deferred entry contains only the location and identity.
-The full library is checked on demand for Controller, Training, Add-Ons and
+The full library is checked on demand for Controller, Training, Add-ons and
 game workspaces. An import or update invalidates pending results. Reopening a
 deferred pack checks its manifest digest and resources even if timestamps match.
 
@@ -39,7 +39,7 @@ worker validates imported files and refreshes the affected packages. The dispatc
 checks the active profile revision and playback state before activating
 the result. If an import completed on disk before cancellation, the next
 scan can find the package without switching an active session.
-Verification mode suppresses automatic updates. The Add-Ons page also
+Verification mode suppresses automatic updates. The Marketplace page also
 uses descriptors from successfully activated local implementations, so an
 installed workspace remains available while the catalog is loading or offline.
 

@@ -75,7 +75,7 @@ public sealed record VisionControllerAction
             || !double.IsFinite(AnchorFraction) || AnchorFraction is < 0 or > 1
             || !double.IsFinite(EndHoldMs) || EndHoldMs is < 0 or > 500
             || ConfigurationKey.Length > 128 || ConfigurationKey.Any(char.IsControl))
-            throw new InvalidDataException("The plugin's controller action is invalid.");
+            throw new InvalidDataException("The add-on's controller action is invalid.");
     }
     public double AnchorTimeFraction
     {

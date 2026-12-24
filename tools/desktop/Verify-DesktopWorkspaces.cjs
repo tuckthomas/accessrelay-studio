@@ -196,16 +196,16 @@ async function verifyRecovery(page, home, appDirectory) {
     await page.emulateMedia({ forcedColors: 'none', reducedMotion: 'no-preference' });
     assert(addonTitle, 'Include an installed add-on in this workspace fixture.');
     const openAddon = 'Open ' + addonTitle;
-    await visit('Add-Ons', () => button(openAddon).waitFor());
+    await visit('Add-ons', () => button(openAddon).waitFor());
     await visit(openAddon, async () => {
-      await button('Back to Add-Ons').waitFor();
+      await button('Back to Add-ons').waitFor();
       await page.getByText('Loading ' + addonTitle + ' add-on').waitFor({ state: 'hidden' });
       assert.equal(await button('Try loading the add-on again').count(), 0);
       assert(await page.evaluate(() => performance.getEntriesByType('resource').some(r => r.name.startsWith('https://plugins.accessrelay.test/'))));
     });
-    await button('Back to Add-Ons').click();
+    await button('Back to Add-ons').click();
     await visit('Capture', () => button('Detach').waitFor());
-    await visit('Model Training', () => page.getByText('Training plugin', { exact: true }).first().waitFor());
+    await visit('Model Training', () => page.getByText('Training add-on', { exact: true }).first().waitFor());
     await visit('Voice', () => page.getByText('Your microphone', { exact: true }).first().waitFor());
     await visit('Settings', () => button('Switch navigation').waitFor());
     await visit('Dashboard', () => home.waitFor());

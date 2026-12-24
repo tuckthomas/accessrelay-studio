@@ -13,7 +13,7 @@ test('pack tuning renders a declared schema, creates a separate setup and pauses
     await desktop.command('app.page', { page: 'dashboard' });
   });
   await page.getByRole('button', { name: 'Controller', exact: true }).click();
-  await page.getByRole('tab', { name: 'Plugins', exact: true }).click();
+  await page.getByRole('tab', { name: 'Add-ons', exact: true }).click();
   await selectOption(page.getByLabel('Tuning preset', { exact: true }), '0');
   await expect(page.getByLabel('Press duration', { exact: true })).toHaveValue('300');
   await page.getByRole('tab', { name: 'Button mapping', exact: true }).click();
@@ -27,6 +27,6 @@ test('pack tuning renders a declared schema, creates a separate setup and pauses
   await expect(page.getByText('Game pack updated.', { exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Save pack tuning', exact: true })).toBeDisabled();
   await page.getByRole('tab', { name: 'Button mapping', exact: true }).click();
-  await page.getByRole('tab', { name: 'Plugins', exact: true }).click();
+  await page.getByRole('tab', { name: 'Add-ons', exact: true }).click();
   await expect(page.getByLabel('Press duration', { exact: true })).toHaveValue('200');
 });

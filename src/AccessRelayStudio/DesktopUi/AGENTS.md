@@ -3,7 +3,7 @@
 - Use the shared UI exports from `src/ui.tsx` on every screen, including game plugins.
   Primitives live in `src/components/ui/`.
 - Shared primitives: `Button`, `NavItem`, `SelectableCard`, `ListRow`, `Disclosure`,
-  `Card`, `MarketplaceCard` (every Marketplace and Plugins item), `MarketplaceDetails`, `Field` (with `valueText`), `Input`, `Textarea`, `Checkbox`, `Slider`,
+  `Card`, `MarketplaceCard` (every Marketplace and Add-ons item), `MarketplaceDetails`, `Field` (with `valueText`), `Input`, `Textarea`, `Checkbox`, `Slider`,
   `RangeHandle`, `Select`, `SelectOption`, `SelectGroup`, `Tabs`, `OnOffButton`, `Modal`,
   `ConfirmDialog`, `DiscardDialog`, `ActionMenu`, `ActionMenuItem`, `Notice`, `Toast`,
   `Badge`, `StatusText`, `EmptyState`, `SectionHeader`, `ProfilePicker`, `MetricGrid`,
@@ -36,7 +36,7 @@
   add a waiting update to `standing` in `App.tsx`, and post everything else to the host's `StudioNotifications`.
   Do not add another banner or fixed-position message. Inline `Notice` stays for guidance about the control beside it.
 - Copy glossary: `Controller profile` (not "setup"), `Dashboard`, `Capture`, `Model Training`,
-  `Add-Ons`, `Settings`, `Stop All`, `Source`. Use sentence case and plain English.
+  `Add-ons` (the page of installed add-ons; never "plugins" in visible text), `Marketplace`, `Settings`, `Stop All`, `Source`. Use sentence case and plain English.
 - Keep `Disclosure` single-level (zero nested `<details>`). Prefer `StatusText` over
   persistent `Notice` banners, and reserve `Badge` for short status/selection chips.
 - Verification:

@@ -6,4 +6,4 @@
 
 **Manual installation, or beta 53 and earlier:** download **AccessRelayStudio-win-x64.zip**, extract it into a new writable folder and run **AccessRelayStudio.exe**. Keep your previous folder if it holds local add-ons. See the [update guide](https://github.com/tuckthomas/accessrelay-studio/blob/main/docs/setup/windows-updates.md).
 
-The installers are added a few minutes after a release is published, once their install and update checks pass. No plugins, personal device identities or optional model weights are included.
+The installers are added a few minutes after a release is published, once their install and update checks pass. No add-ons, personal device identities or optional model weights are included.

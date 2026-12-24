@@ -72,7 +72,7 @@ export function GameAddonPage({
 
   return <div className="page-stack">
     <div className="game-addon-nav">
-      <Button variant="ghost" onClick={onBack}><Icon name="arrowLeft" size={17} />Back to Plugins</Button>
+      <Button variant="ghost" onClick={onBack}><Icon name="arrowLeft" size={17} />Back to Add-ons</Button>
       <div className="button-group">
         {installed && openTraining && (
           <Button disabled={locked || working} onClick={() => void openTraining(pluginId)}>
@@ -112,7 +112,7 @@ export function GameAddonPage({
         ? <Card>{pluginError ? <Notice tone="danger"><p>{pluginError}</p><div className="row"><Button variant="primary" onClick={retryPlugin}>Try loading the add-on again</Button></div></Notice> : <StatusText live>Loading {title} add-on…</StatusText>}</Card>
         : <Card title={`${title} is not installed`}>
             <div className="stack">
-              <p className="subtle">Install this game plugin from Marketplace before opening its workspace.</p>
+              <p className="subtle">Install this game add-on from Marketplace before opening its workspace.</p>
               <Button variant="primary" onClick={openMarketplace ?? onBack}><Icon name="store" size={17} />Go to Marketplace</Button>
             </div>
           </Card>}

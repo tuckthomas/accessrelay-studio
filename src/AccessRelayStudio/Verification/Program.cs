@@ -95,7 +95,7 @@ var tests = new (string Name, Action Run)[]
     ("Version 2 recording masks keep both axes for legacy stick aliases", LegacyRecordingMasks),
     ("Live input retains quick presses and projects both sticks", LiveFeedback),
     ("Stick output returns to zero at center while preserving movement and buttons", CenteredStickOutput),
-    ("Player recording switches lead every plugin menu and keep its own controls", PlayerRecordingSwitches),
+    ("Player recording switches lead every add-on menu and keep its own controls", PlayerRecordingSwitches),
     ("The player can ask to re-examine the last shot", PlayerShotReview),
     ("Profile round-trip, in-place save and import", Persistence),
     ("Profiles from the folder used before the rename are imported once without overwriting anything", ProfilesFromEarlierFolder),

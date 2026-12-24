@@ -43,7 +43,7 @@ export function GamePacks({ state, status, command }: PageProps) {
   return <div className="page-stack">
     <Card title="Controller packs" description="Optional game-specific Lua mappings and tuning. Create a separate controller profile so existing mappings remain available.">
       <div className="stack">
-        <p className="subtle">Import packs only from sources you trust. Packs can contain Lua scripts and ONNX models, never native plugins. Importing activates nothing.</p>
+        <p className="subtle">Import packs only from sources you trust. Packs can contain Lua scripts and ONNX models, never native add-ons. Importing activates nothing.</p>
         <div className="row">
           <Button disabled={locked} onClick={() => void execute('packImport')}>Import package</Button>
         </div>

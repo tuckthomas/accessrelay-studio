@@ -295,8 +295,8 @@ internal static partial class WindowsObserver
 
         if (run.App == "Native" && !Visit("Open Studio", "Dashboard", fromNative: true)) return;
         if (!Visit("Controller", frame) || !Visit("Capture", "Capture settings") ||
-            !Visit("Model Training", "Training plugin") || !Visit("Voice", "Your microphone") ||
-            !Visit("Add-Ons", "Add-Ons game") || !Visit("Settings", "Studio settings") ||
+            !Visit("Model Training", "Training add-on") || !Visit("Voice", "Your microphone") ||
+            !Visit("Add-ons", "Installed game add-ons, scripts, and controller packs.") || !Visit("Settings", "Studio settings") ||
             !Visit("Dashboard", "Dashboard")) return;
         for (int i = 1; i < 20; i++)
         {

@@ -98,7 +98,7 @@ public sealed record VisionSettings
         if (CaptureSourceKey is null || CaptureSourceKey.Length > 128 || CaptureSourceKey.Any(char.IsControl))
             throw new InvalidDataException("The capture source identity is invalid.");
         if (PluginAssistance is { } configuration && (configuration.ValueKind != JsonValueKind.Object || configuration.GetRawText().Length > 65536))
-            throw new InvalidDataException("Plugin assistance settings must be an object of at most 64 KiB.");
+            throw new InvalidDataException("Add-on assistance settings must be an object of at most 64 KiB.");
         if (!Enum.IsDefined(ExecutionProvider))
             throw new InvalidDataException("Choose CPU or CUDA as the inference backend.");
         if (!Enum.IsDefined(PreprocessingBackend) || (PreprocessingBackend == VisionPreprocessingBackend.D3D11Cuda && ExecutionProvider != VisionExecutionProvider.Cuda))

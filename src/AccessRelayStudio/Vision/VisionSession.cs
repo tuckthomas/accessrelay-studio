@@ -789,7 +789,7 @@ internal sealed class VisionSession : IDisposable
                 throw new InvalidOperationException("Turn off macro scripts and finish macro recording before capturing manual gameplay training data.");
             if (_recorder?.IsRecording == true) throw new InvalidOperationException("A training take is already recording.");
             if (_activeSettings.AnimationProfile != profile.AnimationProfile)
-                throw new InvalidOperationException("Restart observation using the selected game plugin profile before recording.");
+                throw new InvalidOperationException("Restart observation using the selected game add-on profile before recording.");
             if (_activeSettings.CameraView != profile.CameraView)
                 throw new InvalidOperationException("Restart observation using the selected camera view before recording.");
             profile.ValidateCapture(recordingSettings.TrainingCapture);

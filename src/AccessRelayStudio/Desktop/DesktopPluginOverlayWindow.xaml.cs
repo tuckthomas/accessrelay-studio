@@ -141,7 +141,7 @@ public sealed partial class DesktopPluginOverlayWindow : Window
         _currentMenu = menu;
         if (menu is null)
         {
-            Title = "Plugin Overlay";
+            Title = "Add-on Overlay";
             _quickFlyout?.Hide();
             _quickFlyout = null;
             _hasQuickChoice = false;

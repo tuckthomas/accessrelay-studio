@@ -89,12 +89,12 @@ public sealed record GamePackManifest
             throw new InvalidDataException("Unsupported game-pack schema/API, identity, metadata or typed vision adapter.");
         if (GameId is null || (GameId.Length != 0 && !Identifier(GameId, 60)) || !Identifier(TrainingAdapter, 80)
             || (TrainingAdapter != "none" && (GameId.Length == 0 || VisionAdapter == "none" || Bindings.IsDefaultOrEmpty == false)))
-            throw new InvalidDataException("A training plugin must identify its game and adapter independently of controller bindings.");
+            throw new InvalidDataException("A training add-on must identify its game and adapter independently of controller bindings.");
         // Checked early, because a newer contract can change the rules below.
         if (Runtime is { ContractVersion: > MaximumRuntimeContract } newer)
             throw new InvalidDataException($"This add-on needs runtime contract {newer.ContractVersion}. This version of Studio supports up to {MaximumRuntimeContract}. Update Studio in Settings, then try again.");
         if ((SchemaVersion == 1 && Runtime is not null) || (SchemaVersion == 2 && (Runtime is null || (GameId.Length == 0 && Runtime.ContractVersion < AudioSourceContract))))
-            throw new InvalidDataException("An implementation plugin requires schema/API 2, a game identity and a runtime declaration.");
+            throw new InvalidDataException("An implementation add-on requires schema/API 2, a game identity and a runtime declaration.");
         if (Assets.IsDefault || Assets.Length > 40 || Assets.Any(asset => asset is null) || Assets.Select(asset => asset.Path).Distinct(StringComparer.OrdinalIgnoreCase).Count() != Assets.Length)
             throw new InvalidDataException("A game pack needs at most 40 uniquely named resources.");
         long total = 0;

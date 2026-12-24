@@ -133,8 +133,8 @@ export function PluginsPage({
 
   return <div className="page-stack">
     <SectionHeader
-      title="Plugins"
-      description="Installed game plugins, scripts, and controller packs."
+      title="Add-ons"
+      description="Installed game add-ons, scripts, and controller packs."
     />
 
     {error && <Notice tone="danger">{error}</Notice>}
@@ -142,7 +142,7 @@ export function PluginsPage({
     {hasAny ? (
       <>
         {gameGroups.length > 0 && (
-          <section className="page-stack" aria-label="Installed game plugins">
+          <section className="page-stack" aria-label="Installed game add-ons">
             <h2>Games</h2>
             <div className="marketplace-grid">
             {gameGroups.map(group => {
@@ -212,8 +212,8 @@ export function PluginsPage({
       <EmptyState
         headingLevel={2}
         icon="plugins"
-        title="No plugins installed"
-        description="Install game plugins, vision add-ons, or controller packs from Marketplace."
+        title="No add-ons installed"
+        description="Install game add-ons, scripts, or controller packs from Marketplace."
         action={
           <Button variant="primary" onClick={openMarketplace}>
             <Icon name="store" size={17} />Browse Marketplace

@@ -48,7 +48,7 @@ export function VisionPage({ state = {}, status, command, mode = 'live', capture
     <SectionHeader
       title={mode === 'training' ? 'Model Training' : 'Capture'}
       actions={mode === 'training' ? (
-        <Field label="Training plugin">
+        <Field label="Training add-on">
           <Select disabled={locked || working} value={pluginId} onValueChange={selectionValue => choose('pluginSelect', selectionValue)}>
             <SelectOption value="">None</SelectOption>
             {plugins.map((plugin: any) => <SelectOption key={plugin.id} value={plugin.id}>{plugin.name}</SelectOption>)}
@@ -99,9 +99,9 @@ export function VisionPage({ state = {}, status, command, mode = 'live', capture
     {mode === 'training' ? (
       Plugin ? <Plugin key={pluginId + mode + draftEpoch} state={state} status={status} command={command} mode={mode} captureWindow={captureWindow} />
         : installed ? <Card>{pluginError ? <Notice tone="danger"><p>{pluginError}</p><div className="row"><Button variant="primary" onClick={retryPlugin}>Try loading the add-on again</Button></div></Notice> : <StatusText live>Loading plugin…</StatusText>}</Card>
-        : <Card title={plugins.length ? 'Choose a training plugin' : 'No training plugins installed'}>
+        : <Card title={plugins.length ? 'Choose a training add-on' : 'No training add-ons installed'}>
             <div className="stack">
-              <p className="subtle">{plugins.length ? 'Select an installed plugin above.' : 'Install a game plugin from Marketplace.'}</p>
+              <p className="subtle">{plugins.length ? 'Select an installed add-on above.' : 'Install a game add-on from Marketplace.'}</p>
               {openMarketplace && <Button variant="primary" onClick={openMarketplace}><Icon name="store" size={17} />Browse Marketplace</Button>}
             </div>
           </Card>

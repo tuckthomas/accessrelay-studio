@@ -163,7 +163,7 @@ internal sealed partial class DesktopVisionService : IDesktopModule
             streamTelemetryReader = _session?.StreamTelemetryReaderStatus,
             ocrFeedback = Volatile.Read(ref _lastOcrFeedback),
             ocrReaderStatus = _session?.Status.Running == true
-                ? _feedbackOcr?.Status ?? (_feedbackActionKey is null ? null : "This add-on has no feedback reader. Check Add-Ons for an update.")
+                ? _feedbackOcr?.Status ?? (_feedbackActionKey is null ? null : "This add-on has no feedback reader. Check Marketplace for an update.")
                 : null,
             ocrEffectiveTimingMs = EffectiveCorrection(),
             ocrHistory = SnapshotOcrHistory(),
@@ -252,7 +252,7 @@ internal sealed partial class DesktopVisionService : IDesktopModule
                     RequireStopped(); var plugin = RequirePlugin(); var profile = _profile ?? throw new InvalidOperationException("Choose the profile to train.");
                     int epochs = args.Number("epochs", 20); string device = args.Text("device", "cpu");
                     if (epochs is < 1 or > 200 || device is not ("cpu" or "cuda")) throw new InvalidDataException("Choose CPU/CUDA and 1–200 epochs.");
-                    _trainingJob.Start(_installedPlugins?.WorkflowPath(plugin.Id) ?? throw new InvalidOperationException("This plugin has no installed training workflow."),
+                    _trainingJob.Start(_installedPlugins?.WorkflowPath(plugin.Id) ?? throw new InvalidOperationException("This add-on has no installed training workflow."),
                         JsonSerializer.SerializeToElement(new { epochs, device, profile = profile.ExportProfile(), targetProvider = _settings.ExecutionProviderName,
                             _settings.MinimumConfidence, _settings.MaximumUncertaintyMs, _settings.MaximumFrameAgeMs }, DesktopJson.Options));
                     return null;
@@ -281,7 +281,7 @@ internal sealed partial class DesktopVisionService : IDesktopModule
                 {
                     RequireStopped(); string pluginId = args.Text("id");
                     var plugin = pluginId.Length == 0 ? null : _plugins().FirstOrDefault(item => item.Id == pluginId)
-                        ?? throw new InvalidOperationException("Choose an installed game plugin.");
+                        ?? throw new InvalidOperationException("Choose an installed game add-on.");
                     if (plugin == _plugin) return null;
                     _runtime()?.SetVisionArmed(false);
                     _session?.Dispose(); _session = null; _review?.Dispose(); _review = null;
@@ -363,7 +363,7 @@ internal sealed partial class DesktopVisionService : IDesktopModule
                     SelectProfile(profile.Id); ClearPreview(); _calibration = null;
                     if (args.TryGetProperty("controls", out _)) _runtime()?.ConfigureVision(_settings);
                     int selectedVersion = _version;
-                    _notice = "Game plugin profile saved.";
+                    _notice = "Game add-on profile saved.";
                     await RefreshModelsAsync(background: true);
                     if (resume)
                     {
@@ -394,7 +394,7 @@ internal sealed partial class DesktopVisionService : IDesktopModule
                     RequirePlugin().DeleteProfile(deleteId);
                     if (selected) { LoadSettings(); ClearPreview(); _calibration = null; }
                     await RefreshModelsAsync();
-                    _notice = "Game plugin profile deleted. Recorded clips are unchanged."; return null;
+                    _notice = "Game add-on profile deleted. Recorded clips are unchanged."; return null;
                 case "settingsSave":
                     RequireStopped();
                     var edited = args.GetProperty("settings").Read<VisionSettings>();
@@ -692,7 +692,7 @@ internal sealed partial class DesktopVisionService : IDesktopModule
             {
                 var plugin = RequirePlugin();
                 var preferences = plugin.PreparePlayerControlPreferences(controlId, value)
-                    ?? throw new InvalidDataException("This plugin control is not supported.");
+                    ?? throw new InvalidDataException("This add-on control is not supported.");
                 if (plugin.PlayerControlRequiresRestart(controlId))
                 {
                     var (resume, resumeModel) = await PrepareRestartIfRunningAsync(
@@ -728,9 +728,9 @@ internal sealed partial class DesktopVisionService : IDesktopModule
         }
     }
 
-    private IVisionGamePlugin RequirePlugin() => _plugin ?? throw new InvalidOperationException("Choose a game plugin for this action.");
+    private IVisionGamePlugin RequirePlugin() => _plugin ?? throw new InvalidOperationException("Choose a game add-on for this action.");
     internal string OfflineWorkflow(string role) => _installedPlugins?.WorkflowPath(RequirePlugin().Id, role)
-        ?? throw new InvalidOperationException("Choose an installed training plugin.");
+        ?? throw new InvalidOperationException("Choose an installed training add-on.");
     private Guid RequireSavedProfile(Guid id) => RequirePlugin().Profiles.Any(profile => profile.Id == id)
         ? id : throw new InvalidOperationException("That profile is no longer available. Choose a saved profile.");
 
@@ -958,7 +958,7 @@ internal sealed partial class DesktopVisionService : IDesktopModule
         if (_session?.TrainingSnapshot is { HasTake: true, IsFinalized: false })
             throw new InvalidOperationException("Finish saving the current clip before changing its setup.");
         if (_session?.Status.Running == true || _session?.IsStopping == true)
-            throw new InvalidOperationException("Stop live view before changing its plugin, profile, source, model or timing settings.");
+            throw new InvalidOperationException("Stop live view before changing its add-on, profile, source, model or timing settings.");
     }
     internal void RequirePluginIdle()
     {
@@ -995,7 +995,7 @@ internal sealed partial class DesktopVisionService : IDesktopModule
             var plugin = RequirePlugin();
             if (_settings.TrainingCapture.EvidenceMode == VisionEvidenceMode.SceneFirst)
                 throw new InvalidOperationException("Scene-first capture collects tracking data. A validated player tracker and tracked model input are required before live release analysis.");
-            if (_profile is null) throw new InvalidOperationException("Choose a game plugin profile before starting analysis.");
+            if (_profile is null) throw new InvalidOperationException("Choose a game add-on profile before starting analysis.");
             if (_settings.ModelManifestPath.Length == 0) throw new InvalidOperationException("Choose a model before starting analysis.");
             var (manifest, _) = VisionModelManifest.Read(_settings.ModelManifestPath);
             bool anchored = _settings.TrainingCapture.EvidenceMode is VisionEvidenceMode.Anchored or VisionEvidenceMode.Automatic;
@@ -1004,7 +1004,7 @@ internal sealed partial class DesktopVisionService : IDesktopModule
             if (anchored && !_settings.TrainingCapture.Configured) throw new InvalidOperationException("Acquire the capture anchors before starting the tracked model.");
             if (anchored && _settings.PreprocessingBackend != VisionPreprocessingBackend.Cpu)
                 throw new InvalidOperationException("Tracked crops currently require CPU image preparation. CUDA model inference remains available.");
-            if (manifest.OutputContract != plugin.OutputContract) throw new InvalidDataException("The model does not match this game plugin's vision contract.");
+            if (manifest.OutputContract != plugin.OutputContract) throw new InvalidDataException("The model does not match this game add-on's vision contract.");
         }
         _feedbackOcr?.Dispose(); _feedbackOcr = null;
         _sessionCorrection = null;
@@ -1165,7 +1165,7 @@ internal sealed partial class DesktopVisionService : IDesktopModule
     }
     private async Task<object> FreezeAsync(int version, CancellationToken cancellation, bool nextShot = false)
     {
-        if (_profile is null) throw new InvalidOperationException("Choose a game plugin profile before marking training areas.");
+        if (_profile is null) throw new InvalidOperationException("Choose a game add-on profile before marking training areas.");
         if (_session?.TrainingSnapshot is { HasTake: true, IsFinalized: false })
             throw new InvalidOperationException("Finish the current clip before changing its capture areas.");
         if (_session?.Status.Running != true) Start(loadModel: false);
@@ -1202,7 +1202,7 @@ internal sealed partial class DesktopVisionService : IDesktopModule
         var frozen = new FrozenImage(Guid.NewGuid().ToString("N"), image, _selectedSourceId, _profile.Id,
             _profile.ConfigurationFingerprint, _settings);
         lock (_mediaGate) _frozen = frozen;
-        _notice = "Preview paused. Mark the game plugin capture areas, then save the layout.";
+        _notice = "Preview paused. Mark the game add-on capture areas, then save the layout.";
         return new { token = frozen.Token, url = "https://media.accessrelay.test/vision/frozen/" + frozen.Token,
             sourceWidth = image.SourceWidth, sourceHeight = image.SourceHeight, sequence = image.Sequence,
             player = _settings.Crop, layout = _settings.TrainingCapture };
@@ -1226,7 +1226,7 @@ internal sealed partial class DesktopVisionService : IDesktopModule
     }
     private async Task<object?> RecordAsync(int version, CancellationToken cancellation)
     {
-        var profile = _profile ?? throw new InvalidOperationException("Choose a game plugin profile first.");
+        var profile = _profile ?? throw new InvalidOperationException("Choose a game add-on profile first.");
         profile.ValidateCapture(_settings.TrainingCapture);
         var runtime = _runtime() ?? throw new InvalidOperationException("The controller engine is unavailable.");
         if (runtime.ScriptsEnabled || runtime.Recording.IsRecording)
@@ -1242,7 +1242,7 @@ internal sealed partial class DesktopVisionService : IDesktopModule
             folderPath = folder.Path;
         }
         if (_settings != settings || _profile?.ConfigurationFingerprint != profile.ConfigurationFingerprint || sourceId != _selectedSourceId)
-            throw new InvalidOperationException("The plugin profile or source changed while selecting a folder. Review the setup and try again.");
+            throw new InvalidOperationException("The add-on profile or source changed while selecting a folder. Review the setup and try again.");
         RefreshSources(); var source = _direct ? null : SelectedSource();
         if (_session?.Status.Running != true) Start(loadModel: false);
         if (source is not null && !SetForegroundWindow(source.Hwnd))
@@ -1550,7 +1550,7 @@ internal sealed partial class DesktopVisionService : IDesktopModule
             var context = new FeedbackContext(receipt, result, captured, processingMs, disposition, _settings,
                 before, current, runtime?.VisionAction.HasAssignedTrigger == true, _profile?.Id, _profile?.Name);
             if ((review ? policy.ReviewLast(context) : policy.Evaluate(context)) is not { } plan)
-            { ShowReview("This add-on cannot re-examine shots. Check Add-Ons for an update."); return; }
+            { ShowReview("This add-on cannot re-examine shots. Check Marketplace for an update."); return; }
             string message = plan.Message;
             var applied = before;
             if (plan.ProposedCorrectionMs is { } value)

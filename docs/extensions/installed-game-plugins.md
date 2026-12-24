@@ -51,7 +51,7 @@ An implementation registers through `IGamePluginFactory`. Its `IVisionGamePlugin
 - `IGameControllerPlugin` owns controller actions and any older client aliases. Studio routes them only to the active profile’s linked implementation.
 - The host owns capture and OCR execution, device permissions, cancellation, timing bounds, storage and the final output decision. A recognized result alone cannot arm a controller.
 
-These services are optional extensions to the shared SDK. Existing runtime contract versions 1–8 and UI API 1 remain readable. Update packages through **Add-Ons** for feedback and replay practice. Installation and refresh preserve the exact version needed for a linked controller profile. Existing Lua stays available offline.
+These services are optional extensions to the shared SDK. Existing runtime contract versions 1–8 and UI API 1 remain readable. Update packages through **Marketplace** for feedback and replay practice. Installation and refresh preserve the exact version needed for a linked controller profile. Existing Lua stays available offline.
 
 ## Add-ons that supply audio
 

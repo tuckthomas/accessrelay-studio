@@ -248,7 +248,7 @@
                     <StackPanel Orientation="Horizontal" Spacing="0">
                         <local:PlayerOverlayButton x:Name="PluginButton" Width="42" Style="{StaticResource ControlButton}"
                                 CornerRadius="7,0,0,7"
-                                AutomationProperties.Name="Plugin controls" ToolTipService.ToolTip="Click for controls or drag to undock">
+                                AutomationProperties.Name="Add-on controls" ToolTipService.ToolTip="Click for controls or drag to undock">
                             <Viewbox x:Name="PluginIconHost" Width="20" Height="20" Stretch="Uniform"/>
                         </local:PlayerOverlayButton>
                         <Border x:Name="PluginQuickDivider" Width="1" Height="22" Margin="0,11"
@@ -279,7 +279,7 @@
                                Foreground="{ThemeResource PlayerInk}"/>
                     <local:PlayerOverlayButton x:Name="PluginMenuClose" Grid.Column="1" Width="34" Height="34"
                             Style="{StaticResource OptionButton}" Padding="0"
-                            AutomationProperties.Name="Close plugin controls" ToolTipService.ToolTip="Close (Esc)">
+                            AutomationProperties.Name="Close add-on controls" ToolTipService.ToolTip="Close (Esc)">
                         <Path Style="{StaticResource OverlayStroke}" Data="M1,1 L15,15 M15,1 L1,15"/>
                     </local:PlayerOverlayButton>
                 </Grid>
@@ -519,7 +519,7 @@
                 <StackPanel Spacing="14">
                     <TextBlock Text="Pose detection is off" Style="{StaticResource PanelHeading}"
                                Foreground="{ThemeResource PlayerInk}"/>
-                    <TextBlock x:Name="PoseModalMessage" Text="Pose detection is currently turned off in the active game plugin. Turn it on to display the pose overlay?"
+                    <TextBlock x:Name="PoseModalMessage" Text="Pose detection is currently turned off in the active game add-on. Turn it on to display the pose overlay?"
                                TextWrapping="Wrap" FontSize="14" Foreground="{ThemeResource PlayerInk}"
                                AutomationProperties.LiveSetting="Polite"/>
                     <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">

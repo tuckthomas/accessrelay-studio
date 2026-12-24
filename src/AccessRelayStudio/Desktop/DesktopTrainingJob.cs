@@ -51,7 +51,7 @@ internal sealed class DesktopTrainingJob : IDisposable
                 throw new InvalidOperationException("Keep model outputs outside the original training data folder.");
             script = Path.GetFullPath(script);
             if (!File.Exists(script) || Path.GetExtension(script) != ".py")
-                throw new InvalidOperationException("The selected plugin's training workflow is unavailable.");
+                throw new InvalidOperationException("The selected add-on's training workflow is unavailable.");
             _directory = Path.Combine(workspace, "training-" + DateTime.UtcNow.ToString("yyyyMMdd-HHmmss") + "-" + Guid.NewGuid().ToString("N")[..8]);
             Directory.CreateDirectory(_directory);
             string request = Path.Combine(_directory, "request.json");

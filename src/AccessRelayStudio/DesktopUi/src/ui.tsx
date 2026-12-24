@@ -168,7 +168,7 @@ export function Card({ title, description, actions, children, className = '' }:
       {description && <p className="subtle">{description}</p>}</div>{actions}</div>}{children}
   </section>;
 }
-/** One thing in Marketplace or Plugins: a game, add-on, script, controller pack or voice model. */
+/** One thing in Marketplace or Add-ons: a game, add-on, script, controller pack or voice model. */
 export function MarketplaceCard({ title, icon, cover, badge, actions, children, ...details }: {
   title: string; icon?: string; cover?: ReactNode; badge?: ReactNode; actions?: ReactNode; children?: ReactNode;
 } & Omit<Parameters<typeof MarketplaceDetails>[0], 'title' | 'actions'>) {

@@ -27,13 +27,13 @@ function load(descriptor: GameUiDescriptor) {
     pending = (async () => {
       const url = new URL(descriptor.uiModule);
       if (url.origin !== 'https://plugins.accessrelay.test' || !url.pathname.startsWith('/plugins/') || url.search || url.hash)
-        throw new Error('The plugin interface must be a checked, installed Studio resource.');
+        throw new Error('The add-on interface must be a checked, installed Studio resource.');
       const [entry, gameUiHost] = await Promise.all([
         import(/* @vite-ignore */ url.href), loadGameUiHost(),
       ]);
-      if (typeof entry.createPlugin !== 'function') throw new Error('The plugin has no compatible interface entry point.');
+      if (typeof entry.createPlugin !== 'function') throw new Error('The add-on has no compatible interface entry point.');
       const module = entry.createPlugin({ ...gameUiHost, notifications: pluginNotifications(descriptor.id) }) as GameUiModule;
-      if (!module || typeof module.VisionWorkspace !== 'function') throw new Error('The plugin has no compatible training workspace.');
+      if (!module || typeof module.VisionWorkspace !== 'function') throw new Error('The add-on has no compatible training workspace.');
       return module;
     })();
     cache.set(descriptor.uiModule, pending);

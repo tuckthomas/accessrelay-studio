@@ -1,6 +1,6 @@
 # Capture, model validation and calibration
 
-Start a window or direct stream preview in **Capture**. A preview needs no game package, trained model or controller output. To train, install a compatible add-on under **Add-Ons** and select its workflow in **Model Training**. The [Marketplace repository](https://github.com/tuckthomas/accessrelay-marketplace) contains the game-specific recording instructions, dataset conversion tools, model designs and offline evaluation commands.
+Start a window or direct stream preview in **Capture**. A preview needs no game package, trained model or controller output. To train, install a compatible add-on from **Marketplace** and select its workflow in **Model Training**. The [Marketplace repository](https://github.com/tuckthomas/accessrelay-marketplace) contains the game-specific recording instructions, dataset conversion tools, model designs and offline evaluation commands.
 
 ## Choose an installed model
 

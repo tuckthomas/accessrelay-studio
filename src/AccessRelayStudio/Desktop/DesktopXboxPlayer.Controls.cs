@@ -475,7 +475,7 @@ public sealed partial class DesktopXboxPlayer
         if (_closing) return;
         ShowPanel(nextPanel, keyboard, focusTarget);
         if (enabled) ActivatePoseOverlay();
-        else ShowNotice("Could not enable pose detection in the game plugin.");
+        else ShowNotice("Could not enable pose detection in the game add-on.");
         SyncOverlayControlsState();
     }
 

@@ -13,8 +13,8 @@ after you confirm.
 Sound is not recorded. Overlays that Studio draws are not in the video. A PC window includes its title
 bar, the same area the preview analyzes.
 
-In the player, open the plugin's controls to find **Record game** and **Record diagnostics**. Studio adds
-these switches to every plugin's menu, docked or floating. They are independent: turning one off leaves the
+In the player, open the add-on's controls to find **Record game** and **Record diagnostics**. Studio adds
+these switches to every add-on's menu, docked or floating. They are independent: turning one off leaves the
 other running. A short message in the player says when a recording is saved or stops early.
 
 ## Folder and disk space

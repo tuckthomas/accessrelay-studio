@@ -74,7 +74,7 @@ A resume may execute at most 4000 interpreter instructions before it must yield 
 In **Controller → Button mapping**, choose a control, pick **Re-examine last shot**, then save. It needs **Run scripts** on.
 Press it after a shot to correct the timing by the gap Studio measured, however small. It works while assistance is on and
 does not turn it off. A press during a shot is ignored. Pressing again for the same shot changes nothing more. The player's
-plugin menu has a button that does the same.
+add-on menu has a button that does the same.
 
 ## Timing and performance
 

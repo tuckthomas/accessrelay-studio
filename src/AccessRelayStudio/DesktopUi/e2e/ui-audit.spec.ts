@@ -190,7 +190,7 @@ test('audits all Studio pages and tabs in light mode (1440x900)', async ({ page 
   await page.goto('/');
   await waitPageReady(page);
 
-  const navPages = ['Dashboard', 'Controller', 'Capture', 'Model Training', 'Voice', 'Plugins', 'Marketplace', 'Settings'];
+  const navPages = ['Dashboard', 'Controller', 'Capture', 'Model Training', 'Voice', 'Add-ons', 'Marketplace', 'Settings'];
   for (const name of navPages) {
     await page.getByRole('button', { name, exact: true }).click();
     await waitPageReady(page);
@@ -234,7 +234,7 @@ test('audits key pages and gallery in dark mode (1440x900)', async ({ page }) =>
   await page.getByRole('button', { name: 'Switch to dark mode' }).click();
   await waitPageReady(page);
 
-  for (const name of ['Dashboard', 'Controller', 'Voice', 'Library', 'Plugins', 'Marketplace']) {
+  for (const name of ['Dashboard', 'Controller', 'Voice', 'Library', 'Add-ons', 'Marketplace']) {
     await page.getByRole('button', { name, exact: true }).click();
     await waitPageReady(page);
     await auditCurrentView(page, `dark:${name}`);
@@ -255,7 +255,7 @@ test('audits narrow viewport (1000x800) with zero overflow', async ({ page }) =>
   await page.goto('/');
   await waitPageReady(page);
 
-  for (const name of ['Dashboard', 'Controller', 'Voice', 'Library', 'Plugins', 'Marketplace']) {
+  for (const name of ['Dashboard', 'Controller', 'Voice', 'Library', 'Add-ons', 'Marketplace']) {
     await page.getByRole('button', { name, exact: true }).click();
     await waitPageReady(page);
     await auditCurrentView(page, `narrow:${name}`);

@@ -93,7 +93,7 @@ internal sealed class DesktopPluginMenuRenderer
         {
             if (geometryData.StartsWith(PngPrefix, StringComparison.Ordinal))
             {
-                if (geometryData.Length > 128 * 1024) throw new FormatException("Oversized plugin icon.");
+                if (geometryData.Length > 128 * 1024) throw new FormatException("Oversized add-on icon.");
                 using var bytes = new MemoryStream(Convert.FromBase64String(geometryData[PngPrefix.Length..]));
                 using var stream = bytes.AsRandomAccessStream();
                 var bitmap = new BitmapImage { DecodePixelWidth = 128 };

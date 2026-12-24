@@ -1,6 +1,6 @@
 # Game pack API 1
 
-Controller → Plugins lists installed packs. Review the description,
+Controller → Add-ons lists installed packs. Review the description,
 license, resource list and integrity hash, set tuning, then **Create setup from pack**.
 This creates a new controller setup and pauses sequences; existing setups remain
 available. Enable sequences explicitly when ready. Tuning an existing linked setup
@@ -11,7 +11,7 @@ pack to replay; re-tuning requires the exact installed manifest hash/version.
 
 In **Capture**, select a capturable window and start a preview without creating a game profile.
 Preview does not start inference, recording or controller output. Select an installed
-game plugin to open its training and assistance workspace. Changing plugins requires
+game add-on to open its training and assistance workspace. Changing plugins requires
 capture and clip finalization to stop; switching never starts processing or arms output.
 
 See [recorded controller training](../controller/controller-shot-trainer.md) for declarative trainers.

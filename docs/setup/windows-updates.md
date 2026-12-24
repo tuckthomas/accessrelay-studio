@@ -5,7 +5,7 @@
 Starting with **1.9.0-beta.54**, the Windows x64 app checks for [published releases](https://github.com/tuckthomas/accessrelay-studio/releases) while idle. It downloads a newer build in the background. A notice tells you when the update is ready. Save your work and close Studio normally whenever you’re ready. The update runs after exit. Open Studio again to use it. Dismissing the notice leaves the download ready.
 
 - **Settings → Studio updates** shows progress and has a **Check for Studio updates** button. **Settings → About this Studio** shows the running version. Select **Change Log** there to see what changed in each release.
-- **Add-Ons** has its own [review and selection process](../extensions/marketplace.md). You decide which packages to install. Studio updates leave your add-ons, profiles, recordings and optional runtimes in place.
+- **Marketplace** has its own [review and selection process](../extensions/marketplace.md). You decide which packages to install. Studio updates leave your add-ons, profiles, recordings and optional runtimes in place.
 - Checks normally start within ten seconds of opening the workspace. Busy checks wait 15 seconds and try again. Network failures retry after 1, 2, 4, 8 and then 16 minutes while idle. After a successful check, the next one is due in six hours. An active task can interrupt a background download. The next check starts the download again.
 - Beta builds accept newer betas and stable releases. Stable builds accept newer stable releases. Pushing source code alone does not trigger a download.
 
@@ -17,7 +17,7 @@ While idle, Studio also looks for newer app commits in that folder and shows a n
 
 The **Change Log** in a local build also shows the commit and date it was built from, and lists the commits it contains that are not in a release yet. Each time you open it, Studio compares the build with `main` on GitHub and lists the app changes the build is missing. If it cannot check, it says so. The comparison uses Git's `origin` remote and does not change your branches or files.
 
-If an add-on requires a newer runtime contract, update Studio first, then retry the add-on in **Add-Ons**. The local source folder must already contain support for that contract.
+If an add-on requires a newer runtime contract, update Studio first, then retry the add-on in **Marketplace**. The local source folder must already contain support for that contract.
 
 ### First installation and recovery
 

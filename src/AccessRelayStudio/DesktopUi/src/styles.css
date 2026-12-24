@@ -1257,7 +1257,7 @@ div.ui-toast-message { display: grid; justify-items: start; gap: var(--space-2);
 .voice-wave-playhead { position: absolute; top: 0; bottom: 0; border-left: 2px solid var(--navy); pointer-events: none; z-index: 1; }
 .voice-wave-ruler { display: flex; justify-content: space-between; font-size: var(--text-sm); color: var(--muted); margin-top: var(--space-2); }
 
-/* Add-Ons & Marketplace */
+/* Add-ons & Marketplace */
 .marketplace-filters { display: grid; grid-template-columns: minmax(0, 1fr) minmax(210px, 280px) minmax(160px, 210px); gap: var(--space-4); }
 .marketplace-filters.without-game { grid-template-columns: minmax(0, 1fr) minmax(210px, 280px); }
 .marketplace-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); grid-auto-rows: 1fr; gap: var(--space-5); }

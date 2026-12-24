@@ -14,7 +14,7 @@ const state = {
 it('previews any game without game plugin controls, Example profiles, or training clutter', async () => {
   const command = vi.fn().mockResolvedValue(null);
   render(<VisionPage state={state} status={{}} command={command} />);
-  expect(screen.queryByRole('combobox', { name: 'Game plugin' })).toBeNull();
+  expect(screen.queryByRole('combobox', { name: 'Game add-on' })).toBeNull();
   expect(screen.queryByRole('combobox', { name: 'Action profile' })).toBeNull();
   expect(screen.queryByText('Action overlay')).toBeNull();
   expect(screen.queryByText('Ready when you are')).toBeNull();

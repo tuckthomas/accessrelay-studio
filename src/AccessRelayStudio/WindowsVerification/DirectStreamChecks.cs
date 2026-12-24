@@ -525,7 +525,7 @@ internal static class DirectStreamChecks
         Wait(() => runtime.VisionStatus.SourceReady, "Vision source did not become ready.");
         Hold(0);
         Check(runtime.SetVisionArmed(true) && runtime.VisionStatus.Armed,
-            "Arming assistance from the open player plugin menu failed: " + runtime.VisionStatus.Message);
+            "Arming assistance from the open player add-on menu failed: " + runtime.VisionStatus.Message);
         menu.SetView(false, false);
         Hold(0);
         Check(runtime.VisionStatus.Armed, "Closing player controls disarmed assistance.");

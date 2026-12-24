@@ -154,7 +154,7 @@ internal sealed class InstalledGamePlugins(string directory, Func<string, string
         if (_factories.TryGetValue(pack.ManifestSha256, out var known)) return (T)known;
         var assembly = new PluginLoadContext(pack).LoadImplementation(pack.Manifest.Runtime!.Assembly);
         return Activator.CreateInstance(assembly.GetType(FactoryName(pack.Manifest), throwOnError: true)!) as T
-            ?? throw new InvalidDataException("The entry point does not implement the shared plugin contract.");
+            ?? throw new InvalidDataException("The entry point does not implement the shared add-on contract.");
     }
 
     /// <summary>Proves that a package loads, without replacing the implementation in use. Activation later
@@ -173,8 +173,8 @@ internal sealed class InstalledGamePlugins(string directory, Func<string, string
     {
         var item = Require(gameId); var runtime = item.Pack.Manifest.Runtime!;
         string path = role switch { "train" => runtime.TrainingEntry, "audit" => runtime.AuditEntry, "experiments" => runtime.ExperimentsEntry,
-            _ => throw new InvalidOperationException("Unsupported plugin workflow role.") };
-        if (path.Length == 0) throw new InvalidOperationException("The selected plugin does not provide this workflow.");
+            _ => throw new InvalidOperationException("Unsupported add-on workflow role.") };
+        if (path.Length == 0) throw new InvalidOperationException("The selected add-on does not provide this workflow.");
         // Revalidate the Python files before each explicit job, not on the frame-processing path.
         foreach (var asset in item.Pack.Manifest.Assets.Where(a => a.Kind == GamePackAssetKind.Workflow)) _ = ReadChecked(item.Pack, asset);
         return item.Pack.ResourcePath(item.Pack.Manifest.Assets.Single(a => a.Path == path));
@@ -204,10 +204,10 @@ internal sealed class InstalledGamePlugins(string directory, Func<string, string
     {
         string path = pack.ResourcePath(asset); GamePackDefinition.RejectLinks(pack.DirectoryPath, path);
         using var file = File.OpenRead(path);
-        if (file.Length != asset.Bytes) throw new InvalidDataException("Plugin resource length changed: " + asset.Path);
+        if (file.Length != asset.Bytes) throw new InvalidDataException("Add-on resource length changed: " + asset.Path);
         byte[] data = new byte[file.Length]; file.ReadExactly(data);
         if (!Convert.ToHexStringLower(SHA256.HashData(data)).Equals(asset.Sha256, StringComparison.OrdinalIgnoreCase))
-            throw new InvalidDataException("Plugin resource hash changed: " + asset.Path);
+            throw new InvalidDataException("Add-on resource hash changed: " + asset.Path);
         return data;
     }
     // Published packages from before the rename refer to the shared contract by

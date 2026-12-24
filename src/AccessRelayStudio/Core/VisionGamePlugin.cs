@@ -29,15 +29,15 @@ public interface IVisionCaptureProfile : ITrainingCaptureProfile
     JsonElement ConfigureFeedbackPreferences(VisionSettings current, JsonElement preferences) =>
         throw new NotSupportedException("This add-on does not support live feedback preferences.");
     JsonElement ApplyLiveCalibration(VisionSettings settings, JsonElement feedback,
-        VisionActionReceipt receipt, VisionSignalObservation observation) => throw new NotSupportedException("This plugin has no live calibration workflow.");
+        VisionActionReceipt receipt, VisionSignalObservation observation) => throw new NotSupportedException("This add-on has no live calibration workflow.");
     object ExportProfile();
     void ValidateCapture(VisionTrainingCaptureSettings settings);
     IReadOnlyList<VisionEvidenceRegion> EvidenceRegions(VisionSettings settings);
     IVisionRegionTracker? CreateRegionTracker(VisionSettings settings, Func<VisionCaptureModelSet, IVisionAnalysisModels>? models = null) => null;
-    VisionSettings PrepareAutomaticCapture(VisionSettings settings) => throw new NotSupportedException("This plugin does not provide automatic capture acquisition.");
+    VisionSettings PrepareAutomaticCapture(VisionSettings settings) => throw new NotSupportedException("This add-on does not provide automatic capture acquisition.");
     VisionSettings CompleteAutomaticCapture(VisionSettings settings, VisionRegionObservation observation, int width, int height) =>
-        throw new NotSupportedException("This plugin does not provide automatic capture acquisition.");
-    VisionSettings PrepareCalibrationCapture(VisionSettings settings, int width, int height) => throw new NotSupportedException("This plugin has no calibration capture policy.");
+        throw new NotSupportedException("This add-on does not provide automatic capture acquisition.");
+    VisionSettings PrepareCalibrationCapture(VisionSettings settings, int width, int height) => throw new NotSupportedException("This add-on has no calibration capture policy.");
     bool CalibrationTriggered(ControllerState? input, VisionRegionObservation? observation) => input is { } state && ReferenceTriggered(state);
     VisionTrainingCaptureSettings ConfigureCapture(VisionTrainingCaptureSettings settings, ReadOnlySpan<byte> referenceBitmap) => settings;
     bool ReferenceTriggered(ControllerState input) => false;

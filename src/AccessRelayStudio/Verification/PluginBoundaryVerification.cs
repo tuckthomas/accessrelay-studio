@@ -9,7 +9,7 @@ internal static class PluginBoundaryVerification
         var settings = VisionSettings.Default;
         if (plugin.CreateFeedbackSession(settings) is not null || plugin.ReplayPractice is not null
             || plugin.UseSavedFeedback(settings) || ((IGameControllerPlugin)plugin).ResolveLegacyControllerAction("unknown") is not null)
-            throw new Exception("A plugin without a policy inherited game behavior from Studio.");
+            throw new Exception("An add-on without a policy inherited game behavior from Studio.");
 
         var receipt = new VisionActionReceipt(1, 1, 1, 10, 20, 30, 34, .5, "action", "run")
         {

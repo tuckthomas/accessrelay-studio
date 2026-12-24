@@ -21,9 +21,9 @@ const VoicePage = workspaceModule(() => import('./pages/VoicePage').then(module 
 const VisionPage = workspaceModule({ default: GameplayPage }, 'Capture');
 const TrainingJobsPanel = workspaceModule(() => import('./pages/TrainingJobsPanel').then(module => module.TrainingJobsPanel), 'Model Training');
 const LibraryPage = workspaceModule(() => import('./pages/LibraryPage').then(module => module.LibraryPage), 'Library');
-const PluginsPage = workspaceModule(() => import('./pages/PluginsPage').then(module => module.PluginsPage), 'Plugins');
+const PluginsPage = workspaceModule(() => import('./pages/PluginsPage').then(module => module.PluginsPage), 'Add-ons');
 const MarketplacePage = workspaceModule(() => import('./pages/MarketplacePage').then(module => module.MarketplacePage), 'Marketplace');
-const GameAddonPage = workspaceModule(() => import('./pages/GameAddonPage').then(module => module.GameAddonPage), 'Game Plugin');
+const GameAddonPage = workspaceModule(() => import('./pages/GameAddonPage').then(module => module.GameAddonPage), 'Game add-on');
 
 type Page = 'dashboard' | 'controller' | 'vision' | 'training' | 'voice' | 'library' | 'plugins' | 'marketplace' | 'gameAddon' | 'settings';
 function preloadPage(next: Page) {
@@ -46,7 +46,7 @@ const navigation: { id: Page; label: string; icon: string }[] = [
   { id: 'training', label: 'Model Training', icon: 'book' },
   { id: 'voice', label: 'Voice', icon: 'audio' },
   { id: 'library', label: 'Library', icon: 'library' },
-  { id: 'plugins', label: 'Plugins', icon: 'plugins' },
+  { id: 'plugins', label: 'Add-ons', icon: 'plugins' },
   { id: 'marketplace', label: 'Marketplace', icon: 'store' }
 ];
 // Only mounted by opt-in verification runs. Keep render counting off the native message bridge.
@@ -345,7 +345,7 @@ export function App() {
   const currentLabel = page === 'settings'
     ? 'Settings'
     : page === 'gameAddon'
-      ? (activeGameAddon?.title || 'Game Add-On')
+      ? (activeGameAddon?.title || 'Game add-on')
       : navigation.find(item => item.id === page)?.label || 'Dashboard';
   const mainTabPage = page === 'gameAddon' ? lastMainPage : page;
   const mainTabItem = navigation.find(item => item.id === mainTabPage);
@@ -414,7 +414,7 @@ export function App() {
             </div>;
           })}
         </nav> : <div className="topbar-breadcrumb"><span>Studio</span>
-          {page === 'gameAddon' && <><Icon name="chevronRight" size={15} /><span>Plugins</span></>}
+          {page === 'gameAddon' && <><Icon name="chevronRight" size={15} /><span>Add-ons</span></>}
           <Icon name="chevronRight" size={15} /><strong>{currentLabel}</strong></div>}
         <div className="topbar-actions">
           <Button

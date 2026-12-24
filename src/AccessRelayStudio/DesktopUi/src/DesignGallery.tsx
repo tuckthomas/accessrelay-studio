@@ -58,7 +58,7 @@ export function DesignGallery() {
           <SectionHeader
             eyebrow="Dev only"
             title="Shared UI component gallery"
-            description="Every Studio and game-plugin primitive rendered with live design tokens across light, dark, narrow, and forced-colors modes."
+            description="Every Studio and add-on primitive rendered with live design tokens across light, dark, narrow, and forced-colors modes."
           />
 
           <Tabs

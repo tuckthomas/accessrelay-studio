@@ -131,7 +131,7 @@ export function ControllerPage({ state, status, command }: PageProps) {
       items={[
         { id: 'mapping', label: 'Button mapping' },
         { id: 'lua', label: 'Scripts', count: profile.luaScripts?.length || 0 },
-        { id: 'packs', label: 'Plugins' },
+        { id: 'packs', label: 'Add-ons' },
         { id: 'input', label: 'Input & response' },
         { id: 'accessibility', label: 'Accessibility' },
       ]}

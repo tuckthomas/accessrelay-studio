@@ -34,8 +34,8 @@ the pointer over **Play** to see the store or program it will start. Studio save
 After a PC game starts, choose its window in **Capture** to use Studio with it.
 
 For Xbox games, **Play** opens the player and asks your Xbox to start the game. If another game from
-your library is on screen, Studio asks first. When a game with an installed plugin
-appears in the stream, Studio selects that plugin and opens its menu in the player.
+your library is on screen, Studio asks first. When a game with an installed add-on
+appears in the stream, Studio selects that add-on and opens its menu in the player.
 **Open player** appears when Studio cannot start a game itself.
 
 Starting a game needs **Remote features** turned on, and **Sleep** mode if the console
@@ -142,7 +142,7 @@ check time. **Cancel** stops a pending check.
 ## Connect on Windows
 
 1. Enable remote features on the Xbox and use its Microsoft account. For the first run, put the Windows PC and Xbox on the same LAN and end any existing Remote Play session on the console.
-2. Install [Studio for Windows](../setup/windows-setup.md) or extract the complete **AccessRelayStudio-win-x64** build. Open **Add-Ons** for optional game-specific features.
+2. Install [Studio for Windows](../setup/windows-setup.md) or extract the complete **AccessRelayStudio-win-x64** build. Open **Marketplace** for optional game-specific features.
 3. For direct playback, run the included `RemotePlay/Install-XboxRemotePlay.ps1` from an administrator PowerShell. It installs the complete official GStreamer 1.26.10 MSVC x64 runtime after checking the publisher’s SHA-256 digest. The same script is in `scripts/` in a source checkout. Restart Studio after installation.
 4. Open **Capture → Capture source → Direct Xbox Remote Play**. If asked, choose **Sign in to Xbox** and enter the displayed code on the Microsoft page opened by Studio. The console list loads automatically. Check the selected console and choose **Connect Xbox**. Studio opens its **Xbox Remote Play** window and plays audio on the default Windows device. **Show Xbox player** brings the window back while connected. Closing the player ends the session. Choose **Connect Xbox** to reopen it.
 5. Choose **Start capture** for preview, recording or live analysis. Select the physical controller in Studio and choose **Connect controller** in Capture to send its inputs to the console. If you deliberately disconnect or close the player and reconnect to the same console, Studio can restore the controller output you enabled. After a lost session, Stop All, sign-out or a change of console, choose **Connect controller** again. For optional controls and calibration, open the game card in **Add-Ons** and follow its guide.

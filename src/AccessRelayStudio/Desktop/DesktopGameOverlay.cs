@@ -210,7 +210,7 @@ internal sealed class DesktopGameOverlay
         catch (Exception) { enabled = false; }
         if (_closed) return;
         if (enabled) SetPose(true);
-        else _menu?.ShowStatus("Could not enable pose detection in the game plugin.");
+        else _menu?.ShowStatus("Could not enable pose detection in the game add-on.");
         _menu?.SyncOverlayButtons();
     }
 

@@ -116,9 +116,9 @@ export function MarketplacePage({
       if (action === 'install') {
         const entry = result?.entries?.find((item: Entry) => item.id === args.id);
         setMessage(updates.some(item => item.id === args.id) ? 'Updated ' + (entry?.name ?? args.id) + '.' : entry?.kind === 'training-plugin'
-          ? 'Plugin installed. Open it from Plugins or the game card below.'
+          ? 'Add-on installed. Open it from Add-ons or the game card below.'
           : entry?.suppliesAudio ? 'Installed. Create a voice on the Voice page to use it.'
-          : 'Package installed. Open Controller → Packs or Plugins to use it.');
+          : 'Package installed. Open Controller → Add-ons or the Add-ons page to use it.');
       }
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : String(reason));

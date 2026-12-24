@@ -76,7 +76,7 @@ internal sealed class DesktopControllerService : IDesktopModule, IMarketplaceIns
         Action? requireIdle, CancellationToken cancellation)
     {
         RequireEditable();
-        if (_packOperation is not null) throw new InvalidOperationException("A game plugin is already being imported.");
+        if (_packOperation is not null) throw new InvalidOperationException("A game add-on is already being imported.");
         using var operation = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
         _packOperation = operation;
         int revision = _revision;
@@ -90,7 +90,7 @@ internal sealed class DesktopControllerService : IDesktopModule, IMarketplaceIns
                     !pack.ManifestSha256.Equals(entry.ManifestSha256, StringComparison.OrdinalIgnoreCase))
                     throw new InvalidDataException("The downloaded package changed before import.");
                 if (entry.Kind == "training-plugin" && !InstalledGamePlugins.Supports(pack.Manifest))
-                    throw new InvalidOperationException("This package has no compatible game implementation. Choose an updated implementation plugin.");
+                    throw new InvalidOperationException("This package has no compatible game implementation. Choose an updated implementation add-on.");
                 foreach (var asset in pack.Manifest.Assets.Where(asset => asset.Kind == GamePackAssetKind.VisionManifest))
                     _ = AccessRelayStudio.Vision.VisionModelManifest.Read(pack.ResourcePath(asset));
                 _packLibrary.Import(pack, operation.Token);
@@ -360,7 +360,7 @@ internal sealed class DesktopControllerService : IDesktopModule, IMarketplaceIns
                     var importedPack = await Task.Run(() =>
                     {
                         var validated = GamePackDefinition.Read(chosen.Path);
-                        if (validated.Manifest.Runtime is not null) throw new InvalidOperationException("Install implementation plugins through Marketplace. This importer accepts controller packs.");
+                        if (validated.Manifest.Runtime is not null) throw new InvalidOperationException("Install implementation add-ons through Marketplace. This importer accepts controller packs.");
                         var installed = _packs.FirstOrDefault(pack => pack.Manifest.Id == validated.Manifest.Id && pack.Manifest.Version == validated.Manifest.Version);
                         if (installed is not null)
                         {

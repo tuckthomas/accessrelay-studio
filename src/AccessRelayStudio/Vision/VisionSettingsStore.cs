@@ -97,7 +97,7 @@ internal sealed class VisionSettingsStore
         var saved = plugin.SaveProfile(draft, expectedFingerprint);
         try
         {
-            if (saved.Id != id) throw new InvalidDataException("The plugin changed the profile ID during save.");
+            if (saved.Id != id) throw new InvalidDataException("The add-on changed the profile ID during save.");
             var candidate = configure(saved, settings);
             saved.ValidateLiveAssistance(candidate);
             Save(id, candidate);

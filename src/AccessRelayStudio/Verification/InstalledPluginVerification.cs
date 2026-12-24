@@ -43,7 +43,7 @@ internal static class InstalledPluginVerification
         string library = Path.Combine(evidence, "installed-" + Guid.NewGuid().ToString("N"));
         var loader = new InstalledGamePlugins(library, component => Path.Combine(evidence, component));
         var empty = loader.Reload();
-        Check(empty.Packs.IsEmpty && empty.Errors.IsEmpty && loader.Plugins.Count == 0, "An absent plugin exposed an implementation.");
+        Check(empty.Packs.IsEmpty && empty.Errors.IsEmpty && loader.Plugins.Count == 0, "An absent add-on exposed an implementation.");
         var imported = new GamePackLibrary(library).Import(Path.GetFullPath(manifest), CancellationToken.None);
         const int futureContract = GamePackManifest.MaximumRuntimeContract + 1;
         var future = imported.Manifest with { Runtime = imported.Manifest.Runtime! with { ContractVersion = futureContract } };
@@ -102,7 +102,7 @@ internal static class InstalledPluginVerification
             var restored = factory.Create(new(imported.DirectoryPath, Path.Combine(evidence, "Plugins", plugin.Id, "Profiles")));
             Check(restored.Profiles.Single(p => p.Id == saved.Id).ConfigurationFingerprint == fingerprint, "Existing profile fields/fingerprint did not survive the installed runtime round trip.");
         }
-        loader.Reload(); Check(ReferenceEquals(plugin, loader.Plugins.Single()), "A library refresh replaced active plugin state.");
+        loader.Reload(); Check(ReferenceEquals(plugin, loader.Plugins.Single()), "A library refresh replaced active add-on state.");
         VerifyPreferredActivation(library, loader, imported, plugin);
         File.WriteAllText(Path.Combine(evidence, "result.json"), JsonSerializer.Serialize(new { success = true, imported.Manifest.Id, imported.Manifest.Version,
             imported.ManifestSha256, implementationAssembly = plugin.GetType().Assembly.GetName().Name,

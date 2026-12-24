@@ -152,7 +152,7 @@ internal sealed partial class DesktopVisionService
         if (_disposed) return new(false, false, "Pose detection is unavailable.");
         if (_profile is not { } profile) return new(false, false, "Choose a saved game profile first.");
         bool? enabled = profile.IsPoseDetectionEnabled(_settings);
-        if (enabled is null) return new(false, false, "The active game plugin has no pose detection setting.");
+        if (enabled is null) return new(false, false, "The active game add-on has no pose detection setting.");
         return new(true, enabled.Value, "");
     }
 

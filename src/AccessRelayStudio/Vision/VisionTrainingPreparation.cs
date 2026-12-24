@@ -105,7 +105,7 @@ internal static class VisionTrainingPreparation
         }
         // Learn the fixed feedback location and player-relative meter from this clip, then replay
         // from the beginning with that policy. Neither identity nor pose is copied between frames.
-        using (var tracker = profile.CreateRegionTracker(settings, models) ?? throw new InvalidDataException("This plugin has no automatic capture policy."))
+        using (var tracker = profile.CreateRegionTracker(settings, models) ?? throw new InvalidDataException("This add-on has no automatic capture policy."))
         using (cancellation.Register(tracker.RequestStop))
         {
             bool found = false;

@@ -12,9 +12,9 @@ Each [Studio release](https://github.com/tuckthomas/accessrelay-studio/releases)
 The installers have no Windows publisher signature yet, so Windows may show **Windows protected your PC**. If you downloaded the file from the release page above, choose **More info**, then **Run anyway**.
 
 - Studio goes into `%LOCALAPPDATA%\Programs\AccessRelay Studio\App` and the Start menu. [Automatic updates](windows-updates.md) then work as usual.
-- Close Studio before you run an installer. A newer installer replaces the app in place and keeps plugins, recordings and settings. An older one leaves a newer Studio alone.
-- Uninstall from **Windows Settings → Apps**. Plugins, recordings, downloaded models and settings in the installation folder stay there. Delete the folder if you no longer want them. Shared runtimes stay installed.
-- Copies extracted from the ZIP or installed with the offline package below are separate. The installers do not move their plugins or settings from inside those folders.
+- Close Studio before you run an installer. A newer installer replaces the app in place and keeps add-ons, recordings and settings. An older one leaves a newer Studio alone.
+- Uninstall from **Windows Settings → Apps**. Add-ons, recordings, downloaded models and settings in the installation folder stay there. Delete the folder if you no longer want them. Shared runtimes stay installed.
+- Copies extracted from the ZIP or installed with the offline package below are separate. The installers do not move their add-ons or settings from inside those folders.
 - For an unattended EXE installation, use `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART`. Add `/MERGETASKS="!remoteplay"` to skip GStreamer.
 
 ## Use the offline package
@@ -30,7 +30,7 @@ The offline package is a folder that also carries the runtimes, for PCs without 
 
 The offline package installs Studio for the current Windows user in a versioned directory under `%LOCALAPPDATA%\Programs\AccessRelay Studio`. The Start menu shortcut targets that copy. Older installations remain intact. The app uses the same local profile folders as earlier releases. Do not open two releases against the same profile while editing it.
 
-The clean package omits local support addresses, microphone USB identity, personal profiles, model weights, optional GPU dependencies and installed Marketplace add-ons. Reinstall desired add-ons from Add-Ons. To use a virtual controller or microphone, complete the separate signed driver setup in Settings. A virtual microphone also requires an authorized USB identity. Direct Xbox playback does not require a virtual controller.
+The clean package omits local support addresses, microphone USB identity, personal profiles, model weights, optional GPU dependencies and installed Marketplace add-ons. Reinstall desired add-ons from Marketplace. To use a virtual controller or microphone, complete the separate signed driver setup in Settings. A virtual microphone also requires an authorized USB identity. Direct Xbox playback does not require a virtual controller.
 
 ## Automatic updates
 
