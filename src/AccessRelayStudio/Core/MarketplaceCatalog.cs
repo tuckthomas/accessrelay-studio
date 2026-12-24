@@ -18,9 +18,10 @@ internal sealed record MarketplaceCatalog(int SchemaVersion, MarketplaceEntry[] 
         foreach (var entry in Entries)
         {
             if (!GamePackManifest.Identifier(entry.Id, 60) || !GamePackManifest.Identifier(entry.Version, 40)
-                || entry.Kind is not ("script" or "plugin" or "controller-profile" or "training-plugin")
+                || entry.Kind is not ("script" or "plugin" or "controller-profile" or "training-plugin" or "theme")
                 || entry.GameId is null || (entry.GameId.Length != 0 && !GamePackManifest.Identifier(entry.GameId, 60))
-                || (entry.Kind == "training-plugin" && entry.GameId.Length == 0) || !Text(entry.Name, 80) || !Text(entry.Description, 1000)
+                || (entry.Kind == "training-plugin" && entry.GameId.Length == 0)
+                || (entry.Kind == "theme" && (entry.GameId.Length != 0 || entry.NativeCode)) || !Text(entry.Name, 80) || !Text(entry.Description, 1000)
                 || !Text(entry.Author, 80) || !Text(entry.License, 300) || !GamePackManifest.Hash(entry.ManifestSha256)
                 || entry.ManifestPath != $"packages/{entry.Id}/{entry.Version}/pack.json"
                 || entry.Tags is null || entry.Tags.Length > 10 || entry.Tags.Any(tag => !Text(tag, 40)))
@@ -42,6 +43,8 @@ internal sealed class MarketplaceClient(HttpClient http)
 {
     internal const string RepositoryUrl = "https://github.com/tuckthomas/accessrelay-marketplace";
     internal const string ContentUrl = "https://raw.githubusercontent.com/tuckthomas/accessrelay-marketplace/main/";
+    // Themes have their own list, because Studio 1.9.0-beta.64 and earlier reject a whole catalog that names an unknown kind.
+    internal const string ThemesFile = "themes.json";
     internal const string CatalogUrl = "https://api.github.com/repos/tuckthomas/accessrelay-marketplace/contents/catalog.json?ref=main";
 
     internal async Task<MarketplaceCatalog> ReadAsync(CancellationToken cancellation)
@@ -59,9 +62,31 @@ internal sealed class MarketplaceClient(HttpClient http)
             // Retain public downloads when the API is rate limited or unreachable.
             bytes = await DownloadAsync("catalog.json", limit, cancellation).ConfigureAwait(false);
         }
+        var catalog = Parse(bytes);
+        var themes = await ReadThemesAsync(limit, cancellation).ConfigureAwait(false);
+        return catalog with { Entries = [.. catalog.Entries, .. themes.Where(theme => catalog.Entries.All(entry => entry.Id != theme.Id))] };
+    }
+    private static MarketplaceCatalog Parse(byte[] bytes)
+    {
         var catalog = JsonSerializer.Deserialize<MarketplaceCatalog>(bytes, GamePackDefinition.Json)
             ?? throw new InvalidDataException("The marketplace catalog is empty.");
         catalog.Validate(); return catalog;
+    }
+    private async Task<MarketplaceEntry[]> ReadThemesAsync(int limit, CancellationToken cancellation)
+    {
+        try
+        {
+            var themes = Parse(await DownloadAsync(ThemesFile, limit, cancellation).ConfigureAwait(false));
+            if (themes.Entries.All(entry => entry.Kind == "theme")) return themes.Entries;
+            throw new InvalidDataException("The theme list can only contain themes.");
+        }
+        catch (Exception error) when (!cancellation.IsCancellationRequested
+            && error is HttpRequestException or TaskCanceledException or InvalidDataException or JsonException)
+        {
+            // Themes are optional. The add-ons and their updates must still load.
+            System.Diagnostics.Trace.TraceWarning("Marketplace themes: {0}", error.Message);
+            return [];
+        }
     }
     internal async Task<string> DownloadPackAsync(MarketplaceEntry entry, string staging, CancellationToken cancellation)
     {
@@ -77,6 +102,7 @@ internal sealed class MarketplaceClient(HttpClient http)
             throw new InvalidDataException("The package does not match its listing.");
         if (entry.GameId != manifest.GameId || (entry.Kind == "training-plugin") != (manifest.TrainingAdapter != "none"))
             throw new InvalidDataException("The package capabilities or game do not match its listing.");
+        if ((entry.Kind == "theme") != manifest.IsTheme) throw new InvalidDataException("The package type does not match its listing.");
         if (entry.NativeCode != (manifest.Runtime is not null)) throw new InvalidDataException("The package runtime does not match its listing.");
         string prefix = entry.ManifestPath[..^"pack.json".Length];
         foreach (var asset in manifest.Assets)
@@ -107,7 +133,7 @@ internal sealed class MarketplaceClient(HttpClient http)
     private async Task<byte[]> DownloadAsync(string path, int limit, CancellationToken cancellation, bool catalogApi = false)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(catalogApi ? CatalogUrl : ContentUrl + path));
-        if (path == "catalog.json")
+        if (path is "catalog.json" or ThemesFile)
         {
             request.Headers.UserAgent.ParseAdd("AccessRelayStudio-Windows-Updater/1");
             request.Headers.CacheControl = new CacheControlHeaderValue { NoCache = true, NoStore = true, MaxAge = TimeSpan.Zero };

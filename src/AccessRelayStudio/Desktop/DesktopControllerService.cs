@@ -72,6 +72,11 @@ internal sealed class DesktopControllerService : IDesktopModule, IMarketplaceIns
         .Where(pack => pack.Manifest.Id == id)
         .OrderByDescending(pack => pack.Manifest.Version, GamePackVersions.Order)
         .FirstOrDefault();
+    /// <summary>The newest version of each installed theme.</summary>
+    internal IReadOnlyList<InstalledTheme> Themes => [.. _packs.Where(pack => pack.Theme is not null).GroupBy(pack => pack.Manifest.Id)
+        .Select(group => group.OrderByDescending(pack => pack.Manifest.Version, GamePackVersions.Order).First())
+        .OrderBy(pack => pack.Manifest.Name, StringComparer.OrdinalIgnoreCase)
+        .Select(pack => new InstalledTheme(pack.Manifest.Id, pack.Manifest.Name, pack.Manifest.Version, pack.Theme!))];
     public async Task ImportMarketplacePackAsync(string path, MarketplaceEntry entry, InstalledGamePlugins plugins,
         Action? requireIdle, CancellationToken cancellation)
     {
@@ -250,7 +255,7 @@ internal sealed class DesktopControllerService : IDesktopModule, IMarketplaceIns
         devices = _runtime()?.Latest?.Input.Devices ?? [], selectedDeviceId = _runtime()?.Latest?.Input.DeviceId,
         autoConnect = _autoConnect, hideController = _hideController, canHideController = HidHideDriver.IsInstalled, deadzone = _deadzone, feedback = _feedbackSettings,
         coPilot = _coPilotSettings with { Enabled = _runtime()?.CoPilotSettings.Enabled == true },
-        gamePacks = _packs.Where(pack => pack.Manifest.TrainingAdapter == "none" && pack.Manifest.Runtime is null && string.IsNullOrEmpty(pack.Manifest.GameId)).Select(pack => new { key = pack.Manifest.Id + "@" + pack.Manifest.Version, manifest = pack.Manifest,
+        gamePacks = _packs.Where(pack => pack.Theme is null && pack.Manifest.TrainingAdapter == "none" && pack.Manifest.Runtime is null && string.IsNullOrEmpty(pack.Manifest.GameId)).Select(pack => new { key = pack.Manifest.Id + "@" + pack.Manifest.Version, manifest = pack.Manifest,
             pack.ManifestSha256, models = pack.Manifest.Assets.Where(asset => asset.Kind == GamePackAssetKind.VisionManifest).Select(asset => asset.Path) }),
         trainerPacks = _packs.Where(pack => pack.Manifest.ControllerTrainer is not null).Select(pack => new { key = pack.Manifest.Id + "@" + pack.Manifest.Version, manifest = pack.Manifest,
             pack.ManifestSha256 }),
@@ -382,7 +387,8 @@ internal sealed class DesktopControllerService : IDesktopModule, IMarketplaceIns
                     _historyLoad = null;
                     _history = [.. _history.Where(p => p.Id != imported.Id || p.Version != imported.Version)];
                     _packs = [.. _packs.Where(pack => pack.Manifest.Id != imported.Id || pack.Manifest.Version != imported.Version), importedPack];
-                    _notice = "Game pack imported. Review its resources and tuning before creating a setup. Nothing was activated.";
+                    _notice = importedPack.Theme is not null ? "Theme imported. Choose it in Settings → General."
+                        : "Game pack imported. Review its resources and tuning before creating a setup. Nothing was activated.";
                 }
                 finally { _packOperation = null; }
                 break;

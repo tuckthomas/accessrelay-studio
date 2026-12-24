@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Text.Json;
+using AccessRelayStudio.Core;
 using AccessRelayStudio.Desktop;
 using Microsoft.UI;
 using Microsoft.UI.Dispatching;
@@ -50,9 +51,9 @@ internal sealed class DesktopGameplayWindow : Window
     internal bool IsPresenting => _ready && !_closed && AppWindow.IsVisible &&
         (AppWindow.Presenter is not OverlappedPresenter presenter || presenter.State != OverlappedPresenterState.Minimized);
 
-    internal async Task OpenAsync(CoreWebView2Environment environment, string theme)
+    internal async Task OpenAsync(CoreWebView2Environment environment, string theme, StudioTheme? colors)
     {
-        SetTheme(theme); DesktopEnvironment.Present(this);
+        SetTheme(theme, colors); DesktopEnvironment.Present(this);
         await _browser.EnsureCoreWebView2Async(environment);
         if (_closed) return;
         var core = _web = _browser.CoreWebView2;
@@ -83,15 +84,16 @@ internal sealed class DesktopGameplayWindow : Window
         && uri.Scheme == "https" && uri.Host == DesktopOrigin.Host && uri.IsDefaultPort && uri.AbsolutePath == "/index.html"
         && uri.Query == "?surface=gameplay";
 
-    internal void SetTheme(string theme)
+    internal void SetTheme(string theme, StudioTheme? colors)
     {
         _theme = theme;
         bool dark = theme == "dark";
         _root.RequestedTheme = dark ? ElementTheme.Dark : ElementTheme.Light;
-        var background = dark ? ColorHelper.FromArgb(255, 17, 23, 29) : Colors.White;
+        var background = DesktopThemes.Color(theme, colors, "canvas");
         _root.Background = new SolidColorBrush(background);
         AppWindow.TitleBar.BackgroundColor = AppWindow.TitleBar.ButtonBackgroundColor = background;
-        AppWindow.TitleBar.ForegroundColor = AppWindow.TitleBar.ButtonForegroundColor = dark ? Colors.White : Colors.Black;
+        AppWindow.TitleBar.ForegroundColor = AppWindow.TitleBar.ButtonForegroundColor = colors is null ? dark ? Colors.White : Colors.Black
+            : DesktopThemes.Color(theme, colors, "ink");
         PublishStatus();
     }
 

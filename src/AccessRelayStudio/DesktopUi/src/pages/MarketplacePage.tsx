@@ -3,6 +3,8 @@ import { getGameMeta } from '../games';
 import {
   Badge, Button, Card, Checkbox, EmptyState, Field, Icon, Input, MarketplaceCard, MarketplaceDetails, Notice, SectionHeader, Select, SelectOption,
 } from '../ui';
+import { ThemePicture, UseThemeButton } from '../components/ThemePicture';
+import type { InstalledTheme } from '../theme';
 import { ModelsPanel } from './ModelsPanel';
 
 type Entry = {
@@ -11,7 +13,7 @@ type Entry = {
   description: string;
   author: string;
   version: string;
-  kind: 'script' | 'plugin' | 'controller-profile' | 'training-plugin';
+  kind: 'script' | 'plugin' | 'controller-profile' | 'training-plugin' | 'theme';
   gameId?: string;
   license: string;
   tags: string[];
@@ -31,6 +33,7 @@ const filterKinds: Record<Entry['kind'], string> = {
   'controller-profile': 'Controller packs',
   plugin: 'Add-ons',
   'training-plugin': 'Vision add-ons',
+  theme: 'Themes',
 };
 
 const VOICE_MODELS = 'voice-models';
@@ -48,6 +51,7 @@ export function MarketplacePage({
   initialCategory = 'all',
   modelCommand,
   openVoice,
+  themes = [],
 }: {
   state: any;
   installedPlugins?: { id: string; name?: string }[];
@@ -55,7 +59,8 @@ export function MarketplacePage({
   command: (action: string, args?: any) => Promise<any>;
   openGameAddon?: (addon: { gameId: string; pluginId: string; title: string; coverUrl?: string | null }) => Promise<any>;
   openTraining?: (pluginId: string) => Promise<any>;
-  initialCategory?: 'all' | typeof VOICE_MODELS;
+  themes?: InstalledTheme[];
+  initialCategory?: 'all' | 'theme' | typeof VOICE_MODELS;
   modelCommand?: (action: string, args?: any) => Promise<any>;
   openVoice?: () => void;
 }) {
@@ -118,6 +123,7 @@ export function MarketplacePage({
         setMessage(updates.some(item => item.id === args.id) ? 'Updated ' + (entry?.name ?? args.id) + '.' : entry?.kind === 'training-plugin'
           ? 'Add-on installed. Open it from Add-ons or the game card below.'
           : entry?.suppliesAudio ? 'Installed. Create a voice on the Voice page to use it.'
+          : entry?.kind === 'theme' ? 'Theme installed. Choose Use theme to switch to it.'
           : 'Package installed. Open Controller → Add-ons or the Add-ons page to use it.');
       }
     } catch (reason) {
@@ -185,6 +191,7 @@ export function MarketplacePage({
   const gameGroups: { gameId: string; entries: Entry[] }[] = [];
   const groupIndex = new Map<string, number>();
   const generalEntries: Entry[] = [];
+  const themeEntries: Entry[] = [];
   for (const entry of entries) {
     if (entry.gameId) {
       const idx = groupIndex.get(entry.gameId);
@@ -194,6 +201,8 @@ export function MarketplacePage({
       } else {
         gameGroups[idx].entries.push(entry);
       }
+    } else if (entry.kind === 'theme') {
+      themeEntries.push(entry);
     } else {
       generalEntries.push(entry);
     }
@@ -214,7 +223,7 @@ export function MarketplacePage({
   return <div className="page-stack">
     <SectionHeader
       title="Marketplace"
-      description="Game add-ons, scripts, controller packs and voice models."
+      description="Game add-ons, scripts, controller packs, themes and voice models."
       actions={<>
         <Button disabled={!!busy} onClick={() => void run('refresh')}><Icon name="refresh" size={17} />Refresh</Button>
         <Button onClick={() => openSource()}><Icon name="code" size={17} />Community repository</Button>
@@ -343,6 +352,24 @@ export function MarketplacePage({
                     : !entry.installed && <Button variant="primary" disabled={!!busy} busy={busy === entry.id}
                       onClick={() => void run('install', selection(entry))}><Icon name="download" size={17} />Install</Button>} />
               ))}
+            </div>
+          </section>
+        )}
+
+        {themeEntries.length > 0 && (
+          <section className="page-stack" aria-label="Themes">
+            <h2>Themes</h2>
+            <div className="marketplace-grid">
+              {themeEntries.map(entry => {
+                const theme = themes.find(item => item.id === entry.id);
+                return <MarketplaceCard key={entry.id + entry.version} title={entry.name} badge={badge([entry])}
+                  cover={entry.coverUrl ? <img src={entry.coverUrl} alt="" /> : theme && <ThemePicture colors={theme.colors} base={theme.base} />}
+                  description={entry.description} meta={[entry.author, version(entry)].filter(Boolean).join(' · ')}
+                  source={{ open: () => openSource(entry) }}
+                  actions={entry.installed ? theme && <UseThemeButton theme={theme} />
+                    : <Button variant="primary" disabled={!!busy} busy={busy === entry.id}
+                      onClick={() => void run('install', selection(entry))}><Icon name="download" size={17} />Install</Button>} />;
+              })}
             </div>
           </section>
         )}

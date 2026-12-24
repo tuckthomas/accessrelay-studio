@@ -112,6 +112,20 @@ describe('previous desktop settings', () => {
     expect(harness.command).toHaveBeenCalledWith('app.themeSet', { theme: 'dark' });
     expect(screen.getByRole('heading', { name: 'Dashboard' })).toBe(workspace);
   });
+  it('asks the host for an installed theme again once add-ons have loaded', async () => {
+    state.themes = [{ id: 'ember', name: 'Ember', version: '1.0.0', base: 'dark', colors: { accent: '#ff8a2a' } }];
+    localStorage.setItem('accessrelay.theme', 'dark');
+    localStorage.setItem('accessrelay.custom-themes', JSON.stringify({ dark: state.themes[0] }));
+    initializeTheme();
+    render(<App />);
+    await screen.findByRole('heading', { name: 'Dashboard' });
+    const requests = () => harness.command.mock.calls.filter(([method]) => method === 'app.themeSet').map(([, args]) => args);
+    expect(requests()).toEqual([{ theme: 'dark', id: 'ember' }, { theme: 'dark', id: 'ember' }]);
+    emit({ type: 'snapshot', state: { ...state, themes: [] } });
+    expect(requests().at(-1)).toEqual({ theme: 'dark' });
+    expect(document.documentElement.style.getPropertyValue('--accent')).toBe('');
+    localStorage.removeItem('accessrelay.custom-themes');
+  });
   it('renders an icon-only theme toggle and launches the media player for the most recent connection', async () => {
     state.vision = {
       ...state.vision,

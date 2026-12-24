@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { isDesignPreview } from '../../api';
-import { currentTheme, themeChanged } from '../../theme';
+import { currentCustomTheme, currentTheme, themeChanged } from '../../theme';
 import { Card, Icon, Select, SelectOption } from '../../ui';
 
 const lower = (value: string) => value ? value[0].toLowerCase() + value.slice(1) : '';
@@ -29,7 +29,7 @@ export function ControllerVisual({ state, status, selected, onSelect }: {
   useEffect(() => {
     if (!ready) return;
     const syncTheme = () => iframe.current?.contentWindow?.postMessage(
-      { channel: 'accessrelay-controller', payload: { type: 'theme', theme: currentTheme() } },
+      { channel: 'accessrelay-controller', payload: { type: 'theme', theme: currentTheme(), colors: currentCustomTheme()?.colors ?? {} } },
       'https://scene.accessrelay.test',
     );
     syncTheme();

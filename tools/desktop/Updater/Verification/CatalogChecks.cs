@@ -55,6 +55,8 @@ internal sealed class CatalogChecks(GamePackLibrary library) : IMarketplaceInsta
         store._installed.Add(template with { Manifest = template.Manifest with { Id = "ahead", Version = "2.4.0" } });
         var offer = Listing(template.Manifest.Id, "1.0.10");
         const string catalog = MarketplaceClient.CatalogUrl;
+        // The theme list is optional, and this feed has none.
+        bool OnlyLists(string url) => url is catalog or MarketplaceClient.ContentUrl + MarketplaceClient.ThemesFile;
         await Throws<HttpRequestException>(() => service.CheckInstalledAsync(default));
         Require(Snapshot().GetProperty("retryPending").GetBoolean(), "Offline failure was hidden.");
         Require(store._imports == 0 && feed.Requests.SequenceEqual([catalog, MarketplaceClient.ContentUrl + "catalog.json"]),
@@ -68,12 +70,12 @@ internal sealed class CatalogChecks(GamePackLibrary library) : IMarketplaceInsta
         var pending = Snapshot().GetProperty("entries").EnumerateArray().Where(e => e.GetProperty("updateAvailable").GetBoolean()).ToArray();
         Require(pending.Length == 2 && pending[0].GetProperty("version").GetString() == offer.Version &&
             !Snapshot().GetProperty("retryPending").GetBoolean(), "Wrong package update set.");
-        Require(store._imports == 0 && feed.Requests.All(url => url == catalog), "A refresh downloaded code or auto-installed.");
+        Require(store._imports == 0 && feed.Requests.All(OnlyLists), "A refresh downloaded code or auto-installed.");
         await Throws<InvalidOperationException>(() => Command("install", new { offer.Id, offer.Version, manifestSha256 = "changed" }));
         var confirmed = new { offer.Id, offer.Version, offer.ManifestSha256 };
         busy = true;
         await Throws<InvalidOperationException>(() => Command("install", confirmed));
-        Require(store._imports == 0 && feed.Requests.All(url => url == catalog), "Stale or busy request installed code.");
+        Require(store._imports == 0 && feed.Requests.All(OnlyLists), "Stale or busy request installed code.");
         busy = false;
         await Command("install", confirmed);
         await Command("install", confirmed);

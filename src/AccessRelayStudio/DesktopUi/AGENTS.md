@@ -17,6 +17,7 @@
   in TSX or `styles.css`. Keep all visible text at least `14px`, weights in
   `400/500/600/700`, radii on `--radius-*` / `--control-radius`, and breakpoints in
   `1280px`, `1080px`, `880px`, `640px`.
+- Installed themes replace color tokens at run time, and are checked against `contrast` in `tokens.json`. Add a pair there when text or an outline uses a new combination. A new color token also becomes available to themes.
 - Button look: `.button` in `styles.css` is a raised key (solid face, darker edge below, pressed in while On),
   after VoxPassport's `RaisedButton`. A variant sets only `--button-fill`, `--button-line` and `--button-ink`.
   `NavItem` is the same key: the open page is navy, pressed in and lit.

@@ -4,6 +4,7 @@ import { DiagnosticsSettings } from './settings/DiagnosticsSettings';
 import { RecordingSettings } from './settings/RecordingSettings';
 import { AssistantPanel } from './AssistantPanel';
 import { NarrationPanel } from './NarrationPanel';
+import { AppearanceSettings } from './settings/AppearanceSettings';
 import { NotificationSettings } from './settings/NotificationSettings';
 import { ChangeLog } from './settings/ChangeLog';
 
@@ -13,8 +14,8 @@ const settingsTabs: { id: SettingsTab; label: string }[] = [
   { id: 'diagnostics', label: 'Diagnostics' }, { id: 'assistant', label: 'Assistant' }, { id: 'updates', label: 'Updates and about' },
 ];
 
-export function SettingsPage({ state, command, tab, onTab, openSwitchNavigation, openCapture }: PageProps & {
-  tab: SettingsTab; onTab: (tab: SettingsTab) => void; openSwitchNavigation?: () => void; openCapture?: () => void;
+export function SettingsPage({ state, command, tab, onTab, openSwitchNavigation, openCapture, openThemes }: PageProps & {
+  tab: SettingsTab; onTab: (tab: SettingsTab) => void; openSwitchNavigation?: () => void; openCapture?: () => void; openThemes?: () => void;
 }) {
   const [result, setResult] = useState(''); const [busy, setBusy] = useState('');
   const run = async (action: string) => { setBusy(action); setResult(''); try { const value = await command(action); setResult(typeof value === 'string' ? value : value?.message || 'Done.'); } catch {} finally { setBusy(''); } };
@@ -30,6 +31,7 @@ export function SettingsPage({ state, command, tab, onTab, openSwitchNavigation,
     <SectionHeader title="Settings" />
     <Tabs ariaLabel="Settings" value={tab} onChange={value => onTab(value as SettingsTab)} items={settingsTabs} />
     {tab === 'general' && <>
+      <AppearanceSettings themes={state.themes} openThemes={openThemes} />
       {state.notifications && <NotificationSettings notifications={state.notifications} command={command} />}
       <NarrationPanel initial={state.narration} live={state.narrationStatus} command={command} />
       <div className="split-grid">

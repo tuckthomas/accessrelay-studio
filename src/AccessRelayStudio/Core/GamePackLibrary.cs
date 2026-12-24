@@ -8,6 +8,9 @@ namespace AccessRelayStudio.Core;
 
 internal sealed record GamePackDefinition(string DirectoryPath, GamePackManifest Manifest, string ManifestSha256, ImmutableArray<byte> ManifestBytes)
 {
+    /// <summary>The checked colors, when this package is a theme.</summary>
+    internal StudioTheme? Theme { get; private init; }
+
     internal static readonly JsonSerializerOptions Json = new()
     { PropertyNamingPolicy = JsonNamingPolicy.CamelCase, MaxDepth = 16, UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
         Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase, false) } };
@@ -42,6 +45,7 @@ internal sealed record GamePackDefinition(string DirectoryPath, GamePackManifest
             if (counts != null) { counts.Assets++; counts.Bytes += file.Position; }
             if (!string.Equals(digest, asset.Sha256, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException("A game-pack resource SHA-256 does not match: " + asset.Path);
+            if (asset.Kind == GamePackAssetKind.Theme) pack = pack with { Theme = pack.ReadTheme(asset) };
             if (asset.Kind == GamePackAssetKind.Lua) _ = new LuaControllerProgram(pack.Lua(asset, manifest.ResolveTuning(ImmutableDictionary<string, double>.Empty)));
         }
         var referencedModels = new HashSet<string>(StringComparer.Ordinal);
@@ -86,6 +90,12 @@ internal sealed record GamePackDefinition(string DirectoryPath, GamePackManifest
             current = Path.GetDirectoryName(current);
         }
         throw new InvalidDataException("Resource is outside the pack root.");
+    }
+    private StudioTheme ReadTheme(GamePackAsset asset)
+    {
+        using var stream = OpenResource(asset); byte[] bytes = new byte[stream.Length]; stream.ReadExactly(bytes);
+        if (!string.Equals(Convert.ToHexStringLower(SHA256.HashData(bytes)), asset.Sha256, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("The theme changed after validation.");
+        return StudioTheme.Read(bytes);
     }
     private Guid ScriptId(string path) => new(SHA256.HashData(Encoding.UTF8.GetBytes(Manifest.Id + ":" + Manifest.Version + ":" + path)).AsSpan(0, 16));
     private LuaControllerScript Lua(GamePackAsset asset, ImmutableDictionary<string, double> tuning)

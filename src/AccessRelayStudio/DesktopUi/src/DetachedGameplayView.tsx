@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { desktop } from './api';
 import { GameplayPreview } from './components/GameplayPreview';
 import { Button, Icon, Notice } from './ui';
-import { applyTheme } from './theme';
+import { applyTheme, currentTheme } from './theme';
 
 export function DetachedGameplayView() {
   const [status, setStatus] = useState<any>({}), [error, setError] = useState(''), [busy, setBusy] = useState(false);
@@ -11,7 +11,7 @@ export function DetachedGameplayView() {
     const update = (value: any) => {
       if (!active) return;
       setStatus(value.vision?.status ?? value.vision ?? {});
-      if (value.theme === 'dark' || value.theme === 'light') applyTheme(value.theme);
+      if ((value.theme === 'dark' || value.theme === 'light') && value.theme !== currentTheme()) applyTheme(value.theme);
     };
     const unsubscribe = desktop.subscribe(message => {
       if (message.type === 'status') update(message.status);

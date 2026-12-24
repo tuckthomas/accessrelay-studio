@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -47,21 +47,23 @@ function replaceBlock(filePath, beginMarker, endMarker, replacement) {
   return { fullPath, current, updated };
 }
 
+const appBrushes = [
+  ['StudioBackground', 'canvas'],
+  ['StudioSurface', 'surface'],
+  ['StudioSurfaceRaised', 'surface-raised'],
+  ['StudioBorder', 'line'],
+  ['StudioInk', 'ink'],
+  ['StudioMuted', 'muted'],
+  ['StudioAccent', 'accent'],
+  ['StudioDanger', 'danger'],
+  ['StudioDangerBackground', 'danger-bg'],
+];
+
 function generateAppXamlBrushes() {
   const light = tokens.light;
   const dark = { ...tokens.light, ...tokens.dark };
+  const pairs = appBrushes;
   const brush = (key, hex, indent = '                    ') => `${indent}<SolidColorBrush x:Key="${key}" Color="${hex.toUpperCase()}"/>`;
-  const pairs = [
-    ['StudioBackground', 'canvas'],
-    ['StudioSurface', 'surface'],
-    ['StudioSurfaceRaised', 'surface-raised'],
-    ['StudioBorder', 'line'],
-    ['StudioInk', 'ink'],
-    ['StudioMuted', 'muted'],
-    ['StudioAccent', 'accent'],
-    ['StudioDanger', 'danger'],
-    ['StudioDangerBackground', 'danger-bg'],
-  ];
   return `            <ResourceDictionary.ThemeDictionaries>
                 <ResourceDictionary x:Key="Light">
 ${pairs.map(([k, v]) => brush(k, resolveHex(light, v))).join('\n')}
@@ -115,7 +117,73 @@ function generateDiagnosticCssVars() {
   return `:root{color-scheme:dark;${scaleKeys.map(k => `--${k}:${tokens.scales[k]}`).join(';')};${keys.map(k => `--${k}:${resolveHex(dark, k)}`).join(';')};}`;
 }
 
+// Shadows and layout stay Studio's own, so an installed theme can only change these colors.
+const themeColors = Object.keys(tokens.light).filter(name => !name.startsWith('shadow-') && name !== 'surface-elevated-shadow');
+function themeColor(value) {
+  if (value === 'transparent') return '#00000000';
+  const rgba = /^rgba\((\d+), (\d+), (\d+), ([\d.]+)\)$/.exec(value);
+  if (rgba) return '#' + [rgba[1], rgba[2], rgba[3], Math.round(rgba[4] * 255)].map(part => Number(part).toString(16).padStart(2, '0')).join('');
+  if (!/^(?:#[0-9a-f]{6}(?:[0-9a-f]{2})?|var\(--[a-z0-9-]+\))$/i.test(value)) throw new Error('Unsupported theme color: ' + value);
+  return value;
+}
+
+function generateThemeColorsCs() {
+  const map = (name, source) => `    internal static readonly FrozenDictionary<string, string> ${name} = new Dictionary<string, string>
+    {
+${themeColors.map(key => `        ["${key}"] = "${themeColor(source[key])}",`).join('\n')}
+    }.ToFrozenDictionary();`;
+  const pairs = (name, list) => `    internal static readonly (string, string)[] ${name} =
+    [
+${list.map(([first, second]) => `        ("${first}", "${second}"),`).join('\n')}
+    ];`;
+  return `// Generated from tools/ui/tokens.json. Run: node tools/ui/generate-tokens.mjs --write
+using System.Collections.Frozen;
+
+namespace AccessRelayStudio.Core;
+
+internal static class StudioThemeColors
+{
+${map('Light', tokens.light)}
+
+${map('Dark', { ...tokens.light, ...tokens.dark })}
+
+    // The first color must be readable on the second.
+${pairs('TextContrast', tokens.contrast.text)}
+
+    // The first color must stand out from the second.
+${pairs('BorderContrast', tokens.contrast.border)}
+
+    // Brushes in App.xaml and the color each one follows.
+${pairs('AppBrushes', appBrushes)}
+}
+`;
+}
+
+// The small pictures of the built-in themes in Settings.
+const previewColors = ['canvas', 'surface', 'surface-elevated', 'line', 'ink', 'muted', 'accent', 'nav-active', 'danger-bg', 'danger'];
+function generateBuiltInThemesTs() {
+  const pick = map => previewColors.map(key => `    '${key}': '${resolveHex(map, key)}',`).join('\n');
+  return `// Generated from tools/ui/tokens.json. Run: node tools/ui/generate-tokens.mjs --write
+export const builtInColors: Record<'light' | 'dark', Record<string, string>> = {
+  light: {
+${pick(tokens.light)}
+  },
+  dark: {
+${pick({ ...tokens.light, ...tokens.dark })}
+  },
+};
+`;
+}
+
 const outputs = [];
+
+function wholeFile(name, text) {
+  const fullPath = path.join(root, name);
+  const current = existsSync(fullPath) ? readFileSync(fullPath, 'utf8') : '';
+  outputs.push({ name, fullPath, current, updated: current.includes('\r\n') ? text.replace(/\n/g, '\r\n') : text });
+}
+wholeFile('src/AccessRelayStudio/Core/StudioThemeColors.cs', generateThemeColorsCs());
+wholeFile('src/AccessRelayStudio/DesktopUi/src/built-in-themes.ts', generateBuiltInThemesTs());
 
 const tokensCssPath = path.join(root, 'src/AccessRelayStudio/DesktopUi/src/tokens.css');
 const tokensCssCurrent = readFileSync(tokensCssPath, 'utf8');

@@ -1,5 +1,7 @@
 import { useState } from 'react';
+import { ThemePicture, UseThemeButton } from '../components/ThemePicture';
 import { getGameMeta } from '../games';
+import type { InstalledTheme } from '../theme';
 import { Badge, Button, EmptyState, Icon, MarketplaceCard, MarketplaceDetails, Notice, SectionHeader } from '../ui';
 
 type MarketplaceEntry = {
@@ -8,7 +10,7 @@ type MarketplaceEntry = {
   description: string;
   author: string;
   version: string;
-  kind: 'script' | 'plugin' | 'controller-profile' | 'training-plugin';
+  kind: 'script' | 'plugin' | 'controller-profile' | 'training-plugin' | 'theme';
   gameId?: string;
   installed: boolean;
   installedVersion?: string | null;
@@ -20,6 +22,7 @@ type MarketplaceEntry = {
 
 export function PluginsPage({
   marketplace,
+  themes = [],
   installedPlugins = [],
   gameDescriptors = [],
   controllerPacks = [],
@@ -29,6 +32,7 @@ export function PluginsPage({
   openControllerPacks,
   openMarketplace,
 }: {
+  themes?: InstalledTheme[];
   marketplace?: { entries?: MarketplaceEntry[] };
   installedPlugins?: { id: string; name?: string }[];
   gameDescriptors?: { id: string; packageId?: string; version?: string; coverUrl?: string | null }[];
@@ -42,7 +46,8 @@ export function PluginsPage({
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
 
-  const installedEntries: MarketplaceEntry[] = (marketplace?.entries ?? []).filter((entry: MarketplaceEntry) => entry.installed);
+  const catalogEntries = (marketplace?.entries ?? []).filter((entry: MarketplaceEntry) => entry.installed);
+  const installedEntries: MarketplaceEntry[] = catalogEntries.filter(entry => entry.kind !== 'theme');
   for (const descriptor of gameDescriptors) {
     const plugin = installedPlugins.find(item => item.id === descriptor.id);
     if (!plugin || !descriptor.packageId || !descriptor.version || installedEntries.some(entry => entry.id === descriptor.packageId)) continue;
@@ -129,12 +134,12 @@ export function PluginsPage({
     finally { setBusy(''); }
   }
 
-  const hasAny = gameGroups.length > 0 || generalEntries.length > 0 || standalonePacks.length > 0;
+  const hasAny = gameGroups.length > 0 || generalEntries.length > 0 || standalonePacks.length > 0 || themes.length > 0;
 
   return <div className="page-stack">
     <SectionHeader
       title="Add-ons"
-      description="Installed game add-ons, scripts, and controller packs."
+      description="Installed game add-ons, scripts, controller packs, and themes."
     />
 
     {error && <Notice tone="danger">{error}</Notice>}
@@ -204,6 +209,25 @@ export function PluginsPage({
                   actions={openControllerPacks && <Button variant="primary" onClick={openControllerPacks}>
                     <Icon name="gamepad" size={17} />Open in Controller</Button>} />
               ))}
+            </div>
+          </section>
+        )}
+
+        {themes.length > 0 && (
+          <section className="page-stack" aria-label="Installed themes">
+            <h2>Themes</h2>
+            <div className="marketplace-grid">
+              {themes.map(theme => {
+                const entry = catalogEntries.find(item => item.id === theme.id);
+                return <MarketplaceCard key={theme.id} title={theme.name} description={entry?.description || 'Installed on this PC'}
+                  cover={<ThemePicture colors={theme.colors} base={theme.base} />}
+                  badge={entry?.updateAvailable ? <Badge tone="warning">Update available</Badge> : undefined}
+                  meta={[entry?.author, `v${theme.version}`].filter(Boolean).join(' · ')}
+                  actions={<>
+                    <UseThemeButton theme={theme} />
+                    {entry?.updateAvailable && <Button onClick={openMarketplace}><Icon name="download" size={17} />Update in Marketplace</Button>}
+                  </>} />;
+              })}
             </div>
           </section>
         )}

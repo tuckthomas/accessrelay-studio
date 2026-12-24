@@ -2,10 +2,11 @@ import React from 'react';
 import ReactDOM from 'react-dom/client';
 import { App } from './App';
 import { workspaceModule } from './WorkspaceModule';
-import { initializeTheme } from './theme';
+import { followOtherWindows, initializeTheme } from './theme';
 import './styles.css';
 
 initializeTheme();
+followOtherWindows();
 const surfaceParam = new URLSearchParams(location.search).get('surface');
 const detached = surfaceParam === 'gameplay';
 const gallery = import.meta.env.DEV && surfaceParam === 'gallery';

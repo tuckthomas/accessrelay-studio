@@ -1257,6 +1257,24 @@ div.ui-toast-message { display: grid; justify-items: start; gap: var(--space-2);
 .voice-wave-playhead { position: absolute; top: 0; bottom: 0; border-left: 2px solid var(--navy); pointer-events: none; z-index: 1; }
 .voice-wave-ruler { display: flex; justify-content: space-between; font-size: var(--text-sm); color: var(--muted); margin-top: var(--space-2); }
 
+/* Themes. The picture sets its own colors, so it looks the same in every theme. */
+.theme-options { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: var(--space-4); }
+.ui-selectable-card.theme-option { flex-direction: column; gap: var(--space-3); padding: var(--space-3); }
+.theme-option-name { display: flex; align-items: center; justify-content: space-between; min-height: 20px; font-weight: var(--weight-semibold); }
+.theme-picture { display: flex; width: 100%; height: 100%; aspect-ratio: 16 / 9; overflow: hidden; background: var(--canvas); border: 1px solid var(--line); border-radius: var(--radius-sm); }
+.marketplace-card-cover .theme-picture { border: 0; border-radius: 0; }
+.theme-picture i { display: block; height: 6px; border-radius: var(--radius-pill); background: var(--muted); }
+.theme-picture-nav { display: flex; flex-direction: column; justify-content: center; gap: 8%; width: 26%; padding: 4%; border-right: 1px solid var(--line); }
+.theme-picture-nav i { height: 11%; border-radius: var(--radius-sm); background: var(--surface); }
+.theme-picture-nav i.active { background: var(--nav-active); }
+.theme-picture-page { display: flex; flex: 1; flex-direction: column; justify-content: center; gap: 8%; padding: 5%; }
+.theme-picture-page > .title { width: 45%; background: var(--ink); }
+.theme-picture-card { display: flex; flex-direction: column; justify-content: center; gap: 9%; height: 62%; padding: 6%; background: var(--surface-elevated); border: 1px solid var(--line); border-radius: var(--radius-sm); }
+.theme-picture-card .short { width: 60%; }
+.theme-picture-card > span { display: flex; gap: 6%; height: 26%; }
+.theme-picture-card .primary, .theme-picture-card .danger { height: 100%; width: 36%; border-radius: var(--radius-sm); background: var(--accent); }
+.theme-picture-card .danger { background: var(--danger-bg); border: 1px solid var(--danger); }
+
 /* Add-ons & Marketplace */
 .marketplace-filters { display: grid; grid-template-columns: minmax(0, 1fr) minmax(210px, 280px) minmax(160px, 210px); gap: var(--space-4); }
 .marketplace-filters.without-game { grid-template-columns: minmax(0, 1fr) minmax(210px, 280px); }
@@ -1339,6 +1357,7 @@ html[data-surface="gameplay"], html[data-surface="gameplay"] body, html[data-sur
 
 /* High contrast / forced colors */
 @media (forced-colors: active) {
+  .theme-picture { forced-color-adjust: none; }
   .switch-track, .switch-track::after { forced-color-adjust: none; }
   .switch input + .switch-track { border: 2px solid ButtonText; background: Canvas; }
   .switch input:not(:checked) + .switch-track::after { background: ButtonText; }

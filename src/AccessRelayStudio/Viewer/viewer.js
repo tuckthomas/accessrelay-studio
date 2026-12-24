@@ -94,6 +94,17 @@ function syncTheme() {
   dimGlow.set(palette.getPropertyValue("--accent").trim());
 }
 syncTheme();
+const themeColors = new Set();
+function applyThemeColors(colors) {
+  const { style } = document.documentElement;
+  for (const name of themeColors) style.removeProperty(name);
+  themeColors.clear();
+  for (const [name, value] of Object.entries(colors ?? {})) {
+    if (!/^[a-z-]+$/.test(name) || !/^#(?:[0-9a-f]{6}|[0-9a-f]{8})$/i.test(value)) continue;
+    style.setProperty("--" + name, value);
+    themeColors.add("--" + name);
+  }
+}
 const poseRotation = new Quaternion();
 const poseEuler = new Euler(0, 0, 0, "YXZ");
 const screenDirection = new Vector3();
@@ -217,6 +228,7 @@ function onHostMessage(data) {
     return;
   if (data.type === "theme" && (data.theme === "light" || data.theme === "dark")) {
     document.documentElement.dataset.theme = data.theme;
+    applyThemeColors(data.colors);
     syncTheme();
   } else if (data.type === "bindings" && data.bindings && typeof data.bindings === "object") {
     bindings = Object.fromEntries(controlNames

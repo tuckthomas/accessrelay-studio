@@ -30,6 +30,7 @@
 ## Add-ons and integrations
 
 - [Marketplace](extensions/marketplace.md)
+- [Themes](extensions/themes.md)
 - [Installed game implementations](extensions/installed-game-plugins.md)
 - [Game pack API](extensions/game-packs.md)
 - [Live predictor SDK](extensions/live-predictor-sdk.md)

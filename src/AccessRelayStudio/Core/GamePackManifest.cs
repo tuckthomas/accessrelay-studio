@@ -2,7 +2,7 @@ using System.Collections.Immutable;
 
 namespace AccessRelayStudio.Core;
 
-public enum GamePackAssetKind { Lua, Model, VisionManifest, Runtime, Ui, Workflow, CaptureModel, Data }
+public enum GamePackAssetKind { Lua, Model, VisionManifest, Runtime, Ui, Workflow, CaptureModel, Data, Theme }
 public enum GamePackTuningKind { Range, Choice }
 public sealed record GamePackAsset(string Path, GamePackAssetKind Kind, long Bytes, string Sha256);
 public sealed record GamePackRuntime(string Assembly, string Factory, string UiEntry, string TrainingEntry, string ModelDirectory, int ContractVersion = 1, string AuditEntry = "", string ExperimentsEntry = "");
@@ -69,6 +69,7 @@ public sealed record GamePackManifest
     public ImmutableArray<GamePackBinding> Bindings { get; init; } = [];
     public ImmutableArray<GamePackTuning> Tuning { get; init; } = [];
     public ImmutableArray<GamePackPreset> Presets { get; init; } = [];
+    internal bool IsTheme => !Assets.IsDefault && Assets.Any(asset => asset?.Kind == GamePackAssetKind.Theme);
     internal static bool Identifier(string? value, int maximum) => !string.IsNullOrWhiteSpace(value) && value.Length <= maximum
         && value[0] is >= 'a' and <= 'z' or >= '0' and <= '9'
         && value.All(c => c is >= 'a' and <= 'z' or >= '0' and <= '9' or '-' or '_' or '.');
@@ -104,6 +105,7 @@ public sealed record GamePackManifest
                 GamePackAssetKind.Lua => ("scripts/", ".lua", 128L * 1024),
                 GamePackAssetKind.Model => ("models/", ".onnx", 128L * 1024 * 1024),
                 GamePackAssetKind.VisionManifest => ("models/", ".json", 256L * 1024),
+                GamePackAssetKind.Theme when SchemaVersion == 1 => ("theme/", ".json", 32L * 1024),
                 GamePackAssetKind.Runtime when SchemaVersion == 2 => ("runtime/", ".dll", 16L * 1024 * 1024),
                 GamePackAssetKind.Ui when SchemaVersion == 2 => ("ui/", ".js", 1024L * 1024),
                 GamePackAssetKind.Workflow when SchemaVersion == 2 => ("training/", ".py", 1024L * 1024),
@@ -124,6 +126,9 @@ public sealed record GamePackManifest
             || Assets.Count(asset => asset.Kind == GamePackAssetKind.CaptureModel) > 8
             || (VisionAdapter == "none" && Assets.Any(asset => asset.Kind is GamePackAssetKind.Model or GamePackAssetKind.VisionManifest or GamePackAssetKind.CaptureModel)))
             throw new InvalidDataException("Game pack exceeds resource limits or supplies models without a vision adapter.");
+        if (IsTheme && (Assets.Length != 1 || Assets[0].Path != StudioTheme.AssetPath || GameId.Length != 0 || VisionAdapter != "none"
+            || !Bindings.IsDefaultOrEmpty || !Tuning.IsDefaultOrEmpty || !Presets.IsDefaultOrEmpty))
+            throw new InvalidDataException("A theme can only contain its colors, in " + StudioTheme.AssetPath + ".");
         if (Runtime is { } runtime && (runtime.ContractVersion < 1 || !Text(runtime.Factory, 240)
             || runtime.Factory.Split('.').Any(part => part.Length == 0 || !part.All(c => char.IsAsciiLetterOrDigit(c) || c == '_'))
             || !Assets.Any(a => a.Kind == GamePackAssetKind.Runtime && a.Path == runtime.Assembly)))

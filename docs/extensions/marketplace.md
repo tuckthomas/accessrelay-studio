@@ -5,7 +5,7 @@ owns listings, versioned implementation packages, game source, capture models,
 training workflows and licenses. Studio owns browsing, type/game filters, download
 integrity checks, installation and the generic plugin host.
 
-Controller scripts and profiles use schema/API 1. Actual .NET/UI/training extensions
+Controller scripts, profiles and [themes](themes.md) use schema/API 1. Actual .NET/UI/training extensions
 use [schema/API 2](installed-game-plugins.md), with checked implementation resources
 and trusted-code metadata. A training plugin becomes selectable in Model Training
 after its implementation installs and loads. Gameplay window and training folder

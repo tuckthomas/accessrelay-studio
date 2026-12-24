@@ -97,6 +97,7 @@ describe('Studio UI guardrails', () => {
   it('restricts inline style={{}} to the dynamic geometry allowlist', () => {
     const allowed = new Set([
       'components/GameplayPreview.tsx',
+      'components/ThemePicture.tsx',
       'pages/GameAddonPage.tsx',
       'pages/MarketplacePage.tsx',
       'pages/controller/InputResponse.tsx',
@@ -158,29 +159,10 @@ describe('Studio UI guardrails', () => {
     const tokensCss = readFileSync(join(srcRoot, 'tokens.css'), 'utf8');
     const { light, dark } = parseTokenBlocks(tokensCss);
 
-    const textPairs: [string, string][] = [
-      ['--ink', '--canvas'],
-      ['--ink', '--surface'],
-      ['--ink', '--surface-raised'],
-      ['--muted', '--canvas'],
-      ['--muted', '--surface'],
-      ['--on-accent', '--accent'],
-      ['--button-secondary-text', '--button-secondary-bg'],
-      ['--button-subtle-text', '--surface'],
-      ['--button-disabled-text', '--button-disabled-bg'],
-      ['--state-off-text', '--state-off-bg'],
-      ['--nav-active-text', '--nav-active'],
-      ['--success', '--success-bg'],
-      ['--warning', '--warning-bg'],
-      ['--danger', '--danger-bg'],
-      ['--notice-ink', '--notice-bg'],
-    ];
-
-    const borderPairs: [string, string][] = [
-      ['--line-strong', '--surface'],
-      ['--line-strong', '--canvas'],
-      ['--button-disabled-border', '--surface'],
-    ];
+    // Installed themes must pass the same pairs. See StudioTheme.cs.
+    const { contrast } = JSON.parse(readFileSync(join(studioRoot, 'tools/ui/tokens.json'), 'utf8'));
+    const names = (pairs: [string, string][]) => pairs.map(([first, second]) => ['--' + first, '--' + second] as const);
+    const textPairs = names(contrast.text), borderPairs = names(contrast.border);
 
     for (const [themeName, vars] of [['light', light], ['dark', dark]] as const) {
       for (const [fg, bg] of textPairs) {

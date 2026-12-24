@@ -8,7 +8,7 @@ import type { GameAddonDescriptor } from './pages/GameAddonPage';
 import { getGameMeta } from './games';
 import { AnnouncementContext, LiveAnnouncements, useStatusAnnouncements } from './announcements';
 import { useNarration } from './narration';
-import { currentTheme, initializeTheme, saveTheme, type Theme } from './theme';
+import { initializeTheme, refreshThemes, saveTheme, useTheme } from './theme';
 import { SwitchNavigation } from './SwitchNavigation';
 import { GamePluginProvider } from './game-plugins/registry';
 import { workspaceModule } from './WorkspaceModule';
@@ -68,13 +68,11 @@ export function App() {
     media.addEventListener('change', update);
     return () => media.removeEventListener('change', update);
   }, []);
-  const [theme, setTheme] = useState<Theme>(currentTheme);
+  const { mode: theme, custom: customTheme } = useTheme();
   useEffect(() => {
-    const imported = () => { initializeTheme(); setTheme(currentTheme()); };
-    window.addEventListener('accessrelay.theme-imported', imported);
-    return () => window.removeEventListener('accessrelay.theme-imported', imported);
+    window.addEventListener('accessrelay.theme-imported', initializeTheme);
+    return () => window.removeEventListener('accessrelay.theme-imported', initializeTheme);
   }, []);
-  useEffect(() => { void desktop.command('app.themeSet', { theme }).catch(() => {}); }, [theme]);
   const [page, setPage] = useState<Page>('dashboard');
   const [openingError, setOpeningError] = useState('');
   const [openingAttempt, retryOpening] = useState(0);
@@ -87,6 +85,13 @@ export function App() {
   const [launchingPlayer, setLaunchingPlayer] = useState(false);
   const [state, setState] = useState<StudioState | null>(null);
   const loaded = state !== null;
+  const themes = state?.themes;
+  const themeKey = customTheme && `${customTheme.id}@${customTheme.version}`;
+  // The host needs the installed add-ons before it can find a theme's colors, so it is asked again once they load.
+  useEffect(() => {
+    void desktop.command('app.themeSet', customTheme ? { theme, id: customTheme.id } : { theme }).catch(() => {});
+  }, [theme, themeKey, !!customTheme && loaded]);
+  useEffect(() => { if (themes) refreshThemes(themes); }, [themes]);
   useEffect(() => {
     if (!loaded) return;
     let id = requestAnimationFrame(() => {
@@ -126,7 +131,8 @@ export function App() {
     preloadPage(next);
     if (hasUnsavedChanges()) setPendingPage({ page: next }); else setPage(next);
   }, [page]);
-  const [marketplaceCategory, setMarketplaceCategory] = useState<'all' | 'voice-models'>('all');
+  const [marketplaceCategory, setMarketplaceCategory] = useState<'all' | 'voice-models' | 'theme'>('all');
+  const openThemes = () => { setMarketplaceCategory('theme'); navigate('marketplace'); };
   const openModels = () => { setMarketplaceCategory('voice-models'); navigate('marketplace'); };
   useEffect(() => { if (page !== 'marketplace') setMarketplaceCategory('all'); }, [page]);
   useEffect(() => {
@@ -429,7 +435,7 @@ export function App() {
           </Button>
           <NotificationCenter notifications={notifications} openSettings={() => { setSettingsTab('general'); navigate('settings'); }} />
           <Button variant="ghost" className="icon-button theme-toggle"
-            onClick={() => { const next = theme === 'light' ? 'dark' : 'light'; saveTheme(next); setTheme(next); }}
+            onClick={() => saveTheme(theme === 'light' ? 'dark' : 'light')}
             aria-label={theme === 'light' ? 'Switch to dark mode' : 'Switch to light mode'}
             title={theme === 'light' ? 'Switch to dark mode' : 'Switch to light mode'}>
             <Icon name={theme === 'light' ? 'moon' : 'sun'} size={18} />
@@ -468,6 +474,7 @@ export function App() {
         {page === 'library' && <LibraryPage key={String(account?.signedIn)} command={visionCommand} pcCommand={pcLibraryCommand} openCapture={() => navigate('vision')} />}
         {page === 'plugins' && <PluginsPage
           marketplace={state.marketplace || {}}
+          themes={themes}
           installedPlugins={state.vision?.plugins || []}
           gameDescriptors={state.gamePlugins || []}
           controllerPacks={state.controller?.gamePacks || []}
@@ -479,7 +486,7 @@ export function App() {
           }}
           openControllerPacks={() => navigate('controller')}
           openMarketplace={() => navigate('marketplace')} />}
-        {page === 'marketplace' && <MarketplacePage state={state.marketplace || {}} installedPlugins={state.vision?.plugins || []} gameDescriptors={state.gamePlugins || []} command={marketplaceCommand}
+        {page === 'marketplace' && <MarketplacePage state={state.marketplace || {}} installedPlugins={state.vision?.plugins || []} gameDescriptors={state.gamePlugins || []} command={marketplaceCommand} themes={themes}
           initialCategory={marketplaceCategory} modelCommand={modelCommand} openVoice={() => navigate('voice')}
           openGameAddon={addon => openPluginTab(addon)}
           openTraining={async pluginId => {
@@ -495,8 +502,8 @@ export function App() {
             if (state.vision?.selectedPluginId !== pluginId) await visionCommand('pluginSelect', { id: pluginId });
             navigate('training');
           }} />}
-        {page === 'settings' && <SettingsPage state={{ ...state.settings, studioUpdate: state.studioUpdate, narrationStatus: status.narration, version: state.version, notifications: notifications.state, controller: state.controller }}
-          status={controllerStatus} command={appCommand} tab={settingsTab} onTab={setSettingsTab} openCapture={() => navigate('vision')}
+        {page === 'settings' && <SettingsPage state={{ ...state.settings, studioUpdate: state.studioUpdate, narrationStatus: status.narration, version: state.version, notifications: notifications.state, controller: state.controller, themes }}
+          status={controllerStatus} command={appCommand} tab={settingsTab} onTab={setSettingsTab} openCapture={() => navigate('vision')} openThemes={openThemes}
           openSwitchNavigation={() => setNavigationRequest(value => value + 1)} />}
         </>}
       </div></main>

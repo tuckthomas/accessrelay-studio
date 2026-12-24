@@ -71,6 +71,7 @@ public sealed partial class DesktopWindow : Window
     private bool _started, _initializing, _ready, _closing, _allowClose, _clientVisible = true;
     private bool _hasUnsavedChanges, _discardClose, _active;
     private string _page = "dashboard", _startupError = "", _theme = "light";
+    private StudioTheme? _themeColors;
     private long _snapshotAt;
     private string? _lastHomeStatus;
     private string _preparedPage = "dashboard";
@@ -741,7 +742,9 @@ public sealed partial class DesktopWindow : Window
             case "app.themeSet":
                 string theme = args.Text("theme");
                 if (theme is not ("light" or "dark")) throw new InvalidDataException("Choose light or dark mode.");
-                ApplyTheme(theme); return null;
+                // Add-ons can still be loading. The interface asks again when they are ready.
+                ApplyTheme(theme, _controller?.Themes.FirstOrDefault(item => item.Id == args.Text("id") && item.Base == theme)?.Theme);
+                return null;
             case "app.xboxColorConversionSet":
                 bool forceCpu = args.GetProperty("forceCpu").GetBoolean();
                 _preferences.SaveXboxCpuConversion(forceCpu);
@@ -840,21 +843,18 @@ public sealed partial class DesktopWindow : Window
         })) Volatile.Write(ref _notificationsQueued, 0);
     }
 
-    private void ApplyTheme(string theme)
+    private void ApplyTheme(string theme, StudioTheme? colors = null)
     {
-        _theme = theme; _gameplayWindow?.SetTheme(theme);
+        _theme = theme; _themeColors = colors; _gameplayWindow?.SetTheme(theme, colors);
+        DesktopThemes.ApplyBrushes(theme, colors);
         bool dark = theme == "dark";
         DesktopRoot.RequestedTheme = dark ? ElementTheme.Dark : ElementTheme.Light;
         var title = AppWindow.TitleBar;
         title.ButtonBackgroundColor = title.ButtonInactiveBackgroundColor = Colors.Transparent;
-        title.ButtonForegroundColor = title.ForegroundColor = dark
-            ? ColorHelper.FromArgb(255, 237, 243, 248) : ColorHelper.FromArgb(255, 33, 52, 65);
-        title.ButtonHoverBackgroundColor = dark
-            ? ColorHelper.FromArgb(255, 43, 59, 72) : ColorHelper.FromArgb(255, 224, 232, 236);
-        title.ButtonPressedBackgroundColor = dark
-            ? ColorHelper.FromArgb(255, 51, 68, 81) : ColorHelper.FromArgb(255, 204, 214, 221);
-        title.ButtonInactiveForegroundColor = title.InactiveForegroundColor = dark
-            ? ColorHelper.FromArgb(255, 179, 190, 200) : ColorHelper.FromArgb(255, 80, 97, 106);
+        title.ButtonForegroundColor = title.ForegroundColor = DesktopThemes.Color(theme, colors, "ink");
+        title.ButtonHoverBackgroundColor = DesktopThemes.Color(theme, colors, "hover");
+        title.ButtonPressedBackgroundColor = DesktopThemes.Color(theme, colors, dark ? "neutral-bg" : "line");
+        title.ButtonInactiveForegroundColor = title.InactiveForegroundColor = DesktopThemes.Color(theme, colors, "muted");
     }
 
     private object Snapshot(bool full = false)
@@ -862,7 +862,7 @@ public sealed partial class DesktopWindow : Window
         if (!full && _preparedPage == "dashboard") return new
         {
             addOnUpdates = _marketplace?.UpdateSummary(), studioUpdate = _studioUpdates?.State(),
-            version = BuildInfo.Version, preparedPage = "dashboard",
+            version = BuildInfo.Version, preparedPage = "dashboard", themes = _controller!.Themes,
             controller = _controller!.HomeState(), voice = _voice!.GetState(), vision = _vision!.HomeState(),
             settings = new { nativeHome = _nativeHome is not null, startupError = _startupError, resourceMonitoringEnabled = _resourceMonitoringEnabled,
                 narration = _narration.Snapshot(),
@@ -872,7 +872,7 @@ public sealed partial class DesktopWindow : Window
         return new
         {
             addOnUpdates = _marketplace?.UpdateSummary(), studioUpdate = _studioUpdates?.State(),
-            version = BuildInfo.Version, preparedPage = _preparedPage,
+            version = BuildInfo.Version, preparedPage = _preparedPage, themes = _controller!.Themes,
             controller = _controller!.GetState(), vision = _vision!.GetState(), voice = _voice!.GetState(), marketplace = _marketplace!.GetState(), gamePlugins = _gamePlugins!.Presentations,
             settings = new { xboxCpuConversion = _vision!.XboxCpuConversion, driverAvailable = VirtualMicDriver.IsAvailable, buildFolder = AppContext.BaseDirectory, appDirectory = AppContext.BaseDirectory,
                 narration = _narration.Snapshot(),
@@ -1024,7 +1024,7 @@ public sealed partial class DesktopWindow : Window
             UpdatePresentation(); PublishSnapshot();
         };
         UpdatePresentation();
-        try { await window.OpenAsync(_web.Environment, _theme); }
+        try { await window.OpenAsync(_web.Environment, _theme, _themeColors); }
         catch { if (ReferenceEquals(_gameplayWindow, window)) window.Close(); throw; }
     }
 
