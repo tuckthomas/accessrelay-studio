@@ -120,7 +120,7 @@ export function LuaEditor({ state, status, command, initialId }: PageProps & { i
           {error && <Notice tone="danger">{error}</Notice>}
           {message && <Notice tone="success">{message}</Notice>}
           <div className="editor-actions">
-            <Button variant="ghost" className="icon-button" title="Delete script" aria-label="Delete script" disabled={!original} onClick={() => setDeleting(true)}>
+            <Button variant="danger" className="icon-button" title="Delete script" aria-label="Delete script" disabled={!original} onClick={() => setDeleting(true)}>
               <Icon name="trash" size={18} />
             </Button>
             <Button disabled={!original || dirty} onClick={() => void command('luaExport', { id: draft.id }).catch(e => setError(String(e)))}>

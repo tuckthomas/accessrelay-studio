@@ -208,7 +208,7 @@ export function LibraryPage({ command, pcCommand, openCapture }: {
       {pc?.folders.length ? pc.folders.map(folder => <div key={folder.path} className="library-folder">
         <div><strong>{folder.path}</strong>
           <p className="subtle">{!folder.available ? 'Folder not found. Check that its drive is connected.' : folder.games === 1 ? '1 game' : `${folder.games} games`}</p></div>
-        <Button disabled={!!pcBusy} aria-label={`Remove ${folder.path}`} onClick={() => void changePc('folderRemove', { path: folder.path })}>Remove</Button>
+        <Button variant="danger" disabled={!!pcBusy} aria-label={`Remove ${folder.path}`} onClick={() => void changePc('folderRemove', { path: folder.path })}>Remove</Button>
       </div>) : <p className="subtle">No folders added yet.</p>}
     </Modal>
     <ConfirmDialog open={replacing !== null} title={`Start ${replacing?.game.name ?? 'this game'}?`} confirmLabel="Start game"

@@ -104,7 +104,7 @@ export function VoiceRecordingsModal({ open, onClose, onSaved, dataset, audioSou
           <div className="voice-dataset-heading">
             <h3>Recordings</h3>
             <div className="voice-library-actions">
-              <Button variant="ghost" disabled={blocked} onClick={() => void run('datasetClear')}>Remove all</Button>
+              <Button variant="danger" disabled={blocked} onClick={() => void run('datasetClear')}>Remove all</Button>
               <Button busy={busy === 'datasetAdd'} disabled={blocked} onClick={() => void run('datasetAdd')}><Icon name="plus" size={17} />Add recordings</Button>
             </div>
           </div>
@@ -113,7 +113,7 @@ export function VoiceRecordingsModal({ open, onClose, onSaved, dataset, audioSou
               <Icon name="audio" size={18} />
               <span className="voice-dataset-name">{recording.name}</span>
               <span className="muted">{speechTime(recording.durationMs)}</span>
-              <Button variant="ghost" aria-label={'Remove ' + recording.name} disabled={blocked} onClick={() => void run('datasetRemove', { id: recording.id })}>
+              <Button variant="danger" aria-label={'Remove ' + recording.name} disabled={blocked} onClick={() => void run('datasetRemove', { id: recording.id })}>
                 <Icon name="x" size={16} />
               </Button>
             </li>)}

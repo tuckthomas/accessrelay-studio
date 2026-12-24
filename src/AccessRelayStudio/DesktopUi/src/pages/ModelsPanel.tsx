@@ -197,7 +197,7 @@ export function ModelsPanel({ command, openVoice, query: filter = '', full = tru
               onClick={() => void run('install', { id: model.id })}><Icon name="download" size={17} />Install</Button>}
             {model.testable && <Button disabled={busy} aria-label={'Test speed of ' + model.name} onClick={() => void run('test', { id: model.id })}>
               <Icon name="gauge" size={17} />Test speed</Button>}
-            {model.removable && <Button disabled={busy} aria-label={'Remove ' + model.name} onClick={() => setRemoving(model)}>
+            {model.removable && <Button variant="danger" disabled={busy} aria-label={'Remove ' + model.name} onClick={() => setRemoving(model)}>
               <Icon name="trash" size={17} />Remove</Button>}
           </>} />)}
       </div>}

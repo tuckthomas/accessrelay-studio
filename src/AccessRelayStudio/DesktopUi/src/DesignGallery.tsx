@@ -217,7 +217,7 @@ export function DesignGallery() {
                 description="Games, add-ons, scripts, controller packs and voice models all use this card."
                 meta="Live voice · 327 MB · MIT" source={{ open: () => {} }}
                 status={<StatusText tone="success">Needs about 0.7 GB of your 12 GB of video memory.</StatusText>}
-                actions={<Button><Icon name="trash" size={17} />Remove</Button>} />
+                actions={<Button variant="danger"><Icon name="trash" size={17} />Remove</Button>} />
               <MarketplaceCard title="Card with several packages" cover={<div className="game-cover-fallback" />}
                 actions={<Button variant="primary"><Icon name="play" size={17} />Open</Button>}>
                 <MarketplaceDetails title="First package" description="Each package has its own details." meta="v1.0.0" source={{ open: () => {} }} />

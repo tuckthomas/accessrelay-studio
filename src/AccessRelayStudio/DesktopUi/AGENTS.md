@@ -22,6 +22,7 @@
   `NavItem` is the same key: the open page is navy, pressed in and lit.
   Bare icon buttons, workspace tabs and inline links stay flat.
 - Button semantics:
+  - Remove and delete buttons use `danger`. Dismissing a message or closing something does not.
   - `primary` / `secondary` / `ghost` / `danger` / `dismiss` express action priority only.
   - Start/stop and on/off controls use `active` with the actual current state: navy Off,
     green On. Never pass `active` to `Stop`, `Mute`, or `Revoke`.
