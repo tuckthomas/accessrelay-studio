@@ -24,6 +24,7 @@ internal sealed class DesktopModelService(Func<bool> voiceBusy, Action changed, 
     private readonly Dictionary<(string Site, string Id), InstalledAudioModel> _offered = [];
     private readonly Dictionary<(string Site, string Repository), ModelDetails> _details = [];
     private readonly SemaphoreSlim _detailSlots = new(6);
+    private ModelHubClient? _client;
     private CancellationTokenSource? _search, _jobStop;
     private PcHardware? _hardware;
     private DateTime _hardwareAt;
@@ -49,7 +50,8 @@ internal sealed class DesktopModelService(Func<bool> voiceBusy, Action changed, 
     }
 
     internal bool Busy => _job?.Running == true;
-    private ModelHubClient Client => new(_http);
+    // Kept, because it remembers the files it has already checked.
+    private ModelHubClient Client => _client ??= new(_http);
 
     internal async Task<object?> InvokeAsync(string action, JsonElement args)
     {
@@ -112,6 +114,7 @@ internal sealed class DesktopModelService(Func<bool> voiceBusy, Action changed, 
         return new
         {
             hardware = new { pc.GpuName, pc.GpuBytes, pc.MemoryBytes, pc.FreeDiskBytes, pc.HasVulkan },
+            families = AudioModelCatalog.GgufFamilies.Select(family => family.Name).ToArray(),
             models = listed.Concat(packages.Select(package => PackageItem(package, pc))).Concat(community).ToArray(),
             job = _job is { } job ? new { job.Id, job.Name, job.Stage, bytes = Interlocked.Read(ref job.Bytes), total = Interlocked.Read(ref job.Total), job.Running, job.Error } : null
         };
@@ -183,17 +186,16 @@ internal sealed class DesktopModelService(Func<bool> voiceBusy, Action changed, 
             found.Model, found.Truncated,
             files = found.Files.Select(item =>
             {
-                if (AudioModelCatalog.Family(item.Family) is not { Purpose: AudioModelCatalog.LiveVoice })
-                    return (object)new { id = item.File.Path, name = item.File.Name, file = item.File.Path, item.File.Bytes, runnable = false };
                 // The same file as a built-in listing keeps that listing's name and id.
                 var listing = AudioModelCatalog.Listings.FirstOrDefault(entry => entry.File.Sha256 == item.File.Sha256);
                 var model = new InstalledAudioModel(1, listing?.Id ?? InstalledAudioModels.IdFor(item.File),
-                    listing?.Name ?? Path.GetFileNameWithoutExtension(item.File.Name), item.Family!, listing?.License ?? found.Model.License, item.File);
+                    listing?.Name ?? Path.GetFileNameWithoutExtension(item.File.Name), item.Family, listing?.License ?? found.Model.License, item.File);
                 _offered[(site.Id, model.Id)] = model;
-                bool has = installed.Any(entry => entry.Id == model.Id) || listing is not null && ScriptInstalled(listing);
+                bool has = installed.Any(entry => entry.Id == model.Id) || listing is not null && ScriptInstalled(listing)
+                    || model.Family == AudioModelCatalog.MusicRemoval && File.Exists(MusicRemovalPath);
                 return new
                 {
-                    model.Id, model.Name, file = item.File.Path, item.File.Bytes, runnable = true, installed = has,
+                    model.Id, model.Name, file = item.File.Path, item.File.Bytes, installed = has,
                     fit = ModelHardware.Rate(AudioModelCatalog.Family(model.Family)!, item.File.Bytes, _installed.HasEngine, has, pc)
                 };
             }).ToArray()

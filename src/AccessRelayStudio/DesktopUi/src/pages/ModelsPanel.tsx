@@ -14,10 +14,10 @@ type Model = {
 type Job = { id: string; name: string; stage: 'engine' | 'model' | 'setup' | 'test'; bytes: number; total: number; running: boolean; error?: string | null };
 type State = {
   hardware: { gpuName?: string | null; gpuBytes: number; memoryBytes: number; freeDiskBytes: number };
-  models: Model[]; job?: Job | null;
+  families: string[]; models: Model[]; job?: Job | null;
 };
-type HubModel = { id: string; downloads: number; license: string; gated: boolean; mayRun: boolean };
-type HubFile = { id: string; name: string; file: string; bytes: number; runnable: boolean; installed?: boolean; fit?: Fit };
+type HubModel = { id: string; downloads: number; license: string; gated: boolean; support: { state: 'yes' | 'no' | 'unknown'; reason: string } };
+type HubFile = { id: string; name: string; file: string; bytes: number; installed: boolean; fit: Fit };
 type Issue = { path: string; level: 'unsafe' | 'suspicious' | 'caution' };
 type Details = { id: string; description?: string | null; scan: { state: 'done' | 'unfinished' | 'none' | 'failed'; issues: Issue[] } };
 type HubFiles = { model: HubModel; files: HubFile[]; truncated: boolean };
@@ -26,6 +26,7 @@ const PAGE = 30;
 const sites: Record<SiteId, string> = { huggingface: 'Hugging Face', modelscope: 'ModelScope' };
 const siteName = (site: SiteId = 'huggingface') => sites[site] ?? 'its website';
 const tones = { good: 'success', tight: 'warning', no: 'danger' } as const;
+const supportOrder = { yes: 0, unknown: 1, no: 2 };
 const scanWords = { unsafe: 'unsafe', suspicious: 'suspicious', caution: 'needing caution' };
 const fileName = (path: string) => path.split('/').pop()!;
 
@@ -155,8 +156,9 @@ export function ModelsPanel({ command, openVoice, query: filter = '', full = tru
   const models = (state?.models ?? []).filter(model => (!full || !suitable || model.installed || model.fit.level === 'good')
     && ['voice model', model.name, model.summary ?? '', model.purpose].join(' ').toLowerCase().includes(filter.trim().toLowerCase()));
   useEffect(() => { onMatches?.(models.length); }, [models.length]);
-  // Likely matches first. Both sites already sort by downloads.
-  const found = (results?.results ?? []).filter(model => model.mayRun || !runnableOnly).sort((a, b) => Number(b.mayRun) - Number(a.mayRun));
+  // What Studio can run comes first. Both sites already sort by downloads.
+  const found = (results?.results ?? []).filter(model => model.support.state === 'yes' || !runnableOnly)
+    .sort((a, b) => supportOrder[a.support.state] - supportOrder[b.support.state]);
 
   return <>
     {error && <Notice tone="danger">{error}</Notice>}
@@ -210,9 +212,9 @@ export function ModelsPanel({ command, openVoice, query: filter = '', full = tru
       <div className="model-heading">
         <div>
           <h2>Find more voice models</h2>
-          <p className="subtle">Studio can run voice models in the MeanVC2 and MioCodec families. Others are listed so you can look at them.</p>
+          <p className="subtle">Studio reads each model’s files to see if it can run them.{state?.families.length ? ` It supports these families: ${state.families.join(', ')}.` : ''}</p>
         </div>
-        <label className="check-row"><Checkbox checked={runnableOnly} onChange={event => setRunnableOnly(event.target.checked)} />Only models that may work</label>
+        <label className="check-row"><Checkbox checked={runnableOnly} onChange={event => setRunnableOnly(event.target.checked)} />Only models Studio can run</label>
       </div>
       <form className="model-search" onSubmit={event => { event.preventDefault(); void search(); }}>
         <Field label="Website">
@@ -238,22 +240,22 @@ export function ModelsPanel({ command, openVoice, query: filter = '', full = tru
           meta={`${model.downloads.toLocaleString()} downloads · ${license(model.license)}`}
           source={{ label: `Source of ${model.id} on ${siteName(site)}`, open: () => source(model.id, site) }}
           status={<>
-            <StatusText tone={model.mayRun ? 'success' : 'muted'}>{model.gated ? `Needs a ${siteName(site)} account`
-              : model.mayRun ? 'May work with Studio' : 'Studio can’t run this yet'}</StatusText>
+            <StatusText tone={model.support.state === 'yes' ? 'success' : 'muted'}>{model.support.state === 'yes' ? 'Studio can run this.'
+              : model.support.state === 'no' ? `Studio can’t run this. ${model.support.reason}` : model.support.reason}</StatusText>
             <ScanStatus details={about(site, model.id)} site={site} />
           </>}
-          actions={model.mayRun && <Button aria-label={'Check files in ' + model.id} onClick={() => void openFiles(model)}>
-            <Icon name="list" size={17} />Check files</Button>} />)}
+          actions={model.support.state !== 'no' && <Button aria-label={'See files in ' + model.id} onClick={() => void openFiles(model)}>
+            <Icon name="list" size={17} />See files</Button>} />)}
       </div>}
       {!found.length && !searchError && (searching ? <p className="subtle">Searching {siteName(site)}…</p> : results &&
-        <EmptyState icon="search" title="No matching models" description={runnableOnly ? 'Include models that Studio can’t run yet, or change the search.' : 'Change the search or model type.'} />)}
+        <EmptyState icon="search" title="No matching models" description={runnableOnly ? 'Include models that Studio can’t run, or change the search.' : 'Change the search or model type.'} />)}
       {results?.more && <div className="row"><Button busy={searching} onClick={() => void search(Math.min(96, results.results.length + PAGE))}>Show more</Button></div>}
     </section>}
 
     <Modal open={!!open} onClose={closeFiles} title={open?.id ?? ''} wide
       description={open ? `Uploaded to ${siteName(site)} by ${open.id.split('/')[0]}. AccessRelay hasn’t checked this upload. ${license(open.license)}.` : undefined}
       footer={<Button onClick={closeFiles}>Close</Button>}>
-      {filesError ? <Notice tone="danger">{filesError}</Notice> : !files ? <p>Checking which files Studio can run…</p>
+      {filesError ? <Notice tone="danger">{filesError}</Notice> : !files ? <p>Finding the files that Studio can run…</p>
         : !files.files.length ? <p>This upload has no files that Studio can run.</p>
           : <ul className="model-results">
             {files.files.map(file => {
@@ -262,12 +264,12 @@ export function ModelsPanel({ command, openVoice, query: filter = '', full = tru
                 <div>
                   <h3>{file.name}</h3>
                   <p className="subtle">{file.file} · {size(file.bytes)}</p>
-                  <StatusText tone={file.fit ? tones[file.fit.level] : 'muted'}>{file.fit?.reason ?? 'Studio can’t run this file.'}</StatusText>
+                  <StatusText tone={tones[file.fit.level]}>{file.fit.reason}</StatusText>
                   <ScanStatus details={about(site, open?.id)} file={file.file} site={site} />
                 </div>
-                {file.runnable && (installed ? <Badge tone="success">Installed</Badge>
-                  : <Button variant="primary" disabled={busy || file.fit?.level === 'no'} aria-label={'Install ' + file.name}
-                    onClick={() => installFile(file)}><Icon name="download" size={17} />Install</Button>)}
+                {installed ? <Badge tone="success">Installed</Badge>
+                  : <Button variant="primary" disabled={busy || file.fit.level === 'no'} aria-label={'Install ' + file.name}
+                    onClick={() => installFile(file)}><Icon name="download" size={17} />Install</Button>}
               </li>;
             })}
           </ul>}

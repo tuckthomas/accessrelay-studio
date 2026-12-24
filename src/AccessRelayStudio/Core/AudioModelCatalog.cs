@@ -13,6 +13,7 @@ internal sealed record AudioModelFile(string Repository, string Revision, string
 }
 
 /// <summary>A model family that Studio has code to run.</summary>
+/// <param name="Id">For voice engine models, the exact family name that audio.cpp writes inside its GGUF files.</param>
 internal sealed record AudioModelFamily(string Id, string Name, string Purpose, bool NeedsGpu, int OutputPrimeMilliseconds, string Description);
 
 internal sealed record AudioModelListing(string Id, string Name, string Family, string Summary, string License, AudioModelFile File,
@@ -24,6 +25,7 @@ internal static class AudioModelCatalog
     internal const string LiveVoice = "Live voice", ClipCleanup = "Clip cleanup";
     internal const string MusicRemoval = "mrx";
 
+    /// <summary>The one list of what Studio can run. Search results, file checks and installs all follow it, so add a family here once its host can run it.</summary>
     internal static readonly AudioModelFamily[] Families =
     [
         new("meanvc2", "MeanVC2", LiveVoice, NeedsGpu: false, OutputPrimeMilliseconds: 200,
@@ -60,10 +62,9 @@ internal static class AudioModelCatalog
 
     internal static AudioModelFamily? Family(string? id) => Families.FirstOrDefault(family => family.Id == id);
 
-    /// <summary>Whether a repository's file names suggest a model Studio can run. Opening its file list checks each file.</summary>
-    internal static bool MayRun(IEnumerable<string> files) => files.Any(NamesRunnableFamily);
-    internal static bool NamesRunnableFamily(string path) => path.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase)
-        && Families.Any(family => family.Id != MusicRemoval && path.Contains(family.Id, StringComparison.OrdinalIgnoreCase));
+    /// <summary>The families whose GGUF files Studio can run. Music removal uses one fixed file instead.</summary>
+    internal static IEnumerable<AudioModelFamily> GgufFamilies => Families.Where(family => family.Id != MusicRemoval);
+    internal static bool Runs(string? family) => GgufFamilies.Any(item => item.Id == family);
 }
 
 /// <summary>The shared native engine for voice models, published by the audio.cpp project.</summary>
@@ -122,10 +123,15 @@ internal static class ModelHardware
         : FormattableString.Invariant($"{Math.Max(0, bytes) / (1024d * 1024):0} MB");
 }
 
+/// <param name="Family">The audio.cpp model family, or null when the file was made for another program.</param>
+internal sealed record GgufModel(string? Family);
+
 /// <summary>Reads only the leading metadata of a GGUF file, from bytes that may stop at any point.</summary>
 internal static class GgufHeader
 {
     private const string FamilyKey = "audiocpp.model_spec.family";
+
+    internal static GgufModel Read(ReadOnlySpan<byte> data) => new(Family(data));
 
     /// <summary>The audio.cpp model family, or null for other formats and unreadable files.</summary>
     internal static string? Family(ReadOnlySpan<byte> data)

@@ -43,9 +43,11 @@ internal static class AudioModelVerification
             {
                 var found = await client.SearchAsync(site, id, "", 30, default);
                 Require(found.Length > 0, $"{site.Name} returned no models for {id}");
-                Console.WriteLine($"{site.Name}, {id}: {found.Length} models, first {found[0].Id}, {found.Count(model => model.MayRun)} may run");
+                Console.WriteLine($"{site.Name}, {id}: {found.Length} models, first {found[0].Id}, {found.Count(model => model.Support.State == "yes")} can run");
+                foreach (var model in found) Console.WriteLine($"  {model.Id}: {model.Support.State} {model.Support.Reason}");
+                Require(found.Count(model => model.Support.State == "unknown") <= 3, $"{site.Name} left too many {id} models unchecked.");
             }
-            Require((await client.SearchAsync(site, "voice", "", 30, default)).Any(model => model.MayRun), $"{site.Name} listed no voice model that may run.");
+            Require((await client.SearchAsync(site, "voice", "", 30, default)).Any(model => model.Support.State == "yes"), $"{site.Name} listed no voice model that Studio can run.");
             // Both sites carry the collection that Studio's own list uses.
             foreach (var group in AudioModelCatalog.Listings.Where(item => item.Family != AudioModelCatalog.MusicRemoval).GroupBy(item => item.File.Repository))
             {
@@ -158,6 +160,7 @@ internal static class AudioModelVerification
     private static async Task SearchAndFiles()
     {
         byte[] runnable = Gguf("meanvc2", 500), other = Gguf("something", 500);
+        bool failing = false;
         string Lfs(string path, byte[] data) => JsonSerializer.Serialize(new { type = "file", path, size = data.Length, lfs = new { oid = Hash(data), size = data.Length } });
         string info = $$$"""{"id":"maker/voices","sha":"{{{Commit}}}","downloads":12,"likes":3,"gated":false,"pipeline_tag":"voice-conversion","tags":["audio","license:mit"],"siblings":[{"rfilename":"sub/meanvc2-a.gguf"},{"rfilename":"sub/meanvc2-b.gguf"},{"rfilename":"readme.md"}]}""";
         using var hub = new Hub(request =>
@@ -167,15 +170,27 @@ internal static class AudioModelVerification
             if (url.EndsWith("api/models/maker/voices")) return Json(info);
             if (url.EndsWith("/tree/" + Commit + "/sub")) return Json("[" + Lfs("sub/meanvc2-a.gguf", runnable) + "," + Lfs("sub/meanvc2-b.gguf", other) + "]");
             if (url.Contains("huggingface.co/maker/voices/resolve/")) return Redirect("https://cdn.hf.co/" + (url.EndsWith("a.gguf") ? "a" : "b"));
-            return Bytes(request, url.EndsWith("/a") ? runnable : other);
+            return failing ? new(HttpStatusCode.BadGateway) : Bytes(request, url.EndsWith("/a") ? runnable : other);
         });
         var client = new ModelHubClient(hub.Http);
         var found = await client.SearchAsync(ModelSite.HuggingFace, "voice", "my & voice", 30, default);
-        Require(found is [{ Id: "maker/voices", Downloads: 12, License: "mit", MayRun: true, Gated: false }], "Search results were misread.");
+        Require(found is [{ Id: "maker/voices", Downloads: 12, License: "mit", Support.State: "yes", Gated: false }], "Search results were misread.");
         Require(hub.Requests[0].Contains("search=my%20%26%20voice") && hub.Requests[0].Contains("filter=voice-conversion"), "The search was not escaped.");
         var files = await client.FilesAsync(ModelSite.HuggingFace, "maker/voices", default);
-        Require(files.Files.Length == 2 && files.Files.Single(item => item.File.Path.EndsWith("a.gguf")).Family == "meanvc2"
-            && files.Files.Single(item => item.File.Path.EndsWith("b.gguf")).Family == "something", "Model files were not checked.");
+        Require(files is { Model.Support.State: "yes", Files: [{ Family: "meanvc2", File.Path: "sub/meanvc2-a.gguf" }] }, "Model files were not checked.");
+        // The contents decide, whatever the names say.
+        async Task<ModelSupport> Support(string names, ModelHubClient asked)
+        {
+            info = $$$"""{"id":"maker/voices","sha":"{{{Commit}}}","gated":false,"siblings":[{{{string.Join(",", names.Split(' ').Select(name => $"{{\"rfilename\":\"{name}\"}}"))}}}]}""";
+            return (await asked.SearchAsync(ModelSite.HuggingFace, "voice", "", 30, default)).Single().Support;
+        }
+        Require((await Support("plain-a.gguf", client)).State == "yes", "A runnable model without a known name was missed.");
+        Require(await Support("meanvc2-b.gguf", client) is { State: "no", Reason: "Studio doesn’t support the something model family yet." }, "A file name was trusted.");
+        Require(await Support("meanvc2.safetensors config.json", client) is { State: "no" } plain && plain.Reason.Contains("Safetensors"), "The file format was not explained.");
+        int before = hub.Requests.Count;
+        Require((await Support("plain-a.gguf", client)).State == "yes" && hub.Requests.Count == before + 1, "A checked file was read again.");
+        failing = true;
+        Require((await Support("meanvc2-a.gguf", new(hub.Http))).State == "unknown", "An unread file was given an answer.");
         await ThrowsAsync(() => client.SearchAsync(ModelSite.HuggingFace, "unknown", "", 30, default));
         await ThrowsAsync(() => client.FilesAsync(ModelSite.HuggingFace, "../x", default));
     }
@@ -190,6 +205,7 @@ internal static class AudioModelVerification
             string url = request.RequestUri!.AbsoluteUri;
             if (url.Contains("openapi/v1/models?")) return Json($$$"""{"success":true,"data":{"total_count":3,"models":[{{{Model("maker/voices", "\"library:gguf\"")}}},{{{Model("maker/weights", "\"library:pytorch\"")}}},{"bad":1}]}}""");
             if (url.Contains("openapi/v1/models/")) return Json("{\"data\":" + Model(url.EndsWith("maker/voices") ? "maker/voices" : AudioModelCatalog.Conversions, "") + "}");
+            if (url.Contains("maker/weights/repo/files?")) return Json("{\"Code\":200,\"Data\":{\"Files\":[{\"Path\":\"model.pt\",\"Size\":5}]}}");
             if (url.Contains("/repo/files?")) return Json(JsonSerializer.Serialize(new { Code = 200, Data = new { Files = new object[] {
                 new { Path = "sub", Size = 0, Sha256 = "", Revision = "", Type = "tree" },
                 new { Path = "sub/meanvc2 a.gguf", Size = runnable.Length, Sha256 = Hash(runnable), Revision = url.Contains("&Root=sub") ? later : "", Type = "blob" },
@@ -198,14 +214,15 @@ internal static class AudioModelVerification
         });
         var client = new ModelHubClient(hub.Http);
         var found = await client.SearchAsync(ModelSite.ModelScope, "voice", "", 30, default);
-        Require(found.Select(model => (model.Id, model.MayRun)).SequenceEqual([(AudioModelCatalog.Conversions, true), ("maker/voices", true), ("maker/weights", false)]),
+        Require(found.Select(model => (model.Id, model.Support.State)).SequenceEqual([(AudioModelCatalog.Conversions, "yes"), ("maker/voices", "yes"), ("maker/weights", "no")]),
             "ModelScope search results were misread.");
-        Require(!hub.Requests.Any(url => url.Contains("maker/weights")), "Looked for GGUF files in an upload without any.");
+        Require(found[2].Support.Reason.Contains("PyTorch"), "The ModelScope file format was not explained.");
         found = await client.SearchAsync(ModelSite.ModelScope, "voice", "my & voice", 30, default);
         Require(found.Length == 2 && hub.Requests.Any(url => url.EndsWith("&search=my%20%26%20voice") && !url.Contains("filter.")), "A typed ModelScope search was wrong.");
         var files = await client.FilesAsync(ModelSite.ModelScope, "maker/voices", default);
-        Require(files.Files is [{ Family: "meanvc2", File: { Site: AudioModelFile.ModelScope } file }] && file.Revision == later && file.Bytes == runnable.Length, "ModelScope files were misread.");
-        Require(hub.Requests.Contains($"https://modelscope.cn/api/v1/models/maker/voices/repo?Revision={later}&FilePath=sub%2Fmeanvc2%20a.gguf"), "The ModelScope file address is wrong.");
+        var file = files.Files.Single().File;
+        Require(files.Files[0].Family == "meanvc2" && file.Site == AudioModelFile.ModelScope && file.Revision == later && file.Bytes == runnable.Length, "ModelScope files were misread.");
+        Require(ModelHubClient.FileUrl(file) == $"https://modelscope.cn/api/v1/models/maker/voices/repo?Revision={later}&FilePath=sub%2Fmeanvc2%20a.gguf", "The ModelScope file address is wrong.");
         // An address on the other site is refused.
         using var stray = new Hub(_ => Redirect("https://cdn.hf.co/x"));
         await ThrowsAsync(() => new ModelHubClient(stray.Http).FilesAsync(ModelSite.ModelScope, "maker/voices", default));

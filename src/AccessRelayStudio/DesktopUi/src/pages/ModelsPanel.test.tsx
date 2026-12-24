@@ -6,15 +6,15 @@ import { ModelsPanel } from './ModelsPanel';
 const good = { level: 'good', reason: 'Fits this GPU.' };
 const model = { id: 'small', name: 'Small voice', summary: 'A voice model.', purpose: 'Live voice', license: 'MIT', repository: 'maker/small', file: 'small.gguf',
   bytes: 342_368_032, installed: false, removable: false, testable: false, fit: good, speed: null };
-const loaded = { hardware: { gpuName: 'Test GPU', gpuBytes: 8 * 2 ** 30, memoryBytes: 16 * 2 ** 30, freeDiskBytes: 100 * 2 ** 30 }, job: null, models: [
+const loaded = { hardware: { gpuName: 'Test GPU', gpuBytes: 8 * 2 ** 30, memoryBytes: 16 * 2 ** 30, freeDiskBytes: 100 * 2 ** 30 }, families: ['MeanVC2', 'New family'], job: null, models: [
   model, { ...model, id: 'large', name: 'Large voice', fit: { level: 'no', reason: 'Needs about 12 GB of video memory.' } },
   { ...model, id: 'ready', name: 'Ready voice', installed: true, removable: true, testable: true }] };
 const results = { more: false, results: [
-  { id: 'other/tts', downloads: 9000, license: '', gated: false, mayRun: false },
-  { id: 'maker/meanvc2', downloads: 12, license: 'apache-2.0', gated: false, mayRun: true }] };
+  { id: 'other/tts', downloads: 9000, license: '', gated: false, support: { state: 'no', reason: 'Its files are in Safetensors format.' } },
+  { id: 'maker/meanvc2', downloads: 12, license: 'apache-2.0', gated: false, support: { state: 'yes', reason: '' } }] };
 const files = { model: results.results[1], truncated: false, files: [
-  { id: 'shared-1', name: 'shared', file: 'a/shared.gguf', bytes: 1e8, runnable: true, installed: false, fit: good },
-  { id: 'a/x.gguf', name: 'x.gguf', file: 'a/x.gguf', bytes: 1e8, runnable: false }] };
+  { id: 'shared-1', name: 'shared', file: 'a/shared.gguf', bytes: 1e8, installed: false, fit: good },
+  { id: 'shared-2', name: 'x', file: 'a/x.gguf', bytes: 1e8, installed: false, fit: good }] };
 const host = (answers: Record<string, any> = {}) => vi.fn(async (action: string, _args?: any) => {
   const answer = action in answers ? answers[action] : action === 'search' ? results : action === 'files' ? files
     : action === 'details' ? { details: _args.repositories.map((id: string) => ({ id, description: 'About ' + id, scan: { state: 'done', issues: [] } })) } : loaded;
@@ -54,19 +54,20 @@ it('follows a download, allows cancelling and stops asking when it ends', async 
   expect(command.mock.calls.length).toBe(count);
 });
 
-it('separates models Studio may run and installs only a checked file', async () => {
+it('says which models Studio can run, and why not, without opening them', async () => {
   const command = host();
   render(<ModelsPanel command={command} />);
   await screen.findByRole('heading', { name: 'maker/meanvc2' });
   const found = within(screen.getByRole('region', { name: 'Find more voice models' }));
   expect(found.getAllByRole('heading', { level: 3 }).map(item => item.textContent)).toEqual(['maker/meanvc2', 'other/tts']);
-  expect(screen.getByText('Studio can’t run this yet')).toBeTruthy();
-  expect(screen.queryByRole('button', { name: 'Check files in other/tts' })).toBeNull();
-  fireEvent.click(screen.getByRole('button', { name: 'Check files in maker/meanvc2' }));
+  expect(screen.getByText('Studio can run this.')).toBeTruthy();
+  expect(screen.getByText('Studio can’t run this. Its files are in Safetensors format.')).toBeTruthy();
+  expect(screen.getByText(/MeanVC2, New family/)).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'See files in other/tts' })).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'See files in maker/meanvc2' }));
   const dialog = within(await screen.findByRole('dialog', { hidden: true }));
-  await dialog.findByText('Studio can’t run this file.');
-  expect(dialog.getByText(/AccessRelay hasn’t checked this upload/)).toBeTruthy();
-  fireEvent.click(dialog.getByRole('button', { name: 'Install shared', hidden: true }));
+  expect(await dialog.findByText(/AccessRelay hasn’t checked this upload/)).toBeTruthy();
+  fireEvent.click(await dialog.findByRole('button', { name: 'Install shared', hidden: true }));
   await waitFor(() => expect(command).toHaveBeenCalledWith('install', { site: 'huggingface', id: 'shared-1' }));
 });
 
@@ -122,7 +123,7 @@ it('searches, checks and installs from ModelScope once it is chosen', async () =
   expect(screen.getByRole('searchbox', { name: 'Search ModelScope' })).toBeTruthy();
   fireEvent.click(await screen.findByRole('button', { name: 'Source of other/tts on ModelScope' }));
   expect(command).toHaveBeenCalledWith('sourceOpen', { site: 'modelscope', repository: 'other/tts' });
-  fireEvent.click(screen.getByRole('button', { name: 'Check files in maker/meanvc2' }));
+  fireEvent.click(screen.getByRole('button', { name: 'See files in maker/meanvc2' }));
   expect(command).toHaveBeenCalledWith('files', { site: 'modelscope', repository: 'maker/meanvc2' });
   const dialog = within(await screen.findByRole('dialog', { hidden: true }));
   fireEvent.click(await dialog.findByRole('button', { name: 'Install shared', hidden: true }));
@@ -142,11 +143,11 @@ it('describes uploads and never shows a missing scan as a clean one', async () =
   expect(screen.getByText('Studio couldn’t get a scan result.')).toBeTruthy();
   expect(screen.queryByText(/found no problems/)).toBeNull();
 
-  fireEvent.click(screen.getByRole('button', { name: 'Check files in maker/meanvc2' }));
+  fireEvent.click(screen.getByRole('button', { name: 'See files in maker/meanvc2' }));
   const dialog = within(await screen.findByRole('dialog', { name: 'maker/meanvc2', hidden: true }));
   await dialog.findByText('Warning: Hugging Face’s scan marked this file as unsafe.');
   expect(dialog.getByText('Hugging Face’s scan found no problems in this file.')).toBeTruthy();
-  fireEvent.click(dialog.getByRole('button', { name: 'Install shared', hidden: true }));
+  fireEvent.click(await dialog.findByRole('button', { name: 'Install shared', hidden: true }));
   expect(command).not.toHaveBeenCalledWith('install', expect.anything());
   fireEvent.click(await screen.findByRole('button', { name: 'Install anyway', hidden: true }));
   await waitFor(() => expect(command).toHaveBeenCalledWith('install', { site: 'huggingface', id: 'shared-1' }));

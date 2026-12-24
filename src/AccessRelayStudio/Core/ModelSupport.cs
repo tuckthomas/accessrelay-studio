@@ -1,0 +1,130 @@
+using System.Net.Http;
+using System.Net.Http.Headers;
+using System.Text.RegularExpressions;
+
+namespace AccessRelayStudio.Core;
+
+/// <summary>Whether Studio can run an upload, decided from the contents of its files.</summary>
+/// <param name="State">"yes", "no", or "unknown" when the files couldn't be read.</param>
+/// <param name="Reason">A sentence for people, which is empty for "yes".</param>
+internal sealed record ModelSupport(string State, string Reason)
+{
+    internal static readonly ModelSupport Yes = new("yes", "");
+    internal static readonly ModelSupport Unknown = new("unknown", "Studio couldn’t check this model’s files.");
+    internal static ModelSupport No(string reason) => new("no", reason);
+
+    private static readonly (string Name, string[] Endings)[] Formats =
+    [
+        ("ONNX", [".onnx"]), ("Safetensors", [".safetensors"]), ("PyTorch", [".pth", ".pt", ".ckpt", ".bin"]), ("NeMo", [".nemo"])
+    ];
+
+    internal static bool IsGguf(string path) => path.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>The answer for an upload without GGUF files, which its file names are enough to give.</summary>
+    internal static ModelSupport WithoutGguf(IReadOnlyCollection<string> files)
+    {
+        string? format = Formats.FirstOrDefault(item => files.Any(file => item.Endings.Any(ending => file.EndsWith(ending, StringComparison.OrdinalIgnoreCase)))).Name;
+        return No(format is null ? "It has no model files that Studio recognizes." : $"Its files are in {format} format. Studio needs GGUF files made for audio.cpp.");
+    }
+
+    internal static ModelSupport FromHeaders(IReadOnlyCollection<GgufModel?> headers, bool complete)
+    {
+        if (headers.Any(header => AudioModelCatalog.Runs(header?.Family))) return Yes;
+        if (!complete || headers.Count == 0) return Unknown;
+        // These names come from the file, so show only plain ones.
+        var families = headers.Select(header => header?.Family).OfType<string>().Where(name => name.All(letter => char.IsAsciiLetterOrDigit(letter) || letter is '-' or '_' or '.')).Distinct().ToArray();
+        return No(families.Length switch
+        {
+            0 => "Its GGUF files weren’t made for audio.cpp, the engine that Studio uses.",
+            1 => $"Studio doesn’t support the {families[0]} model family yet.",
+            _ => $"Studio doesn’t support its model families yet: {string.Join(", ", families.Take(3))}{(families.Length > 3 ? " and others" : "")}."
+        });
+    }
+}
+
+internal sealed partial class ModelHubClient
+{
+    private const int MaxSearchProbes = 24, MaxProbes = 120;
+    private static readonly TimeSpan SearchCheckLimit = TimeSpan.FromSeconds(15);
+
+    private readonly SemaphoreSlim _headerSlots = new(8);
+    // An address with a commit, or a SHA-256, always means the same contents.
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, GgufModel?> _headers = new();
+
+    /// <summary>One file whose header to read. The key names its exact contents.</summary>
+    private sealed record Probe(string Path, string Key, Func<string> Url);
+
+    [GeneratedRegex(@"([-_.](i?q\d\w*|bf16|fp?16|fp?32|int8|int4|\d{5}-of-\d{5}))+\z", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)] private static partial Regex Precision();
+
+    /// <summary>Files that differ only in precision hold the same model, so one of them can answer for the rest.</summary>
+    private static string Variant(string path) => Precision().Replace(path[..^".gguf".Length], "").ToLowerInvariant();
+
+    private static string Folder(string path) => path.Contains('/') ? path[..path.LastIndexOf('/')] : "";
+
+    /// <summary>One file for each model, with likely names first. The order only saves time. The header decides.</summary>
+    private static List<Probe> Representatives(IEnumerable<Probe> files) =>
+        [.. files.GroupBy(file => Variant(file.Path)).Select(group => group.First())
+            .OrderByDescending(file => AudioModelCatalog.Families.Any(family => file.Path.Contains(family.Id, StringComparison.OrdinalIgnoreCase)))];
+
+    private async Task<HubModel> CheckSupportAsync(ModelSite site, HubModel model, IReadOnlyCollection<string> names, IEnumerable<Probe> gguf, bool complete, CancellationToken cancellation)
+    {
+        if (model.Gated) return model with { Support = ModelSupport.No($"Needs a {site.Name} account, which Studio doesn’t support yet.") };
+        if (AudioModelCatalog.Listings.Any(listing => listing.File.Repository == model.Id && names.Contains(listing.File.Path))) return model with { Support = ModelSupport.Yes };
+        var probes = Representatives(gguf);
+        if (probes.Count == 0) return model with { Support = complete ? ModelSupport.WithoutGguf(names) : ModelSupport.Unknown };
+        if (probes.Count > MaxSearchProbes) { complete = false; probes.RemoveRange(MaxSearchProbes, probes.Count - MaxSearchProbes); }
+        var headers = new List<GgufModel?>();
+        foreach (var batch in probes.Chunk(4))
+        {
+            var results = await Task.WhenAll(batch.Select(async probe =>
+            {
+                try { return (Read: true, Header: await HeaderAsync(site, probe, cancellation).ConfigureAwait(false)); }
+                catch (Exception error) when (error is HttpRequestException or InvalidDataException or IOException or OperationCanceledException) { return (false, null); }
+            })).ConfigureAwait(false);
+            complete &= results.All(result => result.Read);
+            headers.AddRange(results.Where(result => result.Read).Select(result => result.Header));
+            if (cancellation.IsCancellationRequested || headers.Any(header => AudioModelCatalog.Runs(header?.Family))) break;
+        }
+        return model with { Support = ModelSupport.FromHeaders(headers, complete && !cancellation.IsCancellationRequested) };
+    }
+
+    /// <summary>Answers for every search result within a time limit, so one slow upload can't hold up the list.</summary>
+    private static async Task<HubModel[]> CheckAllAsync(IEnumerable<Func<CancellationToken, Task<HubModel>>> checks, CancellationToken cancellation)
+    {
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+        limit.CancelAfter(SearchCheckLimit);
+        var models = await Task.WhenAll(checks.Select(check => check(limit.Token))).ConfigureAwait(false);
+        cancellation.ThrowIfCancellationRequested();
+        return models;
+    }
+
+    /// <summary>The files whose model Studio has code to run.</summary>
+    private async Task<(HashSet<string> Paths, bool Truncated)> RunnableAsync(ModelSite site, IReadOnlyCollection<Probe> files, CancellationToken cancellation)
+    {
+        var probes = Representatives(files);
+        bool truncated = probes.Count > MaxProbes;
+        var headers = await Task.WhenAll(probes.Take(MaxProbes).Select(async probe =>
+            (Variant: Variant(probe.Path), Runs: AudioModelCatalog.Runs((await HeaderAsync(site, probe, cancellation).ConfigureAwait(false))?.Family)))).ConfigureAwait(false);
+        var variants = headers.Where(item => item.Runs).Select(item => item.Variant).ToHashSet();
+        return (files.Select(file => file.Path).Where(path => variants.Contains(Variant(path))).ToHashSet(), truncated);
+    }
+
+    private async Task<GgufModel?> HeaderAsync(ModelSite site, Probe probe, CancellationToken cancellation)
+    {
+        if (_headers.TryGetValue(probe.Key, out var known)) return known;
+        await _headerSlots.WaitAsync(cancellation).ConfigureAwait(false);
+        try
+        {
+            using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+            limit.CancelAfter(TimeSpan.FromSeconds(30));
+            using var response = await SendAsync(site, probe.Url(), new RangeHeaderValue(0, HeaderBytes - 1), limit.Token).ConfigureAwait(false);
+            await using var body = await response.Content.ReadAsStreamAsync(limit.Token).ConfigureAwait(false);
+            var data = new byte[HeaderBytes];
+            int count = await body.ReadAtLeastAsync(data, data.Length, throwOnEndOfStream: false, limit.Token).ConfigureAwait(false);
+            return _headers[probe.Key] = GgufHeader.Read(data.AsSpan(0, count));
+        }
+        catch (OperationCanceledException) when (!cancellation.IsCancellationRequested)
+        { throw new HttpRequestException($"{site.Name} took too long to answer. Try again."); }
+        finally { _headerSlots.Release(); }
+    }
+}

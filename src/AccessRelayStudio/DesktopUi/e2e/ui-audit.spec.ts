@@ -498,7 +498,7 @@ test('audits the voice models category at desktop and narrow widths', async ({ p
       await page.getByRole('heading', { name: 'Example voice (4-bit)' }).waitFor();
       if (process.env.MODEL_SHOTS) await page.screenshot({ path: `${process.env.MODEL_SHOTS}/all-${theme}-${width}.png`, fullPage: true });
       await page.getByRole('button', { name: 'Find more voice models' }).click();
-      await page.getByRole('button', { name: 'Check files in example/meanvc2-voices' }).waitFor();
+      await page.getByRole('button', { name: 'See files in example/meanvc2-voices' }).waitFor();
       await waitPageReady(page);
       await auditCurrentView(page, `${theme}:Marketplace:voice-models:${width}`);
       if (process.env.MODEL_SHOTS) await page.screenshot({ path: `${process.env.MODEL_SHOTS}/${theme}-${width}.png`, fullPage: true });
@@ -508,7 +508,7 @@ test('audits the voice models category at desktop and narrow widths', async ({ p
   await expect(page.getByRole('meter')).toBeVisible();
   if (process.env.MODEL_SHOTS) await page.screenshot({ path: `${process.env.MODEL_SHOTS}/download.png` });
   await expect(page.getByRole('button', { name: 'Test speed of Example voice (4-bit)' })).toBeEnabled({ timeout: 10000 });
-  await page.getByRole('button', { name: 'Check files in example/meanvc2-voices' }).click();
+  await page.getByRole('button', { name: 'See files in example/meanvc2-voices' }).click();
   await expect(page.getByRole('dialog').getByRole('button', { name: 'Install meanvc2-shared' })).toBeEnabled();
   if (process.env.MODEL_SHOTS) await page.screenshot({ path: `${process.env.MODEL_SHOTS}/files.png` });
 });

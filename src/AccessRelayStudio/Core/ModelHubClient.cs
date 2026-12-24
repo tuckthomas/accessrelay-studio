@@ -8,8 +8,8 @@ using System.Text.RegularExpressions;
 
 namespace AccessRelayStudio.Core;
 
-internal sealed record HubModel(string Id, string Revision, long Downloads, long Likes, string License, string? Task, bool Gated, bool MayRun);
-internal sealed record HubFile(AudioModelFile File, string? Family);
+internal sealed record HubModel(string Id, string Revision, long Downloads, long Likes, string License, string? Task, bool Gated, ModelSupport Support);
+internal sealed record HubFile(AudioModelFile File, string Family);
 internal sealed record HubFiles(HubModel Model, HubFile[] Files, bool Truncated);
 
 /// <summary>A public site that Studio can find and download models from.</summary>
@@ -57,7 +57,9 @@ internal sealed partial class ModelHubClient(HttpClient http)
             + (text.Length == 0 ? "" : "&search=" + Uri.EscapeDataString(text));
         using var json = await ReadJsonAsync(site, url, cancellation).ConfigureAwait(false);
         if (json.RootElement.ValueKind != JsonValueKind.Array) throw new InvalidDataException("Hugging Face returned an unexpected answer.");
-        return [.. json.RootElement.EnumerateArray().Select(ReadModel).OfType<HubModel>()];
+        var found = json.RootElement.EnumerateArray().Select(item => (Model: ReadModel(item), Names: FileNames(item).ToArray())).Where(item => item.Model is not null).ToArray();
+        return await CheckAllAsync(found.Select(item => (Func<CancellationToken, Task<HubModel>>)(token =>
+            CheckSupportAsync(site, item.Model!, item.Names, item.Names.Where(ModelSupport.IsGguf).Select(name => HuggingFaceProbe(item.Model!, name)), true, token))), cancellation).ConfigureAwait(false);
     }
 
     internal async Task<HubFiles> FilesAsync(ModelSite site, string repository, CancellationToken cancellation)
@@ -66,15 +68,15 @@ internal sealed partial class ModelHubClient(HttpClient http)
         if (site == ModelSite.ModelScope) return await ModelScopeFilesAsync(repository, cancellation).ConfigureAwait(false);
         using var info = await ReadJsonAsync(site, $"{site.Home}api/models/{repository}", cancellation).ConfigureAwait(false);
         var model = ReadModel(info.RootElement) ?? throw new InvalidDataException("Hugging Face returned an unexpected answer.");
-        var names = FileNames(info.RootElement).Where(name => name.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase)).ToArray();
-        if (model.Gated || names.Length == 0) return new(model, [], false);
+        if (model.Gated) return new(model, [], false);
+        string[] names = [.. FileNames(info.RootElement)];
+        var listed = AudioModelCatalog.Listings.Where(listing => listing.File.Repository == repository).Select(listing => listing.File.Path).ToHashSet();
+        var (paths, truncated) = await RunnableAsync(site, [.. names.Where(ModelSupport.IsGguf).Select(name => HuggingFaceProbe(model, name))], cancellation).ConfigureAwait(false);
+        paths.UnionWith(names.Where(listed.Contains));
 
-        // Ask only for the folders that can hold a runnable file. Some repositories list thousands of others.
-        var likely = names.Where(AudioModelCatalog.NamesRunnableFamily).ToArray();
-        if (likely.Length == 0) likely = names;
+        // Only the folders that hold a runnable file. Some repositories list thousands of others.
         var candidates = new List<AudioModelFile>();
-        bool truncated = false;
-        foreach (string folder in likely.Select(name => name.Contains('/') ? name[..name.LastIndexOf('/')] : "").Distinct())
+        foreach (string folder in paths.Select(Folder).Distinct())
         {
             if (candidates.Count >= MaxChecked) { truncated = true; break; }
             string path = folder.Length == 0 ? "" : "/" + EscapePath(folder);
@@ -83,38 +85,34 @@ internal sealed partial class ModelHubClient(HttpClient http)
             foreach (var item in tree.RootElement.EnumerateArray())
             {
                 string name = Text(item, "path");
-                if (!likely.Contains(name) || !item.TryGetProperty("lfs", out var lfs) || lfs.ValueKind != JsonValueKind.Object) continue;
+                if (!paths.Contains(name) || !item.TryGetProperty("lfs", out var lfs) || lfs.ValueKind != JsonValueKind.Object) continue;
                 string digest = Text(lfs, "oid");
                 long bytes = Number(lfs, "size");
                 if (Digest().IsMatch(digest) && bytes > 0) candidates.Add(new(repository, model.Revision, name, bytes, digest));
             }
         }
-        return await CheckAsync(model, candidates, truncated, cancellation).ConfigureAwait(false);
+        return await CheckAsync(site, model, candidates, truncated, cancellation).ConfigureAwait(false);
     }
 
-    /// <summary>Reads the start of each file to learn which model family it holds.</summary>
-    private async Task<HubFiles> CheckAsync(HubModel model, List<AudioModelFile> candidates, bool truncated, CancellationToken cancellation)
+    private static Probe HuggingFaceProbe(HubModel model, string name)
+    {
+        string Url() => FileUrl(new(model.Id, model.Revision, name, 0, ""));
+        return new(name, $"{model.Id}/{model.Revision}/{name}", Url);
+    }
+
+    /// <summary>Reads the start of every file to offer, so that each one is known to hold a model Studio can run.</summary>
+    private async Task<HubFiles> CheckAsync(ModelSite site, HubModel model, List<AudioModelFile> candidates, bool truncated, CancellationToken cancellation)
     {
         if (candidates.Count > MaxChecked) { truncated = true; candidates.RemoveRange(MaxChecked, candidates.Count - MaxChecked); }
-        using var slots = new SemaphoreSlim(6);
         var files = await Task.WhenAll(candidates.Select(async file =>
         {
-            await slots.WaitAsync(cancellation).ConfigureAwait(false);
-            try { return new HubFile(file, await FamilyAsync(file, cancellation).ConfigureAwait(false)); }
-            finally { slots.Release(); }
+            // Studio's own list already fixes what these contents are.
+            if (AudioModelCatalog.Listings.FirstOrDefault(listing => listing.File.Sha256 == file.Sha256) is { } listed) return new HubFile(file, listed.Family);
+            var header = await HeaderAsync(site, new(file.Path, file.Sha256, () => FileUrl(file)), cancellation).ConfigureAwait(false);
+            return new HubFile(file, header?.Family ?? "");
         })).ConfigureAwait(false);
-        return new(model, files, truncated);
-    }
-
-    private async Task<string?> FamilyAsync(AudioModelFile file, CancellationToken cancellation)
-    {
-        using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
-        limit.CancelAfter(TimeSpan.FromSeconds(30));
-        using var response = await SendAsync(ModelSite.Find(file.Site), FileUrl(file), new RangeHeaderValue(0, HeaderBytes - 1), limit.Token).ConfigureAwait(false);
-        await using var body = await response.Content.ReadAsStreamAsync(limit.Token).ConfigureAwait(false);
-        var data = new byte[HeaderBytes];
-        int count = await body.ReadAtLeastAsync(data, data.Length, throwOnEndOfStream: false, limit.Token).ConfigureAwait(false);
-        return GgufHeader.Family(data.AsSpan(0, count));
+        files = [.. files.Where(file => AudioModelCatalog.Runs(file.Family) || AudioModelCatalog.Listings.Any(listing => listing.File.Sha256 == file.File.Sha256))];
+        return new(model with { Support = files.Length > 0 ? ModelSupport.Yes : model.Support }, files, truncated);
     }
 
     internal static string FileUrl(AudioModelFile file)
@@ -267,7 +265,7 @@ internal sealed partial class ModelHubClient(HttpClient http)
         bool gated = item.TryGetProperty("gated", out var gate) && gate.ValueKind is JsonValueKind.String or JsonValueKind.True;
         string task = Text(item, "pipeline_tag");
         return new(id, revision, Number(item, "downloads"), Number(item, "likes"), license.Length > 60 ? license[..60] : license,
-            task.Length is > 0 and <= 60 ? task : null, gated, !gated && AudioModelCatalog.MayRun(FileNames(item)));
+            task.Length is > 0 and <= 60 ? task : null, gated, ModelSupport.Unknown);
     }
 
     private static IEnumerable<string> FileNames(JsonElement item) => item.TryGetProperty("siblings", out var files) && files.ValueKind == JsonValueKind.Array

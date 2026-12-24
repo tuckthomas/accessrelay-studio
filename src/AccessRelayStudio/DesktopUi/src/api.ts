@@ -117,6 +117,7 @@ const previewModel = (id: string, name: string, bytes: number, summary: string, 
   ({ id, name, summary, purpose: 'Live voice', license: 'MIT', repository: 'example/voice-models', file: id + '.gguf', bytes, installed: false, removable: false, testable: false, fit, speed: null as any });
 export const previewModelState = {
   hardware: { gpuName: 'Example GPU', gpuBytes: 12 * gigabyte, memoryBytes: 32 * gigabyte, freeDiskBytes: 210 * gigabyte, hasVulkan: true },
+  families: ['MeanVC2', 'MioCodec'],
   models: [
     previewModel('voice-small', 'Example voice (4-bit)', 342_368_032, 'Changes your live voice to match a saved voice. The smallest option.'),
     previewModel('voice-full', 'Example voice (Full precision)', 1_629_326_784, 'The same voice model without compression.',
@@ -131,15 +132,14 @@ export const previewModelState = {
 function previewModels(action: string, args: any) {
   const state = previewModelState, model = state.models.find(item => item.id === args.id);
   if (action === 'search') return { more: false, results: [
-    { id: 'example/popular-voice', downloads: 48210, license: 'apache-2.0', gated: false, mayRun: false },
-    { id: 'example/meanvc2-voices', downloads: 312, license: 'mit', gated: false, mayRun: true }
+    { id: 'example/popular-voice', downloads: 48210, license: 'apache-2.0', gated: false, support: { state: 'no', reason: 'Its files are in Safetensors format. Studio needs GGUF files made for audio.cpp.' } },
+    { id: 'example/meanvc2-voices', downloads: 312, license: 'mit', gated: false, support: { state: 'yes', reason: '' } }
   ].map(item => args.site === 'modelscope' ? { ...item, id: item.id.replace('example', 'example-studio') } : item).filter(item => item.id.includes(String(args.query).toLowerCase())) };
   if (action === 'details') return { details: args.repositories.map((id: string) => ({ id,
     description: 'An example description, taken from the first paragraph of the publisher’s own page.',
     scan: args.site === 'modelscope' ? { state: 'none', issues: [] } : { state: 'done', issues: id.endsWith('popular-voice') ? [{ path: 'voice.pth', level: 'unsafe' }] : [] } })) };
-  if (action === 'files') return { truncated: false, model: { id: args.repository, downloads: 312, license: 'mit', gated: false, mayRun: true }, files: [
-    { id: 'meanvc2-shared', name: 'meanvc2-shared', file: 'models/meanvc2-shared.gguf', bytes: 342_368_032, runnable: true, installed: false, fit: state.models[0].fit },
-    { id: 'models/other.gguf', name: 'other.gguf', file: 'models/other.gguf', bytes: 90_000_000, runnable: false }
+  if (action === 'files') return { truncated: false, model: { id: args.repository, downloads: 312, license: 'mit', gated: false, support: { state: 'yes', reason: '' } }, files: [
+    { id: 'meanvc2-shared', name: 'meanvc2-shared', file: 'models/meanvc2-shared.gguf', bytes: 342_368_032, installed: false, fit: state.models[0].fit }
   ] };
   if (action === 'sourceOpen') throw new Error('Open model websites from the installed app.');
   if (action === 'install' && model) state.job = { id: model.id, name: model.name, stage: 'model', bytes: 0, total: model.bytes, running: true };
