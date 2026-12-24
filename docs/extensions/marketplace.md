@@ -17,7 +17,7 @@ Open **Add-Ons**, select a listing, review its resources and choose **Install** 
 
 Studio checks for newer versions of installed packages in the background. The first check is scheduled about five seconds after the workspace opens. If playback, capture, training, voice or controller work is active, the check waits for an idle window. Failed checks retry with increasing delays, up to 16 minutes. A successful check repeats after six hours. **Refresh** also checks on demand.
 
-- **Review updates** opens the available updates. **Later** dismisses that set for this session. You can return to **Add-Ons** any time.
+- **Review updates** opens the available updates. Dismissing the message keeps it under the bell until you update or remove it.
 - For one update, review the version and choose **Update to**. For multiple updates, check the packages you want or choose **Select all updates**, then **Update selected**. New listings stay uninstalled.
 - A refresh can download descriptions and cover art. Installing code requires a selection. Each selection includes the exact listing ID, version and manifest hash. If the listing changes, review it again. During a batch, Studio processes packages one at a time and names successes and failures separately.
 

@@ -5,7 +5,7 @@ import { Input, Slider, Checkbox, Textarea, Select, SelectOption, SelectGroup, R
 export { Input, Slider, Checkbox, Textarea, Select, SelectOption, SelectGroup, RangeHandle };
 import { AnnouncementContext, LiveAnnouncements } from './announcements';
 import {
-  Activity, ArrowDown, ArrowLeft, ArrowRight, ArrowUpRight, AudioLines, BookOpen, Camera, Check,
+  Activity, ArrowDown, ArrowLeft, ArrowRight, ArrowUpRight, AudioLines, Bell, BookOpen, Camera, Check,
   ChevronDown, ChevronLeft, ChevronRight, Circle, CircleHelp, CirclePause, CirclePlay, CircleUserRound, Copy,
   Download, Eye, FileCode2, FilePlus2, FolderOpen, Gamepad2, Gauge, Headphones,
   Info, LayoutDashboard, LibraryBig, List, LoaderCircle, Mic, Monitor, MonitorPlay, Moon, MoreHorizontal, Pencil, Plus,
@@ -56,7 +56,7 @@ const icons: Record<string, any> = {
   xbox: platformIcon('M4.102 21.033C6.211 22.881 8.977 24 12 24c3.026 0 5.789-1.119 7.902-2.967 1.877-1.912-4.316-8.709-7.902-11.417-3.582 2.708-9.779 9.505-7.898 11.417zm11.16-14.406c2.5 2.961 7.484 10.313 6.076 12.912C23.002 17.48 24 14.861 24 12.004c0-3.34-1.365-6.362-3.57-8.536 0 0-.027-.022-.082-.042-.063-.022-.152-.045-.281-.045-.592 0-1.985.434-4.805 3.246zM3.654 3.426c-.057.02-.082.041-.086.042C1.365 5.642 0 8.664 0 12.004c0 2.854.998 5.473 2.661 7.533-1.401-2.605 3.579-9.951 6.08-12.91-2.82-2.813-4.216-3.245-4.806-3.245-.131 0-.223.021-.281.046v-.002zM12 3.551S9.055 1.828 6.755 1.746c-.903-.033-1.454.295-1.521.339C7.379.646 9.659 0 11.984 0H12c2.334 0 4.605.646 6.766 2.085-.068-.046-.615-.372-1.52-.339C14.946 1.828 12 3.545 12 3.545v.006z'),
   windows: platformIcon('M0 0h11.377v11.372H0zM12.623 0H24v11.372H12.623zM0 12.623h11.377V24H0zm12.623 0H24V24H12.623z'),
   activity: Activity, arrowDown: ArrowDown, arrowLeft: ArrowLeft, arrowRight: ArrowRight,
-  arrowUpRight: ArrowUpRight, audio: AudioLines, book: BookOpen, camera: Camera, check: Check,
+  arrowUpRight: ArrowUpRight, audio: AudioLines, bell: Bell, book: BookOpen, camera: Camera, check: Check,
   chevronDown: ChevronDown, chevronLeft: ChevronLeft, chevronRight: ChevronRight, circle: Circle,
   help: CircleHelp, pause: CirclePause, play: CirclePlay, copy: Copy, download: Download,
   more: MoreHorizontal, eye: Eye, code: FileCode2, filePlus: FilePlus2, folder: FolderOpen,
@@ -324,12 +324,13 @@ export function Notice({ tone = 'info', title, children, announce = true }: { to
     <Icon name={tone === 'success' ? 'check' : 'info'} size={19} />
     <div className="notice-body">{title && <strong>{title}</strong>}<div>{children}</div></div></div>;
 }
-export function Toast({ message, tone = 'danger', onDismiss, dismissLabel = 'Dismiss message' }: {
-  message: ReactNode; tone?: 'danger' | 'info' | 'success' | 'warning'; onDismiss?: () => void; dismissLabel?: string;
+export function Toast({ title, message, tone = 'danger', action, onDismiss, dismissLabel = 'Dismiss message' }: {
+  title?: ReactNode; message: ReactNode; tone?: 'danger' | 'info' | 'success' | 'warning'; action?: ReactNode; onDismiss?: () => void; dismissLabel?: string;
 }) {
   return <div className={'ui-toast ui-toast-' + tone} role={tone === 'danger' ? 'alert' : 'status'} data-status-announcer="">
     <Icon name={tone === 'success' ? 'check' : 'info'} size={19} className="ui-toast-icon" />
-    <span className="ui-toast-message">{message}</span>
+    {title || action ? <div className="ui-toast-message">{title && <strong>{title}</strong>}<span>{message}</span>{action}</div>
+      : <span className="ui-toast-message">{message}</span>}
     {onDismiss && <Button variant="dismiss" className="icon-button ui-toast-close" aria-label={dismissLabel} onClick={onDismiss}><Icon name="x" size={16} /></Button>}
   </div>;
 }

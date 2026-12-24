@@ -621,16 +621,13 @@ option { background: var(--surface-raised); }
   align-items: flex-start;
 }
 .notice svg { margin-top: 2px; }
-.update-notice { margin-bottom: var(--space-4); }
-.update-notice .notice { align-items: center; }
-.update-notice .row { flex-wrap: wrap; }
 .notice-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: var(--space-2); }
 .notice-body > strong { display: block; }
 .notice-warning { background: var(--warning-bg); border-color: var(--warning); color: var(--warning); }
 .notice-danger { background: var(--danger-bg); border-color: var(--danger); color: var(--danger); }
 .notice-success { background: var(--success-bg); border-color: var(--success); color: var(--success); }
 
-.toast { position: fixed; bottom: var(--space-6); right: var(--space-6); z-index: 120; max-width: min(520px, calc(100vw - 48px)); }
+.toast { position: fixed; bottom: var(--space-6); right: var(--space-6); z-index: 120; width: max-content; max-width: min(460px, calc(100vw - 48px)); display: grid; gap: var(--space-3); }
 .ui-toast {
   display: flex;
   align-items: flex-start;
@@ -650,6 +647,7 @@ option { background: var(--surface-raised); }
 .ui-toast-info { background: var(--notice-bg); border-color: var(--line-strong); color: var(--notice-ink); }
 .ui-toast-icon { margin-top: 2px; flex-shrink: 0; }
 .ui-toast-message { flex: 1; min-width: 0; overflow-wrap: anywhere; align-self: center; }
+div.ui-toast-message { display: grid; justify-items: start; gap: var(--space-2); }
 .ui-toast-close { flex-shrink: 0; width: 40px; min-width: 40px; min-height: 40px; padding: 0; margin: -4px -2px -4px 0; }
 
 /* Dirty form footer */
@@ -993,6 +991,55 @@ option { background: var(--surface-raised); }
 }
 .action-menu-item[data-highlighted] { background: var(--selected); box-shadow: inset 0 0 0 2px var(--accent); }
 .action-menu-item[data-disabled] { opacity: 0.5; cursor: not-allowed; }
+
+/* Notification center */
+.notification-center { position: relative; }
+.notification-trigger { position: relative; }
+.notification-count {
+  position: absolute;
+  top: 0;
+  right: 0;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 var(--space-1);
+  display: grid;
+  place-items: center;
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+  color: var(--on-accent);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+  line-height: 1;
+}
+.notification-panel {
+  position: absolute;
+  top: calc(100% + var(--space-2));
+  right: 0;
+  z-index: 110;
+  width: min(420px, calc(100vw - 100px));
+  max-height: min(620px, calc(100vh - 110px));
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-lg);
+}
+.notification-panel-heading, .notification-panel-footer { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); padding: var(--space-3) var(--space-4); }
+.notification-panel-heading { border-bottom: 1px solid var(--line); }
+.notification-panel-heading h2 { margin: 0; font-size: var(--text-lg); }
+.notification-panel-footer { border-top: 1px solid var(--line); }
+.notification-panel .empty-state { padding: var(--space-6) var(--space-4); }
+.notification-list { list-style: none; margin: 0; padding: 0; overflow-y: auto; overscroll-behavior: contain; }
+.notification-item { display: flex; align-items: flex-start; gap: var(--space-3); padding: var(--space-3) var(--space-3) var(--space-3) var(--space-4); font-size: var(--text-sm); }
+.notification-item + .notification-item { border-top: 1px solid var(--line); }
+.notification-item.unread { background: var(--selected); }
+.notification-item > svg { margin-top: 2px; flex-shrink: 0; color: var(--muted); }
+.notification-item.tone-danger > svg { color: var(--danger); }
+.notification-item.tone-warning > svg { color: var(--warning); }
+.notification-item.tone-success > svg { color: var(--success); }
+.notification-body { flex: 1; min-width: 0; display: grid; justify-items: start; gap: var(--space-1); overflow-wrap: anywhere; }
+.notification-body small { font-size: var(--text-sm); color: var(--muted); }
 
 /* Select primitive */
 .ui-select-trigger {

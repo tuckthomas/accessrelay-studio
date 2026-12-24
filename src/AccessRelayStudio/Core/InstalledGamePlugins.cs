@@ -5,7 +5,7 @@ using System.Security.Cryptography;
 namespace AccessRelayStudio.Core;
 
 /// <summary>Loads checked, installed extensions. Native/.NET plugins are trusted code, not a sandbox.</summary>
-internal sealed class InstalledGamePlugins(string directory, Func<string, string?> dataDirectory)
+internal sealed class InstalledGamePlugins(string directory, Func<string, string?> dataDirectory, StudioNotifications? notifications = null)
 {
     private sealed record Loaded(GamePackDefinition Pack, IVisionGamePlugin Vision);
     private readonly Dictionary<string, Loaded> _loaded = new(StringComparer.Ordinal);
@@ -125,7 +125,8 @@ internal sealed class InstalledGamePlugins(string directory, Func<string, string
     {
         var runtime = pack.Manifest.Runtime!;
         var factory = Factory<IGamePluginFactory>(pack);
-        var plugin = factory.Create(new(pack.DirectoryPath, dataDirectory(Path.Combine("Plugins", pack.Manifest.GameId, "Profiles"))));
+        var plugin = factory.Create(new(pack.DirectoryPath, dataDirectory(Path.Combine("Plugins", pack.Manifest.GameId, "Profiles")))
+            { Notifications = Channel(pack.Manifest.GameId, pack, hasPage: true) });
         if (plugin.Id != pack.Manifest.GameId || plugin.OutputContract != pack.Manifest.VisionAdapter
             || plugin.TrainingWorkflowFile != Path.GetFileName(runtime.TrainingEntry))
             throw new InvalidDataException("The loaded implementation does not match its package declaration.");
@@ -139,11 +140,14 @@ internal sealed class InstalledGamePlugins(string directory, Func<string, string
         var factory = Factory<IAudioSourceFactory>(pack);
         string data = dataDirectory(Path.Combine("Plugins", id)) ?? Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AccessRelayStudio", "Plugins", id);
-        var source = factory.Create(new(pack.DirectoryPath, data));
+        var source = factory.Create(new(pack.DirectoryPath, data) { Notifications = Channel(id, pack, hasPage: false) });
         if (source.Id != id) throw new InvalidDataException("The loaded implementation does not match its package declaration.");
         _factories[pack.ManifestSha256] = factory;
         return source;
     }
+
+    private IPluginNotifications Channel(string id, GamePackDefinition pack, bool hasPage) =>
+        notifications?.For(id, pack.Manifest.Name, hasPage) ?? NoPluginNotifications.Instance;
 
     private T Factory<T>(GamePackDefinition pack) where T : class
     {

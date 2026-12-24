@@ -322,11 +322,11 @@ describe('semantic hardware and model announcements', () => {
   });
 });
 
-it('notifies without navigating or installing, remembers Later and reopens for a changed set', async () => {
+it('notifies without navigating or installing, stays under the bell when dismissed and pops up again for a changed set', async () => {
   state.addOnUpdates = { count: 1, key: 'first' };
   render(<App />);
   await screen.findByText('One add-on update is available.');
-  fireEvent.click(screen.getByRole('button', { name: 'Later' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Dismiss notification' }));
   emit({ type: 'snapshot', state: structuredClone(state) });
   expect(screen.queryByRole('button', { name: 'Review updates' })).toBeNull();
   state.addOnUpdates = { count: 2, key: 'second' };
@@ -342,7 +342,7 @@ it('shows a ready Studio update without interrupting the workspace and checks ag
   state.studioUpdate = { phase: 'ready', version: '2.0.1', message: 'Studio 2.0.1 will install after you close Studio.' };
   render(<App />);
   await screen.findByText(/Studio 2.0.1 will install/);
-  fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Dismiss notification' }));
   expect(screen.queryByText(/Studio 2.0.1 will install/)).toBeNull();
   state.studioUpdate = { phase: 'current', message: 'Studio is up to date.' };
   emit({ type: 'snapshot', state });
@@ -392,7 +392,7 @@ it('offers a newer local build on any page, explains a refusal, and stays dismis
   state.studioUpdate = { ...state.studioUpdate, message: 'Stop any active sessions before updating Studio.' };
   emit({ type: 'snapshot', state });
   expect(await screen.findByText('Stop any active sessions before updating Studio.')).toBeTruthy();
-  fireEvent.click(screen.getByRole('button', { name: 'Later' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Dismiss notification' }));
   expect(screen.queryByRole('button', { name: 'Update and restart Studio' })).toBeNull();
   state.studioUpdate = { ...state.studioUpdate, available: { commit: 'c'.repeat(40), count: 1 } };
   emit({ type: 'snapshot', state });

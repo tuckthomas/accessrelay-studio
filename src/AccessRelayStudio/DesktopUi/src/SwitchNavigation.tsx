@@ -48,8 +48,9 @@ function ScanValue({ field }: { field: ScanEditable }) {
   return <span role="status" aria-atomic="true">{description}</span>;
 }
 
-export function SwitchNavigation({ controller, status, command, showLauncher = true, openRequest = 0 }: {
+export function SwitchNavigation({ controller, status, command, showLauncher = true, openRequest = 0, onError }: {
   controller: any; status: any; command: (action: string, args?: any) => Promise<any>; showLauncher?: boolean; openRequest?: number;
+  /** Studio shows errors with its other notifications. */ onError?: (message: string) => void;
 }) {
   const [settings, setSettings] = useState<Settings>(load), [open, setOpen] = useState(false), [active, setActive] = useState(false);
   const [busy, setBusy] = useState(false), [message, setMessage] = useState(''), [error, setError] = useState('');
@@ -59,6 +60,7 @@ export function SwitchNavigation({ controller, status, command, showLauncher = t
   const cursor = useRef<NavigationCursor>({ generation: -1, sequence: 0 });
   const anchor = useRef({ native: 0, browser: 0 });
   useEffect(() => { if (openRequest > 0) setOpen(true); }, [openRequest]);
+  useEffect(() => { if (!open && error && onError) { onError(error); setError(''); } }, [open, error, onError]);
   const settingsRef = useRef(settings); settingsRef.current = settings;
   useEffect(() => {
     // A late import must never rebind a running scanner or replace an open settings draft.
@@ -203,6 +205,6 @@ export function SwitchNavigation({ controller, status, command, showLauncher = t
     </Modal>
     {toolbar && createPortal(toolbar, container.isConnected ? container : document.body)}
     {!open && message && <span className="sr-only" role="status">{message}</span>}
-    {!open && error && <div className="toast"><Toast message={error} tone="danger" onDismiss={() => setError('')} /></div>}
+    {!open && error && !onError && <div className="toast"><Toast message={error} tone="danger" onDismiss={() => setError('')} /></div>}
   </>;
 }

@@ -54,14 +54,16 @@ to `ApplyLiveCalibration`. Failed/disconnected output clears the receipt. A rece
 records local scheduling, not the time Xbox applied the report. Plugin-owned
 validation must distinguish user feedback, measured latency and accuracy evidence.
 
-Studio supports runtime contracts 1 through 21. Contract 21 adds
+Studio supports runtime contracts 1 through 22. Contract 22 adds
+[notifications](installed-game-plugins.md#notifications). Contract 21 adds
 [packages that supply audio](installed-game-plugins.md#add-ons-that-supply-audio)
 and changes nothing for a predictor.
 
 Contract 20 adds the optional
 `FeedbackDecision.Notify`. Studio calls it once after `Describe`, with the value
-in use and the final status, and shows the returned text over the game in the
-native player. Return `null` to show nothing. The add-on owns which results its
+in use and the final status, and shows the returned text over the game or as a
+Windows notification, whichever the user chose. The latest one also stays under
+the bell. Return `null` to show nothing. The add-on owns which results its
 user wants to see and saves that choice.
 
 Contract 19 adds

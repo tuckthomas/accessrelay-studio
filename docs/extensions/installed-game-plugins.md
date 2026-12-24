@@ -65,6 +65,26 @@ A schema/API 2 package without a `gameId` adds another way to get a clip on the 
 
 Studio passes the input to the add-on and shows its messages. It does not know where the audio comes from. `--installed-audio-source <pack.json>` in `Verification` checks that a built package loads. `--audio-source <pack.json> <new folder> <input>` in `WindowsVerification` also sets it up, gets real audio, reads it and deletes it.
 
+## Notifications
+
+With `contractVersion` 22, an add-on can post to the same notifications as Studio. Its factory receives the service as `context.Notifications` (`Core/PluginNotifications.cs`), and both kinds of add-on have it.
+
+```csharp
+context.Notifications.Post(new("The video size changed, so the saved regions no longer match.")
+{
+    Title = "Calibration needed", Tone = NotificationTone.Warning, Key = "calibration", OffersPage = true
+});
+context.Notifications.Withdraw("calibration"); // once it is solved
+```
+
+- Each message pops up in Studio and stays under the bell. While the user is playing, it is also shown over the game or as a Windows notification, whichever they chose in **Settings > General > Notifications**.
+- `Key` replaces the earlier message with the same key. `OffersPage` adds a button that opens the add-on's page.
+- `Quiet` only keeps the message under the bell. `LiveOnly` is for results that matter only during play: it skips Studio's pop-up and the unread mark.
+- Studio supplies the add-on's name, combines a message that repeats within 30 seconds and keeps the newest 40 from each add-on. The user can turn an add-on's pop-ups off.
+- Both methods can be called from any thread and never throw.
+
+An add-on's page has the same service as `host.notifications` in `createPlugin(host)`. It is absent in older versions of Studio, so call it as `host.notifications?.post({ message: 'Profile saved.', tone: 'success' })`. Use an inline `Notice` for guidance about the control beside it.
+
 ## Compatibility and enforcement
 
 Legacy controller format names, input timing fields and phase decoding in `Core/LegacyInputFormat.cs` exist to replay and convert pre-Lua saves offline. Omitted fields retain their old wire values. New profiles start empty. Saved clip keys, controller training messages and historical public SDK member names remain stable. They do not register a game or supply new presets.

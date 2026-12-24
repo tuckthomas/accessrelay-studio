@@ -56,10 +56,10 @@ async function auditCurrentView(page: Page, label: string) {
       problems.push('Missing .topbar-actions');
     } else {
       const topButtons = [...topbarActions.querySelectorAll('button')].filter(isVisible);
-      // The component gallery has no media player button or account menu.
-      const expected = new URLSearchParams(location.search).get('surface') === 'gallery' ? 1 : 3;
+      // The component gallery has no media player button, notifications or account menu.
+      const expected = new URLSearchParams(location.search).get('surface') === 'gallery' ? 1 : 4;
       if (topButtons.length !== expected || !topbarActions.querySelector('.theme-toggle')) {
-        problems.push(`Expected ${expected === 1 ? 'only the theme toggle' : 'the media player button, theme toggle and Xbox account menu'} in the topbar, found ${topButtons.length} buttons`);
+        problems.push(`Expected ${expected === 1 ? 'only the theme toggle' : 'the media player button, notifications, theme toggle and Xbox account menu'} in the topbar, found ${topButtons.length} buttons`);
       }
       if (topbarActions.querySelector('.badge')) {
         problems.push('Found .badge inside .topbar-actions');

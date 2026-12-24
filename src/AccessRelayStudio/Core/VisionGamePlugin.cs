@@ -110,4 +110,8 @@ public interface IGamePluginFactory
     IVisionGamePlugin Create(GamePluginContext context);
 }
 
-public sealed record GamePluginContext(string PackageDirectory, string? ProfileDirectory);
+public sealed record GamePluginContext(string PackageDirectory, string? ProfileDirectory)
+{
+    // Contract 22.
+    public IPluginNotifications Notifications { get; init; } = NoPluginNotifications.Instance;
+}

@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { desktop, isDesignPreview } from './api';
 import type { StudioState, StudioStatus } from './api';
-import { Button, DiscardDialog, Disclosure, Icon, Modal, NavItem, Notice, Toast, hasUnsavedChanges, subscribeUnsavedChanges } from './ui';
+import { Button, DiscardDialog, Disclosure, Icon, Modal, NavItem, Notice, hasUnsavedChanges, subscribeUnsavedChanges } from './ui';
 import { DashboardPage } from './pages/DashboardPage';
 import { VisionPage as GameplayPage } from './pages/VisionPage';
 import type { GameAddonDescriptor } from './pages/GameAddonPage';
@@ -12,6 +12,7 @@ import { currentTheme, initializeTheme, saveTheme, type Theme } from './theme';
 import { SwitchNavigation } from './SwitchNavigation';
 import { GamePluginProvider } from './game-plugins/registry';
 import { workspaceModule } from './WorkspaceModule';
+import { NotificationCenter, NotificationToasts, recordError, useNotifications, type StandingNotice } from './NotificationCenter';
 import { ProfileMenu, useXboxAccount } from './ProfileMenu';
 
 const ControllerPage = workspaceModule(() => import('./pages/ControllerPage').then(module => module.ControllerPage), 'Controller');
@@ -118,8 +119,6 @@ export function App() {
   const [status, setStatus] = useState<StudioStatus>({});
   const [error, setError] = useState('');
   const [bootError, setBootError] = useState('');
-  const [dismissedOffers, setDismissedOffers] = useState('');
-  const [dismissedStudio, setDismissedStudio] = useState('');
   const [localUpdateRequested, setLocalUpdateRequested] = useState('');
   const [closeRequested, setCloseRequested] = useState(false), [closing, setClosing] = useState(false);
   const navigate = useCallback((next: Page) => {
@@ -168,10 +167,11 @@ export function App() {
     presentation(); document.addEventListener('visibilitychange', presentation);
     return () => { latest++; document.removeEventListener('visibilitychange', presentation); };
   }, [page, openingAttempt]);
+  const reportError = useCallback((message: string) => { setError(message); recordError(message); }, []);
   const invoke = useCallback(async (method: string, args: any = {}) => {
     try { return await desktop.command(method, args); }
-    catch (e) { const message = e instanceof Error ? e.message : String(e); setError(message); throw e; }
-  }, []);
+    catch (e) { reportError(e instanceof Error ? e.message : String(e)); throw e; }
+  }, [reportError]);
   // Feature pages render command errors inline; avoid duplicating them in a global toast.
   const controllerCommand = useCallback((action: string, args?: any) => desktop.command('controller.' + action, args), []);
   const visionCommand = useCallback((action: string, args?: any) => desktop.command('vision.' + action, args), []);
@@ -284,6 +284,38 @@ export function App() {
     preloadPage('gameAddon');
     applyPendingNavigation({ page: 'gameAddon', addon });
   }, [automatic, applyPendingNavigation, state?.gamePlugins]);
+  // An add-on's notification can open its page.
+  const openAddOn = useCallback((id: string) => {
+    const plugin = state?.vision?.plugins?.find((item: any) => item.id === id);
+    if (!plugin) { reportError('This add-on is no longer installed.'); return; }
+    const descriptor = state?.gamePlugins?.find(item => item.id === id);
+    void openPluginTab({ pluginId: id, gameId: id, title: plugin.name, coverUrl: descriptor?.coverUrl })
+      .catch(e => reportError(e instanceof Error ? e.message : String(e)));
+  }, [openPluginTab, reportError, state?.gamePlugins, state?.vision?.plugins]);
+  const studioUpdate = state?.studioUpdate, addOnUpdates = state?.addOnUpdates;
+  const standing = useMemo(() => {
+    const notices: StandingNotice[] = [];
+    if (studioUpdate?.phase === 'ready') notices.push({ id: 'studio-ready-' + studioUpdate.version, tone: 'success', message: studioUpdate.message, action: null });
+    if (studioUpdate?.phase === 'local' && studioUpdate.available) {
+      const { commit, count } = studioUpdate.available;
+      notices.push({
+        id: 'studio-local-' + commit, busy: studioUpdate.localUpdating,
+        // Settings already has this update button.
+        hideToast: page === 'settings',
+        message: studioUpdate.localUpdating || localUpdateRequested === commit ? studioUpdate.message
+          : `A newer Studio build is ready to install (${count} ${count === 1 ? 'change' : 'changes'}). Save your work first.`,
+        action: { label: 'Update and restart Studio', primary: true, run: () => { setLocalUpdateRequested(commit); void invoke('app.updateLocalStudio').catch(() => {}); } }
+      });
+    }
+    if (addOnUpdates) notices.push({
+      id: 'add-ons-' + addOnUpdates.key, hideToast: page === 'marketplace',
+      message: addOnUpdates.name ? 'An update is available for ' + addOnUpdates.name + '.'
+        : addOnUpdates.count === 1 ? 'One add-on update is available.' : addOnUpdates.count + ' add-on updates are available.',
+      action: { label: 'Review updates', primary: true, run: () => navigate('marketplace') }
+    });
+    return notices;
+  }, [addOnUpdates, invoke, localUpdateRequested, navigate, page, studioUpdate]);
+  const notifications = useNotifications(loaded, standing, openAddOn);
   const recentSourceId = visionStatus.selectedSourceId ?? state?.vision?.selectedSourceId;
   const visionRunning = !!(visionStatus.session?.running || visionStatus.running || visionStatus.training?.isRecording || visionStatus.recording?.isRecording);
   const savingClip = !!(visionStatus.training?.hasTake && !visionStatus.training?.isRecording && !visionStatus.training?.isFinalized);
@@ -332,8 +364,6 @@ export function App() {
     <p>{bootError || 'Opening AccessRelay Studio…'}</p>
     {bootError && <Button variant="primary" onClick={() => void bootstrap()}>Try again</Button>}
   </div></main>;
-  // Settings already has this update button.
-  const localBuild = page !== 'settings' && state.studioUpdate?.phase === 'local' ? state.studioUpdate.available : null;
   const preparing = page !== 'dashboard' && state.preparedPage !== undefined && state.preparedPage !== page;
   const requestedPlugin = preparing ? undefined : page === 'training' ? state.vision?.selectedPluginId : page === 'gameAddon' ? activeGameAddon?.pluginId : undefined;
   return <GamePluginProvider descriptors={state.gamePlugins} requested={requestedPlugin}><AnnouncementContext.Provider value={announcement}><div className="app-shell">
@@ -397,6 +427,7 @@ export function App() {
           >
             <Icon name={launchingPlayer ? 'loader' : 'player'} size={18} className={launchingPlayer ? 'spin' : ''} />
           </Button>
+          <NotificationCenter notifications={notifications} openSettings={() => { setSettingsTab('general'); navigate('settings'); }} />
           <Button variant="ghost" className="icon-button theme-toggle"
             onClick={() => { const next = theme === 'light' ? 'dark' : 'light'; saveTheme(next); setTheme(next); }}
             aria-label={theme === 'light' ? 'Switch to dark mode' : 'Switch to light mode'}
@@ -415,29 +446,6 @@ export function App() {
       </header>
       <span className="sr-only" role="status">{stopMessage}</span>
       <main className="app-main" id="main-content" aria-label={currentLabel} aria-busy={preparing && !openingError}><div className="content-width">
-        {state.studioUpdate?.phase === 'ready' && state.studioUpdate.version !== dismissedStudio &&
-          <div className="update-notice"><Notice tone="success"><div className="row">
-            <span>{state.studioUpdate.message}</span>
-            <Button onClick={() => setDismissedStudio(state.studioUpdate?.version ?? '')}>Dismiss</Button>
-          </div></Notice></div>}
-        {localBuild && localBuild.commit !== dismissedStudio &&
-          <div className="update-notice"><Notice><div className="row">
-            <span role="status">{state.studioUpdate?.localUpdating || localUpdateRequested === localBuild.commit
-              ? state.studioUpdate?.message
-              : `A newer Studio build is ready to install (${localBuild.count} ${localBuild.count === 1 ? 'change' : 'changes'}). Save your work first.`}</span>
-            <Button variant="primary" busy={state.studioUpdate?.localUpdating} onClick={() => {
-              setLocalUpdateRequested(localBuild.commit);
-              void invoke('app.updateLocalStudio').catch(() => {});
-            }}>Update and restart Studio</Button>
-            <Button onClick={() => setDismissedStudio(localBuild.commit)}>Later</Button>
-          </div></Notice></div>}
-        {page !== 'marketplace' && state.addOnUpdates && state.addOnUpdates.key !== dismissedOffers &&
-          <div className="update-notice"><Notice><div className="row">
-            <span>{state.addOnUpdates.name ? 'An update is available for ' + state.addOnUpdates.name + '.'
-              : state.addOnUpdates.count === 1 ? 'One add-on update is available.' : state.addOnUpdates.count + ' add-on updates are available.'}</span>
-            <Button variant="primary" onClick={() => navigate('marketplace')}>Review updates</Button>
-            <Button onClick={() => setDismissedOffers(state.addOnUpdates?.key ?? '')}>Later</Button>
-          </div></Notice></div>}
         {/* The home snapshot already contains capture status and the saved Xbox selection.
             Keep Capture mounted as the host refreshes the available sources. */}
         {preparing && (page !== 'vision' || openingError) ? openingError ? <Notice tone="danger">
@@ -487,15 +495,15 @@ export function App() {
             if (state.vision?.selectedPluginId !== pluginId) await visionCommand('pluginSelect', { id: pluginId });
             navigate('training');
           }} />}
-        {page === 'settings' && <SettingsPage state={{ ...state.settings, studioUpdate: state.studioUpdate, narrationStatus: status.narration, version: state.version, controller: state.controller }}
+        {page === 'settings' && <SettingsPage state={{ ...state.settings, studioUpdate: state.studioUpdate, narrationStatus: status.narration, version: state.version, notifications: notifications.state, controller: state.controller }}
           status={controllerStatus} command={appCommand} tab={settingsTab} onTab={setSettingsTab} openCapture={() => navigate('vision')}
           openSwitchNavigation={() => setNavigationRequest(value => value + 1)} />}
         </>}
       </div></main>
     </div>
     <SwitchNavigation controller={state.controller || {}} status={controllerStatus} command={controllerCommand}
-      showLauncher={false} openRequest={navigationRequest} />
-    {error && <div className="toast"><Toast message={error} tone="danger" onDismiss={() => setError('')} /></div>}
+      showLauncher={false} openRequest={navigationRequest} onError={reportError} />
+    <NotificationToasts notifications={notifications} error={error} onDismissError={() => setError('')} />
     <DiscardDialog open={pendingPage !== null} onKeep={() => setPendingPage(null)} onDiscard={() => { if (pendingPage) applyPendingNavigation(pendingPage); setPendingPage(null); }} />
     <Modal open={closeRequested} onClose={() => { if (!closing) setCloseRequested(false); }} title="Close Studio and discard unsaved work?"
       description="There is a running recording, or edits that have not been saved. Closing saves a game recording up to this point. Keep editing to save the rest before you close."

@@ -29,7 +29,11 @@ public interface IAudioSourceFactory
 }
 
 /// <param name="DataDirectory">Where the add-on can keep its own files. It may not exist yet.</param>
-public sealed record AudioSourceContext(string PackageDirectory, string DataDirectory);
+public sealed record AudioSourceContext(string PackageDirectory, string DataDirectory)
+{
+    // Contract 22.
+    public IPluginNotifications Notifications { get; init; } = NoPluginNotifications.Instance;
+}
 
 /// <summary>Owns the files that audio sources supply. A file the user chose is never touched.</summary>
 internal sealed class AudioSourceFiles

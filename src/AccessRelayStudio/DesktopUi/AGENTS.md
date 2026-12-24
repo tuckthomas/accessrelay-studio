@@ -27,10 +27,13 @@
     green On. Never pass `active` to `Stop`, `Mute`, or `Revoke`.
   - Disabled controls use the soft muted-blue disabled tokens (distinct from navy Off
     and green On, passing WCAG text ≥ 4.5:1 and border ≥ 3:1).
-- Navbar / topbar actions contain ONLY the media player button, the theme toggle and, to its right, the Xbox
+- Navbar / topbar actions contain ONLY the media player button, the notification bell (`NotificationCenter`), the theme toggle and, to its right, the Xbox
   account menu (`ProfileMenu`). Do not add `Stop All`,
   `Player Home`, `Beta`, runtime badges, status tags, or activity lights there.
   `Stop All` lives in Dashboard Controls (when active), the native recovery screen, and global `F9`.
+- Notifications: anything that pops up goes through `NotificationCenter.tsx`. Report a failed action with `reportError`,
+  add a waiting update to `standing` in `App.tsx`, and post everything else to the host's `StudioNotifications`.
+  Do not add another banner or fixed-position message. Inline `Notice` stays for guidance about the control beside it.
 - Copy glossary: `Controller profile` (not "setup"), `Dashboard`, `Capture`, `Model Training`,
   `Add-Ons`, `Settings`, `Stop All`, `Source`. Use sentence case and plain English.
 - Keep `Disclosure` single-level (zero nested `<details>`). Prefer `StatusText` over

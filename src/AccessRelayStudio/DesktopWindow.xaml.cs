@@ -43,6 +43,8 @@ public sealed partial class DesktopWindow : Window
     private DesktopMarketplaceService? _marketplace;
     private DesktopModelService? _audioModels;
     private InstalledGamePlugins? _gamePlugins;
+    private readonly StudioNotifications _notifications;
+    private int _notificationsQueued;
     private DesktopGameplayWindow? _gameplayWindow;
     private readonly SystemPerformanceMonitor _performance;
     private readonly DesktopPreferenceStore _preferences;
@@ -86,6 +88,10 @@ public sealed partial class DesktopWindow : Window
         using (BenchmarkTrace.Measure("service.preferences")) _preferences = new(DesktopEnvironment.DataDirectory("Preferences"));
         using (BenchmarkTrace.Measure("desktop.xaml")) InitializeComponent();
         _resourceMonitoringEnabled = _preferences.LoadResourceMonitoring();
+        _notifications = new(Path.Combine(DesktopEnvironment.DataDirectory("Preferences") ?? Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AccessRelayStudio", "Preferences"), "notifications.json"));
+        _notifications.Changed += QueueNotifications;
+        _notifications.Delivering += notification => DispatcherQueue.TryEnqueue(() => Deliver(notification));
         Title = BuildInfo.WindowTitle;
         DesktopEnvironment.MarkVerificationHost(this);
         ExtendsContentIntoTitleBar = true; SetTitleBar(DesktopTitleBar);
@@ -193,7 +199,7 @@ public sealed partial class DesktopWindow : Window
     private async Task PrepareControllerAsync()
     {
         using (BenchmarkTrace.Measure("service.plugins"))
-            _gamePlugins ??= new InstalledGamePlugins(DesktopEnvironment.GamePackDirectory, DesktopEnvironment.DataDirectory);
+            _gamePlugins ??= new InstalledGamePlugins(DesktopEnvironment.GamePackDirectory, DesktopEnvironment.DataDirectory, _notifications);
         var gamePlugins = _gamePlugins;
         if (_controller is null)
         {
@@ -257,6 +263,7 @@ public sealed partial class DesktopWindow : Window
             _vision ??= new DesktopVisionService(AppWindow.Id, () => _runtime, () => _controller!.ActiveProfile, () => _controller!.StartOutputAsync(),
                 () => gamePlugins.Plugins, gamePlugins, _controller)
             {
+                Notifications = _notifications,
                 XboxCpuConversion = _preferences.LoadXboxCpuConversion(),
                 StopAllFromPlayer = StopAllAsync,
                 HasPendingEdits = () => _hasUnsavedChanges,
@@ -605,7 +612,7 @@ public sealed partial class DesktopWindow : Window
             // Bootstrap already contains a full snapshot. Start the periodic interval on successful delivery.
             if (initial && sent) _snapshotAt = Stopwatch.GetTimestamp();
             if (!method.StartsWith("app.diagnostics.", StringComparison.Ordinal) && !method.StartsWith("app.recordings.", StringComparison.Ordinal)
-                && !method.StartsWith("app.models.", StringComparison.Ordinal)
+                && !method.StartsWith("app.models.", StringComparison.Ordinal) && !method.StartsWith("app.notifications.", StringComparison.Ordinal)
                 && (!method.StartsWith("app.narration.", StringComparison.Ordinal) || method is "app.narration.configure" or "app.narration.pause" or "app.narration.resume")
                 && method is not ("app.firstFrame" or "app.page" or "app.bootstrap" or "app.draftState" or "app.themeSet" or "app.benchmark" or "app.resourceVisibility")) PublishSnapshot();
         }
@@ -630,6 +637,8 @@ public sealed partial class DesktopWindow : Window
             return await (_audioModels ??= new(() => _voice?.BusyForUpdates == true, () => { _voice?.ModelsChanged(); PublishSnapshot(); },
                 _voice?.ModelPackages() ?? []))
                 .InvokeAsync(method[11..], args);
+        if (method.StartsWith("app.notifications.", StringComparison.Ordinal))
+            return NotificationCommand(method[18..], args);
         if (method.StartsWith("app.recordings.", StringComparison.Ordinal))
             return await (_recordingFolders ?? throw new InvalidOperationException("Recording is unavailable.")).InvokeAsync(method[15..], args);
         if (method.StartsWith("app.marketplace.", StringComparison.Ordinal))
@@ -761,6 +770,72 @@ public sealed partial class DesktopWindow : Window
             }
             default: throw new InvalidOperationException("The interface action is not supported: " + method);
         }
+    }
+
+    private object? NotificationCommand(string action, JsonElement args)
+    {
+        switch (action)
+        {
+            case "load": return _notifications.State();
+            case "read": _notifications.MarkRead(args.Text("id") is { Length: > 0 } read ? read : null); return null;
+            case "dismiss": _notifications.Dismiss(args.Text("id")); return null;
+            case "clear": _notifications.Clear(); return null;
+            case "mute": _notifications.SetMuted(args.Text("source"), args.Flag("muted")); return null;
+            case "delivery": _notifications.SetDelivery(args.EnumValue<NotificationDelivery>("delivery")); return null;
+            case "withdraw": _notifications.Withdraw(NotificationSource(args).Id, args.Text("key")); return null;
+            case "post":
+                var (id, name) = NotificationSource(args);
+                _notifications.Post(id, name, new(args.Text("message"))
+                {
+                    Title = args.Text("title"), Key = args.Text("key"), Tone = args.EnumValue<NotificationTone>("tone"),
+                    Quiet = args.Flag("quiet"), LiveOnly = args.Flag("liveOnly"),
+                    OffersPage = id != StudioNotifications.StudioSource && args.Flag("offersPage")
+                });
+                return null;
+            default: throw new InvalidOperationException("The notification action is not supported.");
+        }
+    }
+
+    // A page names its add-on. Studio supplies the name that the user sees.
+    private (string Id, string Name) NotificationSource(JsonElement args)
+    {
+        string id = args.Text("source", StudioNotifications.StudioSource);
+        if (id == StudioNotifications.StudioSource) return (id, "Studio");
+        var plugin = _gamePlugins?.Plugins.FirstOrDefault(item => item.Id == id) ?? throw new InvalidDataException("This add-on is not installed.");
+        return (id, plugin.Name);
+    }
+
+    private void Deliver(StudioNotification notification)
+    {
+        if (_closing) return;
+        switch (_notifications.Delivery)
+        {
+            case NotificationDelivery.Player:
+                _vision?.ShowPlayerNotice(notification.Title is { } title ? title + ". " + notification.Message : notification.Message);
+                break;
+            // Studio shows its own pop-up while the user is looking at it. A live result has none.
+            case NotificationDelivery.Windows when !DesktopEnvironment.IsVerification && (notification.Quiet || !_active || !IsPresenting()):
+                WindowsNotifications.Show(notification, () => DispatcherQueue.TryEnqueue(() => { if (!_closing) ShowFromNotification(); }));
+                break;
+        }
+    }
+
+    private void ShowFromNotification()
+    {
+        if (AppWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Minimized } presenter) presenter.Restore();
+        DesktopEnvironment.Present(this);
+        SetForegroundWindow(WindowNative.GetWindowHandle(this));
+    }
+
+    // Raised on any thread. A burst sends the interface one update.
+    private void QueueNotifications()
+    {
+        if (Interlocked.Exchange(ref _notificationsQueued, 1) == 1) return;
+        if (!DispatcherQueue.TryEnqueue(() =>
+        {
+            Volatile.Write(ref _notificationsQueued, 0);
+            if (_ready) Post(new { type = "notifications", notifications = _notifications.State() }, "bridge.notifications");
+        })) Volatile.Write(ref _notificationsQueued, 0);
     }
 
     private void ApplyTheme(string theme)
@@ -1307,6 +1382,7 @@ public sealed partial class DesktopWindow : Window
             // A declined unsaved-work prompt never reaches this point. The helper waits for process exit.
             Cleanup(() => _studioUpdates?.ApplyAfterExit());
             Cleanup(() => _studioUpdates?.Dispose());
+            Cleanup(_notifications.Dispose);
             _allowClose = true; Close();
         }
     }

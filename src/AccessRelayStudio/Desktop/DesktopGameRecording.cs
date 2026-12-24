@@ -121,7 +121,9 @@ internal sealed partial class DesktopVisionService
                 await recorder.Completion.ConfigureAwait(false);
                 video?.Dispose(); peer?.StopRecording(recorder); runtime?.DetachGameInputLog(input);
                 // Someone playing cannot see the Capture page, so say here how the recording ended.
-                _dispatcher?.TryEnqueue(() => _xboxPlayer?.ShowNotice(recorder.Status.Message));
+                var ended = recorder.Status;
+                Notifications?.Post(StudioNotifications.StudioSource, "Studio", new(ended.Message)
+                { Key = "game-recording", Tone = ended.Failed ? NotificationTone.Danger : NotificationTone.Success });
             });
         }
         finally { _gameRecordingStarting = false; }

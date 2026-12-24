@@ -48,6 +48,7 @@ if (args is ["--marketplace", var marketplaceOutput])
 }
 
 
+if (args is ["--notifications"]) { NotificationVerification.Run(); return; }
 if (args is ["--audio-sources"]) { AudioSourceVerification.Run(); return; }
 if (args is ["--installed-audio-source", var sourceManifest]) { AudioSourceVerification.CheckPackage(sourceManifest); return; }
 if (args is ["--audio-models"]) { AudioModelVerification.Run(); Console.WriteLine("SUCCESS AI model downloads."); return; }
@@ -61,6 +62,7 @@ var tests = new (string Name, Action Run)[]
     ("Goal priority, forbidden options, steady choices and progress", GoalEngineVerification.Run),
     ("Versioned game packs, resource integrity, bounded import, tuning, Lua output and legacy profile compatibility", GamePackVerification.Run),
     ("Add-ons that supply audio: package rules, loading, file ownership and cleanup", AudioSourceVerification.Run),
+    ("Notifications: add-on identity, repeats, limits, pop-up choices and storage", NotificationVerification.Run),
     ("Profiles with moves added by 1.9.0-beta.62 load and play", SavedMovesVerification.Run),
     ("Local voice command bounds, cancellation, synthetic acoustic templates, queue overload and recognizer faults", VoiceCommandVerification.Run),
     ("AI model listings, hardware advice, resumable checked downloads, redirects and installs", AudioModelVerification.Run),

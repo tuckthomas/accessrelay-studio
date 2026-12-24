@@ -15,8 +15,13 @@ export interface StudioUpdateStatus {
 }
 export interface StudioState { addOnUpdates?: { count: number; key: string; name?: string | null } | null; studioUpdate?: StudioUpdateStatus; preparedPage?: string; version: string; controller: any; vision: any; voice: any; settings: any; marketplace?: any; gamePlugins?: import('./game-plugins/api').GameUiDescriptor[]; system?: SystemStatus; gameplayWindow?: { detached: boolean } }
 export interface StudioStatus { controller?: any; vision?: any; voice?: any; narration?: import('./narration').NarrationStatus; system?: SystemStatus; gameplayWindow?: { detached: boolean }; theme?: 'light' | 'dark' }
+export type NotificationTone = 'info' | 'success' | 'warning' | 'danger';
+export interface StudioNotification { id: string; source: string; sourceName: string; tone: NotificationTone; title?: string | null; message: string;
+  atUtc: string; read: boolean; quiet: boolean; offersPage: boolean }
+export type NotificationDelivery = 'player' | 'windows' | 'studioOnly';
+export interface NotificationState { items: StudioNotification[]; sources: { id: string; name: string; muted: boolean }[]; delivery: NotificationDelivery }
 type HostMessage = { type: 'snapshot'; state: StudioState } | { type: 'status'; status: StudioStatus }
-  | { type: 'closeRequested' } | { type: 'diagnosticsChanged' } | { type: 'recordingsChanged' }
+  | { type: 'notifications'; notifications: NotificationState } | { type: 'closeRequested' } | { type: 'diagnosticsChanged' } | { type: 'recordingsChanged' }
   | { type: 'response'; id: string; ok: boolean; result?: any; error?: string };
 const getWebView = () => window.chrome?.webview;
 export const isDesignPreview = !getWebView() && import.meta.env.DEV;
@@ -33,7 +38,7 @@ export class DesktopBridge {
       if (!pending) return;
       window.clearTimeout(pending.timer); this.pending.delete(message.id);
       if (message.ok) pending.resolve(message.result); else pending.reject(new Error(message.error || 'The action could not be completed.'));
-    } else if (message.type === 'snapshot' || message.type === 'status' || message.type === 'closeRequested' || message.type === 'diagnosticsChanged' || message.type === 'recordingsChanged') this.listeners.forEach(listener => listener(message));
+    } else if (message.type === 'snapshot' || message.type === 'status' || message.type === 'notifications' || message.type === 'closeRequested' || message.type === 'diagnosticsChanged' || message.type === 'recordingsChanged') this.listeners.forEach(listener => listener(message));
   };
   subscribe(listener: (message: HostMessage) => void) {
     this.listeners.add(listener);
@@ -45,6 +50,10 @@ export class DesktopBridge {
     if (!webview) {
       if (!isDesignPreview) throw new Error('The desktop connection is unavailable. Close this window and reopen AccessRelay Studio.');
       const result = await previewCommand(method, params);
+      if (method.startsWith('app.notifications.')) {
+        if (method !== 'app.notifications.load') this.listeners.forEach(listener => listener({ type: 'notifications', notifications: structuredClone(previewNotifications) }));
+        return result;
+      }
       if (method !== 'app.bootstrap' && method !== 'app.firstFrame' && !method.startsWith('app.diagnostics.') && !method.startsWith('app.recordings.')
         && !['app.narration.speak', 'app.narration.interrupt', 'app.narration.choices'].includes(method))
         this.listeners.forEach(listener => listener({ type: 'snapshot', state: structuredClone(previewState) }));
@@ -146,6 +155,26 @@ function previewModels(action: string, args: any) {
   }
   return structuredClone(state);
 }
+export const previewNotifications: NotificationState = { delivery: 'player',
+  sources: [{ id: 'example', name: 'Example game', muted: false }],
+  items: [
+    { id: 'preview-2', source: 'example', sourceName: 'Example game', tone: 'warning', title: 'Calibration needed', message: 'The video size changed, so the saved regions no longer match.',
+      atUtc: new Date(Date.now() - 4 * 60_000).toISOString(), read: false, quiet: false, offersPage: true },
+    { id: 'preview-1', source: 'studio', sourceName: 'Studio', tone: 'danger', message: 'The recording folder is unavailable.',
+      atUtc: new Date(Date.now() - 3 * 3_600_000).toISOString(), read: true, quiet: true, offersPage: false }
+  ] };
+function previewNotification(action: string, args: any) {
+  const state = previewNotifications;
+  if (action === 'load') return structuredClone(state);
+  if (action === 'read') state.items.forEach(item => { if (!args.id || item.id === args.id) item.read = true; });
+  if (action === 'dismiss') state.items = state.items.filter(item => item.id !== args.id);
+  if (action === 'clear') state.items = [];
+  if (action === 'delivery') state.delivery = args.delivery;
+  if (action === 'mute') state.sources.forEach(source => { if (source.id === args.source) source.muted = args.muted; });
+  if (action === 'post') state.items.unshift({ id: crypto.randomUUID(), source: args.source ?? 'studio', sourceName: args.source ?? 'Studio', tone: args.tone, title: args.title,
+    message: args.message, atUtc: new Date().toISOString(), read: !!args.quiet, quiet: !!args.quiet, offersPage: !!args.offersPage });
+  return null;
+}
 let keepPreviewReports = false;
 async function previewCommand(method: string, args: any): Promise<any> {
   await new Promise(resolve => setTimeout(resolve, 80));
@@ -153,6 +182,7 @@ async function previewCommand(method: string, args: any): Promise<any> {
   const voice = previewState.voice;
   const action = method.split('.')[1];
   if (method === 'app.bootstrap') return structuredClone(previewState);
+  if (method.startsWith('app.notifications.')) return previewNotification(method.slice(18), args);
   if (method === 'app.narration.choices') return { voices: [{ id: 'windows', label: 'Windows default' }], packInstalled: false, profilesInstalled: false };
   if (method === 'app.narration.configure') {
     const paused = previewState.settings.narration?.status?.state === 'paused';

@@ -4,6 +4,7 @@ import { DiagnosticsSettings } from './settings/DiagnosticsSettings';
 import { RecordingSettings } from './settings/RecordingSettings';
 import { AssistantPanel } from './AssistantPanel';
 import { NarrationPanel } from './NarrationPanel';
+import { NotificationSettings } from './settings/NotificationSettings';
 import { ChangeLog } from './settings/ChangeLog';
 
 export type SettingsTab = 'general' | 'devices' | 'recording' | 'diagnostics' | 'assistant' | 'updates';
@@ -29,6 +30,7 @@ export function SettingsPage({ state, command, tab, onTab, openSwitchNavigation,
     <SectionHeader title="Settings" />
     <Tabs ariaLabel="Settings" value={tab} onChange={value => onTab(value as SettingsTab)} items={settingsTabs} />
     {tab === 'general' && <>
+      {state.notifications && <NotificationSettings notifications={state.notifications} command={command} />}
       <NarrationPanel initial={state.narration} live={state.narrationStatus} command={command} />
       <div className="split-grid">
         <Card title="Switch and controller navigation" description="Navigate Studio with one or two switches. F8 starts or stops scanning; Escape stops it.">

@@ -1612,7 +1612,7 @@ internal sealed partial class DesktopVisionService : IDesktopModule
             RecordOcrEntryLocked(entry, replaces: review ? _lastFinishedEntry : null);
             if (review || receipt.Outcome == VisionActionOutcome.Completed) _lastFinishedEntry = entry;
             if (review) ShowReview(message);
-            else if (plan.Notify?.Invoke(applied, message) is { Length: > 0 } notice) ShowInPlayer(notice);
+            else if (plan.Notify?.Invoke(applied, message) is { Length: > 0 } notice) ShowResult(notice);
         }
     }
 
@@ -1636,14 +1636,21 @@ internal sealed partial class DesktopVisionService : IDesktopModule
         _feedbackOcr!.RequestReview();
     }
 
-    // Someone playing cannot see the Capture page, so answer in the player too.
+    // Someone playing cannot see the Capture page, so answer where their notifications go too.
     private void ShowReview(string message)
     {
         _notice = message; _version++;
-        ShowInPlayer(message);
+        ShowResult(message, requested: true);
     }
 
-    private void ShowInPlayer(string message) => _dispatcher?.TryEnqueue(() => ShowPlayerNotice(message));
+    // Only the latest result stays under the bell. The add-on keeps its own history.
+    private void ShowResult(string message, bool requested = false)
+    {
+        if (_plugin is { } plugin)
+            Notifications?.Post(plugin.Id, plugin.Name, new(message) { Key = "studio.result", LiveOnly = true, OffersPage = true }, requested);
+    }
+
+    internal StudioNotifications? Notifications { private get; init; }
 
     public void Dispose()
     {

@@ -1,7 +1,8 @@
 import * as React from 'react';
 import * as ui from '../ui';
 import { GameplayPreview } from '../components/GameplayPreview';
-import type { GameUiDescriptor, GameUiHost, GameUiModule } from './api';
+import { desktop } from '../api';
+import type { GameUiDescriptor, GameUiHost, GameUiModule, PluginUiNotifications } from './api';
 
 type Entry = { module?: GameUiModule; error?: string; retry?: () => void };
 const Context = React.createContext<Record<string, Entry>>({});
@@ -12,6 +13,12 @@ const cache = new Map<string, Promise<GameUiModule>>();
 export async function loadGameUiHost(): Promise<GameUiHost> {
   const { ControllerTrainer } = await import('../ControllerTrainer');
   return { apiVersion: 1, React, ui, GameplayPreview, ControllerTrainer };
+}
+
+// A failed notification must never break the add-on that sent it.
+export function pluginNotifications(source: string): PluginUiNotifications {
+  const send = (action: string, args: object) => { void desktop.command('app.notifications.' + action, { ...args, source }).catch(() => {}); };
+  return { post: notification => send('post', { tone: 'info', ...notification }), withdraw: key => send('withdraw', { key }) };
 }
 
 function load(descriptor: GameUiDescriptor) {
@@ -25,7 +32,7 @@ function load(descriptor: GameUiDescriptor) {
         import(/* @vite-ignore */ url.href), loadGameUiHost(),
       ]);
       if (typeof entry.createPlugin !== 'function') throw new Error('The plugin has no compatible interface entry point.');
-      const module = entry.createPlugin(gameUiHost) as GameUiModule;
+      const module = entry.createPlugin({ ...gameUiHost, notifications: pluginNotifications(descriptor.id) }) as GameUiModule;
       if (!module || typeof module.VisionWorkspace !== 'function') throw new Error('The plugin has no compatible training workspace.');
       return module;
     })();
