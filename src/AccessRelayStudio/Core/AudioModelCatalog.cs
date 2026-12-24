@@ -35,7 +35,7 @@ internal static class AudioModelCatalog
         new("miocodec", "MioCodec", LiveVoice, NeedsGpu: true, OutputPrimeMilliseconds: 20,
             "Reference-voice conversion in 160 ms blocks. Requires a Vulkan-capable GPU."),
         new("tone_color_vc", "Tone Color", LiveVoice, NeedsGpu: true, OutputPrimeMilliseconds: 40,
-            "Small reference-voice model from OpenVoice, in 160 ms blocks. Keeps your own rhythm and pitch movement."),
+            "Small reference-voice model from OpenVoice, in 160 ms blocks. Keeps your own cadence and pitch movement."),
         new("seed_vc", "Seed-VC", LiveVoice, NeedsGpu: true, OutputPrimeMilliseconds: 60,
             "Reference-voice conversion in 160 ms blocks. Needs a fast GPU, so test its speed first.", LoadedShare: 0.35),
         new("chatterbox", "Chatterbox", LiveVoice, NeedsGpu: true, OutputPrimeMilliseconds: 60,
