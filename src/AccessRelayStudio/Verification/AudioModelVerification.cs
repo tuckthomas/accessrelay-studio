@@ -50,9 +50,9 @@ internal static class AudioModelVerification
                     foreach (var (model, support) in await Task.WhenAll(batch.Select(async model => (model, await client.SupportAsync(site, model.Id, default)))))
                         found[Array.IndexOf(found, model)] = model with { Support = support };
                 foreach (var model in found) Console.WriteLine($"  {model.Id}: {model.Support.State} {model.Support.Reason}");
+                Require(id != "voice" || found.Any(model => model.Support.State == "yes"), $"{site.Name} listed no voice model that Studio can run.");
                 Require(found.Count(model => model.Support.State == "unknown") <= 3, $"{site.Name} left too many {id} models unchecked.");
             }
-            Require((await client.SearchAsync(site, "voice", "", 30, default)).Any(model => model.Support.State == "yes"), $"{site.Name} listed no voice model that Studio can run.");
             // Both sites carry the collection that Studio's own list uses, but ModelScope's copy lacks some of its newer models.
             foreach (var group in AudioModelCatalog.Listings.Where(item => item.Family != AudioModelCatalog.MusicRemoval).GroupBy(item => item.File.Repository))
             {
