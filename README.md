@@ -1,7 +1,7 @@
 <div align="center">
   <img src="src/AccessRelayStudio/DesktopUi/public/brand.png" alt="AccessRelay Studio logo" width="112" height="112" />
   <h1>AccessRelay Studio</h1>
-  <p><strong>Remap your gamepad, trigger actions by voice, and stream Xbox games on Windows.</strong></p>
+  <p><strong>Play your way on Windows and Xbox. Reshape and script your controller, act by voice, stream your console, and add game tools that read the screen and time your inputs.</strong></p>
 </div>
 
 <p align="center">
@@ -14,19 +14,60 @@
   <img src="https://img.shields.io/badge/Rust-24292F?style=for-the-badge&logo=rust&logoColor=white" alt="Rust" />
 </p>
 
-AccessRelay Studio is a Windows accessibility app for players who want more ways to control a game. Turn a held button into a toggle, smooth out small stick movements, or trigger a recorded sequence with a spoken phrase. Each controller profile keeps its own mappings, so you can switch games without rebuilding your controls.
+AccessRelay Studio is a Windows accessibility app for players who want more ways to control a game. Turn a held button into a toggle, smooth out small stick movements, share the controls with a second player, or run a whole sequence from one button, spoken phrase or personal sound. Studio can also change how you sound, record your games, and play your Xbox in its own window.
 
-[Install on Windows](#install-on-windows) · [Player controls](#player-controls) · [Gallery](#gallery) · [Build from source](#development-setup) · [Marketplace](https://github.com/tuckthomas/accessrelay-marketplace)
+Add-ons from [AccessRelay Marketplace](https://github.com/tuckthomas/accessrelay-marketplace) take it further. A game add-on can follow what is happening on screen, time a controller input to it, read the result and adjust the next attempt. It brings its own pages, controller scripts and training tools into Studio.
 
-## What is implemented
+[What it can do](#what-it-can-do) · [Install on Windows](#install-on-windows) · [Player controls](#player-controls) · [Gallery](#gallery) · [Build from source](#development-setup) · [Marketplace](https://github.com/tuckthomas/accessrelay-marketplace)
 
-- **Controller profiles.** Connect a USB or Bluetooth gamepad, inspect live input, remap buttons, and adjust each stick independently. [Sticky buttons, tremor smoothing, and feedback](docs/controller/controller-accessibility.md) let you tailor how a press feels and how Studio confirms it.
-- **Sequences and Lua.** Record only the buttons and axes you want to replay. Edit [Lua scripts](docs/controller/lua-scripting.md) with syntax checks, live input reads, timed output, and persistent numeric state.
-- **Voice.** Map [spoken phrases or personal sounds](docs/voice/voice-commands.md) to a short press or saved sequence. A separate [live voice processor](docs/voice/live-voice-effects.md) offers pitch and tone controls, headphone preview, and virtual microphone output.
-- **Accessible navigation.** Use [one or two switches](docs/controller/assistive-input.md) to move through Studio. [Narration](docs/voice/narration.md) reads controls and status changes through a selected voice and works without a microphone.
-- **Capture and Remote Play.** Preview an application window or connect directly to a home Xbox. The [Remote Play player](docs/remote-play/xbox-remote-play.md) has a resizable window, its own taskbar button, and full-screen controls.
-- **Add-ons and training.** Install game tools from [AccessRelay Marketplace](https://github.com/tuckthomas/accessrelay-marketplace). Studio supplies capture, clip review, inference, and the [training workspace](docs/vision/vision-model-workflow.md). Each add-on supplies its game profiles and detection rules.
-- **Assistant access.** The optional [MCP bridge](docs/extensions/mcp-assistant.md) lets a compatible client inspect redacted status, fine-tune Xbox streaming settings and propose controller edits for your review, and rehearse Lua against simulated input.
+## What it can do
+
+These features are in the public beta, except the [newer work](#on-main-not-released-yet) at the end of this section.
+
+### Control games your way
+
+- **Remap and tune.** Keep a [controller profile](docs/controller/controller-accessibility.md) for each game or setup, with its own button mapping and separate settings for each stick.
+- **Play on Xbox or PC.** Send your input to a console over Remote Play, or to PC games through a [virtual controller](docs/setup/virtual-devices.md).
+- **Reduce the physical effort.** Sticky buttons turn a hold into a press. Tremor smoothing steadies each stick. Sounds and controller pulses confirm changes without looking.
+- **Play together.** [Co-pilot](docs/controller/controller-accessibility.md#co-pilot-controllers) merges two controllers and lets you choose who owns each button, trigger and stick.
+- **Automate sequences.** Record the buttons and sticks you want to replay, or write [Lua scripts](docs/controller/lua-scripting.md) that read live input, keep state between presses and time each output.
+- **Use Studio without a mouse.** Move through it with [one or two switches](docs/controller/assistive-input.md), and have [narration](docs/voice/narration.md) read controls and status changes aloud.
+
+### Use and change your voice
+
+- **Voice commands.** Map [spoken phrases or personal sounds](docs/voice/voice-commands.md) to a button press or script. Recognition runs on your PC.
+- **Live voice effects.** Shape [pitch, timbre, EQ, cleanup, modulation and space](docs/voice/live-voice-effects.md), or begin with a preset such as Deep, Radio or Robot. Public builds play the result in your headphones. Sending it to other apps needs the [virtual microphone](#current-limitations).
+- **AI voices.** Download [voice models](docs/voice/voice-models.md) in Studio and speak with a reference voice. [Build one from recordings](docs/voice/recorded-voices.md): Studio finds each speaker and keeps the clearest speech. Use your own voice or one you have permission to use.
+
+### Play, capture and record
+
+- **Xbox Remote Play.** Connect [directly to your console](docs/remote-play/xbox-remote-play.md) in a native player, with choices for resolution up to 1440p, frame rate and decoder, plus live stream statistics.
+- **Game library.** See your Xbox and PC games together and start them from Studio. PC games come from Steam, Epic Games, Xbox and folders you add.
+- **Whole-game recording.** [Save a full game](docs/vision/game-recordings.md) from an Xbox stream or a PC window, with a matching log of your controller input. Xbox video is saved as it arrives, without encoding it again. Recordings have no sound.
+
+### Add tools for a game
+
+- **Assistance that watches the screen.** An add-on can detect on-screen cues and players, predict the right moment and time a controller input. It can read the game's feedback and tune the timing between attempts.
+- **Controls inside the player.** Switch add-on profiles and settings, show detection outlines, and see timing messages without leaving the game.
+- **Train your own models.** Record and review clips, then train and check a vision model in the [training workspace](docs/vision/vision-model-workflow.md).
+- **Build an add-on.** Studio shares its capture, inference, controller output and interface components through the [plugin contract](docs/extensions/installed-game-plugins.md). A simple [Lua pack](docs/extensions/game-packs.md) needs no compiled code.
+
+See the [Marketplace README](https://github.com/tuckthomas/accessrelay-marketplace) for the games it covers and what each tool does.
+
+### Connect your own AI assistant
+
+The optional [MCP bridge](docs/extensions/mcp-assistant.md) lets a compatible assistant read redacted status, propose controller changes, rehearse Lua against simulated input, and check datasets or run training experiments. Access is off until you allow it. You review each controller change before it applies.
+
+### On main, not released yet
+
+These are newer than the public **1.9.0-beta.63** release. You can use them now by [building from source](#development-setup). They have passed automated checks, but most have not been tried with real controllers or in real play.
+
+- **Automatic switching between PC and Xbox.** The controller and scripts start without waiting for a console. Input moves to the Xbox when one connects and returns to the PC when it leaves.
+- **More controllers.** Studio recognizes PlayStation, Nintendo Switch and most other USB and Bluetooth gamepads, and reads back paddles directly when the controller reports them. It can start automatically and hide the original controller from games. See [supported controllers](docs/controller/controller-accessibility.md#supported-controllers).
+- **Voice training.** [Train a model of a voice](docs/voice/voice-training.md) from its recordings on your own NVIDIA graphics card, then speak with it live.
+- **Overlays on other players.** Use the add-on menu, outlines and messages [over any window you capture](docs/remote-play/xbox-remote-play.md#overlays-on-other-players), such as the Xbox app or a browser.
+- **Notification center.** Messages from Studio and add-ons stay under one bell. Choose whether they also appear over the game or as Windows notifications.
+- **Stream tuning with AI.** A connected assistant can compare your recent connections and [suggest streaming settings](docs/extensions/mcp-assistant.md#tune-settings). You apply, discard or undo them.
 
 ## Architecture
 
@@ -59,15 +100,17 @@ The [desktop architecture guide](docs/development/desktop-architecture.md) expla
 | Studio | Windows 10 version 2004 or later, or Windows 11, on x64 |
 | Direct Xbox Remote Play | A network connection, a configured home console, and the GStreamer runtime offered by Setup |
 | Virtual controller or microphone | The [virtual device driver](docs/setup/virtual-devices.md) and administrator approval for its initial installation. A virtual microphone also needs an authorized USB identity. |
-| Optional voice conversion | [Local voice models](docs/voice/voice-models.md) for reference voices or music removal |
+| AI voices | [Voice models](docs/voice/voice-models.md) downloaded in Studio, and a graphics driver with Vulkan |
+| Voice training, from source for now | An NVIDIA card with at least 6 GB of memory and about 6.8 GB of disk space. RTX 50 cards are [not supported yet](docs/voice/voice-training.md#requirements). |
+| Hiding the original controller, from source for now | The HidHide driver |
 
 ## Install on Windows
 
 1. Download **AccessRelayStudio-Setup-win-x64.exe** from the newest [release](https://github.com/tuckthomas/accessrelay-studio/releases) that has it and run it. Keep the **Xbox Remote Play** option selected if you plan to stream from a console. The [Windows setup guide](docs/setup/windows-setup.md) covers the MSI, Windows warnings and removal.
 2. Choose **Install**, then open Studio. Setup supplies WebView2 and the Visual C++ runtime if needed.
-3. Open **Controller** to choose a profile, or **Capture** to preview a source. For game-specific features, open **Add-Ons**, review the listing, and choose **Install**.
+3. Open **Controller** to choose a profile, or **Capture** to preview a source. For game-specific features, open **Marketplace**, review the listing, and choose **Install**. Installed add-ons appear under **Plugins**.
 
-Public builds check for [Windows releases](https://github.com/tuckthomas/accessrelay-studio/releases) while idle and apply signed updates after Studio closes. Check **Settings → Studio updates** for progress. Add-on updates require a separate choice under **Add-Ons**. See [update recovery](docs/setup/windows-updates.md) and [add-on version handling](docs/extensions/marketplace.md).
+Public builds check for [Windows releases](https://github.com/tuckthomas/accessrelay-studio/releases) while idle and apply signed updates after Studio closes. Check **Settings → Updates and about** for progress. Add-on updates require a separate choice in **Marketplace**. See [update recovery](docs/setup/windows-updates.md) and [add-on version handling](docs/extensions/marketplace.md).
 
 ## Development setup
 
@@ -151,6 +194,8 @@ docs/                               Guides by topic, indexed in docs/README.md
 
 - The desktop app targets Windows x64. The browser design preview uses sample data and cannot operate devices.
 - Direct Xbox capture can use GPU color conversion or fall back to the CPU. Model inference has its own **CPU** and **CUDA** settings. CUDA inference requires compatible dependencies and a validated model.
+- The virtual microphone needs a USB identity that public builds do not include, so they offer headphone preview only. See [virtual devices](docs/setup/virtual-devices.md#virtual-microphone-usb-identity).
+- Some publishers ban accounts for scripted or automated input, and may make no exception for accessibility. Check a game's rules before using scripts or timing assistance, especially online.
 - A fresh installation includes no game implementation. Contribute game-specific tools to [Marketplace](https://github.com/tuckthomas/accessrelay-marketplace). Studio defines the [controller pack format](docs/extensions/game-packs.md) and [plugin compatibility rules](docs/extensions/installed-game-plugins.md).
 
 ## License
