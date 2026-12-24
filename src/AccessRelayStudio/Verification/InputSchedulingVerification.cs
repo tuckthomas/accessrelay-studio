@@ -15,6 +15,7 @@ internal static class InputSchedulingVerification
         StreamStatistics();
         DecoderDelay();
         StreamDelay();
+        CurvesAndVariation();
         Console.WriteLine("SUCCESS input scheduling, actual handoffs, cancellations and stream health.");
     }
     private static void AssignedControls()
@@ -523,6 +524,147 @@ internal static class InputSchedulingVerification
             "Observed jitter was not combined with model uncertainty.");
         var future = new StreamTelemetryWindow(1000); future.Add(parsed! with { CaptureTimestamp = 10000 });
         Check(future.Assess(1000, 2000, 12, true).Latest is null, "Future evidence contaminated a shot.");
+    }
+    private static void CurvesAndVariation()
+    {
+        foreach (var curve in Enum.GetValues<VisionStrokeCurve>())
+        {
+            var action = new VisionControllerAction
+            {
+                Kind = VisionActionKind.RightStickStroke,
+                TriggerControl = ControlId.LargeRight,
+                StrokeDurationMs = 56,
+                AnchorFraction = 0.85,
+                EndHoldMs = 12,
+                Curve = curve,
+            };
+            action.Validate();
+            double yAtAnchor = VisionControllerAction.EvaluateCurve(curve, action.AnchorTimeFraction);
+            Check(Math.Abs(yAtAnchor - 0.85) < 0.002, $"Curve {curve} anchor inversion drifted: {yAtAnchor}.");
+            var a = new ControllerOutputArbiter(1000);
+            a.Configure(VisionSettings.Default with { EstimatedVideoDelayMs = 0, EstimatedInputDelayMs = 0, CorrectionMs = 0 }, action);
+            a.BeginSession();
+            a.Sample(default, default, true, true, false, 1);
+            Check(a.SetArmed(true), $"Could not arm curve {curve}.");
+            a.Sample(default, default, true, true, false, 20, 20, PaddleButtons.LargeRight);
+            Check(a.Submit(Prediction(a, 1, 20, 100), 20), $"Curve {curve} rejected prediction.");
+            bool reachedUp = false;
+            for (int t = 22; t <= 200; t += 2)
+            {
+                var sent = a.Sample(default, default, true, true, false, t, t, PaddleButtons.LargeRight);
+                a.RecordOutputSubmitted(sent, t);
+                reachedUp |= sent.RightY == short.MaxValue;
+                Check(sent.RightX == 0, $"Curve {curve} without variation moved RightX.");
+            }
+            Check(reachedUp && a.LastAction is { Outcome: VisionActionOutcome.Completed, EligibleForFeedback: true } r && r.AppliedCurve == curve,
+                $"Curve {curve} did not complete cleanly.");
+        }
+
+        // Validation guards
+        foreach (var bad in new[]
+        {
+            new VisionStrokeVariation { Enabled = true, TimingJitterMs = -1 },
+            new VisionStrokeVariation { Enabled = true, TempoJitterMs = 16 },
+            new VisionStrokeVariation { Enabled = true, FatTailProbability = 0.3 },
+            new VisionStrokeVariation { Enabled = true, AxisDriftMin = 0.08, AxisDriftMax = 0.04 },
+            new VisionStrokeVariation { Enabled = true, AxisDriftMax = 0.25 },
+            new VisionStrokeVariation { Enabled = true, MicroTremor = 0.06 },
+            new VisionStrokeVariation { Enabled = true, ContextualDrift = 1.2 },
+            new VisionStrokeVariation { Enabled = true, Distribution = (VisionJitterDistribution)99 },
+        })
+        {
+            bool threw = false;
+            try { bad.Validate(); } catch (InvalidDataException) { threw = true; }
+            Check(threw, $"Invalid variation was accepted: {bad}.");
+        }
+
+        // Deterministic injected RNG checks: timing/tempo jitter, fat-tail outlier, X wobble, tremor, context load.
+        double[] sequence = [0.5, 0.001, 0.0, 0.01, 0.5, 0.0, 0.5, 0.25, 0.2, 0.8, 0.3, 0.7, 0.4, 0.6];
+        int idx = 0;
+        var detAction = new VisionControllerAction
+        {
+            Kind = VisionActionKind.RightStickStroke,
+            TriggerControl = ControlId.LargeRight,
+            StrokeDurationMs = 56,
+            AnchorFraction = 0.85,
+            EndHoldMs = 12,
+            Curve = VisionStrokeCurve.CubicBezier,
+            Variation = new VisionStrokeVariation
+            {
+                Enabled = true,
+                Distribution = VisionJitterDistribution.Gaussian,
+                TimingJitterMs = 3.0,
+                TempoJitterMs = 3.0,
+                FatTailProbability = 0.25,
+                AxisDriftMin = 0.03,
+                AxisDriftMax = 0.08,
+                MicroTremor = 0.015,
+                ContextualDrift = 0.8,
+            },
+        };
+        var det = new ControllerOutputArbiter(1000, () => sequence[idx++ % sequence.Length]);
+        det.Configure(VisionSettings.Default with { EstimatedVideoDelayMs = 0, EstimatedInputDelayMs = 0, CorrectionMs = 0 }, detAction);
+        det.BeginSession();
+        det.Sample(default, default, true, true, false, 1);
+        Check(det.SetArmed(true), "Could not arm deterministic variation.");
+        det.Sample(default, default, true, true, false, 20, 20, PaddleButtons.LargeRight);
+        Check(det.Submit(Prediction(det, 1, 20, 95) with { ContextLoad = 0.9 }, 20), "Deterministic variation rejected prediction.");
+        int maxAbsX = 0;
+        var ySamples = new List<short>();
+        for (int t = 22; t <= 250; t += 2)
+        {
+            var sent = det.Sample(default, default, true, true, false, t, t, PaddleButtons.LargeRight);
+            det.RecordOutputSubmitted(sent, t);
+            maxAbsX = Math.Max(maxAbsX, Math.Abs((int)sent.RightX));
+            if (sent.RightY > short.MinValue && sent.RightY < short.MaxValue) ySamples.Add(sent.RightY);
+        }
+        var detReceipt = det.LastAction ?? throw new Exception("Deterministic variation produced no receipt.");
+        Check(detReceipt.AppliedCurve == VisionStrokeCurve.CubicBezier &&
+            detReceipt.AppliedContextLoad >= 0.89 &&
+            Math.Abs(detReceipt.AppliedTimingJitterMs) > 0 &&
+            detReceipt.IsJitterOutlier &&
+            Math.Abs(detReceipt.AppliedAxisDrift) >= 0.03 && Math.Abs(detReceipt.AppliedAxisDrift) <= 0.08 &&
+            maxAbsX >= (int)(short.MaxValue * 0.015),
+            $"Deterministic variation telemetry mismatch: {detReceipt}, maxAbsX={maxAbsX}.");
+        Check(ySamples.Count >= 5, "Deterministic stroke did not record intermediate samples.");
+
+        // Real OS CSPRNG distribution check across 250 shots.
+        var realAction = detAction with
+        {
+            Curve = VisionStrokeCurve.Smoothstep,
+            Variation = detAction.Variation! with { FatTailProbability = 0.08, ContextualDrift = 0.5 },
+        };
+        var real = new ControllerOutputArbiter(1000);
+        real.Configure(VisionSettings.Default with { EstimatedVideoDelayMs = 0, EstimatedInputDelayMs = 0, CorrectionMs = 0 }, realAction);
+        real.BeginSession();
+        real.Sample(default, default, true, true, false, 1);
+        Check(real.SetArmed(true), "Could not arm CSPRNG variation.");
+        var jitters = new List<double>(250);
+        int outliers = 0;
+        long clock = 10;
+        for (int shot = 0; shot < 250; shot++)
+        {
+            clock += 20;
+            real.Sample(default, default, true, true, false, clock, clock, PaddleButtons.LargeRight);
+            Check(real.Submit(Prediction(real, shot + 1, clock, 95) with { ContextLoad = (shot % 5) * 0.2 }, clock),
+                $"CSPRNG shot {shot} rejected prediction.");
+            for (int step = 0; step < 120; step++)
+            {
+                clock += 2;
+                var sent = real.Sample(default, default, true, true, false, clock, clock, PaddleButtons.LargeRight);
+                real.RecordOutputSubmitted(sent, clock);
+                if (real.Status.ShotToken == 0) break;
+            }
+            var r = real.LastAction ?? throw new Exception($"CSPRNG shot {shot} had no receipt.");
+            jitters.Add(r.AppliedTimingJitterMs);
+            if (r.IsJitterOutlier) outliers++;
+            clock += 10;
+            real.Sample(default, default, true, true, false, clock, clock);
+        }
+        double mean = jitters.Average();
+        double std = Math.Sqrt(jitters.Sum(x => (x - mean) * (x - mean)) / jitters.Count);
+        Check(std > 0.5 && Math.Abs(mean) < 2.0 && jitters.Distinct().Count() > 200 && outliers > 0,
+            $"CSPRNG distribution looked degenerate: mean={mean:F2}, std={std:F2}, unique={jitters.Distinct().Count()}, outliers={outliers}.");
     }
     private static void Check(bool pass, string message) { if (!pass) throw new InvalidOperationException(message); }
 }

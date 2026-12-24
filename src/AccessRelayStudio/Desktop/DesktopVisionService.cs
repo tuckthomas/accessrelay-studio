@@ -117,7 +117,7 @@ internal sealed partial class DesktopVisionService : IDesktopModule
             selectedProfile = _profile?.ExportProfile(), selectedFingerprint = _profile?.ConfigurationFingerprint,
             xbox = XboxSnapshot(), sources = _sources.Select(s => new { id = SourceId(s), s.Title, s.ProcessId }), selectedSourceId = _selectedSourceId,
             settings = _settings, cameraViews = _plugin?.CameraViews ?? [], supportsProfileControls = true,
-            supportsFeedbackTuning = true, supportsFeedbackPreferences = true,
+            supportsFeedbackTuning = true, supportsFeedbackPreferences = true, supportsFeedbackHistory = true,
             assistance = _profile?.DescribeLiveAssistance(_settings),
             luaCalibration = LuaCalibrationSnapshot(),
             models = _models.Select(m => new { id = ModelId(m), name = m.DisplayName, version = m.ModelVersion,
@@ -211,6 +211,7 @@ internal sealed partial class DesktopVisionService : IDesktopModule
         if (action == "accountLoad") return await LoadAccountAsync();
         if (action == "libraryLoad") return await LoadLibraryAsync(args.Flag("refresh"));
         if (action == "libraryPlay") return await PlayFromLibraryAsync(args.Text("id"), args.Flag("replace"));
+        if (action == "feedbackHistoryRead") return ReadFeedbackHistory(args);
         if (action == "diagnosticStart") { await StartDiagnosticsAsync(args, _operation.Token); return null; }
         // Pausing never waits behind a profile change that is about to turn assistance back on.
         if ((action == "armedSet" && !args.Flag("armed")) ||
@@ -1499,6 +1500,39 @@ internal sealed partial class DesktopVisionService : IDesktopModule
     }
 
     private object[] SnapshotOcrHistory() { lock (_ocrGate) return [.. _ocrHistory]; }
+
+    private object ReadFeedbackHistory(JsonElement args)
+    {
+        int limit = Math.Clamp(args.Number("limit", 1000), 1, 5000);
+        int total = 0;
+        var tail = new Queue<JsonElement>(Math.Min(limit, 256));
+        try
+        {
+            if (File.Exists(OcrHistoryPath))
+            {
+                foreach (string line in File.ReadLines(OcrHistoryPath))
+                {
+                    if (string.IsNullOrWhiteSpace(line)) continue;
+                    try
+                    {
+                        using var doc = JsonDocument.Parse(line);
+                        if (doc.RootElement.ValueKind != JsonValueKind.Object) continue;
+                        total++;
+                        tail.Enqueue(doc.RootElement.Clone());
+                        if (tail.Count > limit) tail.Dequeue();
+                    }
+                    catch (JsonException) { /* Skip malformed line */ }
+                }
+            }
+        }
+        catch { /* Fall back to in-memory history */ }
+        if (tail.Count == 0)
+        {
+            var fallback = SnapshotOcrHistory();
+            return new { entries = fallback, total = fallback.Length, path = OcrHistoryPath };
+        }
+        return new { entries = tail.ToArray(), total, path = OcrHistoryPath };
+    }
 
     private void RecordOcrEntryLocked(object entry, object? replaces = null)
     {

@@ -4,7 +4,36 @@ namespace AccessRelayStudio.Core;
 
 public enum VisionActionKind { ButtonRelease, RightStickStroke }
 public enum StickDirection { LeftUp, LeftDown, LeftLeft, LeftRight, RightUp, RightDown, RightLeft, RightRight }
-public enum VisionStrokeCurve { Linear, Smoothstep }
+public enum VisionStrokeCurve { Linear = 0, Smoothstep = 1, CubicEaseInOut = 2, CubicBezier = 3, Smootherstep = 4 }
+public enum VisionJitterDistribution { Gaussian = 0, Uniform = 1 }
+
+/// <summary>Game-neutral variation settings applied per stroke action by the host.</summary>
+public sealed record VisionStrokeVariation
+{
+    public bool Enabled { get; init; }
+    public VisionJitterDistribution Distribution { get; init; } = VisionJitterDistribution.Gaussian;
+    public double TimingJitterMs { get; init; }
+    public double TempoJitterMs { get; init; }
+    public double FatTailProbability { get; init; }
+    public double AxisDriftMin { get; init; }
+    public double AxisDriftMax { get; init; }
+    public double MicroTremor { get; init; }
+    public double ContextualDrift { get; init; }
+
+    public void Validate()
+    {
+        if (!Enum.IsDefined(Distribution)
+            || !double.IsFinite(TimingJitterMs) || TimingJitterMs is < 0 or > 15
+            || !double.IsFinite(TempoJitterMs) || TempoJitterMs is < 0 or > 15
+            || !double.IsFinite(FatTailProbability) || FatTailProbability is < 0 or > 0.25
+            || !double.IsFinite(AxisDriftMin) || AxisDriftMin is < 0 or > 0.20
+            || !double.IsFinite(AxisDriftMax) || AxisDriftMax is < 0 or > 0.20
+            || AxisDriftMin > AxisDriftMax
+            || !double.IsFinite(MicroTremor) || MicroTremor is < 0 or > 0.05
+            || !double.IsFinite(ContextualDrift) || ContextualDrift is < 0 or > 1.0)
+            throw new InvalidDataException("The add-on's stroke variation settings are invalid.");
+    }
+}
 
 /// <summary>Game-neutral output description. The host alone writes controller reports.</summary>
 public sealed record VisionControllerAction
@@ -59,9 +88,11 @@ public sealed record VisionControllerAction
     public double AnchorFraction { get; init; } = .5;
     public double EndHoldMs { get; init; } = 48;
     public VisionStrokeCurve Curve { get; init; }
+    public VisionStrokeVariation? Variation { get; init; }
     public string ConfigurationKey { get; init; } = "";
     public void Validate()
     {
+        Variation?.Validate();
         if (!Enum.IsDefined(Kind) || !Enum.IsDefined(Curve)
             || (TriggerPaddle & ~SupportedPaddles) != 0 || (HasAssignedTrigger && Kind != VisionActionKind.RightStickStroke)
             || (TriggerControl is { } control && !Enum.IsDefined(control))
@@ -77,16 +108,55 @@ public sealed record VisionControllerAction
             || ConfigurationKey.Length > 128 || ConfigurationKey.Any(char.IsControl))
             throw new InvalidDataException("The add-on's controller action is invalid.");
     }
-    public double AnchorTimeFraction
+    public static double EvaluateCurve(VisionStrokeCurve curve, double t, double bezierP1X = 0.42, double bezierP2X = 0.22)
     {
-        get
+        double u = Math.Clamp(t, 0, 1);
+        if (u <= 0) return 0;
+        if (u >= 1) return 1;
+        return curve switch
         {
-            if (Curve == VisionStrokeCurve.Linear) return AnchorFraction;
-            double lo = 0, hi = 1;
-            for (int i = 0; i < 32; i++) { double mid = (lo + hi) / 2; if (mid * mid * (3 - 2 * mid) < AnchorFraction) lo = mid; else hi = mid; }
-            return (lo + hi) / 2;
-        }
+            VisionStrokeCurve.Linear => u,
+            VisionStrokeCurve.Smoothstep => u * u * (3 - 2 * u),
+            VisionStrokeCurve.Smootherstep => u * u * u * (u * (u * 6 - 15) + 10),
+            VisionStrokeCurve.CubicEaseInOut => u < 0.5 ? 4 * u * u * u : 1 - Math.Pow(-2 * u + 2, 3) / 2,
+            VisionStrokeCurve.CubicBezier => EvalCubicBezier(u, bezierP1X, bezierP2X),
+            _ => u,
+        };
     }
+
+    public static double InvertCurve(VisionStrokeCurve curve, double y, double bezierP1X = 0.42, double bezierP2X = 0.22)
+    {
+        double target = Math.Clamp(y, 0, 1);
+        if (curve == VisionStrokeCurve.Linear || target is 0 or 1) return target;
+        double lo = 0, hi = 1;
+        for (int i = 0; i < 28; i++)
+        {
+            double mid = (lo + hi) * 0.5;
+            if (EvaluateCurve(curve, mid, bezierP1X, bezierP2X) < target) lo = mid;
+            else hi = mid;
+        }
+        return (lo + hi) * 0.5;
+    }
+
+    private static double EvalCubicBezier(double t, double p1x, double p2x)
+    {
+        // Parametric cubic Bezier from (0,0) -> (p1x, 0) -> (p2x, 1) -> (1,1).
+        double c1x = Math.Clamp(p1x, 0.01, 0.99);
+        double c2x = Math.Clamp(p2x, 0.01, 0.99);
+        double lo = 0, hi = 1;
+        for (int i = 0; i < 24; i++)
+        {
+            double u = (lo + hi) * 0.5;
+            double m = 1 - u;
+            double x = 3 * m * m * u * c1x + 3 * m * u * u * c2x + u * u * u;
+            if (x < t) lo = u;
+            else hi = u;
+        }
+        double s = (lo + hi) * 0.5;
+        return 3 * (1 - s) * s * s + s * s * s;
+    }
+
+    public double AnchorTimeFraction => InvertCurve(Curve, AnchorFraction);
 }
 
 public enum VisionActionOutcome { Completed, Cancelled }
@@ -124,6 +194,12 @@ public sealed record VisionActionReceipt(long Id, long SessionGeneration, long S
     public bool StreamDelayChanging { get; init; }
     public double CorrectionMs { get; init; }
     public double TempoCorrectionMs { get; init; }
+    public double AppliedTimingJitterMs { get; init; }
+    public double AppliedTempoJitterMs { get; init; }
+    public double AppliedAxisDrift { get; init; }
+    public VisionStrokeCurve AppliedCurve { get; init; }
+    public double AppliedContextLoad { get; init; }
+    public bool IsJitterOutlier { get; init; }
 }
 
 public readonly record struct VisionSignalContext(ControllerState? Physical, long InputTimestamp,
@@ -156,6 +232,7 @@ public sealed record VisionSignalObservation(long Sequence, long CaptureTimestam
     // physical action. It carries no claim about the live forecast's accuracy.
     public long? BackupAnchorTimestamp { get; init; }
     public string? ForecastLimit { get; init; }
+    public double ContextLoad { get; init; }
     [System.Text.Json.Serialization.JsonIgnore]
     public bool HasDecision => TimeToTargetMs.HasValue || BackupAnchorTimestamp.HasValue ||
         InvalidateAttempt || ContinueCommittedAction || WithdrawPendingForecast;

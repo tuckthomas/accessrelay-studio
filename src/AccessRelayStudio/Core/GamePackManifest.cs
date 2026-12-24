@@ -49,7 +49,7 @@ public sealed record GamePackReference(string Id, string Version, string Manifes
 }
 public sealed record GamePackManifest
 {
-    internal const int MaximumRuntimeContract = 22;
+    internal const int MaximumRuntimeContract = 23;
     // The first contract with packages that supply audio and belong to no game.
     private const int AudioSourceContract = 21;
 

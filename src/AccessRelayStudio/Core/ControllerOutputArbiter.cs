@@ -37,7 +37,14 @@ internal sealed class ControllerOutputArbiter
     private VisionControllerAction _action = new();
     private long _holdStarted, _strokeStart, _strokeAnchor, _upStarted, _receiptId;
     private bool _strokeStarted, _submittedMotion, _ownsRightStick, _axisLatched, _physicalNeutral;
-    private short _rightY;
+    private short _rightX, _rightY;
+    private readonly Func<double>? _unitRandom;
+    private readonly byte[] _rngBuffer = new byte[128];
+    private int _rngOffset = 128;
+    private bool _shotVariationSampled, _shotIsJitterOutlier;
+    private double _shotTimingJitterMs, _shotTempoJitterMs, _shotAxisDriftPeak, _shotAxisStartX, _shotAxisEndX, _shotContextLoad;
+    private double _shotAxisSkew = 0.5, _shotBezierP1X = 0.42, _shotBezierP2X = 0.22, _shotAnchorTimeFraction;
+    private double _sessionDrift;
     private readonly string _runId = Guid.NewGuid().ToString("N");
     public VisionActionReceipt? LastAction { get; private set; }
     private readonly VisionActionReceipt?[] _recentAttempts = new VisionActionReceipt?[64];
@@ -111,13 +118,137 @@ internal sealed class ControllerOutputArbiter
     public long StrokeAnchorTimestamp => _strokeStarted ? _strokeAnchor : 0;
     public void ClearActionReceipt() { LastAction = LastAttempt = null; }
 
-    public ControllerOutputArbiter(long timestampFrequency)
+    public ControllerOutputArbiter(long timestampFrequency) : this(timestampFrequency, null) { }
+
+    internal ControllerOutputArbiter(long timestampFrequency, Func<double>? unitRandom)
     {
         if (timestampFrequency <= 0) throw new ArgumentOutOfRangeException(nameof(timestampFrequency));
         _frequency = timestampFrequency;
+        _unitRandom = unitRandom;
         _telemetry = new(timestampFrequency);
         _delay = new(timestampFrequency);
     }
+
+    private void ResetShotVariation()
+    {
+        _rightX = 0;
+        _shotVariationSampled = false;
+        _shotIsJitterOutlier = false;
+        _shotTimingJitterMs = _shotTempoJitterMs = _shotAxisDriftPeak = _shotAxisStartX = _shotAxisEndX = _shotContextLoad = 0;
+        _shotAxisSkew = 0.5;
+        _shotBezierP1X = 0.42;
+        _shotBezierP2X = 0.22;
+        _shotAnchorTimeFraction = _action.AnchorTimeFraction;
+    }
+
+    private double SampleUnit()
+    {
+        if (_unitRandom is not null)
+        {
+            double v = _unitRandom();
+            return double.IsFinite(v) ? Math.Clamp(v, 0, 1 - 1e-12) : 0;
+        }
+        if (_rngOffset + 8 > _rngBuffer.Length)
+        {
+            System.Security.Cryptography.RandomNumberGenerator.Fill(_rngBuffer);
+            _rngOffset = 0;
+        }
+        ulong raw = BitConverter.ToUInt64(_rngBuffer, _rngOffset);
+        _rngOffset += 8;
+        return (raw >> 11) * (1.0 / (1UL << 53));
+    }
+
+    private double SampleNormal()
+    {
+        double u1 = Math.Max(SampleUnit(), 1e-12);
+        double u2 = SampleUnit();
+        return Math.Clamp(Math.Sqrt(-2.0 * Math.Log(u1)) * Math.Cos(2.0 * Math.PI * u2), -4.0, 4.0);
+    }
+
+    private double SampleTremor(double amplitude) => Math.Clamp(SampleNormal() * 0.45, -1.0, 1.0) * amplitude;
+
+    private void SampleShotVariation(double contextLoad)
+    {
+        if (_shotVariationSampled) return;
+        _shotVariationSampled = true;
+        _shotContextLoad = Math.Clamp(contextLoad, 0, 1);
+        _shotBezierP1X = 0.42;
+        _shotBezierP2X = 0.22;
+        _shotAnchorTimeFraction = _action.AnchorTimeFraction;
+        if (_action.Variation is not { Enabled: true } v) return;
+        if (_unitRandom is null)
+        {
+            System.Security.Cryptography.RandomNumberGenerator.Fill(_rngBuffer);
+            _rngOffset = 0;
+        }
+        double contextScale = 1.0 + 0.40 * v.ContextualDrift * _shotContextLoad;
+        _sessionDrift = Math.Clamp(0.82 * _sessionDrift + 0.35 * SampleNormal(), -1.5, 1.5);
+        double zTiming = 0;
+        if (v.TimingJitterMs > 0)
+        {
+            if (v.Distribution == VisionJitterDistribution.Uniform)
+            {
+                _shotTimingJitterMs = (SampleUnit() * 2.0 - 1.0) * v.TimingJitterMs;
+                zTiming = _shotTimingJitterMs / v.TimingJitterMs;
+            }
+            else
+            {
+                zTiming = SampleNormal();
+                double sigma = (v.TimingJitterMs / 2.0) * contextScale;
+                bool fatTail = v.FatTailProbability > 0 && SampleUnit() < v.FatTailProbability;
+                if (fatTail) sigma *= 1.85;
+                double bias = (fatTail ? 0.35 * (v.TimingJitterMs / 2.0) : 0)
+                    + v.ContextualDrift * (_sessionDrift * 0.28 + _shotContextLoad * 0.35) * (v.TimingJitterMs / 2.0);
+                double cap = Math.Min(30.0, Math.Max(v.TimingJitterMs * 2.5, v.TimingJitterMs + 4.0));
+                _shotTimingJitterMs = Math.Clamp(zTiming * sigma + bias, -cap, cap);
+                _shotIsJitterOutlier = Math.Abs(_shotTimingJitterMs) > v.TimingJitterMs * 1.15;
+            }
+        }
+        if (v.TempoJitterMs > 0)
+        {
+            if (v.Distribution == VisionJitterDistribution.Uniform)
+            {
+                _shotTempoJitterMs = (SampleUnit() * 2.0 - 1.0) * v.TempoJitterMs;
+            }
+            else
+            {
+                double rho = 0.45 * v.ContextualDrift;
+                double zIndep = SampleNormal();
+                double zTempo = rho * zTiming + Math.Sqrt(Math.Max(0, 1.0 - rho * rho)) * zIndep;
+                double sigma = (v.TempoJitterMs / 2.0) * contextScale;
+                double cap = Math.Min(30.0, Math.Max(v.TempoJitterMs * 2.5, v.TempoJitterMs + 4.0));
+                _shotTempoJitterMs = Math.Clamp(zTempo * sigma, -cap, cap);
+            }
+        }
+        if (v.AxisDriftMax > 0)
+        {
+            double span = v.AxisDriftMax - v.AxisDriftMin;
+            double mag = v.Distribution == VisionJitterDistribution.Uniform
+                ? v.AxisDriftMin + SampleUnit() * span
+                : Math.Clamp(v.AxisDriftMin + span * (0.5 + 0.22 * SampleNormal()), v.AxisDriftMin, v.AxisDriftMax);
+            double sign = SampleUnit() < 0.5 ? -1.0 : 1.0;
+            _shotAxisDriftPeak = sign * mag;
+            _shotAxisSkew = 0.35 + SampleUnit() * 0.30;
+            _shotAxisStartX = sign * Math.Min(0.025, mag * 0.35);
+            _shotAxisEndX = sign * mag * (0.15 + SampleUnit() * 0.25);
+        }
+        if (_action.Curve == VisionStrokeCurve.CubicBezier && v.MicroTremor > 0)
+        {
+            _shotBezierP1X = Math.Clamp(0.42 + (SampleUnit() * 2.0 - 1.0) * 0.05, 0.12, 0.80);
+            _shotBezierP2X = Math.Clamp(0.22 + (SampleUnit() * 2.0 - 1.0) * 0.05, 0.10, 0.85);
+        }
+        _shotAnchorTimeFraction = VisionControllerAction.InvertCurve(_action.Curve, _action.AnchorFraction, _shotBezierP1X, _shotBezierP2X);
+    }
+
+    private VisionActionReceipt WithVariation(VisionActionReceipt receipt) => receipt with
+    {
+        AppliedTimingJitterMs = _shotTimingJitterMs,
+        AppliedTempoJitterMs = _shotTempoJitterMs,
+        AppliedAxisDrift = _shotAxisDriftPeak,
+        AppliedCurve = _action.Curve,
+        AppliedContextLoad = _shotContextLoad,
+        IsJitterOutlier = _shotIsJitterOutlier,
+    };
 
     private StreamDelayTracker _delay;
     private double _recoveredVideoMs, _shotRecoveryMs, _shotDelayMs;
@@ -136,7 +267,7 @@ internal sealed class ControllerOutputArbiter
     public StreamTelemetryAssessment StreamTelemetry(long now) => _telemetry.Assess(_shotStarted > 0 ? _shotStarted : now, now,
         _settings.MaximumUncertaintyMs, _settings.StreamTelemetry.Enabled);
     public VisionSettings Settings => _settings;
-    private double EffectiveStrokeDurationMs => Math.Clamp(_action.StrokeDurationMs + _settings.TempoCorrectionMs, 8, 500);
+    private double EffectiveStrokeDurationMs => Math.Clamp(_action.StrokeDurationMs + _settings.TempoCorrectionMs + _shotTempoJitterMs, 8, 500);
     private bool TriggerAllowsOutput => _held || _action.ContinueAfterTriggerRelease;
     private string ArmedMessage => _action.ContinueAfterTriggerRelease ? "Assistance is on. Activate the assigned control once."
         : _action.HasAssignedTrigger ? "Assistance is on. Hold the assigned control." : "Assistance is on. Waiting for a new button press.";
@@ -159,7 +290,7 @@ internal sealed class ControllerOutputArbiter
             if (_shot != 0 && _action.ContinueAfterTriggerRelease && _action.Kind == VisionActionKind.ButtonRelease)
                 buttons |= (ushort)_settings.ShootButton;
             var output = _composed with { Buttons = (ushort)(buttons & ~_latched) };
-            return _ownsRightStick || _axisLatched ? output with { RightX = 0, RightY = _axisLatched ? (short)0 : _rightY } : output;
+            return _ownsRightStick || _axisLatched ? output with { RightX = _axisLatched ? (short)0 : _rightX, RightY = _axisLatched ? (short)0 : _rightY } : output;
         }
     }
     public VisionStatusSnapshot Status => new(State, _armed, _sourceReady, _message, _generation,
@@ -181,6 +312,8 @@ internal sealed class ControllerOutputArbiter
         _action = action ?? new();
         _settings = settings;
         _recoveredVideoMs = _shotRecoveryMs = 0;
+        _sessionDrift = 0;
+        ResetShotVariation();
         _delay = new(_frequency);
         _telemetry.Reset();
     }
@@ -224,6 +357,7 @@ internal sealed class ControllerOutputArbiter
             return _generation;
         }
         Invalidate("Observation ready. Release the trigger before turning on assistance.", disarm: true);
+        _sessionDrift = 0;
         _sourceReady = true;
         return _generation;
     }
@@ -325,6 +459,7 @@ internal sealed class ControllerOutputArbiter
         _deadline = null;
         if (_strokeStarted) _axisLatched = true;
         _ownsRightStick = _strokeStarted = false;
+        ResetShotVariation();
         _strokeStart = _strokeAnchor = _holdStarted = _upStarted = 0;
         _lastFrame = -1;
         _needsPhysicalRelease = true;
@@ -419,6 +554,7 @@ internal sealed class ControllerOutputArbiter
             _gapStroke = _usingBackup = false;
             _forecastLimit = null;
             _strokeStart = _strokeAnchor = 0;
+            ResetShotVariation();
             _shotStarted = tap || _action.HoldQualificationMs > 0 || _action.Kind == VisionActionKind.RightStickStroke ? _holdStarted : now;
             _deadline = null;
             _actualStrokeStart = _actualAnchor = 0;
@@ -549,6 +685,22 @@ internal sealed class ControllerOutputArbiter
             CancelAttempt("Prediction arrived after the allowed release deadline.", now);
             return false;
         }
+        double contextLoad = Math.Clamp(Math.Max(
+            double.IsFinite(prediction.ContextLoad) ? prediction.ContextLoad : 0,
+            Math.Clamp(telemetry.AdditionalUncertaintyMs / 10.0, 0, 1)), 0, 1);
+        SampleShotVariation(contextLoad);
+        if (_action.Variation is { Enabled: true })
+        {
+            if (_action.Kind == VisionActionKind.RightStickStroke)
+            {
+                double minWait = Math.Max(0.5, _shotAnchorTimeFraction * EffectiveStrokeDurationMs - _settings.MaximumLatenessMs + 1.0);
+                waitMs = Math.Max(minWait, waitMs + _shotTimingJitterMs);
+            }
+            else
+            {
+                waitMs = Math.Max(0, waitMs + _shotTimingJitterMs);
+            }
+        }
         // Settings bound the horizon; double arithmetic avoids long subtraction/addition overflow.
         double deadline = now + waitMs * _frequency / 1000;
         if (deadline < 0 || deadline >= long.MaxValue)
@@ -563,11 +715,11 @@ internal sealed class ControllerOutputArbiter
             _lastCaptureAt = prediction.CaptureTimestamp;
             _strokeAnchor = _deadline.Value;
             double strokeDurationMs = EffectiveStrokeDurationMs;
-            _strokeStart = _strokeAnchor - (long)Math.Round(_action.AnchorTimeFraction * strokeDurationMs * _frequency / 1000);
+            _strokeStart = _strokeAnchor - (long)Math.Round(_shotAnchorTimeFraction * strokeDurationMs * _frequency / 1000);
             if (_strokeAnchor <= now || Milliseconds((double)now - _strokeStart) > _settings.MaximumLatenessMs)
             { _missed++; _rejected++; CancelAttempt("The complete stick stroke cannot start before its calibrated anchor.", now); return false; }
             _deadline = _strokeStart;
-            _ownsRightStick = true; _rightY = short.MinValue;
+            _ownsRightStick = true; _rightX = 0; _rightY = short.MinValue;
         }
         _lastCaptureAt = prediction.CaptureTimestamp;
         _usingBackup = false;
@@ -596,10 +748,11 @@ internal sealed class ControllerOutputArbiter
         if (!_action.ContinueAfterTriggerRelease || _held) _latched |= (ushort)_settings.ShootButton;
         _needsPhysicalRelease = !_action.ContinueAfterTriggerRelease || _held;
         _releases++;
-        LastAction = LastAttempt = new(++_receiptId, _generation, _shot, now, deadline, now, 0, 0, _action.ConfigurationKey, _runId);
+        LastAction = LastAttempt = WithVariation(new(++_receiptId, _generation, _shot, now, deadline, now, 0, 0, _action.ConfigurationKey, _runId));
         LastAction = LastAttempt = LastAction with { TriggerSample = _press.Timestamp == _shotStarted ? _press : null, CorrectionMs = _settings.CorrectionMs, TempoCorrectionMs = _settings.TempoCorrectionMs, StreamTelemetry = StreamTelemetry(now),
             DecoderRecoveryMs = _shotRecoveryMs, StreamDelayAdjustmentMs = _shotDelayMs, StreamDelayChanging = _shotDelayChanging };
         _shot = _shotStarted = 0;
+        ResetShotVariation();
         _message = _needsPhysicalRelease ? "Released. Let go of the button before the next attempt." : ArmedMessage;
         return true;
     }
@@ -629,12 +782,12 @@ internal sealed class ControllerOutputArbiter
     {
         _cancelled++;
         if (_forecastLimit is { } limit && !message.Contains(limit, StringComparison.Ordinal)) message = limit + " " + message;
-        LastAttempt = new(++_receiptId, _generation, _shot, _strokeStart > 0 ? _strokeStart : _shotStarted, _strokeAnchor, now,
+        LastAttempt = WithVariation(new(++_receiptId, _generation, _shot, _strokeStart > 0 ? _strokeStart : _shotStarted, _strokeAnchor, now,
             _action.Kind == VisionActionKind.RightStickStroke ? EffectiveStrokeDurationMs : 0,
             _action.AnchorFraction, _action.ConfigurationKey, _runId)
         { TriggerSample = _press.Timestamp == _shotStarted ? _press : null, CorrectionMs = _settings.CorrectionMs, TempoCorrectionMs = _settings.TempoCorrectionMs, Outcome = VisionActionOutcome.Cancelled, CancellationReason = message,
             ActualStartedTimestamp = _actualStrokeStart, ActualAnchorTimestamp = _actualAnchor, StreamTelemetry = StreamTelemetry(now),
-            DecoderRecoveryMs = _shotRecoveryMs, StreamDelayAdjustmentMs = _shotDelayMs, StreamDelayChanging = _shotDelayChanging };
+            DecoderRecoveryMs = _shotRecoveryMs, StreamDelayAdjustmentMs = _shotDelayMs, StreamDelayChanging = _shotDelayChanging });
     }
 
     private void CancelAttempt(string message, long now)
@@ -651,7 +804,9 @@ internal sealed class ControllerOutputArbiter
         if (_strokeStarted) _axisLatched = true;
         _strokeStarted = false;
         _cancelledTriggerHold = _ownsRightStick = preserveDown;
+        _rightX = 0;
         if (preserveDown) _rightY = short.MinValue;
+        ResetShotVariation();
         _strokeStart = _strokeAnchor = _upStarted = 0;
         _needsPhysicalRelease = !_action.ContinueAfterTriggerRelease || _held;
         _message = preserveDown ? message + " Holding down until trigger release or timeout." : message;
@@ -682,7 +837,7 @@ internal sealed class ControllerOutputArbiter
             _needsPhysicalRelease = !_action.ContinueAfterTriggerRelease || _held;
             _axisLatched = _needsPhysicalRelease || !_physicalNeutral;
             _releases++;
-            LastAction = LastAttempt = new(++_receiptId, _generation, _shot, _strokeStart, _strokeAnchor, now,
+            LastAction = LastAttempt = WithVariation(new(++_receiptId, _generation, _shot, _strokeStart, _strokeAnchor, now,
                 strokeDurationMs, _action.AnchorFraction, _action.ConfigurationKey, _runId)
             { TriggerSample = _press.Timestamp == _shotStarted ? _press : null, CorrectionMs = _settings.CorrectionMs, TempoCorrectionMs = _settings.TempoCorrectionMs, StreamTelemetry = StreamTelemetry(now), ActualStartedTimestamp = _actualStrokeStart, ActualAnchorTimestamp = _actualAnchor,
                 DecoderRecoveryMs = _shotRecoveryMs, StreamDelayAdjustmentMs = _shotDelayMs, StreamDelayChanging = _shotDelayChanging,
@@ -690,22 +845,42 @@ internal sealed class ControllerOutputArbiter
                 AnchorLatenessMs = _actualAnchor > 0 ? Milliseconds((double)_actualAnchor - _strokeAnchor) : null,
                 UsedCaptureGapTiming = _gapStroke, UsedTimingBackup = _usingBackup,
                 EligibleForFeedback = !_gapStroke && !_usingBackup && _actualAnchor > 0 &&
-                    Math.Abs(Milliseconds((double)_actualAnchor - _strokeAnchor)) <= _settings.MaximumLatenessMs };
+                    Math.Abs(Milliseconds((double)_actualAnchor - _strokeAnchor)) <= _settings.MaximumLatenessMs });
             _gapStroke = _usingBackup = false;
             _strokeStarted = false; _shot = _shotStarted = _upStarted = 0;
+            ResetShotVariation();
             _message = !_needsPhysicalRelease ? ArmedMessage : _action.HasAssignedTrigger
                 ? "Stick stroke completed. Release the assigned control before another attempt."
                 : "Stick stroke completed. Return the physical stick to neutral before another attempt.";
             return true;
         }
-        double phase = Math.Clamp(elapsed / strokeDurationMs, 0, 1);
-        if (_action.Curve == VisionStrokeCurve.Smoothstep) phase = phase * phase * (3 - 2 * phase);
+        double rawU = Math.Clamp(elapsed / strokeDurationMs, 0, 1);
+        double phase = VisionControllerAction.EvaluateCurve(_action.Curve, rawU, _shotBezierP1X, _shotBezierP2X);
+        var variation = _action.Variation is { Enabled: true } v ? v : null;
+        if (variation is { MicroTremor: > 0 } && rawU > 0 && rawU < 1)
+            phase = Math.Clamp(phase + SampleTremor(variation.MicroTremor) * Math.Sin(Math.PI * rawU), 0, 1);
         // Quantization must neither cross the anchor early nor defer a fractional
         // threshold to the following motion sample. A late wake still uses the
         // current phase, never a replay of a missed intermediate position.
         int travel = (int)Math.Round(phase * ushort.MaxValue);
         travel = now < _strokeAnchor ? Math.Min(travel, Math.Max(0, AnchorUnits - 1)) : Math.Max(travel, AnchorUnits);
         _rightY = (short)(short.MinValue + travel);
+        if (variation is not null && (variation.AxisDriftMax > 0 || variation.MicroTremor > 0))
+        {
+            double xFrac;
+            if (_upStarted != 0 || rawU >= 1)
+            {
+                xFrac = _shotAxisEndX + (variation.MicroTremor > 0 ? SampleTremor(variation.MicroTremor * 0.5) : 0);
+            }
+            else
+            {
+                double s = Math.Pow(Math.Clamp(rawU, 1e-6, 1), Math.Log(0.5) / Math.Log(Math.Clamp(_shotAxisSkew, 0.1, 0.9)));
+                xFrac = _shotAxisStartX * (1 - rawU) + _shotAxisEndX * rawU + _shotAxisDriftPeak * Math.Sin(Math.PI * s)
+                    + (variation.MicroTremor > 0 ? SampleTremor(variation.MicroTremor) : 0);
+            }
+            _rightX = (short)Math.Clamp(Math.Round(xFrac * short.MaxValue), short.MinValue, short.MaxValue);
+        }
+        else _rightX = 0;
         if (phase >= 1)
         {
             _upStarted = now;

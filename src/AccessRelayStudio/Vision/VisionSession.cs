@@ -523,7 +523,8 @@ internal sealed class VisionSession : IDisposable
                                         signal.Confidence, signal.UncertaintyMs, signal.Acquired && !signal.InvalidateAttempt)
                                     { WithdrawPendingForecast = signal.WithdrawPendingForecast, ContinueCommittedAction = signal.ContinueCommittedAction && !signal.InvalidateAttempt,
                                         BackupAnchorTimestamp = signal.BackupAnchorTimestamp,
-                                        TrackingFailure = signal.InvalidateAttempt ? signal.Message : null });
+                                        TrackingFailure = signal.InvalidateAttempt ? signal.Message : null,
+                                        ContextLoad = Math.Clamp(double.IsFinite(signal.ContextLoad) ? signal.ContextLoad : 0, 0, 1) });
                                 }
                             }
                         }
