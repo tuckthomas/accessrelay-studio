@@ -144,7 +144,10 @@ internal static class AudioModelCatalog
 
     /// <summary>The families whose GGUF files Studio can run. Music removal uses one fixed file instead.</summary>
     internal static IEnumerable<AudioModelFamily> GgufFamilies => Families.Where(family => family.Id != MusicRemoval);
-    internal static bool Runs(string? family) => GgufFamilies.Any(item => item.Id == family);
+    /// <summary>Whether one GGUF file of this family is all that Studio needs.</summary>
+    internal static bool Runs(string? family) => GgufFamilies.Any(item => item.Id == family) && !NeedsExtras(family);
+    /// <summary>Whether the family needs files beside its main one. Only Studio's own listings say which, so other uploads can't be installed.</summary>
+    internal static bool NeedsExtras(string? family) => Listings.Any(listing => listing.Family == family && listing.Extras is { Length: > 0 });
 }
 
 /// <summary>The shared native engine for voice models, published by the audio.cpp project.</summary>

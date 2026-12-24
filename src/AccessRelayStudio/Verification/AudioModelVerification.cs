@@ -153,6 +153,8 @@ internal static class AudioModelVerification
     {
         byte[] file = Gguf("meanvc2");
         Require(ModelSupport.FromHeaders([new(null, true)], true) is { State: "no" } part && part.Reason.Contains("larger model") && GgufHeader.Read(file) is { AudioCpp: true, Family: "meanvc2" }, "Parts of a model were misread.");
+        string split = AudioModelCatalog.Listings.First(listing => listing.Extras is { Length: > 0 }).Family;
+        Require(ModelSupport.FromHeaders([new(split, true)], true) is { State: "no" } several && several.Reason.Contains("several files"), "A model without its extra files was offered.");
         Require(GgufHeader.Family(file) == "meanvc2" && GgufHeader.Family(Gguf(null)) is null, "GGUF family was misread.");
         // Every truncation must end quietly.
         for (int length = 0; length < file.Length; length++) Require(GgufHeader.Family(file.AsSpan(0, length)) is null, "Read past a short file.");

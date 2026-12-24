@@ -67,6 +67,7 @@ internal sealed partial class ModelHubClient
         var (_, files, incomplete) = await ModelScopeListAsync(repository, cancellation).ConfigureAwait(false);
         var (paths, truncated) = await RunnableAsync(ModelSite.ModelScope, [.. files.Select(ModelScopeProbe)], cancellation).ConfigureAwait(false);
         truncated |= incomplete;
+        paths.UnionWith(files.Where(file => AudioModelCatalog.Listings.Any(listing => listing.File.Sha256 == file.Sha256)).Select(file => file.Path));
         var candidates = new List<AudioModelFile>();
         foreach (var folder in files.Where(file => paths.Contains(file.Path)).GroupBy(file => Folder(file.Path)))
         {
