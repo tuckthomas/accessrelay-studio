@@ -48,13 +48,14 @@ internal static class AudioModelVerification
                 Require(found.Count(model => model.Support.State == "unknown") <= 3, $"{site.Name} left too many {id} models unchecked.");
             }
             Require((await client.SearchAsync(site, "voice", "", 30, default)).Any(model => model.Support.State == "yes"), $"{site.Name} listed no voice model that Studio can run.");
-            // Both sites carry the collection that Studio's own list uses.
+            // Both sites carry the collection that Studio's own list uses, but ModelScope's copy lacks some of its newer models.
             foreach (var group in AudioModelCatalog.Listings.Where(item => item.Family != AudioModelCatalog.MusicRemoval).GroupBy(item => item.File.Repository))
             {
                 var files = await client.FilesAsync(site, group.Key, default);
                 foreach (var listing in group)
                 {
                     var file = files.Files.FirstOrDefault(item => item.File.Path == listing.File.Path);
+                    if (file is null && site.Id != listing.File.Site) { Console.WriteLine($"{listing.Id} isn't on {site.Name}"); continue; }
                     Require(file is not null && file.File.Bytes == listing.File.Bytes && file.File.Sha256 == listing.File.Sha256 && file.Family == listing.Family,
                         $"{listing.Id} no longer matches {site.Name}: {file}");
                     Console.WriteLine($"{listing.Id} on {site.Name}: size, SHA-256 and family match");
