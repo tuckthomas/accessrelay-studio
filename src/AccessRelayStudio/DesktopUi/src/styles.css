@@ -313,7 +313,7 @@ option { background: var(--surface-raised); }
 }
 /* A darker edge disappears on a dark page, so there the edge takes some of the outline color. */
 :root[data-theme="dark"] .button { --button-edge: color-mix(in srgb, var(--button-fill) 60%, var(--button-line)); }
-:root[data-theme="dark"] :is(.button-primary, .button[data-state="on"]):not(:disabled) { --button-edge: color-mix(in srgb, var(--button-fill) 58%, black); }
+:root[data-theme="dark"] :is(.button-primary, .nav-item, .button[data-state="on"]):not(:disabled) { --button-edge: color-mix(in srgb, var(--button-fill) 58%, black); }
 /* On stays pressed in, like a latched key. */
 .button:active:not(:disabled), .button[data-state="on"] {
   transform: translateY(3px);
@@ -323,8 +323,13 @@ option { background: var(--surface-raised); }
 :is(.button[data-state="on"], .nav-item.active) > .button-light { background: white; box-shadow: 0 0 5px 2px white, 0 0 12px 4px color-mix(in srgb, white 60%, transparent); }
 .button:disabled > .button-light { background: var(--button-ink); box-shadow: none; opacity: .5; }
 
-/* Sidebar pages are the same keys, after VoxPassport's RaisedNavLink: the open page is navy, pressed in and lit. */
+/* Sidebar pages are the same keys, after VoxPassport's RaisedNavLink. They all share one color:
+   only the pressed-in shape and the white light mark the open page. */
 .button.nav-item {
+  --button-fill: var(--nav-active);
+  --button-line: color-mix(in srgb, var(--button-fill) 82%, white);
+  --button-ink: var(--nav-active-text);
+  position: relative;
   width: 100%;
   min-height: 44px;
   justify-content: flex-start;
@@ -332,14 +337,11 @@ option { background: var(--surface-raised); }
   text-align: left;
   white-space: normal;
 }
+.button.nav-item:hover:not(:disabled) { --button-fill: color-mix(in srgb, var(--nav-active) 88%, white); }
 .button.nav-item.active {
-  --button-fill: var(--nav-active);
-  --button-line: color-mix(in srgb, var(--button-fill) 82%, white);
-  --button-ink: var(--nav-active-text);
   transform: translateY(3px);
   box-shadow: 0 1px 0 var(--button-edge), 0 3px 6px color-mix(in srgb, var(--button-edge) 34%, transparent);
 }
-.nav-item.active svg { color: var(--mint); }
 
 /* Bare icons, workspace tabs and inline links stay flat, as VoxPassport's icon buttons do. */
 .button-dismiss,
@@ -1265,8 +1267,8 @@ div.ui-toast-message { display: grid; justify-items: start; gap: var(--space-2);
 .marketplace-card-cover .theme-picture { border: 0; border-radius: 0; }
 .theme-picture i { display: block; height: 6px; border-radius: var(--radius-pill); background: var(--muted); }
 .theme-picture-nav { display: flex; flex-direction: column; justify-content: center; gap: 8%; width: 26%; padding: 4%; border-right: 1px solid var(--line); }
-.theme-picture-nav i { height: 11%; border-radius: var(--radius-sm); background: var(--surface); }
-.theme-picture-nav i.active { background: var(--nav-active); }
+.theme-picture-nav i { height: 11%; border-radius: var(--radius-sm); background: var(--nav-active); }
+.theme-picture-nav i.active { background: radial-gradient(circle at 16% 50%, white 2px, transparent 3px) var(--nav-active); }
 .theme-picture-page { display: flex; flex: 1; flex-direction: column; justify-content: center; gap: 8%; padding: 5%; }
 .theme-picture-page > .title { width: 45%; background: var(--ink); }
 .theme-picture-card { display: flex; flex-direction: column; justify-content: center; gap: 9%; height: 62%; padding: 6%; background: var(--surface-elevated); border: 1px solid var(--line); border-radius: var(--radius-sm); }
@@ -1419,8 +1421,9 @@ html[data-surface="gameplay"], html[data-surface="gameplay"] body, html[data-sur
   .app-shell { grid-template-columns: 82px minmax(0, 1fr); }
   .sidebar { padding: var(--space-5) var(--space-2) var(--space-4); }
   .brand { padding: 0 var(--space-2) var(--space-6); }
-  .brand-name, .nav-item > span { display: none !important; }
+  .brand-name, .nav-item > span:not(.button-light) { display: none !important; }
   .button.nav-item { justify-content: center; }
+  .nav-item > .button-light { position: absolute; top: 6px; left: 6px; }
   .section-header { align-items: flex-start; }
   .voice-route-card { display: flex; flex-direction: column; }
 }
