@@ -86,6 +86,10 @@ without interpolation.
 The disconnected input worker
 releases its 4 ms timer only when there are no devices or active operations.
 A device-change notification wakes it immediately, with a 100 ms fallback.
+`XboxDriverPaddles` listens to the Windows Xbox driver (`\\.\XboxGIP`) for wired
+Elite controllers, because the ordinary input APIs leave the paddles out when no
+controller profile is active. The interface is undocumented, sends reports only while
+Studio is in front, and is never written to. If it fails, the keypad remains.
 `SdlGamepads` recognizes controllers that Windows does not offer as a standard
 gamepad, such as PlayStation and Nintendo Switch pads, with the bundled SDL 3
 library and its layout list. Windows' own reader takes priority, and Xbox

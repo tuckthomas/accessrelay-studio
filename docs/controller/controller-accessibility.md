@@ -32,7 +32,9 @@ several others are connected, choose one in the list.
 Studio recognizes Xbox, PlayStation, Nintendo Switch and most other USB and
 Bluetooth gamepads without the maker's app. Buttons map by position, so the
 bottom face button is always A. Back paddles are read directly when the
-controller reports them.
+controller reports them. On an Xbox Elite Series 2, connect the cable and turn the
+controller's profile off (no profile lights). A profile that types numpad keys also
+works over the cable, and is needed for paddles while another app is in front.
 
 **Hide it from other apps while started** stops games from reading the original
 controller as well as Studio's output. It is off by default and needs the HidHide

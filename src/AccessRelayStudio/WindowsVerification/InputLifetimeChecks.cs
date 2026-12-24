@@ -15,6 +15,7 @@ internal static class InputLifetimeChecks
         TestCableAndBluetooth();
         TestPaddleBinding();
         TestPaddleSource();
+        TestDriverPaddles();
         for (int i = 0; i < 5; i++)
         {
             TestShutdown(initializing: false, failRelease: false);
@@ -113,6 +114,54 @@ internal static class InputLifetimeChecks
             && source.Sample(none, none, none) == (none, none), "Direct paddle fired beside a different keypad mapping");
         Check(source.Sample(left, none, none).Pressed == none && source.Sample(none, none, none).Held == none
             && source.Sample(left, none, none) == (left, left), "Default profile did not take the paddles back");
+    }
+
+    // Packets captured from an Elite Series 2 on firmware 5.17 by cable.
+    private static void TestDriverPaddles()
+    {
+        const string arrival = "7EED8B1B2D6700005E04000B050017000600000005060100010001000000000000";
+        const string controls = "0000000000001BFFC803D3F335FF", clocks = "1A93718D7196718D";
+        HardwareId elite = new(0x045E, 0x0B00);
+        static byte[] Packet(byte command, string payload, byte flags = 0, byte device = 1)
+        {
+            byte[] body = Convert.FromHexString(payload), packet = new byte[20 + body.Length];
+            (packet[0], packet[8], packet[9], packet[12]) = (device, command, flags, (byte)body.Length);
+            body.CopyTo(packet, 20);
+            return packet;
+        }
+        static string Report(byte paddles, byte profile = 0) =>
+            controls + $"{paddles:X2}0000000000{profile:X2}" + new string('0', 36) + clocks;
+
+        Check(Convert.FromHexString(Report(8)).Length == 47, "Captured report length changed");
+        var driver = new XboxDriverPackets();
+        driver.Observe(Packet(0x20, Report(8)));
+        Check(!driver.TryRead(elite, out _, out _), "An unannounced controller was read");
+        driver.Observe(Packet(0x02, arrival, 0x20));
+        Check(driver.TryRead(elite, out var held, out _) && held == PaddleButtons.None && !driver.TryRead(First, out _, out _), "The controller was not recognized");
+        foreach (var (bits, paddles) in new (byte, PaddleButtons)[] { (1, PaddleButtons.SmallRight), (2, PaddleButtons.LargeRight), (4, PaddleButtons.SmallLeft),
+            (8, PaddleButtons.LargeLeft), (0x0A, PaddleButtons.LargeLeft | PaddleButtons.LargeRight), (0, PaddleButtons.None) })
+        {
+            driver.Observe(Packet(0x20, Report(bits)));
+            Check(driver.TryRead(elite, out held, out bool profile) && held == paddles && !profile, $"Paddle bit {bits} was read as {held}");
+        }
+        driver.Observe(Packet(0x20, Report(2, profile: 3)));
+        Check(driver.TryRead(elite, out held, out bool active) && held == PaddleButtons.None && active, "A mapped paddle was also read directly");
+        driver.Observe(Packet(0x20, Report(2)));
+        driver.Observe(Packet(0xE0, "0100000000000000", 0x20));
+        Check(driver.TryRead(elite, out held, out _) && held == PaddleButtons.LargeRight, "Gaining focus released a paddle");
+        driver.Observe(Packet(0xE0, "0000000000000000", 0x20));
+        Check(driver.TryRead(elite, out held, out _) && held == PaddleButtons.None, "A paddle stayed held after focus was lost");
+        driver.Observe(Packet(0x20, Report(2), flags: 1));
+        driver.Observe(Packet(0x20, "00"));
+        driver.Observe(Packet(0x20, Report(2))[..40]);
+        driver.Observe([]);
+        Check(driver.TryRead(elite, out held, out _) && held == PaddleButtons.None, "A keypad, short or cut-off packet was read as a paddle");
+        driver.Observe(Packet(0x02, arrival, 0x20, device: 2));
+        Check(!driver.TryRead(elite, out _, out _), "Studio guessed between two identical controllers");
+        Check(!XboxDriverPaddles.Supports(First) && XboxDriverPaddles.Supports(elite), "The driver was opened for the wrong controller");
+        using var closed = new XboxDriverPaddles();
+        closed.Refresh(First);
+        Check(!closed.TryRead(out _, out _), "An unsupported controller reported paddles");
     }
 
     private static void TestShutdown(bool initializing, bool failRelease)

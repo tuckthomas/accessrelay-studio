@@ -45,6 +45,8 @@ public sealed class EliteInputMonitor : IControllerInput
     private static readonly XInputGetStateExDelegate? ReadXInputEx = LoadXInputEx();
     private readonly RawPaddleInput? _paddles;
     private readonly PaddleSourceSelector _paddleSource = new();
+    private readonly XboxDriverPaddles? _driverPaddles;
+    private bool _profileActive;
     private readonly GameInputFallback _background;
     private readonly bool _ownsBackground;
     private bool _probeGameInput;
@@ -76,6 +78,7 @@ public sealed class EliteInputMonitor : IControllerInput
     internal EliteInputMonitor(nint hwnd, bool monitorPaddles, GameInputFallback? background, bool probeGameInput = false)
     {
         _paddles = monitorPaddles ? new RawPaddleInput(hwnd) : null;
+        _driverPaddles = monitorPaddles ? new() : null;
         _ownsBackground = background is null;
         _background = background ?? new();
         _probeGameInput = probeGameInput;
@@ -179,6 +182,14 @@ public sealed class EliteInputMonitor : IControllerInput
         }
 
         bool connected = _gamepad is not null || _sdl is not null;
+        if (_driverPaddles is not null && _driverPaddles.TryRead(out var driverPaddles, out bool profileActive))
+        {
+            directPaddles = true;
+            heldDirect |= driverPaddles;
+            // Without a profile the keypad types nothing, so the next direct press counts at once.
+            if (_profileActive && !profileActive) _paddleSource.Reset();
+            _profileActive = profileActive;
+        }
         if (!connected || previousVersion != _connectionVersion)
         {
             _paddleSource.Reset();
@@ -346,6 +357,7 @@ public sealed class EliteInputMonitor : IControllerInput
         {
             _background.Reset();
             _rawHid.Bind(null);
+            _driverPaddles?.Reset();
             _nextBackgroundBind = 0;
             return;
         }
@@ -361,6 +373,7 @@ public sealed class EliteInputMonitor : IControllerInput
             if (refreshTopology || !_background.IsBound || _rawHid.IsBound)
                 _background.Refresh(hardware, _rawHid.IsBound, _rawHid.TryRead(out _), now,
                     wantsPaddles: _paddles is not null);
+            _driverPaddles?.Refresh(hardware);
             _nextBackgroundBind = now + (_background.WaitingForReport ? Stopwatch.Frequency / 4 : Stopwatch.Frequency);
         }
     }
@@ -406,6 +419,8 @@ public sealed class EliteInputMonitor : IControllerInput
             _connectionVersion++;
             _background.Reset();
             _rawHid.Bind(null);
+            _driverPaddles?.Reset();
+            _profileActive = false;
             _nextBackgroundBind = 0;
         }
         _gamepad = controller;
@@ -473,6 +488,7 @@ public sealed class EliteInputMonitor : IControllerInput
         EndPolling();
         _sdl?.Dispose();
         _rawHid.Dispose();
+        _driverPaddles?.Dispose();
         _paddles?.Dispose();
     }
 
