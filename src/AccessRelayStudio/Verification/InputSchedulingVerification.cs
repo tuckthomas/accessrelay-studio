@@ -413,6 +413,31 @@ internal static class InputSchedulingVerification
         Check(withdrawn.DeadlineTimestamp == null && withdrawn.Output.RightY == short.MinValue && withdrawn.LastAttempt == null,
             "A withdrawn forecast produced output or released the user's hold.");
         Check(withdrawn.Submit(Prediction(withdrawn, 3, 206, 68), 206), "The same physical shot could not qualify on new evidence.");
+        // Dynamic per-shot StrokeDurationMs scales the executed stroke, checks lead time, and resets on the next press.
+        var scaled = Paddle();
+        Check(!scaled.Submit(Prediction(scaled, 1, 100, 48) with { StrokeDurationMs = 120 }, 100),
+            "A scaled stroke requiring more lead time was accepted too late.");
+        Check(scaled.Submit(Prediction(scaled, 2, 100, 120) with { StrokeDurationMs = 120 }, 100),
+            "A feasible dynamically scaled stroke was rejected.");
+        for (int t = 100; t <= 340; t += 2) Poll(scaled, t);
+        var scaledReceipt = scaled.LastAction ?? throw new Exception("No scaled stroke receipt.");
+        Check(Math.Abs(scaledReceipt.StrokeDurationMs - 120) < 1e-6,
+            $"Receipt lost dynamic StrokeDurationMs: {scaledReceipt.StrokeDurationMs}.");
+        Poll(scaled, 344, false); Poll(scaled, 350);
+        Check(scaled.Submit(Prediction(scaled, 3, 350, 100), 350), "Next shot after scaled stroke failed.");
+        for (int t = 350; t <= 530; t += 2) Poll(scaled, t);
+        var resetReceipt = scaled.LastAction ?? throw new Exception("No reset stroke receipt.");
+        Check(Math.Abs(resetReceipt.StrokeDurationMs - scaled.Action.StrokeDurationMs) < 1e-6,
+            $"Dynamic StrokeDurationMs leaked into next shot: {resetReceipt.StrokeDurationMs}.");
+        // StageFeedbackTiming accepts valid tempo adjustments (combined or tempo-only) and rejects out-of-range tempo.
+        Check(!scaled.StageFeedbackTiming(resetReceipt, 0, tempo: 250)
+            && !scaled.StageFeedbackTiming(resetReceipt, 0, tempo: -250)
+            && !scaled.StageFeedbackTiming(resetReceipt, 0, tempo: double.NaN),
+            "Invalid tempo correction was staged.");
+        Check(scaled.StageFeedbackTiming(resetReceipt, 3, tempo: 6), "Combined timing+tempo correction was rejected.");
+        Poll(scaled, 534, false);
+        Check(scaled.Settings.CorrectionMs == 3 && scaled.Settings.TempoCorrectionMs == 6,
+            "Staged timing+tempo corrections did not apply on the next shot.");
         for (int t = 208; t < 350; t += 2) Poll(withdrawn, t);
         Check(withdrawn.LastAction is { Id: 1, ActualAnchorTimestamp: > 0 }, "A replacement forecast did not produce exactly one stroke.");
     }

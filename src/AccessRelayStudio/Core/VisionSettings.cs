@@ -60,13 +60,32 @@ public sealed record VisionSettings
     // Validate that destination before staging the runtime update.
     internal static bool CanStoreCorrection(string? key, double ms) =>
         string.IsNullOrEmpty(key) ? ms is >= -1000 and <= 1000 : ValidFeedbackCorrection(ms);
-    internal VisionSettings WithActiveFeedback(double ms)
+    internal VisionSettings WithActiveFeedback(double ms, double? tempoMs = null)
     {
         if (!ValidFeedbackCorrection(ms))
             throw new InvalidDataException("The timing correction cannot be represented on the playback clock.");
+        if (tempoMs is { } t)
+        {
+            Check(t, -200, 200, "Tempo correction");
+            return this with { CorrectionMs = ms, ActiveFeedbackMs = ms, TempoCorrectionMs = t };
+        }
         return this with { CorrectionMs = ms, ActiveFeedbackMs = ms };
     }
     public double TempoCorrectionMs { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Dictionary<string, double>? FeedbackTempoCorrections { get; init; }
+    public double FeedbackTempoCorrection(string? key, bool useSaved) =>
+        useSaved && !string.IsNullOrEmpty(key) && FeedbackTempoCorrections is { } saved && saved.TryGetValue(key, out var value)
+            ? value : TempoCorrectionMs;
+    public VisionSettings WithFeedbackTempoCorrection(string? key, double value)
+    {
+        Check(value, -200, 200, "Tempo correction");
+        if (string.IsNullOrEmpty(key))
+            return this with { TempoCorrectionMs = value };
+        var saved = FeedbackTempoCorrections is { } prior ? new Dictionary<string, double>(prior) : [];
+        saved[key] = value;
+        return this with { FeedbackTempoCorrections = saved };
+    }
     // Preserve beta.50's range-specific history when rewriting an existing profile.
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public Dictionary<string, double>? PracticeTimingCorrections { get; init; }
@@ -118,6 +137,9 @@ public sealed record VisionSettings
         Check(EstimatedInputDelayMs, 0, 1000, "Estimated input delay");
         if (CorrectionMs != ActiveFeedbackMs) Check(CorrectionMs, -1000, 1000, "Timing correction");
         Check(TempoCorrectionMs, -200, 200, "Tempo correction");
+        if (FeedbackTempoCorrections?.Any(p => p.Key.Length is 0 or > 128 || p.Key.Any(char.IsControl)
+            || !double.IsFinite(p.Value) || p.Value is < -200 or > 200) == true)
+            throw new InvalidDataException("The saved feedback tempo corrections are invalid.");
         if (FeedbackTimingCorrections?.Any(p => p.Key.Length is 0 or > 128 || p.Key.Any(char.IsControl)
             || !ValidFeedbackCorrection(p.Value)) == true)
             throw new InvalidDataException("The saved feedback timing corrections are invalid.");

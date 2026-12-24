@@ -49,6 +49,7 @@ internal sealed partial class DesktopVisionService : IDesktopModule
     private string? _feedbackActionKey;
     private volatile bool _poseOverlayDesired;
     private double? _sessionCorrection;
+    private double? _sessionTempoCorrection;
     private readonly List<object> _ocrHistory = [];
     private static readonly string OcrHistoryPath = Path.Combine(DesktopEnvironment.DataDirectory("Vision") ?? AppContext.BaseDirectory, "ShotFeedbackHistory.jsonl");
     private readonly object _ocrGate = new();
@@ -166,6 +167,7 @@ internal sealed partial class DesktopVisionService : IDesktopModule
                 ? _feedbackOcr?.Status ?? (_feedbackActionKey is null ? null : "This add-on has no feedback reader. Check Marketplace for an update.")
                 : null,
             ocrEffectiveTimingMs = EffectiveCorrection(),
+            ocrEffectiveTempoMs = EffectiveTempoCorrection(),
             ocrHistory = SnapshotOcrHistory(),
             ocrHistoryPath = OcrHistoryPath,
             luaCalibration = LuaCalibrationSnapshot(),
@@ -705,6 +707,7 @@ internal sealed partial class DesktopVisionService : IDesktopModule
                         var target = _profile ?? throw new InvalidOperationException("Choose a saved profile first.");
                         _settings = _settingsStore.SaveFeedbackPreferences(target, _settings, preferences);
                         _sessionCorrection = null;
+                        _sessionTempoCorrection = null;
                         savedVersion = ++_version;
                     }
                     if (resume)
@@ -1009,8 +1012,9 @@ internal sealed partial class DesktopVisionService : IDesktopModule
         }
         _feedbackOcr?.Dispose(); _feedbackOcr = null;
         _sessionCorrection = null;
+        _sessionTempoCorrection = null;
         _feedbackActionKey = predictor?.Action.ConfigurationKey;
-        var captureSettings = _settings.WithActiveFeedback(EffectiveCorrection());
+        var captureSettings = _settings.WithActiveFeedback(EffectiveCorrection(), EffectiveTempoCorrection());
         Volatile.Write(ref _lastOcrFeedback, null);
         var runtime = _runtime() ?? throw new InvalidOperationException("The controller engine is unavailable.");
         SaveSettings(); ClearPreview();
@@ -1564,6 +1568,19 @@ internal sealed partial class DesktopVisionService : IDesktopModule
         }
     }
 
+    private double EffectiveTempoCorrection()
+    {
+        lock (_ocrGate)
+        {
+            if (_session?.Status.Running == true && _sessionTempoCorrection is { } current)
+                return current;
+            bool useSaved = _plugin?.UseSavedFeedback(_settings) == true;
+            if (!useSaved || string.IsNullOrEmpty(_feedbackActionKey))
+                return _settings.TempoCorrectionMs;
+            return _settings.FeedbackTempoCorrection(_feedbackActionKey, true);
+        }
+    }
+
     private void HandleOcrFeedback(IVisionFeedbackSession policy, VisionActionReceipt receipt,
         object? result, long captured, double processingMs, string? disposition, bool review = false)
     {
@@ -1579,28 +1596,42 @@ internal sealed partial class DesktopVisionService : IDesktopModule
             if (!review && result is not null && runtime?.VisionStatus.Armed != true)
                 disposition ??= "Auto-assistance is off. Timing held.";
             var before = EffectiveCorrection();
+            var beforeTempo = EffectiveTempoCorrection();
             // This shot may already have moved the timing. A review starts from the value now in use.
-            if (review) receipt = receipt with { CorrectionMs = before };
-            var context = new FeedbackContext(receipt, result, captured, processingMs, disposition, _settings,
+            if (review) receipt = receipt with { CorrectionMs = before, TempoCorrectionMs = beforeTempo };
+            var context = new FeedbackContext(receipt, result, captured, processingMs, disposition,
+                _settings with { TempoCorrectionMs = beforeTempo },
                 before, current, runtime?.VisionAction.HasAssignedTrigger == true, _profile?.Id, _profile?.Name);
             if ((review ? policy.ReviewLast(context) : policy.Evaluate(context)) is not { } plan)
             { ShowReview("This add-on cannot re-examine shots. Check Marketplace for an update."); return; }
             string message = plan.Message;
             var applied = before;
-            if (plan.ProposedCorrectionMs is { } value)
+            if (plan.ProposedCorrectionMs.HasValue || plan.ProposedTempoCorrectionMs.HasValue)
             {
+                double targetTiming = plan.ProposedCorrectionMs ?? before;
+                double? targetTempo = plan.ProposedTempoCorrectionMs;
                 // A plugin proposes a correction. Only the host can validate and stage it for the next attempt.
-                if (!context.CanAdjust(value) ||
+                if ((plan.ProposedCorrectionMs.HasValue && !context.CanAdjust(targetTiming)) ||
+                    (targetTempo.HasValue && !context.CanAdjustTempo(targetTempo.Value)) ||
                     (plan.AcceptTimingSettings is not null && (_profile is null || _profile.Id != _settingsProfile)) ||
-                    runtime?.StageVisionFeedbackTiming(receipt, value, review) != true)
+                    runtime?.StageVisionFeedbackTiming(receipt, targetTiming, review, targetTempo) != true)
                     message = "Timing update was not applied because the result or controller session changed.";
                 else
                 {
-                    applied = value;
-                    _sessionCorrection = value;
+                    if (plan.ProposedCorrectionMs.HasValue)
+                    {
+                        applied = targetTiming;
+                        _sessionCorrection = targetTiming;
+                    }
+                    if (targetTempo is { } nextTempo)
+                        _sessionTempoCorrection = nextTempo;
                     if (!plan.SessionOnly)
                     {
-                        var saved = _settings.WithFeedbackCorrection(_feedbackActionKey, value);
+                        var saved = plan.ProposedCorrectionMs.HasValue
+                            ? _settings.WithFeedbackCorrection(_feedbackActionKey, targetTiming)
+                            : _settings;
+                        if (targetTempo is { } savedTempo)
+                            saved = saved.WithFeedbackTempoCorrection(_feedbackActionKey, savedTempo);
                         try
                         {
                             // The approved shared timing and any accompanying

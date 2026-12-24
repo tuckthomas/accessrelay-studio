@@ -524,7 +524,8 @@ internal sealed class VisionSession : IDisposable
                                     { WithdrawPendingForecast = signal.WithdrawPendingForecast, ContinueCommittedAction = signal.ContinueCommittedAction && !signal.InvalidateAttempt,
                                         BackupAnchorTimestamp = signal.BackupAnchorTimestamp,
                                         TrackingFailure = signal.InvalidateAttempt ? signal.Message : null,
-                                        ContextLoad = Math.Clamp(double.IsFinite(signal.ContextLoad) ? signal.ContextLoad : 0, 0, 1) });
+                                        ContextLoad = Math.Clamp(double.IsFinite(signal.ContextLoad) ? signal.ContextLoad : 0, 0, 1),
+                                        StrokeDurationMs = signal.StrokeDurationMs is { } sd && double.IsFinite(sd) && sd is >= 8 and <= 500 ? sd : null });
                                 }
                             }
                         }

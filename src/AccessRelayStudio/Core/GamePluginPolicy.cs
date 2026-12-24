@@ -35,6 +35,14 @@ public sealed record FeedbackContext(VisionActionReceipt Receipt, object? Result
         && Receipt.StreamTelemetry?.CanAdapt == true && !Receipt.StreamDelayChanging && Receipt.CorrectionMs == CurrentCorrectionMs
         && Receipt.TempoCorrectionMs == Settings.TempoCorrectionMs
         && VisionSettings.CanStoreCorrection(Receipt.ConfigurationKey, proposed);
+    public bool CanAdjustTempo(double proposedTempo) =>
+        Current && AssignedTrigger && Result is not null && Disposition is null
+        && Receipt.Id > 0 && Receipt.ShotToken > 0 && !string.IsNullOrWhiteSpace(Receipt.RunId)
+        && CaptureTicks >= Receipt.CompletedTimestamp && Receipt.CompletedTimestamp > 0
+        && Receipt.Outcome == VisionActionOutcome.Completed && Receipt.EligibleForFeedback
+        && Receipt.StreamTelemetry?.CanAdapt == true && !Receipt.StreamDelayChanging && Receipt.CorrectionMs == CurrentCorrectionMs
+        && Receipt.TempoCorrectionMs == Settings.TempoCorrectionMs
+        && double.IsFinite(proposedTempo) && proposedTempo is >= -200 and <= 200;
 }
 
 /// <summary>Propose an adjustment. The host validates the receipt and commits it at a safe boundary.
@@ -44,6 +52,7 @@ public sealed record FeedbackDecision(double? ProposedCorrectionMs, string Messa
     // Existing policies retain their save-on-accept behavior. Contract 13
     // policies may stage a value and later confirm that same value for storage.
     public bool SessionOnly { get; init; }
+    public double? ProposedTempoCorrectionMs { get; init; }
     // Contract 17. Called once after the controller accepts a durable
     // correction, before storage. Return any accompanying group settings
     // for the same atomic write. Rejected proposals never invoke this.

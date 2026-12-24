@@ -44,6 +44,7 @@ internal sealed class ControllerOutputArbiter
     private int _rngOffset = 128;
     private bool _shotVariationSampled, _shotIsJitterOutlier;
     private double _shotTimingJitterMs, _shotTempoJitterMs, _shotAxisDriftPeak, _shotAxisStartX, _shotAxisEndX, _shotContextLoad;
+    private double? _shotBaseStrokeMs;
     private double _shotAxisSkew = 0.5, _shotBezierP1X = 0.42, _shotBezierP2X = 0.22, _shotAnchorTimeFraction;
     private double _shotDownRampMs = VisionControllerAction.DefaultDownRampMs;
     private double _shotReturnDecayMs = VisionControllerAction.DefaultReturnDecayMs;
@@ -295,6 +296,7 @@ internal sealed class ControllerOutputArbiter
         _shotVariationSampled = false;
         _shotIsJitterOutlier = false;
         _shotTimingJitterMs = _shotTempoJitterMs = _shotAxisDriftPeak = _shotAxisStartX = _shotAxisEndX = _shotContextLoad = 0;
+        _shotBaseStrokeMs = null;
         _shotAxisSkew = 0.5;
         _shotBezierP1X = 0.42;
         _shotBezierP2X = 0.22;
@@ -431,7 +433,7 @@ internal sealed class ControllerOutputArbiter
     public StreamTelemetryAssessment StreamTelemetry(long now) => _telemetry.Assess(_shotStarted > 0 ? _shotStarted : now, now,
         _settings.MaximumUncertaintyMs, _settings.StreamTelemetry.Enabled);
     public VisionSettings Settings => _settings;
-    private double EffectiveStrokeDurationMs => Math.Clamp(_action.StrokeDurationMs + _settings.TempoCorrectionMs + _shotTempoJitterMs, 8, 500);
+    private double EffectiveStrokeDurationMs => Math.Clamp((_shotBaseStrokeMs ?? _action.StrokeDurationMs) + _settings.TempoCorrectionMs + _shotTempoJitterMs, 8, 500);
     private bool TriggerAllowsOutput => _held || _action.ContinueAfterTriggerRelease;
     private string ArmedMessage => _action.ContinueAfterTriggerRelease ? "Assistance is on. Activate the assigned control once."
         : _action.HasAssignedTrigger ? "Assistance is on. Hold the assigned control." : "Assistance is on. Waiting for a new button press.";
@@ -439,8 +441,9 @@ internal sealed class ControllerOutputArbiter
     // decoder improvement per press, for both admission and scheduling.
     private double VideoDelayMs => Math.Max(0, _settings.EstimatedVideoDelayMs - (_shot == 0 ? _recoveredVideoMs : _shotRecoveryMs)
         + (_shot == 0 ? 0 : _shotDelayMs));
-    public double MinimumStrokeLeadMs => VideoDelayMs + _settings.EstimatedInputDelayMs
-        - _settings.CorrectionMs + _action.AnchorTimeFraction * EffectiveStrokeDurationMs - _settings.MaximumLatenessMs;
+    private double MinimumLeadFor(double strokeDurationMs) => VideoDelayMs + _settings.EstimatedInputDelayMs
+        - _settings.CorrectionMs + _action.AnchorTimeFraction * strokeDurationMs - _settings.MaximumLatenessMs;
+    public double MinimumStrokeLeadMs => MinimumLeadFor(EffectiveStrokeDurationMs);
     public long? DeadlineTimestamp => _deadline;
     internal ReleaseDeadline? ScheduledRelease
     {
@@ -505,14 +508,15 @@ internal sealed class ControllerOutputArbiter
     }
     // A review may follow a cancelled press or the opening of the player's
     // controls, so it must match the last attempt's session, not its ID.
-    internal bool StageFeedbackTiming(VisionActionReceipt receipt, double timing, bool review = false)
+    internal bool StageFeedbackTiming(VisionActionReceipt receipt, double timing, bool review = false, double? tempo = null)
     {
+        if (tempo is { } t && (!double.IsFinite(t) || t is < -200 or > 200)) return false;
         if (receipt.Outcome != VisionActionOutcome.Completed || !receipt.EligibleForFeedback
             || receipt.RunId != _runId || (review ? LastAttempt?.SessionGeneration != receipt.SessionGeneration
                 : LastAttempt?.Id != receipt.Id || receipt.SessionGeneration != _generation)
             || receipt.CorrectionMs != _settings.CorrectionMs || receipt.TempoCorrectionMs != _settings.TempoCorrectionMs
             || _nextShotSettings is not null || !VisionSettings.ValidFeedbackCorrection(timing)) return false;
-        var next = _settings.WithActiveFeedback(timing);
+        var next = _settings.WithActiveFeedback(timing, tempo);
         next.Validate();
         if (!_held && _shot == 0 && !_strokeStarted && (!_deadline.HasValue || _returnActive)) _settings = next;
         else _nextShotSettings = next;
@@ -859,11 +863,13 @@ internal sealed class ControllerOutputArbiter
         { _lastCaptureAt = prediction.CaptureTimestamp; _accepted++; return true; }
         double waitMs = prediction.TimeToReleaseMs - VideoDelayMs
             - age - _settings.EstimatedInputDelayMs + _settings.CorrectionMs;
+        double? predictedBaseStroke = prediction.StrokeDurationMs is { } sd && double.IsFinite(sd) && sd is >= 8 and <= 500 ? sd : null;
+        double candidateStrokeMs = Math.Clamp((predictedBaseStroke ?? _shotBaseStrokeMs ?? _action.StrokeDurationMs) + _settings.TempoCorrectionMs + _shotTempoJitterMs, 8, 500);
         // The detector cannot budget the time spent waiting for the output lock.
         // An infeasible revision must not erase a still-valid start. Explicit
         // withdrawals and tracking failures have already been handled above.
         if (_action.Kind == VisionActionKind.RightStickStroke &&
-            (waitMs <= 0 || prediction.TimeToReleaseMs < MinimumStrokeLeadMs + age))
+            (waitMs <= 0 || prediction.TimeToReleaseMs < MinimumLeadFor(candidateStrokeMs) + age))
         {
             _rejected++;
             if (_deadline.HasValue) return false;
@@ -882,6 +888,7 @@ internal sealed class ControllerOutputArbiter
             double.IsFinite(prediction.ContextLoad) ? prediction.ContextLoad : 0,
             Math.Clamp(telemetry.AdditionalUncertaintyMs / 10.0, 0, 1)), 0, 1);
         SampleShotVariation(contextLoad);
+        _shotBaseStrokeMs = predictedBaseStroke ?? _shotBaseStrokeMs;
         if (_action.Variation is { Enabled: true })
         {
             if (_action.Kind == VisionActionKind.RightStickStroke)

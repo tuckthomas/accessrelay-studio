@@ -248,6 +248,7 @@ public sealed record VisionSignalObservation(long Sequence, long CaptureTimestam
     public long? BackupAnchorTimestamp { get; init; }
     public string? ForecastLimit { get; init; }
     public double ContextLoad { get; init; }
+    public double? StrokeDurationMs { get; init; }
     [System.Text.Json.Serialization.JsonIgnore]
     public bool HasDecision => TimeToTargetMs.HasValue || BackupAnchorTimestamp.HasValue ||
         InvalidateAttempt || ContinueCommittedAction || WithdrawPendingForecast;

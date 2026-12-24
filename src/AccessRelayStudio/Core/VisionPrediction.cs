@@ -11,6 +11,7 @@ internal readonly record struct VisionPrediction(long SessionGeneration, long Sh
     public long? BackupAnchorTimestamp { get; init; }
     public string? TrackingFailure { get; init; }
     public double ContextLoad { get; init; }
+    public double? StrokeDurationMs { get; init; }
 }
 
 internal enum VisionRunState { Disabled, Observing, Ready, TrackingShot, ReleaseScheduled, ReleasedLatched, Suspended }
