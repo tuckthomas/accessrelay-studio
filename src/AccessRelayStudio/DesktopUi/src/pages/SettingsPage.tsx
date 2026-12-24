@@ -127,7 +127,7 @@ export function SettingsPage({ state, command, tab, onTab, openSwitchNavigation,
             { label: 'Platform', value: state.platform || 'Windows x64' },
             { label: 'Interface', value: 'Local desktop interface' },
           ]} />
-          <ChangeLog />
+          <ChangeLog command={command} />
           <p className="subtle">Experimental vision: Capture and evidence collection are available. Automatic assistance still requires a compatible model and validated timing evidence.</p>
           <Disclosure title="Storage and application details">
             <KeyValueList items={[

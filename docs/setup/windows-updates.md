@@ -15,7 +15,7 @@ If **Settings → Studio updates** shows **Local build**, save your work, stop a
 
 While idle, Studio also looks for newer app commits in that folder and shows a notice with the same button. It checks every few minutes without contacting GitHub. Uncommitted edits, notes and tests do not trigger the notice.
 
-The **Change Log** in a local build also lists the commits it contains that are not in a release yet. Uncommitted edits are not listed.
+The **Change Log** in a local build also shows the commit and date it was built from, and lists the commits it contains that are not in a release yet. Each time you open it, Studio compares the build with `main` on GitHub and lists the app changes the build is missing. If it cannot check, it says so. The comparison uses Git's `origin` remote and does not change your branches or files.
 
 If an add-on requires a newer runtime contract, update Studio first, then retry the add-on in **Add-Ons**. The local source folder must already contain support for that contract.
 

@@ -198,6 +198,7 @@ async function previewCommand(method: string, args: any): Promise<any> {
     previewState.settings.narration.status = { state: 'paused' };
     return { message: 'Processing stopped. Narration is paused.' };
   }
+  if (method === 'app.compareWithMain') return { state: 'unknown', missing: [] };
   if (method === 'app.page' || method === 'app.firstFrame' || method === 'app.diagnostics.dismiss') return null;
   if (method === 'app.diagnostics.retention' || method === 'app.diagnostics.state') {
     if (method === 'app.diagnostics.retention') keepPreviewReports = args.enabled === true;

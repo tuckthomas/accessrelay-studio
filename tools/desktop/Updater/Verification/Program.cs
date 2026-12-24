@@ -270,9 +270,26 @@ internal static class Program
         Require(await Find(last) is null, "An older checkout was offered.");
         await Throws<IOException>(() => Find(new string('0', 40)));
         await Throws<InvalidDataException>(() => Find("HEAD"));
+
+        Task<IReadOnlyList<string>> Missing(string commit) => StudioUpdateService.FindMissingFromMainAsync(source, commit, timeout.Token);
+        await Throws<IOException>(() => Missing(last));
+        string remote = Path.Combine(root, "remote.git");
+        Git("init", "-q", "--bare", remote);
+        Git("remote", "add", "origin", remote);
+        Git("push", "-q", "origin", $"{last}:refs/heads/main");
+        Require((await Missing(last)).Count == 0, "A build of main was reported as behind.");
+        Git("checkout", "-q", last);
+        Commit("docs/later.md");
+        string newest = Commit("src/later.cs");
+        Git("push", "-q", "origin", $"{newest}:refs/heads/main");
+        Git("update-ref", "refs/remotes/origin/main", last);
+        Git("checkout", "-q", last);
+        Require((await Missing(last)).SequenceEqual(["src/later.cs"]), "A build behind main did not list the missing app commit.");
+        Require(Git("rev-parse", "refs/remotes/origin/main") == last && Git("rev-parse", "HEAD") == last, "The comparison moved a branch.");
+        foreach (string file in Directory.GetFiles(remote, "*", SearchOption.AllDirectories)) File.SetAttributes(file, FileAttributes.Normal);
         // Git marks its objects read-only, which blocks removal of the test folder.
         foreach (string file in Directory.GetFiles(source, "*", SearchOption.AllDirectories)) File.SetAttributes(file, FileAttributes.Normal);
-        Console.WriteLine("PASS local build notices ignore notes, tests and older checkouts.");
+        Console.WriteLine("PASS local build notices ignore notes, tests and older checkouts, and compare with main without moving a branch.");
     }
 
     private static void CheckArchivePaths(string root)

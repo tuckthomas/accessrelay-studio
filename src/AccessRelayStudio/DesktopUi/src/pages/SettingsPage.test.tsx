@@ -29,9 +29,9 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
-function Page() {
+function Page({ command = vi.fn(async () => null) }: { command?: any }) {
   const [tab, setTab] = useState<SettingsTab>('general');
-  return <SettingsPage state={{ version: 'test', studioUpdate: { phase: 'current', message: 'Studio is up to date.' } }} command={vi.fn(async () => null)} tab={tab} onTab={setTab} />;
+  return <SettingsPage state={{ version: 'test', studioUpdate: { phase: 'current', message: 'Studio is up to date.' } }} command={command} tab={tab} onTab={setTab} />;
 }
 const open = async (name: string) => { await act(async () => { fireEvent.click(screen.getByRole('tab', { name })); }); };
 
@@ -95,8 +95,8 @@ test('shows each move, and keeps a recording that is only in the chosen folder',
   await waitFor(() => expect(host.command).toHaveBeenCalledWith('app.recordings.move', { id: 'diagnostic-1', kind: 'diagnostics' }));
 });
 
-test('the Change Log shows each release, marks the installed one and lists local commits first', async () => {
-  const log = { version: '1.9.0-beta.63', unreleased: [{ date: '2026-12-24', text: 'Add a thing' }], releases: [
+test('the Change Log shows each release, and marks the installed one', async () => {
+  const log = { version: '1.9.0-beta.63', local: false, build: null, unreleased: [] as { date: string; text: string }[], releases: [
     { version: '1.9.0-beta.63', date: '2026-12-23', notes: 'Intro with **bold** text\nand a [guide](https://example.com).\n\n## Changes\n\n- One `code`\n  continued\n- Two' },
     { version: '1.9.0-beta.62', date: '2026-12-22', notes: 'Older.' }] };
   const fetcher = vi.fn().mockRejectedValueOnce(new Error('offline')).mockResolvedValue({ ok: true, json: async () => log });
@@ -111,13 +111,45 @@ test('the Change Log shows each release, marks the installed one and lists local
     fireEvent.click(screen.getByRole('button', { name: 'Close' }));
     fireEvent.click(button);
     const dialog = await screen.findByRole('dialog', { name: 'Change Log' });
-    expect(await within(dialog).findByText('Add a thing')).toBeTruthy();
-    expect([...dialog.querySelectorAll('.ui-disclosure-title')].map(item => item.textContent)).toEqual(['Not released yet', '1.9.0-beta.63', '1.9.0-beta.62']);
+    expect(await within(dialog).findByText('1.9.0-beta.63')).toBeTruthy();
+    expect(within(dialog).queryByText(/GitHub/)).toBeNull();
+    expect([...dialog.querySelectorAll('.ui-disclosure-title')].map(item => item.textContent)).toEqual(['1.9.0-beta.63', '1.9.0-beta.62']);
     expect(within(dialog).getAllByText(/Installed/)).toHaveLength(1);
     expect(within(dialog).getByText('bold').tagName).toBe('STRONG');
     expect(within(dialog).getByText(/and a guide\./).textContent).toBe('Intro with bold text and a guide.');
     expect(within(dialog).getByText('Changes').tagName).toBe('H3');
     expect(within(dialog).getByText('code').closest('li')!.textContent).toBe('One code continued');
     expect(dialog.querySelector('a')).toBeNull();
+  } finally { vi.unstubAllGlobals(); }
+});
+
+test('a local build says what it was built from, what GitHub has beyond it, and when it cannot tell', async () => {
+  const log = { version: '1.9.0-beta.63', local: true, build: { commit: '7b65c75aa' + 'c'.repeat(31), date: '2026-12-23T22:52:42Z', edited: true },
+    unreleased: [{ date: '2026-12-23', text: 'Add a thing' }], releases: [{ version: '1.9.0-beta.63', date: '2026-12-23', notes: 'Notes.' }] };
+  vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => log })));
+  const command = vi.fn().mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce({ state: 'unknown', missing: [] })
+    .mockResolvedValueOnce({ state: 'behind', missing: ['Add a bell', 'Color a button'] }).mockResolvedValue({ state: 'current', missing: [] });
+  try {
+    await act(async () => { render(<Page command={command} />); });
+    await open('Updates and about');
+    expect(command).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Change Log' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Change Log' });
+    for (let i = 0; i < 2; i++) {
+      expect(await within(dialog).findByText('Could not check GitHub')).toBeTruthy();
+      expect(within(dialog).queryByText(/every app change/)).toBeNull();
+      await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: 'Check again' })); });
+    }
+    expect(within(dialog).getByText('7b65c75aa')).toBeTruthy();
+    expect(within(dialog).getByText(/edits that were not committed/)).toBeTruthy();
+    expect(within(dialog).getByText('This build is out of date')).toBeTruthy();
+    expect(within(dialog).getByText(/GitHub has 2 newer changes/)).toBeTruthy();
+    expect([...dialog.querySelectorAll('.ui-disclosure-title')].map(item => item.textContent)).toEqual(['Missing from this build', 'In this build, not released yet', '1.9.0-beta.63']);
+    expect(within(dialog).getByText('Color a button')).toBeTruthy();
+    expect(within(dialog).queryByText(/Installed/)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Change Log' })); });
+    expect(await screen.findByText(/every app change/)).toBeTruthy();
+    expect(command).toHaveBeenCalledTimes(4);
   } finally { vi.unstubAllGlobals(); }
 });

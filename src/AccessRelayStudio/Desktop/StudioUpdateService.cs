@@ -106,10 +106,44 @@ internal sealed class StudioUpdateService : IDisposable
         string head = await GitAsync(source, token, "rev-parse", "--verify", "HEAD");
         if (!DevelopmentChannel.ValidCommit(head)) throw new InvalidDataException("Cannot identify the Studio checkout.");
         if (head == installed) return null;
-        // Notes, tests and verification tools are not part of the app.
-        string count = await GitAsync(source, token, "rev-list", "--count", $"{installed}..{head}", "--", "src", "tools/desktop",
-            ":(exclude,glob)**/*Verification/**", ":(exclude,glob)**/e2e/**", ":(exclude,glob)**/*.test.ts*", ":(exclude,glob)**/*.md");
+        string count = await GitAsync(source, token, ["rev-list", "--count", $"{installed}..{head}", "--", .. AppPaths]);
         return int.TryParse(count, out int changes) && changes > 0 ? new(head, changes) : null;
+    }
+
+    // Notes, tests and verification tools are not part of the app.
+    private static readonly string[] AppPaths = ["src", "tools/desktop",
+        ":(exclude,glob)**/*Verification/**", ":(exclude,glob)**/e2e/**", ":(exclude,glob)**/*.test.ts*", ":(exclude,glob)**/*.md"];
+
+    /// <summary>Compares the installed local build with GitHub, only when the person opens the Change Log.</summary>
+    internal async Task<object> CompareWithMainAsync(CancellationToken token)
+    {
+        try
+        {
+            if (!Local || _commit is null) throw new InvalidDataException("This is not a local build with a known commit.");
+            var missing = await FindMissingFromMainAsync(DevelopmentChannel.LocalSource(_root), _commit, token);
+            return new { state = missing.Count == 0 ? "current" : "behind", missing };
+        }
+        catch (Exception error) when (!token.IsCancellationRequested)
+        {
+            // Never report a failed check as a current build.
+            Trace.TraceInformation("Studio main comparison: {0}", error.GetType().Name);
+            return new { state = "unknown", missing = Array.Empty<string>() };
+        }
+    }
+
+    /// <summary>Lists app commits on the remote main branch that the installed build lacks, newest first.
+    /// Downloads commits without moving a branch, so it cannot disturb the checkout or a pull in progress.</summary>
+    internal static async Task<IReadOnlyList<string>> FindMissingFromMainAsync(string source, string installed, CancellationToken token)
+    {
+        if (!Path.IsPathFullyQualified(source) || !DevelopmentChannel.ValidCommit(installed))
+            throw new InvalidDataException("The local source folder or installed commit is invalid.");
+        const string branch = "refs/heads/main";
+        string main = (await GitAsync(source, token, "ls-remote", "--exit-code", "origin", branch)).Split('\t')[0];
+        if (!DevelopmentChannel.ValidCommit(main)) throw new InvalidDataException("Cannot identify main on GitHub.");
+        if (main == installed) return [];
+        await GitAsync(source, token, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--no-auto-maintenance", "--refmap=", "origin", branch);
+        string log = await GitAsync(source, token, ["log", "--no-merges", "--format=%s", $"{installed}..{main}", "--", .. AppPaths]);
+        return log.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
     }
 
     private static async Task<string> GitAsync(string source, CancellationToken token, params string[] arguments)
@@ -122,10 +156,11 @@ internal sealed class StudioUpdateService : IDisposable
         var start = new ProcessStartInfo(git)
         {
             WorkingDirectory = source, UseShellExecute = false, CreateNoWindow = true,
-            RedirectStandardOutput = true, RedirectStandardError = true
+            RedirectStandardOutput = true, RedirectStandardError = true, StandardOutputEncoding = System.Text.Encoding.UTF8
         };
         foreach (string argument in arguments) start.ArgumentList.Add(argument);
         start.Environment["GIT_TERMINAL_PROMPT"] = "0";
+        start.Environment["GCM_INTERACTIVE"] = "never";
         start.Environment["GIT_OPTIONAL_LOCKS"] = "0";
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
         timeout.CancelAfter(TimeSpan.FromSeconds(20));

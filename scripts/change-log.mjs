@@ -60,13 +60,19 @@ export function changesSince(root, version) {
 /** The change log shipped with the desktop interface. Only local builds list commits that are not released yet. */
 export function buildChangeLog({ root = studio, local = false } = {}) {
   const version = readVersion(root);
-  let unreleased = [];
+  let unreleased = [], build = null;
   if (local) {
     // Missing history must not stop a local build.
     try { unreleased = changesSince(root, version); }
     catch (error) { console.warn(`The Change Log will not list local changes. ${error.message}`); }
   }
-  return { version, unreleased, releases: readReleases(root) };
+  if (local) {
+    try {
+      const [commit, date] = git(root, 'log', '-1', '--format=%H%n%cI').split('\n');
+      build = { commit, date, edited: !!git(root, 'status', '--porcelain', '--', ...appPaths) };
+    } catch { /* The Change Log says that the commit is unknown. */ }
+  }
+  return { version, local, build, unreleased, releases: readReleases(root) };
 }
 
 export function prepareRelease(root, version, date) {

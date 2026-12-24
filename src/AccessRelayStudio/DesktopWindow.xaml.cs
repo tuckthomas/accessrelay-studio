@@ -665,6 +665,8 @@ public sealed partial class DesktopWindow : Window
                 if (_studioUpdates is null) throw new InvalidOperationException("Studio updates are unavailable.");
                 _studioUpdates.StartLocalUpdate(() => !_hasUnsavedChanges && IdleForUpdates(), _lifetime.Token);
                 return null;
+            case "app.compareWithMain":
+                return await (_studioUpdates ?? throw new InvalidOperationException("Studio updates are unavailable.")).CompareWithMainAsync(_lifetime.Token);
             case "app.checkStudioUpdate":
                 if (_studioUpdates?.Paused == true) return null;
                 _studioUpdates?.Queue();

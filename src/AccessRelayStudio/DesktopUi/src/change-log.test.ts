@@ -33,6 +33,11 @@ it('lists app commits only in local builds, and leaves out notes and tests', () 
   write('src/App.tsx', '2'); commit('Add the second thing');
   expect(texts()).toEqual(['Add the second thing', 'Add the first thing']);
   expect(texts(false)).toEqual([]);
+  expect(buildChangeLog({ root })).toMatchObject({ local: false, build: null });
+  const head = git('rev-parse', 'HEAD').toString().trim();
+  expect(buildChangeLog({ root, local: true })).toMatchObject({ local: true, build: { commit: head, edited: false } });
+  write('src/App.tsx', '3');
+  expect(buildChangeLog({ root, local: true }).build).toMatchObject({ commit: head, edited: true });
 });
 
 it('drafts the next release, then accepts it for publishing and for GitHub', () => {
