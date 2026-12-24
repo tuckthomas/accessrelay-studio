@@ -1,7 +1,7 @@
 import { selectValue } from '../select-test-helper';
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { VoicePage } from './VoicePage';
 import { hasUnsavedChanges } from '../ui';
 
@@ -311,17 +311,17 @@ describe('text to speech', () => {
     await waitFor(() => expect(command).toHaveBeenCalledExactlyOnceWith('speechSay', { text: 'I am open on the wing', modelId: 'small', destination: 'headphones' }));
   });
 
-  it('sends the saved voice with the words of its clip, and keeps the message when switching tabs', async () => {
+  it('sends the saved voice, and keeps the message when switching tabs', async () => {
     const command = vi.fn().mockResolvedValue(null);
     open(fixture({ speech: { ...speech, profileId: 'coach' }, profiles }), command);
-    expect((screen.getByRole('textbox', { name: /Words in the saved clip/ }) as HTMLTextAreaElement).value).toBe('Hello there.');
+    expect(screen.queryByRole('textbox', { name: /Words/ })).toBeNull();
     fireEvent.change(screen.getByRole('textbox', { name: /Message/ }), { target: { value: 'Set a screen' } });
     fireEvent.click(screen.getByRole('radio', { name: /Xbox player/ }));
     fireEvent.click(screen.getByRole('tab', { name: 'Live voice' }));
     fireEvent.click(screen.getByRole('tab', { name: 'Text to speech' }));
     fireEvent.click(screen.getByRole('button', { name: 'Speak' }));
     await waitFor(() => expect(command).toHaveBeenCalledExactlyOnceWith('speechSay',
-      { text: 'Set a screen', modelId: 'small', destination: 'xbox', profileId: 'coach', transcript: 'Hello there.' }));
+      { text: 'Set a screen', modelId: 'small', destination: 'xbox', profileId: 'coach' }));
   });
 
   it('asks for what each model needs before it speaks', () => {
@@ -334,10 +334,15 @@ describe('text to speech', () => {
     expect(speak().disabled).toBe(true);
     rerender(<VoicePage state={{ ...state, profiles }} status={state.status} command={vi.fn()} />);
     expect(speak().disabled).toBe(false);
-    fireEvent.change(screen.getByRole('textbox', { name: /Words in the saved clip/ }), { target: { value: '' } });
+    const silent = { ...speech, models: [model], modelId: 'copy', transcripts: [] };
+    rerender(<VoicePage state={{ ...state, profiles, speech: silent }} status={state.status} command={vi.fn()} />);
     expect(speak().disabled).toBe(true);
+    expect(screen.getByText('This model needs the words in the clip')).toBeTruthy();
+    rerender(<VoicePage state={{ ...state, profiles, speech: { ...silent, canTranscribe: true } }} status={state.status} command={vi.fn()} />);
+    expect(speak().disabled).toBe(false);
+    expect(screen.getByText(/Studio will write them down first/)).toBeTruthy();
     rerender(<VoicePage state={{ ...state, profiles, speech: { ...speech, models: [{ ...model, ownVoice: true, savedVoices: false }] } }} status={state.status} command={vi.fn()} />);
-    expect(screen.queryByRole('textbox', { name: /Words in the saved clip/ })).toBeNull();
+    expect(screen.queryByText(/write them down first/)).toBeNull();
     expect(speak().disabled).toBe(false);
   });
 
@@ -355,5 +360,40 @@ describe('text to speech', () => {
     expect(await screen.findByText('This model has no voice of its own.')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Say it again' }));
     await waitFor(() => expect(command).toHaveBeenCalledExactlyOnceWith('speechReplay', { destination: 'headphones' }));
+  });
+});
+
+describe('words in a saved clip', () => {
+  const profiles = [{ id: 'coach', name: 'Coach', kind: 'reference', durationMs: 9000 }, { id: 'warm', name: 'Warm mix', kind: 'effects' }];
+  const speech = { models: [], transcripts: [{ id: 'coach', text: 'Hello there.' }], canTranscribe: true };
+  const open = async (state: any, command: any, getModels?: () => void) => {
+    render(<VoicePage state={state} status={state.status} command={command} openTranscriptionModels={getModels} />);
+    fireEvent.click(screen.getByRole('tab', { name: /Your voices/ }));
+    fireEvent.pointerDown(screen.getByRole('button', { name: 'More actions for Coach' }), { button: 0, ctrlKey: false });
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Words in the clip' }));
+    return await screen.findByRole('textbox', { name: /Words/ }) as HTMLTextAreaElement;
+  };
+
+  it('writes them down, and keeps them only after Save', async () => {
+    const command = vi.fn(async (action: string) => action === 'profileTranscribe' ? { text: 'Hello there, team.' } : { id: 'coach' });
+    const words = await open(fixture({ speech, profiles }), command);
+    expect(words.value).toBe('Hello there.');
+    fireEvent.click(screen.getByRole('button', { name: 'Write them down for me' }));
+    await waitFor(() => expect(words.value).toBe('Hello there, team.'));
+    expect(command).toHaveBeenCalledExactlyOnceWith('profileTranscribe', { id: 'coach' });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(command).toHaveBeenLastCalledWith('profileWords', { id: 'coach', text: 'Hello there, team.' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
+
+  it('asks before dropping typed words, and offers the models when none is installed', async () => {
+    const getModels = vi.fn();
+    const words = await open(fixture({ speech: { ...speech, transcripts: [], canTranscribe: false }, profiles }), vi.fn(), getModels);
+    expect(screen.queryByRole('button', { name: 'Write them down for me' })).toBeNull();
+    fireEvent.change(words, { target: { value: 'Typed words' } });
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Get speech to text models' }));
+    expect(getModels).not.toHaveBeenCalled();
+    fireEvent.click(await screen.findByRole('button', { name: 'Discard changes' }));
+    expect(getModels).toHaveBeenCalledOnce();
   });
 });

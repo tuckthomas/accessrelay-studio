@@ -59,6 +59,15 @@ internal static class AudioCpp
         return mono;
     }
 
+    /// <summary>The words a speech to text model heard, or an empty string for none.</summary>
+    internal static string Words(IntPtr result)
+    {
+        int status = audiocpp_result_text(result, out var text, out _);
+        if (status == NotAvailable) return "";
+        Check(status);
+        return text == IntPtr.Zero ? "" : Text(text).Trim();
+    }
+
     /// <summary>Whether the loaded model declares this option for a request. Some families refuse options that they don't declare.</summary>
     internal static bool TakesOption(IntPtr model, string name)
     {
@@ -107,6 +116,7 @@ internal static class AudioCpp
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern int audiocpp_request_set_voice_audio(IntPtr request, float[] samples, UIntPtr frames, int rate, int channels);
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern int audiocpp_request_set_option(IntPtr request, byte[] key, byte[] value);
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] private static extern int audiocpp_result_audio(IntPtr result, out IntPtr samples, out UIntPtr frames, out int rate, out int channels);
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] private static extern int audiocpp_result_text(IntPtr result, out IntPtr text, out IntPtr language);
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern void audiocpp_result_free(IntPtr result);
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern int audiocpp_stream_start(IntPtr session, IntPtr request);
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern int audiocpp_stream_push(IntPtr session, float[] samples, UIntPtr frames, int rate, int channels, long start, out IntPtr streamEvent);

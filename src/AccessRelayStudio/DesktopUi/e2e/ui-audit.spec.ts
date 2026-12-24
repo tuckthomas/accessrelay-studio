@@ -509,6 +509,12 @@ test('audits the voice models category at desktop and narrow widths', async ({ p
       await waitPageReady(page);
       await auditCurrentView(page, `${theme}:Marketplace:speech-models:${width}`);
       if (process.env.MODEL_SHOTS) await page.screenshot({ path: `${process.env.MODEL_SHOTS}/speech-${theme}-${width}.png`, fullPage: true });
+      await page.getByRole('combobox', { name: 'Category' }).click();
+      await page.getByRole('option', { name: 'Speech to text models' }).click();
+      await page.getByRole('heading', { name: 'Example writer (8-bit)' }).waitFor();
+      await page.getByRole('button', { name: 'See files in example/meanvc2-voices' }).waitFor();
+      await waitPageReady(page);
+      await auditCurrentView(page, `${theme}:Marketplace:transcription-models:${width}`);
     }
   }
   await page.getByRole('combobox', { name: 'Category' }).click();

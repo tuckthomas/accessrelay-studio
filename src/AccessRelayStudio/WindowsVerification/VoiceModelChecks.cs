@@ -80,6 +80,36 @@ internal static class VoiceModelChecks
         Console.WriteLine("PASS real text to speech models installed and spoke.");
     }
 
+    /// <summary>Installs speech to text models, then has each one write down a spoken sentence.</summary>
+    internal static async Task TranscribeAsync(string[] listings)
+    {
+        const string words = "The reference voice reads one calm sentence, so the model can learn how it sounds.";
+        string clip = Path.Combine(Path.GetTempPath(), "AccessRelay-transcription-check-" + Guid.NewGuid().ToString("N") + ".wav");
+        using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false }) { Timeout = Timeout.InfiniteTimeSpan };
+        var client = new ModelHubClient(http);
+        try
+        {
+            Speak(clip, 16_000, words);
+            string[] expected = Words(words);
+            foreach (string id in listings)
+            {
+                await VoiceModelOption.Downloads.InstallAsync(client, AudioModelCatalog.Listings.Single(item => item.Id == id).ToInstall(), (_, _, _) => { }, default);
+                var model = VoiceModelOption.Downloads.Read().Single(item => item.Id == id);
+                if (SpeechTranscriber.Installed() is null) throw new Exception("Studio doesn't see an installed speech to text model.");
+                var clock = Stopwatch.StartNew();
+                string heard = await SpeechTranscriber.ReadAsync(SpeechTranscriber.HostCommand(model, clip), default);
+                Console.WriteLine($"{id}, after {clock.Elapsed.TotalSeconds:0.0} s: {heard}");
+                // The Windows voice is synthetic, so one or two words may be heard differently.
+                if (expected.Except(Words(heard)).Count() > 2) throw new Exception(id + " didn't write down the sentence.");
+            }
+        }
+        finally { File.Delete(clip); }
+        Console.WriteLine("PASS real speech to text models installed and wrote down a clip.");
+    }
+
+    private static string[] Words(string text) =>
+        [.. new string([.. text.ToLowerInvariant().Where(letter => char.IsLetter(letter) || letter == ' ')]).Split(' ', StringSplitOptions.RemoveEmptyEntries)];
+
     /// <summary>Runs the voice host without the app's time limits, because most models are slow on a processor.</summary>
     private static async Task<float[]> ConvertAsync(VoiceModelOption option, string reference, float[] speech)
     {

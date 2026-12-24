@@ -3,20 +3,20 @@ import {
   Button, Card, EmptyState, Field, Icon, Notice, Select, SelectOption, SelectableCard, StatusText, Textarea,
 } from '../../ui';
 
-export interface SpeechDraft { text: string; modelId?: string; profileId?: string; destination?: string; transcripts: Record<string, string> }
-export const emptySpeech: SpeechDraft = { text: '', transcripts: {} };
+export interface SpeechDraft { text: string; modelId?: string; profileId?: string; destination?: string }
+export const emptySpeech: SpeechDraft = { text: '' };
 
 const destinations = [
   { id: 'headphones', icon: 'headphones', name: 'Headphones or speakers', detail: 'Hear it on this PC' },
   { id: 'xbox', icon: 'gamepad', name: 'Xbox player', detail: 'Say it in games and parties on your Xbox' },
   { id: 'virtual', icon: 'mic', name: 'Virtual microphone', detail: 'Say it in other apps' },
 ];
-const stages: Record<string, string> = { loading: 'Loading the model. A large one can take a minute.', generating: 'Making the speech…', speaking: 'Speaking…' };
+const stages: Record<string, string> = { listening: 'Writing down the words in the voice’s clip…', loading: 'Loading the model. A large one can take a minute.', generating: 'Making the speech…', speaking: 'Speaking…' };
 
-export function SpeechTab({ speech = {}, status = {}, profiles, outputName, xboxConnected, draft, setDraft, blocked, run, openModels }: {
+export function SpeechTab({ speech = {}, status = {}, profiles, outputName, xboxConnected, draft, setDraft, blocked, run, openModels, openTranscriptionModels, openLibrary }: {
   speech?: any; status?: any; profiles: any[]; outputName?: string; xboxConnected: boolean;
   draft: SpeechDraft; setDraft: (draft: SpeechDraft) => void;
-  blocked: boolean; run: (action: string, args?: any) => Promise<any>; openModels?: () => void;
+  blocked: boolean; run: (action: string, args?: any) => Promise<any>; openModels?: () => void; openTranscriptionModels?: () => void; openLibrary: () => void;
 }) {
   const [sending, setSending] = useState(false);
   const models: any[] = speech.models || [];
@@ -26,7 +26,7 @@ export function SpeechTab({ speech = {}, status = {}, profiles, outputName, xbox
   const wantedVoice = draft.profileId ?? speech.profileId ?? '';
   const voice = voices.find(profile => profile.id === wantedVoice) || (model?.ownVoice ? undefined : voices[0]);
   const destination = draft.destination ?? speech.destination ?? 'headphones';
-  const transcript = voice ? draft.transcripts[voice.id] ?? speech.transcripts?.find((item: any) => item.id === voice.id)?.text ?? '' : '';
+  const wordsMissing = !!voice && model.needsWords && !speech.transcripts?.some((item: any) => item.id === voice.id);
   const maxText = speech.maxText || 1000;
   const active = !!status.stage && status.stage !== 'idle';
   const disabled = blocked || active || sending;
@@ -42,9 +42,9 @@ export function SpeechTab({ speech = {}, status = {}, profiles, outputName, xbox
     try { await run(action, args); } finally { setSending(false); }
   }
   const needsVoice = !model.ownVoice && !voice;
-  const canSpeak = !disabled && !needsVoice && !!draft.text.trim() && !(voice && model.needsWords && !transcript.trim());
+  const canSpeak = !disabled && !needsVoice && !!draft.text.trim() && (!wordsMissing || speech.canTranscribe);
   const speak = () => {
-    if (canSpeak) void send('speechSay', { text: draft.text, modelId: model.id, destination, ...(voice ? { profileId: voice.id, transcript } : {}) });
+    if (canSpeak) void send('speechSay', { text: draft.text, modelId: model.id, destination, ...(voice ? { profileId: voice.id } : {}) });
   };
 
   return <div className="voice-workbench">
@@ -60,11 +60,17 @@ export function SpeechTab({ speech = {}, status = {}, profiles, outputName, xbox
           {voices.map(profile => <SelectOption key={profile.id} value={profile.id}>{profile.name}</SelectOption>)}
         </Select>
       </Field>
-      {voice && <Field label="Words in the saved clip" hint={model.needsWords
-        ? 'Type exactly what is said in this voice’s clip. This model needs it.' : 'Optional. Typing exactly what is said in this voice’s clip can make some models sound closer.'}>
-        <Textarea rows={3} maxLength={1000} value={transcript} disabled={disabled}
-          onChange={event => update({ transcripts: { ...draft.transcripts, [voice.id]: event.target.value } })} />
-      </Field>}
+      {wordsMissing && (speech.canTranscribe
+        ? <p className="field-hint">This model needs the words in this voice’s clip. Studio will write them down first.</p>
+        : <Notice tone="warning" title="This model needs the words in the clip">
+          <div className="stack-sm">
+          <p>A speech to text model can write them down for you, or you can type them in Your voices.</p>
+          <div className="row">
+            {openTranscriptionModels && <Button onClick={openTranscriptionModels}><Icon name="store" size={17} />Get speech to text models</Button>}
+            <Button onClick={openLibrary}>Open Your voices</Button>
+          </div>
+          </div>
+        </Notice>)}
       {openModels && <div className="row"><Button onClick={openModels}><Icon name="store" size={17} />Get text to speech models</Button></div>}
     </Card>
 

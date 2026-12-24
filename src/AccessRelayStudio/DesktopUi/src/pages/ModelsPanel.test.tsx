@@ -215,3 +215,14 @@ it('shows whose date it is, sorts by it, and keeps the order of a website sorted
   fireEvent.click(await screen.findByRole('option', { name: 'ModelScope' }));
   await waitFor(() => expect(command).toHaveBeenCalledWith('search', { site: 'modelscope', category: 'speech', query: '', limit: 30, sort: 'updated' }));
 });
+
+it('gives speech to text models their own category, and searches again when it changes', async () => {
+  const writer = { ...speech, id: 'writer', name: 'Writer', purpose: 'Speech to text', installed: true };
+  const command = host({ load: { ...loaded, models: [model, speech, writer] } });
+  const { rerender } = render(<ModelsPanel command={command} group="speech" />);
+  await waitFor(() => expect(headings('Text to speech models')).toEqual(['Talker']));
+  rerender(<ModelsPanel command={command} group="transcription" openVoice={() => {}} />);
+  await waitFor(() => expect(command).toHaveBeenLastCalledWith('search', expect.objectContaining({ category: 'transcription' })));
+  expect(headings('Speech to text models')).toEqual(['Writer']);
+  expect(screen.getByRole('button', { name: 'Open Voice' })).toBeTruthy();
+});

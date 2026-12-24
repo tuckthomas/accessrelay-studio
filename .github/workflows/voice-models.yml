@@ -11,6 +11,7 @@ on:
       - 'src/AccessRelayStudio/Core/InstalledAudioModels.cs'
       - 'src/AccessRelayStudio/Audio/NeuralVoiceWorker.cs'
       - 'src/AccessRelayStudio/Audio/SpeechModelVoice.cs'
+      - 'src/AccessRelayStudio/Audio/SpeechTranscriber.cs'
       - 'src/AccessRelayStudio/WindowsVerification/VoiceModelChecks.cs'
       - 'tools/desktop/VoiceHost/**'
       - '.github/workflows/voice-models.yml'
@@ -151,6 +152,12 @@ jobs:
         shell: pwsh
         run: |
           & $env:CHECK_PROGRAM --speech-models "$env:RUNNER_TEMP/spoken" phonon-q8 pocket-tts-q8 moss-tts-nano-q8 xtts-v2-q8
+          exit $LASTEXITCODE
+      - name: Write down speech on the processor
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: |
+          & $env:CHECK_PROGRAM --transcription-models moonshine-tiny-q8 moonshine-medium-q8 parakeet-v3-q8 qwen3-asr-q8
           exit $LASTEXITCODE
       - name: Keep the speech for listening
         if: always()

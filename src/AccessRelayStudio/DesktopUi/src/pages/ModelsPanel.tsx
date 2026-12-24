@@ -25,12 +25,14 @@ type Details = { id: string; description?: string | null; created?: string | nul
 type HubFiles = { model: HubModel; files: HubFile[]; truncated: boolean };
 
 /** The Marketplace categories that hold models. */
-export type ModelGroup = 'voice' | 'speech';
-const SPEECH = 'Text to speech';
-const groupOf = (model: { purpose: string }): ModelGroup => model.purpose === SPEECH ? 'speech' : 'voice';
+export type ModelGroup = 'voice' | 'speech' | 'transcription';
+const groupOf = (model: { purpose: string }): ModelGroup =>
+  model.purpose === 'Text to speech' ? 'speech' : model.purpose === 'Speech to text' ? 'transcription' : 'voice';
+const searchWords: Record<ModelGroup, string> = { voice: 'voice model', speech: 'text to speech tts', transcription: 'speech to text stt asr transcription' };
 const wording = {
   voice: { title: 'Voice models', many: 'voice models', icon: 'mic', privacy: 'Models run on this PC, and your voice stays here.' },
   speech: { title: 'Text to speech models', many: 'text to speech models', icon: 'audio', privacy: 'Models run on this PC, and what you type stays here.' },
+  transcription: { title: 'Speech to text models', many: 'speech to text models', icon: 'list', privacy: 'Models run on this PC, and your clips stay here.' },
 };
 /** A calendar day from the host, the same in every time zone. */
 const day = (value: string) => new Date(value + 'T00:00:00Z').toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric', timeZone: 'UTC' });
@@ -62,7 +64,7 @@ function ScanStatus({ details, file, site }: { details?: Details; file?: string;
 const stages = { engine: 'Downloading the voice engine for', model: 'Downloading', setup: 'Setting up', test: 'Testing the speed of' };
 const licenses: Record<string, string> = { mit: 'MIT', 'MIT License': 'MIT', other: 'Custom license', unknown: 'License not stated' };
 const license = (value: string) => !value ? 'License not stated' : licenses[value] ?? value;
-const icons: Record<string, string> = { 'Live voice': 'mic', 'Clip cleanup': 'waves', 'Voices from recordings': 'user', 'Voice training': 'book', 'Text to speech': 'audio' };
+const icons: Record<string, string> = { 'Live voice': 'mic', 'Clip cleanup': 'waves', 'Voices from recordings': 'user', 'Voice training': 'book', 'Text to speech': 'audio', 'Speech to text': 'list' };
 const reason = (error: unknown) => error instanceof Error ? error.message : String(error);
 export const size = (bytes: number) => bytes >= 2 ** 30 ? (bytes / 2 ** 30).toFixed(1).replace('.0', '') + ' GB' : Math.round(bytes / 2 ** 20) + ' MB';
 
@@ -135,7 +137,7 @@ export function ModelsPanel({ command, openVoice, query: filter = '', group = 'v
 
   useEffect(() => { void run('load'); }, []);
   useEffect(() => {
-    if (!group || results && (category === 'speech') === (group === 'speech')) return;
+    if (!group || results && (category === 'cleanup' ? 'voice' : category) === group) return;
     setCategory(group); setResults(null); void search(PAGE, group);
   }, [group]);
 
@@ -193,11 +195,11 @@ export function ModelsPanel({ command, openVoice, query: filter = '', group = 'v
   const added = (model: Model) => model.published ?? (model.packaged ? null : about(model.site, model.repository)?.created) ?? '';
   const dated = (model: Model) => added(model) && `${model.original ? 'Published' : 'Uploaded'} ${day(added(model))}`;
   const models = (state?.models ?? []).filter(model => (!group || groupOf(model) === group) && (!group || !suitable || model.installed || model.fit.level === 'good')
-    && [groupOf(model) === 'speech' ? 'text to speech tts' : 'voice model', model.name, model.summary ?? '', model.purpose].join(' ').toLowerCase().includes(filter.trim().toLowerCase()));
+    && [searchWords[groupOf(model)], model.name, model.summary ?? '', model.purpose].join(' ').toLowerCase().includes(filter.trim().toLowerCase()));
   useEffect(() => { onMatches?.(models.length); }, [models.length]);
   if (group && order !== 'suggested') models.sort((a, b) => !added(a) || !added(b) ? Number(!added(a)) - Number(!added(b))
     : added(a).localeCompare(added(b)) * (order === 'newest' ? -1 : 1));
-  const groups = (group ? [group] : ['voice', 'speech'] as const).map(id => ({ id, words: wording[id], models: models.filter(model => groupOf(model) === id) }));
+  const groups = (group ? [group] : Object.keys(wording) as ModelGroup[]).map(id => ({ id, words: wording[id], models: models.filter(model => groupOf(model) === id) }));
   const words = wording[group ?? 'voice'];
   const families = (state?.families ?? []).filter(family => !group || groupOf(family) === group).map(family => family.name);
   // What Studio can run comes first, unless the person chose an order by date. The website sorts the rest.
@@ -257,8 +259,8 @@ export function ModelsPanel({ command, openVoice, query: filter = '', group = 'v
       </div>
       {!models.length && <EmptyState icon={words.icon} title={`No matching ${words.many}`} description={suitable ? 'Clear the search or the filter for this PC to see them all.' : 'Change the search, or look on a model website below.'} />}
       <p className="subtle">Your first model also downloads a 29 MB voice engine. {words.privacy}</p>
-      {openVoice && state.models.some(model => model.installed && groupOf(model) === id && (id === 'speech' || model.testable))
-        && <div className="row"><Button onClick={openVoice}><Icon name="audio" size={17} />Choose a model in Voice</Button></div>}
+      {openVoice && state.models.some(model => model.installed && groupOf(model) === id && (id !== 'voice' || model.testable))
+        && <div className="row"><Button onClick={openVoice}><Icon name="audio" size={17} />{id === 'transcription' ? 'Open Voice' : 'Choose a model in Voice'}</Button></div>}
     </section>)}
 
     {group && <section className="page-stack" aria-label={`Find more ${words.many}`}>
@@ -269,7 +271,7 @@ export function ModelsPanel({ command, openVoice, query: filter = '', group = 'v
         </div>
         <label className="check-row"><Checkbox checked={runnableOnly} onChange={event => setRunnableOnly(event.target.checked)} />Only models Studio can run</label>
       </div>
-      <form className={'model-search' + (group === 'speech' ? ' without-type' : '')} onSubmit={event => { event.preventDefault(); void search(); }}>
+      <form className={'model-search' + (group !== 'voice' ? ' without-type' : '')} onSubmit={event => { event.preventDefault(); void search(); }}>
         <Field label="Website">
           <Select value={site} onValueChange={value => chooseSite(value as SiteId)}>
             <SelectOption value="huggingface">Hugging Face</SelectOption>

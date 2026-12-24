@@ -293,6 +293,20 @@ internal sealed partial class DesktopVoiceService : IDesktopModule
                 case "profileRename":
                     RequireStopped(); UpdateMetadata(args.Id(), ValidName(args.Text("name")), null);
                     ReloadProfiles(); _message = "Voice profile renamed."; return null;
+                case "profileWords":
+                {
+                    RequireIdle();
+                    var voice = FindProfile(args.Id());
+                    if (voice.ReferencePath is null) throw new InvalidDataException("Choose a saved voice that was made from a clip.");
+                    _profiles.SaveTranscript(voice.Id, args.Text("text")); _message = "The words in the clip were saved."; return new { voice.Id };
+                }
+                case "profileTranscribe":
+                {
+                    RequireIdle();
+                    var voice = FindProfile(args.Id());
+                    string heard = await TranscribeAsync(SpeechTranscriber.Installed() ?? throw new InvalidOperationException("Get a speech to text model in Marketplace first."), voice);
+                    _message = "The words in the clip were written down."; return new { text = heard };
+                }
                 case "profileDuplicate":
                     RequireStopped();
                     var original = FindProfile(args.Id());
@@ -363,7 +377,8 @@ internal sealed partial class DesktopVoiceService : IDesktopModule
                     string savedPath = _useCleaned && HasCleanedSelection ? _cleaned!.Path : _source!;
                     var saved = await RunAsync("save", "Saving the trimmed reference voice…", token => _profiles.ImportAsync(clipName,
                         savedPath, TimeSpan.FromMilliseconds(_startMs - savedOffset), TimeSpan.FromMilliseconds(_endMs - savedOffset), token));
-                    SelectSaved(saved); _message = $"Saved {saved.Name} ({saved.Duration.TotalSeconds:0.000} seconds)."; return new { saved.Id };
+                    SelectSaved(saved); _message = $"Saved {saved.Name} ({saved.Duration.TotalSeconds:0.000} seconds).";
+                    await AddWordsAsync(saved); return new { saved.Id };
                 case "clipClear": RequireIdle(); ClearClip(); _message = "Reference editor cleared."; return null;
                 case "sourceSetUp" or "clipFetch" or "datasetFetch": return await SourceAsync(action, args);
                 case var speech when speech.StartsWith("speech", StringComparison.Ordinal): return await SpeechAsync(speech, args);

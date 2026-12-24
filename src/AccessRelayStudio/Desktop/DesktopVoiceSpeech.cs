@@ -38,6 +38,7 @@ internal sealed partial class DesktopVoiceService
                 return new { model.Id, model.Name, ability.OwnVoice, ability.SavedVoices, ability.NeedsWords };
             }),
             choice.ModelId, choice.ProfileId, choice.Destination, maxText = SpeechModelVoice.MaxText,
+            canTranscribe = SpeechTranscriber.Installed() is not null,
             transcripts = _availableProfiles.Where(profile => profile.ReferencePath is not null)
                 .Select(profile => new { profile.Id, text = _profiles.Transcript(profile.Id) }).Where(item => item.text.Length > 0)
         };
@@ -62,13 +63,20 @@ internal sealed partial class DesktopVoiceService
                 if (profile is not null && !ability.SavedVoices) throw new InvalidDataException("This model speaks only in its own voice.");
                 if (TrainingActive) throw new InvalidOperationException("Training is using the graphics card. Wait for it to finish or stop it.");
                 RequireSpeechRoute(destination);
-                if (profile is not null && args.TryGetProperty("transcript", out _)) _profiles.SaveTranscript(profile.Id, args.Text("transcript"));
-                SaveSpeechChoice(new(model.Id, profile?.Id, destination));
                 string transcript = profile is null ? "" : _profiles.Transcript(profile.Id);
-                string key = string.Join('\n', model.Id, profile?.Id, transcript);
+                var writer = profile is not null && ability.NeedsWords && transcript.Length == 0 ? SpeechTranscriber.Installed()
+                    ?? throw new InvalidOperationException("This model needs the words in the clip. Add them in Your voices, or get a speech to text model in Marketplace.") : null;
+                SaveSpeechChoice(new(model.Id, profile?.Id, destination));
                 string? output = _outputId;
                 RunSpeech(async token =>
                 {
+                    if (writer is not null)
+                    {
+                        _speechStage = "listening";
+                        transcript = await SpeechTranscriber.ReadAsync(SpeechTranscriber.HostCommand(writer, profile!.ReferencePath!), token).ConfigureAwait(false);
+                        _profiles.SaveTranscript(profile.Id, transcript);
+                    }
+                    string key = string.Join('\n', model.Id, profile?.Id, transcript);
                     if (_speechVoice is null || _speechVoice.Exited || _speechKey != key)
                     {
                         _speechStage = "loading";
@@ -108,6 +116,22 @@ internal sealed partial class DesktopVoiceService
             }
             default: throw new InvalidOperationException("This voice command is not supported.");
         }
+    }
+
+    /// <summary>Writes down the words in a new voice's clip. The voice is already saved, so a problem here only changes the message.</summary>
+    private async Task AddWordsAsync(VoiceProfile saved)
+    {
+        if (SpeechTranscriber.Installed() is not { } writer) return;
+        string done = _message;
+        try { _profiles.SaveTranscript(saved.Id, await TranscribeAsync(writer, saved)); _message = done + " The words in it were written down."; }
+        catch (Exception error) when (error is not ObjectDisposedException)
+        { _message = done + (error is OperationCanceledException ? " The words in it were not written down." : " The words in it could not be written down: " + error.Message); }
+    }
+
+    private Task<string> TranscribeAsync(InstalledAudioModel writer, VoiceProfile profile)
+    {
+        string clip = FindProfile(profile.Id).ReferencePath ?? throw new InvalidDataException("Choose a saved voice that was made from a clip.");
+        return RunAsync("transcribe", "Writing down the words in the clip…", token => SpeechTranscriber.ReadAsync(SpeechTranscriber.HostCommand(writer, clip), token));
     }
 
     private static string CleanSpeech(string text)

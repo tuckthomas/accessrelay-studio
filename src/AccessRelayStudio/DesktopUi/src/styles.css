@@ -1198,6 +1198,7 @@ div.ui-toast-message { display: grid; justify-items: start; gap: var(--space-2);
 .voice-library-card-top { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); }
 .voice-profile-avatar { display: grid; place-items: center; width: 48px; height: 48px; border-radius: var(--radius-lg); background: var(--icon-bg); color: var(--accent); }
 .voice-profile-avatar.reference { color: var(--navy); }
+.voice-library-words { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden; }
 .voice-library-card-actions { display: flex; justify-content: space-between; align-items: center; margin-top: auto; gap: var(--space-2); }
 
 .voice-dataset-download { margin-top: var(--space-3); }

@@ -36,7 +36,7 @@ const filterKinds: Record<Entry['kind'], string> = {
   theme: 'Themes',
 };
 
-const modelKinds: Record<ModelGroup, string> = { voice: 'voice-models', speech: 'speech-models' };
+const modelKinds: Record<ModelGroup, string> = { voice: 'voice-models', speech: 'speech-models', transcription: 'transcription-models' };
 
 const offerKey = (entry: Entry) => [entry.id, entry.version, entry.manifestSha256].join('@');
 const selection = ({ id, version, manifestSha256 }: Entry) => ({ id, version, manifestSha256 });
@@ -60,7 +60,7 @@ export function MarketplacePage({
   openGameAddon?: (addon: { gameId: string; pluginId: string; title: string; coverUrl?: string | null }) => Promise<any>;
   openTraining?: (pluginId: string) => Promise<any>;
   themes?: InstalledTheme[];
-  initialCategory?: 'all' | 'theme' | 'voice-models' | 'speech-models';
+  initialCategory?: 'all' | 'theme' | 'voice-models' | 'speech-models' | 'transcription-models';
   modelCommand?: (action: string, args?: any) => Promise<any>;
   openVoice?: () => void;
 }) {
@@ -279,6 +279,7 @@ export function MarketplacePage({
           {Object.entries(filterKinds).map(([id, label]) => <SelectOption key={id} value={id}>{label}</SelectOption>)}
           {modelCommand && <SelectOption value={modelKinds.voice}>Voice models</SelectOption>}
           {modelCommand && <SelectOption value={modelKinds.speech}>Text to speech models</SelectOption>}
+          {modelCommand && <SelectOption value={modelKinds.transcription}>Speech to text models</SelectOption>}
         </Select>
       </Field>
       {!modelGroup && <Field label="Game">

@@ -76,7 +76,8 @@ internal sealed partial class DesktopVoiceService
                 var saved = await RunAsync("save", "Splicing the chosen speech…", token =>
                     Task.Run(() => _profiles.CreateFromPieces(name, paths, selected, keepTraining, token), token));
                 SelectSaved(saved); ClearRecordings();
-                _message = $"Saved {saved.Name} ({saved.Duration.TotalSeconds:0.0} seconds of reference speech)."; return new { saved.Id };
+                _message = $"Saved {saved.Name} ({saved.Duration.TotalSeconds:0.0} seconds of reference speech).";
+                await AddWordsAsync(saved); return new { saved.Id };
             default: throw new InvalidOperationException("This voice command is not supported.");
         }
     }

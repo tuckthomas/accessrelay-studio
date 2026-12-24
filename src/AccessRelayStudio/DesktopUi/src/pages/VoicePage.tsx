@@ -9,6 +9,7 @@ import {
 } from '../ui';
 import { VoiceLibraryTab } from './voice/VoiceLibraryTab';
 import { SpeechTab, emptySpeech } from './voice/SpeechTab';
+import { VoiceWordsModal } from './voice/VoiceWordsModal';
 import { VoiceClipModal } from './voice/VoiceClipModal';
 import { TrainingNotice, VoiceTrainModal } from './voice/VoiceTrainModal';
 import { VoiceRecordingsModal } from './voice/VoiceRecordingsModal';
@@ -17,7 +18,7 @@ const presetLabels: Record<string, string> = { clean: 'Natural', warm: 'Warm', b
 const level = (peak: number = 0) => peak > 0 ? Math.min(100, Math.max(0, (20 * Math.log10(peak) + 60) / 60 * 100)) : 0;
 const clock = (ms: number = 0) => `${Math.floor(ms / 60_000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, '0')}`;
 
-export function VoicePage({ state = {}, status: liveStatus, command, openModels, openSpeechModels }: PageProps & { openModels?: () => void; openSpeechModels?: () => void }) {
+export function VoicePage({ state = {}, status: liveStatus, command, openModels, openSpeechModels, openTranscriptionModels }: PageProps & { openModels?: () => void; openSpeechModels?: () => void; openTranscriptionModels?: () => void }) {
   const status = liveStatus || state.status || {};
   const [tab, setTab] = useState('live');
   const [error, setError] = useState('');
@@ -29,6 +30,7 @@ export function VoicePage({ state = {}, status: liveStatus, command, openModels,
   const [editorName, setEditorName] = useState('');
   const [recordingsOpen, setRecordingsOpen] = useState(false);
   const [trainId, setTrainId] = useState('');
+  const [wordsId, setWordsId] = useState('');
   const [effectsOpen, setEffectsOpen] = useState(false);
   const [effectsName, setEffectsName] = useState('');
   const [replaceEffects, setReplaceEffects] = useState(false);
@@ -121,7 +123,8 @@ export function VoicePage({ state = {}, status: liveStatus, command, openModels,
     setEffectsName(name); setReplaceEffects(replace); setEffectsBaseline({ name, replace }); setEffectsOpen(true);
   }
 
-  const showPageNotices = !editorOpen && !recordingsOpen && !trainId;
+  const getTranscriptionModels = openTranscriptionModels && (() => transition(openTranscriptionModels, ['effects', 'clip']));
+  const showPageNotices = !editorOpen && !recordingsOpen && !trainId && !wordsId;
 
   return <div className="page-stack voice-page">
     <SectionHeader
@@ -298,6 +301,8 @@ export function VoicePage({ state = {}, status: liveStatus, command, openModels,
       blocked={blocked}
       run={run}
       openModels={openSpeechModels && (() => transition(openSpeechModels, ['effects', 'clip']))}
+      openTranscriptionModels={getTranscriptionModels}
+      openLibrary={() => changeTab('library')}
     />}
 
     {tab === 'library' && (
@@ -318,6 +323,9 @@ export function VoicePage({ state = {}, status: liveStatus, command, openModels,
         onTrain={state.training ? profile => { setError(''); setTrainId(profile.id); void run('trainPrepare'); } : undefined}
         trainingId={training?.running ? training.profileId : undefined}
         onDelete={setDeleteProfile}
+        transcripts={state.speech?.transcripts}
+        openTranscriptionModels={state.speech?.canTranscribe ? undefined : getTranscriptionModels}
+        onWords={profile => { setError(''); setWordsId(profile.id); }}
       />
     )}
 
@@ -369,6 +377,19 @@ export function VoicePage({ state = {}, status: liveStatus, command, openModels,
       description={`“${deleteProfile?.name || ''}” will be removed from the local voice library. The original imported file is kept.`}
       onClose={closeDelete}
       onConfirm={async () => { await command('profileDelete', { id: deleteProfile.id }); }}
+    />
+
+    <VoiceWordsModal
+      profile={profiles.find(profile => profile.id === wordsId)}
+      saved={state.speech?.transcripts?.find((item: any) => item.id === wordsId)?.text ?? ''}
+      canTranscribe={state.speech?.canTranscribe === true}
+      busy={busy}
+      blocked={blocked}
+      error={error}
+      run={run}
+      onCancel={() => { void command('cancel').catch(e => setError(String(e))); }}
+      onClose={() => setWordsId('')}
+      openModels={openTranscriptionModels && (() => { setWordsId(''); getTranscriptionModels!(); })}
     />
 
     <VoiceClipModal

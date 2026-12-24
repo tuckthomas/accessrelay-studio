@@ -1,12 +1,12 @@
 # Optional voice models
 
-AccessRelay Studio includes built-in voice effects. Add models for reference voices, text to speech and music removal from inside the app.
+AccessRelay Studio includes built-in voice effects. Add models for reference voices, text to speech, speech to text and music removal from inside the app.
 
 ## Add models in Studio
 
-Open **Marketplace** and set **Category** to **Voice models** or **Text to speech models**. **Voice** also has a button that opens each one. No compiler, Python or website account is needed. AccessRelay doesn't include any models. Each one downloads from its publisher to this PC.
+Open **Marketplace** and set **Category** to **Voice models**, **Text to speech models** or **Speech to text models**. **Voice** also has a button that opens each one. No compiler, Python or website account is needed. AccessRelay doesn't include any models. Each one downloads from its publisher to this PC.
 
-- **Voice models** lists the models that Studio can run, and other downloads that the Voice page uses, such as speaker detection. **Text to speech models** lists the ones that say what you type. Each shows its size, license, date, and how well it suits this PC's graphics memory, memory and disk space.
+- **Voice models** lists the models that Studio can run, and other downloads that the Voice page uses, such as speaker detection. **Text to speech models** lists the ones that say what you type, and **Speech to text models** the ones that write down a clip. Each shows its size, license, date, and how well it suits this PC's graphics memory, memory and disk space.
 - **Find more voice models** searches public models on Hugging Face or ModelScope. Studio reads the start of each upload's model files, then says whether it can run them and why not. File names don't count. **See files** lists the ones you can install. Studio runs GGUF files made for audio.cpp in the families it supports, which the page lists. Each result shows a short description from the publisher's own page, and Hugging Face's scan result. A file that the scan marks as unsafe or suspicious gets a warning, and Studio asks before installing it. **Not scanned** means that there is no result, not that the upload is safe. ModelScope doesn't share scan results. AccessRelay hasn't checked community uploads. Your search words go to the website you choose.
 - **Sort by** orders the models by date. **Published** is the day the maker's own Hugging Face page was created, which can be a little before the public release. **Uploaded** is the day that this copy's page was created, which can be long after the model came out. ModelScope can sort by the latest update, but not by upload date.
 - **Test speed** runs an installed voice model for a moment. Live voice needs each 160 ms of speech to take less than 160 ms.
@@ -21,7 +21,7 @@ Voice models need a graphics driver with Vulkan. The memory figures are estimate
 
 Install a **Text to speech** model in Marketplace, then open **Voice** and choose **Text to speech**. Type a message and press Enter. Studio says it in your headphones, in your Xbox game or party chat, or through the virtual microphone. **Say it again** repeats the last message, and **Save as WAV** keeps it.
 
-Some models speak in their own voice, some copy a voice from **Your voices**, and some do both. Higgs Audio v3, OmniVoice, Qwen3-TTS and VoxCPM 0.5B copy a voice only when you also type the words said in its clip. Studio remembers those words with the voice. Use a voice only with its owner's permission.
+Some models speak in their own voice, some copy a voice from **Your voices**, and some do both. Higgs Audio v3, OmniVoice, Qwen3-TTS and VoxCPM 0.5B copy a voice only when Studio also has the words said in its clip. See **Speech to text** below. Use a voice only with its owner's permission.
 
 The first message takes longer, because the model has to load. Studio unloads it after 5 minutes without a message. A message can have up to 1,000 characters. Live voice and typed speech can't use the Xbox chat or the virtual microphone at the same time.
 
@@ -39,6 +39,18 @@ The first message takes longer, because the model has to load. Studio unloads it
 | Higgs Audio v3 | Its own, or a saved one with its words | 5.1 GB | Boson Higgs TTS 3 License, research and non-commercial use only |
 | MOSS-TTS-Local v1.5 | Its own or a saved one | 7.5 GB | Apache-2.0 |
 Files and SHA-256 values are fixed in `Core/AudioModelCatalog.cs`. XTTS and Phonon need more than one file, and Studio installs them together. Models that need the separate eSpeak NG library, such as Kokoro, Piper and Kitten, don't run in Studio yet.
+
+## Speech to text
+
+Install a **Speech to text** model in Marketplace, and Studio writes down the words in a clip when you save a voice in **Voice**, **Your voices**. This works for a single clip and for a voice built from recordings. For a voice you saved earlier, open its menu and choose **Words in the clip**, then **Write them down for me**. The same place lets you read, fix or type the words. If a text to speech model needs words that are missing, Studio writes them down before the first message.
+
+It runs on the processor for a few seconds, on this PC, and then closes. With several models installed, Studio uses the largest one.
+
+| Model | Languages | Download | Terms |
+| --- | --- | --- | --- |
+| Moonshine Tiny, Medium | English | 60 and 316 MB | MIT |
+| Parakeet v3 | English and 24 other European languages | 916 MB | CC BY 4.0 |
+| Qwen3-ASR 0.6B | Many, including Chinese, Japanese and Korean | 1.2 GB | Apache-2.0 |
 
 ## Setup command
 

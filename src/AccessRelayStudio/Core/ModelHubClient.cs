@@ -38,6 +38,7 @@ internal sealed partial class ModelHubClient(HttpClient http)
     [
         ("voice", "filter=voice-conversion", "filter.custom_tag=voice-conversion"),
         ("speech", "pipeline_tag=text-to-speech", "filter.task=text-to-speech"),
+        ("transcription", "pipeline_tag=automatic-speech-recognition", "filter.task=auto-speech-recognition"),
         ("cleanup", "pipeline_tag=audio-to-audio", "filter.task=acoustic-noise-suppression")
     ];
 

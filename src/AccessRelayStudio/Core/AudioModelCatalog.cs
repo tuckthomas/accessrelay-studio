@@ -40,7 +40,7 @@ internal sealed record ModelOrigin(string Repository, string Published);
 /// <summary>The models Studio can run, and the exact files it offers for them.</summary>
 internal static class AudioModelCatalog
 {
-    internal const string LiveVoice = "Live voice", ClipCleanup = "Clip cleanup", TextToSpeech = "Text to speech";
+    internal const string LiveVoice = "Live voice", ClipCleanup = "Clip cleanup", TextToSpeech = "Text to speech", SpeechToText = "Speech to text";
     internal const string MusicRemoval = "mrx";
 
     /// <summary>The one list of what Studio can run. Search results, file checks and installs all follow it, so add a family here once its host can run it.</summary>
@@ -84,6 +84,12 @@ internal static class AudioModelCatalog
             "High quality, in its own voice, or a saved one with the words in its clip. Needs a large graphics card.", Speech: new(OwnVoice: true, SavedVoices: true, NeedsWords: true)),
         new("moss_tts_local", "MOSS-TTS-Local", TextToSpeech, NeedsGpu: true, OutputPrimeMilliseconds: 0,
             "High quality, in its own voice or a saved one. Needs a large graphics card.", Speech: new(OwnVoice: true, SavedVoices: true)),
+        new("moonshine_asr", "Moonshine", SpeechToText, NeedsGpu: false, OutputPrimeMilliseconds: 0,
+            "Writes down English speech."),
+        new("parakeet_tdt", "Parakeet", SpeechToText, NeedsGpu: false, OutputPrimeMilliseconds: 0,
+            "Writes down speech in 25 European languages."),
+        new("qwen3_asr", "Qwen3-ASR", SpeechToText, NeedsGpu: false, OutputPrimeMilliseconds: 0,
+            "Writes down speech in many languages, including Chinese, Japanese and Korean."),
         new(MusicRemoval, "MRX", ClipCleanup, NeedsGpu: false, OutputPrimeMilliseconds: 0,
             "Separates speech from background music.")
     ];
@@ -169,6 +175,18 @@ internal static class AudioModelCatalog
         new("moss-tts-local-q8", "MOSS-TTS-Local v1.5 (8-bit)", "moss_tts_local", "Says what you type, in its own voice or a saved one. A very large model.",
             "Apache-2.0", new(Conversions, WholeClipRevision, "MOSS-TTS-Local-v1.5-GGUF/moss-tts-local-v1.5-q8_0.gguf", 7_512_224_256, "d465210814e60cc09224b33bf272bde519c871dda76997a8c17aed4878d1ba9a"),
             Origin: new("OpenMOSS-Team/MOSS-TTS-Local-Transformer-v1.5", "2026-06-04")),
+        new("moonshine-tiny-q8", "Moonshine Tiny (8-bit)", "moonshine_asr", "Writes down the words in your saved voices’ clips. The smallest option, for English.",
+            "MIT", new(Conversions, WholeClipRevision, "Moonshine-Streaming-GGUF/moonshine-streaming-tiny-q8_0.gguf", 60_409_088, "0f795f14924dbfe40d2ee0e220382c9b23cd9e89064c6ffb97e236d81f1d7020"),
+            Origin: new("moonshine-ai/moonshine-streaming-tiny", "2026-01-06")),
+        new("moonshine-medium-q8", "Moonshine Medium (8-bit)", "moonshine_asr", "Writes down the words in your saved voices’ clips. More accurate, for English.",
+            "MIT", new(Conversions, WholeClipRevision, "Moonshine-Streaming-GGUF/moonshine-streaming-medium-q8_0.gguf", 315_584_864, "65922c50b8e66eeb70423a989b282959340088777498e15d12ffcba821335e37"),
+            Origin: new("moonshine-ai/moonshine-streaming-medium", "2026-01-06")),
+        new("parakeet-v3-q8", "Parakeet v3 (8-bit)", "parakeet_tdt", "Writes down the words in your saved voices’ clips, in English and 24 other European languages.",
+            "CC BY 4.0", new(Conversions, WholeClipRevision, "Parakeet-TDT-0.6B-v3-GGUF/parakeet-tdt-0.6b-v3-q8_0.gguf", 915_735_472, "50d4acd0c99b71cd16a8521c3ffc14aa95fc7363b85df8e7cb5dae0c6c5c1b06"),
+            Origin: new("nvidia/parakeet-tdt-0.6b-v3", "2025-08-04")),
+        new("qwen3-asr-q8", "Qwen3-ASR 0.6B (8-bit)", "qwen3_asr", "Writes down the words in your saved voices’ clips, in many languages, including Chinese, Japanese and Korean.",
+            "Apache-2.0", new(Conversions, WholeClipRevision, "Qwen3-ASR-0.6B-GGUF/qwen3-asr-0.6b-q8_0.gguf", 1_151_279_968, "5c53bbb9a6b2ade85c16c290c560658ca18b78a23c323378528f1f945683fcbe"),
+            Origin: new("Qwen/Qwen3-ASR-0.6B", "2026-01-28")),
         new("mrx", "MRX music removal", MusicRemoval, "Removes background music from a clip before you save it as a voice.",
             "MIT", new("audiojs/mrx", "dedc823a0bea2ed085d19e8b7f32589d35169ee8", "mrx.int8.onnx", 31_287_081,
                 "d876c92d224f5d8cd2207d528b23369da895a6de71fb24132416fcb16f9f8424"),
@@ -222,6 +240,8 @@ internal static class ModelHardware
             return Result("no", "This PC doesn't have enough memory for it.");
         if (family.Id == AudioModelCatalog.MusicRemoval)
             return Result("good", "Runs on your processor, only while you clean a clip.");
+        if (family.Purpose == AudioModelCatalog.SpeechToText)
+            return Result("good", "Runs on your processor, only while it writes down a clip.");
         if (!pc.HasVulkan)
             return Result("no", "Needs a graphics driver with Vulkan. Install the latest driver for your GPU.");
         bool gpu = pc.GpuBytes >= 2 * Gigabyte;
