@@ -19,7 +19,7 @@ public sealed partial class DesktopXboxPlayer
 {
     internal DesktopNarration? Narration { private get; init; }
     internal Func<Task>? ReconnectRequested { private get; init; }
-    private enum Panel { Grip, Rail, Options, Settings, VideoChoices, Feedback, PosePrompt, PluginMenu }
+    private enum Panel { Grip, Rail, Options, Settings, Advanced, VideoChoices, Feedback, PosePrompt, PluginMenu }
     private Panel _panel, _returnPanelFromModal = Panel.PluginMenu;
     private XboxRemoteConnection? _connection;
     private PlayerFeedbackActions? _feedback;
@@ -124,6 +124,7 @@ public sealed partial class DesktopXboxPlayer
         Guide.LostFocus += (_, _) => RestoreGuideCursor();
         foreach (var button in new[] { Grip, PluginButton, PluginQuickButton, PluginMenuClose, More, Guide, Dismiss, Sound, Expand, Overlays, PoseOverlays, Settings, Feedback,
             Disconnect, Return, Quieter, Louder, ResolutionPicker, RatePicker, DecoderPicker,
+            Advanced, StreamBufferPicker, AudioBufferPicker,
             Choice0, Choice1, Choice2, Choice3, Controller, ConnectController, Minimize, Stop, Draft, Save,
             PoseModalCancel, PoseModalEnable, CloseDisconnected, ReconnectPlayer })
         {
@@ -169,7 +170,8 @@ public sealed partial class DesktopXboxPlayer
         Panel.Rail => [More, Guide, Grip, PluginButton, PluginQuickButton, ConnectController],
         Panel.Options => [Dismiss, Sound, Expand, Settings, Feedback, Disconnect],
         Panel.PluginMenu => [PluginButton, PluginQuickButton, Grip, PluginMenuClose, Overlays, PoseOverlays, .. PluginMenuFocusTargets()],
-        Panel.Settings => [Return, Quieter, Louder, ResolutionPicker, RatePicker, DecoderPicker, Controller, Minimize, Stop],
+        Panel.Settings => [Return, Quieter, Louder, ResolutionPicker, RatePicker, DecoderPicker, Advanced, Controller, Minimize, Stop],
+        Panel.Advanced => [Return, StreamBufferPicker, AudioBufferPicker],
         Panel.VideoChoices => [Return, .. ChoiceButtons],
         Panel.Feedback => [Return, Draft, Save],
         Panel.PosePrompt => [PoseModalCancel, PoseModalEnable],
@@ -258,7 +260,12 @@ public sealed partial class DesktopXboxPlayer
     {
         if (_panel == Panel.VideoChoices)
         {
-            ShowPanel(Panel.Settings, keyboard, _videoMenu?.Picker);
+            ShowPanel(VideoMenuParent, keyboard, _videoMenu?.Picker);
+            return;
+        }
+        if (_panel == Panel.Advanced)
+        {
+            ShowPanel(Panel.Settings, keyboard, Advanced);
             return;
         }
         if (_panel == Panel.PosePrompt)
@@ -303,7 +310,7 @@ public sealed partial class DesktopXboxPlayer
         Options.Visibility = VisibilityFor(next == Panel.Options);
         PluginMenu.Visibility = VisibilityFor(next == Panel.PluginMenu);
         PoseModal.Visibility = VisibilityFor(next == Panel.PosePrompt);
-        Details.Visibility = VisibilityFor(next is Panel.Settings or Panel.VideoChoices or Panel.Feedback);
+        Details.Visibility = VisibilityFor(next is Panel.Settings or Panel.Advanced or Panel.VideoChoices or Panel.Feedback);
         if (next == Panel.PluginMenu)
         {
             _pluginMenuRenderer?.CollapseDropdowns();
@@ -311,16 +318,23 @@ public sealed partial class DesktopXboxPlayer
             RefreshPluginMenuState(forceRender: true);
         }
         ContentScroller.Visibility = VisibilityFor(next == Panel.Settings);
+        AdvancedScroller.Visibility = VisibilityFor(next == Panel.Advanced);
         ChoiceScroller.Visibility = VisibilityFor(next == Panel.VideoChoices);
         FeedbackPanel.Visibility = VisibilityFor(next == Panel.Feedback);
-        AutomationProperties.SetName(Return, next == Panel.VideoChoices ? "Back to streaming settings" : "Back to streaming options");
+        AutomationProperties.SetName(Return, next switch
+        {
+            Panel.VideoChoices when VideoMenuParent == Panel.Advanced => "Back to advanced settings",
+            Panel.VideoChoices or Panel.Advanced => "Back to streaming settings",
+            _ => "Back to streaming options"
+        });
         Heading.Text = next switch
         {
             Panel.VideoChoices => _videoMenu!.Title,
+            Panel.Advanced => "Advanced settings",
             Panel.Feedback => "Streaming feedback",
             _ => "Streaming settings"
         };
-        if (next == Panel.Settings) RefreshVideoSettings();
+        if (next is Panel.Settings or Panel.Advanced) RefreshVideoSettings();
         RefreshPlayerState();
         _reviewId++;
         _report = null;
@@ -389,11 +403,13 @@ public sealed partial class DesktopXboxPlayer
                 finally { _reconnecting = false; }
             }
             else if (button == Settings) ShowPanel(Panel.Settings, keyboard);
+            else if (button == Advanced) ShowPanel(Panel.Advanced, keyboard);
             else if (button == Feedback) ShowPanel(Panel.Feedback, keyboard);
             else if (button == Disconnect) CloseRequested?.Invoke();
             else if (button == Return) Back(keyboard);
             else if (_panel == Panel.VideoChoices) SelectVideoOption(button, keyboard);
-            else if (button == ResolutionPicker || button == RatePicker || button == DecoderPicker)
+            else if (button == ResolutionPicker || button == RatePicker || button == DecoderPicker ||
+                button == StreamBufferPicker || button == AudioBufferPicker)
                 ShowVideoChoices(button, keyboard);
             else if (button == Quieter || button == Louder)
             {

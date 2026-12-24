@@ -31,7 +31,17 @@ public sealed partial class DesktopXboxPlayer
             "Hardware uses a video chip. Software uses the CPU. If your choice is unavailable, Studio tries another compatible decoder.",
             [("Automatic", _savedVideo with { Decoder = XboxVideoDecoder.Automatic }),
              ("Hardware", _savedVideo with { Decoder = XboxVideoDecoder.Hardware }),
-             ("Software", _savedVideo with { Decoder = XboxVideoDecoder.Software })])
+             ("Software", _savedVideo with { Decoder = XboxVideoDecoder.Software })]),
+        new(StreamBufferPicker, StreamBufferValue, "Stream buffer",
+            "A longer buffer gives late or resent video more time to arrive on weak Wi-Fi, but you see the picture later. Try 40 ms if the picture stutters or freezes. Try 15 ms only on a wired network.",
+            [("15 ms", _savedVideo with { StreamBuffer = XboxStreamBuffer.Low }),
+             ("25 ms (default)", _savedVideo with { StreamBuffer = XboxStreamBuffer.Standard }),
+             ("40 ms", _savedVideo with { StreamBuffer = XboxStreamBuffer.High }),
+             ("60 ms", _savedVideo with { StreamBuffer = XboxStreamBuffer.Highest })]),
+        new(AudioBufferPicker, AudioBufferValue, "Audio buffer",
+            "Choose Smoother if game audio crackles or cuts out. Sound plays slightly later.",
+            [("Low delay (default)", _savedVideo with { AudioBuffer = XboxAudioBuffer.Standard }),
+             ("Smoother", _savedVideo with { AudioBuffer = XboxAudioBuffer.Smooth })])
     ];
 
     private void RefreshVideoSettings()
@@ -42,10 +52,15 @@ public sealed partial class DesktopXboxPlayer
             menu.Value.Text = label;
             AutomationProperties.SetName(menu.Picker, $"{menu.Title}, {label}");
         }
-        DesktopAnnouncement.Update(VideoHint, ContentScroller, _savedVideo == _connection?.Video
+        string hint = _savedVideo == _connection?.Video
             ? "Changes apply the next time you connect."
-            : "Saved for your next connection. The current stream is unchanged.");
+            : "Saved for your next connection. The current stream is unchanged.";
+        DesktopAnnouncement.Update(VideoHint, ContentScroller, hint);
+        DesktopAnnouncement.Update(AdvancedHint, AdvancedScroller, hint);
     }
+
+    private Panel VideoMenuParent => _videoMenu?.Picker is { } picker &&
+        (picker == StreamBufferPicker || picker == AudioBufferPicker) ? Panel.Advanced : Panel.Settings;
 
     private void ShowVideoChoices(Button picker, bool keyboard)
     {

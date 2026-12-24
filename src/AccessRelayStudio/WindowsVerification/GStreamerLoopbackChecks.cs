@@ -156,7 +156,9 @@ internal static class GStreamerLoopbackChecks
     {
         XboxVideoPreferences video = main1440p
             ? new(XboxVideoResolution.P1440, XboxVideoFrameRate.Fps60, XboxVideoDecoder.Hardware)
-            : preferSoftware ? new(XboxVideoResolution.P720, Decoder: XboxVideoDecoder.Software) : new();
+            : preferSoftware ? new(XboxVideoResolution.P720, Decoder: XboxVideoDecoder.Software)
+            // Cover the longest buffers on the CPU route. Timing comparisons keep the defaults.
+            : forceCpu && schedule == null ? new(StreamBuffer: XboxStreamBuffer.Highest, AudioBuffer: XboxAudioBuffer.Smooth) : new();
         using var client = new GStreamerPeer(window != 0, null, window, forceCpu, video: video);
         client.UseLoopbackOnly();
         (int width, int height) = main1440p ? (2560, 1440) : schedule == null ? (320, 180) : (1920, 1080);

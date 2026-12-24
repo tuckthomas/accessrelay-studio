@@ -271,13 +271,31 @@ internal static class XboxHomeServiceChecks
                     Check(flags == LocalPlaybackMedia.HandshakeFor(p), "A video setting overrode an independent preference.");
                 }
             }
+            // Every buffer choice must reach the player, with room for the pictures it holds back.
+            foreach (var (buffer, ms, frames) in new[]
+            {
+                (XboxStreamBuffer.Low, 15, 2), (XboxStreamBuffer.Standard, 25, 2),
+                (XboxStreamBuffer.High, 40, 3), (XboxStreamBuffer.Highest, 60, 4)
+            })
+            foreach (var audio in Enum.GetValues<XboxAudioBuffer>())
+            {
+                var p = new XboxVideoPreferences(StreamBuffer: buffer, AudioBuffer: audio);
+                Check(selection.SaveVideo(p) && new XboxConsoleSelection(directory).LoadVideo() == p, "Buffer settings did not persist.");
+                Check(p.Video == null && p.Update == null, "A buffer setting changed the console's stream.");
+                string player = GStreamerPeer.PlaybackPipeline(true, "identity", "video/x-raw", true, false, p);
+                Check(player.Contains($" latency={ms} ") && player.Contains($"name=displayQueue leaky=downstream max-size-buffers={frames} "),
+                    "A buffer setting did not reach the player.");
+            }
+            File.WriteAllText(file, """{"Resolution":720,"FrameRate":60,"Decoder":2}""");
+            Check(selection.LoadVideo() == new XboxVideoPreferences(XboxVideoResolution.P720, XboxVideoFrameRate.Fps60, XboxVideoDecoder.Software),
+                "Settings saved by an earlier version changed.");
             Check(!new XboxConsoleSelection(file).SaveVideo(new()), "An unwritable folder reported success.");
-            foreach (string invalid in new[] { "invalid", "null", """{"Resolution":999}""", """{"Decoder":-1}""" })
+            foreach (string invalid in new[] { "invalid", "null", """{"Resolution":999}""", """{"Decoder":-1}""", """{"StreamBuffer":0}""", """{"AudioBuffer":9}""" })
             {
                 File.WriteAllText(file, invalid);
                 Check(selection.LoadVideo() == new XboxVideoPreferences(), "Invalid settings did not recover.");
             }
-            Console.WriteLine("PASS 24 saved video preferences, connection headers, independent requests and damaged settings.");
+            Console.WriteLine("PASS 24 saved video preferences, 8 buffer settings, connection headers, independent requests and damaged settings.");
         }
         finally { File.Delete(file); if (Directory.Exists(directory)) Directory.Delete(directory); }
     }

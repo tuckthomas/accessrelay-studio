@@ -142,7 +142,14 @@ Open **Settings** in the Xbox player. Press **F10** or **View + Menu** to show t
 | Preferred frame rate | Automatic, 60 FPS | Automatic leaves the frame rate up to Xbox. The 60 FPS option requests up to 60 frames per second. |
 | Video decoder | Automatic, Hardware, Software | Automatic uses the default decoder order. Hardware prefers a compatible video chip and Software prefers the CPU. Studio can fall back to another available decoder. |
 
-All three default to **Automatic**. The decoder preference is independent of the color conversion setting for capture. H.264 profile negotiation stays automatic.
+Choose **Advanced settings** in the same panel if you have a problem with the stream. The defaults suit most networks.
+
+| Advanced setting | Choices | How it works |
+| --- | --- | --- |
+| Stream buffer | 15, 25 (default), 40, 60 ms | How long Studio holds the picture so late or resent video packets can still arrive. Try 40 ms if the picture stutters or freezes on Wi-Fi. A longer buffer shows you the picture later, and a lost packet can hold up vision for up to the same time. Otherwise vision receives frames without waiting for the buffer. Try 15 ms only on a wired network. |
+| Audio buffer | Low delay (default), Smoother | Smoother gives Windows a larger audio buffer. Try it if game audio crackles or cuts out. Sound plays slightly later. |
+
+Resolution, frame rate and decoder default to **Automatic**. The decoder preference is independent of the color conversion setting for capture. H.264 profile negotiation stays automatic.
 
 ## Interpret the numbers
 
@@ -182,7 +189,7 @@ Every route published all 540 timed frames. A decoded surface may still require 
 
 On supported Windows systems, Studio attaches a Direct3D 12 swap chain beneath the player controls. It uses the video’s native dimensions and scales the picture to fit the window while preserving its aspect ratio. If the runtime or graphics adapter cannot create or attach the swap chain, Studio uses the native window renderer. This decision happens before Studio opens a console session.
 
-The player schedules video by its presentation timestamps. The display queue holds at most two frames and drops the oldest if it fills. Vision receives the latest decoded frame on a separate path without waiting for display. Studio requests retransmission of missing video packets when the console supports it. After a disruption it requests a clean picture and skips damaged frames. If decoding stalls for 200 milliseconds, Studio can also request a fresh picture over the Xbox control channel, at most twice per interruption and at least a second apart.
+The player schedules video by its presentation timestamps. The display queue holds two to four frames, depending on the stream buffer, and drops the oldest if it fills. Vision receives the latest decoded frame on a separate path without waiting for display. Studio requests retransmission of missing video packets when the console supports it. After a disruption it requests a clean picture and skips damaged frames. If decoding stalls for 200 milliseconds, Studio can also request a fresh picture over the Xbox control channel, at most twice per interruption and at least a second apart.
 
 `Diagnostics/XboxRemotePlay.log` identifies the renderer and reports the size of the composition surface. Each ten-second sample includes the average decoded and rendered FPS, longest gap between decoded frames, incoming video bitrate, packet loss and the number of times the display queue filled. Bitrate and loss use the available counter changes for that interval. The renderer's drop count excludes frames lost before decoding or discarded by the display queue.
 

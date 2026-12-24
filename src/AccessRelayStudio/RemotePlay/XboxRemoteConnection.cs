@@ -187,7 +187,8 @@ internal sealed class XboxRemoteConnection : IXboxPlayback
     private async Task RunAsync(XboxHomeService service, string console, XboxVideoTarget target, bool forceCpu, CancellationToken ct)
     {
         var timing = BenchmarkTrace.Enabled ? new GStreamerTiming() : null;
-        Trace($"Video preferences: resolution {Video.Resolution}, frame rate {Video.FrameRate}, decoder {Video.Decoder}.");
+        Trace($"Video preferences: resolution {Video.Resolution}, frame rate {Video.FrameRate}, decoder {Video.Decoder}, " +
+            $"stream buffer {(int)Video.StreamBuffer} ms, audio buffer {Video.AudioBuffer}.");
         // Check the local installation before asking Xbox to wake. Native plugin
         // discovery, GPU checks and swap-chain setup can run while Xbox provisions.
         GStreamerNative.CheckInstallation();

@@ -78,7 +78,7 @@ internal sealed partial class GStreamerPeer : IDecodedVideoTrack, IXboxInputChan
         return true;
     }
 
-    private static string PlaybackPipeline(bool present, string conversion, string caps, bool compose, bool reserveSlot)
+    internal static string PlaybackPipeline(bool present, string conversion, string caps, bool compose, bool reserveSlot, XboxVideoPreferences video)
     {
         string screen = compose
             ? "d3d12swapchainsink name=videoDisplay sync=true qos=false max-lateness=-1 processing-deadline=0 enable-last-sample=false"
@@ -86,15 +86,15 @@ internal sealed partial class GStreamerPeer : IDecodedVideoTrack, IXboxInputChan
         string audio = present ? "autoaudiosink" : "fakesink";
         string opus = "opusdec";
         ConfigureTestAudio(ref opus, ref audio);
-        return "webrtcbin name=peer bundle-policy=max-bundle latency=25 " +
+        return $"webrtcbin name=peer bundle-policy=max-bundle latency={(int)video.StreamBuffer} " +
             // Loss recovery needs complete pictures at the depayloader, before the parser.
             "rtph264depay name=videoInput request-keyframe=true wait-for-keyframe=true ! video/x-h264,alignment=au ! " +
             GStreamerH264Headers.Parser(reserveSlot) +
             "identity name=beforedecode ! decodebin name=videoDecode ! identity name=afterdecode ! tee name=video " +
             "video. ! queue leaky=downstream max-size-buffers=1 ! valve name=observation drop=true drop-mode=forward-sticky-events ! " +
             $"{conversion} ! {caps} ! appsink name=frames max-buffers=1 drop=true sync=false async=false " +
-            // Pace only the display. A two-frame queue absorbs a short burst without backing up capture.
-            $"video. ! queue name=displayQueue leaky=downstream max-size-buffers=2 max-size-bytes=0 max-size-time=0 ! videoconvert ! {screen} " +
+            // Pace only the display. The queue holds what the stream buffer needs without backing up capture.
+            $"video. ! queue name=displayQueue leaky=downstream max-size-buffers={video.DisplayFrames} max-size-bytes=0 max-size-time=0 ! videoconvert ! {screen} " +
             $"rtpopusdepay name=audioInput ! {opus} ! identity name=decodedAudio signal-handoffs=false ! audioconvert ! audioresample ! volume name=playerVolume ! {audio} name=speakers sync=false";
     }
 
@@ -175,9 +175,11 @@ internal sealed partial class GStreamerPeer : IDecodedVideoTrack, IXboxInputChan
                 }
                 else if (plugin is "wasapi2sink" or "wasapisink")
                 {
-                    gst_util_set_object_arg(element, "low-latency", "true");
-                    gst_util_set_object_arg(element, "buffer-time", "20000");
-                    gst_util_set_object_arg(element, "latency-time", "5000");
+                    // Windows picks its own small buffer in low-latency mode and ignores buffer-time.
+                    bool smooth = _video.AudioBuffer == XboxAudioBuffer.Smooth;
+                    gst_util_set_object_arg(element, "low-latency", smooth ? "false" : "true");
+                    gst_util_set_object_arg(element, "buffer-time", smooth ? "60000" : "20000");
+                    gst_util_set_object_arg(element, "latency-time", smooth ? "10000" : "5000");
                 }
             }
             finally { g_free(name); }
@@ -214,7 +216,7 @@ internal sealed partial class GStreamerPeer : IDecodedVideoTrack, IXboxInputChan
         {
             string conversion = XboxObservationConversion.Select(forceCpu, trace, out _gpuColorRoute, out var caps);
             timing?.Mark("conversion");
-            _pipeline = gst_parse_launch(PlaybackPipeline(present, conversion, caps, compose, reserveSlot), out var error);
+            _pipeline = gst_parse_launch(PlaybackPipeline(present, conversion, caps, compose, reserveSlot, _video), out var error);
             timing?.Mark("parsed");
             if (error != 0 || _pipeline == 0) throw Error(error, "GStreamer requires WebRTC, NICE, H.264, Opus, playback and app plugins. Install its complete x64 runtime.");
             ConfigureDecoderPreference(_pipeline, _video.Decoder);

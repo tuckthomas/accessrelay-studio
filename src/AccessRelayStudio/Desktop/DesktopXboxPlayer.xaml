@@ -426,6 +426,8 @@
                         </Grid>
                         <TextBlock x:Name="VideoHint" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"
                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                        <local:PlayerOverlayButton x:Name="Advanced" Style="{StaticResource OptionButton}" Content="Advanced settings"
+                                AutomationProperties.Name="Advanced settings"/>
                         <TextBlock Text="Current stream" FontWeight="SemiBold" Margin="0,4,0,0"/>
                         <Grid ColumnDefinitions="*,1.4*" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto" RowSpacing="5" ColumnSpacing="10">
                             <TextBlock Grid.Row="0" Text="Received resolution" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
@@ -455,6 +457,31 @@
                         </StackPanel>
                         <TextBlock Text="View + Menu or F10 opens the controls. Use the D-pad or left stick to move, A to select and B to go back."
                                    TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                    </StackPanel>
+                </ScrollViewer>
+                <ScrollViewer x:Name="AdvancedScroller" Grid.Row="1" HorizontalScrollMode="Disabled" IsTabStop="False" Visibility="Collapsed">
+                    <StackPanel Spacing="12">
+                        <TextBlock Text="The defaults suit most networks. Change these only if you have a problem." TextWrapping="Wrap"/>
+                        <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto" RowSpacing="6" ColumnSpacing="8">
+                            <TextBlock Grid.Row="0" Text="Stream buffer" VerticalAlignment="Center" TextWrapping="Wrap"/>
+                            <local:PlayerOverlayButton x:Name="StreamBufferPicker" Grid.Row="0" Grid.Column="1" Style="{StaticResource OptionButton}"
+                                    HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Padding="12,0" MinWidth="138">
+                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                                    <TextBlock x:Name="StreamBufferValue" VerticalAlignment="Center" Text="25 ms (default)"/>
+                                    <Path Grid.Column="1" Style="{StaticResource OverlayStroke}" Data="M6,3 L11,8 L6,13"/>
+                                </Grid>
+                            </local:PlayerOverlayButton>
+                            <TextBlock Grid.Row="1" Text="Audio buffer" VerticalAlignment="Center" TextWrapping="Wrap"/>
+                            <local:PlayerOverlayButton x:Name="AudioBufferPicker" Grid.Row="1" Grid.Column="1" Style="{StaticResource OptionButton}"
+                                    HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Padding="12,0" MinWidth="138">
+                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                                    <TextBlock x:Name="AudioBufferValue" VerticalAlignment="Center" Text="Low delay (default)"/>
+                                    <Path Grid.Column="1" Style="{StaticResource OverlayStroke}" Data="M6,3 L11,8 L6,13"/>
+                                </Grid>
+                            </local:PlayerOverlayButton>
+                        </Grid>
+                        <TextBlock x:Name="AdvancedHint" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"
+                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
                     </StackPanel>
                 </ScrollViewer>
                 <ScrollViewer x:Name="ChoiceScroller" Grid.Row="1" HorizontalScrollMode="Disabled" IsTabStop="False" Visibility="Collapsed">
