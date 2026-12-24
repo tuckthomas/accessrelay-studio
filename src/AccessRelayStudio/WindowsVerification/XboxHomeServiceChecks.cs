@@ -122,6 +122,53 @@ internal static class XboxHomeServiceChecks
             "m=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=fmtp:96 profile-level-id=ffffff\r\n";
         Check(XboxRemoteConnection.VideoAnswerSummary(answer) == "PT98 4d0033, PT96",
             "Keep the video negotiation summary limited to validated formats.");
+        Check(XboxRemoteConnection.DescribeSessionFailure(new XboxHomeHttpException(HttpStatusCode.Gone, "SessionExpired")) == "HTTP 410 Gone, code SessionExpired"
+            && XboxRemoteConnection.DescribeSessionFailure(new XboxHomeHttpException(HttpStatusCode.BadRequest, "bad/private code\n")) == "HTTP 400 BadRequest"
+            && XboxRemoteConnection.DescribeSessionFailure(new HttpRequestException("private", null, HttpStatusCode.ServiceUnavailable)) is var httpDesc
+            && httpDesc.Contains("503", StringComparison.Ordinal) && !httpDesc.Contains("private", StringComparison.Ordinal)
+            && XboxRemoteConnection.DescribeSessionFailure(new TaskCanceledException("private")) == nameof(TaskCanceledException),
+            "Keep session failure descriptions informative and free of private text.");
+        foreach (var (json, expected) in new[]
+        {
+            ("""{"error":"invalid_grant"}""", "invalid_grant"),
+            ("""{"code":"InvalidSessionState"}""", "InvalidSessionState"),
+            ("""{"reason":"SessionExpired"}""", "SessionExpired"),
+            ("""{"errorDetails":{"code":"ConsoleDisconnected"}}""", "ConsoleDisconnected")
+        })
+        {
+            using var doc = JsonDocument.Parse(json);
+            Check(XboxHomeAccount.ExtractErrorCode(doc.RootElement) == expected, $"Unexpected error code from {json}.");
+        }
+        var badRequest = new XboxHomeHttpException(HttpStatusCode.BadRequest, "InvalidSessionState");
+        Check(XboxRemoteConnection.CanFallbackFromKeepAlive(badRequest, true, true, "Provisioned")
+            && XboxRemoteConnection.CanFallbackFromKeepAlive(badRequest, true, true, "Provisioning")
+            && !XboxRemoteConnection.CanFallbackFromKeepAlive(new XboxHomeHttpException(HttpStatusCode.Gone, "Gone"), true, true, "Provisioned")
+            && !XboxRemoteConnection.CanFallbackFromKeepAlive(new XboxHomeHttpException(HttpStatusCode.NotFound, "NotFound"), true, true, "Provisioned")
+            && !XboxRemoteConnection.CanFallbackFromKeepAlive(badRequest, false, true, "Provisioned")
+            && !XboxRemoteConnection.CanFallbackFromKeepAlive(badRequest, true, false, "Provisioned")
+            && !XboxRemoteConnection.CanFallbackFromKeepAlive(badRequest, true, true, "Failed")
+            && !XboxRemoteConnection.CanFallbackFromKeepAlive(badRequest, true, true, "Error")
+            && !XboxRemoteConnection.CanFallbackFromKeepAlive(badRequest, true, true, "Invalid"),
+            "Unexpected keepalive 400 fallback behavior.");
+        const string initialOffer = "v=0\r\na=group:BUNDLE 0 1 2\r\n" +
+            "m=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=ice-ufrag:secretUfrag\r\na=ice-pwd:secretPwd\r\na=fingerprint:sha-256 AA:BB:CC\r\na=setup:actpass\r\na=sendrecv\r\n" +
+            "m=video 9 UDP/TLS/RTP/SAVPF 96 98\r\na=sendonly\r\n" +
+            "m=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\n";
+        string changedUfrag = initialOffer.Replace("secretUfrag", "otherSecretUfrag", StringComparison.Ordinal);
+        string sameSummary = XboxRemoteConnection.VoiceOfferSummary(initialOffer, initialOffer);
+        string changedSummary = XboxRemoteConnection.VoiceOfferSummary(initialOffer, changedUfrag);
+        string answerSummary = XboxRemoteConnection.VoiceAnswerSummary(initialOffer.Replace("a=setup:actpass", "a=setup:active", StringComparison.Ordinal));
+        foreach (string summary in new[] { sameSummary, changedSummary, answerSummary })
+            Check(!summary.Contains("secret", StringComparison.OrdinalIgnoreCase) && !summary.Contains("AA:BB:CC", StringComparison.Ordinal),
+                "SDP summaries must never leak ICE or DTLS credentials.");
+        Check(sameSummary.Contains("audio=sendrecv pt=[111]", StringComparison.Ordinal)
+            && sameSummary.Contains("video=sendonly pt=[96,98]", StringComparison.Ordinal)
+            && sameSummary.Contains("data=accepted", StringComparison.Ordinal)
+            && sameSummary.Contains("setup=actpass", StringComparison.Ordinal)
+            && sameSummary.Contains("ufrag=same, pwd=same, fp=same, bundle=same", StringComparison.Ordinal)
+            && changedSummary.Contains("ufrag=changed", StringComparison.Ordinal)
+            && answerSummary.Contains("setup=active", StringComparison.Ordinal),
+            "Unexpected SDP structure summary.");
         var channel = new XboxPlaybackFault(XboxPlaybackFault.ChannelCategory("Failed to send data (private)"), "private");
         Check(XboxPlaybackFault.Interruption(channel, true, false) == "channelSend"
             && XboxPlaybackFault.ChannelCategory("SCTP association went into error state (private)") == "channelAssociation"
@@ -397,6 +444,10 @@ internal static class XboxHomeServiceChecks
         {
             Check(await session.ExchangeSdpAsync("offer-sdp", stop.Token) == "answer-sdp", "SDP exchange failed.");
             Check(await session.ExchangeVoiceSdpAsync("voice-offer-sdp", stop.Token) == "answer-sdp", "Voice SDP exchange failed.");
+            var voiceIceTrace = new List<string>();
+            await session.CompleteVoiceIceAsync([new("candidate:local", 0, "audio0")], stop.Token, voiceIceTrace.Add);
+            Check(voiceIceTrace.Count == 1 && voiceIceTrace[0].Contains("session state: Provisioned", StringComparison.Ordinal),
+                "Voice ICE completion did not confirm session state.");
             var iceTrace = new System.Collections.Concurrent.ConcurrentQueue<string>();
             var routes = await session.ExchangeIceAsync([new("candidate:local", 0, "audio0")], stop.Token, iceTrace.Enqueue);
             string[] messages = iceTrace.ToArray();
@@ -410,9 +461,10 @@ internal static class XboxHomeServiceChecks
             var nativeRoutes = await session.ExchangeIceAsync([new("candidate:local", 0, "audio0")], stop.Token);
             Check(nativeRoutes.Length == 2 && nativeRoutes[0] == routes[0], "Missing optional configuration blocked the native ICE path.");
             await session.KeepAliveAsync(stop.Token);
+            Check(await session.SessionStateAsync(stop.Token) == ("Provisioned", null), "Session state check failed.");
         }
         await session.DisposeAsync();
-        Check((tickets, offers, icePosts, keepalives, releases) == (1, 2, 2, 1, 1), "Session messages or idempotent close failed.");
+        Check((tickets, offers, icePosts, keepalives, releases) == (1, 2, 3, 1, 1), "Session messages or idempotent close failed.");
         async Task CheckFailure(object response, string hint, params string[] expected)
         {
             failedState = response;

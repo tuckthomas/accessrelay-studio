@@ -43,6 +43,7 @@ internal sealed class XboxRemoteConnection : IXboxPlayback
     private bool _finished;
     private string _status = "Opening AccessRelay Remote Play…";
     private string? _playbackFault;
+    private string? _initialOffer;
     private XboxTransportStats? _stats;
     private double _progress = 0.08;
     private bool _videoStarted;
@@ -63,6 +64,8 @@ internal sealed class XboxRemoteConnection : IXboxPlayback
     public Task Ready => _ready.Task;
 
     private int _voiceRequested, _voice = (int)XboxVoiceState.Connecting;
+    private XboxIce[] _localIce = [];
+    private bool _firstAnswerAcceptsVoice;
     internal XboxVoiceState VoiceState => Stopping || Peer is null ? XboxVoiceState.NoPlayer : (XboxVoiceState)Volatile.Read(ref _voice);
 
     internal void RetryVoice()
@@ -82,12 +85,43 @@ internal sealed class XboxRemoteConnection : IXboxPlayback
     private Task<string>? OfferVoice(GStreamerPeer peer, XboxHomeSession session, CancellationToken ct)
     {
         if (Volatile.Read(ref _voiceRequested) == 0 || Volatile.Read(ref _voice) != (int)XboxVoiceState.Connecting) return null;
+        if (_firstAnswerAcceptsVoice)
+        {
+            peer.AllowVoice(true);
+            Volatile.Write(ref _voice, (int)XboxVoiceState.Sending);
+            Trace("Voice: Xbox chat audio already open from initial negotiation.");
+            return null;
+        }
         try
         {
-            Trace("Voice: asking the Xbox to open chat audio.");
-            return session.ExchangeVoiceSdpAsync(peer.CreateVoiceOffer(ct), ct);
+            string voiceOffer = peer.CreateVoiceOffer(ct);
+            Trace($"Voice: asking the Xbox to open chat audio ({VoiceOfferSummary(_initialOffer, voiceOffer)}).");
+            return NegotiateVoiceAsync(session, voiceOffer, _localIce, ct);
         }
-        catch (Exception e) when (!ct.IsCancellationRequested && VoiceFailure(e)) { RefuseVoice(e.GetType().Name); return null; }
+        catch (Exception e) when (!ct.IsCancellationRequested && VoiceFailure(e)) { RefuseVoice(DescribeSessionFailure(e)); return null; }
+    }
+
+    private async Task<string> NegotiateVoiceAsync(XboxHomeSession session, string voiceOffer, XboxIce[] localIce, CancellationToken ct)
+    {
+        string answer = await session.ExchangeVoiceSdpAsync(voiceOffer, ct);
+        try
+        {
+            var (stateAfterSdp, codeAfterSdp) = await session.SessionStateAsync(ct);
+            Trace($"Voice: Xbox session state after SDP: {stateAfterSdp}{(codeAfterSdp is null ? "" : " (" + codeAfterSdp + ")")}.");
+        }
+        catch (Exception e) when (!ct.IsCancellationRequested && VoiceFailure(e))
+        {
+            Trace($"Voice: Xbox session state check after SDP failed ({DescribeSessionFailure(e)}).");
+        }
+        if (localIce.Length > 0)
+        {
+            try { await session.CompleteVoiceIceAsync(localIce, ct, message => Trace(message)); }
+            catch (Exception e) when (!ct.IsCancellationRequested && VoiceFailure(e))
+            {
+                Trace($"Voice: Xbox ICE exchange after SDP failed ({DescribeSessionFailure(e)}).");
+            }
+        }
+        return answer;
     }
 
     private async Task AcceptVoiceAsync(GStreamerPeer peer, Task<string> exchange, CancellationToken ct)
@@ -100,9 +134,9 @@ internal sealed class XboxRemoteConnection : IXboxPlayback
             if (!XboxVoiceRoute.Accepts(direction)) { RefuseVoice("answer " + direction); return; }
             peer.AllowVoice(true);
             Volatile.Write(ref _voice, (int)XboxVoiceState.Sending);
-            Trace($"Voice: Xbox chat audio open, answer {direction}.");
+            Trace($"Voice: Xbox chat audio open, answer {direction} ({VoiceAnswerSummary(answer)}).");
         }
-        catch (Exception e) when (!ct.IsCancellationRequested && VoiceFailure(e)) { RefuseVoice(e.GetType().Name); }
+        catch (Exception e) when (!ct.IsCancellationRequested && VoiceFailure(e)) { RefuseVoice(DescribeSessionFailure(e)); }
     }
 
     // Voice is optional. Its failure must never end the game stream.
@@ -127,9 +161,9 @@ internal sealed class XboxRemoteConnection : IXboxPlayback
             { Trace("Session cancelled."); Volatile.Write(ref _status, "Xbox Remote Play disconnected."); _ready.TrySetCanceled(); }
             catch (Exception e)
             {
-                Trace("Session ended with " + e.GetType().Name + ".");
                 bool connected = _ready.Task.IsCompletedSuccessfully;
                 Interruption = XboxPlaybackFault.Interruption(e, connected, _stop.IsCancellationRequested, _playbackFault);
+                Trace(Interruption is { } kind ? $"Session ended with {e.GetType().Name} ({kind})." : $"Session ended with {e.GetType().Name}.");
                 Volatile.Write(ref _status, !connected ? e.Message : Interruption switch
                 {
                     null => "Xbox Remote Play disconnected.",
@@ -170,6 +204,74 @@ internal sealed class XboxRemoteConnection : IXboxPlayback
             else File.AppendAllText(path, line);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+    }
+
+    internal static bool IsActiveSessionState(string state) => state is "Provisioned" or "ReadyToConnect" or "Provisioning";
+
+    internal static bool CanFallbackFromKeepAlive(Exception e, bool voiceRequested, bool transportConnected, string state) =>
+        voiceRequested && transportConnected &&
+        e is XboxHomeHttpException { StatusCode: System.Net.HttpStatusCode.BadRequest } &&
+        IsActiveSessionState(state);
+
+    private static async Task<string> VerifySessionStateAsync(XboxHomeSession session, CancellationToken ct)
+    {
+        var (state, errorCode) = await session.SessionStateAsync(ct);
+        if (!IsActiveSessionState(state))
+            throw new IOException(errorCode is null ? $"Xbox session state is {state}." : $"Xbox session state is {state} ({errorCode}).");
+        return state;
+    }
+
+    internal static string DescribeSessionFailure(Exception e)
+    {
+        if (e is XboxHomeHttpException http)
+        {
+            bool safeCode = http.Code.Length is > 0 and <= 64 &&
+                http.Code.All(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '-');
+            string status = http.StatusCode is { } code ? $"HTTP {(int)code} {code}" : "HTTP unknown";
+            return safeCode ? $"{status}, code {http.Code}" : status;
+        }
+        if (e is HttpRequestException req)
+            return $"HttpRequestException (status {(req.StatusCode is { } s ? ((int)s).ToString(System.Globalization.CultureInfo.InvariantCulture) : "none")}, {req.HttpRequestError})";
+        return e.GetType().Name;
+    }
+
+    internal static string VoiceOfferSummary(string? initialOffer, string voiceOffer)
+    {
+        string summary = SdpStructureSummary(voiceOffer);
+        if (initialOffer is null) return summary;
+        static string Compare(string a, string b, string prefix)
+        {
+            static string[] Lines(string sdp, string p) =>
+                sdp.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries)
+                    .Where(l => l.StartsWith(p, StringComparison.Ordinal)).ToArray();
+            return Lines(a, prefix).SequenceEqual(Lines(b, prefix), StringComparer.Ordinal) ? "same" : "changed";
+        }
+        return $"{summary}, ufrag={Compare(initialOffer, voiceOffer, "a=ice-ufrag:")}, pwd={Compare(initialOffer, voiceOffer, "a=ice-pwd:")}, " +
+            $"fp={Compare(initialOffer, voiceOffer, "a=fingerprint:")}, bundle={Compare(initialOffer, voiceOffer, "a=group:BUNDLE")}";
+    }
+
+    internal static string VoiceAnswerSummary(string answer) => SdpStructureSummary(answer);
+
+    private static string SdpStructureSummary(string sdp)
+    {
+        static string Section(string text, string kind)
+        {
+            var lines = text.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries)
+                .SkipWhile(l => !l.StartsWith($"m={kind} ", StringComparison.Ordinal)).ToArray();
+            if (lines.Length == 0) return "absent";
+            var media = lines[0].Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            if (media.Length < 2 || media[1] == "0") return "rejected";
+            if (kind == "application") return "accepted";
+            var attrs = lines.Skip(1).TakeWhile(l => !l.StartsWith("m=", StringComparison.Ordinal)).ToArray();
+            string dir = attrs.FirstOrDefault(l => l is "a=sendrecv" or "a=recvonly" or "a=sendonly" or "a=inactive")?[2..] ?? "sendrecv";
+            var pts = media.Skip(3).Where(p => int.TryParse(p, System.Globalization.NumberStyles.None,
+                System.Globalization.CultureInfo.InvariantCulture, out int n) && n is >= 0 and <= 127);
+            return $"{dir} pt=[{string.Join(",", pts)}]";
+        }
+        string setup = sdp.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries)
+            .Select(l => l.StartsWith("a=setup:", StringComparison.Ordinal) ? l[8..] : null)
+            .FirstOrDefault(v => v is "actpass" or "active" or "passive") ?? "none";
+        return $"audio={Section(sdp, "audio")}, video={Section(sdp, "video")}, data={Section(sdp, "application")}, setup={setup}";
     }
 
     private static string AnswerMedia(string answer, string kind)
@@ -263,6 +365,7 @@ internal sealed class XboxRemoteConnection : IXboxPlayback
             Volatile.Write(ref _progress, 0.28);
             Volatile.Write(ref _status, "Connecting to console…");
             offer = receiver.CreateOffer(ct);
+            _initialOffer = offer;
             timing?.Mark("offer");
             Trace("Local offer prepared. Gathering connection candidates.");
         }
@@ -280,13 +383,16 @@ internal sealed class XboxRemoteConnection : IXboxPlayback
         Volatile.Write(ref _progress, 0.48);
         Volatile.Write(ref _status, "Negotiating Xbox audio, video and input…");
         string answer = await session.ExchangeSdpAsync(offer, ct);
-        Trace($"SDP answer: audio {AnswerMedia(answer, "audio")}, video {AnswerMedia(answer, "video")}, data {AnswerMedia(answer, "application")}.");
+        string firstAudioDirection = XboxVoiceRoute.AudioDirection(answer);
+        _firstAnswerAcceptsVoice = XboxVoiceRoute.Accepts(firstAudioDirection);
+        Trace($"SDP answer: audio {AnswerMedia(answer, "audio")} ({firstAudioDirection}), video {AnswerMedia(answer, "video")}, data {AnswerMedia(answer, "application")}.");
         Trace($"H264 answer formats: {VideoAnswerSummary(answer)}.");
         long accepting = Stopwatch.GetTimestamp();
         peer.AcceptAnswer(answer, ct);
         timing?.Mark("answer");
         long gathering = Stopwatch.GetTimestamp();
         var local = await peer.LocalIceAsync(ct);
+        _localIce = local;
         Trace($"SDP answer applied in {Stopwatch.GetElapsedTime(accepting, gathering).TotalMilliseconds:F0} ms. " +
             $"Local ICE wait {Stopwatch.GetElapsedTime(gathering).TotalMilliseconds:F0} ms.");
         Volatile.Write(ref _progress, 0.65);
@@ -325,7 +431,7 @@ internal sealed class XboxRemoteConnection : IXboxPlayback
         using var keepAliveStop = CancellationTokenSource.CreateLinkedTokenSource(ct);
         Task? ping = null;
         Task<string>? voice = null;
-        bool videoStarted = false, audioStarted = false;
+        bool videoStarted = false, audioStarted = false, keepAliveConfirmed = false, keepAliveUseStateCheck = false;
         (int Width, int Height) surface = default;
         try
         {
@@ -362,7 +468,10 @@ internal sealed class XboxRemoteConnection : IXboxPlayback
                     if (timing != null) BenchmarkTrace.Record("xbox.cadence", timing.Sample());
                     Volatile.Write(ref _stats, stats); sample = Stopwatch.GetTimestamp();
                     if (media.Stalled(stats))
+                    {
+                        Trace($"Media stalled: audio buffers={stats.DecodedAudioBuffers?.ToString() ?? "none"}, rendered={stats.RenderedFrames?.ToString() ?? "none"}, voice sent={stats.VoicePacketsSent?.ToString() ?? "no"}. {peer.TransportDescription()} {peer.ChannelStatesDescription()}.");
                         throw new XboxPlaybackFault("mediaStalled", "Xbox audio and video stopped arriving.");
+                    }
                     if (!videoStarted && stats.Width > 0 && stats.Height > 0)
                     {
                         Trace($"Received video: {stats.Width}x{stats.Height}, decoder {stats.VideoDecoder}, {stats.VideoMemory} memory.");
@@ -405,13 +514,62 @@ internal sealed class XboxRemoteConnection : IXboxPlayback
                 {
                     var completed = ping;
                     ping = null;
-                    try { await completed; }
+                    try
+                    {
+                        await completed;
+                        if (completed is Task<string> stateCheck)
+                        {
+                            string currentState = await stateCheck;
+                            if (currentState == "Provisioned")
+                            {
+                                keepAliveUseStateCheck = false;
+                                Trace("Xbox session returned to Provisioned; resuming keepalive.");
+                            }
+                        }
+                        else if (!keepAliveConfirmed)
+                        {
+                            keepAliveConfirmed = true;
+                            Trace("Xbox session keepalive confirmed.");
+                        }
+                    }
                     catch (Exception e) when (!ct.IsCancellationRequested &&
                         e is HttpRequestException or OperationCanceledException or IOException or System.Text.Json.JsonException)
-                    { throw new XboxPlaybackFault("sessionCheck", "The Xbox session check failed."); }
+                    {
+                        if (!keepAliveUseStateCheck && e is XboxHomeHttpException { StatusCode: System.Net.HttpStatusCode.BadRequest } &&
+                            Volatile.Read(ref _voiceRequested) != 0 && peer.IsConnected)
+                        {
+                            Trace($"Xbox keepalive returned {DescribeSessionFailure(e)} after chat audio renegotiation; checking session state. {peer.TransportDescription()} {peer.ChannelStatesDescription()}.");
+                            Exception stateError = e;
+                            try
+                            {
+                                var (state, errorCode) = await session.SessionStateAsync(keepAliveStop.Token);
+                                Trace(errorCode is null ? $"Xbox session state after keepalive 400: {state}." : $"Xbox session state after keepalive 400: {state} ({errorCode}).");
+                                if (CanFallbackFromKeepAlive(e, true, peer.IsConnected, state))
+                                {
+                                    keepAliveUseStateCheck = true;
+                                    keepAliveConfirmed = true;
+                                    continue;
+                                }
+                            }
+                            catch (Exception checkError) when (!ct.IsCancellationRequested &&
+                                checkError is HttpRequestException or OperationCanceledException or IOException or System.Text.Json.JsonException)
+                            {
+                                stateError = checkError;
+                            }
+                            Trace($"Xbox session check failed ({DescribeSessionFailure(stateError)}). {peer.TransportDescription()} {peer.ChannelStatesDescription()}.");
+                            throw new XboxPlaybackFault("sessionCheck", "The Xbox session check failed.");
+                        }
+                        Trace($"Xbox session check failed ({DescribeSessionFailure(e)}). {peer.TransportDescription()} {peer.ChannelStatesDescription()}.");
+                        throw new XboxPlaybackFault("sessionCheck", "The Xbox session check failed.");
+                    }
                 }
                 if (ping is null && Stopwatch.GetElapsedTime(keepAlive).TotalSeconds >= 20)
-                { ping = session.KeepAliveAsync(keepAliveStop.Token); keepAlive = Stopwatch.GetTimestamp(); }
+                {
+                    ping = keepAliveUseStateCheck
+                        ? VerifySessionStateAsync(session, keepAliveStop.Token)
+                        : session.KeepAliveAsync(keepAliveStop.Token);
+                    keepAlive = Stopwatch.GetTimestamp();
+                }
             }
         }
         catch (XboxPlaybackFault fault)
@@ -431,7 +589,7 @@ internal sealed class XboxRemoteConnection : IXboxPlayback
             if (ping != null)
             {
                 try { await ping; }
-                catch (Exception e) when (e is OperationCanceledException or HttpRequestException) { }
+                catch (Exception e) when (e is OperationCanceledException or HttpRequestException or IOException) { }
             }
         }
     }

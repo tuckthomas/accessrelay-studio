@@ -614,6 +614,11 @@ internal sealed partial class GStreamerPeer : IDecodedVideoTrack, IXboxInputChan
         return $"WebRTC {peerState}, ICE {iceState}, DTLS {dtlsState}.";
     }
 
+    internal bool IsConnected { get { Get(_peer, "connection-state", out int state, 0); return state == 2; } }
+
+    internal string ChannelStatesDescription() =>
+        $"channels control={(Open(_control) ? "open" : "closed")}, input={(Open(_input) ? "open" : "closed")}, message={(Open(_message) ? "open" : "closed")}";
+
     internal bool SetPlaybackVolume(int percent, bool muted)
     {
         lock (_gate)

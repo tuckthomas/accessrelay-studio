@@ -140,7 +140,7 @@ internal sealed class XboxHomeService(HttpClient http, Uri region, string bearer
     }
 
     // Service messages can contain account, console and session identifiers. Never echo that text.
-    private static string? Symbol(JsonElement item, string key)
+    internal static string? Symbol(JsonElement item, string key)
     {
         if (item.ValueKind != JsonValueKind.Object || !item.TryGetProperty(key, out var field) ||
             field.ValueKind != JsonValueKind.String) return null;
@@ -228,6 +228,17 @@ internal sealed class XboxHomeSession(XboxHomeService service, string path) : IA
         return answer.GetProperty("sdp").GetString() ?? throw new InvalidDataException("Xbox returned an empty voice answer.");
     }
 
+    /// <summary>Completes the signaling exchange after chat-audio SDP renegotiation so GSSV returns from Provisioning to Provisioned.</summary>
+    internal async Task CompleteVoiceIceAsync(IReadOnlyList<XboxIce> candidates, CancellationToken ct, Action<string>? trace = null)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(TimeSpan.FromSeconds(10));
+        long started = Stopwatch.GetTimestamp();
+        await ExchangeAsync("ice", new { messageType = "iceCandidate", candidate = candidates }, timeout.Token);
+        var (state, errorCode) = await SessionStateAsync(timeout.Token);
+        trace?.Invoke($"Voice: Xbox ICE exchange finished in {Stopwatch.GetElapsedTime(started).TotalMilliseconds:F0} ms (session state: {state}{(errorCode is null ? "" : ", " + errorCode)}).");
+    }
+
     internal async Task<XboxIce[]> ExchangeIceAsync(IReadOnlyList<XboxIce> candidates, CancellationToken ct, Action<string>? trace = null)
     {
         var exchange = Timed("Xbox ICE response", () => ExchangeAsync("ice", new { messageType = "iceCandidate", candidate = candidates }, ct));
@@ -280,6 +291,15 @@ internal sealed class XboxHomeSession(XboxHomeService service, string path) : IA
     }
 
     internal Task KeepAliveAsync(CancellationToken ct) => service.RequestAsync(HttpMethod.Post, Path + "/keepalive", null, ct);
+
+    internal async Task<(string State, string? ErrorCode)> SessionStateAsync(CancellationToken ct)
+    {
+        var json = await service.RequestAsync(HttpMethod.Get, Path + "/state", null, ct);
+        string state = XboxHomeService.Symbol(json, "state") ?? "Invalid";
+        string? errorCode = json.ValueKind == JsonValueKind.Object && json.TryGetProperty("errorDetails", out var details)
+            ? XboxHomeService.Symbol(details, "code") : null;
+        return (state, errorCode);
+    }
 
     public async ValueTask DisposeAsync()
     {

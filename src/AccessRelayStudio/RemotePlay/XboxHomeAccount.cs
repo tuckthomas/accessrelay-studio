@@ -159,6 +159,21 @@ internal sealed class XboxHomeAccount(HttpClient http, IXboxRefreshStore store)
         return await ReadAsync(http, request, ct);
     }
 
+    internal static string ExtractErrorCode(JsonElement root)
+    {
+        if (root.ValueKind != JsonValueKind.Object) return "";
+        foreach (string key in new[] { "error", "code", "Code", "errorCode", "ErrorCode", "reason", "Reason" })
+            if (root.TryGetProperty(key, out var field) && field.ValueKind == JsonValueKind.String &&
+                field.GetString() is { Length: > 0 } value)
+                return value;
+        if (root.TryGetProperty("errorDetails", out var details) && details.ValueKind == JsonValueKind.Object)
+            foreach (string key in new[] { "code", "Code" })
+                if (details.TryGetProperty(key, out var field) && field.ValueKind == JsonValueKind.String &&
+                    field.GetString() is { Length: > 0 } value)
+                    return value;
+        return "";
+    }
+
     internal static async Task<JsonElement> ReadAsync(HttpClient client, HttpRequestMessage request, CancellationToken ct, int limit = 1024 * 1024)
     {
         using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
@@ -168,7 +183,7 @@ internal sealed class XboxHomeAccount(HttpClient http, IXboxRefreshStore store)
         if (!response.IsSuccessStatusCode)
         {
             string code = "";
-            try { using var error = JsonDocument.Parse(bytes); if (error.RootElement.ValueKind == JsonValueKind.Object && error.RootElement.TryGetProperty("error", out var field) && field.ValueKind == JsonValueKind.String) code = field.GetString() ?? ""; }
+            try { using var error = JsonDocument.Parse(bytes); code = ExtractErrorCode(error.RootElement); }
             catch (JsonException) { }
             throw new XboxHomeHttpException(response.StatusCode, code);
         }
