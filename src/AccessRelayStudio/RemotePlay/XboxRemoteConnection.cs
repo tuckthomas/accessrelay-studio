@@ -85,7 +85,7 @@ internal sealed class XboxRemoteConnection : IXboxPlayback
         try
         {
             Trace("Voice: asking the Xbox to open chat audio.");
-            return session.ExchangeVoiceSdpAsync(peer.CreateOffer(ct), ct);
+            return session.ExchangeVoiceSdpAsync(peer.CreateVoiceOffer(ct), ct);
         }
         catch (Exception e) when (!ct.IsCancellationRequested && VoiceFailure(e)) { RefuseVoice(e.GetType().Name); return null; }
     }

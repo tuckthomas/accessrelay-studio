@@ -78,6 +78,8 @@ internal static class GStreamerNative
     private static readonly int TypeOffset = (int)Marshal.OffsetOf<MessagePrefix>(nameof(MessagePrefix.Type));
     private static readonly int SourceOffset = (int)Marshal.OffsetOf<MessagePrefix>(nameof(MessagePrefix.Source));
     internal static uint MessageType(nint message) => (uint)Marshal.ReadInt32(message, TypeOffset);
+    // GstQuery starts with the same two fields as GstMessage.
+    internal static uint QueryType(nint query) => MessageType(query);
     internal static nint MessageSource(nint message) => Marshal.ReadIntPtr(message, SourceOffset);
     [StructLayout(LayoutKind.Sequential)]
     internal struct Map
@@ -109,6 +111,7 @@ internal static class GStreamerNative
     [DllImport(Gst)] internal static extern uint gst_pad_add_probe(nint pad, uint mask, BufferProbe probe, nint data, nint destroy);
     [DllImport(Gst)] internal static extern void gst_pad_remove_probe(nint pad, uint id);
     [DllImport(Gst)] internal static extern nint gst_pad_probe_info_get_buffer(nint info);
+    [DllImport(Gst)] internal static extern nint gst_pad_probe_info_get_query(nint info);
     [DllImport(Gst)] internal static extern nuint gst_buffer_extract(nint buffer, nuint offset, ref byte dest, nuint size);
     [DllImport(Gst)] internal static extern nint gst_pad_get_current_caps(nint pad);
     [DllImport(Gst)] internal static extern nint gst_element_get_bus(nint pipeline);

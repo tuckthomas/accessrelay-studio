@@ -34,6 +34,27 @@ internal sealed partial class GStreamerPeer
         finally { gst_object_unref(pad); }
     }
 
+    private const uint DownstreamQueries = 1u << 9, CapsQuery = (170u << 8) | 3;
+    private static readonly BufferProbe SkipCapsQuery = (_, info, _) =>
+        gst_pad_probe_info_get_query(info) is var query and not 0 && QueryType(query) == CapsQuery ? 0 : 1; // Drop or OK
+
+    /// <summary>Offers chat audio while the game plays.</summary>
+    /// <remarks>
+    /// On a bundled transport, the playing video pad can report the audio transceiver. webrtcbin then asks the H.264
+    /// decoder whether it takes Opus and refuses to make the offer. With no answer, it uses each track's own formats.
+    /// </remarks>
+    internal string CreateVoiceOffer(CancellationToken ct)
+    {
+        uint audio = gst_pad_add_probe(_audioPad, DownstreamQueries, SkipCapsQuery, 0, 0);
+        uint video = gst_pad_add_probe(_videoPad, DownstreamQueries, SkipCapsQuery, 0, 0);
+        try { return CreateOffer(ct); }
+        finally
+        {
+            gst_pad_remove_probe(_audioPad, audio);
+            gst_pad_remove_probe(_videoPad, video);
+        }
+    }
+
     internal void AllowVoice(bool accepted) { lock (_gate) _voiceAccepted = accepted; }
 
     /// <summary>Queues 48 kHz mono speech. The lead covers the time between two deliveries from the voice effects.</summary>

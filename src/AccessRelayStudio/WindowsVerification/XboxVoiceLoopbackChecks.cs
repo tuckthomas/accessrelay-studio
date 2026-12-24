@@ -45,7 +45,7 @@ internal static class XboxVoiceLoopbackChecks
             gst_util_set_object_arg(transceiver, "direction", (answersBothWaysFirst ? SendReceive : SendOnly).ToString());
             gst_element_set_state(server, 4);
 
-            string first = Negotiate(client, remote, ct);
+            string first = Negotiate(client, remote, client.CreateOffer(ct), ct);
             Check(XboxVoiceRoute.Accepts(XboxVoiceRoute.AudioDirection(first)) == answersBothWaysFirst, "The first answer has the wrong audio direction.");
             foreach (var candidate in LocalPlaybackMedia.RequireLoopback(await client.LocalIceAsync(ct)))
                 Candidate(remote, "add-ice-candidate", (uint)candidate.SdpMLineIndex, candidate.Candidate);
@@ -56,7 +56,7 @@ internal static class XboxVoiceLoopbackChecks
 
             // Voice starts while the game is already playing.
             gst_util_set_object_arg(transceiver, "direction", SendReceive.ToString());
-            Check(XboxVoiceRoute.Accepts(XboxVoiceRoute.AudioDirection(Negotiate(client, remote, ct))), "The voice offer was refused.");
+            Check(XboxVoiceRoute.Accepts(XboxVoiceRoute.AudioDirection(Negotiate(client, remote, client.CreateVoiceOffer(ct), ct))), "The voice offer was refused.");
             client.AllowVoice(true);
             Console.WriteLine("PASS renegotiated chat audio on a running session.");
 
@@ -79,10 +79,11 @@ internal static class XboxVoiceLoopbackChecks
         }
     }
 
-    private static string Negotiate(GStreamerPeer client, nint remote, CancellationToken ct)
+    private static string Negotiate(GStreamerPeer client, nint remote, string offer, CancellationToken ct)
     {
-        string offer = client.CreateOffer(ct);
         Check(XboxVoiceRoute.AudioDirection(offer) == "sendrecv", "The offer must allow audio in both directions.");
+        Check(offer.Contains("a=rtpmap:111 OPUS/48000/2\r\n", StringComparison.OrdinalIgnoreCase) &&
+            offer.Contains("a=rtpmap:96 H264/90000") && offer.Contains("a=rtpmap:98 H264/90000"), "The offer lost an audio or video format.");
         GStreamerPeer.SetDescription(remote, "set-remote-description", 1, offer, ct);
         string answer = GStreamerPeer.WithPromise(remote, "create-answer", 0, reply =>
             GStreamerPeer.DescriptionText(g_value_get_boxed(gst_structure_get_value(reply, "answer"))), ct);
