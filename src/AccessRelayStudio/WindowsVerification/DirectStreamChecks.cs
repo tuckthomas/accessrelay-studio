@@ -16,6 +16,7 @@ internal static class DirectStreamChecks
         CheckDecoderBuffering();
         CheckCapture();
         CheckVisionSession();
+        CheckFailedEnvironmentCheck();
         CheckWriter();
         CheckOverlay();
         CheckRuntimeOutput(tap: false);
@@ -277,7 +278,7 @@ internal static class DirectStreamChecks
                 long prior = runtime.LastVisionAttempt?.Id ?? 0;
                 input.SetState(paddle ? default : new ControllerState { Buttons = (ushort)settings.ShootButton },
                     paddle ? PaddleButtons.LargeRight : PaddleButtons.None);
-                Wait(() => runtime.VisionStatus.ShotToken != 0, "Synthetic press was not qualified.");
+                Wait(() => runtime.VisionStatus.ShotToken != 0, "Synthetic press was not qualified. " + runtime.VisionStatus);
                 input.SetState(default);
                 Wait(() => runtime.LastVisionAttempt is { Outcome: VisionActionOutcome.Cancelled } attempt &&
                     attempt.Id > prior, "Missing release receipt.");
@@ -320,6 +321,62 @@ internal static class DirectStreamChecks
         }
         Console.WriteLine("SUCCESS Live inference used original pixels before, during and after diagnostics. Encoder was open only during recording.");
         Console.WriteLine("SUCCESS Configured button and paddle taps paired with the correct cancellation between synthetic video frames.");
+    }
+
+    // An add-on's optional check between shots must never stop shots from being graded.
+    internal static void CheckFailedEnvironmentCheck()
+    {
+        using var input = new FakeControllerInput();
+        using var runtime = new StudioRuntime(input, StudioProfile.CreateDefault() with { ScriptsEnabled = false }, new(0, 0));
+        runtime.Attach(new FakeControllerOutput());
+        using var vision = new VisionSession(runtime);
+        using var track = new TestTrack();
+        var settings = VisionSettings.Default with { MaximumFrameAgeMs = 1000 };
+        var action = new VisionControllerAction { Kind = VisionActionKind.ButtonRelease, ConfigurationKey = "fixture" };
+        vision.StartDirect(track, settings, predictor: new SizedPredictor { Action = action });
+        Wait(() => track.Subscribed, "No synthetic video subscription.");
+        track.Frame(320, 180, 1);
+        Wait(() => vision.Status.Frames > 0, "Missing synthetic preview.");
+        track.Frame(320, 180, 2);
+        Wait(() => vision.Status.CanArm && runtime.SetVisionArmed(true), "Fixture could not arm.");
+        var monitor = new FailingMonitor();
+        int reported = 0;
+        byte picture = 2;
+        using var reader = new LiveFeedbackOcr(new IdleFeedback(), (_, _, _, _, _, _) => Interlocked.Increment(ref reported), environmentMonitor: monitor);
+        reader.Start(vision, runtime, () => throw new InvalidOperationException("This fixture has no text models."));
+        Wait(() => monitor.Checks > 0, "The add-on's check never ran.");
+        Thread.Sleep(400);
+        Check(monitor.Checks == 1, "A failed check was repeated without a pause.");
+        Check(reader.Status.Contains(FailingMonitor.Reason, StringComparison.Ordinal), "A failed check was not reported. " + reader.Status);
+        for (int shot = 1; shot <= 2; shot++)
+        {
+            // Input is accepted again only after a steady run of new frames.
+            Wait(() => { track.Frame(320, 180, ++picture); Thread.Sleep(15); return runtime.VisionStatus.SourceReady; }, "The video did not recover.");
+            input.SetState(new ControllerState { Buttons = (ushort)settings.ShootButton });
+            Wait(() => runtime.VisionStatus.ShotToken != 0, "Synthetic press was not qualified.");
+            input.SetState(default);
+            Wait(() => Volatile.Read(ref reported) == shot, "Shots were no longer graded after an add-on's check failed.");
+        }
+    }
+
+    private sealed class FailingMonitor : IVisionEnvironmentMonitor
+    {
+        internal const string Reason = "The add-on asked for an area outside the picture.";
+        internal volatile int Checks;
+        public VisionCrop SearchRegion { get { Checks++; throw new InvalidDataException(Reason); } }
+        public TimeSpan CheckInterval => TimeSpan.FromSeconds(1);
+        public bool UsesTextRecognition => false;
+        public VisionEnvironmentUpdate? Observe(VisionCrop crop, ReadOnlySpan<byte> pixels, int width, int height,
+            int stride, VisionTextRegion[]? text, StreamTelemetryAssessment? telemetry) => null;
+    }
+
+    private sealed class IdleFeedback : IVisionFeedbackSession
+    {
+        public bool Enabled => false;
+        public TimeSpan ReadWindow => TimeSpan.FromSeconds(3);
+        public VisionCrop SearchRegion(TimeSpan? elapsed) => new(0, 0, 1, 1);
+        public FeedbackObservation Observe(VisionCrop crop, VisionTextRegion[] regions, long captureTicks, long lastClearTicks) => new(0, null);
+        public FeedbackDecision Evaluate(FeedbackContext context) => throw new NotSupportedException();
     }
 
     private sealed class SizedPredictor : IVisionLivePredictor

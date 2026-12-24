@@ -16,7 +16,8 @@ internal sealed class LiveFeedbackOcr(IVisionFeedbackSession? policy,
     private FeedbackHeadingProbe? _probe;
     private long _clearedAt;
     private string _status = "Loading the feedback reader.";
-    internal string Status => Volatile.Read(ref _status);
+    private string? _environmentProblem;
+    internal string Status => Volatile.Read(ref _environmentProblem) is { } problem ? Volatile.Read(ref _status) + " " + problem : Volatile.Read(ref _status);
     private int _reviewRequested;
     /// <summary>Correct timing from the last shot. A result still being read is graded first.</summary>
     internal void RequestReview() => Volatile.Write(ref _reviewRequested, 1);
@@ -150,7 +151,26 @@ internal sealed class LiveFeedbackOcr(IVisionFeedbackSession? policy,
             lock (_gate) { _models?.Dispose(); _models = null; }
         }
 
+        // This check is optional. An error in it must never end the loop that grades shots.
         async Task TryCheckEnvironmentAsync(VisionSession activeSession, StudioRuntime activeRuntime, CancellationToken token)
+        {
+            long before = lastEnvCheckAt;
+            try
+            {
+                await CheckEnvironmentAsync(activeSession, activeRuntime, token).ConfigureAwait(false);
+                if (lastEnvCheckAt != before) Volatile.Write(ref _environmentProblem, null);
+            }
+            catch (Exception ex) when (!token.IsCancellationRequested)
+            {
+                pendingEnvKey = null;
+                pendingEnvCount = 0;
+                lastEnvCheckAt = Stopwatch.GetTimestamp();
+                nextEnvCheckAt = lastEnvCheckAt + Stopwatch.Frequency * 10L;
+                Volatile.Write(ref _environmentProblem, "The add-on's check between shots failed and will be tried again. " + ex.GetBaseException().Message);
+            }
+        }
+
+        async Task CheckEnvironmentAsync(VisionSession activeSession, StudioRuntime activeRuntime, CancellationToken token)
         {
             if (environmentMonitor is null || (environmentMonitor.UsesTextRecognition && envUnavailable is not null)) return;
             var status = activeRuntime.VisionStatus;
