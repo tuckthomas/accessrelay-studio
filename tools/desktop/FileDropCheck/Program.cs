@@ -10,11 +10,11 @@ using System.Text.Json;
 if (args is not [var studio, var evidence]) throw new ArgumentException("Pass AccessRelayStudio.exe and a folder for the screenshots.");
 Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
 Directory.CreateDirectory(evidence);
+// WinUI apps running as administrator don't get dropped files, and test machines run everything that way. So the check starts Studio as a normal user.
 string data = Directory.CreateTempSubdirectory("AccessRelay-drop-").FullName, clip = Path.Combine(data, "dropped clip.wav");
 WriteTone(clip);
 int port = Random.Shared.Next(18500, 32000);
-using var app = Process.Start(new ProcessStartInfo(studio, ["--ui-verification-data", data, "--ui-offline", "--ui-debug-port", port.ToString()])
-    { WorkingDirectory = Path.GetDirectoryName(Path.GetFullPath(studio))! })!;
+using var app = StartAsNormalUser();
 try
 {
     using var page = await Page.ConnectAsync(port, app);
@@ -30,9 +30,12 @@ try
     Console.WriteLine("PASS the dialog opened without the file browser.");
     Shot("before");
 
+    await page.WaitAsync("(window.dropLog = {}, ['dragenter', 'dragover', 'dragleave', 'drop'].forEach(type => window.addEventListener(type, event => dropLog[type + ' ' + [...event.dataTransfer.types]] = (dropLog[type + ' ' + [...event.dataTransfer.types]] ?? 0) + 1, true)), true)", "its events");
     Native.GetWindowRect(window, out var area);
     var target = new Point((area.Left + area.Right) / 2, (area.Top + area.Bottom) / 2);
+    Console.WriteLine($"Dropping at {target}, on {Native.Describe(target)}. Studio is process {app.Id}, at {area.Left},{area.Top} to {area.Right},{area.Bottom}.");
     Drag(clip, target);
+    Console.WriteLine("The page saw " + await page.ReadAsync("JSON.stringify(dropLog)"));
     await page.WaitAsync("document.querySelector('dialog[open]')?.innerText.includes('dropped clip')", "the dropped clip");
     Console.WriteLine("PASS a file dropped from another window opened as the clip.");
 }
@@ -42,6 +45,17 @@ finally
     Shot("after");
     if (!app.HasExited) { app.Kill(entireProcessTree: true); app.WaitForExit(); }
     try { Directory.Delete(data, recursive: true); } catch (IOException) { }
+}
+
+Process StartAsNormalUser()
+{
+    string file = Path.GetFullPath(studio);
+    var before = Process.GetProcessesByName("AccessRelayStudio").Select(process => process.Id).ToHashSet();
+    string command = $"\"{file}\" --ui-verification-data \"{data}\" --ui-offline --ui-debug-port {port}";
+    using (var runas = Process.Start(new ProcessStartInfo("runas", ["/trustlevel:0x20000", command]) { WorkingDirectory = Path.GetDirectoryName(file)! })!) runas.WaitForExit();
+    for (var clock = Stopwatch.StartNew(); clock.Elapsed < TimeSpan.FromSeconds(20); Thread.Sleep(200))
+        if (Process.GetProcessesByName("AccessRelayStudio").FirstOrDefault(process => !before.Contains(process.Id)) is { } started) return started;
+    throw new TimeoutException("Studio didn't start as a normal user.");
 }
 
 void Shot(string name)
@@ -132,6 +146,8 @@ internal sealed class Page(ClientWebSocket socket) : IDisposable
         throw new TimeoutException("Studio didn't show " + what + ".");
     }
 
+    internal async Task<string> ReadAsync(string expression) => (await EvaluateAsync(expression)).ToString();
+
     private async Task<JsonElement> EvaluateAsync(string expression)
     {
         int id = ++_id;
@@ -165,8 +181,18 @@ internal static partial class Native
     [DllImport("user32")] internal static extern void mouse_event(uint flags, int x, int y, int data, nint extra);
     [DllImport("user32")] private static extern bool EnumWindows(Visit visit, nint state);
     [DllImport("user32")] private static extern uint GetWindowThreadProcessId(nint window, out int process);
+    [DllImport("user32")] private static extern nint WindowFromPoint(Point point);
     [DllImport("user32")] private static extern bool IsWindowVisible(nint window);
     [DllImport("user32", CharSet = CharSet.Unicode)] private static extern int GetClassName(nint window, StringBuilder name, int length);
+
+    internal static string Describe(Point point)
+    {
+        nint window = WindowFromPoint(point);
+        var name = new StringBuilder(128);
+        _ = GetClassName(window, name, name.Capacity);
+        _ = GetWindowThreadProcessId(window, out int owner);
+        return $"{name} of process {owner}";
+    }
 
     internal static bool HasFileDialog(int process)
     {
