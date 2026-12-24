@@ -158,3 +158,18 @@ it('says that ModelScope shares no scan results', async () => {
   render(<ModelsPanel command={command} full={false} />);
   await screen.findByText('Not scanned. ModelScope doesn’t share scan results.');
 });
+
+it('finishes checking the results that a slow website left open', async () => {
+  const waiting = { state: 'unknown', reason: 'Studio couldn’t check this model’s files.' };
+  let answer: (value: any) => void = () => {};
+  const command = host({ search: { more: false, results: [{ ...results.results[0], support: waiting }, { ...results.results[1], support: waiting }] },
+    support: () => new Promise(resolve => { answer = resolve; }) });
+  render(<ModelsPanel command={command} />);
+  expect(await screen.findAllByText('Checking this model’s files…')).toHaveLength(2);
+  expect(screen.queryByRole('button', { name: 'See files in maker/meanvc2' })).toBeNull();
+  expect(command).toHaveBeenCalledWith('support', { site: 'huggingface', repositories: ['other/tts', 'maker/meanvc2'] });
+  answer({ support: [{ id: 'maker/meanvc2', state: 'yes', reason: '' }] });
+  await screen.findByRole('button', { name: 'See files in maker/meanvc2' });
+  expect(screen.getByText('Studio couldn’t check this model’s files.')).toBeTruthy();
+  expect(within(screen.getByRole('region', { name: 'Find more voice models' })).getAllByRole('heading', { level: 3 }).map(item => item.textContent)).toEqual(['maker/meanvc2', 'other/tts']);
+});

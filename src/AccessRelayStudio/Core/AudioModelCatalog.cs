@@ -141,18 +141,20 @@ internal static class ModelHardware
         : FormattableString.Invariant($"{Math.Max(0, bytes) / (1024d * 1024):0} MB");
 }
 
-/// <param name="Family">The audio.cpp model family, or null when the file was made for another program.</param>
-internal sealed record GgufModel(string? Family);
+/// <param name="Family">The audio.cpp model family, or null when the file doesn't name one.</param>
+/// <param name="AudioCpp">Whether audio.cpp's own converter made the file. Parts of larger models have no family.</param>
+internal sealed record GgufModel(string? Family, bool AudioCpp);
 
 /// <summary>Reads only the leading metadata of a GGUF file, from bytes that may stop at any point.</summary>
 internal static class GgufHeader
 {
-    private const string FamilyKey = "audiocpp.model_spec.family";
-
-    internal static GgufModel Read(ReadOnlySpan<byte> data) => new(Family(data));
+    // audio.cpp writes both values before anything long, so the start of the file is enough.
+    internal static GgufModel Read(ReadOnlySpan<byte> data) => new(Family(data), Value(data, "general.architecture"u8) == "audiocpp");
 
     /// <summary>The audio.cpp model family, or null for other formats and unreadable files.</summary>
-    internal static string? Family(ReadOnlySpan<byte> data)
+    internal static string? Family(ReadOnlySpan<byte> data) => Value(data, "audiocpp.model_spec.family"u8);
+
+    private static string? Value(ReadOnlySpan<byte> data, ReadOnlySpan<byte> wanted)
     {
         if (data.Length < 24 || !data[..4].SequenceEqual("GGUF"u8) || BinaryPrimitives.ReadUInt32LittleEndian(data[4..]) is not (2 or 3))
             return null;
@@ -163,8 +165,8 @@ internal static class GgufHeader
             if (!Text(data, ref position, out var key) || data.Length - position < 4) return null;
             uint type = BinaryPrimitives.ReadUInt32LittleEndian(data[position..]);
             position += 4;
-            if (key.SequenceEqual(Encoding.UTF8.GetBytes(FamilyKey)))
-                return type == 8 && Text(data, ref position, out var family) && family.Length <= 60 ? Encoding.UTF8.GetString(family) : null;
+            if (key.SequenceEqual(wanted))
+                return type == 8 && Text(data, ref position, out var value) && value.Length <= 60 ? Encoding.UTF8.GetString(value) : null;
             if (!Skip(data, ref position, type)) return null;
         }
         return null;

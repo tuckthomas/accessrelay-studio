@@ -44,6 +44,11 @@ internal static class AudioModelVerification
                 var found = await client.SearchAsync(site, id, "", 30, default);
                 Require(found.Length > 0, $"{site.Name} returned no models for {id}");
                 Console.WriteLine($"{site.Name}, {id}: {found.Length} models, first {found[0].Id}, {found.Count(model => model.Support.State == "yes")} can run");
+                // As the page does, finish what the search had no time for.
+                Console.WriteLine($"  {found.Count(model => model.Support.State == "unknown")} left to check after the search");
+                foreach (var batch in found.Where(model => model.Support.State == "unknown").ToArray().Chunk(6))
+                    foreach (var (model, support) in await Task.WhenAll(batch.Select(async model => (model, await client.SupportAsync(site, model.Id, default)))))
+                        found[Array.IndexOf(found, model)] = model with { Support = support };
                 foreach (var model in found) Console.WriteLine($"  {model.Id}: {model.Support.State} {model.Support.Reason}");
                 Require(found.Count(model => model.Support.State == "unknown") <= 3, $"{site.Name} left too many {id} models unchecked.");
             }
@@ -135,7 +140,7 @@ internal static class AudioModelVerification
         using var writer = new BinaryWriter(stream);
         void Text(string value) { byte[] bytes = Encoding.UTF8.GetBytes(value); writer.Write((ulong)bytes.Length); writer.Write(bytes); }
         writer.Write("GGUF"u8); writer.Write(3u); writer.Write(0ul); writer.Write(family is null ? 3ul : 4ul);
-        Text("general.architecture"); writer.Write(8u); Text("audio");
+        Text("general.architecture"); writer.Write(8u); Text(family is null ? "other" : "audiocpp");
         Text("numbers"); writer.Write(9u); writer.Write(4u); writer.Write(3ul); writer.Write(new byte[12]);
         Text("names"); writer.Write(9u); writer.Write(8u); writer.Write(2ul); Text("a"); Text("b");
         if (family is not null) { Text("audiocpp.model_spec.family"); writer.Write(8u); Text(family); }
@@ -146,6 +151,7 @@ internal static class AudioModelVerification
     private static void Headers()
     {
         byte[] file = Gguf("meanvc2");
+        Require(ModelSupport.FromHeaders([new(null, true)], true) is { State: "no" } part && part.Reason.Contains("larger model") && GgufHeader.Read(file) is { AudioCpp: true, Family: "meanvc2" }, "Parts of a model were misread.");
         Require(GgufHeader.Family(file) == "meanvc2" && GgufHeader.Family(Gguf(null)) is null, "GGUF family was misread.");
         // Every truncation must end quietly.
         for (int length = 0; length < file.Length; length++) Require(GgufHeader.Family(file.AsSpan(0, length)) is null, "Read past a short file.");
@@ -188,6 +194,7 @@ internal static class AudioModelVerification
         Require((await Support("plain-a.gguf", client)).State == "yes", "A runnable model without a known name was missed.");
         Require(await Support("meanvc2-b.gguf", client) is { State: "no", Reason: "Studio doesn’t support the something model family yet." }, "A file name was trusted.");
         Require(await Support("meanvc2.safetensors config.json", client) is { State: "no" } plain && plain.Reason.Contains("Safetensors"), "The file format was not explained.");
+        Require(await client.SupportAsync(ModelSite.HuggingFace, "maker/voices", default) is { State: "no" }, "One upload could not be checked by itself.");
         int before = hub.Requests.Count;
         Require((await Support("plain-a.gguf", client)).State == "yes" && hub.Requests.Count == before + 1, "A checked file was read again.");
         failing = true;

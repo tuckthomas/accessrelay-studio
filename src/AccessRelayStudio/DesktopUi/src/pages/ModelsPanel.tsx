@@ -16,7 +16,8 @@ type State = {
   hardware: { gpuName?: string | null; gpuBytes: number; memoryBytes: number; freeDiskBytes: number };
   families: string[]; models: Model[]; job?: Job | null;
 };
-type HubModel = { id: string; downloads: number; license: string; gated: boolean; support: { state: 'yes' | 'no' | 'unknown'; reason: string } };
+type Support = { state: 'yes' | 'no' | 'unknown' | 'checking'; reason: string };
+type HubModel = { id: string; downloads: number; license: string; gated: boolean; support: Support };
 type HubFile = { id: string; name: string; file: string; bytes: number; installed: boolean; fit: Fit };
 type Issue = { path: string; level: 'unsafe' | 'suspicious' | 'caution' };
 type Details = { id: string; description?: string | null; scan: { state: 'done' | 'unfinished' | 'none' | 'failed'; issues: Issue[] } };
@@ -26,7 +27,6 @@ const PAGE = 30;
 const sites: Record<SiteId, string> = { huggingface: 'Hugging Face', modelscope: 'ModelScope' };
 const siteName = (site: SiteId = 'huggingface') => sites[site] ?? 'its website';
 const tones = { good: 'success', tight: 'warning', no: 'danger' } as const;
-const supportOrder = { yes: 0, unknown: 1, no: 2 };
 const scanWords = { unsafe: 'unsafe', suspicious: 'suspicious', caution: 'needing caution' };
 const fileName = (path: string) => path.split('/').pop()!;
 
@@ -99,9 +99,24 @@ export function ModelsPanel({ command, openVoice, query: filter = '', full = tru
     setSearching(true); setSearchError('');
     try {
       const next = await command('search', { site: from, category: kind, query: query.trim(), limit });
-      if (turn === searched.current) setResults(next);
+      if (turn !== searched.current) return;
+      const waiting: string[] = next.results.filter((model: HubModel) => model.support.state === 'unknown').map((model: HubModel) => model.id);
+      setResults({ ...next, results: next.results.map((model: HubModel) => waiting.includes(model.id) ? { ...model, support: { state: 'checking', reason: '' } } : model) });
+      void checkRest(from, waiting, turn);
     } catch (failure) { if (turn === searched.current) { setResults(null); setSearchError(reason(failure)); } }
     finally { if (turn === searched.current) setSearching(false); }
+  }
+
+  /** Finishes the results that a slow website left unchecked, a few at a time. */
+  async function checkRest(from: SiteId, waiting: string[], turn: number) {
+    for (let start = 0; start < waiting.length && turn === searched.current; start += 6) {
+      const ids = waiting.slice(start, start + 6);
+      let answers: (Support & { id: string })[] = [];
+      try { answers = (await command('support', { site: from, repositories: ids }))?.support ?? []; } catch { /* Shown as unchecked. */ }
+      if (turn !== searched.current) return;
+      setResults(current => current && { ...current, results: current.results.map(model => !ids.includes(model.id) ? model
+        : { ...model, support: answers.find(item => item.id === model.id) ?? { state: 'unknown', reason: 'Studio couldn’t check this model’s files.' } }) });
+    }
   }
 
   useEffect(() => { void run('load'); }, []);
@@ -126,7 +141,7 @@ export function ModelsPanel({ command, openVoice, query: filter = '', full = tru
   useEffect(() => {
     const ids = (results?.results ?? []).map(model => model.id);
     for (let start = 0; start < ids.length; start += 6) void describe(site, ids.slice(start, start + 6));
-  }, [results]);
+  }, [results?.results.map(model => model.id).join()]);
 
   function installFile(file: HubFile) {
     const level = about(site, open?.id)?.scan.issues.find(issue => issue.path === file.file)?.level;
@@ -158,7 +173,7 @@ export function ModelsPanel({ command, openVoice, query: filter = '', full = tru
   useEffect(() => { onMatches?.(models.length); }, [models.length]);
   // What Studio can run comes first. Both sites already sort by downloads.
   const found = (results?.results ?? []).filter(model => model.support.state === 'yes' || !runnableOnly)
-    .sort((a, b) => supportOrder[a.support.state] - supportOrder[b.support.state]);
+    .sort((a, b) => Number(b.support.state === 'yes') - Number(a.support.state === 'yes'));
 
   return <>
     {error && <Notice tone="danger">{error}</Notice>}
@@ -241,10 +256,10 @@ export function ModelsPanel({ command, openVoice, query: filter = '', full = tru
           source={{ label: `Source of ${model.id} on ${siteName(site)}`, open: () => source(model.id, site) }}
           status={<>
             <StatusText tone={model.support.state === 'yes' ? 'success' : 'muted'}>{model.support.state === 'yes' ? 'Studio can run this.'
-              : model.support.state === 'no' ? `Studio can’t run this. ${model.support.reason}` : model.support.reason}</StatusText>
+              : model.support.state === 'no' ? `Studio can’t run this. ${model.support.reason}` : model.support.state === 'checking' ? 'Checking this model’s files…' : model.support.reason}</StatusText>
             <ScanStatus details={about(site, model.id)} site={site} />
           </>}
-          actions={model.support.state !== 'no' && <Button aria-label={'See files in ' + model.id} onClick={() => void openFiles(model)}>
+          actions={(model.support.state === 'yes' || model.support.state === 'unknown') && <Button aria-label={'See files in ' + model.id} onClick={() => void openFiles(model)}>
             <Icon name="list" size={17} />See files</Button>} />)}
       </div>}
       {!found.length && !searchError && (searching ? <p className="subtle">Searching {siteName(site)}…</p> : results &&

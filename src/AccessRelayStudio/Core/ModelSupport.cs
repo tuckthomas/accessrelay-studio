@@ -15,7 +15,7 @@ internal sealed record ModelSupport(string State, string Reason)
 
     private static readonly (string Name, string[] Endings)[] Formats =
     [
-        ("ONNX", [".onnx"]), ("Safetensors", [".safetensors"]), ("PyTorch", [".pth", ".pt", ".ckpt", ".bin"]), ("NeMo", [".nemo"])
+        ("Core ML", [".mlmodel", ".mlmodelc"]), ("ONNX", [".onnx"]), ("Safetensors", [".safetensors"]), ("PyTorch", [".pth", ".pt", ".ckpt", ".bin"]), ("NeMo", [".nemo"])
     ];
 
     internal static bool IsGguf(string path) => path.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase);
@@ -35,6 +35,7 @@ internal sealed record ModelSupport(string State, string Reason)
         var families = headers.Select(header => header?.Family).OfType<string>().Where(name => name.All(letter => char.IsAsciiLetterOrDigit(letter) || letter is '-' or '_' or '.')).Distinct().ToArray();
         return No(families.Length switch
         {
+            0 when headers.Any(header => header?.AudioCpp == true) => "Its GGUF files don’t name a model family, which usually means they are parts of a larger model.",
             0 => "Its GGUF files weren’t made for audio.cpp, the engine that Studio uses.",
             1 => $"Studio doesn’t support the {families[0]} model family yet.",
             _ => $"Studio doesn’t support its model families yet: {string.Join(", ", families.Take(3))}{(families.Length > 3 ? " and others" : "")}."
@@ -45,7 +46,7 @@ internal sealed record ModelSupport(string State, string Reason)
 internal sealed partial class ModelHubClient
 {
     private const int MaxSearchProbes = 24, MaxProbes = 120;
-    private static readonly TimeSpan SearchCheckLimit = TimeSpan.FromSeconds(15);
+    private static readonly TimeSpan SearchCheckLimit = TimeSpan.FromSeconds(5);
 
     private readonly SemaphoreSlim _headerSlots = new(8);
     // An address with a commit, or a SHA-256, always means the same contents.
@@ -88,7 +89,21 @@ internal sealed partial class ModelHubClient
         return model with { Support = ModelSupport.FromHeaders(headers, complete && !cancellation.IsCancellationRequested) };
     }
 
-    /// <summary>Answers for every search result within a time limit, so one slow upload can't hold up the list.</summary>
+    /// <summary>The answer for one upload that a search had no time to check.</summary>
+    internal async Task<ModelSupport> SupportAsync(ModelSite site, string repository, CancellationToken cancellation)
+    {
+        if (!ValidRepository(repository)) throw new InvalidDataException("Choose a listed model.");
+        if (site == ModelSite.ModelScope)
+            return (await CheckModelScopeAsync(new(repository, "", 0, 0, "", null, false, ModelSupport.Unknown), cancellation).ConfigureAwait(false)).Support;
+        using var info = await ReadJsonAsync(site, $"{site.Home}api/models/{repository}", cancellation).ConfigureAwait(false);
+        var model = ReadModel(info.RootElement) ?? throw new InvalidDataException("Hugging Face returned an unexpected answer.");
+        return (await CheckHuggingFaceAsync(model, [.. FileNames(info.RootElement)], cancellation).ConfigureAwait(false)).Support;
+    }
+
+    private Task<HubModel> CheckHuggingFaceAsync(HubModel model, string[] names, CancellationToken cancellation) =>
+        CheckSupportAsync(ModelSite.HuggingFace, model, names, names.Where(ModelSupport.IsGguf).Select(name => HuggingFaceProbe(model, name)), true, cancellation);
+
+    /// <summary>Checks search results for a few seconds, so a slow website can't hold up the list. The rest stay unknown for now.</summary>
     private static async Task<HubModel[]> CheckAllAsync(IEnumerable<Func<CancellationToken, Task<HubModel>>> checks, CancellationToken cancellation)
     {
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellation);

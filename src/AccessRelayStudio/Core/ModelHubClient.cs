@@ -59,7 +59,7 @@ internal sealed partial class ModelHubClient(HttpClient http)
         if (json.RootElement.ValueKind != JsonValueKind.Array) throw new InvalidDataException("Hugging Face returned an unexpected answer.");
         var found = json.RootElement.EnumerateArray().Select(item => (Model: ReadModel(item), Names: FileNames(item).ToArray())).Where(item => item.Model is not null).ToArray();
         return await CheckAllAsync(found.Select(item => (Func<CancellationToken, Task<HubModel>>)(token =>
-            CheckSupportAsync(site, item.Model!, item.Names, item.Names.Where(ModelSupport.IsGguf).Select(name => HuggingFaceProbe(item.Model!, name)), true, token))), cancellation).ConfigureAwait(false);
+            CheckHuggingFaceAsync(item.Model!, item.Names, token))), cancellation).ConfigureAwait(false);
     }
 
     internal async Task<HubFiles> FilesAsync(ModelSite site, string repository, CancellationToken cancellation)

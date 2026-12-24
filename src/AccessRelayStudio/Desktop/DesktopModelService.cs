@@ -68,6 +68,7 @@ internal sealed class DesktopModelService(Func<bool> voiceBusy, Action changed, 
                 return State();
             case "search": return await SearchAsync(Site(args), args.Text("category", "voice"), args.Text("query"), args.Number("limit", PageSize));
             case "files": return await FilesAsync(Site(args), args.Text("repository"));
+            case "support": return await SupportAsync(Site(args), args.GetProperty("repositories").Read<string[]>());
             case "details": return await DetailsAsync(Site(args), args.GetProperty("repositories").Read<string[]>());
             case "install": StartInstall(args.Text("id"), args.Text("site")); return State();
             case "test": StartTest(args.Text("id")); return State();
@@ -158,6 +159,18 @@ internal sealed class DesktopModelService(Func<bool> voiceBusy, Action changed, 
             return new { results = found, more = found.Length >= limit && limit < 96 };
         }
         finally { if (ReferenceEquals(_search, search)) _search = null; }
+    }
+
+    private async Task<object> SupportAsync(ModelSite site, string[] repositories)
+    {
+        if (repositories.Length > DetailsLimit) throw new InvalidDataException("Ask for fewer models at once.");
+        return new { support = await Task.WhenAll(repositories.Distinct().Select(async repository =>
+        {
+            ModelSupport answer;
+            try { answer = await Client.SupportAsync(site, repository, _stop.Token); }
+            catch (Exception error) when (error is HttpRequestException or InvalidDataException or IOException) { answer = ModelSupport.Unknown; }
+            return new { id = repository, answer.State, answer.Reason };
+        })) };
     }
 
     /// <summary>Descriptions and scan results, kept for as long as Studio is open. An upload that can't be read has no scan state.</summary>

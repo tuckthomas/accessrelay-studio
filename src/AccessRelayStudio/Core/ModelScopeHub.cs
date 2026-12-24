@@ -37,19 +37,21 @@ internal sealed partial class ModelHubClient
         }
 
         // Search results don't include file names, so list the files of each upload.
-        return await CheckAllAsync(found.Select(model => (Func<CancellationToken, Task<HubModel>>)(async token =>
+        return await CheckAllAsync(found.Select(model => (Func<CancellationToken, Task<HubModel>>)(token => CheckModelScopeAsync(model, token))), cancellation).ConfigureAwait(false);
+    }
+
+    private async Task<HubModel> CheckModelScopeAsync(HubModel model, CancellationToken cancellation)
+    {
+        if (model.Gated) return await CheckSupportAsync(ModelSite.ModelScope, model, [], [], true, cancellation).ConfigureAwait(false);
+        try
         {
-            if (model.Gated) return await CheckSupportAsync(ModelSite.ModelScope, model, [], [], true, token).ConfigureAwait(false);
-            try
-            {
-                await _listSlots.WaitAsync(token).ConfigureAwait(false);
-                ModelScopeList listing;
-                try { listing = await ModelScopeListAsync(model.Id, token).ConfigureAwait(false); }
-                finally { _listSlots.Release(); }
-                return await CheckSupportAsync(ModelSite.ModelScope, model, listing.Names, listing.Files.Select(ModelScopeProbe), !listing.Truncated, token).ConfigureAwait(false);
-            }
-            catch (Exception error) when (error is HttpRequestException or InvalidDataException or IOException or OperationCanceledException) { return model with { Support = ModelSupport.Unknown }; }
-        })), cancellation).ConfigureAwait(false);
+            await _listSlots.WaitAsync(cancellation).ConfigureAwait(false);
+            ModelScopeList listing;
+            try { listing = await ModelScopeListAsync(model.Id, cancellation).ConfigureAwait(false); }
+            finally { _listSlots.Release(); }
+            return await CheckSupportAsync(ModelSite.ModelScope, model, listing.Names, listing.Files.Select(ModelScopeProbe), !listing.Truncated, cancellation).ConfigureAwait(false);
+        }
+        catch (Exception error) when (error is HttpRequestException or InvalidDataException or IOException or OperationCanceledException) { return model with { Support = ModelSupport.Unknown }; }
     }
 
     // Long lists leave out commits. The SHA-256 still says which contents were read.
