@@ -24,7 +24,7 @@ internal static class DesktopThemes
     /// <summary>Recolors the shared brushes from App.xaml. The Windows contrast theme has its own, which stay as they are.</summary>
     internal static void ApplyBrushes(string mode, StudioTheme? theme)
     {
-        if (Application.Current.Resources.ThemeDictionaries[mode == "dark" ? "Dark" : "Light"] is not ResourceDictionary brushes) return;
+        if (Microsoft.UI.Xaml.Application.Current.Resources.ThemeDictionaries[mode == "dark" ? "Dark" : "Light"] is not ResourceDictionary brushes) return;
         foreach (var (key, name) in StudioThemeColors.AppBrushes)
             if (brushes[key] is SolidColorBrush brush) brush.Color = Color(mode, theme, name);
     }
