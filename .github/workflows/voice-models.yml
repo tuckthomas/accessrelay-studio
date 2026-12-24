@@ -78,3 +78,45 @@ jobs:
           name: converted-speech
           path: ${{ runner.temp }}/converted/*.wav
           retention-days: 7
+  # These convert whole clips, so Studio runs them on a moving window. The runner has no GPU, so this checks the sound and compares the work, not the live speed.
+  windowed:
+    runs-on: windows-2025
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        model: [tone-color-f16, seed-vc-q8, chatterbox-q8]
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with:
+          dotnet-version: '10.0.x'
+      - name: Build the voice host and add the Vulkan loader
+        shell: pwsh
+        run: |
+          $project = './src/AccessRelayStudio/WindowsVerification/WindowsVerification.csproj'
+          dotnet build $project -c Release
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $program = Get-ChildItem ./src/AccessRelayStudio/WindowsVerification/bin/Release -Recurse -Filter WindowsVerification.exe | Select-Object -First 1
+          dotnet build ./tools/desktop/VoiceHost/AccessRelay.VoiceHost.csproj -c Release -o "$env:RUNNER_TEMP/voice-host"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Copy-Item "$env:RUNNER_TEMP/voice-host/AccessRelay.VoiceHost.exe*" $program.DirectoryName
+          "CHECK_PROGRAM=$($program.FullName)" >> $env:GITHUB_ENV
+          $folder = Join-Path $env:RUNNER_TEMP vulkan
+          $null = New-Item -ItemType Directory $folder
+          Invoke-WebRequest https://sdk.lunarg.com/sdk/download/latest/windows/vulkan-runtime-components.zip -OutFile "$folder/loader.zip"
+          Expand-Archive "$folder/loader.zip" "$folder/loader"
+          $loader = Get-ChildItem "$folder/loader" -Recurse -Filter vulkan-1.dll | Where-Object FullName -Match '\\x64\\' | Select-Object -First 1
+          Copy-Item $loader.FullName "$env:SystemRoot/System32/vulkan-1.dll"
+      - name: Convert speech on the processor
+        shell: pwsh
+        run: |
+          & $env:CHECK_PROGRAM --voice-models-untimed "$env:RUNNER_TEMP/converted" ${{ matrix.model }}
+          exit $LASTEXITCODE
+      - name: Keep the converted speech for listening
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: converted-${{ matrix.model }}
+          path: ${{ runner.temp }}/converted/*.wav
+          retention-days: 7

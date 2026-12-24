@@ -7,7 +7,7 @@ using static AudioCpp;
 /// <summary>Changes 160 ms blocks of 48 kHz speech into the reference voice.</summary>
 internal abstract class Converter : IDisposable
 {
-    internal const int AppRate = 48000, BlockSamples = 7680;
+    internal const int AppRate = LiveWindow.Rate, BlockSamples = LiveWindow.Block;
     private readonly IntPtr _registry, _model;
     protected readonly IntPtr Session, Request;
 
@@ -51,18 +51,23 @@ internal abstract class Converter : IDisposable
             case "miocodec":
                 var voice = Wav.ReadReference(reference, 3, MioCodec.ModelRate);
                 try { return Prepare(new MioCodec(model, cpu ? "cpu" : "vulkan", voice)); }
-                catch (InvalidOperationException error) when (error.Message.Contains("Vulkan backend requested"))
-                { throw new InvalidOperationException("This model needs a graphics card with a working Vulkan driver. Install the latest driver for your GPU.", error); }
-            default: throw new ArgumentException("This voice model family is not supported.");
+                catch (InvalidOperationException error) when (error.Message.Contains("Vulkan backend requested")) { throw NeedsGpu(error); }
+            default:
+                var (samples, rate) = Wav.Read(reference, WholeClip.ReferenceSeconds(family));
+                try { return Prepare(new WholeClip(family, model, cpu ? "cpu" : "vulkan", samples, rate)); }
+                catch (InvalidOperationException error) when (error.Message.Contains("Vulkan backend requested")) { throw NeedsGpu(error); }
         }
     }
+
+    private static InvalidOperationException NeedsGpu(Exception error) =>
+        new InvalidOperationException("This model needs a graphics card with a working Vulkan driver. Install the latest driver for your GPU.", error);
 
     // The first blocks compile shaders and allocate memory. Do that before reporting ready.
     private static Converter Prepare(Converter converter)
     {
         try
         {
-            for (int block = 0; block < 4; block++) converter.Run(new float[BlockSamples]);
+            for (int block = 0; block < 4; block++) converter.Run(converter.WarmUp());
             converter.Reset();
             return converter;
         }
@@ -70,6 +75,7 @@ internal abstract class Converter : IDisposable
     }
 
     internal abstract float[] Run(float[] input);
+    protected virtual float[] WarmUp() => new float[BlockSamples];
     protected abstract void Reset();
 
     public void Dispose()
@@ -89,8 +95,7 @@ internal abstract class Converter : IDisposable
         return pointer;
     }
 
-    protected static float Finite(float sample) =>
-        float.IsNaN(sample) || float.IsInfinity(sample) ? 0 : Math.Max(-1, Math.Min(1, sample));
+    protected static float Finite(float sample) => LiveWindow.Finite(sample);
 
     internal static void Resample(float[] input, int start, int length, int from, float[] output, int offset, int count, int to)
     {
@@ -183,10 +188,79 @@ internal sealed class MioCodec(string model, string backend, float[] reference)
     }
 }
 
+/// <summary>Runs a model that converts whole clips on a moving window of live speech.</summary>
+internal sealed class WholeClip : Converter
+{
+    private sealed class Plan
+    {
+        internal int ModelRate, ContextBlocks, GuardMs;
+        /// <summary>The engine studies the reference again for every block, so a longer one costs time.</summary>
+        internal int ReferenceSeconds;
+        internal (string Name, string Value)[] Request = new (string, string)[0];
+    }
+
+    // A fixed seed keeps the noise the same from block to block, so neighbouring results match.
+    private static Plan For(string family) => family switch
+    {
+        "tone_color_vc" => new Plan { ModelRate = 22050, ContextBlocks = 5, GuardMs = 30, ReferenceSeconds = 10, Request = new[] { ("seed", "1234") } },
+        // This route is the one that Seed-VC's authors use for live speech.
+        "seed_vc" => new Plan { ModelRate = 22050, ContextBlocks = 9, GuardMs = 30, ReferenceSeconds = 5,
+            Request = new[] { ("route", "v1_xlsr_hift_vc"), ("num_inference_steps", "8"), ("seed", "1234") } },
+        "chatterbox" => new Plan { ModelRate = 16000, ContextBlocks = 9, GuardMs = 50, ReferenceSeconds = 5,
+            Request = new[] { ("num_inference_steps", "6"), ("seed", "1234") } },
+        _ => throw new ArgumentException("This voice model family is not supported.")
+    };
+    internal static int ReferenceSeconds(string family) => For(family).ReferenceSeconds;
+
+    private readonly Plan _plan;
+    private readonly LiveWindow _window;
+
+    internal WholeClip(string family, string model, string backend, float[] reference, int referenceRate)
+        : base(family, model, "offline", backend, 6, Resampler.Convert(reference, referenceRate, For(family).ModelRate, 0,
+            (int)((long)reference.Length * For(family).ModelRate / referenceRate)), For(family).ModelRate)
+    {
+        _plan = For(family);
+        _window = new LiveWindow(_plan.ContextBlocks, _plan.GuardMs);
+        foreach (var option in _plan.Request) Check(audiocpp_request_set_option(Request, Utf8(option.Name), Utf8(option.Value)));
+    }
+
+    protected override void Reset() => _window.Reset();
+
+    // Silence would skip the model, so warm it up with a quiet buzz.
+    protected override float[] WarmUp()
+    {
+        var sound = new float[BlockSamples];
+        for (int index = 0; index < sound.Length; index++) sound[index] = (index % 320 / 320f - 0.5f) * 0.2f;
+        return sound;
+    }
+
+    internal override float[] Run(float[] input)
+    {
+        if (!_window.Push(input)) return _window.Take(null, AppRate);
+        float[] source = _window.Source(_plan.ModelRate);
+        Check(audiocpp_request_set_audio(Request, source, (UIntPtr)source.Length, _plan.ModelRate, 1));
+        Check(audiocpp_session_run(Session, Request, out var result));
+        float[]? samples;
+        int rate;
+        try { samples = Audio(result, out rate); }
+        finally { audiocpp_result_free(result); }
+        if (samples == null || rate < 16000 || rate > AppRate) throw new InvalidDataException("The voice model returned an unexpected audio format.");
+        return _window.Take(samples, rate);
+    }
+}
+
 internal static class Wav
 {
-    /// <summary>Reads the start of a saved voice, which Studio stores as 16-bit mono PCM.</summary>
     internal static float[] ReadReference(string path, int seconds, int rate)
+    {
+        var (input, sourceRate) = Read(path, seconds);
+        var output = new float[(int)((long)input.Length * rate / sourceRate)];
+        Converter.Resample(input, 0, input.Length, sourceRate, output, 0, output.Length, rate);
+        return output;
+    }
+
+    /// <summary>Reads the start of a saved voice, which Studio stores as 16-bit mono PCM.</summary>
+    internal static (float[] Samples, int Rate) Read(string path, int seconds)
     {
         var file = new FileInfo(path);
         if (file.Length < 44 || file.Length > 8 * 1024 * 1024) throw new InvalidDataException("The reference voice must be a short WAV file.");
@@ -211,8 +285,6 @@ internal static class Wav
         if (sourceRate < 8000 || sourceRate > 96000 || length / 2 < sourceRate / 2) throw new InvalidDataException("The reference voice has no usable speech.");
         var input = new float[Math.Min(length / 2, sourceRate * seconds)];
         for (int index = 0; index < input.Length; index++) input[index] = BitConverter.ToInt16(bytes, start + index * 2) / 32768f;
-        var output = new float[(int)((long)input.Length * rate / sourceRate)];
-        Converter.Resample(input, 0, input.Length, sourceRate, output, 0, output.Length, rate);
-        return output;
+        return (input, sourceRate);
     }
 }

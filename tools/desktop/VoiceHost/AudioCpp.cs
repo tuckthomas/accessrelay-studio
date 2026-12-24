@@ -77,6 +77,7 @@ internal static class AudioCpp
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern void audiocpp_request_free(IntPtr request);
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern int audiocpp_request_set_audio(IntPtr request, float[] samples, UIntPtr frames, int rate, int channels);
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern int audiocpp_request_set_voice_audio(IntPtr request, float[] samples, UIntPtr frames, int rate, int channels);
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern int audiocpp_request_set_option(IntPtr request, byte[] key, byte[] value);
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] private static extern int audiocpp_result_audio(IntPtr result, out IntPtr samples, out UIntPtr frames, out int rate, out int channels);
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern void audiocpp_result_free(IntPtr result);
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern int audiocpp_stream_start(IntPtr session, IntPtr request);

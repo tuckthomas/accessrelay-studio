@@ -52,6 +52,7 @@ if (args is ["--notifications"]) { NotificationVerification.Run(); return; }
 if (args is ["--audio-sources"]) { AudioSourceVerification.Run(); return; }
 if (args is ["--installed-audio-source", var sourceManifest]) { AudioSourceVerification.CheckPackage(sourceManifest); return; }
 if (args is ["--theme", var themeManifest]) { ThemeVerification.CheckPackage(themeManifest); return; }
+if (args is ["--live-window"]) { LiveWindowVerification.Run(); Console.WriteLine("SUCCESS live voice windows."); return; }
 if (args is ["--audio-models"]) { AudioModelVerification.Run(); Console.WriteLine("SUCCESS AI model downloads."); return; }
 if (args is ["--audio-models-live", var modelRoot, var modelListing]) { await AudioModelVerification.RunLiveAsync(modelRoot, modelListing); return; }
 
@@ -67,6 +68,7 @@ var tests = new (string Name, Action Run)[]
     ("Notifications: add-on identity, repeats, limits, pop-up choices and storage", NotificationVerification.Run),
     ("Profiles with moves added by 1.9.0-beta.62 load and play", SavedMovesVerification.Run),
     ("Local voice command bounds, cancellation, synthetic acoustic templates, queue overload and recognizer faults", VoiceCommandVerification.Run),
+    ("Live voice windows, seams, silence and sample rates", LiveWindowVerification.Run),
     ("AI model listings, hardware advice, resumable checked downloads, redirects and installs", AudioModelVerification.Run),
     ("Co-pilot ownership, disconnects, conflicts, whole-vector axes, persistence and trace provenance", CoPilotVerification.Run),
     ("Automatic controller start: new connections, manual stops and persistence", AutoConnectVerification.Run),

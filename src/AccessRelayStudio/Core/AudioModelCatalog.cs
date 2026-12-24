@@ -14,7 +14,9 @@ internal sealed record AudioModelFile(string Repository, string Revision, string
 
 /// <summary>A model family that Studio has code to run.</summary>
 /// <param name="Id">For voice engine models, the exact family name that audio.cpp writes inside its GGUF files.</param>
-internal sealed record AudioModelFamily(string Id, string Name, string Purpose, bool NeedsGpu, int OutputPrimeMilliseconds, string Description);
+/// <param name="LoadedShare">The rough part of the file that stays in memory. Some files hold several models, and live voice loads one.</param>
+internal sealed record AudioModelFamily(string Id, string Name, string Purpose, bool NeedsGpu, int OutputPrimeMilliseconds, string Description,
+    double LoadedShare = 1);
 
 internal sealed record AudioModelListing(string Id, string Name, string Family, string Summary, string License, AudioModelFile File,
     string? ScriptInstallPath = null);
@@ -32,6 +34,12 @@ internal static class AudioModelCatalog
             "Streaming reference-voice model with 120 ms synthesis and 40 ms of lookahead."),
         new("miocodec", "MioCodec", LiveVoice, NeedsGpu: true, OutputPrimeMilliseconds: 20,
             "Reference-voice conversion in 160 ms blocks. Requires a Vulkan-capable GPU."),
+        new("tone_color_vc", "Tone Color", LiveVoice, NeedsGpu: true, OutputPrimeMilliseconds: 40,
+            "Small reference-voice model from OpenVoice, in 160 ms blocks. Keeps your own rhythm and pitch movement."),
+        new("seed_vc", "Seed-VC", LiveVoice, NeedsGpu: true, OutputPrimeMilliseconds: 60,
+            "Reference-voice conversion in 160 ms blocks. Needs a fast GPU, so test its speed first.", LoadedShare: 0.35),
+        new("chatterbox", "Chatterbox", LiveVoice, NeedsGpu: true, OutputPrimeMilliseconds: 60,
+            "Reference-voice conversion in 160 ms blocks. Needs a fast GPU, so test its speed first.", LoadedShare: 0.35),
         new(MusicRemoval, "MRX", ClipCleanup, NeedsGpu: false, OutputPrimeMilliseconds: 0,
             "Separates speech from background music.")
     ];
@@ -39,6 +47,7 @@ internal static class AudioModelCatalog
     internal const string Conversions = "audio-cpp/audio.cpp-gguf";
     private const string MeanRevision = "a27679cead37af35763d022bf632cd024ffaf482";
     private const string MioRevision = "11e3c47bb075d56ca5ecce2a71efd10a912188a9";
+    private const string WholeClipRevision = "260c7cdefe0c7508190235869deae079782dd5e4";
     private const string MeanLicense = "Apache-2.0, with speaker parts under CC BY-SA 3.0";
 
     internal static readonly AudioModelListing[] Listings =
@@ -55,6 +64,15 @@ internal static class AudioModelCatalog
         new("miocodec-f16", "MioCodec V2 (16-bit)", "miocodec", "The same voice model with less compression.",
             "MIT", new(Conversions, MioRevision, "MioCodec-25Hz-44.1kHz-v2-GGUF/miocodec-25hz-44khz-v2-f16.gguf", 452_912_544,
                 "6b921c62f66839ca6849e53252987a76b44950f1f3e2e0c03bcd34526a4558f4")),
+        new("tone-color-f16", "Tone Color (16-bit)", "tone_color_vc", "Changes your live voice to match a saved voice. A very small download from the OpenVoice project.",
+            "MIT", new(Conversions, WholeClipRevision, "Tone-Color-VC-GGUF/tone-color-vc-f16.gguf", 65_644_736,
+                "7dcaff0888e2cdc3468a5a402287edb4f04c461e38a0e7ce69bf73a5c227fe70")),
+        new("seed-vc-q8", "Seed-VC (8-bit)", "seed_vc", "Changes your live voice to match a few seconds of a saved voice. Needs a fast graphics card.",
+            "GPL-3.0", new(Conversions, WholeClipRevision, "SeedVC-MLX-GGUF/seed-vc-mlx-q8_0.gguf", 3_120_809_248,
+                "d4a1ecf951cb7c2ebb55347a174a286a3b23825d58f8835707d21d754762ca7f")),
+        new("chatterbox-q8", "Chatterbox (8-bit)", "chatterbox", "Changes your live voice to match a few seconds of a saved voice. Needs a fast graphics card.",
+            "MIT", new(Conversions, WholeClipRevision, "Chatterbox-GGUF/chatterbox-q8_0.gguf", 2_088_393_668,
+                "d586dd1aa59613cab8046176fb7ca5ba191c02a9b10ffa5b0d892ed22b470656")),
         new("mrx", "MRX music removal", MusicRemoval, "Removes background music from a clip before you save it as a voice.",
             "MIT", new("audiojs/mrx", "dedc823a0bea2ed085d19e8b7f32589d35169ee8", "mrx.int8.onnx", 31_287_081,
                 "d876c92d224f5d8cd2207d528b23369da895a6de71fb24132416fcb16f9f8424"))
@@ -95,7 +113,7 @@ internal static class ModelHardware
 
     internal static ModelFit Rate(AudioModelFamily family, long bytes, bool engineInstalled, bool installed, PcHardware pc)
     {
-        long memory = EstimatedMemory(bytes);
+        long memory = EstimatedMemory((long)(bytes * family.LoadedShare));
         ModelFit Result(string level, string reason) => new(level, reason, memory);
         long disk = bytes + (engineInstalled || family.Id == AudioModelCatalog.MusicRemoval ? 0 : AudioEnginePackage.Bytes + AudioEnginePackage.ExpandedBytes);
         if (!installed && pc.FreeDiskBytes < disk + Gigabyte)
