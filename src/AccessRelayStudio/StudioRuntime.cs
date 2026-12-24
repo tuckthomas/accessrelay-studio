@@ -868,8 +868,10 @@ internal sealed class StudioRuntime : IDisposable, IAsyncDisposable
                     else if (_luaCalibrationConsumed is { } heldControl) state = ControlMap.Consume(state, (uint)heldControl);
                     state = _stickDeadzone.Apply(state);
                     var beforeVision = _vision.Status;
+                    var beforeSchedule = _vision.ScheduledRelease;
                     state = _vision.Sample(input.State, state, input.IsConnected, _output?.IsAvailable == true,
                         _recorder is not null || VisionMacroConflict(), Stopwatch.GetTimestamp(), sampleTicks, input.HeldPaddles, input.PressedPaddles);
+                    if (_vision.ScheduledRelease != beforeSchedule) _releaseScheduler.Signal();
                     CancelLostLockFeedbackLocked(beforeVision);
                     _latestInputSampleTicks = sampleTicks;
                     bool accepted = WriteTracedOutputLocked(state, VisionTrainingTraceKind.Poll, sampleTicks, input);

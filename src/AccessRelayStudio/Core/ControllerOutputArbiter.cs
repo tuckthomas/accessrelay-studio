@@ -36,14 +36,19 @@ internal sealed class ControllerOutputArbiter
     private bool _cancelledTriggerHold;
     private VisionControllerAction _action = new();
     private long _holdStarted, _strokeStart, _strokeAnchor, _upStarted, _receiptId;
-    private bool _strokeStarted, _submittedMotion, _ownsRightStick, _axisLatched, _physicalNeutral;
-    private short _rightX, _rightY;
+    private long _downStarted, _returnStarted, _transitionDeadline;
+    private bool _strokeStarted, _submittedMotion, _ownsRightStick, _axisLatched, _physicalNeutral, _returnActive;
+    private short _rightX, _rightY, _returnFromX, _returnFromY;
     private readonly Func<double>? _unitRandom;
     private readonly byte[] _rngBuffer = new byte[128];
     private int _rngOffset = 128;
     private bool _shotVariationSampled, _shotIsJitterOutlier;
     private double _shotTimingJitterMs, _shotTempoJitterMs, _shotAxisDriftPeak, _shotAxisStartX, _shotAxisEndX, _shotContextLoad;
     private double _shotAxisSkew = 0.5, _shotBezierP1X = 0.42, _shotBezierP2X = 0.22, _shotAnchorTimeFraction;
+    private double _shotDownRampMs = VisionControllerAction.DefaultDownRampMs;
+    private double _shotReturnDecayMs = VisionControllerAction.DefaultReturnDecayMs;
+    private double _nextDownRampMs = VisionControllerAction.DefaultDownRampMs;
+    private double _downEntryX;
     private double _sessionDrift;
     private readonly string _runId = Guid.NewGuid().ToString("N");
     public VisionActionReceipt? LastAction { get; private set; }
@@ -129,6 +134,161 @@ internal sealed class ControllerOutputArbiter
         _delay = new(timestampFrequency);
     }
 
+    private bool UseHumanTransitions => _action.Kind == VisionActionKind.RightStickStroke
+        && (_action.Curve != VisionStrokeCurve.Linear || _action.Variation is { Enabled: true });
+
+    private VisionStrokeCurve TransitionCurve =>
+        _action.Curve == VisionStrokeCurve.Linear ? VisionStrokeCurve.Smoothstep : _action.Curve;
+
+    private void ClearTransitions()
+    {
+        _downStarted = _returnStarted = _transitionDeadline = 0;
+        _returnActive = false;
+        _returnFromX = _returnFromY = 0;
+        _downEntryX = 0;
+    }
+
+    private void BeginDownRamp(long now)
+    {
+        if (_returnActive)
+        {
+            _returnActive = false;
+            _returnStarted = 0;
+            _deadline = null;
+        }
+        _ownsRightStick = true;
+        if (!UseHumanTransitions)
+        {
+            _downStarted = _transitionDeadline = 0;
+            _downEntryX = 0;
+            _rightX = 0;
+            _rightY = short.MinValue;
+            return;
+        }
+        _downStarted = now;
+        _shotDownRampMs = _nextDownRampMs;
+        if (_action.Variation is { Enabled: true, AxisDriftMax: > 0 } v && _unitRandom is null)
+        {
+            double sign = SampleUnit() < 0.5 ? -1.0 : 1.0;
+            _downEntryX = sign * Math.Min(0.025, v.AxisDriftMax * 0.35);
+        }
+        else _downEntryX = 0;
+        UpdateDownRamp(now);
+    }
+
+    private void UpdateDownRamp(long now)
+    {
+        if (_downStarted == 0) return;
+        double elapsed = Milliseconds((double)now - _downStarted);
+        double duration = Math.Max(4, _shotDownRampMs);
+        double u = Math.Clamp(elapsed / duration, 0, 1);
+        double s = VisionControllerAction.EvaluateCurve(TransitionCurve, u, _shotBezierP1X, _shotBezierP2X);
+        var variation = _action.Variation is { Enabled: true } v ? v : null;
+        if (variation is { MicroTremor: > 0 } && u > 0 && u < 1)
+            s = Math.Clamp(s + SampleTremor(variation.MicroTremor * 0.5) * Math.Sin(Math.PI * u), 0, 1);
+        _rightY = (short)Math.Clamp((int)Math.Round(-s * 32768.0), short.MinValue, 0);
+        if (variation is not null && (variation.AxisDriftMax > 0 || variation.MicroTremor > 0))
+        {
+            double xFrac = _downEntryX * s + (variation.MicroTremor > 0 && u > 0 && u < 1
+                ? SampleTremor(variation.MicroTremor * 0.5) * Math.Sin(Math.PI * u) : 0);
+            _rightX = (short)Math.Clamp(Math.Round(xFrac * short.MaxValue), short.MinValue, short.MaxValue);
+        }
+        else _rightX = 0;
+        if (u >= 1)
+        {
+            _rightY = short.MinValue;
+            _downStarted = 0;
+            _transitionDeadline = 0;
+        }
+        else
+        {
+            _transitionDeadline = _downStarted + (long)Math.Ceiling(Math.Min(elapsed + 2, duration) * _frequency / 1000);
+        }
+    }
+
+    private void BeginReturnDecay(long now, short fromX, short fromY)
+    {
+        _downStarted = 0;
+        _transitionDeadline = 0;
+        if (!UseHumanTransitions || (fromX == 0 && fromY == 0))
+        {
+            _returnActive = false;
+            _returnStarted = 0;
+            _deadline = null;
+            _rightX = _rightY = 0;
+            return;
+        }
+        _returnActive = true;
+        _returnStarted = now;
+        _returnFromX = fromX;
+        _returnFromY = fromY;
+        _rightX = fromX;
+        _rightY = fromY;
+        _deadline = now + (long)Math.Ceiling(2.0 * _frequency / 1000);
+    }
+
+    private bool UpdateReturnDecay(long now)
+    {
+        if (!_returnActive) return false;
+        double elapsed = Milliseconds((double)now - _returnStarted);
+        double duration = Math.Max(4, _shotReturnDecayMs);
+        double u = Math.Clamp(elapsed / duration, 0, 1);
+        if (u >= 1)
+        {
+            _returnActive = false;
+            _returnStarted = 0;
+            _deadline = null;
+            _returnFromX = _returnFromY = 0;
+            _rightX = _rightY = 0;
+            return true;
+        }
+        double decay = VisionControllerAction.EvaluateReturnDecay(u);
+        _rightY = (short)Math.Clamp((int)Math.Round(_returnFromY * decay), short.MinValue, short.MaxValue);
+        var variation = _action.Variation is { Enabled: true } v ? v : null;
+        if (variation is { MicroTremor: > 0 })
+        {
+            double tremor = SampleTremor(variation.MicroTremor * 0.4) * decay * Math.Sin(Math.PI * u) * short.MaxValue;
+            _rightX = (short)Math.Clamp((int)Math.Round(_returnFromX * decay + tremor), short.MinValue, short.MaxValue);
+        }
+        else
+        {
+            _rightX = (short)Math.Clamp((int)Math.Round(_returnFromX * decay), short.MinValue, short.MaxValue);
+        }
+        _deadline = _returnStarted + (long)Math.Ceiling(Math.Min(elapsed + 2, duration) * _frequency / 1000);
+        return true;
+    }
+
+    private bool AdvancePendingTransition(long now)
+    {
+        if (_returnActive)
+        {
+            if (!_eligible || _trainingRecording || (!_sourceReady && !_capturePaused))
+            {
+                _returnActive = false;
+                _returnStarted = 0;
+                _deadline = null;
+                _rightX = _rightY = 0;
+                return true;
+            }
+            if (_deadline is long due && now >= due) return UpdateReturnDecay(now);
+            return false;
+        }
+        if (_downStarted != 0 && _ownsRightStick && !_strokeStarted)
+        {
+            if (!_eligible || _trainingRecording)
+            {
+                _downStarted = _transitionDeadline = 0;
+                return false;
+            }
+            if (_transitionDeadline > 0 && now >= _transitionDeadline)
+            {
+                UpdateDownRamp(now);
+                return true;
+            }
+        }
+        return false;
+    }
+
     private void ResetShotVariation()
     {
         _rightX = 0;
@@ -139,6 +299,7 @@ internal sealed class ControllerOutputArbiter
         _shotBezierP1X = 0.42;
         _shotBezierP2X = 0.22;
         _shotAnchorTimeFraction = _action.AnchorTimeFraction;
+        _shotReturnDecayMs = VisionControllerAction.DefaultReturnDecayMs;
     }
 
     private double SampleUnit()
@@ -238,6 +399,9 @@ internal sealed class ControllerOutputArbiter
             _shotBezierP2X = Math.Clamp(0.22 + (SampleUnit() * 2.0 - 1.0) * 0.05, 0.10, 0.85);
         }
         _shotAnchorTimeFraction = VisionControllerAction.InvertCurve(_action.Curve, _action.AnchorFraction, _shotBezierP1X, _shotBezierP2X);
+        if (_downEntryX != 0) _shotAxisStartX = _downEntryX;
+        _shotReturnDecayMs = Math.Clamp(VisionControllerAction.DefaultReturnDecayMs + SampleNormal() * 2.5, 16, 32);
+        _nextDownRampMs = Math.Clamp(VisionControllerAction.DefaultDownRampMs + SampleNormal() * 2.0, 14, 28);
     }
 
     private VisionActionReceipt WithVariation(VisionActionReceipt receipt) => receipt with
@@ -278,10 +442,19 @@ internal sealed class ControllerOutputArbiter
     public double MinimumStrokeLeadMs => VideoDelayMs + _settings.EstimatedInputDelayMs
         - _settings.CorrectionMs + _action.AnchorTimeFraction * EffectiveStrokeDurationMs - _settings.MaximumLatenessMs;
     public long? DeadlineTimestamp => _deadline;
-    internal ReleaseDeadline? ScheduledRelease => _deadline is { } next
-        ? new(next, _action.Kind == VisionActionKind.RightStickStroke && next <= _strokeAnchor ? _strokeAnchor : null)
-        : null;
-    internal bool StrokeStartDue(long now) => _action.Kind == VisionActionKind.RightStickStroke && !_strokeStarted && _deadline is { } due && due <= now;
+    internal ReleaseDeadline? ScheduledRelease
+    {
+        get
+        {
+            long? next = _deadline;
+            if (_transitionDeadline > 0 && (!next.HasValue || _transitionDeadline < next.Value))
+                next = _transitionDeadline;
+            return next is { } due
+                ? new(due, _action.Kind == VisionActionKind.RightStickStroke && !_returnActive && _deadline.HasValue && due <= _strokeAnchor ? _strokeAnchor : null)
+                : null;
+        }
+    }
+    internal bool StrokeStartDue(long now) => _action.Kind == VisionActionKind.RightStickStroke && !_strokeStarted && !_returnActive && _deadline is { } due && due <= now;
     public ControllerState Output
     {
         get
@@ -290,6 +463,8 @@ internal sealed class ControllerOutputArbiter
             if (_shot != 0 && _action.ContinueAfterTriggerRelease && _action.Kind == VisionActionKind.ButtonRelease)
                 buttons |= (ushort)_settings.ShootButton;
             var output = _composed with { Buttons = (ushort)(buttons & ~_latched) };
+            if (_returnActive)
+                return output with { RightX = _rightX, RightY = _rightY };
             return _ownsRightStick || _axisLatched ? output with { RightX = _axisLatched ? (short)0 : _rightX, RightY = _axisLatched ? (short)0 : _rightY } : output;
         }
     }
@@ -301,7 +476,7 @@ internal sealed class ControllerOutputArbiter
         : !_sourceReady ? (_armed ? VisionRunState.Suspended : VisionRunState.Disabled)
         : !_armed ? VisionRunState.Observing
         : !_eligible || _cancelledTriggerHold ? VisionRunState.Suspended
-        : _deadline.HasValue ? VisionRunState.ReleaseScheduled
+        : _deadline.HasValue && !_returnActive ? VisionRunState.ReleaseScheduled
         : _shot != 0 ? VisionRunState.TrackingShot : VisionRunState.Ready;
 
     public void Configure(VisionSettings settings, VisionControllerAction? action = null)
@@ -320,7 +495,7 @@ internal sealed class ControllerOutputArbiter
 
     public bool TryAdjustTiming(Func<VisionSettings, VisionSettings> update, VisionControllerAction? action = null)
     {
-        if (_shot != 0 || _strokeStarted || _deadline.HasValue || _cancelledTriggerHold || _held) return false;
+        if (_shot != 0 || _strokeStarted || (_deadline.HasValue && !_returnActive) || _cancelledTriggerHold || _held) return false;
         var nextSettings = update(_settings);
         nextSettings.Validate();
         if (action is not null) action.Validate();
@@ -339,7 +514,7 @@ internal sealed class ControllerOutputArbiter
             || _nextShotSettings is not null || !VisionSettings.ValidFeedbackCorrection(timing)) return false;
         var next = _settings.WithActiveFeedback(timing);
         next.Validate();
-        if (!_held && _shot == 0 && !_strokeStarted && !_deadline.HasValue) _settings = next;
+        if (!_held && _shot == 0 && !_strokeStarted && (!_deadline.HasValue || _returnActive)) _settings = next;
         else _nextShotSettings = next;
         return true;
     }
@@ -406,8 +581,13 @@ internal sealed class ControllerOutputArbiter
         if (start < _shotStarted || Milliseconds((double)now - start) > _settings.MaximumLatenessMs) return false;
         _strokeAnchor = anchor;
         _deadline = _strokeStart = start;
-        _usingBackup = _ownsRightStick = true;
-        _rightY = short.MinValue;
+        _usingBackup = true;
+        if (!_ownsRightStick)
+        {
+            _ownsRightStick = true;
+            _rightY = short.MinValue;
+        }
+        else if (_downStarted != 0) UpdateDownRamp(now);
         return true;
     }
 
@@ -459,6 +639,7 @@ internal sealed class ControllerOutputArbiter
         _deadline = null;
         if (_strokeStarted) _axisLatched = true;
         _ownsRightStick = _strokeStarted = false;
+        ClearTransitions();
         ResetShotVariation();
         _strokeStart = _strokeAnchor = _holdStarted = _upStarted = 0;
         _lastFrame = -1;
@@ -518,11 +699,15 @@ internal sealed class ControllerOutputArbiter
         _eligible = true;
         if (!held && !(tap && (_shot != 0 || rising)))
         {
-            if (_shot != 0 || _deadline.HasValue) CancelAttempt(usingAssignedTrigger
+            if (_shot != 0 || (_deadline.HasValue && !_returnActive)) CancelAttempt(usingAssignedTrigger
                 ? "Trigger release cancelled the pending action."
                 : "Physical release cancelled the pending action.", now);
             _cancelledTriggerHold = false;
+            if (_ownsRightStick && !_returnActive && _rightY != 0 && UseHumanTransitions)
+                BeginReturnDecay(now, _rightX, _rightY);
+            else _downStarted = 0;
             _ownsRightStick = false;
+            if (_returnActive) UpdateReturnDecay(now);
             if (_action.Kind != VisionActionKind.RightStickStroke || _physicalNeutral) _needsPhysicalRelease = false;
             _holdStarted = 0;
             if (_nextShotSettings is { } next) { _settings = next; _nextShotSettings = null; }
@@ -534,14 +719,22 @@ internal sealed class ControllerOutputArbiter
             // Tracking failure must not manufacture a release while the user still holds the assigned control.
             // Explicit Stop/disconnect still neutralizes immediately; this watchdog is bounded.
             if (Milliseconds((double)now - _holdStarted) > _settings.MaximumShotDurationMs)
-            { _cancelledTriggerHold = _ownsRightStick = false; _axisLatched = true; _message = "Cancelled trigger hold timed out. Release the assigned control."; }
+            { _cancelledTriggerHold = _ownsRightStick = false; ClearTransitions(); _axisLatched = true; _message = "Cancelled trigger hold timed out. Release the assigned control."; }
             return Output;
         }
         bool readyForTrigger = _armed && _sourceReady && !_needsPhysicalRelease && !_axisLatched && _latched == 0;
-        if (usingAssignedTrigger && readyForTrigger && (!tap || rising || _shot != 0) && !_strokeStarted && !_deadline.HasValue)
+        if (usingAssignedTrigger && readyForTrigger && (!tap || rising || _shot != 0) && !_strokeStarted && (!_deadline.HasValue || _returnActive))
         {
-            _ownsRightStick = true;
-            _rightY = short.MinValue;
+            if (!_ownsRightStick) BeginDownRamp(now);
+            else if (_downStarted != 0) UpdateDownRamp(now);
+        }
+        else if (_ownsRightStick && _downStarted != 0 && !_strokeStarted)
+        {
+            UpdateDownRamp(now);
+        }
+        else if (_returnActive)
+        {
+            UpdateReturnDecay(now);
         }
         bool qualified = !tap && (_action.Kind == VisionActionKind.RightStickStroke || _action.HoldQualificationMs > 0)
             ? _holdStarted != 0 && Milliseconds((double)now - _holdStarted) >= _action.HoldQualificationMs : rising;
@@ -719,7 +912,11 @@ internal sealed class ControllerOutputArbiter
             if (_strokeAnchor <= now || Milliseconds((double)now - _strokeStart) > _settings.MaximumLatenessMs)
             { _missed++; _rejected++; CancelAttempt("The complete stick stroke cannot start before its calibrated anchor.", now); return false; }
             _deadline = _strokeStart;
-            _ownsRightStick = true; _rightX = 0; _rightY = short.MinValue;
+            if (!_ownsRightStick)
+            {
+                _ownsRightStick = true; _rightX = 0; _rightY = short.MinValue;
+            }
+            else if (_downStarted != 0) UpdateDownRamp(now);
         }
         _lastCaptureAt = prediction.CaptureTimestamp;
         _usingBackup = false;
@@ -732,7 +929,9 @@ internal sealed class ControllerOutputArbiter
 
     public bool TryAdvanceDeadline(long now)
     {
-        if (_deadline is not long deadline || now < deadline) return false;
+        if (_returnActive) return AdvancePendingTransition(now);
+        bool transitioned = AdvancePendingTransition(now);
+        if (_deadline is not long deadline || now < deadline) return transitioned;
         if (_action.Kind == VisionActionKind.RightStickStroke) return AdvanceStroke(now, deadline);
         _deadline = null;
         if (_trainingRecording || !_armed || !_sourceReady || !_eligible || !TriggerAllowsOutput || _shot == 0) return false;
@@ -804,6 +1003,7 @@ internal sealed class ControllerOutputArbiter
         if (_strokeStarted) _axisLatched = true;
         _strokeStarted = false;
         _cancelledTriggerHold = _ownsRightStick = preserveDown;
+        ClearTransitions();
         _rightX = 0;
         if (preserveDown) _rightY = short.MinValue;
         ResetShotVariation();
@@ -829,10 +1029,14 @@ internal sealed class ControllerOutputArbiter
             || Milliseconds((double)now - deadline) > _settings.MaximumLatenessMs)
         { _missed++; CancelAttempt("Stick action cancelled: input, capture or scheduler freshness was lost.", now); return true; }
         _strokeStarted = true;
+        _downStarted = 0;
+        _transitionDeadline = 0;
         double strokeDurationMs = EffectiveStrokeDurationMs;
         double elapsed = Milliseconds((double)now - _strokeStart);
         if (_upStarted != 0 && Milliseconds((double)now - _upStarted) >= Math.Max(2, _action.EndHoldMs))
         {
+            short endX = _rightX, endY = _rightY;
+            double returnDecayMs = _shotReturnDecayMs;
             _deadline = null; _ownsRightStick = false;
             _needsPhysicalRelease = !_action.ContinueAfterTriggerRelease || _held;
             _axisLatched = _needsPhysicalRelease || !_physicalNeutral;
@@ -849,6 +1053,8 @@ internal sealed class ControllerOutputArbiter
             _gapStroke = _usingBackup = false;
             _strokeStarted = false; _shot = _shotStarted = _upStarted = 0;
             ResetShotVariation();
+            _shotReturnDecayMs = returnDecayMs;
+            BeginReturnDecay(now, endX, endY);
             _message = !_needsPhysicalRelease ? ArmedMessage : _action.HasAssignedTrigger
                 ? "Stick stroke completed. Release the assigned control before another attempt."
                 : "Stick stroke completed. Return the physical stick to neutral before another attempt.";

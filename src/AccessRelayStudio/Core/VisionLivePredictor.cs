@@ -108,6 +108,9 @@ public sealed record VisionControllerAction
             || ConfigurationKey.Length > 128 || ConfigurationKey.Any(char.IsControl))
             throw new InvalidDataException("The add-on's controller action is invalid.");
     }
+    public const double DefaultDownRampMs = 20;
+    public const double DefaultReturnDecayMs = 24;
+
     public static double EvaluateCurve(VisionStrokeCurve curve, double t, double bezierP1X = 0.42, double bezierP2X = 0.22)
     {
         double u = Math.Clamp(t, 0, 1);
@@ -122,6 +125,18 @@ public sealed record VisionControllerAction
             VisionStrokeCurve.CubicBezier => EvalCubicBezier(u, bezierP1X, bezierP2X),
             _ => u,
         };
+    }
+
+    /// <summary>Critically damped analog-stick spring return from 1 (released rim) to 0 (centered).</summary>
+    public static double EvaluateReturnDecay(double t)
+    {
+        double u = Math.Clamp(t, 0, 1);
+        if (u <= 0) return 1;
+        if (u >= 1) return 0;
+        const double k = 6.0;
+        double e = Math.Exp(-k * u);
+        double end = (1 + k) * Math.Exp(-k);
+        return Math.Clamp(((1 + k * u) * e - end) / (1 - end), 0, 1);
     }
 
     public static double InvertCurve(VisionStrokeCurve curve, double y, double bezierP1X = 0.42, double bezierP2X = 0.22)

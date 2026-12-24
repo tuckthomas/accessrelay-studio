@@ -665,6 +665,51 @@ internal static class InputSchedulingVerification
         double std = Math.Sqrt(jitters.Sum(x => (x - mean) * (x - mean)) / jitters.Count);
         Check(std > 0.5 && Math.Abs(mean) < 2.0 && jitters.Distinct().Count() > 200 && outliers > 0,
             $"CSPRNG distribution looked degenerate: mean={mean:F2}, std={std:F2}, unique={jitters.Distinct().Count()}, outliers={outliers}.");
+
+        // Smooth human-like downstroke ramp (0 -> -100%) and spring-back return (+100% -> 0) check.
+        var smoothAction = new VisionControllerAction
+        {
+            Kind = VisionActionKind.RightStickStroke,
+            TriggerControl = ControlId.LargeRight,
+            StrokeDurationMs = 56,
+            AnchorFraction = 0.85,
+            EndHoldMs = 12,
+            Curve = VisionStrokeCurve.CubicBezier,
+        };
+        var smoothArb = new ControllerOutputArbiter(1000);
+        smoothArb.Configure(VisionSettings.Default with { EstimatedVideoDelayMs = 0, EstimatedInputDelayMs = 0, CorrectionMs = 0 }, smoothAction);
+        smoothArb.BeginSession();
+        smoothArb.Sample(default, default, true, true, false, 1);
+        Check(smoothArb.SetArmed(true), "Could not arm smooth transition arbiter.");
+        var downStart = smoothArb.Sample(default, default, true, true, false, 20, 20, PaddleButtons.LargeRight);
+        Check(downStart.RightY > short.MinValue, $"Smooth downstroke teleported straight to MinValue on frame 0: {downStart.RightY}.");
+        var downRampSamples = new List<short>();
+        for (int t = 22; t <= 44; t += 2)
+        {
+            var s = smoothArb.Sample(default, default, true, true, false, t, t, PaddleButtons.LargeRight);
+            if (s.RightY < 0 && s.RightY > short.MinValue) downRampSamples.Add(s.RightY);
+        }
+        Check(downRampSamples.Count >= 5 && smoothArb.Output.RightY == short.MinValue,
+            $"Downstroke ramp did not smoothly reach MinValue: midSamples={downRampSamples.Count}, final={smoothArb.Output.RightY}.");
+        for (int i = 1; i < downRampSamples.Count; i++)
+            Check(downRampSamples[i] <= downRampSamples[i - 1], "Downstroke ramp was not monotonic.");
+
+        Check(smoothArb.Submit(Prediction(smoothArb, 1, 44, 100), 44), "Smooth arbiter rejected prediction.");
+        long completedAt = 0;
+        var returnSamples = new List<short>();
+        for (int t = 46; t <= 260; t += 2)
+        {
+            var s = smoothArb.Sample(default, default, true, true, false, t, t, PaddleButtons.LargeRight);
+            smoothArb.RecordOutputSubmitted(s, t);
+            if (completedAt == 0 && smoothArb.LastAction is { Outcome: VisionActionOutcome.Completed })
+                completedAt = t;
+            else if (completedAt > 0 && s.RightY > 0 && s.RightY < short.MaxValue)
+                returnSamples.Add(s.RightY);
+        }
+        Check(completedAt > 0 && returnSamples.Count >= 5 && smoothArb.Output.RightY == 0,
+            $"Spring-back return did not smoothly decay to center: completedAt={completedAt}, midSamples={returnSamples.Count}, final={smoothArb.Output.RightY}.");
+        for (int i = 1; i < returnSamples.Count; i++)
+            Check(returnSamples[i] <= returnSamples[i - 1], "Spring-back return was not monotonically decaying.");
     }
     private static void Check(bool pass, string message) { if (!pass) throw new InvalidOperationException(message); }
 }
