@@ -166,7 +166,7 @@ These are Studio’s desktop previews with sample profiles, devices, games, and 
 
 | Dashboard | Voice commands |
 | --- | --- |
-| [![Dark dashboard with Library, Plugins and Marketplace in the sidebar, and controller, capture and voice controls above resource usage charts](docs/images/dashboard.png)](docs/images/dashboard.png) | [![Voice command settings with sample phrases mapped to gamepad buttons](docs/images/voice-commands.png)](docs/images/voice-commands.png) |
+| [![Dark dashboard with Library, Add-ons and Marketplace in the sidebar, and controller, capture and voice controls above resource usage charts](docs/images/dashboard.png)](docs/images/dashboard.png) | [![Voice command settings with sample phrases mapped to gamepad buttons](docs/images/voice-commands.png)](docs/images/voice-commands.png) |
 
 | Button mapping | Controller accessibility |
 | --- | --- |
