@@ -56,6 +56,8 @@ internal static class AudioModelVerification
             // Both sites carry the collection that Studio's own list uses, but ModelScope's copy lacks some of its newer models.
             foreach (var group in AudioModelCatalog.Listings.Where(item => item.Family != AudioModelCatalog.MusicRemoval).GroupBy(item => item.File.Repository))
             {
+                // The other models come from their makers' own uploads, which are on one site.
+                if (group.Key != AudioModelCatalog.Conversions && group.First().File.Site != site.Id) continue;
                 var files = await client.FilesAsync(site, group.Key, default);
                 foreach (var listing in group)
                 {

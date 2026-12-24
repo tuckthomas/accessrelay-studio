@@ -36,6 +36,7 @@ The first message takes longer, because the model has to load. Studio unloads it
 | Qwen3-TTS 1.7B | A saved one with its words | 2.7 GB | Apache-2.0 |
 | VoxCPM2 | Its own or a saved one | 3 GB | Apache-2.0 |
 | Higgs Audio v3 | Its own, or a saved one with its words | 5.1 GB | Boson Higgs TTS 3 License, research and non-commercial use only |
+| MOSS-TTS-Local v1.5 | Its own or a saved one | 7.5 GB | Apache-2.0 |
 Files and SHA-256 values are fixed in `Core/AudioModelCatalog.cs`. XTTS and Phonon need more than one file, and Studio installs them together. Models that need the separate eSpeak NG library, such as Kokoro, Piper and Kitten, don't run in Studio yet.
 
 ## Setup command
