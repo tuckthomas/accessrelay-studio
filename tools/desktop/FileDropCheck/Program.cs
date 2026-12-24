@@ -21,7 +21,7 @@ try
     nint window = app.MainWindowHandle;
     Native.MoveWindow(window, 200, 0, 1000, 720, true);
     Native.SetForegroundWindow(window);
-    await page.ClickAsync("nav button, aside button, button", "Voice");
+    await page.ClickAsync("aside button", "Voice");
     await page.ClickAsync("[role=tab]", "Your voices");
     await page.ClickAsync("button", "Create reference voice");
     await page.WaitAsync("document.querySelector('dialog[open]')?.innerText.includes('Browse files')", "the dialog");
@@ -122,7 +122,7 @@ internal sealed class Page(ClientWebSocket socket) : IDisposable
     }
 
     internal Task ClickAsync(string selector, string text) => WaitAsync(
-        $"(() => {{ const item = [...document.querySelectorAll({JsonSerializer.Serialize(selector)})].find(item => !item.disabled && item.innerText.trim().startsWith({JsonSerializer.Serialize(text)})); item?.focus(); item?.dispatchEvent(new MouseEvent('mousedown', {{ bubbles: true, button: 0 }})); item?.click(); return !!item; }})()", text);
+        $"(() => {{ const item = [...document.querySelectorAll({JsonSerializer.Serialize(selector)})].find(item => !item.disabled && [item.innerText, item.getAttribute('aria-label'), item.title].some(name => name?.trim().startsWith({JsonSerializer.Serialize(text)}))); item?.focus(); item?.dispatchEvent(new MouseEvent('mousedown', {{ bubbles: true, button: 0 }})); item?.click(); return !!item; }})()", text);
 
     internal async Task WaitAsync(string expression, string what)
     {
