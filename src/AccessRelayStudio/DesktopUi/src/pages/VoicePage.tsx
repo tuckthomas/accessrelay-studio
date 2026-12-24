@@ -21,7 +21,7 @@ export function VoicePage({ state = {}, status: liveStatus, command, openModels 
   const [tab, setTab] = useState('live');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState('');
-  const [route, setRoute] = useState({ microphoneId: state.microphoneId || '', outputId: state.outputId || '', destination: state.destination || 'virtual' });
+  const [route, setRoute] = useState({ microphoneId: state.microphoneId || '', outputId: state.outputId || '', destination: state.destination || 'xbox' });
   const live = useLiveVoiceSettings(state.settings, command, setError);
   const { settings } = live;
   const [editorOpen, setEditorOpen] = useState(false);
@@ -61,7 +61,7 @@ export function VoicePage({ state = {}, status: liveStatus, command, openModels 
   useUnsavedChanges(clipDirty || effectsNameDirty || profileNameDirty);
 
   useEffect(() => {
-    setRoute({ microphoneId: state.microphoneId || '', outputId: state.outputId || '', destination: state.destination || 'virtual' });
+    setRoute({ microphoneId: state.microphoneId || '', outputId: state.outputId || '', destination: state.destination || 'xbox' });
   }, [state.microphoneId, state.outputId, state.destination]);
 
   useEffect(() => {
@@ -191,6 +191,12 @@ export function VoicePage({ state = {}, status: liveStatus, command, openModels 
           <div className="stack-sm">
             <h3>Output destination</h3>
             <div className="voice-destinations" role="radiogroup" aria-label="Voice destination">
+              <SelectableCard role="radio" selected={route.destination === 'xbox'} className="voice-destination" disabled={routeLocked}
+                onClick={() => setRoute({ ...route, destination: 'xbox' })}>
+                <Icon name="gamepad" />
+                <span><strong>Xbox player</strong><small>Talk in games and parties on your Xbox</small></span>
+                {route.destination === 'xbox' && <Icon name="check" size={17} />}
+              </SelectableCard>
               <SelectableCard role="radio" selected={route.destination === 'headphones'} className="voice-destination" disabled={routeLocked}
                 onClick={() => setRoute({ ...route, destination: 'headphones' })}>
                 <Icon name="headphones" />
@@ -212,8 +218,12 @@ export function VoicePage({ state = {}, status: liveStatus, command, openModels 
                 {outputs.map(device => <SelectOption key={device.id} value={device.id}>{device.name}{device.isDefault ? ' · Default' : ''}</SelectOption>)}
               </Select>
             </Field>
+          ) : route.destination === 'xbox' ? (
+            <p className="field-hint">{status.xboxPlayerConnected
+              ? 'Sends your processed voice through Studio’s Xbox player. No virtual microphone is needed.'
+              : 'Connect Studio’s Xbox player in Capture. You can start voice before or after.'}</p>
           ) : (
-            <p className="field-hint">After starting, select <strong>AccessRelay Virtual Microphone</strong> in Xbox, Discord, or another Windows app.</p>
+            <p className="field-hint">After starting, select <strong>AccessRelay Virtual Microphone</strong> in Discord, the Xbox app, or another Windows app. Studio’s own Xbox player does not use it, so choose <strong>Xbox player</strong> for that.</p>
           )}
           {route.destination === 'virtual' && state.virtualMicIssue && (
             <Notice tone="warning">{state.virtualMicIssue} Check Settings for virtual-device setup.</Notice>
@@ -232,7 +242,7 @@ export function VoicePage({ state = {}, status: liveStatus, command, openModels 
                 disabled={blocked || isRecording || !route.microphoneId || (route.destination === 'headphones' && !route.outputId)}
                 onClick={() => void execute('start', async () => { await command('routeSave', route); await command('start'); })}>
                 <Icon name={route.destination === 'headphones' ? 'play' : 'mic'} size={18} />
-                {route.destination === 'headphones' ? 'Try this voice' : 'Start virtual microphone'}
+                {route.destination === 'headphones' ? 'Try this voice' : route.destination === 'xbox' ? 'Send voice to Xbox' : 'Start virtual microphone'}
               </Button>
             )}
             {route.destination === 'headphones' && (

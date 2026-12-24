@@ -32,6 +32,8 @@ internal sealed partial class DesktopVisionService
     private XboxRemoteConnection? _releasedConnection;
     private bool _playerClosedByUser;
     internal Task XboxShutdown => _playback.Shutdown;
+    // Voice reads this on an audio thread.
+    internal XboxRemoteConnection? VoiceConnection => _playback.Current is { Stopping: false } connection ? connection : null;
     internal Func<Task>? StopAllFromPlayer { private get; init; }
     internal DesktopNarration? PlayerNarration { private get; init; }
     internal Action? PreparePlayerInput { private get; init; }

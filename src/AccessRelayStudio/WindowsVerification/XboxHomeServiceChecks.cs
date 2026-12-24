@@ -363,7 +363,8 @@ internal static class XboxHomeServiceChecks
             if (path.EndsWith("/connect")) { Check(body.Contains("transfer"), "Missing console transfer token."); return Reply(); }
             if (path.EndsWith("/sdp"))
             {
-                if (method == "POST") { offers++; Check(body.Contains("offer-sdp"), "Offer not submitted."); return Reply(); }
+                if (method == "POST") { offers++; Check(body.Contains("offer-sdp"), "Offer not submitted.");
+                    Check(body.Contains("\"isMediaStreamsChatRenegotiation\":true") == (offers == 2), "Only the voice offer may open chat audio."); return Reply(); }
                 return Reply(new { exchangeResponse = """{"sdp":"answer-sdp"}""" });
             }
             if (path.EndsWith("/ice"))
@@ -395,6 +396,7 @@ internal static class XboxHomeServiceChecks
         await using (session)
         {
             Check(await session.ExchangeSdpAsync("offer-sdp", stop.Token) == "answer-sdp", "SDP exchange failed.");
+            Check(await session.ExchangeVoiceSdpAsync("voice-offer-sdp", stop.Token) == "answer-sdp", "Voice SDP exchange failed.");
             var iceTrace = new System.Collections.Concurrent.ConcurrentQueue<string>();
             var routes = await session.ExchangeIceAsync([new("candidate:local", 0, "audio0")], stop.Token, iceTrace.Enqueue);
             string[] messages = iceTrace.ToArray();
@@ -410,7 +412,7 @@ internal static class XboxHomeServiceChecks
             await session.KeepAliveAsync(stop.Token);
         }
         await session.DisposeAsync();
-        Check((tickets, offers, icePosts, keepalives, releases) == (1, 1, 2, 1, 1), "Session messages or idempotent close failed.");
+        Check((tickets, offers, icePosts, keepalives, releases) == (1, 2, 2, 1, 1), "Session messages or idempotent close failed.");
         async Task CheckFailure(object response, string hint, params string[] expected)
         {
             failedState = response;

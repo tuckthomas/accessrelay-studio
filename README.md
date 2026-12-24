@@ -36,7 +36,7 @@ These features are in the public beta, except the [newer work](#on-main-not-rele
 ### Use and change your voice
 
 - **Voice commands.** Map [spoken phrases or personal sounds](docs/voice/voice-commands.md) to a button press or script. Recognition runs on your PC.
-- **Live voice effects.** Shape [pitch, timbre, EQ, cleanup, modulation and space](docs/voice/live-voice-effects.md), or begin with a preset such as Deep, Radio or Robot. Public builds play the result in your headphones. Sending it to other apps needs the [virtual microphone](#current-limitations).
+- **Live voice effects.** Shape [pitch, timbre, EQ, cleanup, modulation and space](docs/voice/live-voice-effects.md), or begin with a preset such as Deep, Radio or Robot. Play the result in your headphones or send it to your Xbox through Studio’s player. Sending it to other apps needs the [virtual microphone](#current-limitations).
 - **AI voices.** Download [voice models](docs/voice/voice-models.md) in Studio and speak with a reference voice. [Build one from recordings](docs/voice/recorded-voices.md): Studio finds each speaker and keeps the clearest speech. Use your own voice or one you have permission to use.
 
 ### Play, capture and record
@@ -157,7 +157,8 @@ pnpm --dir src/AccessRelayStudio/DesktopUi test
 | Stop active processing | Press **F9** for **Stop All**, or use the active controls on **Dashboard**. |
 | Navigate with a switch | Configure **Settings → Switch navigation**, then press **F8** to start or stop scanning. |
 | Adjust a held input | Open **Controller → Accessibility → Sticky buttons** and select the controls to toggle. |
-| Route processed speech | Start virtual microphone output in **Voice**, then select **AccessRelay Virtual Microphone** in the receiving app. |
+| Talk through your Xbox | Choose **Xbox player** in **Voice**, then select **Send voice to Xbox**. |
+| Route processed speech to another app | Start virtual microphone output in **Voice**, then select **AccessRelay Virtual Microphone** in the receiving app. |
 | Manage the Xbox player | Open the upper-left grip and choose **…** for **Full screen** or **Show boundary boxes**. Closing the player disconnects Remote Play and leaves Studio open. |
 
 ## Gallery
@@ -198,7 +199,7 @@ docs/                               Guides by topic, indexed in docs/README.md
 
 - The desktop app targets Windows x64. The browser design preview uses sample data and cannot operate devices.
 - Direct Xbox capture can use GPU color conversion or fall back to the CPU. Model inference has its own **CPU** and **CUDA** settings. CUDA inference requires compatible dependencies and a validated model.
-- The virtual microphone needs a USB identity that public builds do not include, so they offer headphone preview only. See [virtual devices](docs/setup/virtual-devices.md#virtual-microphone-usb-identity).
+- The virtual microphone needs a USB identity that public builds do not include, so they offer headphone preview and the Xbox player only. See [virtual devices](docs/setup/virtual-devices.md#virtual-microphone-usb-identity).
 - Some publishers ban accounts for scripted or automated input, and may make no exception for accessibility. Check a game's rules before using scripts or timing assistance, especially online.
 - A fresh installation includes no game implementation. Contribute game-specific tools to [Marketplace](https://github.com/tuckthomas/accessrelay-marketplace). Studio defines the [controller pack format](docs/extensions/game-packs.md) and [plugin compatibility rules](docs/extensions/installed-game-plugins.md).
 

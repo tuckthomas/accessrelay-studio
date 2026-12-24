@@ -1,7 +1,7 @@
 # Live voice effects
 
-Voice adjustments update the running headphone preview or virtual microphone as
-the controls move. No Apply action or audio restart is needed. The interface sends
+Voice adjustments update the running voice as the controls move, for every
+destination. No Apply action or audio restart is needed. The interface sends
 the latest edit every 40 ms at most, with one request in flight; intermediate
 positions are coalesced and the final position is retained. Errors appear beside
 the controls and another edit retries. Opening Voice never starts capture.
@@ -10,6 +10,20 @@ Save voice settings stores the chain in an effects voice or attaches it to the
 selected AI reference voice. Existing reference clips and old effects profiles
 remain compatible. Live adjustment changes the current session; saving a named
 voice remains explicit. Presets, bypass and reset also update live.
+
+## Send your voice to the Xbox
+
+Choose **Xbox player** in **Voice** and select **Send voice to Xbox**. Studio sends
+the processed voice through its own Xbox player as chat audio, so it needs no virtual
+microphone. You can start Voice before or after the player connects. Studio asks the
+Xbox to open chat audio the first time you talk in a session.
+
+The page says whether the player is not connected, chat audio is still opening, the
+Xbox did not accept the voice, or the voice is being sent. The player log,
+`Diagnostics/XboxRemotePlay.log`, records the console's answer and the voice packets sent, never the audio.
+
+**Virtual microphone** is a Windows microphone for other apps, such as Discord or the
+Xbox app. Studio's own player does not read it.
 
 ## Record and play back
 
@@ -54,6 +68,10 @@ update. No third-party voice assets or model weights were added.
 - [Lyrebird](https://github.com/lyrebird-voice-changer/lyrebird) for live preset/pitch workflows; this project is archived.
 
 ## Focused verification
+
+`--xbox-voice-loopback` sends a generated tone through the real player connection to a
+second local peer that opens chat audio late. It checks the decoded tone, a pause and
+that game video and audio continue. It does not use a console.
 
 The voice page checks cover immediate changes, no Apply button, coalescing, final
 edit delivery, errors/retry, reference-voice effects, selection ordering and

@@ -11,6 +11,7 @@ internal sealed record XboxTransportStats(long Timestamp, double? RttMs, double?
     double? DecodedFps, int Width, int Height, double? JitterBufferMs, long? PacketsLost, long? FramesDropped, double? PacketLossPercent, string? RttSource)
 {
     public ulong? DecodedAudioBuffers { get; init; }
+    public long? VoicePacketsSent { get; init; }
     public ulong? RenderedFrames { get; init; }
     public ulong? RenderDroppedFrames { get; init; }
     public double? VideoMbps { get; init; }
@@ -267,7 +268,7 @@ internal sealed class XboxStatsCollector
                 if (report != 0) reports[field] = report;
             }
         double? rtt = null, jitter = null, bufferMs = null;
-        long? lost = null, dropped = null;
+        long? lost = null, dropped = null, voicePackets = null;
         double? lossPercent = null, videoMbps = null;
         IPAddress? peer = null;
         foreach (var (key, report) in reports)
@@ -284,6 +285,8 @@ internal sealed class XboxStatsCollector
                         peer = LanAddress(Text(gst_structure_get_string(candidate, "address")));
                 }
             }
+            // Voice is the only media that Studio sends.
+            if (type == "outbound-rtp") voicePackets = Math.Max(voicePackets ?? 0, (long)(Number(report, "packets-sent") ?? 0));
             if (type != "inbound-rtp") continue;
             string codecId = Text(gst_structure_get_string(report, "codec-id"));
             string mime = reports.TryGetValue(codecId, out var codec) ? Text(gst_structure_get_string(codec, "mime-type")) : "";
@@ -316,7 +319,7 @@ internal sealed class XboxStatsCollector
             var result = new XboxTransportStats(now, rtt, jitter, _paired > 0 ? _decodeMs / _paired : null,
                 _decoded / Stopwatch.GetElapsedTime(_last, now).TotalSeconds, _width, _height, bufferMs, lost, dropped, lossPercent, rttSource);
             _last = now; _paired = _decoded = 0; _decodeMs = 0;
-            return result with { Path = Clock.TakeSample(), VideoMbps = videoMbps };
+            return result with { Path = Clock.TakeSample(), VideoMbps = videoMbps, VoicePacketsSent = voicePackets };
         }
     }
 

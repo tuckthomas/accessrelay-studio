@@ -23,6 +23,9 @@ public sealed record VoiceStatus(bool IsRunning, string Message, float InputPeak
     public bool IsPlayingRecording { get; init; }
 }
 
+/// <summary>Receives processed 48 kHz mono speech on an audio thread. The lead is how early to buffer it.</summary>
+internal delegate void VoiceBlockSink(ReadOnlySpan<float> samples, int leadMilliseconds);
+
 public sealed class VoiceSession : IDisposable
 {
     private readonly object _gate = new();
@@ -172,6 +175,22 @@ public sealed class VoiceSession : IDisposable
         }
     }
 
+    /// <summary>Hands the processed voice to Studio itself instead of a Windows audio device.</summary>
+    internal async Task StartDirectAsync(string microphoneId, string outputName, VoiceBlockSink sink, VoiceSettings settings,
+        VoiceModelOption model, VoiceProfile? profile, CancellationToken cancellation)
+    {
+        var neural = await OpenModelAsync(model, profile, cancellation).ConfigureAwait(false);
+        try
+        {
+            StartStream(microphoneId, null, settings, null, outputName, neural, cancellation, sink: sink);
+        }
+        catch
+        {
+            neural?.Dispose();
+            throw;
+        }
+    }
+
     internal async Task SwitchVirtualProfileAsync(VoiceModelOption model, VoiceProfile profile, CancellationToken cancellation)
     {
         VoiceStream stream;
@@ -179,7 +198,7 @@ public sealed class VoiceSession : IDisposable
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
             stream = _stream is { HasVirtualOutput: true } current ? current
-                : throw new InvalidOperationException("Start the virtual microphone before changing its live profile.");
+                : throw new InvalidOperationException("Start voice before changing its live profile.");
         }
 
         var replacement = await OpenModelAsync(model, profile, cancellation).ConfigureAwait(false)
@@ -214,7 +233,7 @@ public sealed class VoiceSession : IDisposable
 
     private void StartStream(string microphoneId, string? outputId, VoiceSettings settings,
         VirtualMicPipe? pipe, string? virtualEndpointName, NeuralVoiceWorker? neural, CancellationToken cancellation,
-        VoiceRecording? recording = null)
+        VoiceRecording? recording = null, VoiceBlockSink? sink = null)
     {
         lock (_gate)
         {
@@ -223,7 +242,7 @@ public sealed class VoiceSession : IDisposable
 
             try
             {
-                _stream = new VoiceStream(microphoneId, outputId, settings, OnFault, pipe, virtualEndpointName, neural, recording);
+                _stream = new VoiceStream(microphoneId, outputId, settings, OnFault, pipe, virtualEndpointName, neural, recording, sink);
                 _error = null;
                 if (recording is not null)
                     _recording = null;
@@ -370,6 +389,8 @@ public sealed class VoiceSession : IDisposable
         private readonly Action<VoiceStream, string> _onFault;
         private readonly VirtualMicPipe? _virtual;
         private const int RecordingTailMilliseconds = 1000;
+        private readonly VoiceBlockSink? _sink;
+        private readonly float[] _block = new float[VoiceSignal.SampleRate / 100];
         private NeuralVoiceWorker? _neural;
         private PendingWorker? _pendingWorker;
         private WasapiCapture? _capture;
@@ -379,13 +400,14 @@ public sealed class VoiceSession : IDisposable
         private int _faulted;
 
         public VoiceStream(string microphoneId, string? outputId, VoiceSettings settings, Action<VoiceStream, string> onFault,
-            VirtualMicPipe? virtualPipe, string? virtualEndpointName, NeuralVoiceWorker? neural, VoiceRecording? recording)
+            VirtualMicPipe? virtualPipe, string? virtualEndpointName, NeuralVoiceWorker? neural, VoiceRecording? recording, VoiceBlockSink? sink)
         {
             _signal = new VoiceSignal(settings, neural is null ? 60 : VoiceSignal.ReferenceBufferMilliseconds,
-                virtualPipe is null && recording is null ? neural?.OutputPrimeMilliseconds ?? 20 : 0);
+                virtualPipe is null && recording is null && sink is null ? neural?.OutputPrimeMilliseconds ?? 20 : 0);
             _onFault = onFault;
             _virtual = virtualPipe;
             Recording = recording;
+            _sink = sink;
             _neural = neural;
             using var enumerator = new MMDeviceEnumerator();
             using var microphone = enumerator.GetDevice(microphoneId);
@@ -424,7 +446,7 @@ public sealed class VoiceSession : IDisposable
 
         public string OutputName { get; }
         public VoiceRecording? Recording { get; }
-        public bool HasVirtualOutput => _virtual is not null;
+        public bool HasVirtualOutput => _virtual is not null || _sink is not null;
         public float InputPeak => Volatile.Read(ref _neural) is null ? _signal.InputPeak : Volatile.Read(ref _inputPeak);
         public float OutputPeak => _signal.OutputPeak;
         public int BufferedMilliseconds => _signal.BufferedMilliseconds;
@@ -502,7 +524,21 @@ public sealed class VoiceSession : IDisposable
 
         private void WriteSignal(ReadOnlySpan<float> samples)
         {
-            if (Recording is not { } recording)
+            if (_sink is { } sink)
+            {
+                // Model hosts emit bursts of converted samples, so they need more room between deliveries.
+                int lead = _neural is null ? 60 : 240;
+                // Small writes keep the live queue from dropping samples when the microphone delivers a large batch.
+                while (!samples.IsEmpty)
+                {
+                    int count = Math.Min(samples.Length, _block.Length);
+                    _signal.Write(samples[..count]);
+                    samples = samples[count..];
+                    while (_signal.TryReadBlock(_block))
+                        sink(_block, lead);
+                }
+            }
+            else if (Recording is not { } recording)
                 _signal.Write(samples);
             else if (!recording.Capture(_signal, samples))
                 ReportFailure(null, $"Recording stopped at the {VoiceRecording.MaxSeconds / 60} minute limit. Select Play recording to hear it.");

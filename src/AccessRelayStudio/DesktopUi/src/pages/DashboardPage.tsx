@@ -138,7 +138,7 @@ export function DashboardPage({ state, status, command, navigate, onStopAll }: {
       : unavailable.vision || (xbox?.direct
         ? (xbox.hasSavedConsole || xbox.consoleId ? 'Ready to launch your saved Xbox console.' : 'Ready to launch Xbox Remote Play.')
         : 'Ready to start capture') },
-    { id: 'voice', label: 'Voice', icon: 'mic', detail: voice.isRecording ? 'Recording a voice test' : voice.isRunning ? (voice.destination === 'headphones' ? 'Live preview' : 'Virtual microphone')
+    { id: 'voice', label: 'Voice', icon: 'mic', detail: voice.isRecording ? 'Recording a voice test' : voice.isRunning ? (voice.destination === 'headphones' ? 'Live preview' : voice.destination === 'xbox' ? voice.message || 'Xbox player' : 'Virtual microphone')
       : commandListening ? 'Voice commands are listening' : engaged.voice ? 'Starting voice…' : unavailable.voice || (state.voice?.prepared === false ? 'Checks microphone when turned on.' : 'Voice processing is off') },
   ];
   return <div className="page-stack">

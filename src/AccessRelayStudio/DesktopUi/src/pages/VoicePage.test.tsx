@@ -72,6 +72,28 @@ describe('voice workflows', () => {
     expect(screen.queryByRole('button', { name: 'Play recording' })).toBeNull();
   });
 
+  it('sends the voice to the Xbox player and says when the player is not connected', async () => {
+    const command = vi.fn().mockResolvedValue(null);
+    const state = fixture({ destination: undefined });
+    const { rerender } = render(<VoicePage state={state} status={{ ...state.status, xboxPlayerConnected: false }} command={command} />);
+    expect(screen.getByRole('radio', { name: /Xbox player/ }).getAttribute('aria-checked')).toBe('true');
+    expect(screen.getByText(/Connect Studio’s Xbox player in Capture/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Send voice to Xbox' }));
+    await waitFor(() => expect(command.mock.calls).toEqual([
+      ['routeSave', { microphoneId: 'mic-one', outputId: 'phones-one', destination: 'xbox' }], ['start'],
+    ]));
+    const message = 'The Xbox did not accept your voice.';
+    rerender(<VoicePage state={state} status={{ ...state.status, isRunning: true, xboxPlayerConnected: true, message }} command={command} />);
+    expect(screen.queryByText(/Connect Studio’s Xbox player in Capture/)).toBeNull();
+    expect(screen.getByText(message)).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Stop voice' })).toBeTruthy();
+  });
+
+  it('says that the virtual microphone does not feed the Xbox player', () => {
+    render(<VoicePage state={fixture({ destination: 'virtual' })} status={null} command={vi.fn()} />);
+    expect(screen.getByText(/Studio’s own Xbox player does not use it/)).toBeTruthy();
+  });
+
   it('keeps a reference voice preview live when no settings are changed', async () => {
     const command = vi.fn().mockResolvedValue(null);
     const state = fixture({ models: [{ id: 'builtin', name: 'Reference model', usesReference: true }] });

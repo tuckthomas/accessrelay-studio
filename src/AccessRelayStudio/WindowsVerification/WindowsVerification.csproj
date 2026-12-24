@@ -13,6 +13,7 @@
     <None Update="Fixtures/fragmented.m4a" CopyToOutputDirectory="PreserveNewest" />
     <Compile Include="Program.cs" />
     <Compile Include="GStreamerLoopbackChecks.cs" />
+    <Compile Include="XboxVoiceLoopbackChecks.cs" />
     <Compile Include="LocalPlaybackMedia.cs" />
     <Compile Include="XboxColorConversionBenchmark.cs" />
     <Compile Include="XboxDecoderBenchmark.cs" />

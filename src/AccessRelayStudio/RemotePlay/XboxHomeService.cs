@@ -220,6 +220,14 @@ internal sealed class XboxHomeSession(XboxHomeService service, string path) : IA
         return answer.GetProperty("sdp").GetString() ?? throw new InvalidDataException("Xbox returned an empty SDP answer.");
     }
 
+    /// <summary>Opens the console's chat audio on the running session. The first exchange only reserves its track.</summary>
+    internal async Task<string> ExchangeVoiceSdpAsync(string offer, CancellationToken ct)
+    {
+        var answer = await ExchangeAsync("sdp", new { messageType = "offer", requestId = "2", sdp = offer,
+            configuration = new { isMediaStreamsChatRenegotiation = true } }, ct);
+        return answer.GetProperty("sdp").GetString() ?? throw new InvalidDataException("Xbox returned an empty voice answer.");
+    }
+
     internal async Task<XboxIce[]> ExchangeIceAsync(IReadOnlyList<XboxIce> candidates, CancellationToken ct, Action<string>? trace = null)
     {
         var exchange = Timed("Xbox ICE response", () => ExchangeAsync("ice", new { messageType = "iceCandidate", candidate = candidates }, ct));

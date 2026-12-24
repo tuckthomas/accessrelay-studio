@@ -17,3 +17,5 @@ jobs:
         run: dotnet run --project ./src/AccessRelayStudio/WindowsVerification -c Release -- --xbox-webrtc-loopback
       - name: Verify live capture with CPU color conversion selected
         run: dotnet run --no-build --project ./src/AccessRelayStudio/WindowsVerification -c Release -- --xbox-webrtc-loopback --cpu-color
+      - name: Verify processed voice reaches the other peer on a running session
+        run: dotnet run --no-build --project ./src/AccessRelayStudio/WindowsVerification -c Release -- --xbox-voice-loopback

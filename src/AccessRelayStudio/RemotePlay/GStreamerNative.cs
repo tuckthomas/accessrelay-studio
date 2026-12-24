@@ -101,6 +101,7 @@ internal static class GStreamerNative
     [DllImport(Gst)] internal static extern nint gst_bin_get_by_name(nint bin, string name);
     [DllImport(Gst)] internal static extern int gst_bin_recalculate_latency(nint bin);
     [DllImport(Gst)] internal static extern int gst_element_set_state(nint element, int state);
+    [DllImport(Gst)] internal static extern ulong gst_element_get_current_running_time(nint element);
     [DllImport(Gst)] internal static extern int gst_pad_get_direction(nint pad);
     [DllImport(Gst)] internal static extern int gst_pad_link(nint source, nint sink);
     [DllImport(Gst)] internal static extern nint gst_element_get_static_pad(nint element, string name);

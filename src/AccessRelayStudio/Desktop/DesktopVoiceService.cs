@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using AccessRelayStudio.Audio;
 using AccessRelayStudio.Core;
+using AccessRelayStudio.RemotePlay;
 using Microsoft.UI;
 using Microsoft.Windows.Storage.Pickers;
 
@@ -19,8 +20,8 @@ internal sealed partial class DesktopVoiceService : IDesktopModule
     private IReadOnlyList<VoiceProfile> _availableProfiles = [];
     private VoiceSettings _settings = new(VoicePreset.Clean, 0, 0, false);
     private string? _microphoneId, _outputId, _selectedProfileId;
-    private string _selectedModelId = "builtin", _destination = "virtual";
-    private string _message = "Choose a microphone and voice, then preview or start the virtual microphone.";
+    private string _selectedModelId = "builtin", _destination = "xbox";
+    private string _message = "Choose a microphone and voice, then choose where to send it.";
     private CancellationTokenSource? _operation;
     private string? _operationName;
     private bool _disposed;
@@ -64,13 +65,19 @@ internal sealed partial class DesktopVoiceService : IDesktopModule
 
     /// <param name="changed">Called when a background job changes the saved voices.</param>
     /// <param name="audioSources">The installed add-ons that supply audio.</param>
-    internal DesktopVoiceService(WindowId owner, Func<StudioRuntime?> runtime, Action changed, Func<IReadOnlyList<IAudioSourcePlugin>> audioSources)
+    /// <param name="xbox">The open Xbox player session, if any.</param>
+    internal DesktopVoiceService(WindowId owner, Func<StudioRuntime?> runtime, Action changed, Func<IReadOnlyList<IAudioSourcePlugin>> audioSources,
+        Func<XboxRemoteConnection?> xbox)
     {
+        _xbox = new(xbox);
         _audioSources = audioSources;
         _changed = changed;
         _runtime = runtime;
         _owner = owner;
     }
+
+    private readonly XboxVoiceRoute _xbox;
+    private bool SendsToXbox => _destination == "xbox" && _session.Status is { IsRunning: true, IsRecording: false };
 
     private bool _prepared;
     internal void Prepare()
@@ -124,6 +131,7 @@ internal sealed partial class DesktopVoiceService : IDesktopModule
     public object GetStatus()
     {
         var status = _session.Status;
+        var xbox = _xbox.State;
         if (_commandLearning is null && _commandSession is { Status.Running: false } && _runtime() is { } runtime
             && runtime.VoiceCommandStatus is { Enabled: true } output && output.Generation == _commandGeneration)
             runtime.StopVoiceCommands();
@@ -132,7 +140,9 @@ internal sealed partial class DesktopVoiceService : IDesktopModule
             commands = new { recognition = _commandSession?.Status, output = _runtime()?.VoiceCommandStatus, error = _commandLoadError },
             status.IsRunning, isStarting = _operationName is "start" or "switch",
             busy = _operation is not null, operation = _operationName,
-            message = status.Error ?? (status.IsPlayingRecording && _operation is null ? "Playing your recording." : _operation is not null || !status.IsRunning ? _message : status.Message),
+            message = status.Error ?? (status.IsPlayingRecording && _operation is null ? "Playing your recording." : _operation is not null || !status.IsRunning ? _message
+                : SendsToXbox ? XboxVoiceRoute.Describe(xbox) : status.Message),
+            xboxPlayerConnected = xbox != XboxVoiceState.NoPlayer,
             status.IsRecording, recordedMs = status.RecordedMilliseconds, status.HasRecording, recordingPlaying = status.IsPlayingRecording,
             status.Error,
             status.InputPeak, status.OutputPeak, status.BufferedMilliseconds, destination = _destination,
@@ -157,11 +167,11 @@ internal sealed partial class DesktopVoiceService : IDesktopModule
                 case "routeSave":
                     RequireStopped();
                     string microphone = args.Text("microphoneId");
-                    string destination = args.Text("destination", "virtual");
+                    string destination = args.Text("destination", "xbox");
                     string output = args.Text("outputId");
                     if (!_devices.Microphones.Any(item => item.Id == microphone))
                         throw new InvalidDataException("Choose an available microphone.");
-                    if (destination is not ("virtual" or "headphones")) throw new InvalidDataException("Choose a supported destination.");
+                    if (destination is not ("xbox" or "virtual" or "headphones")) throw new InvalidDataException("Choose a supported destination.");
                     if (destination == "headphones" && !_devices.Outputs.Any(item => item.Id == output))
                         throw new InvalidDataException("Choose your headphones or speakers.");
                     _microphoneId = microphone; _outputId = output; _destination = destination;
@@ -425,6 +435,11 @@ internal sealed partial class DesktopVoiceService : IDesktopModule
                 await _session.StartRecordingAsync(_microphoneId!, EffectiveSettings(), model, profile, token);
             else if (_destination == "headphones")
                 await _session.StartPreviewAsync(_microphoneId!, _outputId!, EffectiveSettings(), model, profile, token);
+            else if (_destination == "xbox")
+            {
+                _xbox.Begin();
+                await _session.StartDirectAsync(_microphoneId!, "Xbox player", _xbox.Send, EffectiveSettings(), model, profile, token);
+            }
             else
             {
                 // Driver setup is an explicit Settings action. Starting audio never silently installs software.

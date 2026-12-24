@@ -95,7 +95,7 @@ internal sealed partial class GStreamerPeer : IDecodedVideoTrack, IXboxInputChan
             $"{conversion} ! {caps} ! appsink name=frames max-buffers=1 drop=true sync=false async=false " +
             // Pace only the display. The queue holds what the stream buffer needs without backing up capture.
             $"video. ! queue name=displayQueue leaky=downstream max-size-buffers={video.DisplayFrames} max-size-bytes=0 max-size-time=0 ! videoconvert ! {screen} " +
-            $"rtpopusdepay name=audioInput ! {opus} ! identity name=decodedAudio signal-handoffs=false ! audioconvert ! audioresample ! volume name=playerVolume ! {audio} name=speakers sync=false";
+            $"rtpopusdepay name=audioInput ! {opus} ! identity name=decodedAudio signal-handoffs=false ! audioconvert ! audioresample ! volume name=playerVolume ! {audio} name=speakers sync=false" + VoicePipeline;
     }
 
     internal GStreamerPeer(bool present = true, Action<string>? trace = null) : this(present, trace, 0) { }
@@ -272,7 +272,8 @@ internal sealed partial class GStreamerPeer : IDecodedVideoTrack, IXboxInputChan
             if (gst_element_set_state(_pipeline, 2) == 0) throw new InvalidOperationException("GStreamer could not initialize its media devices.");
             timing?.Mark("devices");
             // WebRTC Opus uses a two-channel RTP mapping even when the source plays mono (RFC 7587).
-            AddTrack("application/x-rtp,media=audio,encoding-name=OPUS,clock-rate=48000,encoding-params=(string)2,payload=111");
+            // The voice branch already opened this track, in both directions. It stays silent until Voice sends speech.
+            PrepareVoice();
             // Keep the original payload mapping and offer the Main@5.1 stream observed
             // on Series consoles on the same transceiver. Neither forces a bitrate.
             AddTrack(H264Format(96, "42e02a") + ";" + H264Format(98, "4d0033"), requestRetransmission: true);
@@ -909,7 +910,7 @@ internal sealed partial class GStreamerPeer : IDecodedVideoTrack, IXboxInputChan
         if (_audioHandler != 0) g_signal_handler_disconnect(_decodedAudio, _audioHandler);
         if (_overrunHandler != 0) g_signal_handler_disconnect(_displayQueue, _overrunHandler);
         if (_handler != 0) g_signal_handler_disconnect(_message, _handler);
-        foreach (var obj in new[] { _renderer, _displayQueue, _colorRoutes, _videoPad, _audioPad, _before, _after, _decodedPad, _observationValve, _decodedAudio, _volume, _bus, _control, _input, _message, _sink, _peer, _pipeline })
+        foreach (var obj in new[] { _renderer, _displayQueue, _colorRoutes, _videoPad, _audioPad, _before, _after, _decodedPad, _observationValve, _decodedAudio, _volume, _voice, _bus, _control, _input, _message, _sink, _peer, _pipeline })
             if (obj != 0) gst_object_unref(obj);
     }
 }

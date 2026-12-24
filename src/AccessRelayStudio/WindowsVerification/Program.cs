@@ -117,6 +117,17 @@ if (args is ["--xbox-webrtc-loopback"] or ["--xbox-webrtc-loopback", "--cpu-colo
     catch (Exception error) { Console.Error.WriteLine(error); Environment.ExitCode = 1; }
     return;
 }
+if (args is ["--xbox-voice-loopback"])
+{
+    try
+    {
+        // A console can listen from the start or only after the second offer.
+        XboxVoiceLoopbackChecks.Run(answersBothWaysFirst: false).GetAwaiter().GetResult();
+        XboxVoiceLoopbackChecks.Run(answersBothWaysFirst: true).GetAwaiter().GetResult();
+    }
+    catch (Exception error) { Console.Error.WriteLine(error); Environment.ExitCode = 1; }
+    return;
+}
 if (args is ["--xbox-player-reconnect"] or ["--xbox-player-reconnect", "--rapid"])
 {
     try { GStreamerLoopbackChecks.CheckPlayerReconnect(rapid: args.Length == 2); }

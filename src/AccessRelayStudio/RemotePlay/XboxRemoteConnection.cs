@@ -62,6 +62,59 @@ internal sealed class XboxRemoteConnection : IXboxPlayback
     public bool ControllerAttached => Peer?.HasControllerOutput == true;
     public Task Ready => _ready.Task;
 
+    private int _voiceRequested, _voice = (int)XboxVoiceState.Connecting;
+    internal XboxVoiceState VoiceState => Stopping || Peer is null ? XboxVoiceState.NoPlayer : (XboxVoiceState)Volatile.Read(ref _voice);
+
+    internal void RetryVoice()
+    {
+        Volatile.Write(ref _voiceRequested, 0);
+        Interlocked.CompareExchange(ref _voice, (int)XboxVoiceState.Connecting, (int)XboxVoiceState.Refused);
+    }
+
+    // The first speech asks the session to open chat audio. Without Voice, no microphone audio is negotiated or sent.
+    internal void SendVoice(ReadOnlySpan<float> samples, int leadMilliseconds)
+    {
+        Volatile.Write(ref _voiceRequested, 1);
+        if (VoiceState == XboxVoiceState.Sending) Peer?.SendVoice(samples, leadMilliseconds);
+    }
+
+    // Runs on the session worker, which owns every native call on this peer.
+    private Task<string>? OfferVoice(GStreamerPeer peer, XboxHomeSession session, CancellationToken ct)
+    {
+        if (Volatile.Read(ref _voiceRequested) == 0 || Volatile.Read(ref _voice) != (int)XboxVoiceState.Connecting) return null;
+        try
+        {
+            Trace("Voice: asking the Xbox to open chat audio.");
+            return session.ExchangeVoiceSdpAsync(peer.CreateOffer(ct), ct);
+        }
+        catch (Exception e) when (!ct.IsCancellationRequested && VoiceFailure(e)) { RefuseVoice(e.GetType().Name); return null; }
+    }
+
+    private async Task AcceptVoiceAsync(GStreamerPeer peer, Task<string> exchange, CancellationToken ct)
+    {
+        try
+        {
+            string answer = await exchange;
+            peer.AcceptAnswer(answer, ct);
+            string direction = XboxVoiceRoute.AudioDirection(answer);
+            if (!XboxVoiceRoute.Accepts(direction)) { RefuseVoice("answer " + direction); return; }
+            peer.AllowVoice(true);
+            Volatile.Write(ref _voice, (int)XboxVoiceState.Sending);
+            Trace($"Voice: Xbox chat audio open, answer {direction}.");
+        }
+        catch (Exception e) when (!ct.IsCancellationRequested && VoiceFailure(e)) { RefuseVoice(e.GetType().Name); }
+    }
+
+    // Voice is optional. Its failure must never end the game stream.
+    private static bool VoiceFailure(Exception e) => e is HttpRequestException or OperationCanceledException or IOException or InvalidDataException
+        or InvalidOperationException or KeyNotFoundException or System.Text.Json.JsonException;
+
+    private void RefuseVoice(string reason)
+    {
+        Trace($"Voice: Xbox chat audio unavailable ({reason}).");
+        Volatile.Write(ref _voice, (int)XboxVoiceState.Refused);
+    }
+
     internal XboxRemoteConnection(XboxHomeService service, string console, XboxVideoTarget target, bool forceCpu)
     {
         Video = service.Video;
@@ -271,6 +324,7 @@ internal sealed class XboxRemoteConnection : IXboxPlayback
         var media = new XboxMediaProgress();
         using var keepAliveStop = CancellationTokenSource.CreateLinkedTokenSource(ct);
         Task? ping = null;
+        Task<string>? voice = null;
         bool videoStarted = false, audioStarted = false;
         (int Width, int Height) surface = default;
         try
@@ -280,6 +334,13 @@ internal sealed class XboxRemoteConnection : IXboxPlayback
                 ct.ThrowIfCancellationRequested();
                 peer.CheckTransport();
                 peer.PullFrame();
+                if (voice is null) voice = OfferVoice(peer, session, keepAliveStop.Token);
+                else if (voice.IsCompleted)
+                {
+                    var answered = voice;
+                    voice = null;
+                    await AcceptVoiceAsync(peer, answered, ct);
+                }
                 timing?.CheckFirstRender(peer);
                 if (!Volatile.Read(ref _videoStarted) && peer.Presentation().Rendered is > 0)
                 {
@@ -335,6 +396,7 @@ internal sealed class XboxRemoteConnection : IXboxPlayback
                             $"video {Value(video.Mbps)} Mbps, longest decode gap {Value(video.MaxGapMs)} ms, " +
                             $"renderer {Value(renderFps)} FPS, {overruns} display queue overruns, " +
                             $"{XboxPresentationStats.Read(peer.SwapChain)}, {stats.RenderedFrames?.ToString() ?? "unknown"} frames rendered, " +
+                            $"{stats.VoicePacketsSent?.ToString() ?? "no"} voice packets sent, " +
                             $"{stats.RenderDroppedFrames?.ToString() ?? "unknown"} dropped by player, capture conversion {stats.ColorConversion ?? "pending"}, {input}.");
                         lastReport = sample;
                     }
@@ -363,10 +425,11 @@ internal sealed class XboxRemoteConnection : IXboxPlayback
         {
             Volatile.Write(ref _livePeer, null);
             peer.Dispose();
+            // Avoid waiting on the HTTP timeout after the media transport has ended.
+            keepAliveStop.Cancel();
+            if (voice != null) await ((Task)voice).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
             if (ping != null)
             {
-                // Avoid waiting on the HTTP timeout after the media transport has ended.
-                keepAliveStop.Cancel();
                 try { await ping; }
                 catch (Exception e) when (e is OperationCanceledException or HttpRequestException) { }
             }

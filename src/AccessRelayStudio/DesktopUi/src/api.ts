@@ -105,7 +105,7 @@ export const previewState: StudioState = {
   vision: { plugins: [], selectedPluginId: '', sources: [], profiles: [], models: [], selectedProfileId: null,
     selectedSource: null, settings: {}, status: { running: false, message: 'Choose your Remote Play window to begin.', gameRecording: { available: false, current: null } } },
   voice: { devices: { microphones: [], outputs: [] }, models: [], profiles: [], selectedProfileId: null, selectedModelId: null,
-    microphoneId: '', outputId: '', destination: 'virtual', settings: { preset: 'clean', pitchSemitones: 0, gainDb: 0, muted: false },
+    microphoneId: '', outputId: '', destination: 'xbox', settings: { preset: 'clean', pitchSemitones: 0, gainDb: 0, muted: false },
     musicRemovalAvailable: false, profileDirectory: 'Local voice profile storage', clip: null,
     dataset: { detectionInstalled: false, maxMinutes: 60, referenceMs: 30_000, trainingMs: 600_000, maxTrainingMs: 1_800_000, recordings: [], pieces: null },
     training: { installed: false, minimumMs: 60_000, goalMs: 600_000, gpu: { supported: true, name: 'Example GPU', reason: null } },
