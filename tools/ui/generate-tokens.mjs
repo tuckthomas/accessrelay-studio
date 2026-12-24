@@ -127,10 +127,11 @@ outputs.push({
   ...replaceBlock('src/AccessRelayStudio/App.xaml', '<!-- BEGIN GENERATED TOKENS -->', '<!-- END GENERATED TOKENS -->', generateAppXamlBrushes()),
 });
 
-outputs.push({
-  name: 'src/AccessRelayStudio/Desktop/DesktopXboxPlayer.xaml',
-  ...replaceBlock('src/AccessRelayStudio/Desktop/DesktopXboxPlayer.xaml', '<!-- BEGIN GENERATED TOKENS -->', '<!-- END GENERATED TOKENS -->', generatePlayerBrushes()),
-});
+for (const name of ['src/AccessRelayStudio/Desktop/DesktopXboxPlayer.xaml', 'src/AccessRelayStudio/Desktop/DesktopGameNoticeWindow.xaml'])
+  outputs.push({
+    name,
+    ...replaceBlock(name, '<!-- BEGIN GENERATED TOKENS -->', '<!-- END GENERATED TOKENS -->', generatePlayerBrushes()),
+  });
 
 outputs.push({
   name: 'src/AccessRelayStudio/Vision/DiagnosticReview.html',

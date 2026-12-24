@@ -35,6 +35,7 @@ public sealed partial class DesktopPluginOverlayWindow : Window
     private VisionPlayerMenu? _currentMenu;
     private Flyout? _quickFlyout;
     private readonly Func<string, JsonElement, Task> _applyControl;
+    private readonly bool _overGame;
 
     internal DesktopPluginOverlayWindow(
         Func<string, JsonElement, Task> applyControl,
@@ -43,8 +44,10 @@ public sealed partial class DesktopPluginOverlayWindow : Window
         Func<(bool Boxes, bool Pose)> readOverlays,
         Action<bool> onRedockRequested,
         Action<PointInt32, PointInt32> onDragMoved,
-        Action<PointInt32> onDragReleased)
+        Action<PointInt32> onDragReleased,
+        bool overGame = false)
     {
+        _overGame = overGame;
         _onToggleBoxes = onToggleBoxes;
         _onTogglePose = onTogglePose;
         _readOverlays = readOverlays;
@@ -98,6 +101,15 @@ public sealed partial class DesktopPluginOverlayWindow : Window
         OverlayBoxesButton.Click += (_, _) => { _onToggleBoxes(); SyncOverlayButtons(); };
         PoseOverlayButton.Click += (_, _) => { _onTogglePose(); SyncOverlayButtons(); };
 
+        if (overGame)
+        {
+            // Another app's window has no dock to return to.
+            RedockButton.Content = "Hide";
+            AutomationProperties.SetName(RedockButton, "Hide overlays on the game window");
+            ToolTipService.SetToolTip(RedockButton, "Turn the overlays back on in Capture");
+            ToolTipService.SetToolTip(CollapsedToggle, "Click to expand or drag to move");
+        }
+
         AttachDrag(CollapsedToggle);
         AttachDrag(CollapsedQuickButton);
         AttachDrag(ExpandedIconButton);
@@ -114,6 +126,10 @@ public sealed partial class DesktopPluginOverlayWindow : Window
     }
 
     internal bool IsExpanded => _expanded;
+    internal bool IsDragging => _drag is not null;
+    internal nint Handle => _hwnd;
+    /// <summary>The user finished with the menu, or changed the quick choice without opening it.</summary>
+    internal event Action? Finished;
 
     internal void SetBusy(bool busy) => _renderer.SetBusy(busy);
 
@@ -163,7 +179,7 @@ public sealed partial class DesktopPluginOverlayWindow : Window
         if (hasQuick)
         {
             AutomationProperties.SetName(CollapsedQuickButton, $"{quickControl!.Label}: {quickSelected!.Label}");
-            ToolTipService.SetToolTip(CollapsedQuickButton, $"{quickControl.Label}: {quickSelected.Label} (click to switch or drag to move/redock)");
+            ToolTipService.SetToolTip(CollapsedQuickButton, $"{quickControl.Label}: {quickSelected.Label} (click to switch or drag to move{(_overGame ? "" : "/redock")})");
             CollapsedQuickButton.IsEnabled = quickControl.Enabled;
         }
         _renderer.RenderMenu(menu);
@@ -197,7 +213,7 @@ public sealed partial class DesktopPluginOverlayWindow : Window
             async (id, val) =>
             {
                 _renderer.ShowStatus(null);
-                try { await _applyControl(id, val); }
+                try { await _applyControl(id, val); if (!_closing && !_expanded) Finished?.Invoke(); }
                 catch (Exception ex) { _renderer.ShowStatus(ex.Message); }
             },
             f => _quickFlyout = f,
@@ -227,6 +243,7 @@ public sealed partial class DesktopPluginOverlayWindow : Window
         ExpandedCard.Visibility = expanded ? Visibility.Visible : Visibility.Collapsed;
         SyncOverlayButtons();
         UpdateWindowSize();
+        if (!expanded) Finished?.Invoke();
     }
 
     internal void PresentAt(int x, int y)

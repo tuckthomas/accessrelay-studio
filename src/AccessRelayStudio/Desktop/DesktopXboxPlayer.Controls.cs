@@ -647,16 +647,25 @@ public sealed partial class DesktopXboxPlayer
     private bool ShowsNotifications => _panel is Panel.Grip or Panel.Rail or Panel.PluginMenu;
 
     // A passive message from the add-on. It never opens a menu or captures game input.
-    internal async void ShowPluginNotice(string text)
+    // Returns false when nobody could see it here.
+    internal bool ShowPluginNotice(string text)
     {
-        if (_closing || _disconnected || !ShowsNotifications) return;
+        if (_closing || _disconnected || !ShowsNotifications || !AppWindow.IsVisible ||
+            AppWindow.Presenter is Microsoft.UI.Windowing.OverlappedPresenter { State: Microsoft.UI.Windowing.OverlappedPresenterState.Minimized })
+            return false;
         var id = ++_pluginNotice;
         PluginNotice.Show(text);
         QueueClip();
-        await Task.Delay(4000);
-        if (_closing || id != _pluginNotice) return;
-        PluginNotice.Hide();
-        QueueClip();
+        _ = HideLaterAsync();
+        return true;
+
+        async Task HideLaterAsync()
+        {
+            await Task.Delay(4000);
+            if (_closing || id != _pluginNotice) return;
+            PluginNotice.Hide();
+            QueueClip();
+        }
     }
 
     internal async void ShowNotice(string text)

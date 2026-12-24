@@ -205,6 +205,7 @@ internal sealed partial class DesktopVisionService : IDesktopModule
             return null;
         }
         if (action.StartsWith("gameRecord", StringComparison.Ordinal) || action is "diagnosticList" or "diagnosticFolder" or "diagnosticOpen") return await InvokeGameRecordingAsync(action, args);
+        if (action == "windowOverlaysSet") { SetWindowOverlays(args.Flag("enabled")); return null; }
         // Recording only observes the live session, so it never waits its turn behind another action.
         // The library never touches live view. A start waits for the game, so it must not hold up plugin selection.
         if (action == "accountLoad") return await LoadAccountAsync();
@@ -1029,6 +1030,8 @@ internal sealed partial class DesktopVisionService : IDesktopModule
         }
         catch { predictor?.Dispose(); throw; }
         if (loadModel && predictor is not null) StartFeedbackOcr(_session, runtime);
+        _capturedWindow = source?.Hwnd ?? 0;
+        ShowGameOverlay();
         _lastObservedSourceId = _selectedSourceId;
         _notice = loadModel && (predictor is not null || _settings.ModelManifestPath.Length != 0)
             ? "Preparing live analysis. Assistance stays off until you turn it on."
@@ -1640,7 +1643,7 @@ internal sealed partial class DesktopVisionService : IDesktopModule
         ShowInPlayer(message);
     }
 
-    private void ShowInPlayer(string message) => _dispatcher?.TryEnqueue(() => _xboxPlayer?.ShowPluginNotice(message));
+    private void ShowInPlayer(string message) => _dispatcher?.TryEnqueue(() => ShowPlayerNotice(message));
 
     public void Dispose()
     {
@@ -1648,6 +1651,7 @@ internal sealed partial class DesktopVisionService : IDesktopModule
         // Closing Studio is not a disconnect. The next start restores this player.
         if (!DesktopEnvironment.IsVerification && _direct && _xbox is { Stopping: false, Peer: not null }) _selection.RememberPlayer();
         _disposed = true; CancelOperation();
+        CloseGameOverlay();
         StopGameRecording();
         if (_luaController is not null) { _luaController.Output.Console = null; _luaController.Output.ConsoleSelected = null; }
         _playerClosedByUser = true;

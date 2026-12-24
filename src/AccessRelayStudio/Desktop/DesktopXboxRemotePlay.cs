@@ -112,6 +112,7 @@ internal sealed partial class DesktopVisionService
         return new
         {
             automaticPlugin = state.Connected && _plugin?.Id == _automaticPlugin?.Id ? _automaticPlugin : null,
+            windowOverlays = _windowOverlays,
             direct = state.Direct, signedIn = state.SignedIn, consoles = state.Consoles, consoleId = state.Selected,
             hasSavedConsole = _selection.HasSavedChoice,
             discovering = state.Discovering, lastDiscovery = state.LastDiscovery?.ToString("g"),
@@ -132,7 +133,7 @@ internal sealed partial class DesktopVisionService
 
     private DesktopXboxPlayer.DetectionRegions GetDetectionRegions()
     {
-        if (_disposed || !_direct || _session is not { } session) return default;
+        if (_disposed || _session is not { } session) return default;
         var status = session.Status;
         if (!status.Running || status.SourceStale || status.CaptureFailed || status.CaptureWidth <= 0 || status.CaptureHeight <= 0) return default;
         var tracked = session.Tracking;
@@ -175,7 +176,7 @@ internal sealed partial class DesktopVisionService
 
     private DesktopXboxPlayer.PoseOverlayData GetPoseOverlayData()
     {
-        if (_disposed || !_direct || _session is not { } session) return default;
+        if (_disposed || _session is not { } session) return default;
         var status = session.Status;
         if (!status.Running || status.SourceStale || status.CaptureFailed || status.CaptureWidth <= 0 || status.CaptureHeight <= 0)
             return default;
@@ -583,6 +584,7 @@ internal sealed partial class DesktopVisionService
                 _windowSelection = _selectedSourceId; _consoleMessage = "";
             }
             else { _playerClosedByUser = true; CloseDisconnectedPlayer(); await CancelDiscoveryAsync(); await DisconnectXboxAsync(); }
+            CloseGameOverlay();
             _direct = direct; InvalidateSource(direct ? "" : _windowSelection);
             _selection.RememberSource(direct);
             if (!direct) RefreshSources();

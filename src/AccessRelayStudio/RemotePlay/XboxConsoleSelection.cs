@@ -12,6 +12,7 @@ internal sealed class XboxConsoleSelection(string? directory = null)
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AccessRelayStudio", "Preferences");
     private string ConsoleFile => Path.Combine(_directory, "last-xbox-console.sha256");
     private string SourceFile => Path.Combine(_directory, "capture-source.txt");
+    private string OverlayFile => Path.Combine(_directory, "window-overlays.txt");
     private string VideoFile => Path.Combine(_directory, "xbox-video.json");
     private string ResumeFile => Path.Combine(_directory, "resume-player.txt");
     private string? _preferred, _requested;
@@ -67,6 +68,10 @@ internal sealed class XboxConsoleSelection(string? directory = null)
     }
 
     internal void RememberSource(bool direct) => Write(SourceFile, direct ? "xbox" : "window");
+
+    /// <summary>Shows Studio's overlays over a captured window, such as the Xbox app. On unless turned off.</summary>
+    internal bool WindowOverlays => Read(OverlayFile) != "off";
+    internal bool SaveWindowOverlays(bool enabled) => Write(OverlayFile, enabled ? "on" : "off");
 
     // The value names the player, so another console type can restore its own.
     internal void RememberPlayer() => Write(ResumeFile, "xbox");

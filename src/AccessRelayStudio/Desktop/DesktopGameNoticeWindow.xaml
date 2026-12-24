@@ -1,0 +1,68 @@
+<Window x:Class="AccessRelayStudio.Desktop.DesktopGameNoticeWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:local="using:AccessRelayStudio.Desktop"
+        Title="AccessRelay notification">
+    <Grid x:Name="NoticeRoot" RequestedTheme="Dark">
+        <Grid.Resources>
+            <ResourceDictionary>
+                <ResourceDictionary.ThemeDictionaries>
+                    <!-- BEGIN GENERATED TOKENS -->
+                    <ResourceDictionary x:Key="Default">
+                        <SolidColorBrush x:Key="RailBrush" Color="#141C23"/>
+                        <SolidColorBrush x:Key="OptionBrush" Color="#202A34"/>
+                        <SolidColorBrush x:Key="LeaveBrush" Color="#8F3C22"/>
+                        <SolidColorBrush x:Key="PlayerInk" Color="#EDF3F8"/>
+                        <SolidColorBrush x:Key="SubjectOutline" Color="#87DFB8"/>
+                        <SolidColorBrush x:Key="SignalOutline" Color="#F0CD80"/>
+                        <SolidColorBrush x:Key="FeedbackOutline" Color="#C4A3DF"/>
+                        <SolidColorBrush x:Key="PoseOutline" Color="#7AD4FF"/>
+                        <SolidColorBrush x:Key="PoseDefenderOutline" Color="#FFB454"/>
+                        <SolidColorBrush x:Key="PoseTeammateOutline" Color="#87DFB8"/>
+                        <SolidColorBrush x:Key="PlayerButtonHoverBrush" Color="#24FFFFFF"/>
+                        <SolidColorBrush x:Key="PlayerButtonPressedBrush" Color="#14FFFFFF"/>
+                        <SolidColorBrush x:Key="PlayerModalBackdropBrush" Color="#99080D12"/>
+                        <SolidColorBrush x:Key="PlayerActionBrush" Color="#276C55"/>
+                    </ResourceDictionary>
+<!-- END GENERATED TOKENS -->
+                    <ResourceDictionary x:Key="HighContrast">
+                        <SolidColorBrush x:Key="RailBrush" Color="{ThemeResource SystemColorWindowColor}"/>
+                        <SolidColorBrush x:Key="OptionBrush" Color="{ThemeResource SystemColorButtonFaceColor}"/>
+                        <SolidColorBrush x:Key="LeaveBrush" Color="{ThemeResource SystemColorButtonFaceColor}"/>
+                        <SolidColorBrush x:Key="PlayerInk" Color="{ThemeResource SystemColorButtonTextColor}"/>
+                        <SolidColorBrush x:Key="SubjectOutline" Color="{ThemeResource SystemColorButtonTextColor}"/>
+                        <SolidColorBrush x:Key="SignalOutline" Color="{ThemeResource SystemColorButtonTextColor}"/>
+                        <SolidColorBrush x:Key="FeedbackOutline" Color="{ThemeResource SystemColorButtonTextColor}"/>
+                        <SolidColorBrush x:Key="PoseOutline" Color="{ThemeResource SystemColorButtonTextColor}"/>
+                        <SolidColorBrush x:Key="PoseDefenderOutline" Color="{ThemeResource SystemColorButtonTextColor}"/>
+                        <SolidColorBrush x:Key="PoseTeammateOutline" Color="{ThemeResource SystemColorButtonTextColor}"/>
+                        <SolidColorBrush x:Key="PlayerButtonHoverBrush" Color="#28808080"/>
+                        <SolidColorBrush x:Key="PlayerButtonPressedBrush" Color="#40808080"/>
+                        <SolidColorBrush x:Key="PlayerModalBackdropBrush" Color="#99000000"/>
+                        <SolidColorBrush x:Key="PlayerActionBrush" Color="{ThemeResource SystemColorHighlightColor}"/>
+                    </ResourceDictionary>
+                </ResourceDictionary.ThemeDictionaries>
+                <Style x:Key="NotificationPanel" TargetType="Grid">
+                    <Setter Property="Padding" Value="14,8"/>
+                    <Setter Property="CornerRadius" Value="9"/>
+                    <Setter Property="Background" Value="{ThemeResource RailBrush}"/>
+                    <Setter Property="HorizontalAlignment" Value="Center"/>
+                </Style>
+                <Style x:Key="NotificationText" TargetType="TextBlock">
+                    <Setter Property="Foreground" Value="{ThemeResource PlayerInk}"/>
+                    <Setter Property="FontSize" Value="14"/>
+                    <Setter Property="VerticalAlignment" Value="Center"/>
+                    <Setter Property="TextWrapping" Value="Wrap"/>
+                    <Setter Property="TextAlignment" Value="Center"/>
+                    <Setter Property="AutomationProperties.LiveSetting" Value="Polite"/>
+                </Style>
+            </ResourceDictionary>
+        </Grid.Resources>
+        <Grid Background="{ThemeResource RailBrush}">
+            <local:PlayerNotification x:Name="Notice" Style="{StaticResource NotificationPanel}" VerticalAlignment="Center"
+                    IsHitTestVisible="False" Visibility="Collapsed">
+                <TextBlock Style="{StaticResource NotificationText}"/>
+            </local:PlayerNotification>
+        </Grid>
+    </Grid>
+</Window>

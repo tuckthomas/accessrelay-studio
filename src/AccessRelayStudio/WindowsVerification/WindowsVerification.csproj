@@ -22,6 +22,8 @@
     <Compile Include="XboxLibraryChecks.cs" />
     <Compile Include="PcGameScannerChecks.cs" />
     <Compile Include="../Desktop/PcGameScanner.cs" Link="Desktop/PcGameScanner.cs" />
+    <Compile Include="GameOverlayChecks.cs" />
+    <Compile Include="../Desktop/DesktopGameOverlayPlacement.cs;../Desktop/DesktopGameOutlineWindow.cs" Link="Desktop/%(Filename)%(Extension)" />
     <Compile Include="XboxDecoderSelectionChecks.cs" />
     <Compile Include="XboxStreamReadingChecks.cs" />
     <Compile Include="CaptureCadenceChecks.cs" />

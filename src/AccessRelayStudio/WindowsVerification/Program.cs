@@ -129,6 +129,8 @@ if (args is ["--xbox-decoder-buffering"]) { XboxDecoderBenchmark.Run(buffering: 
 if (args is ["--decoder-checks"]) { DirectStreamChecks.CheckDecoderBuffering(); return; }
 if (args is ["--xbox-gpu-regions"]) { XboxTextureChecks.Run(); return; }
 
+if (args is ["--game-overlay"]) { GameOverlayChecks.Run(); return; }
+
 if (args is ["--direct-stream"])
 {
     XboxDecoderSelectionChecks.Run();

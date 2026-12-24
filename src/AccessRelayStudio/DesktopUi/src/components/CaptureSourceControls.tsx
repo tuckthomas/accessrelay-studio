@@ -1,4 +1,4 @@
-import { Button, Field, Icon, MetricGrid, MetricTile, Notice, Select, SelectOption, StatusText } from '../ui';
+import { Button, Checkbox, Field, Icon, MetricGrid, MetricTile, Notice, Select, SelectOption, StatusText } from '../ui';
 
 export function CaptureSourceControls({ xbox = {}, sources, sourceId, locked, working, busy, choose, run, refresh }: {
   xbox?: any; sources: { id: string; title: string }[]; sourceId: string; locked: boolean; working: boolean; busy: string;
@@ -25,6 +25,13 @@ export function CaptureSourceControls({ xbox = {}, sources, sourceId, locked, wo
         <Icon name="refresh" size={18} />
       </Button>
     </div>
+    {!xbox.direct && sourceId && (
+      <label className="check-row" title="Shows the add-on menu, boundary boxes, pose overlay and notifications while capture is on">
+        <Checkbox checked={!!xbox.windowOverlays} disabled={busy === 'windowOverlaysSet'}
+          onChange={event => void run('windowOverlaysSet', { enabled: event.target.checked })} />
+        Show player overlays on this window
+      </label>
+    )}
     {xbox.direct && (
       <div className="row remote-play-source">
         {xbox.signedIn ? <>

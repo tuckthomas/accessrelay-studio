@@ -175,7 +175,7 @@ public sealed partial class DesktopXboxPlayer
             _pluginMenuRenderer?.RenderMenu(menu);
     }
 
-    private static bool MenusEqual(VisionPlayerMenu? a, VisionPlayerMenu? b)
+    internal static bool MenusEqual(VisionPlayerMenu? a, VisionPlayerMenu? b)
     {
         if (ReferenceEquals(a, b)) return true;
         if (a is null || b is null) return false;

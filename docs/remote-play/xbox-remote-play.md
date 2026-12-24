@@ -2,6 +2,22 @@
 
 In **Capture → Capture source**, select an open window by title or choose **Direct Xbox Remote Play** to connect to a home console. Selecting a browser window captures its active tab.
 
+## Overlays on other players
+
+You can keep playing in the Xbox app, a browser or any other window. Choose that window in
+**Capture → Capture source** and start capture. Studio then shows the same add-on menu, boundary boxes,
+pose overlay and notifications over it that its own player has. The outlines follow the window and let every
+click through to the game. If another app covers the window, it covers the overlays too.
+
+Drag the add-on button to move it. Its place is kept relative to the game window. Using the menu
+takes focus from the game, and Studio returns it when you close the menu. To turn the overlays off, choose **Hide**
+in the menu or clear **Show player overlays on this window** in Capture. They never appear in captures or recordings.
+
+Controls that belong to the stream itself, such as resolution, volume and **Xbox Guide**, stay in the app you play in.
+Opening the add-on menu with a controller works only in Studio's own player.
+
+## Capture color
+
 In **Settings → Direct Xbox Remote Play → Capture color conversion**, Automatic uses D3D12 for supported NV12 decoder surfaces after a local conversion check. Select **CPU** to convert after download. The setting takes effect on the next Xbox connection. Capture shows the conversion path selected for capture.
 
 ## Game library

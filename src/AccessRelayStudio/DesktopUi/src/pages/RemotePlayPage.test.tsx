@@ -37,6 +37,17 @@ it('chooses Xbox or an open window with the same capture source picker', async (
   await waitFor(() => expect(command).toHaveBeenCalledWith('sourceSelect', { id: 'game-window' }));
 });
 
+it('offers the player overlays for a captured window and not for the built-in player', async () => {
+  const command = vi.fn().mockResolvedValue(null);
+  const view = render(<VisionPage state={state} status={{ xbox: { windowOverlays: true } }} command={command} />);
+  const overlays = screen.getByRole('checkbox', { name: 'Show player overlays on this window' }) as HTMLInputElement;
+  expect(overlays.checked).toBe(true);
+  fireEvent.click(overlays);
+  await waitFor(() => expect(command).toHaveBeenCalledWith('windowOverlaysSet', { enabled: false }));
+  view.rerender(<VisionPage state={state} status={{ xbox: { direct: true, windowOverlays: true } }} command={command} />);
+  expect(screen.queryByRole('checkbox', { name: 'Show player overlays on this window' })).toBeNull();
+});
+
 it('keeps automatic discovery free of cancel actions and uses the host selection without reconnecting', async () => {
   const command = vi.fn().mockResolvedValue(null);
   const xbox = { direct: true, signedIn: true, discovering: true, consoles: [] };

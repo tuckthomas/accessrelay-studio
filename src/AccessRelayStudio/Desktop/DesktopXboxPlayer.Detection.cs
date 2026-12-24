@@ -1,5 +1,6 @@
 using AccessRelayStudio.Core;
 using AccessRelayStudio.RemotePlay;
+using AccessRelayStudio.Vision;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
@@ -24,27 +25,7 @@ public sealed partial class DesktopXboxPlayer
     internal Action<bool>? PoseOverlayToggled { private get; init; }
     internal Func<VisionPlayerMenu?>? ReadPluginMenu { private get; init; }
     internal Func<string, System.Text.Json.JsonElement, Task<VisionPlayerMenu?>>? ApplyPluginControl { private get; init; }
-    private readonly record struct Outline(int Left, int Top, int Right, int Bottom, int Stroke);
-    private readonly record struct BoneSegment(double X1, double Y1, double X2, double Y2, PoseTone Tone = PoseTone.Player);
-    private readonly record struct JointDot(double X, double Y, double Radius, PoseTone Tone = PoseTone.Player);
-    private enum PoseTone { Player, Defender, Teammate }
-    private static readonly (int A, int B)[] PoseBones =
-    [
-        (0, 1), (0, 2), (1, 3), (2, 4),
-        (5, 6), (5, 7), (7, 9), (6, 8), (8, 10),
-        (5, 11), (6, 12), (11, 12),
-        (11, 13), (13, 15), (12, 14), (14, 16)
-    ];
-    private static readonly (int A, int B)[] HandBones =
-    [
-        (0, 1), (1, 2), (2, 3), (3, 4),
-        (0, 5), (5, 6), (6, 7), (7, 8),
-        (0, 9), (9, 10), (10, 11), (11, 12),
-        (0, 13), (13, 14), (14, 15), (15, 16),
-        (0, 17), (17, 18), (18, 19), (19, 20),
-        (5, 9), (9, 13), (13, 17)
-    ];
-    private Outline _subjectBox, _signalBox, _feedbackBox;
+    private OverlayOutline _subjectBox, _signalBox, _feedbackBox;
     private readonly List<BoneSegment> _poseBones = [];
     private readonly List<JointDot> _poseJoints = [];
     private readonly List<Line> _poseLinePool = [];
@@ -145,10 +126,7 @@ public sealed partial class DesktopXboxPlayer
         bool rescale = dpi != _outlineScale;
         _outlineScale = dpi;
         // The video sink fits the complete source into the client area, centered.
-        double fit = regions.Width > 0 && regions.Height > 0
-            ? Math.Min((double)_videoWidth / regions.Width, (double)_videoHeight / regions.Height) : 0;
-        double width = regions.Width * fit, height = regions.Height * fit;
-        double x = (_videoWidth - width) / 2, y = (_videoHeight - height) / 2;
+        var fit = PictureFit.Center(_videoWidth, _videoHeight, regions.Width, regions.Height);
         int stroke = Math.Max(2, (int)Math.Round(2 * dpi));
         bool changed = Apply(SubjectBox, regions.Subject, ref _subjectBox);
         changed |= Apply(SignalBox, regions.Signal, ref _signalBox);
@@ -156,20 +134,9 @@ public sealed partial class DesktopXboxPlayer
         changed |= RefreshPoseOverlay(dpi);
         if (changed) QueueClip();
 
-        bool Apply(Border border, VisionCrop? region, ref Outline previous)
+        bool Apply(Border border, VisionCrop? region, ref OverlayOutline previous)
         {
-            Outline next = default;
-            if (region is { } r && fit > 0 && r.Width > 0 && r.Height > 0 &&
-                double.IsFinite(r.Left + r.Top + r.Width + r.Height))
-            {
-                // Put the stroke just outside the measured pixels, even on a thin target.
-                int left = Math.Max(0, (int)Math.Round(x + Math.Clamp(r.Left, 0, 1) * width) - stroke);
-                int top = Math.Max(0, (int)Math.Round(y + Math.Clamp(r.Top, 0, 1) * height) - stroke);
-                int right = Math.Min(_videoWidth, (int)Math.Round(x + Math.Clamp(r.Left + r.Width, 0, 1) * width) + stroke);
-                int bottom = Math.Min(_videoHeight, (int)Math.Round(y + Math.Clamp(r.Top + r.Height, 0, 1) * height) + stroke);
-                if (right - left > 2 * stroke && bottom - top > 2 * stroke)
-                    next = new(left, top, right, bottom, stroke);
-            }
+            var next = OverlayGeometry.Outline(region, fit, _videoWidth, _videoHeight, stroke);
             if (next == previous && (!rescale || next == default)) return false;
             previous = next;
             border.Visibility = VisibilityFor(next != default);
@@ -192,98 +159,8 @@ public sealed partial class DesktopXboxPlayer
         _poseJoints.Clear();
         if (_showPose && ReadPoseData?.Invoke() is { CaptureRunning: true, PoseAllowed: true, Width: > 0, Height: > 0 } data)
         {
-            double fit = Math.Min((double)_videoWidth / data.Width, (double)_videoHeight / data.Height);
-            double width = data.Width * fit, height = data.Height * fit;
-            double offsetX = (_videoWidth - width) / 2, offsetY = (_videoHeight - height) / 2;
-            const double minConfidence = 0.25;
-            double radius = 3.5;
-
-            void AddPerson(VisionKeypoint[] keypoints, PoseTone tone = PoseTone.Player)
-            {
-                if (keypoints.Length != 17) return;
-                foreach (var (a, b) in PoseBones)
-                {
-                    var pa = keypoints[a];
-                    var pb = keypoints[b];
-                    if (pa.Confidence < minConfidence || pb.Confidence < minConfidence ||
-                        !double.IsFinite(pa.X + pa.Y + pb.X + pb.Y)) continue;
-                    double x1 = (offsetX + Math.Clamp(pa.X, 0, 1) * width) / dpi;
-                    double y1 = (offsetY + Math.Clamp(pa.Y, 0, 1) * height) / dpi;
-                    double x2 = (offsetX + Math.Clamp(pb.X, 0, 1) * width) / dpi;
-                    double y2 = (offsetY + Math.Clamp(pb.Y, 0, 1) * height) / dpi;
-                    _poseBones.Add(new(x1, y1, x2, y2, tone));
-                }
-                foreach (var pt in keypoints)
-                {
-                    if (pt.Confidence < minConfidence || !double.IsFinite(pt.X + pt.Y)) continue;
-                    double cx = (offsetX + Math.Clamp(pt.X, 0, 1) * width) / dpi;
-                    double cy = (offsetY + Math.Clamp(pt.Y, 0, 1) * height) / dpi;
-                    _poseJoints.Add(new(cx, cy, radius, tone));
-                }
-            }
-
-            if (data.TrackedKeypoints is { Length: 17 } tracked) AddPerson(tracked);
-            else if (data.Scene is { } scene)
-            {
-                bool subjectKnown = scene.Any(p => p.Role == VisionSceneRole.Subject);
-                foreach (var person in scene)
-                    if (person.Relevant)
-                        AddPerson(person.Pose.Keypoints, person.Role switch
-                        {
-                            VisionSceneRole.Teammate => PoseTone.Teammate,
-                            VisionSceneRole.Opponent => PoseTone.Defender,
-                            // Near the known player, an unidentified person counts as a possible defender.
-                            VisionSceneRole.Unknown when subjectKnown => PoseTone.Defender,
-                            _ => PoseTone.Player
-                        });
-            }
-            else if (data.People is { Length: > 0 } people)
-            {
-                foreach (var person in people) AddPerson(person.Keypoints);
-            }
-
-            if (data.Hands is { Length: > 0 } hands)
-            {
-                const double handMinScore = 0.25;
-                foreach (var hand in hands)
-                {
-                    if (hand.Score < handMinScore || hand.Keypoints.Length != 21) continue;
-                    foreach (var (a, b) in HandBones)
-                    {
-                        var pa = hand.Keypoints[a];
-                        var pb = hand.Keypoints[b];
-                        if (!double.IsFinite(pa.X + pa.Y + pb.X + pb.Y)) continue;
-                        double x1 = (offsetX + Math.Clamp(pa.X, 0, 1) * width) / dpi;
-                        double y1 = (offsetY + Math.Clamp(pa.Y, 0, 1) * height) / dpi;
-                        double x2 = (offsetX + Math.Clamp(pb.X, 0, 1) * width) / dpi;
-                        double y2 = (offsetY + Math.Clamp(pb.Y, 0, 1) * height) / dpi;
-                        _poseBones.Add(new(x1, y1, x2, y2));
-                    }
-                    foreach (var pt in hand.Keypoints)
-                    {
-                        if (!double.IsFinite(pt.X + pt.Y)) continue;
-                        double cx = (offsetX + Math.Clamp(pt.X, 0, 1) * width) / dpi;
-                        double cy = (offsetY + Math.Clamp(pt.Y, 0, 1) * height) / dpi;
-                        _poseJoints.Add(new(cx, cy, 2.0));
-                    }
-                    if (hand.Ball is { Radius: > 0 } ball &&
-                        double.IsFinite(ball.CenterX + ball.CenterY + ball.Radius))
-                    {
-                        double bcx = (offsetX + Math.Clamp(ball.CenterX, 0, 1) * width) / dpi;
-                        double bcy = (offsetY + Math.Clamp(ball.CenterY, 0, 1) * height) / dpi;
-                        double br = (ball.Radius * width) / dpi;
-                        const int segs = 12;
-                        for (int s = 0; s < segs; s++)
-                        {
-                            double a1 = s * 2 * Math.PI / segs;
-                            double a2 = (s + 1) * 2 * Math.PI / segs;
-                            _poseBones.Add(new(
-                                bcx + Math.Cos(a1) * br, bcy + Math.Sin(a1) * br,
-                                bcx + Math.Cos(a2) * br, bcy + Math.Sin(a2) * br));
-                        }
-                    }
-                }
-            }
+            var fit = PictureFit.Center(_videoWidth, _videoHeight, data.Width, data.Height).Over(dpi);
+            OverlayGeometry.AddPose(fit, data.People, data.TrackedKeypoints, data.Hands, data.Scene, _poseBones, _poseJoints);
         }
 
         bool changed = previousBones.Length != _poseBones.Count || previousJoints.Length != _poseJoints.Count;
@@ -381,7 +258,7 @@ public sealed partial class DesktopXboxPlayer
         }
     }
 
-    private static void CutOutline(nint surface, Outline box)
+    private static void CutOutline(nint surface, OverlayOutline box)
     {
         if (box == default) return;
         var outer = CreateRectRgn(box.Left, box.Top, box.Right, box.Bottom);
