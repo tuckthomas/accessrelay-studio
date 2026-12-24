@@ -30,7 +30,7 @@ internal sealed record ModelSite(string Id, string Name, string Home, params str
 internal sealed partial class ModelHubClient(HttpClient http)
 {
     private static readonly ModelSite GitHub = new("github", "GitHub", "https://github.com/", "github.com", "githubusercontent.com");
-    private const int ApiLimit = 32 * 1024 * 1024, HeaderBytes = 64 * 1024, MaxChecked = 40, MaxRedirects = 5;
+    private const int ApiLimit = 32 * 1024 * 1024, HeaderBytes = 64 * 1024, MaxChecked = 120, MaxRedirects = 5;
     private static readonly TimeSpan StallLimit = TimeSpan.FromSeconds(60);
 
     internal static readonly (string Id, string HuggingFace, string ModelScope)[] Categories =
@@ -76,7 +76,7 @@ internal sealed partial class ModelHubClient(HttpClient http)
 
         // Only the folders that hold a runnable file. Some repositories list thousands of others.
         var candidates = new List<AudioModelFile>();
-        foreach (string folder in paths.Select(Folder).Distinct())
+        foreach (string folder in paths.OrderByDescending(Listed).Select(Folder).Distinct())
         {
             if (candidates.Count >= MaxChecked) { truncated = true; break; }
             string path = folder.Length == 0 ? "" : "/" + EscapePath(folder);

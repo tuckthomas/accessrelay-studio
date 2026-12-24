@@ -10,6 +10,7 @@ on:
       - 'src/AccessRelayStudio/Core/ModelSupport.cs'
       - 'src/AccessRelayStudio/Core/InstalledAudioModels.cs'
       - 'src/AccessRelayStudio/Audio/NeuralVoiceWorker.cs'
+      - 'src/AccessRelayStudio/Audio/SpeechModelVoice.cs'
       - 'src/AccessRelayStudio/WindowsVerification/VoiceModelChecks.cs'
       - 'tools/desktop/VoiceHost/**'
       - '.github/workflows/voice-models.yml'
@@ -119,4 +120,42 @@ jobs:
         with:
           name: converted-${{ matrix.model }}
           path: ${{ runner.temp }}/converted/*.wav
+          retention-days: 7
+  # Types a sentence into the smaller text to speech models, in each kind of voice they offer. XTTS also checks a model with extra files.
+  speech:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with:
+          dotnet-version: '10.0.x'
+      - name: Build the voice host and add the Vulkan loader
+        shell: pwsh
+        run: |
+          $project = './src/AccessRelayStudio/WindowsVerification/WindowsVerification.csproj'
+          dotnet build $project -c Release
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $program = Get-ChildItem ./src/AccessRelayStudio/WindowsVerification/bin/Release -Recurse -Filter WindowsVerification.exe | Select-Object -First 1
+          dotnet build ./tools/desktop/VoiceHost/AccessRelay.VoiceHost.csproj -c Release -o "$env:RUNNER_TEMP/voice-host"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Copy-Item "$env:RUNNER_TEMP/voice-host/AccessRelay.VoiceHost.exe*" $program.DirectoryName
+          "CHECK_PROGRAM=$($program.FullName)" >> $env:GITHUB_ENV
+          $folder = Join-Path $env:RUNNER_TEMP vulkan
+          $null = New-Item -ItemType Directory $folder
+          Invoke-WebRequest https://sdk.lunarg.com/sdk/download/latest/windows/vulkan-runtime-components.zip -OutFile "$folder/loader.zip"
+          Expand-Archive "$folder/loader.zip" "$folder/loader"
+          $loader = Get-ChildItem "$folder/loader" -Recurse -Filter vulkan-1.dll | Where-Object FullName -Match '\\x64\\' | Select-Object -First 1
+          Copy-Item $loader.FullName "$env:SystemRoot/System32/vulkan-1.dll"
+      - name: Speak typed text on the processor
+        shell: pwsh
+        run: |
+          & $env:CHECK_PROGRAM --speech-models "$env:RUNNER_TEMP/spoken" phonon-q8 pocket-tts-q8 moss-tts-nano-q8 xtts-v2-q8
+          exit $LASTEXITCODE
+      - name: Keep the speech for listening
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: typed-speech
+          path: ${{ runner.temp }}/spoken/*.wav
           retention-days: 7

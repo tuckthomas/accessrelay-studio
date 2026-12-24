@@ -18,13 +18,14 @@ internal static class VoiceModelChecks
         var client = new ModelHubClient(http);
         string reference = Path.Combine(output, "reference.wav"), spoken = Path.Combine(output, "spoken.wav");
         Speak(reference, 24_000, "The reference voice reads one calm sentence, so the model can learn how it sounds.");
-        Speak(spoken, VoiceSignal.SampleRate, "Pass the ball to the left wing, then set a screen near the top of the key.");
+        // Untimed models can need most of a minute per block on a processor. The short sentence still fills their whole window.
+        Speak(spoken, VoiceSignal.SampleRate, timed ? "Pass the ball to the left wing, then set a screen near the top of the key." : "Pass the ball to the left wing.");
         float[] speech = Read(spoken);
 
         foreach (string id in listings)
         {
             var listing = AudioModelCatalog.Listings.Single(item => item.Id == id);
-            await VoiceModelOption.Downloads.InstallAsync(client, new(1, listing.Id, listing.Name, listing.Family, listing.License, listing.File), (_, _, _) => { }, default);
+            await VoiceModelOption.Downloads.InstallAsync(client, listing.ToInstall(), (_, _, _) => { }, default);
             var option = VoiceModelOption.Installed().Single(item => item.Download?.Id == id);
             float[] result = await ConvertAsync(option, reference, speech);
             using (var file = new WaveFileWriter(Path.Combine(output, id + ".wav"), new WaveFormat(VoiceSignal.SampleRate, 16, 1)))
@@ -41,6 +42,42 @@ internal static class VoiceModelChecks
             if (level < 0.005 || similarity < 0.4) throw new Exception(id + " didn't return the spoken sentence.");
         }
         Console.WriteLine("PASS real voice models installed and converted speech.");
+    }
+
+    /// <summary>Installs text to speech models, then types one sentence into each, in every kind of voice it offers.</summary>
+    internal static async Task SpeakAsync(string output, string[] listings)
+    {
+        const string words = "The reference voice reads one calm sentence, so the model can learn how it sounds.";
+        Directory.CreateDirectory(output);
+        using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false }) { Timeout = Timeout.InfiniteTimeSpan };
+        var client = new ModelHubClient(http);
+        string reference = Path.Combine(output, "reference.wav");
+        Speak(reference, 16_000, words);
+        foreach (string id in listings)
+        {
+            var listing = AudioModelCatalog.Listings.Single(item => item.Id == id);
+            await VoiceModelOption.Downloads.InstallAsync(client, listing.ToInstall(), (_, _, _) => { }, default);
+            var model = SpeechModelVoice.Installed().Single(item => item.Id == id);
+            var ability = AudioModelCatalog.Family(model.Family)!.Speech!;
+            foreach (bool copy in new[] { false, true })
+            {
+                if (copy ? !ability.SavedVoices : !ability.OwnVoice) continue;
+                var clock = Stopwatch.StartNew();
+                // The runner has no GPU.
+                var start = SpeechModelVoice.HostCommand(model, copy ? reference : null, copy && ability.NeedsWords ? words : null);
+                start.ArgumentList.Add("--backend");
+                start.ArgumentList.Add("cpu");
+                using var voice = await SpeechModelVoice.OpenAsync(start, default);
+                float[] result = await voice.SayAsync("Pass the ball to the left wing, then set a screen near the top of the key.", default);
+                string name = id + (copy ? "-copied" : "-own");
+                using (var file = new WaveFileWriter(Path.Combine(output, name + ".wav"), new WaveFormat(VoiceSignal.SampleRate, 16, 1)))
+                    file.WriteSamples(result, 0, result.Length);
+                double seconds = result.Length / (double)VoiceSignal.SampleRate, level = Level(result);
+                Console.WriteLine($"{name}: {seconds:0.0} s of speech at level {level:0.000}, after {clock.Elapsed.TotalSeconds:0} s");
+                if (seconds is < 2.5 or > 12 || level < 0.005) throw new Exception(name + " didn't speak the sentence.");
+            }
+        }
+        Console.WriteLine("PASS real text to speech models installed and spoke.");
     }
 
     /// <summary>Runs the voice host without the app's time limits, because most models are slow on a processor.</summary>

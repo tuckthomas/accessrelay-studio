@@ -41,6 +41,34 @@ internal static class AudioCpp
         return copy;
     }
 
+    /// <summary>Copies a spoken result as mono, or returns null when it has no audio. Speech can be longer than a live block, and some models return stereo.</summary>
+    internal static float[]? Speech(IntPtr result, int maxSeconds, out int rate)
+    {
+        int status = audiocpp_result_audio(result, out var samples, out var frames, out rate, out int channels);
+        if (status == NotAvailable) return null;
+        Check(status);
+        ulong count = frames.ToUInt64();
+        if (count == 0) return null;
+        if (samples == IntPtr.Zero || channels is < 1 or > 8 || rate is < 8000 or > 192000 || count > (ulong)rate * (ulong)maxSeconds)
+            throw new InvalidDataException("The voice engine returned unexpected speech.");
+        var all = new float[checked((int)count * channels)];
+        Marshal.Copy(samples, all, 0, all.Length);
+        if (channels == 1) return all;
+        var mono = new float[(int)count];
+        for (int index = 0; index < all.Length; index++) mono[index / channels] += all[index] / channels;
+        return mono;
+    }
+
+    /// <summary>Whether the loaded model declares this option for a request. Some families refuse options that they don't declare.</summary>
+    internal static bool TakesOption(IntPtr model, string name)
+    {
+        ulong count = audiocpp_model_option_count(model, 0).ToUInt64();
+        for (ulong index = 0; index < count; index++)
+            if (audiocpp_model_option(model, 0, new UIntPtr(index), out var found, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero) == 0
+                && Text(found) == name) return true;
+        return false;
+    }
+
     internal static byte[] Utf8(string value) => Encoding.UTF8.GetBytes(value + "\0");
 
     private static string Text(IntPtr pointer)
@@ -85,4 +113,8 @@ internal static class AudioCpp
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern int audiocpp_stream_next_event(IntPtr session, out IntPtr streamEvent);
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern IntPtr audiocpp_event_as_result(IntPtr streamEvent);
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern void audiocpp_event_free(IntPtr streamEvent);
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern int audiocpp_model_supports(IntPtr model, byte[] task, byte[] mode);
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] private static extern UIntPtr audiocpp_model_option_count(IntPtr model, int scope);
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] private static extern int audiocpp_model_option(IntPtr model, int scope, UIntPtr index, out IntPtr name, IntPtr valueName, IntPtr description, IntPtr defaultValue, IntPtr minimum, IntPtr maximum, IntPtr required);
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern int audiocpp_request_set_text(IntPtr request, byte[] text, byte[]? language);
 }

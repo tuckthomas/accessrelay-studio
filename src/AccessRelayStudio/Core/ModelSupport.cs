@@ -37,6 +37,7 @@ internal sealed record ModelSupport(string State, string Reason)
         {
             0 when headers.Any(header => header?.AudioCpp == true) => "Its GGUF files don’t name a model family, which usually means they are parts of a larger model.",
             0 => "Its GGUF files weren’t made for audio.cpp, the engine that Studio uses.",
+            1 when AudioModelCatalog.NeedsExtras(families[0]) => $"{AudioModelCatalog.Family(families[0])!.Name} needs several files, so Studio can only install the version in its own list.",
             1 => $"Studio doesn’t support the {families[0]} model family yet.",
             _ => $"Studio doesn’t support its model families yet: {string.Join(", ", families.Take(3))}{(families.Length > 3 ? " and others" : "")}."
         });
@@ -65,7 +66,10 @@ internal sealed partial class ModelHubClient
     /// <summary>One file for each model, with likely names first. The order only saves time. The header decides.</summary>
     private static List<Probe> Representatives(IEnumerable<Probe> files) =>
         [.. files.GroupBy(file => Variant(file.Path)).Select(group => group.First())
-            .OrderByDescending(file => AudioModelCatalog.Families.Any(family => file.Path.Contains(family.Id, StringComparison.OrdinalIgnoreCase)))];
+            .OrderByDescending(file => Listed(file.Path) || AudioModelCatalog.Families.Any(family => file.Path.Replace('-', '_').Contains(family.Id, StringComparison.OrdinalIgnoreCase)))];
+
+    /// <summary>Studio's own picks go first, so that a limit never leaves them out.</summary>
+    private static bool Listed(string path) => AudioModelCatalog.Listings.Any(listing => listing.File.Path == path);
 
     private async Task<HubModel> CheckSupportAsync(ModelSite site, HubModel model, IReadOnlyCollection<string> names, IEnumerable<Probe> gguf, bool complete, CancellationToken cancellation)
     {

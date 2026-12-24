@@ -107,6 +107,7 @@ export const previewState: StudioState = {
   voice: { devices: { microphones: [], outputs: [] }, models: [], profiles: [], selectedProfileId: null, selectedModelId: null,
     microphoneId: '', outputId: '', destination: 'xbox', settings: { preset: 'clean', pitchSemitones: 0, gainDb: 0, muted: false },
     musicRemovalAvailable: false, profileDirectory: 'Local voice profile storage', clip: null,
+    speech: { models: [{ id: 'speaker', name: 'Example speaker', ownVoice: true, savedVoices: true, needsWords: false }], modelId: null, profileId: null, destination: 'headphones', maxText: 1000, transcripts: [] },
     dataset: { detectionInstalled: false, maxMinutes: 60, referenceMs: 30_000, trainingMs: 600_000, maxTrainingMs: 1_800_000, recordings: [], pieces: null },
     training: { installed: false, minimumMs: 60_000, goalMs: 600_000, gpu: { supported: true, name: 'Example GPU', reason: null } },
     status: { isRunning: false, isStarting: false, busy: false, message: 'Voice processing is off.', inputPeak: 0, outputPeak: 0, bufferedMilliseconds: 0 } },

@@ -1,0 +1,207 @@
+using System.Text.Json;
+using AccessRelayStudio.Audio;
+using AccessRelayStudio.Core;
+using Microsoft.Windows.Storage.Pickers;
+using NAudio.Wave;
+
+namespace AccessRelayStudio.Desktop;
+
+/// <summary>Speaks typed text with a downloaded model, to headphones, the Xbox chat or the virtual microphone.</summary>
+internal sealed partial class DesktopVoiceService
+{
+    // A large model holds gigabytes of video memory that the game stream may want back.
+    private static readonly TimeSpan SpeechIdle = TimeSpan.FromMinutes(5);
+    private const string SpeechFile = "speech.json";
+    private SpeechChoice? _speechChoice;
+    private SpeechModelVoice? _speechVoice;
+    private string? _speechKey;
+    private CancellationTokenSource? _speechStop, _speechIdleStop;
+    private Task _speechTask = Task.CompletedTask;
+    private volatile string _speechStage = "idle";
+    private string? _speechError;
+    private float[]? _speechAudio;
+
+    private sealed record SpeechChoice(string? ModelId, Guid? ProfileId, string Destination = "headphones");
+
+    private bool SpeechActive => _speechStop is not null;
+    /// <summary>Live voice and typed speech would talk over each other on these.</summary>
+    private bool SpeechNeedsLiveVoiceOff(string destination) => destination != "headphones" && _session.Status.IsRunning && _destination == destination;
+
+    private object SpeechState()
+    {
+        var choice = LoadSpeechChoice();
+        return new
+        {
+            models = SpeechModelVoice.Installed().Select(model =>
+            {
+                var ability = AudioModelCatalog.Family(model.Family)!.Speech!;
+                return new { model.Id, model.Name, ability.OwnVoice, ability.SavedVoices, ability.NeedsWords };
+            }),
+            choice.ModelId, choice.ProfileId, choice.Destination, maxText = SpeechModelVoice.MaxText,
+            transcripts = _availableProfiles.Where(profile => profile.ReferencePath is not null)
+                .Select(profile => new { profile.Id, text = _profiles.Transcript(profile.Id) }).Where(item => item.text.Length > 0)
+        };
+    }
+
+    private object SpeechStatus() => new { stage = _speechStage, error = _speechError, hasAudio = _speechAudio is not null,
+        durationMs = (_speechAudio?.Length ?? 0) * 1000L / VoiceSignal.SampleRate };
+
+    private async Task<object?> SpeechAsync(string action, JsonElement args)
+    {
+        switch (action)
+        {
+            case "speechSay":
+            {
+                string text = CleanSpeech(args.Text("text")), destination = SpeechDestination(args);
+                var model = SpeechModelVoice.Installed().FirstOrDefault(item => item.Id == args.Text("modelId"))
+                    ?? throw new InvalidDataException("Choose an installed text to speech model.");
+                var profile = Guid.TryParse(args.Text("profileId"), out Guid id) ? FindProfile(id) : null;
+                if (profile is { ReferencePath: null }) throw new InvalidDataException("Choose a saved voice that was made from a clip.");
+                var ability = AudioModelCatalog.Family(model.Family)!.Speech!;
+                if (profile is null && !ability.OwnVoice) throw new InvalidDataException("This model has no voice of its own. Choose one of your saved voices.");
+                if (profile is not null && !ability.SavedVoices) throw new InvalidDataException("This model speaks only in its own voice.");
+                if (TrainingActive) throw new InvalidOperationException("Training is using the graphics card. Wait for it to finish or stop it.");
+                RequireSpeechRoute(destination);
+                if (profile is not null && args.TryGetProperty("transcript", out _)) _profiles.SaveTranscript(profile.Id, args.Text("transcript"));
+                SaveSpeechChoice(new(model.Id, profile?.Id, destination));
+                string transcript = profile is null ? "" : _profiles.Transcript(profile.Id);
+                string key = string.Join('\n', model.Id, profile?.Id, transcript);
+                string? output = _outputId;
+                RunSpeech(async token =>
+                {
+                    if (_speechVoice is null || _speechVoice.Exited || _speechKey != key)
+                    {
+                        _speechStage = "loading";
+                        UnloadSpeech();
+                        _speechVoice = await SpeechModelVoice.OpenAsync(SpeechModelVoice.HostCommand(model, profile?.ReferencePath, transcript), token).ConfigureAwait(false);
+                        _speechKey = key;
+                    }
+                    _speechStage = "generating";
+                    float[] audio = await _speechVoice.SayAsync(text, token).ConfigureAwait(false);
+                    _speechAudio = audio;
+                    await PlaySpeechAsync(audio, destination, output, token).ConfigureAwait(false);
+                });
+                return null;
+            }
+            case "speechReplay":
+            {
+                float[] audio = _speechAudio ?? throw new InvalidOperationException("Speak a message first.");
+                string destination = SpeechDestination(args);
+                RequireSpeechRoute(destination);
+                string? output = _outputId;
+                RunSpeech(token => PlaySpeechAsync(audio, destination, output, token));
+                return null;
+            }
+            case "speechStop": StopSpeech(); return null;
+            case "speechSave":
+            {
+                float[] audio = _speechAudio ?? throw new InvalidOperationException("Speak a message first.");
+                var picker = new FileSavePicker(_owner) { SuggestedStartLocation = PickerLocationId.MusicLibrary, SuggestedFileName = "AccessRelay speech" };
+                picker.FileTypeChoices.Add("WAV audio", [".wav"]);
+                if (await picker.PickSaveFileAsync() is not { } file) return null;
+                await Task.Run(() =>
+                {
+                    using var writer = new WaveFileWriter(file.Path, new WaveFormat(VoiceSignal.SampleRate, 16, 1));
+                    writer.WriteSamples(audio, 0, audio.Length);
+                });
+                return null;
+            }
+            default: throw new InvalidOperationException("This voice command is not supported.");
+        }
+    }
+
+    private static string CleanSpeech(string text)
+    {
+        text = string.Join(' ', text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+        if (text.Length == 0) throw new InvalidDataException("Type something to say.");
+        if (text.Length > SpeechModelVoice.MaxText) throw new InvalidDataException($"Use {SpeechModelVoice.MaxText} characters or fewer at a time.");
+        return text;
+    }
+
+    private static string SpeechDestination(JsonElement args) => args.Text("destination") is "xbox" or "virtual" or "headphones"
+        ? args.Text("destination") : throw new InvalidDataException("Choose where to send the speech.");
+
+    private void RequireSpeechRoute(string destination)
+    {
+        if (SpeechNeedsLiveVoiceOff(destination)) throw new InvalidOperationException("Stop live voice first. It is using the same destination.");
+        if (destination == "headphones" && !_devices.Outputs.Any(item => item.Id == _outputId)) throw new InvalidDataException("No headphones or speakers were found.");
+        if (destination == "xbox" && _xbox.State == RemotePlay.XboxVoiceState.NoPlayer) throw new InvalidOperationException("Connect Studio’s Xbox player in Capture first.");
+        if (destination == "virtual" && VirtualMicPipe.SetupIssue is { } issue) throw new InvalidOperationException(issue);
+    }
+
+    private async Task PlaySpeechAsync(float[] audio, string destination, string? output, CancellationToken token)
+    {
+        _speechStage = "speaking";
+        if (SpeechNeedsLiveVoiceOff(destination)) throw new InvalidOperationException("Live voice started, so the message was not sent.");
+        await (destination switch
+        {
+            "xbox" => SpeechPlayback.SendToXboxAsync(audio, _xbox, token),
+            "virtual" => SpeechPlayback.SendToVirtualMicAsync(audio, token),
+            _ => SpeechPlayback.PlayAsync(audio, output!, token)
+        }).ConfigureAwait(false);
+    }
+
+    private async void RunSpeech(Func<CancellationToken, Task> work)
+    {
+        if (SpeechActive) throw new InvalidOperationException("Wait for the current message to finish, or stop it.");
+        using var stop = new CancellationTokenSource();
+        _speechStop = stop; _speechError = null; _speechStage = "loading";
+        _speechIdleStop?.Cancel();
+        try
+        {
+            var task = Task.Run(() => work(stop.Token));
+            _speechTask = task;
+            await task;
+        }
+        catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+        catch (Exception error) { _speechError = error.Message; }
+        finally { _speechStop = null; _speechStage = "idle"; }
+        if (_disposed) { UnloadSpeech(); return; }
+        using var idle = new CancellationTokenSource();
+        _speechIdleStop = idle;
+        try { await Task.Delay(SpeechIdle, idle.Token); if (!SpeechActive) UnloadSpeech(); }
+        catch (OperationCanceledException) { }
+        finally { if (ReferenceEquals(_speechIdleStop, idle)) _speechIdleStop = null; }
+    }
+
+    private void StopSpeech() => _speechStop?.Cancel();
+
+    private void UnloadSpeech()
+    {
+        _speechKey = null;
+        Interlocked.Exchange(ref _speechVoice, null)?.Dispose();
+    }
+
+    /// <summary>Unloads an idle text to speech model, so that its file or the graphics card is free. Returns whether Voice still uses a model.</summary>
+    internal bool HoldsModels()
+    {
+        if (!SpeechActive) UnloadSpeech();
+        return SpeechActive || BusyForUpdates;
+    }
+
+    private SpeechChoice LoadSpeechChoice()
+    {
+        if (_speechChoice is not null) return _speechChoice;
+        try
+        {
+            var file = new FileInfo(Path.Combine(_profiles.DirectoryPath, SpeechFile));
+            if (file is { Exists: true, Length: <= 4096 })
+                _speechChoice = JsonSerializer.Deserialize<SpeechChoice>(File.ReadAllBytes(file.FullName), JsonSerializerOptions.Web);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException) { }
+        return _speechChoice ??= new(null, null);
+    }
+
+    private void SaveSpeechChoice(SpeechChoice choice)
+    {
+        if (choice == _speechChoice) return;
+        _speechChoice = choice;
+        // Remembering the choice is a convenience. It must not stop the message.
+        try
+        {
+            Directory.CreateDirectory(_profiles.DirectoryPath);
+            File.WriteAllBytes(Path.Combine(_profiles.DirectoryPath, SpeechFile), JsonSerializer.SerializeToUtf8Bytes(choice, JsonSerializerOptions.Web));
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+    }
+}

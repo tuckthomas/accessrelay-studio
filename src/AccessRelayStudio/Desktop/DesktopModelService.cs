@@ -108,7 +108,7 @@ internal sealed class DesktopModelService(Func<bool> voiceBusy, Action changed, 
             bool script = ScriptInstalled(listing);
             var download = downloaded.FirstOrDefault(model => model.Id == listing.Id);
             bool installed = script || (listing.Family == AudioModelCatalog.MusicRemoval ? File.Exists(MusicRemovalPath) : download is not null);
-            return Item(new(1, listing.Id, listing.Name, listing.Family, listing.License, download?.File ?? listing.File), listing.Summary, installed, removable: installed && !script, pc);
+            return Item(listing.ToInstall() with { File = download?.File ?? listing.File }, listing.Summary, installed, removable: installed && !script, pc);
         });
         var community = downloaded.Where(model => AudioModelCatalog.Listings.All(listing => listing.Id != model.Id))
             .Select(model => Item(model, $"Added from {ModelSite.All.FirstOrDefault(site => site.Id == model.File.Site)?.Name ?? "another site"}. AccessRelay hasn’t checked this upload.", installed: true, removable: true, pc));
@@ -132,9 +132,9 @@ internal sealed class DesktopModelService(Func<bool> voiceBusy, Action changed, 
         var family = AudioModelCatalog.Family(model.Family)!;
         return new
         {
-            model.Id, model.Name, summary, purpose = family.Purpose, model.License, model.File.Site, model.File.Repository, file = model.File.Path, model.File.Bytes,
+            model.Id, model.Name, summary, purpose = family.Purpose, model.License, model.File.Site, model.File.Repository, file = model.File.Path, bytes = model.TotalBytes,
             installed, removable, testable = installed && family.Purpose == AudioModelCatalog.LiveVoice,
-            fit = ModelHardware.Rate(family, model.File.Bytes, _installed.HasEngine, installed, pc), speed = _speeds.GetValueOrDefault(model.Id)
+            fit = ModelHardware.Rate(family, model.TotalBytes, _installed.HasEngine, installed, pc), speed = _speeds.GetValueOrDefault(model.Id)
         };
     }
 
@@ -202,14 +202,14 @@ internal sealed class DesktopModelService(Func<bool> voiceBusy, Action changed, 
                 // The same file as a built-in listing keeps that listing's name and id.
                 var listing = AudioModelCatalog.Listings.FirstOrDefault(entry => entry.File.Sha256 == item.File.Sha256);
                 var model = new InstalledAudioModel(1, listing?.Id ?? InstalledAudioModels.IdFor(item.File),
-                    listing?.Name ?? Path.GetFileNameWithoutExtension(item.File.Name), item.Family, listing?.License ?? found.Model.License, item.File);
+                    listing?.Name ?? Path.GetFileNameWithoutExtension(item.File.Name), item.Family, listing?.License ?? found.Model.License, item.File, listing?.Extras);
                 _offered[(site.Id, model.Id)] = model;
                 bool has = installed.Any(entry => entry.Id == model.Id) || listing is not null && ScriptInstalled(listing)
                     || model.Family == AudioModelCatalog.MusicRemoval && File.Exists(MusicRemovalPath);
                 return new
                 {
-                    model.Id, model.Name, file = item.File.Path, item.File.Bytes, installed = has,
-                    fit = ModelHardware.Rate(AudioModelCatalog.Family(model.Family)!, item.File.Bytes, _installed.HasEngine, has, pc)
+                    model.Id, model.Name, file = item.File.Path, bytes = model.TotalBytes, installed = has,
+                    fit = ModelHardware.Rate(AudioModelCatalog.Family(model.Family)!, model.TotalBytes, _installed.HasEngine, has, pc)
                 };
             }).ToArray()
         };
@@ -221,16 +221,16 @@ internal sealed class DesktopModelService(Func<bool> voiceBusy, Action changed, 
         if (Package(id) is { } package) { StartPackage(package); return; }
         var listing = AudioModelCatalog.Listings.FirstOrDefault(entry => entry.Id == id);
         // A site means the file was chosen from that site's own list, even when Studio also lists the same file.
-        var model = site.Length == 0 && listing is not null ? new(1, listing.Id, listing.Name, listing.Family, listing.License, listing.File)
+        var model = site.Length == 0 && listing is not null ? listing.ToInstall()
             : _offered.GetValueOrDefault((site, id)) ?? throw new InvalidDataException("Open the model’s files again, then choose Install.");
         bool music = model.Family == AudioModelCatalog.MusicRemoval;
         if (music ? File.Exists(MusicRemovalPath) : _installed.Read().Any(entry => entry.Id == id) || listing is not null && ScriptInstalled(listing))
             throw new InvalidOperationException("This model is already installed.");
         var pc = _hardware = ReadHardware();
         _hardwareAt = DateTime.UtcNow;
-        if (ModelHardware.Rate(AudioModelCatalog.Family(model.Family)!, model.File.Bytes, _installed.HasEngine, installed: false, pc) is { Level: "no" } fit)
+        if (ModelHardware.Rate(AudioModelCatalog.Family(model.Family)!, model.TotalBytes, _installed.HasEngine, installed: false, pc) is { Level: "no" } fit)
             throw new InvalidOperationException(fit.Reason);
-        Start(new(id, model.Name, "model") { Total = model.File.Bytes }, (job, token) =>
+        Start(new(id, model.Name, "model") { Total = model.TotalBytes }, (job, token) =>
             music ? _installed.InstallFileAsync(Client, model.File, MusicRemovalPath, job.Report, token)
                 : _installed.InstallAsync(Client, model, job.Report, token), changed);
     }
