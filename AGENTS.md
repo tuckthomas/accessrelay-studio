@@ -1,6 +1,7 @@
 # AccessRelay Studio — Agent Guide
 
 - **Local Studio builds** must include the complete current working tree, including committed code, staged and unstaged edits, and new source files. This includes work from other sessions. After the last edit run `./scripts/Publish-Beta.ps1 -Local` from the enrolled checkout. Never substitute a clean checkout, a selected patch, or an older installed UI for the working tree.
+- **No legacy backward-compatibility shims:** The user is the sole active user; do not add backward-compatibility shims, deprecated format aliases, or version-migration fallbacks for old Studio/add-on releases. Only preserve the user's current local profiles and settings.
 - **Check delivery** with `./scripts/Publish-Beta.ps1 -VerifyLocal` before reporting completion. If a concurrent edit invalidates the build, rebuild from the updated files. Leave enrollment and both shortcuts intact. CI, playback fixtures and alternate output folders cannot stand in for local delivery.
 - **Local delivery** targets the beta used by the existing desktop and taskbar shortcuts. Preserve local profiles, installed add-ons, runtime updates, and the Local channel. Verify the active install matches the fresh publish, including the UI entry point and referenced assets. Check the visible result after reopening Studio. A separate test build alone does not complete a local update.
 - **UI architecture & guardrails:** Read `src/AccessRelayStudio/DesktopUi/AGENTS.md` before changing any UI, CSS, XAML, or viewer/diagnostic HTML file.

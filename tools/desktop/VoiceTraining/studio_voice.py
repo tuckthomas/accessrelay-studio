@@ -86,7 +86,8 @@ def cut_speech(audio):
     from train.dataset.slicer2 import Slicer
 
     # A plain high-pass filter against rumble.
-    audio = signal.lfilter(*signal.butter(N=5, Wn=48, btype="high", fs=RATE), audio)
+    b, a = signal.butter(N=5, Wn=48, btype="high", fs=RATE, output="ba")
+    audio = signal.lfilter(b, a, audio)
     slicer = Slicer(sr=RATE, threshold=-42, min_length=1500, min_interval=400, hop_size=15, max_sil_kept=500)
     length, step, longest = int(3.7 * RATE), int(3.4 * RATE), 4 * RATE
     pieces = []
@@ -303,7 +304,6 @@ class LiveVoice:
     def __init__(self, folder):
         import numpy as np
         import torch
-        from torchaudio.transforms import Resample
         from infer.hubert import load_hubert_model
         from infer.module.models import SynthesizerTrnMs768NSFsid
 
@@ -324,7 +324,13 @@ class LiveVoice:
         self.sounds = self.sounds.to(dtype)
         self.sound_model = load_hubert_model(self.device, self.half)
         self.pitch_model = load_pitch_model(self.device, self.half)
-        self.resample = Resample(RATE, 16000).to(self.device)
+        lowpass_filter_width, rolloff = 6, 0.99
+        self.resample_padding = math.ceil(lowpass_filter_width * 3 / rolloff)
+        t = torch.arange(-self.resample_padding, self.resample_padding + 1, dtype=torch.float32) / 3.0 * rolloff
+        window = torch.cos(t * math.pi / (2.0 * lowpass_filter_width)).square()
+        window = torch.where(t.abs() <= lowpass_filter_width, window, torch.zeros_like(window))
+        kernel = torch.sinc(t) * window
+        self.resample_kernel = (kernel / kernel.sum()).view(1, 1, -1).to(self.device)
         total = self.EXTRA + self.CROSSFADE + self.SEARCH + BLOCK
         zeros = lambda count, kind=torch.float32: torch.zeros(count, device=self.device, dtype=kind)
         self.input, self.speech = zeros(total), zeros(total // 3)
@@ -385,7 +391,9 @@ class LiveVoice:
             self.input[:-BLOCK] = self.input[BLOCK:].clone()
             self.input[-BLOCK:] = torch.from_numpy(block).to(self.device)
             self.speech[: -BLOCK // 3] = self.speech[BLOCK // 3 :].clone()
-            self.speech[-BLOCK // 3 :] = self.resample(self.input[-BLOCK - 2 * HOP :])[-BLOCK // 3 :]
+            self.speech[-BLOCK // 3 :] = F.conv1d(
+                self.input[-BLOCK - 2 * HOP :].view(1, 1, -1), self.resample_kernel, stride=3, padding=self.resample_padding
+            ).view(-1)[-BLOCK // 3 :]
             head, count = self.EXTRA // HOP, len(self.speech) // 160
             source = self.speech.half() if self.half else self.speech
             sound = extract_hubert_features(self.sound_model, source.view(1, -1), "v2")
@@ -439,7 +447,7 @@ def check(args):
     import faulthandler
     # The first start is slow while Windows scans the new files, but it must end.
     faulthandler.dump_traceback_later(600, exit=True)
-    import librosa, scipy, soundfile, torchaudio, transformers  # noqa: F401, E401
+    import librosa, scipy, soundfile, transformers  # noqa: F401, E401
     import torch
     from infer.module import models  # noqa: F401
 

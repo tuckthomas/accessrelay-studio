@@ -22,7 +22,7 @@ internal sealed class VoiceTraining
     // Cards sold as 6 GB report a little less.
     internal const long MinimumGpuMegabytes = 5500;
     // Change this when a pinned file or package changes, so that existing setups are updated.
-    private const string SetupVersion = "rvc-81eed5e-cu118-1";
+    private const string SetupVersion = "rvc-81eed5e-cu126-1";
     private const string PythonVersion = "3.12.13";
     private const string Rvc = "https://raw.githubusercontent.com/RVC-Project/Retrieval-based-Voice-Conversion-WebUI/81eed5e8f68b6bed1789f682fe78cdd324495afc/";
     private const string Weights = "https://huggingface.co/lj1995/VoiceConversionWebUI/resolve/e6d0c1a17da07c33557852f9dfa2bd44cc75737d/";
