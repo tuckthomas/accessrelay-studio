@@ -162,15 +162,19 @@ pnpm --dir src/AccessRelayStudio/DesktopUi test
 
 ## Gallery
 
-These are Studio’s desktop previews with sample profiles, devices, and resource readings. Select a screenshot to see it at full size.
+These are Studio’s desktop previews with sample profiles, devices, games, and resource readings. They show the current code on main, so some controls are newer than the public release. Select a screenshot to see it at full size.
 
 | Dashboard | Voice commands |
 | --- | --- |
-| [![Dark dashboard with controller, capture, and voice controls above resource usage charts](docs/images/dashboard.png)](docs/images/dashboard.png) | [![Voice command settings with sample phrases mapped to gamepad buttons](docs/images/voice-commands.png)](docs/images/voice-commands.png) |
+| [![Dark dashboard with Library, Plugins and Marketplace in the sidebar, and controller, capture and voice controls above resource usage charts](docs/images/dashboard.png)](docs/images/dashboard.png) | [![Voice command settings with sample phrases mapped to gamepad buttons](docs/images/voice-commands.png)](docs/images/voice-commands.png) |
 
 | Button mapping | Controller accessibility |
 | --- | --- |
 | [![Controller diagram and mapping options for the large right paddle](docs/images/button-mapping.png)](docs/images/button-mapping.png) | [![Sticky button switches grouped by D-pad, face buttons, triggers, and sticks](docs/images/sticky-buttons.png)](docs/images/sticky-buttons.png) |
+
+| Live voice | Game library |
+| --- | --- |
+| [![Live voice page with microphone and output choices above preset, pitch and timbre controls](docs/images/live-voice.png)](docs/images/live-voice.png) | [![Library page with sample Xbox and PC games, each with a Play button](docs/images/library.png)](docs/images/library.png) |
 
 ## Repository layout
 
