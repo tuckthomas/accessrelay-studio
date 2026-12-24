@@ -10,7 +10,7 @@ namespace AccessRelayStudio.Core;
 
 /// <summary>What a model website says about one upload. Everything here was written by other people, so show it as plain text.</summary>
 /// <param name="Description">The first real paragraph of the publisher's own description, or a line made from its tags.</param>
-internal sealed record ModelDetails(string Id, string? Description, ModelScan Scan);
+internal sealed record ModelDetails(string Id, string? Description, ModelScan Scan, DateOnly? Created = null);
 
 /// <param name="State">"done", "unfinished", "none" when the site gives no result, or "failed" when Studio couldn't ask. Only "done" without issues means that nothing was found.</param>
 internal sealed record ModelScan(string State, ModelScanIssue[] Issues)
@@ -37,7 +37,7 @@ internal sealed partial class ModelHubClient
                 && tasks[0].ValueKind == JsonValueKind.String ? tasks[0].GetString()! : "";
             string card = Text(data, "readme");
             return new(repository, ModelCard.Describe(Text(data, "description")) ?? ModelCard.Describe(card.Length > CardBytes ? card[..CardBytes] : card)
-                ?? ModelCard.FromTags(task, null), ModelScan.None);
+                ?? ModelCard.FromTags(task, null), ModelScan.None, Day(data, "created_at"));
         }
 
         using var info = await ReadJsonAsync(site, $"{site.Home}api/models/{repository}?securityStatus=true", cancellation).ConfigureAwait(false);
@@ -48,7 +48,7 @@ internal sealed partial class ModelHubClient
             try { description = ModelCard.Describe(await ReadCardAsync(site, $"{site.Home}{repository}/resolve/{Text(info.RootElement, "sha")}/README.md", cancellation).ConfigureAwait(false)); }
             catch (Exception error) when (!cancellation.IsCancellationRequested && (error is HttpRequestException or InvalidDataException or IOException or OperationCanceledException)) { }
         }
-        return new(repository, description ?? ModelCard.FromTags(Text(info.RootElement, "pipeline_tag"), BaseModel(info.RootElement)), ReadScan(info.RootElement));
+        return new(repository, description ?? ModelCard.FromTags(Text(info.RootElement, "pipeline_tag"), BaseModel(info.RootElement)), ReadScan(info.RootElement), Created(info.RootElement));
     }
 
     private async Task<string> ReadCardAsync(ModelSite site, string url, CancellationToken cancellation)

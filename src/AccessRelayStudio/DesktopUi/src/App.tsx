@@ -131,9 +131,10 @@ export function App() {
     preloadPage(next);
     if (hasUnsavedChanges()) setPendingPage({ page: next }); else setPage(next);
   }, [page]);
-  const [marketplaceCategory, setMarketplaceCategory] = useState<'all' | 'voice-models' | 'theme'>('all');
+  const [marketplaceCategory, setMarketplaceCategory] = useState<'all' | 'voice-models' | 'speech-models' | 'theme'>('all');
   const openThemes = () => { setMarketplaceCategory('theme'); navigate('marketplace'); };
   const openModels = () => { setMarketplaceCategory('voice-models'); navigate('marketplace'); };
+  const openSpeechModels = () => { setMarketplaceCategory('speech-models'); navigate('marketplace'); };
   useEffect(() => { if (page !== 'marketplace') setMarketplaceCategory('all'); }, [page]);
   useEffect(() => {
     if (page !== 'gameAddon') setLastMainPage(page);
@@ -470,7 +471,7 @@ export function App() {
           <VisionPage state={state.vision || {}} status={visionStatus} command={visionCommand} mode="training" captureWindow={captureWindow} openMarketplace={() => navigate('marketplace')} />
           <Disclosure title="Assistant offline workflows"><TrainingJobsPanel initial={state.settings?.assistant} command={appCommand} /></Disclosure>
         </div>}
-        {page === 'voice' && <VoicePage state={state.voice || {}} status={voiceStatus} command={voiceCommand} openModels={openModels} />}
+        {page === 'voice' && <VoicePage state={state.voice || {}} status={voiceStatus} command={voiceCommand} openModels={openModels} openSpeechModels={openSpeechModels} />}
         {page === 'library' && <LibraryPage key={String(account?.signedIn)} command={visionCommand} pcCommand={pcLibraryCommand} openCapture={() => navigate('vision')} />}
         {page === 'plugins' && <PluginsPage
           marketplace={state.marketplace || {}}

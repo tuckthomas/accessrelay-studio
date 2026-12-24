@@ -8,7 +8,8 @@ using System.Text.RegularExpressions;
 
 namespace AccessRelayStudio.Core;
 
-internal sealed record HubModel(string Id, string Revision, long Downloads, long Likes, string License, string? Task, bool Gated, ModelSupport Support);
+/// <param name="Created">The day the upload's page was created, which can be later than the model's release.</param>
+internal sealed record HubModel(string Id, string Revision, long Downloads, long Likes, string License, string? Task, bool Gated, ModelSupport Support, DateOnly? Created = null, DateOnly? Updated = null);
 internal sealed record HubFile(AudioModelFile File, string Family);
 internal sealed record HubFiles(HubModel Model, HubFile[] Files, bool Truncated);
 
@@ -40,20 +41,26 @@ internal sealed partial class ModelHubClient(HttpClient http)
         ("cleanup", "pipeline_tag=audio-to-audio", "filter.task=acoustic-noise-suppression")
     ];
 
+    internal static readonly (string Id, string HuggingFace, string? ModelScope)[] Sorts =
+        [("downloads", "downloads", "downloads"), ("newest", "createdAt", null), ("updated", "lastModified", "last_modified")];
+
     [GeneratedRegex(@"\A[A-Za-z0-9][A-Za-z0-9._-]{0,95}/[A-Za-z0-9._-]{1,96}\z")] private static partial Regex RepositoryName();
     [GeneratedRegex(@"\A[0-9a-f]{40}\z")] private static partial Regex Commit();
     [GeneratedRegex(@"\A[0-9a-f]{64}\z")] private static partial Regex Digest();
 
     internal static bool ValidRepository(string id) => RepositoryName().IsMatch(id) && !id.Contains("..", StringComparison.Ordinal);
 
-    internal async Task<HubModel[]> SearchAsync(ModelSite site, string category, string text, int limit, CancellationToken cancellation)
+    internal async Task<HubModel[]> SearchAsync(ModelSite site, string category, string text, int limit, CancellationToken cancellation, string sort = "downloads")
     {
         var filters = Categories.FirstOrDefault(item => item.Id == category);
         if (filters.Id is null) throw new InvalidDataException("Choose a model category.");
         text = text.Trim();
         if (text.Length > 100) throw new InvalidDataException("Search with 100 characters or fewer.");
-        if (site == ModelSite.ModelScope) return await SearchModelScopeAsync(filters.ModelScope, text, limit, cancellation).ConfigureAwait(false);
-        string url = $"{site.Home}api/models?{filters.HuggingFace}&sort=downloads&direction=-1&full=true&limit={Math.Clamp(limit, 1, 96)}"
+        // ModelScope can't sort by the day an upload was created.
+        string order = Sorts.FirstOrDefault(item => item.Id == sort) is { Id: not null } known && (site == ModelSite.ModelScope ? known.ModelScope : known.HuggingFace) is { } name
+            ? name : throw new InvalidDataException("Choose a listed order.");
+        if (site == ModelSite.ModelScope) return await SearchModelScopeAsync(filters.ModelScope, text, limit, order, cancellation).ConfigureAwait(false);
+        string url = $"{site.Home}api/models?{filters.HuggingFace}&sort={order}&direction=-1&full=true&limit={Math.Clamp(limit, 1, 96)}"
             + (text.Length == 0 ? "" : "&search=" + Uri.EscapeDataString(text));
         using var json = await ReadJsonAsync(site, url, cancellation).ConfigureAwait(false);
         if (json.RootElement.ValueKind != JsonValueKind.Array) throw new InvalidDataException("Hugging Face returned an unexpected answer.");
@@ -265,8 +272,14 @@ internal sealed partial class ModelHubClient(HttpClient http)
         bool gated = item.TryGetProperty("gated", out var gate) && gate.ValueKind is JsonValueKind.String or JsonValueKind.True;
         string task = Text(item, "pipeline_tag");
         return new(id, revision, Number(item, "downloads"), Number(item, "likes"), license.Length > 60 ? license[..60] : license,
-            task.Length is > 0 and <= 60 ? task : null, gated, ModelSupport.Unknown);
+            task.Length is > 0 and <= 60 ? task : null, gated, ModelSupport.Unknown,
+            Created(item), Day(item, "lastModified"));
     }
+
+    /// <summary>Hugging Face gives every page made before March 2022 the same date, which says nothing.</summary>
+    private static DateOnly? Created(JsonElement item) => Text(item, "createdAt").StartsWith("2022-03-02T23:29:04", StringComparison.Ordinal) ? null : Day(item, "createdAt");
+    private static DateOnly? Day(JsonElement item, string name) => Text(item, name) is { Length: >= 10 } text
+        && DateOnly.TryParseExact(text[..10], "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var day) ? day : null;
 
     private static IEnumerable<string> FileNames(JsonElement item) => item.TryGetProperty("siblings", out var files) && files.ValueKind == JsonValueKind.Array
         ? files.EnumerateArray().Where(file => file.ValueKind == JsonValueKind.Object).Select(file => Text(file, "rfilename")).Where(name => name.Length > 0) : [];

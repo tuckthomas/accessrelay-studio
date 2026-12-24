@@ -115,10 +115,10 @@ export const previewState: StudioState = {
 };
 const gigabyte = 2 ** 30;
 const previewModel = (id: string, name: string, bytes: number, summary: string, fit = { level: 'good', reason: 'Needs about 0.7 GB of your 12 GB of video memory.' }) =>
-  ({ id, name, summary, purpose: 'Live voice', license: 'MIT', repository: 'example/voice-models', file: id + '.gguf', bytes, installed: false, removable: false, testable: false, fit, speed: null as any });
+  ({ id, name, summary, purpose: 'Live voice', license: 'MIT', repository: 'example/voice-models', file: id + '.gguf', bytes, installed: false, removable: false, testable: false, fit, published: '2026-07-30', original: true, speed: null as any });
 export const previewModelState = {
   hardware: { gpuName: 'Example GPU', gpuBytes: 12 * gigabyte, memoryBytes: 32 * gigabyte, freeDiskBytes: 210 * gigabyte, hasVulkan: true },
-  families: ['MeanVC2', 'MioCodec'],
+  families: [{ name: 'MeanVC2', purpose: 'Live voice' }, { name: 'MioCodec', purpose: 'Live voice' }, { name: 'Example speech', purpose: 'Text to speech' }],
   models: [
     previewModel('voice-small', 'Example voice (4-bit)', 342_368_032, 'Changes your live voice to match a saved voice. The smallest option.'),
     previewModel('voice-full', 'Example voice (Full precision)', 1_629_326_784, 'The same voice model without compression.',
@@ -126,15 +126,17 @@ export const previewModelState = {
     { ...previewModel('music', 'Music removal', 31_287_081, 'Removes background music from a clip before you save it as a voice.',
       { level: 'good', reason: 'Runs on your processor, only while you clean a clip.' }), purpose: 'Clip cleanup' },
     { ...previewModel('speaker-detection', 'Speaker detection', 35_589_892, 'Tells people apart in your recordings, so you can build a voice from one of them.',
-      { level: 'good', reason: 'Runs on your processor, only while you build a voice.' }), purpose: 'Voices from recordings', packaged: true }
+      { level: 'good', reason: 'Runs on your processor, only while you build a voice.' }), purpose: 'Voices from recordings', packaged: true, published: '' },
+    { ...previewModel('speech-small', 'Example speech (8-bit)', 193_343_328, 'Says what you type, in its own voice or a saved one.'), purpose: 'Text to speech', published: '2026-04-02' },
+    { ...previewModel('speech-large', 'Example speech large (8-bit)', 2_955_007_488, 'Says what you type with 48 kHz sound.'), purpose: 'Text to speech', published: '2026-10-19' }
   ],
   job: null as any
 };
 function previewModels(action: string, args: any) {
   const state = previewModelState, model = state.models.find(item => item.id === args.id);
   if (action === 'search') return { more: false, results: [
-    { id: 'example/popular-voice', downloads: 48210, license: 'apache-2.0', gated: false, support: { state: 'no', reason: 'Its files are in Safetensors format. Studio needs GGUF files made for audio.cpp.' } },
-    { id: 'example/meanvc2-voices', downloads: 312, license: 'mit', gated: false, support: { state: 'yes', reason: '' } }
+    { id: 'example/popular-voice', downloads: 48210, license: 'apache-2.0', gated: false, created: '2025-11-02', updated: '2026-08-14', support: { state: 'no', reason: 'Its files are in Safetensors format. Studio needs GGUF files made for audio.cpp.' } },
+    { id: 'example/meanvc2-voices', downloads: 312, license: 'mit', gated: false, created: '2026-09-20', updated: '2026-09-20', support: { state: 'yes', reason: '' } }
   ].map(item => args.site === 'modelscope' ? { ...item, id: item.id.replace('example', 'example-studio') } : item).filter(item => item.id.includes(String(args.query).toLowerCase())) };
   if (action === 'details') return { details: args.repositories.map((id: string) => ({ id,
     description: 'An example description, taken from the first paragraph of the publisher’s own page.',

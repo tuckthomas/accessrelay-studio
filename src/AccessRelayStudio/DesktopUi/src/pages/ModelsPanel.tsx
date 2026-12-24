@@ -9,19 +9,31 @@ type Model = {
   id: string; site?: SiteId; name: string; summary?: string; purpose: string; license: string; repository?: string; file?: string; bytes: number;
   packaged?: boolean; installedBytes?: number;
   installed: boolean; removable: boolean; testable: boolean; fit: Fit;
+  published?: string | null; original?: boolean;
   speed?: { typicalMs: number; slowMs: number; verdict: Fit['level'] } | null;
 };
 type Job = { id: string; name: string; stage: 'engine' | 'model' | 'setup' | 'test'; bytes: number; total: number; running: boolean; error?: string | null };
 type State = {
   hardware: { gpuName?: string | null; gpuBytes: number; memoryBytes: number; freeDiskBytes: number };
-  families: string[]; models: Model[]; job?: Job | null;
+  families: { name: string; purpose: string }[]; models: Model[]; job?: Job | null;
 };
 type Support = { state: 'yes' | 'no' | 'unknown' | 'checking'; reason: string };
-type HubModel = { id: string; downloads: number; license: string; gated: boolean; support: Support };
+type HubModel = { id: string; downloads: number; license: string; gated: boolean; support: Support; created?: string | null; updated?: string | null };
 type HubFile = { id: string; name: string; file: string; bytes: number; installed: boolean; fit: Fit };
 type Issue = { path: string; level: 'unsafe' | 'suspicious' | 'caution' };
-type Details = { id: string; description?: string | null; scan: { state: 'done' | 'unfinished' | 'none' | 'failed'; issues: Issue[] } };
+type Details = { id: string; description?: string | null; created?: string | null; scan: { state: 'done' | 'unfinished' | 'none' | 'failed'; issues: Issue[] } };
 type HubFiles = { model: HubModel; files: HubFile[]; truncated: boolean };
+
+/** The Marketplace categories that hold models. */
+export type ModelGroup = 'voice' | 'speech';
+const SPEECH = 'Text to speech';
+const groupOf = (model: { purpose: string }): ModelGroup => model.purpose === SPEECH ? 'speech' : 'voice';
+const wording = {
+  voice: { title: 'Voice models', many: 'voice models', icon: 'mic', privacy: 'Models run on this PC, and your voice stays here.' },
+  speech: { title: 'Text to speech models', many: 'text to speech models', icon: 'audio', privacy: 'Models run on this PC, and what you type stays here.' },
+};
+/** A calendar day from the host, the same in every time zone. */
+const day = (value: string) => new Date(value + 'T00:00:00Z').toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric', timeZone: 'UTC' });
 
 const PAGE = 30;
 const sites: Record<SiteId, string> = { huggingface: 'Hugging Face', modelscope: 'ModelScope' };
@@ -59,17 +71,19 @@ function speedText({ typicalMs, slowMs, verdict }: NonNullable<Model['speed']>) 
   return (verdict === 'good' ? 'Keeps up on this PC. ' : verdict === 'tight' ? 'Only just keeps up on this PC. ' : 'Too slow for live voice on this PC. ') + measured;
 }
 
-/** The voice models in Marketplace. The full category also searches model websites. */
-export function ModelsPanel({ command, openVoice, query: filter = '', full = true, onMatches, openAll }: {
+/** The models in Marketplace. A single category also searches model websites. */
+export function ModelsPanel({ command, openVoice, query: filter = '', group = 'voice', onMatches, openAll }: {
   command: (action: string, args?: any) => Promise<any>; openVoice?: () => void;
-  query?: string; full?: boolean; onMatches?: (count: number) => void; openAll?: () => void;
+  query?: string; group?: ModelGroup | null; onMatches?: (count: number) => void; openAll?: (group: ModelGroup) => void;
 }) {
   const [state, setState] = useState<State | null>(null);
   const [error, setError] = useState('');
   const [suitable, setSuitable] = useState(false);
   const [removing, setRemoving] = useState<Model | null>(null);
   const [site, setSite] = useState<SiteId>('huggingface');
-  const [category, setCategory] = useState('voice');
+  const [order, setOrder] = useState('suggested');
+  const [sort, setSort] = useState('downloads');
+  const [category, setCategory] = useState<string>(group ?? 'voice');
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<{ results: HubModel[]; more: boolean } | null>(null);
   const [searching, setSearching] = useState(false);
@@ -94,11 +108,11 @@ export function ModelsPanel({ command, openVoice, query: filter = '', full = tru
     } catch (failure) { setError(reason(failure)); }
   }
 
-  async function search(limit = PAGE, kind = category, from = site) {
+  async function search(limit = PAGE, kind = category, from = site, by = sort) {
     const turn = ++searched.current;
     setSearching(true); setSearchError('');
     try {
-      const next = await command('search', { site: from, category: kind, query: query.trim(), limit });
+      const next = await command('search', { site: from, category: kind, query: query.trim(), limit, sort: by });
       if (turn !== searched.current) return;
       const waiting: string[] = next.results.filter((model: HubModel) => model.support.state === 'unknown').map((model: HubModel) => model.id);
       setResults({ ...next, results: next.results.map((model: HubModel) => waiting.includes(model.id) ? { ...model, support: { state: 'checking', reason: '' } } : model) });
@@ -120,7 +134,10 @@ export function ModelsPanel({ command, openVoice, query: filter = '', full = tru
   }
 
   useEffect(() => { void run('load'); }, []);
-  useEffect(() => { if (full && !results) void search(); }, [full]);
+  useEffect(() => {
+    if (!group || results && (category === 'speech') === (group === 'speech')) return;
+    setCategory(group); setResults(null); void search(PAGE, group);
+  }, [group]);
 
   const about = (from: SiteId | undefined, repository = '') => details[`${from ?? 'huggingface'}:${repository}`];
   async function describe(from: SiteId, repositories: string[]) {
@@ -166,14 +183,26 @@ export function ModelsPanel({ command, openVoice, query: filter = '', full = tru
   }
   const closeFiles = () => { opened.current = ''; setOpen(null); };
   const source = (repository: string, from: SiteId = 'huggingface') => void run('sourceOpen', { site: from, repository });
-  function chooseSite(value: SiteId) { setSite(value); setResults(null); void search(PAGE, category, value); }
+  function chooseSite(value: SiteId) {
+    // ModelScope can't sort by the day of the upload.
+    const by = value === 'modelscope' && sort === 'newest' ? 'updated' : sort;
+    setSite(value); setSort(by); setResults(null); void search(PAGE, category, value, by);
+  }
   const pc = state?.hardware;
-  const models = (state?.models ?? []).filter(model => (!full || !suitable || model.installed || model.fit.level === 'good')
-    && ['voice model', model.name, model.summary ?? '', model.purpose].join(' ').toLowerCase().includes(filter.trim().toLowerCase()));
+  /** The maker's own date for Studio's picks. Other uploads only have the day they were added to the website. */
+  const added = (model: Model) => model.published ?? (model.packaged ? null : about(model.site, model.repository)?.created) ?? '';
+  const dated = (model: Model) => added(model) && `${model.original ? 'Published' : 'Uploaded'} ${day(added(model))}`;
+  const models = (state?.models ?? []).filter(model => (!group || groupOf(model) === group) && (!group || !suitable || model.installed || model.fit.level === 'good')
+    && [groupOf(model) === 'speech' ? 'text to speech tts' : 'voice model', model.name, model.summary ?? '', model.purpose].join(' ').toLowerCase().includes(filter.trim().toLowerCase()));
   useEffect(() => { onMatches?.(models.length); }, [models.length]);
-  // What Studio can run comes first. Both sites already sort by downloads.
+  if (group && order !== 'suggested') models.sort((a, b) => !added(a) || !added(b) ? Number(!added(a)) - Number(!added(b))
+    : added(a).localeCompare(added(b)) * (order === 'newest' ? -1 : 1));
+  const groups = (group ? [group] : ['voice', 'speech'] as const).map(id => ({ id, words: wording[id], models: models.filter(model => groupOf(model) === id) }));
+  const words = wording[group ?? 'voice'];
+  const families = (state?.families ?? []).filter(family => !group || groupOf(family) === group).map(family => family.name);
+  // What Studio can run comes first, unless the person chose an order by date. The website sorts the rest.
   const found = (results?.results ?? []).filter(model => model.support.state === 'yes' || !runnableOnly)
-    .sort((a, b) => Number(b.support.state === 'yes') - Number(a.support.state === 'yes'));
+    .sort((a, b) => sort === 'downloads' ? Number(b.support.state === 'yes') - Number(a.support.state === 'yes') : 0);
 
   return <>
     {error && <Notice tone="danger">{error}</Notice>}
@@ -185,23 +214,31 @@ export function ModelsPanel({ command, openVoice, query: filter = '', full = tru
           : <Meter label={`${size(job.bytes)} of ${size(job.total)}`} value={job.bytes} max={job.total || 1} />}
     </Card>}
 
-    {(full || !state || models.length > 0) && <section className="page-stack" aria-label="Voice models">
+    {error || state ? null : <Card><p>Checking this PC…</p></Card>}
+    {state && groups.map(({ id, words, models }) => (group || models.length > 0) && <section key={id} className="page-stack" aria-label={words.title}>
       <div className="model-heading">
         <div>
-          <h2>Voice models</h2>
-          {pc && <p className="subtle">This PC: {[
+          <h2>{words.title}</h2>
+          {pc && id === (group ?? 'voice') && <p className="subtle">This PC: {[
             pc.gpuName ? `${pc.gpuName} with ${size(pc.gpuBytes)} of video memory` : 'No graphics card found',
             `${size(pc.memoryBytes)} of memory`, `${size(pc.freeDiskBytes)} of free disk space`,
           ].join(', ')}</p>}
         </div>
-        {full ? <label className="check-row"><Checkbox checked={suitable} onChange={event => setSuitable(event.target.checked)} />Recommended for this PC</label>
-          : openAll && <Button onClick={openAll}><Icon name="search" size={17} />Find more voice models</Button>}
+        {group ? <div className="model-order">
+          <label className="check-row"><Checkbox checked={suitable} onChange={event => setSuitable(event.target.checked)} />Recommended for this PC</label>
+          <Field label="Sort by"><Select value={order} onValueChange={setOrder}>
+            <SelectOption value="suggested">Suggested order</SelectOption>
+            <SelectOption value="newest">Newest first</SelectOption>
+            <SelectOption value="oldest">Oldest first</SelectOption>
+          </Select></Field>
+        </div>
+          : openAll && <Button onClick={() => openAll(id)}><Icon name="search" size={17} />Find more {words.many}</Button>}
       </div>
-      {!state ? !error && <Card><p>Checking this PC…</p></Card> : <div className="marketplace-grid">
+      <div className="marketplace-grid">
         {models.map(model => <MarketplaceCard key={model.id} title={model.name} icon={icons[model.purpose] ?? 'mic'}
           badge={model.installed ? <Badge tone="success">Installed</Badge> : undefined} description={model.summary}
           meta={[model.purpose, size(model.bytes) + (model.installedBytes && model.installedBytes > model.bytes ? ` (${size(model.installedBytes)} installed)` : ''),
-            license(model.license)].join(' · ')}
+            license(model.license), dated(model)].filter(Boolean).join(' · ')}
           source={{ label: `Source of ${model.name}` + (model.packaged ? '' : ` on ${siteName(model.site)}`),
             open: () => model.packaged ? void run('sourceOpen', { id: model.id }) : source(model.repository!, model.site) }}
           status={<>
@@ -217,21 +254,22 @@ export function ModelsPanel({ command, openVoice, query: filter = '', full = tru
             {model.removable && <Button variant="danger" disabled={busy} aria-label={'Remove ' + model.name} onClick={() => setRemoving(model)}>
               <Icon name="trash" size={17} />Remove</Button>}
           </>} />)}
-      </div>}
-      {state && !models.length && <EmptyState icon="mic" title="No matching voice models" description={suitable ? 'Clear the search or the filter for this PC to see them all.' : 'Change the search, or look on a model website below.'} />}
-      <p className="subtle">Your first voice model also downloads a 29 MB voice engine. Models run on this PC, and your voice stays here.</p>
-      {openVoice && state?.models.some(model => model.testable) && <div className="row"><Button onClick={openVoice}><Icon name="audio" size={17} />Choose a model in Voice</Button></div>}
-    </section>}
+      </div>
+      {!models.length && <EmptyState icon={words.icon} title={`No matching ${words.many}`} description={suitable ? 'Clear the search or the filter for this PC to see them all.' : 'Change the search, or look on a model website below.'} />}
+      <p className="subtle">Your first model also downloads a 29 MB voice engine. {words.privacy}</p>
+      {openVoice && state.models.some(model => model.installed && groupOf(model) === id && (id === 'speech' || model.testable))
+        && <div className="row"><Button onClick={openVoice}><Icon name="audio" size={17} />Choose a model in Voice</Button></div>}
+    </section>)}
 
-    {full && <section className="page-stack" aria-label="Find more voice models">
+    {group && <section className="page-stack" aria-label={`Find more ${words.many}`}>
       <div className="model-heading">
         <div>
-          <h2>Find more voice models</h2>
-          <p className="subtle">Studio reads each model’s files to see if it can run them.{state?.families.length ? ` It supports these families: ${state.families.join(', ')}.` : ''}</p>
+          <h2>Find more {words.many}</h2>
+          <p className="subtle">Studio reads each model’s files to see if it can run them.{families.length ? ` It supports these families: ${families.join(', ')}.` : ''}</p>
         </div>
         <label className="check-row"><Checkbox checked={runnableOnly} onChange={event => setRunnableOnly(event.target.checked)} />Only models Studio can run</label>
       </div>
-      <form className="model-search" onSubmit={event => { event.preventDefault(); void search(); }}>
+      <form className={'model-search' + (group === 'speech' ? ' without-type' : '')} onSubmit={event => { event.preventDefault(); void search(); }}>
         <Field label="Website">
           <Select value={site} onValueChange={value => chooseSite(value as SiteId)}>
             <SelectOption value="huggingface">Hugging Face</SelectOption>
@@ -239,20 +277,27 @@ export function ModelsPanel({ command, openVoice, query: filter = '', full = tru
           </Select>
         </Field>
         <Field label={'Search ' + siteName(site)}><Input type="search" value={query} maxLength={100} placeholder="Model or creator" onChange={event => setQuery(event.target.value)} /></Field>
-        <Field label="Model type">
+        {group === 'voice' && <Field label="Model type">
           <Select value={category} onValueChange={value => { setCategory(value); void search(PAGE, value); }}>
             <SelectOption value="voice">Voice changing</SelectOption>
-            <SelectOption value="speech">Text to speech</SelectOption>
             <SelectOption value="cleanup">Audio cleanup</SelectOption>
+          </Select>
+        </Field>}
+        <Field label="Sort results by">
+          <Select value={sort} onValueChange={value => { setSort(value); void search(PAGE, category, site, value); }}>
+            <SelectOption value="downloads">Most downloads</SelectOption>
+            {site === 'huggingface' && <SelectOption value="newest">Newest uploads</SelectOption>}
+            <SelectOption value="updated">Recently updated</SelectOption>
           </Select>
         </Field>
         <Button type="submit" busy={searching}><Icon name="search" size={17} />Search</Button>
       </form>
       {searchError && <Notice tone="danger">{searchError}</Notice>}
       {found.length > 0 && <div className="marketplace-grid">
-        {found.map(model => <MarketplaceCard key={model.id} title={model.id} icon="mic"
+        {found.map(model => <MarketplaceCard key={model.id} title={model.id} icon={words.icon}
           description={about(site, model.id) ? about(site, model.id).description || 'The publisher hasn’t described this model.' : 'Reading the description…'}
-          meta={`${model.downloads.toLocaleString()} downloads · ${license(model.license)}`}
+          meta={[`${model.downloads.toLocaleString()} downloads`, license(model.license), model.created && `Uploaded ${day(model.created)}`,
+            model.updated && model.updated !== model.created && `Updated ${day(model.updated)}`].filter(Boolean).join(' · ')}
           source={{ label: `Source of ${model.id} on ${siteName(site)}`, open: () => source(model.id, site) }}
           status={<>
             <StatusText tone={model.support.state === 'yes' ? 'success' : 'muted'}>{model.support.state === 'yes' ? 'Studio can run this.'

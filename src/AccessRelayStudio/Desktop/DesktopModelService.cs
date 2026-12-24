@@ -66,7 +66,7 @@ internal sealed class DesktopModelService(Func<bool> voiceBusy, Action changed, 
                     _hardwareAt = DateTime.UtcNow;
                 }
                 return State();
-            case "search": return await SearchAsync(Site(args), args.Text("category", "voice"), args.Text("query"), args.Number("limit", PageSize));
+            case "search": return await SearchAsync(Site(args), args.Text("category", "voice"), args.Text("query"), args.Number("limit", PageSize), args.Text("sort", "downloads"));
             case "files": return await FilesAsync(Site(args), args.Text("repository"));
             case "support": return await SupportAsync(Site(args), args.GetProperty("repositories").Read<string[]>());
             case "details": return await DetailsAsync(Site(args), args.GetProperty("repositories").Read<string[]>());
@@ -108,14 +108,14 @@ internal sealed class DesktopModelService(Func<bool> voiceBusy, Action changed, 
             bool script = ScriptInstalled(listing);
             var download = downloaded.FirstOrDefault(model => model.Id == listing.Id);
             bool installed = script || (listing.Family == AudioModelCatalog.MusicRemoval ? File.Exists(MusicRemovalPath) : download is not null);
-            return Item(listing.ToInstall() with { File = download?.File ?? listing.File }, listing.Summary, installed, removable: installed && !script, pc);
+            return Item(listing.ToInstall() with { File = download?.File ?? listing.File }, listing.Summary, installed, removable: installed && !script, pc, listing.Origin);
         });
         var community = downloaded.Where(model => AudioModelCatalog.Listings.All(listing => listing.Id != model.Id))
             .Select(model => Item(model, $"Added from {ModelSite.All.FirstOrDefault(site => site.Id == model.File.Site)?.Name ?? "another site"}. AccessRelay hasn’t checked this upload.", installed: true, removable: true, pc));
         return new
         {
             hardware = new { pc.GpuName, pc.GpuBytes, pc.MemoryBytes, pc.FreeDiskBytes, pc.HasVulkan },
-            families = AudioModelCatalog.GgufFamilies.Select(family => family.Name).ToArray(),
+            families = AudioModelCatalog.GgufFamilies.Select(family => new { family.Name, family.Purpose }).ToArray(),
             models = listed.Concat(packages.Select(package => PackageItem(package, pc))).Concat(community).ToArray(),
             job = _job is { } job ? new { job.Id, job.Name, job.Stage, bytes = Interlocked.Read(ref job.Bytes), total = Interlocked.Read(ref job.Total), job.Running, job.Error } : null
         };
@@ -127,13 +127,14 @@ internal sealed class DesktopModelService(Func<bool> voiceBusy, Action changed, 
         package.Installed, removable = package.CanRemove, testable = false, fit = package.Rate(pc)
     };
 
-    private object Item(InstalledAudioModel model, string? summary, bool installed, bool removable, PcHardware pc)
+    private object Item(InstalledAudioModel model, string? summary, bool installed, bool removable, PcHardware pc, ModelOrigin? origin = null)
     {
         var family = AudioModelCatalog.Family(model.Family)!;
         return new
         {
             model.Id, model.Name, summary, purpose = family.Purpose, model.License, model.File.Site, model.File.Repository, file = model.File.Path, bytes = model.TotalBytes,
             installed, removable, testable = installed && family.Purpose == AudioModelCatalog.LiveVoice,
+            published = origin?.Published, original = origin is not null && origin.Repository != model.File.Repository,
             fit = ModelHardware.Rate(family, model.TotalBytes, _installed.HasEngine, installed, pc), speed = _speeds.GetValueOrDefault(model.Id)
         };
     }
@@ -148,14 +149,14 @@ internal sealed class DesktopModelService(Func<bool> voiceBusy, Action changed, 
         return VoiceModelOption.Installed().FirstOrDefault(option => option is { Download: null, ModelFile: { } file } && Path.GetFullPath(Path.Combine(option.PathOnDisk, file)) == path);
     }
 
-    private async Task<object> SearchAsync(ModelSite site, string category, string query, int limit)
+    private async Task<object> SearchAsync(ModelSite site, string category, string query, int limit, string sort)
     {
         _search?.Cancel();
         using var search = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
         _search = search;
         try
         {
-            var found = await Client.SearchAsync(site, category, query, limit, search.Token);
+            var found = await Client.SearchAsync(site, category, query, limit, search.Token, sort);
             return new { results = found, more = found.Length >= limit && limit < 96 };
         }
         finally { if (ReferenceEquals(_search, search)) _search = null; }

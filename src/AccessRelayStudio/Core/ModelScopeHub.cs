@@ -14,11 +14,11 @@ internal sealed partial class ModelHubClient
     /// <param name="Files">The GGUF files, with the commit that added each one when the site gives it.</param>
     private sealed record ModelScopeList(string[] Names, List<AudioModelFile> Files, bool Truncated);
 
-    private async Task<HubModel[]> SearchModelScopeAsync(string filter, string text, int limit, CancellationToken cancellation)
+    private async Task<HubModel[]> SearchModelScopeAsync(string filter, string text, int limit, string order, CancellationToken cancellation)
     {
         // Few voice models there are tagged as such, so a typed voice search looks through every kind of model.
         bool everything = text.Length > 0 && filter.StartsWith("filter.custom_tag", StringComparison.Ordinal);
-        string url = $"{ModelScopeRoot}openapi/v1/models?{(everything ? "" : filter + "&")}sort=downloads&page_number=1&page_size={Math.Clamp(limit, 1, ModelScopePage)}"
+        string url = $"{ModelScopeRoot}openapi/v1/models?{(everything ? "" : filter + "&")}sort={order}&page_number=1&page_size={Math.Clamp(limit, 1, ModelScopePage)}"
             + (text.Length == 0 ? "" : "&search=" + Uri.EscapeDataString(text));
         using var json = await ReadJsonAsync(ModelSite.ModelScope, url, cancellation).ConfigureAwait(false);
         if (!json.RootElement.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Object
@@ -26,7 +26,7 @@ internal sealed partial class ModelHubClient
             throw new InvalidDataException("ModelScope returned an unexpected answer.");
         var found = list.EnumerateArray().Select(ReadModelScope).OfType<HubModel>().ToList();
         // The collection that Studio's own list uses carries no voice tag.
-        if (text.Length == 0 && filter == Categories[0].ModelScope && found.All(item => item.Id != AudioModelCatalog.Conversions))
+        if (text.Length == 0 && order == "downloads" && filter == Categories[0].ModelScope && found.All(item => item.Id != AudioModelCatalog.Conversions))
         {
             try
             {
@@ -112,6 +112,6 @@ internal sealed partial class ModelHubClient
         string? task = item.TryGetProperty("tasks", out var tasks) && tasks.ValueKind == JsonValueKind.Array
             ? tasks.EnumerateArray().Where(entry => entry.ValueKind == JsonValueKind.String).Select(entry => entry.GetString()).FirstOrDefault() : null;
         return new(id, "", Number(item, "downloads"), Number(item, "likes"), license.Length > 60 ? license[..60] : license,
-            task is { Length: > 0 and <= 60 } ? task : null, Flag("gated") || Flag("private"), ModelSupport.Unknown);
+            task is { Length: > 0 and <= 60 } ? task : null, Flag("gated") || Flag("private"), ModelSupport.Unknown, Day(item, "created_at"), Day(item, "last_modified"));
     }
 }

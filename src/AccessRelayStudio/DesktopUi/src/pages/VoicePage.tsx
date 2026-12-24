@@ -17,7 +17,7 @@ const presetLabels: Record<string, string> = { clean: 'Natural', warm: 'Warm', b
 const level = (peak: number = 0) => peak > 0 ? Math.min(100, Math.max(0, (20 * Math.log10(peak) + 60) / 60 * 100)) : 0;
 const clock = (ms: number = 0) => `${Math.floor(ms / 60_000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, '0')}`;
 
-export function VoicePage({ state = {}, status: liveStatus, command, openModels }: PageProps & { openModels?: () => void }) {
+export function VoicePage({ state = {}, status: liveStatus, command, openModels, openSpeechModels }: PageProps & { openModels?: () => void; openSpeechModels?: () => void }) {
   const status = liveStatus || state.status || {};
   const [tab, setTab] = useState('live');
   const [error, setError] = useState('');
@@ -297,7 +297,7 @@ export function VoicePage({ state = {}, status: liveStatus, command, openModels 
       setDraft={setSpeech}
       blocked={blocked}
       run={run}
-      openModels={openModels && (() => transition(openModels, ['effects', 'clip']))}
+      openModels={openSpeechModels && (() => transition(openSpeechModels, ['effects', 'clip']))}
     />}
 
     {tab === 'library' && (

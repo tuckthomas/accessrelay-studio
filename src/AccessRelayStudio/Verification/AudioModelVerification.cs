@@ -69,6 +69,19 @@ internal static class AudioModelVerification
                 }
             }
         }
+        foreach (var origin in AudioModelCatalog.Listings.Select(item => item.Origin!).Distinct())
+        {
+            var made = (await client.DetailsAsync(ModelSite.HuggingFace, origin.Repository, default)).Created;
+            Require($"{made:yyyy-MM-dd}" == origin.Published, $"{origin.Repository} was published on {made:yyyy-MM-dd}, not {origin.Published}.");
+        }
+        foreach (var site in ModelSite.All)
+            foreach (var (sort, _, scope) in ModelHubClient.Sorts.Where(item => site == ModelSite.HuggingFace || item.ModelScope is not null))
+            {
+                var sorted = await client.SearchAsync(site, "speech", "", 10, default, sort);
+                Console.WriteLine($"{site.Name} by {sort}: " + string.Join(", ", sorted.Select(model => $"{model.Id} {model.Created:yyyy-MM-dd}/{model.Updated:yyyy-MM-dd}")));
+                var days = sorted.Select(model => sort == "newest" ? model.Created : model.Updated).ToArray();
+                Require(sorted.Length > 0 && sorted.All(model => model.Updated is not null) && (sort == "downloads" || days.SequenceEqual(days.OrderDescending())), $"{site.Name} did not sort by {sort}.");
+            }
         // Hugging Face's own test upload holds files that its scan flags.
         var flagged = await client.DetailsAsync(ModelSite.HuggingFace, "mcpotato/42-eicar-street", default);
         Require(flagged.Scan.Issues.Any(issue => issue is { Path: "eicar_test_file", Level: "unsafe" }), "Hugging Face's unsafe files were missed: " + flagged);
@@ -108,6 +121,7 @@ internal static class AudioModelVerification
         foreach (var listing in AudioModelCatalog.Listings)
         {
             Require(AudioModelCatalog.Family(listing.Family) is not null, listing.Id + " has no family.");
+            Require(listing.Origin is { } origin && ModelHubClient.ValidRepository(origin.Repository) && DateOnly.TryParseExact(origin.Published, "yyyy-MM-dd", out _), listing.Id + " has no date.");
             Require(listing.File.Sha256.Length == 64 && listing.File.Bytes > 0 && listing.License.Length > 0, listing.Id + " is incomplete.");
             foreach (var extra in listing.Extras ?? []) Require(extra.Sha256.Length == 64 && extra.Bytes > 0 && ModelHubClient.FileUrl(extra).Length > 0, listing.Id + " has an incomplete extra file.");
             Require(ModelHubClient.FileUrl(listing.File).StartsWith(ModelSite.HuggingFace.Home + listing.File.Repository + "/resolve/" + listing.File.Revision + "/", StringComparison.Ordinal), listing.Id + " has a bad address.");
@@ -174,7 +188,7 @@ internal static class AudioModelVerification
         byte[] runnable = Gguf("meanvc2", 500), other = Gguf("something", 500);
         bool failing = false;
         string Lfs(string path, byte[] data) => JsonSerializer.Serialize(new { type = "file", path, size = data.Length, lfs = new { oid = Hash(data), size = data.Length } });
-        string info = $$$"""{"id":"maker/voices","sha":"{{{Commit}}}","downloads":12,"likes":3,"gated":false,"pipeline_tag":"voice-conversion","tags":["audio","license:mit"],"siblings":[{"rfilename":"sub/meanvc2-a.gguf"},{"rfilename":"sub/meanvc2-b.gguf"},{"rfilename":"readme.md"}]}""";
+        string info = $$$"""{"id":"maker/voices","sha":"{{{Commit}}}","createdAt":"2026-07-30T16:30:48.000Z","lastModified":"2026-08-01T00:00:00.000Z","downloads":12,"likes":3,"gated":false,"pipeline_tag":"voice-conversion","tags":["audio","license:mit"],"siblings":[{"rfilename":"sub/meanvc2-a.gguf"},{"rfilename":"sub/meanvc2-b.gguf"},{"rfilename":"readme.md"}]}""";
         using var hub = new Hub(request =>
         {
             string url = request.RequestUri!.AbsoluteUri;
@@ -186,7 +200,7 @@ internal static class AudioModelVerification
         });
         var client = new ModelHubClient(hub.Http);
         var found = await client.SearchAsync(ModelSite.HuggingFace, "voice", "my & voice", 30, default);
-        Require(found is [{ Id: "maker/voices", Downloads: 12, License: "mit", Support.State: "yes", Gated: false }], "Search results were misread.");
+        Require(found is [{ Id: "maker/voices", Downloads: 12, License: "mit", Support.State: "yes", Gated: false, Created: { Year: 2026, Month: 7, Day: 30 }, Updated: { Month: 8, Day: 1 } }], "Search results were misread.");
         Require(hub.Requests[0].Contains("search=my%20%26%20voice") && hub.Requests[0].Contains("filter=voice-conversion"), "The search was not escaped.");
         var files = await client.FilesAsync(ModelSite.HuggingFace, "maker/voices", default);
         Require(files is { Model.Support.State: "yes", Files: [{ Family: "meanvc2", File.Path: "sub/meanvc2-a.gguf" }] }, "Model files were not checked.");
@@ -205,6 +219,10 @@ internal static class AudioModelVerification
         failing = true;
         Require((await Support("meanvc2-a.gguf", new(hub.Http))).State == "unknown", "An unread file was given an answer.");
         await ThrowsAsync(() => client.SearchAsync(ModelSite.HuggingFace, "unknown", "", 30, default));
+        await ThrowsAsync(() => client.SearchAsync(ModelSite.HuggingFace, "voice", "", 30, default, "unknown"));
+        await ThrowsAsync(() => client.SearchAsync(ModelSite.ModelScope, "voice", "", 30, default, "newest"));
+        _ = await client.SearchAsync(ModelSite.HuggingFace, "speech", "", 30, default, "newest");
+        Require(hub.Requests.Any(url => url.Contains("sort=createdAt&direction=-1")), "The newest uploads were not asked for.");
         await ThrowsAsync(() => client.FilesAsync(ModelSite.HuggingFace, "../x", default));
     }
 

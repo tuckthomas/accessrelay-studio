@@ -284,8 +284,8 @@ describe('text to speech', () => {
     modelId: 'small', profileId: null, destination: 'headphones', maxText: 1000, transcripts: [{ id: 'coach', text: 'Hello there.' }],
   };
   const profiles = [{ id: 'coach', name: 'Coach', kind: 'reference' }, { id: 'warm', name: 'Warm mix', kind: 'effects' }];
-  const open = (state: any, command: any, openModels?: () => void) => {
-    const view = render(<VoicePage state={state} status={state.status} command={command} openModels={openModels} />);
+  const open = (state: any, command: any, openSpeechModels?: () => void) => {
+    const view = render(<VoicePage state={state} status={state.status} command={command} openSpeechModels={openSpeechModels} />);
     fireEvent.click(screen.getByRole('tab', { name: 'Text to speech' }));
     return view;
   };
@@ -294,7 +294,7 @@ describe('text to speech', () => {
     const openModels = vi.fn();
     open(fixture({ speech: { ...speech, models: [] } }), vi.fn().mockResolvedValue(null), openModels);
     expect(screen.queryByLabelText('Message')).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Get voice models' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Get text to speech models' }));
     expect(openModels).toHaveBeenCalledOnce();
   });
 

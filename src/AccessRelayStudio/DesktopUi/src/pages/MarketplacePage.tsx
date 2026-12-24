@@ -5,7 +5,7 @@ import {
 } from '../ui';
 import { ThemePicture, UseThemeButton } from '../components/ThemePicture';
 import type { InstalledTheme } from '../theme';
-import { ModelsPanel } from './ModelsPanel';
+import { ModelsPanel, type ModelGroup } from './ModelsPanel';
 
 type Entry = {
   id: string;
@@ -36,7 +36,7 @@ const filterKinds: Record<Entry['kind'], string> = {
   theme: 'Themes',
 };
 
-const VOICE_MODELS = 'voice-models';
+const modelKinds: Record<ModelGroup, string> = { voice: 'voice-models', speech: 'speech-models' };
 
 const offerKey = (entry: Entry) => [entry.id, entry.version, entry.manifestSha256].join('@');
 const selection = ({ id, version, manifestSha256 }: Entry) => ({ id, version, manifestSha256 });
@@ -60,7 +60,7 @@ export function MarketplacePage({
   openGameAddon?: (addon: { gameId: string; pluginId: string; title: string; coverUrl?: string | null }) => Promise<any>;
   openTraining?: (pluginId: string) => Promise<any>;
   themes?: InstalledTheme[];
-  initialCategory?: 'all' | 'theme' | typeof VOICE_MODELS;
+  initialCategory?: 'all' | 'theme' | 'voice-models' | 'speech-models';
   modelCommand?: (action: string, args?: any) => Promise<any>;
   openVoice?: () => void;
 }) {
@@ -182,8 +182,9 @@ export function MarketplacePage({
       .toLowerCase()
       .includes(query.toLowerCase()));
 
-  // Voice models belong to no game.
-  const showModels = !!modelCommand && (kind === VOICE_MODELS || kind === 'all' && game === 'all');
+  // Models belong to no game.
+  const modelGroup = (Object.keys(modelKinds) as ModelGroup[]).find(id => modelKinds[id] === kind) ?? null;
+  const showModels = !!modelCommand && (modelGroup || kind === 'all' && game === 'all');
   const version = (entry: Entry) => 'v' + (entry.installed && entry.installedVersion || entry.version);
   const badge = (items: Entry[]) => items.some(entry => entry.updateAvailable) ? <Badge tone="warning">Update available</Badge>
     : items.every(entry => entry.installed) ? <Badge tone="success">Installed</Badge> : undefined;
@@ -223,7 +224,7 @@ export function MarketplacePage({
   return <div className="page-stack">
     <SectionHeader
       title="Marketplace"
-      description="Game add-ons, scripts, controller packs, themes and voice models."
+      description="Game add-ons, scripts, controller packs, themes, voice models and text to speech."
       actions={<>
         <Button disabled={!!busy} onClick={() => void run('refresh')}><Icon name="refresh" size={17} />Refresh</Button>
         <Button onClick={() => openSource()}><Icon name="code" size={17} />Community repository</Button>
@@ -268,18 +269,19 @@ export function MarketplacePage({
     </Card>}
     {progress && <Notice>{progress}</Notice>}
 
-    <div className={'marketplace-filters' + (kind === VOICE_MODELS ? ' without-game' : '')}>
+    <div className={'marketplace-filters' + (modelGroup ? ' without-game' : '')}>
       <Field label="Search">
         <Input type="search" placeholder="Search Marketplace" value={query} onChange={event => setQuery(event.target.value)} />
       </Field>
       <Field label="Category">
-        <Select value={kind} onValueChange={value => { setKind(value); if (value === VOICE_MODELS) setGame('all'); }}>
+        <Select value={kind} onValueChange={value => { setKind(value); if (Object.values(modelKinds).includes(value)) setGame('all'); }}>
           <SelectOption value="all">All categories</SelectOption>
           {Object.entries(filterKinds).map(([id, label]) => <SelectOption key={id} value={id}>{label}</SelectOption>)}
-          {modelCommand && <SelectOption value={VOICE_MODELS}>Voice models</SelectOption>}
+          {modelCommand && <SelectOption value={modelKinds.voice}>Voice models</SelectOption>}
+          {modelCommand && <SelectOption value={modelKinds.speech}>Text to speech models</SelectOption>}
         </Select>
       </Field>
-      {kind !== VOICE_MODELS && <Field label="Game">
+      {!modelGroup && <Field label="Game">
         <Select value={game} onValueChange={setGame}>
           <SelectOption value="all">All games</SelectOption>
           {availableGames.map(id => <SelectOption key={id} value={id}>{getGameMeta(id, installedPlugins.find(plugin => plugin.id === id)?.name).title}</SelectOption>)}
@@ -374,7 +376,7 @@ export function MarketplacePage({
           </section>
         )}
       </>
-    ) : kind !== VOICE_MODELS && !(showModels && modelMatches) && (
+    ) : !modelGroup && !(showModels && modelMatches) && (
       <EmptyState
         headingLevel={2}
         icon="store"
@@ -383,7 +385,7 @@ export function MarketplacePage({
       />
     )}
 
-    {showModels && <ModelsPanel command={modelCommand} openVoice={openVoice} query={query} full={kind === VOICE_MODELS}
-      onMatches={setModelMatches} openAll={() => { setKind(VOICE_MODELS); setQuery(''); }} />}
+    {showModels && <ModelsPanel command={modelCommand} openVoice={openVoice} query={query} group={modelGroup}
+      onMatches={setModelMatches} openAll={group => { setKind(modelKinds[group]); setQuery(''); }} />}
   </div>;
 }

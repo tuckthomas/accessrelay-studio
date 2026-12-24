@@ -1297,7 +1297,11 @@ div.ui-toast-message { display: grid; justify-items: start; gap: var(--space-2);
 .marketplace-card-actions > .button { flex: 1; min-width: 120px; }
 .model-heading { display: flex; align-items: flex-end; justify-content: space-between; gap: var(--space-4); flex-wrap: wrap; }
 .model-heading p { margin-top: var(--space-1); }
-.model-search { display: grid; grid-template-columns: minmax(150px, 190px) minmax(0, 1fr) minmax(170px, 210px) auto; gap: var(--space-4); align-items: end; }
+.model-order { display: flex; align-items: flex-end; gap: var(--space-4); flex-wrap: wrap; }
+.model-order .check-row { min-height: 40px; }
+.model-order .field { width: 190px; }
+.model-search.without-type { grid-template-columns: minmax(150px, 190px) minmax(0, 1fr) minmax(170px, 210px) auto; }
+.model-search { display: grid; grid-template-columns: minmax(150px, 180px) minmax(0, 1fr) minmax(150px, 180px) minmax(160px, 190px) auto; gap: var(--space-4); align-items: end; }
 .model-results { display: grid; gap: var(--space-3); margin: 0; padding: 0; list-style: none; }
 .model-results > li { display: flex; align-items: center; justify-content: space-between; gap: var(--space-4); padding: var(--space-4); border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--surface); }
 .model-results > li > div:first-child { min-width: 0; display: grid; gap: var(--space-1); }
@@ -1429,7 +1433,7 @@ html[data-surface="gameplay"], html[data-surface="gameplay"] body, html[data-sur
 }
 
 @media (max-width: 880px) {
-  .session-list, .split-grid, .controller-layout, .lua-layout, .device-readout, .marketplace-grid, .marketplace-filters, .marketplace-filters.without-game, .model-search,
+  .session-list, .split-grid, .controller-layout, .lua-layout, .device-readout, .marketplace-grid, .marketplace-filters, .marketplace-filters.without-game, .model-search, .model-search.without-type,
   .voice-effect-grid, .voice-library-grid, .voice-destinations, .voice-meter-pair, .voice-speaker-grid { grid-template-columns: minmax(0, 1fr); }
   .mapping-editor { position: static; }
   .section-header { flex-direction: column; gap: var(--space-4); }

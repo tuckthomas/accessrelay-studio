@@ -34,7 +34,7 @@ export function SpeechTab({ speech = {}, status = {}, profiles, outputName, xbox
 
   if (!models.length) return <Card>
     <EmptyState icon="audio" title="Add a text to speech model" description="Type a message and Studio says it aloud, in the model’s own voice or in one you saved."
-      action={openModels && <Button variant="primary" onClick={openModels}><Icon name="store" size={17} />Get voice models</Button>} />
+      action={openModels && <Button variant="primary" onClick={openModels}><Icon name="store" size={17} />Get text to speech models</Button>} />
   </Card>;
 
   async function send(action: string, args: any) {
@@ -65,7 +65,7 @@ export function SpeechTab({ speech = {}, status = {}, profiles, outputName, xbox
         <Textarea rows={3} maxLength={1000} value={transcript} disabled={disabled}
           onChange={event => update({ transcripts: { ...draft.transcripts, [voice.id]: event.target.value } })} />
       </Field>}
-      {openModels && <div className="row"><Button onClick={openModels}><Icon name="store" size={17} />Get voice models</Button></div>}
+      {openModels && <div className="row"><Button onClick={openModels}><Icon name="store" size={17} />Get text to speech models</Button></div>}
     </Card>
 
     <Card className="voice-output-card" title="Say something">

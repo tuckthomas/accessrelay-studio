@@ -6,7 +6,7 @@ import { ModelsPanel } from './ModelsPanel';
 const good = { level: 'good', reason: 'Fits this GPU.' };
 const model = { id: 'small', name: 'Small voice', summary: 'A voice model.', purpose: 'Live voice', license: 'MIT', repository: 'maker/small', file: 'small.gguf',
   bytes: 342_368_032, installed: false, removable: false, testable: false, fit: good, speed: null };
-const loaded = { hardware: { gpuName: 'Test GPU', gpuBytes: 8 * 2 ** 30, memoryBytes: 16 * 2 ** 30, freeDiskBytes: 100 * 2 ** 30 }, families: ['MeanVC2', 'New family'], job: null, models: [
+const loaded = { hardware: { gpuName: 'Test GPU', gpuBytes: 8 * 2 ** 30, memoryBytes: 16 * 2 ** 30, freeDiskBytes: 100 * 2 ** 30 }, families: [{ name: 'MeanVC2', purpose: 'Live voice' }, { name: 'New family', purpose: 'Live voice' }, { name: 'Talker', purpose: 'Text to speech' }], job: null, models: [
   model, { ...model, id: 'large', name: 'Large voice', fit: { level: 'no', reason: 'Needs about 12 GB of video memory.' } },
   { ...model, id: 'ready', name: 'Ready voice', installed: true, removable: true, testable: true }] };
 const results = { more: false, results: [
@@ -62,7 +62,7 @@ it('says which models Studio can run, and why not, without opening them', async 
   expect(found.getAllByRole('heading', { level: 3 }).map(item => item.textContent)).toEqual(['maker/meanvc2', 'other/tts']);
   expect(screen.getByText('Studio can run this.')).toBeTruthy();
   expect(screen.getByText('Studio can’t run this. Its files are in Safetensors format.')).toBeTruthy();
-  expect(screen.getByText(/MeanVC2, New family/)).toBeTruthy();
+  expect(screen.getByText(/families: MeanVC2, New family\./)).toBeTruthy();
   expect(screen.queryByRole('button', { name: 'See files in other/tts' })).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'See files in maker/meanvc2' }));
   const dialog = within(await screen.findByRole('dialog', { hidden: true }));
@@ -119,7 +119,7 @@ it('searches, checks and installs from ModelScope once it is chosen', async () =
   await screen.findByRole('button', { name: 'Source of Small voice on ModelScope' });
   fireEvent.click(screen.getByRole('combobox', { name: 'Website' }));
   fireEvent.click(await screen.findByRole('option', { name: 'ModelScope' }));
-  await waitFor(() => expect(command).toHaveBeenCalledWith('search', { site: 'modelscope', category: 'voice', query: '', limit: 30 }));
+  await waitFor(() => expect(command).toHaveBeenCalledWith('search', { site: 'modelscope', category: 'voice', query: '', limit: 30, sort: 'downloads' }));
   expect(screen.getByRole('searchbox', { name: 'Search ModelScope' })).toBeTruthy();
   fireEvent.click(await screen.findByRole('button', { name: 'Source of other/tts on ModelScope' }));
   expect(command).toHaveBeenCalledWith('sourceOpen', { site: 'modelscope', repository: 'other/tts' });
@@ -172,4 +172,46 @@ it('finishes checking the results that a slow website left open', async () => {
   await screen.findByRole('button', { name: 'See files in maker/meanvc2' });
   expect(screen.getByText('Studio couldn’t check this model’s files.')).toBeTruthy();
   expect(within(screen.getByRole('region', { name: 'Find more voice models' })).getAllByRole('heading', { level: 3 }).map(item => item.textContent)).toEqual(['maker/meanvc2', 'other/tts']);
+});
+
+const speech = { ...model, id: 'talk', name: 'Talker', purpose: 'Text to speech', published: '2026-04-02', original: true };
+const headings = (region: string) => within(screen.getByRole('region', { name: region })).getAllByRole('heading', { level: 3 }).map(item => item.textContent);
+
+it('gives text to speech models their own category and search', async () => {
+  const command = host({ load: { ...loaded, models: [model, speech] } });
+  render(<MarketplacePage state={{ loaded: true, entries: [] }} command={vi.fn()} modelCommand={command} />);
+  await screen.findByRole('heading', { name: 'Talker' });
+  expect(headings('Voice models')).toEqual(['Small voice']);
+  expect(headings('Text to speech models')).toEqual(['Talker']);
+  fireEvent.click(screen.getByRole('button', { name: 'Find more text to speech models' }));
+  await waitFor(() => expect(command).toHaveBeenCalledWith('search', { site: 'huggingface', category: 'speech', query: '', limit: 30, sort: 'downloads' }));
+  expect(screen.queryByRole('heading', { name: 'Small voice' })).toBeNull();
+  expect(screen.queryByRole('combobox', { name: 'Model type' })).toBeNull();
+  expect(screen.getByText(/families: Talker\./)).toBeTruthy();
+  fireEvent.click(screen.getByRole('combobox', { name: 'Category' }));
+  fireEvent.click(await screen.findByRole('option', { name: 'Voice models' }));
+  await waitFor(() => expect(command).toHaveBeenCalledWith('search', { site: 'huggingface', category: 'voice', query: '', limit: 30, sort: 'downloads' }));
+  expect(screen.queryByRole('heading', { name: 'Talker' })).toBeNull();
+});
+
+it('shows whose date it is, sorts by it, and keeps the order of a website sorted by date', async () => {
+  const models = [{ ...speech, id: 'none', name: 'Undated', published: null, packaged: true }, speech, { ...speech, id: 'new', name: 'Newer', published: '2026-10-19' },
+    { ...speech, id: 'shared', name: 'Shared', published: null, original: false }];
+  const command = host({ load: { ...loaded, models }, search: { more: false, results: [{ ...results.results[0], created: '2026-12-24', updated: '2026-12-25' }, results.results[1]] },
+    details: (args: any) => ({ details: args.repositories.map((id: string) => ({ id, created: '2026-05-01', scan: { state: 'none', issues: [] } })) }) });
+  render(<ModelsPanel command={command} group="speech" />);
+  expect(await screen.findByText(/Published Apr 2, 2026/)).toBeTruthy();
+  expect(await screen.findByText(/Uploaded May 1, 2026/)).toBeTruthy();
+  expect(await screen.findByText(/Uploaded Dec 24, 2026 · Updated Dec 25, 2026/)).toBeTruthy();
+  fireEvent.click(screen.getByRole('combobox', { name: 'Sort by' }));
+  fireEvent.click(await screen.findByRole('option', { name: 'Newest first' }));
+  expect(headings('Text to speech models')).toEqual(['Newer', 'Shared', 'Talker', 'Undated']);
+  expect(headings('Find more text to speech models')).toEqual(['maker/meanvc2', 'other/tts']);
+  fireEvent.click(screen.getByRole('combobox', { name: 'Sort results by' }));
+  fireEvent.click(await screen.findByRole('option', { name: 'Newest uploads' }));
+  await waitFor(() => expect(command).toHaveBeenCalledWith('search', { site: 'huggingface', category: 'speech', query: '', limit: 30, sort: 'newest' }));
+  expect(headings('Find more text to speech models')).toEqual(['other/tts', 'maker/meanvc2']);
+  fireEvent.click(screen.getByRole('combobox', { name: 'Website' }));
+  fireEvent.click(await screen.findByRole('option', { name: 'ModelScope' }));
+  await waitFor(() => expect(command).toHaveBeenCalledWith('search', { site: 'modelscope', category: 'speech', query: '', limit: 30, sort: 'updated' }));
 });

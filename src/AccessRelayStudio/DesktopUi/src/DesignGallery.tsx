@@ -214,7 +214,7 @@ export function DesignGallery() {
             <h2>Marketplace cards</h2>
             <div className="marketplace-grid">
               <MarketplaceCard title="Marketplace card" icon="mic" badge={<Badge tone="success">Installed</Badge>}
-                description="Games, add-ons, scripts, controller packs and voice models all use this card."
+                description="Games, add-ons, scripts, controller packs and models all use this card."
                 meta="Live voice · 327 MB · MIT" source={{ open: () => {} }}
                 status={<StatusText tone="success">Needs about 0.7 GB of your 12 GB of video memory.</StatusText>}
                 actions={<Button variant="danger"><Icon name="trash" size={17} />Remove</Button>} />
