@@ -897,6 +897,7 @@ internal static class InputSchedulingVerification
             Variation = new VisionStrokeVariation
             {
                 Enabled = true,
+                MicroTremor = 0.04,
                 PreferRecordedTemplates = true,
                 RecordedTemplates = [captured],
             },
@@ -909,18 +910,21 @@ internal static class InputSchedulingVerification
         replayArb.Sample(default, default, true, true, false, 20, 20, PaddleButtons.LargeRight);
         Check(replayArb.Submit(Prediction(replayArb, 1, 20, 140) with { StrokeDurationMs = 100 }, 20), "Template replay rejected prediction.");
         int replayMaxX = 0;
+        var replayX = new List<short>();
         for (int t = 22; t <= 320; t += 2)
         {
             var sent = replayArb.Sample(default, default, true, true, false, t, t, PaddleButtons.LargeRight);
             replayArb.RecordOutputSubmitted(sent, t);
+            if (sent.RightY > short.MinValue) replayX.Add(sent.RightX);
             replayMaxX = Math.Max(replayMaxX, Math.Abs((int)sent.RightX));
             if (replayArb.Status.ShotToken == 0) break;
         }
+        int expectedMaxTemplateX = (int)Math.Ceiling(captured.Samples.Max(s => Math.Abs(s.X)) * short.MaxValue) + 1;
         var replayReceipt = replayArb.LastAction ?? throw new Exception($"Template replay had no receipt. Status={replayArb.Status}, LastAttempt={replayArb.LastAttempt}, tplDur={captured.DurationMs}, tplHold={captured.EndHoldMs}, s0={captured.Samples[0]}, sEnd={captured.Samples[^1]}.");
         Check(replayReceipt.AppliedTemplateId == captured.Id && Math.Abs(replayReceipt.StrokeDurationMs - 100) < 1e-6
             && replayReceipt.EligibleForFeedback && replayReceipt.ActualAnchorTimestamp == replayReceipt.AnchorTimestamp
-            && replayMaxX >= 1000,
-            $"Template replay mismatch: {replayReceipt}, maxX={replayMaxX}.");
+            && replayMaxX >= 1000 && replayMaxX <= expectedMaxTemplateX,
+            $"Template replay mismatch: {replayReceipt}, maxX={replayMaxX}, expectedMax={expectedMaxTemplateX}.");
     }
     private static void Check(bool pass, string message) { if (!pass) throw new InvalidOperationException(message); }
 }

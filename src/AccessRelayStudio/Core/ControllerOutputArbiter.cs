@@ -1147,16 +1147,13 @@ internal sealed class ControllerOutputArbiter
         }
         double rawU = Math.Clamp(elapsed / strokeDurationMs, 0, 1);
         var variation = _action.Variation is { Enabled: true } v ? v : null;
-        if (variation is { MicroTremor: > 0 }) AdvanceTremor(now);
+        if (_shotTemplate is null && variation is { MicroTremor: > 0 }) AdvanceTremor(now);
         double phase;
         if (_shotTemplate is { } tpl)
         {
             var (tx, ty) = tpl.Evaluate(rawU);
             phase = _upStarted != 0 || rawU >= 1 ? 1.0 : ty;
-            if (variation is { MicroTremor: > 0 } && rawU > 0 && rawU < 1)
-                phase = Math.Clamp(phase + _tremorStateY * variation.MicroTremor * 0.5 * Math.Sin(Math.PI * rawU), 0, 1);
-            double xFrac = (_upStarted != 0 || rawU >= 1 ? tpl.Samples[^1].X : tx)
-                + (variation is { MicroTremor: > 0 } ? _tremorStateX * variation.MicroTremor * 0.5 : 0);
+            double xFrac = _upStarted != 0 || rawU >= 1 ? tpl.Samples[^1].X : tx;
             _rightX = (short)Math.Clamp(Math.Round(xFrac * short.MaxValue), short.MinValue, short.MaxValue);
         }
         else
