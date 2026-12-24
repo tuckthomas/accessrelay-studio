@@ -735,6 +735,192 @@ internal static class InputSchedulingVerification
             $"Spring-back return did not smoothly decay to center: completedAt={completedAt}, midSamples={returnSamples.Count}, final={smoothArb.Output.RightY}.");
         for (int i = 1; i < returnSamples.Count; i++)
             Check(returnSamples[i] <= returnSamples[i - 1], "Spring-back return was not monotonically decaying.");
+
+        // 1. Validation for new organic motion fields and templates.
+        foreach (var bad in new[]
+        {
+            new VisionStrokeVariation { Enabled = true, ControlPointJitter = -0.01 },
+            new VisionStrokeVariation { Enabled = true, ControlPointJitter = 0.40 },
+            new VisionStrokeVariation { Enabled = true, EndHoldMinMs = 80, EndHoldMaxMs = 40 },
+            new VisionStrokeVariation { Enabled = true, EndHoldMaxMs = 350 },
+            new VisionStrokeVariation { Enabled = true, EndHoldMaxMs = 1 },
+            new VisionStrokeVariation { Enabled = true, EndHoldMinMs = 20, EndHoldMaxMs = 0 },
+            new VisionStrokeVariation { Enabled = true, RecordedTemplates = [new VisionStrokeTemplate("", 50, 40, [new(0, 0, 0), new(0.3, 0, 0.3), new(0.7, 0, 0.7), new(1, 0, 1)])] },
+            new VisionStrokeVariation { Enabled = true, RecordedTemplates = [new VisionStrokeTemplate("bad-y", 50, 40, [new(0, 0, 0.5), new(0.3, 0, 0.6), new(0.7, 0, 0.8), new(1, 0, 1)])] },
+        })
+        {
+            bool threw = false;
+            try { bad.Validate(); } catch (InvalidDataException) { threw = true; }
+            Check(threw, $"Invalid organic variation was accepted: {bad}.");
+        }
+
+        // 2. Randomized 2D Bezier control points change intermediate shape across shots while honoring exact anchor timing.
+        var bezierAction = new VisionControllerAction
+        {
+            Kind = VisionActionKind.RightStickStroke,
+            TriggerControl = ControlId.LargeRight,
+            StrokeDurationMs = 56,
+            AnchorFraction = 0.85,
+            EndHoldMs = 48,
+            Curve = VisionStrokeCurve.CubicBezier,
+            Variation = new VisionStrokeVariation
+            {
+                Enabled = true,
+                Distribution = VisionJitterDistribution.Gaussian,
+                ControlPointJitter = 0.25,
+                EndHoldMinMs = 30,
+                EndHoldMaxMs = 90,
+            },
+        };
+        var bezArb = new ControllerOutputArbiter(1000);
+        bezArb.Configure(VisionSettings.Default with { EstimatedVideoDelayMs = 0, EstimatedInputDelayMs = 0, CorrectionMs = 0 }, bezierAction);
+        bezArb.BeginSession();
+        bezArb.Sample(default, default, true, true, false, 1);
+        Check(bezArb.SetArmed(true), "Could not arm perturbed Bezier arbiter.");
+        var midCurves = new List<double>();
+        var holds = new List<double>();
+        long bClock = 10;
+        for (int shot = 0; shot < 60; shot++)
+        {
+            bClock += 20;
+            bezArb.Sample(default, default, true, true, false, bClock, bClock, PaddleButtons.LargeRight);
+            Check(bezArb.Submit(Prediction(bezArb, shot + 1, bClock, 110), bClock), $"Perturbed Bezier shot {shot} rejected.");
+            var midSamples = new List<short>();
+            long strokeStart = 0;
+            for (int step = 0; step < 120; step++)
+            {
+                bClock += 2;
+                var sent = bezArb.Sample(default, default, true, true, false, bClock, bClock, PaddleButtons.LargeRight);
+                bezArb.RecordOutputSubmitted(sent, bClock);
+                if (sent.RightY > short.MinValue && sent.RightY < short.MaxValue)
+                {
+                    if (strokeStart == 0) strokeStart = bClock;
+                    midSamples.Add(sent.RightY);
+                }
+                if (bezArb.Status.ShotToken == 0) break;
+            }
+            var r = bezArb.LastAction ?? throw new Exception($"Perturbed Bezier shot {shot} had no receipt.");
+            Check(r.Outcome == VisionActionOutcome.Completed && r.EligibleForFeedback && r.ActualAnchorTimestamp == r.AnchorTimestamp,
+                $"Perturbed Bezier shot {shot} missed exact anchor alignment: {r}.");
+            Check(r.AppliedEndHoldMs is >= 30 and <= 90, $"Hold spread out of bounds: {r.AppliedEndHoldMs}.");
+            holds.Add(r.AppliedEndHoldMs);
+            if (midSamples.Count >= 4) midCurves.Add(midSamples[midSamples.Count / 2]);
+            bClock += 10;
+            bezArb.Sample(default, default, true, true, false, bClock, bClock);
+        }
+        double holdMean = holds.Average();
+        double holdStd = Math.Sqrt(holds.Sum(h => (h - holdMean) * (h - holdMean)) / holds.Count);
+        double medianHold = holds.OrderBy(h => h).ElementAt(holds.Count / 2);
+        Check(midCurves.Distinct().Count() >= 15, $"Control point jitter did not vary intermediate curve shapes: distinct={midCurves.Distinct().Count()}.");
+        Check(holdStd > 5.0 && holds.Max() - holds.Min() > 25.0 && holdMean >= medianHold - 2.0,
+            $"Independent hold spread did not vary cleanly: min={holds.Min():F1}, max={holds.Max():F1}, mean={holdMean:F1}, median={medianHold:F1}, std={holdStd:F1}.");
+
+        // 3. Correlated OU micro-tremor has positive lag-1 autocorrelation across consecutive 2 ms ticks (unlike white noise).
+        var tremorAction = new VisionControllerAction
+        {
+            Kind = VisionActionKind.RightStickStroke,
+            TriggerControl = ControlId.LargeRight,
+            StrokeDurationMs = 120,
+            AnchorFraction = 0.85,
+            EndHoldMs = 10,
+            Curve = VisionStrokeCurve.Linear,
+            Variation = new VisionStrokeVariation { Enabled = true, MicroTremor = 0.04 },
+        };
+        var tremorArb = new ControllerOutputArbiter(1000);
+        tremorArb.Configure(VisionSettings.Default with { EstimatedVideoDelayMs = 0, EstimatedInputDelayMs = 0, CorrectionMs = 0 }, tremorAction);
+        tremorArb.BeginSession();
+        tremorArb.Sample(default, default, true, true, false, 1);
+        Check(tremorArb.SetArmed(true), "Could not arm OU tremor arbiter.");
+        var tremorX = new List<double>();
+        long tClock = 10;
+        for (int shot = 0; shot < 10; shot++)
+        {
+            tClock += 20;
+            tremorArb.Sample(default, default, true, true, false, tClock, tClock, PaddleButtons.LargeRight);
+            Check(tremorArb.Submit(Prediction(tremorArb, shot + 1, tClock, 160), tClock), $"OU tremor shot {shot} rejected.");
+            for (int step = 0; step < 120; step++)
+            {
+                tClock += 2;
+                var sent = tremorArb.Sample(default, default, true, true, false, tClock, tClock, PaddleButtons.LargeRight);
+                tremorArb.RecordOutputSubmitted(sent, tClock);
+                if (sent.RightY > short.MinValue && sent.RightY < short.MaxValue) tremorX.Add(sent.RightX / (double)short.MaxValue);
+                if (tremorArb.Status.ShotToken == 0) break;
+            }
+            tClock += 10;
+            tremorArb.Sample(default, default, true, true, false, tClock, tClock);
+        }
+        double txMean = tremorX.Average();
+        double txNum = 0, txDen = 0;
+        for (int i = 0; i < tremorX.Count; i++)
+        {
+            double d = tremorX[i] - txMean;
+            txDen += d * d;
+            if (i > 0) txNum += (tremorX[i - 1] - txMean) * d;
+        }
+        double lag1 = txDen > 1e-12 ? txNum / txDen : 0;
+        Check(tremorX.Count >= 100 && lag1 > 0.35, $"OU micro-tremor did not show smooth lag-1 correlation: count={tremorX.Count}, lag1={lag1:F3}.");
+
+        // 4. Physical stick flick capture + time-stretched template replay.
+        var recorder = new VisionStrokeCapture(1000);
+        recorder.Start(10);
+        recorder.Observe(new ControllerState { RightX = 0, RightY = short.MinValue }, 10);
+        recorder.Observe(new ControllerState { RightX = 300, RightY = -28000 }, 16);
+        for (int i = 1; i <= 10; i++)
+        {
+            double u = i / 10.0;
+            double eased = u * u * (3 - 2 * u);
+            short ry = (short)Math.Clamp((int)Math.Round(short.MinValue + eased * ushort.MaxValue), short.MinValue, short.MaxValue);
+            short rx = (short)Math.Round(Math.Sin(Math.PI * u) * 2200);
+            recorder.Observe(new ControllerState { RightX = rx, RightY = ry }, 16 + i * 5);
+        }
+        recorder.Observe(new ControllerState { RightX = 500, RightY = short.MaxValue }, 80);
+        recorder.Observe(new ControllerState { RightX = 0, RightY = 10000 }, 115);
+        var snapJson = System.Text.Json.JsonSerializer.SerializeToElement(recorder.Snapshot());
+        var rawTemplates = snapJson.GetProperty("templates");
+        Check(rawTemplates.GetArrayLength() == 1, $"Expected 1 captured flick template, got {rawTemplates.GetArrayLength()}.");
+        var tplJson = rawTemplates[0];
+        var tplSamples = tplJson.GetProperty("samples").EnumerateArray()
+            .Select(s => new VisionStrokeSample(s.GetProperty("t").GetDouble(), s.GetProperty("x").GetDouble(), s.GetProperty("y").GetDouble()))
+            .ToArray();
+        var captured = new VisionStrokeTemplate(tplJson.GetProperty("id").GetString()!, tplJson.GetProperty("durationMs").GetDouble(),
+            tplJson.GetProperty("endHoldMs").GetDouble(), tplSamples);
+        captured.Validate();
+
+        var replayAction = new VisionControllerAction
+        {
+            Kind = VisionActionKind.RightStickStroke,
+            TriggerControl = ControlId.LargeRight,
+            StrokeDurationMs = 56,
+            AnchorFraction = 0.85,
+            EndHoldMs = 20,
+            Curve = VisionStrokeCurve.CubicBezier,
+            Variation = new VisionStrokeVariation
+            {
+                Enabled = true,
+                PreferRecordedTemplates = true,
+                RecordedTemplates = [captured],
+            },
+        };
+        var replayArb = new ControllerOutputArbiter(1000);
+        replayArb.Configure(VisionSettings.Default with { EstimatedVideoDelayMs = 0, EstimatedInputDelayMs = 0, CorrectionMs = 0 }, replayAction);
+        replayArb.BeginSession();
+        replayArb.Sample(default, default, true, true, false, 1);
+        Check(replayArb.SetArmed(true), "Could not arm template replay arbiter.");
+        replayArb.Sample(default, default, true, true, false, 20, 20, PaddleButtons.LargeRight);
+        Check(replayArb.Submit(Prediction(replayArb, 1, 20, 140) with { StrokeDurationMs = 100 }, 20), "Template replay rejected prediction.");
+        int replayMaxX = 0;
+        for (int t = 22; t <= 320; t += 2)
+        {
+            var sent = replayArb.Sample(default, default, true, true, false, t, t, PaddleButtons.LargeRight);
+            replayArb.RecordOutputSubmitted(sent, t);
+            replayMaxX = Math.Max(replayMaxX, Math.Abs((int)sent.RightX));
+            if (replayArb.Status.ShotToken == 0) break;
+        }
+        var replayReceipt = replayArb.LastAction ?? throw new Exception($"Template replay had no receipt. Status={replayArb.Status}, LastAttempt={replayArb.LastAttempt}, tplDur={captured.DurationMs}, tplHold={captured.EndHoldMs}, s0={captured.Samples[0]}, sEnd={captured.Samples[^1]}.");
+        Check(replayReceipt.AppliedTemplateId == captured.Id && Math.Abs(replayReceipt.StrokeDurationMs - 100) < 1e-6
+            && replayReceipt.EligibleForFeedback && replayReceipt.ActualAnchorTimestamp == replayReceipt.AnchorTimestamp
+            && replayMaxX >= 1000,
+            $"Template replay mismatch: {replayReceipt}, maxX={replayMaxX}.");
     }
     private static void Check(bool pass, string message) { if (!pass) throw new InvalidOperationException(message); }
 }

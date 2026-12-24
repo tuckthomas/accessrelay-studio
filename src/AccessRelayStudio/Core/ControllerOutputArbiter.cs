@@ -45,7 +45,13 @@ internal sealed class ControllerOutputArbiter
     private bool _shotVariationSampled, _shotIsJitterOutlier;
     private double _shotTimingJitterMs, _shotTempoJitterMs, _shotAxisDriftPeak, _shotAxisStartX, _shotAxisEndX, _shotContextLoad;
     private double? _shotBaseStrokeMs;
-    private double _shotAxisSkew = 0.5, _shotBezierP1X = 0.42, _shotBezierP2X = 0.22, _shotAnchorTimeFraction;
+    private double _shotAxisSkew = 0.5, _shotBezierP1X = 0.42, _shotBezierP2X = 0.22, _shotBezierP1Y, _shotBezierP2Y = 1.0, _shotAnchorTimeFraction;
+    private bool _shotUsePerturbedBezier;
+    private double _shotEndHoldMs = 48;
+    private VisionStrokeTemplate? _shotTemplate;
+    private int _lastTemplateIndex = -1;
+    private double _tremorStateX, _tremorStateY;
+    private long _tremorLastTick;
     private double _shotDownRampMs = VisionControllerAction.DefaultDownRampMs;
     private double _shotReturnDecayMs = VisionControllerAction.DefaultReturnDecayMs;
     private double _nextDownRampMs = VisionControllerAction.DefaultDownRampMs;
@@ -183,15 +189,18 @@ internal sealed class ControllerOutputArbiter
         double elapsed = Milliseconds((double)now - _downStarted);
         double duration = Math.Max(4, _shotDownRampMs);
         double u = Math.Clamp(elapsed / duration, 0, 1);
-        double s = VisionControllerAction.EvaluateCurve(TransitionCurve, u, _shotBezierP1X, _shotBezierP2X);
+        double s = VisionControllerAction.EvaluateCurve(TransitionCurve, u, _shotBezierP1X, _shotBezierP2X, _shotBezierP1Y, _shotBezierP2Y);
         var variation = _action.Variation is { Enabled: true } v ? v : null;
         if (variation is { MicroTremor: > 0 } && u > 0 && u < 1)
-            s = Math.Clamp(s + SampleTremor(variation.MicroTremor * 0.5) * Math.Sin(Math.PI * u), 0, 1);
+        {
+            AdvanceTremor(now);
+            s = Math.Clamp(s + _tremorStateY * variation.MicroTremor * 0.5 * Math.Sin(Math.PI * u), 0, 1);
+        }
         _rightY = (short)Math.Clamp((int)Math.Round(-s * 32768.0), short.MinValue, 0);
         if (variation is not null && (variation.AxisDriftMax > 0 || variation.MicroTremor > 0))
         {
             double xFrac = _downEntryX * s + (variation.MicroTremor > 0 && u > 0 && u < 1
-                ? SampleTremor(variation.MicroTremor * 0.5) * Math.Sin(Math.PI * u) : 0);
+                ? _tremorStateX * variation.MicroTremor * 0.5 * Math.Sin(Math.PI * u) : 0);
             _rightX = (short)Math.Clamp(Math.Round(xFrac * short.MaxValue), short.MinValue, short.MaxValue);
         }
         else _rightX = 0;
@@ -248,7 +257,8 @@ internal sealed class ControllerOutputArbiter
         var variation = _action.Variation is { Enabled: true } v ? v : null;
         if (variation is { MicroTremor: > 0 })
         {
-            double tremor = SampleTremor(variation.MicroTremor * 0.4) * decay * Math.Sin(Math.PI * u) * short.MaxValue;
+            AdvanceTremor(now);
+            double tremor = _tremorStateX * variation.MicroTremor * 0.4 * decay * Math.Sin(Math.PI * u) * short.MaxValue;
             _rightX = (short)Math.Clamp((int)Math.Round(_returnFromX * decay + tremor), short.MinValue, short.MaxValue);
         }
         else
@@ -299,7 +309,14 @@ internal sealed class ControllerOutputArbiter
         _shotBaseStrokeMs = null;
         _shotAxisSkew = 0.5;
         _shotBezierP1X = 0.42;
+        _shotBezierP1Y = 0;
         _shotBezierP2X = 0.22;
+        _shotBezierP2Y = 1.0;
+        _shotUsePerturbedBezier = false;
+        _shotEndHoldMs = _action.EndHoldMs;
+        _shotTemplate = null;
+        _tremorStateX = _tremorStateY = 0;
+        _tremorLastTick = 0;
         _shotAnchorTimeFraction = _action.AnchorTimeFraction;
         _shotReturnDecayMs = VisionControllerAction.DefaultReturnDecayMs;
     }
@@ -328,7 +345,15 @@ internal sealed class ControllerOutputArbiter
         return Math.Clamp(Math.Sqrt(-2.0 * Math.Log(u1)) * Math.Cos(2.0 * Math.PI * u2), -4.0, 4.0);
     }
 
-    private double SampleTremor(double amplitude) => Math.Clamp(SampleNormal() * 0.45, -1.0, 1.0) * amplitude;
+    private void AdvanceTremor(long now)
+    {
+        double dtMs = _tremorLastTick > 0 ? Math.Clamp(Milliseconds((double)now - _tremorLastTick), 0.5, 12.0) : 2.0;
+        _tremorLastTick = now;
+        double phi = Math.Exp(-dtMs / 10.0);
+        double sigma = Math.Sqrt(Math.Max(0, 1.0 - phi * phi));
+        _tremorStateX = Math.Clamp(phi * _tremorStateX + sigma * SampleNormal() * 0.48, -1.25, 1.25);
+        _tremorStateY = Math.Clamp(phi * _tremorStateY + sigma * SampleNormal() * 0.48, -1.25, 1.25);
+    }
 
     private void SampleShotVariation(double contextLoad)
     {
@@ -336,7 +361,12 @@ internal sealed class ControllerOutputArbiter
         _shotVariationSampled = true;
         _shotContextLoad = Math.Clamp(contextLoad, 0, 1);
         _shotBezierP1X = 0.42;
+        _shotBezierP1Y = 0;
         _shotBezierP2X = 0.22;
+        _shotBezierP2Y = 1.0;
+        _shotUsePerturbedBezier = false;
+        _shotEndHoldMs = _action.EndHoldMs;
+        _shotTemplate = null;
         _shotAnchorTimeFraction = _action.AnchorTimeFraction;
         if (_action.Variation is not { Enabled: true } v) return;
         if (_unitRandom is null)
@@ -395,12 +425,58 @@ internal sealed class ControllerOutputArbiter
             _shotAxisStartX = sign * Math.Min(0.025, mag * 0.35);
             _shotAxisEndX = sign * mag * (0.15 + SampleUnit() * 0.25);
         }
-        if (_action.Curve == VisionStrokeCurve.CubicBezier && v.MicroTremor > 0)
+        if (_action.Curve != VisionStrokeCurve.Linear)
         {
-            _shotBezierP1X = Math.Clamp(0.42 + (SampleUnit() * 2.0 - 1.0) * 0.05, 0.12, 0.80);
-            _shotBezierP2X = Math.Clamp(0.22 + (SampleUnit() * 2.0 - 1.0) * 0.05, 0.10, 0.85);
+            var (bp1x, bp1y, bp2x, bp2y) = VisionControllerAction.CanonicalBezier(_action.Curve);
+            if (v.ControlPointJitter > 0)
+            {
+                double shift = SampleNormal() * 0.45 * v.ControlPointJitter;
+                _shotBezierP1X = Math.Clamp(bp1x + shift + SampleNormal() * 0.35 * v.ControlPointJitter, 0.08, 0.85);
+                _shotBezierP1Y = Math.Clamp(bp1y + Math.Abs(SampleNormal()) * 0.28 * v.ControlPointJitter, 0.0, 0.35);
+                _shotBezierP2X = Math.Clamp(bp2x + shift + SampleNormal() * 0.35 * v.ControlPointJitter, 0.10, 0.92);
+                _shotBezierP2Y = Math.Clamp(bp2y - Math.Abs(SampleNormal()) * 0.28 * v.ControlPointJitter, 0.65, 1.0);
+                _shotUsePerturbedBezier = true;
+            }
+            else if (_action.Curve == VisionStrokeCurve.CubicBezier && v.MicroTremor > 0)
+            {
+                _shotBezierP1X = Math.Clamp(bp1x + (SampleUnit() * 2.0 - 1.0) * 0.05, 0.12, 0.80);
+                _shotBezierP2X = Math.Clamp(bp2x + (SampleUnit() * 2.0 - 1.0) * 0.05, 0.10, 0.85);
+            }
         }
-        _shotAnchorTimeFraction = VisionControllerAction.InvertCurve(_action.Curve, _action.AnchorFraction, _shotBezierP1X, _shotBezierP2X);
+        if (v.PreferRecordedTemplates && v.RecordedTemplates is { Count: > 0 } templates)
+        {
+            int idx = (int)Math.Floor(SampleUnit() * templates.Count);
+            if (idx >= templates.Count) idx = templates.Count - 1;
+            if (templates.Count >= 2 && idx == _lastTemplateIndex)
+                idx = (idx + 1 + (int)Math.Floor(SampleUnit() * (templates.Count - 1))) % templates.Count;
+            _lastTemplateIndex = idx;
+            _shotTemplate = templates[idx];
+        }
+        _shotAnchorTimeFraction = _shotTemplate is { } tpl
+            ? tpl.InvertY(_action.AnchorFraction)
+            : _shotUsePerturbedBezier
+                ? VisionControllerAction.InvertCurve(VisionStrokeCurve.CubicBezier, _action.AnchorFraction, _shotBezierP1X, _shotBezierP2X, _shotBezierP1Y, _shotBezierP2Y)
+                : VisionControllerAction.InvertCurve(_action.Curve, _action.AnchorFraction, _shotBezierP1X, _shotBezierP2X, _shotBezierP1Y, _shotBezierP2Y);
+        if (v.EndHoldMaxMs > v.EndHoldMinMs && v.EndHoldMaxMs > 0)
+        {
+            if (v.Distribution == VisionJitterDistribution.Uniform)
+            {
+                _shotEndHoldMs = v.EndHoldMinMs + SampleUnit() * (v.EndHoldMaxMs - v.EndHoldMinMs);
+            }
+            else
+            {
+                double uHold = Math.Clamp(0.30 * Math.Exp(0.55 * SampleNormal()), 0, 1);
+                _shotEndHoldMs = v.EndHoldMinMs + uHold * (v.EndHoldMaxMs - v.EndHoldMinMs);
+            }
+        }
+        else if (_shotTemplate is { EndHoldMs: >= 15 } holdTpl)
+        {
+            _shotEndHoldMs = Math.Clamp(holdTpl.EndHoldMs * (1.0 + SampleNormal() * 0.12), 15, 200);
+        }
+        else
+        {
+            _shotEndHoldMs = _action.EndHoldMs;
+        }
         if (_downEntryX != 0) _shotAxisStartX = _downEntryX;
         _shotReturnDecayMs = Math.Clamp(VisionControllerAction.DefaultReturnDecayMs + SampleNormal() * 2.5, 16, 32);
         _nextDownRampMs = Math.Clamp(VisionControllerAction.DefaultDownRampMs + SampleNormal() * 2.0, 14, 28);
@@ -414,6 +490,8 @@ internal sealed class ControllerOutputArbiter
         AppliedCurve = _action.Curve,
         AppliedContextLoad = _shotContextLoad,
         IsJitterOutlier = _shotIsJitterOutlier,
+        AppliedEndHoldMs = _shotEndHoldMs,
+        AppliedTemplateId = _shotTemplate?.Id,
     };
 
     private StreamDelayTracker _delay;
@@ -1040,7 +1118,7 @@ internal sealed class ControllerOutputArbiter
         _transitionDeadline = 0;
         double strokeDurationMs = EffectiveStrokeDurationMs;
         double elapsed = Milliseconds((double)now - _strokeStart);
-        if (_upStarted != 0 && Milliseconds((double)now - _upStarted) >= Math.Max(2, _action.EndHoldMs))
+        if (_upStarted != 0 && Milliseconds((double)now - _upStarted) >= Math.Max(2, _shotEndHoldMs))
         {
             short endX = _rightX, endY = _rightY;
             double returnDecayMs = _shotReturnDecayMs;
@@ -1068,38 +1146,55 @@ internal sealed class ControllerOutputArbiter
             return true;
         }
         double rawU = Math.Clamp(elapsed / strokeDurationMs, 0, 1);
-        double phase = VisionControllerAction.EvaluateCurve(_action.Curve, rawU, _shotBezierP1X, _shotBezierP2X);
         var variation = _action.Variation is { Enabled: true } v ? v : null;
-        if (variation is { MicroTremor: > 0 } && rawU > 0 && rawU < 1)
-            phase = Math.Clamp(phase + SampleTremor(variation.MicroTremor) * Math.Sin(Math.PI * rawU), 0, 1);
+        if (variation is { MicroTremor: > 0 }) AdvanceTremor(now);
+        double phase;
+        if (_shotTemplate is { } tpl)
+        {
+            var (tx, ty) = tpl.Evaluate(rawU);
+            phase = _upStarted != 0 || rawU >= 1 ? 1.0 : ty;
+            if (variation is { MicroTremor: > 0 } && rawU > 0 && rawU < 1)
+                phase = Math.Clamp(phase + _tremorStateY * variation.MicroTremor * 0.5 * Math.Sin(Math.PI * rawU), 0, 1);
+            double xFrac = (_upStarted != 0 || rawU >= 1 ? tpl.Samples[^1].X : tx)
+                + (variation is { MicroTremor: > 0 } ? _tremorStateX * variation.MicroTremor * 0.5 : 0);
+            _rightX = (short)Math.Clamp(Math.Round(xFrac * short.MaxValue), short.MinValue, short.MaxValue);
+        }
+        else
+        {
+            phase = _shotUsePerturbedBezier
+                ? VisionControllerAction.EvaluateCurve(VisionStrokeCurve.CubicBezier, rawU, _shotBezierP1X, _shotBezierP2X, _shotBezierP1Y, _shotBezierP2Y)
+                : VisionControllerAction.EvaluateCurve(_action.Curve, rawU, _shotBezierP1X, _shotBezierP2X, _shotBezierP1Y, _shotBezierP2Y);
+            if (variation is { MicroTremor: > 0 } && rawU > 0 && rawU < 1)
+                phase = Math.Clamp(phase + _tremorStateY * variation.MicroTremor * Math.Sin(Math.PI * rawU), 0, 1);
+            if (variation is not null && (variation.AxisDriftMax > 0 || variation.MicroTremor > 0))
+            {
+                double xFrac;
+                if (_upStarted != 0 || rawU >= 1)
+                {
+                    xFrac = _shotAxisEndX + (variation.MicroTremor > 0 ? _tremorStateX * variation.MicroTremor * 0.5 : 0);
+                }
+                else
+                {
+                    double s = Math.Pow(Math.Clamp(rawU, 1e-6, 1), Math.Log(0.5) / Math.Log(Math.Clamp(_shotAxisSkew, 0.1, 0.9)));
+                    xFrac = _shotAxisStartX * (1 - rawU) + _shotAxisEndX * rawU + _shotAxisDriftPeak * Math.Sin(Math.PI * s)
+                        + (variation.MicroTremor > 0 ? _tremorStateX * variation.MicroTremor : 0);
+                }
+                _rightX = (short)Math.Clamp(Math.Round(xFrac * short.MaxValue), short.MinValue, short.MaxValue);
+            }
+            else _rightX = 0;
+        }
         // Quantization must neither cross the anchor early nor defer a fractional
         // threshold to the following motion sample. A late wake still uses the
         // current phase, never a replay of a missed intermediate position.
         int travel = (int)Math.Round(phase * ushort.MaxValue);
         travel = now < _strokeAnchor ? Math.Min(travel, Math.Max(0, AnchorUnits - 1)) : Math.Max(travel, AnchorUnits);
         _rightY = (short)(short.MinValue + travel);
-        if (variation is not null && (variation.AxisDriftMax > 0 || variation.MicroTremor > 0))
-        {
-            double xFrac;
-            if (_upStarted != 0 || rawU >= 1)
-            {
-                xFrac = _shotAxisEndX + (variation.MicroTremor > 0 ? SampleTremor(variation.MicroTremor * 0.5) : 0);
-            }
-            else
-            {
-                double s = Math.Pow(Math.Clamp(rawU, 1e-6, 1), Math.Log(0.5) / Math.Log(Math.Clamp(_shotAxisSkew, 0.1, 0.9)));
-                xFrac = _shotAxisStartX * (1 - rawU) + _shotAxisEndX * rawU + _shotAxisDriftPeak * Math.Sin(Math.PI * s)
-                    + (variation.MicroTremor > 0 ? SampleTremor(variation.MicroTremor) : 0);
-            }
-            _rightX = (short)Math.Clamp(Math.Round(xFrac * short.MaxValue), short.MinValue, short.MaxValue);
-        }
-        else _rightX = 0;
         if (phase >= 1)
         {
             _upStarted = now;
             // Even a zero configured hold must actually submit the up endpoint
             // before a later report returns neutral; late wakes cannot skip it.
-            _deadline = _upStarted + (long)Math.Ceiling(Math.Max(2, _action.EndHoldMs) * _frequency / 1000);
+            _deadline = _upStarted + (long)Math.Ceiling(Math.Max(2, _shotEndHoldMs) * _frequency / 1000);
         }
         else
         {

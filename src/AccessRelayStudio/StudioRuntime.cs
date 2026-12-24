@@ -49,6 +49,7 @@ internal sealed class StudioRuntime : IDisposable, IAsyncDisposable
     private bool _finalized;
     private readonly Stopwatch _clock = Stopwatch.StartNew();
     private readonly ControllerOutputArbiter _vision = new(Stopwatch.Frequency);
+    private readonly VisionStrokeCapture _strokeCapture = new(Stopwatch.Frequency);
     internal VisionDiagnosticEvents VisionDiagnostics => _vision.Diagnostics;
     private readonly ReleaseScheduler _releaseScheduler;
     private StudioProfile _visionProfile;
@@ -409,12 +410,21 @@ internal sealed class StudioRuntime : IDisposable, IAsyncDisposable
         _releaseScheduler.Signal();
     }
 
+    public object StartStrokeCapture() { lock (_sync) { _strokeCapture.Start(Stopwatch.GetTimestamp()); return _strokeCapture.Snapshot(); } }
+    public object StopStrokeCapture() { lock (_sync) { _strokeCapture.Stop(); return _strokeCapture.Snapshot(); } }
+    public object ClearStrokeCapture() { lock (_sync) { _strokeCapture.Clear(); return _strokeCapture.Snapshot(); } }
+    public object StrokeCaptureSnapshot() { lock (_sync) return _strokeCapture.Snapshot(); }
+
     public bool SetVisionArmed(bool armed)
     {
         bool accepted;
         lock (_sync)
         {
-            if (armed) CancelLuaCalibrationLocked("Physical-stick assistance selected.");
+            if (armed)
+            {
+                _strokeCapture.Stop();
+                CancelLuaCalibrationLocked("Physical-stick assistance selected.");
+            }
             if (armed && VisionArmBlockerLocked() is { } blocker)
             {
                 InvalidateVisionLocked(blocker);
@@ -869,6 +879,8 @@ internal sealed class StudioRuntime : IDisposable, IAsyncDisposable
                     state = _stickDeadzone.Apply(state);
                     var beforeVision = _vision.Status;
                     var beforeSchedule = _vision.ScheduledRelease;
+                    if (input.IsConnected && _strokeCapture.Active)
+                        _strokeCapture.Observe(input.State, now);
                     state = _vision.Sample(input.State, state, input.IsConnected, _output?.IsAvailable == true,
                         _recorder is not null || VisionMacroConflict(), Stopwatch.GetTimestamp(), sampleTicks, input.HeldPaddles, input.PressedPaddles);
                     if (_vision.ScheduledRelease != beforeSchedule) _releaseScheduler.Signal();

@@ -170,6 +170,7 @@ internal sealed partial class DesktopVisionService : IDesktopModule
             ocrEffectiveTempoMs = EffectiveTempoCorrection(),
             ocrHistory = SnapshotOcrHistory(),
             ocrHistoryPath = OcrHistoryPath,
+            strokeCapture = _runtime()?.StrokeCaptureSnapshot(),
             luaCalibration = LuaCalibrationSnapshot(),
             captureProposal = AutomaticProposal(),
             trainingJob = _trainingJob.Snapshot,
@@ -214,6 +215,15 @@ internal sealed partial class DesktopVisionService : IDesktopModule
         if (action == "libraryLoad") return await LoadLibraryAsync(args.Flag("refresh"));
         if (action == "libraryPlay") return await PlayFromLibraryAsync(args.Text("id"), args.Flag("replace"));
         if (action == "feedbackHistoryRead") return ReadFeedbackHistory(args);
+        if (action == "strokeCaptureStart")
+        {
+            var rt = _runtime() ?? throw new InvalidOperationException("Connect a physical controller before recording flicks.");
+            if (rt.Latest?.Input.IsConnected != true) throw new InvalidOperationException("Connect a physical controller before recording flicks.");
+            if (rt.VisionStatus.Armed) throw new InvalidOperationException("Turn off live assistance before recording flicks.");
+            return rt.StartStrokeCapture();
+        }
+        if (action == "strokeCaptureStop") return _runtime()?.StopStrokeCapture();
+        if (action == "strokeCaptureClear") return _runtime()?.ClearStrokeCapture();
         if (action == "diagnosticStart") { await StartDiagnosticsAsync(args, _operation.Token); return null; }
         // Pausing never waits behind a profile change that is about to turn assistance back on.
         if ((action == "armedSet" && !args.Flag("armed")) ||

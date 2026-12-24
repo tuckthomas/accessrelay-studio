@@ -7,6 +7,70 @@ public enum StickDirection { LeftUp, LeftDown, LeftLeft, LeftRight, RightUp, Rig
 public enum VisionStrokeCurve { Linear = 0, Smoothstep = 1, CubicEaseInOut = 2, CubicBezier = 3, Smootherstep = 4 }
 public enum VisionJitterDistribution { Gaussian = 0, Uniform = 1 }
 
+public readonly record struct VisionStrokeSample(double T, double X, double Y);
+
+/// <summary>Normalized physical stick-stroke template recorded from a real controller and stretched to target duration.</summary>
+public sealed record VisionStrokeTemplate(string Id, double DurationMs, double EndHoldMs, VisionStrokeSample[] Samples)
+{
+    public void Validate()
+    {
+        if (string.IsNullOrWhiteSpace(Id) || Id.Length > 64 || Id.Any(char.IsControl)
+            || !double.IsFinite(DurationMs) || DurationMs is < 12 or > 400
+            || !double.IsFinite(EndHoldMs) || EndHoldMs is < 0 or > 300
+            || Samples is null || Samples.Length is < 4 or > 128)
+            throw new InvalidDataException("A recorded stroke template is invalid.");
+        double prevT = -1;
+        for (int i = 0; i < Samples.Length; i++)
+        {
+            var s = Samples[i];
+            if (!double.IsFinite(s.T) || !double.IsFinite(s.X) || !double.IsFinite(s.Y)
+                || s.T < 0 || s.T > 1 || s.T < prevT
+                || s.X is < -1 or > 1 || s.Y is < 0 or > 1)
+                throw new InvalidDataException("A recorded stroke template contains out-of-range samples.");
+            prevT = s.T;
+        }
+        if (Samples[0].T != 0 || Samples[^1].T != 1 || Samples[0].Y > 0.25 || Samples[^1].Y < 0.85)
+            throw new InvalidDataException("A recorded stroke template must span normalized time 0 to 1 from down to up.");
+    }
+
+    public (double X, double Y) Evaluate(double u)
+    {
+        double t = Math.Clamp(u, 0, 1);
+        if (t <= Samples[0].T) return (Samples[0].X, Samples[0].Y);
+        if (t >= Samples[^1].T) return (Samples[^1].X, Samples[^1].Y);
+        for (int i = 1; i < Samples.Length; i++)
+        {
+            var b = Samples[i];
+            if (t <= b.T)
+            {
+                var a = Samples[i - 1];
+                double span = b.T - a.T;
+                double f = span > 1e-9 ? (t - a.T) / span : 1;
+                return (a.X + (b.X - a.X) * f, a.Y + (b.Y - a.Y) * f);
+            }
+        }
+        return (Samples[^1].X, Samples[^1].Y);
+    }
+
+    public double InvertY(double targetY)
+    {
+        double target = Math.Clamp(targetY, 0, 1);
+        if (Samples[0].Y >= target) return 0;
+        for (int i = 1; i < Samples.Length; i++)
+        {
+            var b = Samples[i];
+            if (b.Y >= target)
+            {
+                var a = Samples[i - 1];
+                double span = b.Y - a.Y;
+                double f = span > 1e-9 ? (target - a.Y) / span : 1;
+                return Math.Clamp(a.T + (b.T - a.T) * f, 0, 1);
+            }
+        }
+        return 1;
+    }
+}
+
 /// <summary>Game-neutral variation settings applied per stroke action by the host.</summary>
 public sealed record VisionStrokeVariation
 {
@@ -19,6 +83,11 @@ public sealed record VisionStrokeVariation
     public double AxisDriftMax { get; init; }
     public double MicroTremor { get; init; }
     public double ContextualDrift { get; init; }
+    public double ControlPointJitter { get; init; }
+    public double EndHoldMinMs { get; init; }
+    public double EndHoldMaxMs { get; init; }
+    public bool PreferRecordedTemplates { get; init; }
+    public IReadOnlyList<VisionStrokeTemplate>? RecordedTemplates { get; init; }
 
     public void Validate()
     {
@@ -30,8 +99,22 @@ public sealed record VisionStrokeVariation
             || !double.IsFinite(AxisDriftMax) || AxisDriftMax is < 0 or > 0.20
             || AxisDriftMin > AxisDriftMax
             || !double.IsFinite(MicroTremor) || MicroTremor is < 0 or > 0.05
-            || !double.IsFinite(ContextualDrift) || ContextualDrift is < 0 or > 1.0)
+            || !double.IsFinite(ContextualDrift) || ContextualDrift is < 0 or > 1.0
+            || !double.IsFinite(ControlPointJitter) || ControlPointJitter is < 0 or > 0.35
+            || !double.IsFinite(EndHoldMinMs) || EndHoldMinMs is < 0 or > 250
+            || !double.IsFinite(EndHoldMaxMs) || EndHoldMaxMs is < 0 or > 300
+            || (EndHoldMaxMs > 0 && (EndHoldMinMs > EndHoldMaxMs || EndHoldMaxMs < 2))
+            || (EndHoldMinMs > 0 && EndHoldMaxMs < EndHoldMinMs)
+            || RecordedTemplates is { Count: > 32 })
             throw new InvalidDataException("The add-on's stroke variation settings are invalid.");
+        if (RecordedTemplates is { } templates)
+        {
+            for (int i = 0; i < templates.Count; i++)
+            {
+                if (templates[i] is null) throw new InvalidDataException("A recorded stroke template is missing.");
+                templates[i].Validate();
+            }
+        }
     }
 }
 
@@ -111,7 +194,17 @@ public sealed record VisionControllerAction
     public const double DefaultDownRampMs = 20;
     public const double DefaultReturnDecayMs = 24;
 
-    public static double EvaluateCurve(VisionStrokeCurve curve, double t, double bezierP1X = 0.42, double bezierP2X = 0.22)
+    public static (double P1X, double P1Y, double P2X, double P2Y) CanonicalBezier(VisionStrokeCurve curve) => curve switch
+    {
+        VisionStrokeCurve.CubicBezier => (0.42, 0.0, 0.22, 1.0),
+        VisionStrokeCurve.Smoothstep => (0.33, 0.0, 0.67, 1.0),
+        VisionStrokeCurve.CubicEaseInOut => (0.65, 0.0, 0.35, 1.0),
+        VisionStrokeCurve.Smootherstep => (0.45, 0.0, 0.55, 1.0),
+        _ => (0.33, 0.33, 0.67, 0.67),
+    };
+
+    public static double EvaluateCurve(VisionStrokeCurve curve, double t, double bezierP1X = 0.42, double bezierP2X = 0.22,
+        double bezierP1Y = 0.0, double bezierP2Y = 1.0)
     {
         double u = Math.Clamp(t, 0, 1);
         if (u <= 0) return 0;
@@ -122,7 +215,7 @@ public sealed record VisionControllerAction
             VisionStrokeCurve.Smoothstep => u * u * (3 - 2 * u),
             VisionStrokeCurve.Smootherstep => u * u * u * (u * (u * 6 - 15) + 10),
             VisionStrokeCurve.CubicEaseInOut => u < 0.5 ? 4 * u * u * u : 1 - Math.Pow(-2 * u + 2, 3) / 2,
-            VisionStrokeCurve.CubicBezier => EvalCubicBezier(u, bezierP1X, bezierP2X),
+            VisionStrokeCurve.CubicBezier => EvalCubicBezier(u, bezierP1X, bezierP1Y, bezierP2X, bezierP2Y),
             _ => u,
         };
     }
@@ -139,7 +232,8 @@ public sealed record VisionControllerAction
         return Math.Clamp(((1 + k * u) * e - end) / (1 - end), 0, 1);
     }
 
-    public static double InvertCurve(VisionStrokeCurve curve, double y, double bezierP1X = 0.42, double bezierP2X = 0.22)
+    public static double InvertCurve(VisionStrokeCurve curve, double y, double bezierP1X = 0.42, double bezierP2X = 0.22,
+        double bezierP1Y = 0.0, double bezierP2Y = 1.0)
     {
         double target = Math.Clamp(y, 0, 1);
         if (curve == VisionStrokeCurve.Linear || target is 0 or 1) return target;
@@ -147,17 +241,19 @@ public sealed record VisionControllerAction
         for (int i = 0; i < 28; i++)
         {
             double mid = (lo + hi) * 0.5;
-            if (EvaluateCurve(curve, mid, bezierP1X, bezierP2X) < target) lo = mid;
+            if (EvaluateCurve(curve, mid, bezierP1X, bezierP2X, bezierP1Y, bezierP2Y) < target) lo = mid;
             else hi = mid;
         }
         return (lo + hi) * 0.5;
     }
 
-    private static double EvalCubicBezier(double t, double p1x, double p2x)
+    public static double EvalCubicBezier(double t, double p1x, double p1y, double p2x, double p2y)
     {
-        // Parametric cubic Bezier from (0,0) -> (p1x, 0) -> (p2x, 1) -> (1,1).
+        // Parametric cubic Bezier from (0,0) -> (p1x, p1y) -> (p2x, p2y) -> (1,1).
         double c1x = Math.Clamp(p1x, 0.01, 0.99);
         double c2x = Math.Clamp(p2x, 0.01, 0.99);
+        double c1y = Math.Clamp(p1y, 0.0, 1.0);
+        double c2y = Math.Clamp(p2y, 0.0, 1.0);
         double lo = 0, hi = 1;
         for (int i = 0; i < 24; i++)
         {
@@ -168,7 +264,8 @@ public sealed record VisionControllerAction
             else hi = u;
         }
         double s = (lo + hi) * 0.5;
-        return 3 * (1 - s) * s * s + s * s * s;
+        double r = 1 - s;
+        return Math.Clamp(3 * r * r * s * c1y + 3 * r * s * s * c2y + s * s * s, 0, 1);
     }
 
     public double AnchorTimeFraction => InvertCurve(Curve, AnchorFraction);
@@ -215,6 +312,8 @@ public sealed record VisionActionReceipt(long Id, long SessionGeneration, long S
     public VisionStrokeCurve AppliedCurve { get; init; }
     public double AppliedContextLoad { get; init; }
     public bool IsJitterOutlier { get; init; }
+    public double AppliedEndHoldMs { get; init; }
+    public string? AppliedTemplateId { get; init; }
 }
 
 public readonly record struct VisionSignalContext(ControllerState? Physical, long InputTimestamp,
