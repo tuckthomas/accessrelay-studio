@@ -57,17 +57,15 @@ return 0;
 // Windows blocks drops into a WinUI app that runs as administrator, and test machines run everything that way.
 int RunAsNormalUser()
 {
-    string log = Path.Combine(Path.GetFullPath(evidence), "log.txt");
-    Directory.CreateDirectory(evidence);
-    File.Delete(log);
-    // runas takes one command, so a script holds the quoted paths.
-    string script = Path.Combine(Path.GetFullPath(evidence), "run.cmd");
-    File.WriteAllLines(script, ["@echo off", $"\"{Environment.ProcessPath}\" \"{Path.GetFullPath(studio)}\" \"{Path.GetFullPath(evidence)}\" --normal-user > \"{log}\" 2>&1", $"echo done>> \"{log}\""]);
-    using (var runas = Process.Start("runas", ["/trustlevel:0x20000", $"cmd /c \"{script}\""])) runas.WaitForExit();
-    string text = "";
-    for (var clock = Stopwatch.StartNew(); clock.Elapsed < TimeSpan.FromMinutes(5) && !text.TrimEnd().EndsWith("done", StringComparison.Ordinal); Thread.Sleep(1000))
-        try { text = File.ReadAllText(log); } catch (IOException) { }
+    // The normal user can write here, but not always beside the build.
+    string work = Directory.CreateTempSubdirectory("AccessRelay-drop-run-").FullName, log = Path.Combine(work, "log.txt"), script = Path.Combine(work, "run.cmd");
+    File.WriteAllLines(script, ["@echo off", $"\"{Environment.ProcessPath}\" \"{Path.GetFullPath(studio)}\" \"{work}\" --normal-user > \"{log}\" 2>&1"]);
+    using (var child = NormalUser.Start($"cmd.exe /c \"{script}\"", work))
+        if (!child.WaitForExit(TimeSpan.FromMinutes(5))) child.Kill(entireProcessTree: true);
+    string text = File.Exists(log) ? File.ReadAllText(log) : "The check didn't start.";
     Console.WriteLine(text);
+    Directory.CreateDirectory(evidence);
+    foreach (string image in Directory.GetFiles(work, "*.png")) File.Copy(image, Path.Combine(evidence, Path.GetFileName(image)), overwrite: true);
     return text.Contains("PASS a file dropped", StringComparison.Ordinal) ? 0 : 1;
 }
 
