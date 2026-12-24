@@ -55,7 +55,7 @@ These services are optional extensions to the shared SDK. Existing runtime contr
 
 ## Add-ons that supply audio
 
-A schema/API 2 package without a `gameId` adds another way to get a clip on the Voice page, in **Create reference voice** and **Build from recordings**. Without such a package, both offer files only.
+A schema/API 2 package without a `gameId` adds another way to get a clip on the Voice page, in **Create reference voice** and **Build from recordings**. Without such a package, both offer files only, from the file browser or dropped into the window.
 
 - The package needs `contractVersion` 21. It declares `assembly` and `factory`, and sets `uiEntry`, `trainingEntry` and `modelDirectory` to `""`. It can only contain `runtime` and `data` resources. Its listing uses `"kind": "plugin"` with `"nativeCode": true` and no `gameId`.
 - The factory implements `IAudioSourceFactory` and returns an `IAudioSourcePlugin` whose `Id` is the package id. Both are in `Core/AudioSourcePlugin.cs`.

@@ -335,6 +335,11 @@ internal sealed partial class DesktopVoiceService : IDesktopModule
                     });
                     if (file is not null) await LoadClipAsync(file.Path);
                     return null;
+                case "clipDrop":
+                    RequireIdle();
+                    string[] dropped = DroppedClips(args);
+                    if (dropped.Length > 1) throw new InvalidDataException("Drop one file at a time. To combine several, use Build from recordings.");
+                    await LoadClipAsync(dropped[0]); return null;
                 case "clipOpenProfile":
                     RequireIdle(); var reference = FindProfile(args.Id());
                     if (reference.ReferencePath is null) throw new InvalidDataException("This profile uses built-in effects and has no reference clip.");
@@ -504,6 +509,15 @@ internal sealed partial class DesktopVoiceService : IDesktopModule
         _settings = profileSettings with { Muted = _settings.Muted };
         _session.SetSettings(EffectiveSettings()); SaveSelection();
         if (!stoppedPreview) _message = _session.Status.Message;
+    }
+
+    private static string[] DroppedClips(JsonElement args)
+    {
+        string[] files = args.GetProperty("files").Read<string[]>();
+        if (files.Length == 0) throw new InvalidDataException("Windows didn't share where that file is. Choose Browse files instead.");
+        return files.FirstOrDefault(path => !File.Exists(path) || !VoiceProfiles.ClipExtensions.Contains(Path.GetExtension(path), StringComparer.OrdinalIgnoreCase)) is { } other
+            ? throw new InvalidDataException($"Studio can't use {Path.GetFileName(other)}. Drop a file of one of these types: {string.Join(", ", VoiceProfiles.ClipExtensions.Select(type => type.TrimStart('.').ToUpperInvariant()))}.")
+            : files;
     }
 
     private async Task LoadClipAsync(string path, string? displayName = null)

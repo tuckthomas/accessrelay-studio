@@ -162,6 +162,27 @@ describe('voice workflows', () => {
     await waitFor(() => expect(command).toHaveBeenCalledWith('stop'));
   });
 
+  it('opens the reference window without the file browser, and takes a browsed or dropped file', async () => {
+    const command = vi.fn().mockResolvedValue(null);
+    const state = fixture();
+    render(<VoicePage state={state} status={state.status} command={command} />);
+    fireEvent.click(screen.getByRole('tab', { name: /^Your voices/ }));
+    fireEvent.click(screen.getAllByRole('button', { name: 'Create reference voice' })[0]);
+    const heading = await screen.findByText('Start with a speech clip');
+    expect(command).not.toHaveBeenCalled();
+    const file = new File(['sound'], 'coach.wav');
+    const dataTransfer = { types: ['Files'], files: [file], dropEffect: 'none' };
+    fireEvent.dragOver(heading, { dataTransfer });
+    expect(screen.getByText('Drop the clip to use it')).toBeTruthy();
+    fireEvent.drop(heading, { dataTransfer });
+    expect(screen.queryByText('Drop the clip to use it')).toBeNull();
+    await waitFor(() => expect(command).toHaveBeenCalledExactlyOnceWith('clipDrop', undefined, [file]));
+    const browse = screen.getByRole('button', { name: 'Browse files' }) as HTMLButtonElement;
+    await waitFor(() => expect(browse.disabled).toBe(false));
+    fireEvent.click(browse);
+    await waitFor(() => expect(command).toHaveBeenLastCalledWith('clipBrowse', undefined));
+  });
+
   it('commits the reviewed trim before saving the reference voice', async () => {
     const command = vi.fn().mockResolvedValue(null);
     const state = fixture({ clip: { id: 'local-clip', name: 'Reference speech', durationMs: 10_000, startMs: 0, endMs: 5000,

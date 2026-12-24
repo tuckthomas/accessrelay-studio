@@ -1,0 +1,43 @@
+name: File drop into Studio
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'src/AccessRelayStudio/DesktopWindow.xaml.cs'
+      - 'src/AccessRelayStudio/DesktopUi/src/pages/voice/VoiceClipModal.tsx'
+      - 'tools/desktop/FileDropCheck/**'
+      - '.github/workflows/file-drop.yml'
+permissions:
+  contents: read
+jobs:
+  drop:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: '24.x'
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+        with:
+          version: '11.25.0'
+      - name: Build Studio
+        shell: pwsh
+        run: |
+          pnpm --dir ./src/AccessRelayStudio/DesktopUi install --frozen-lockfile
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./scripts/Build-DesktopUi.ps1
+          dotnet publish ./src/AccessRelayStudio/AccessRelayStudio.csproj -c Release -o ./artifacts/Run
+          exit $LASTEXITCODE
+      - name: Drag a file into Create a reference voice
+        run: dotnet run --project ./tools/desktop/FileDropCheck/FileDropCheck.csproj -c Release -- ./artifacts/Run/AccessRelayStudio.exe ./artifacts/drop
+      - name: Keep the screenshots
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: file-drop
+          path: artifacts/drop/*.png
+          retention-days: 7

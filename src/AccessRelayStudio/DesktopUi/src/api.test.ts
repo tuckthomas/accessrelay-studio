@@ -28,6 +28,15 @@ describe('native desktop bridge', () => {
     receive({ type: 'response', id: sent[0].id, ok: true, result: { saved: true } });
     await expect(first).resolves.toEqual({ saved: true }); await expect(second).resolves.toBe('stopped');
   });
+  it('hands dropped files to the host, and says so when the runtime cannot', async () => {
+    const file = new File(['sound'], 'coach.wav'), post = vi.fn();
+    await expect(bridge.command('voice.clipDrop', undefined, [file])).rejects.toThrow('Browse files');
+    (window as any).chrome.webview.postMessageWithAdditionalObjects = post;
+    const dropped = bridge.command('voice.clipDrop', undefined, [file]);
+    expect(post).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ protocol: 1, method: 'voice.clipDrop' }), [file]);
+    receive({ type: 'response', id: post.mock.calls[0][0].id, ok: true, result: null });
+    await expect(dropped).resolves.toBeNull();
+  });
   it('ignores duplicate acknowledgement and late error after a command completes', async () => {
     const listener = vi.fn();
     bridge.subscribe(listener);

@@ -45,7 +45,7 @@ export class DesktopBridge {
     if (!this.attached && getWebView()) { getWebView()!.addEventListener('message', this.onMessage); this.attached = true; }
     return () => { this.listeners.delete(listener); };
   }
-  async command(method: string, params: any = {}): Promise<any> {
+  async command(method: string, params: any = {}, files?: File[]): Promise<any> {
     const webview = getWebView();
     if (!webview) {
       if (!isDesignPreview) throw new Error('The desktop connection is unavailable. Close this window and reopen AccessRelay Studio.');
@@ -64,7 +64,12 @@ export class DesktopBridge {
     return new Promise((resolve, reject) => {
       const timer = window.setTimeout(() => { this.pending.delete(id); reject(new Error('This action is taking too long. Check its status before trying again.')); }, 180_000);
       this.pending.set(id, { resolve, reject, timer });
-      try { webview.postMessage({ protocol: 1, id, method, params }); }
+      try {
+        const message = { protocol: 1, id, method, params };
+        if (!files) webview.postMessage(message);
+        else if (webview.postMessageWithAdditionalObjects) webview.postMessageWithAdditionalObjects(message, files);
+        else throw new Error('Update Microsoft Edge WebView2 to drop files here, or choose Browse files.');
+      }
       catch (error) { window.clearTimeout(timer); this.pending.delete(id); reject(error); }
     });
   }

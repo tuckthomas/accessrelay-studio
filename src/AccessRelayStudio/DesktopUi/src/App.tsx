@@ -183,7 +183,7 @@ export function App() {
   // Feature pages render command errors inline; avoid duplicating them in a global toast.
   const controllerCommand = useCallback((action: string, args?: any) => desktop.command('controller.' + action, args), []);
   const visionCommand = useCallback((action: string, args?: any) => desktop.command('vision.' + action, args), []);
-  const voiceCommand = useCallback((action: string, args?: any) => desktop.command('voice.' + action, args), []);
+  const voiceCommand = useCallback((action: string, args?: any, files?: File[]) => desktop.command('voice.' + action, args, files), []);
   const marketplaceCommand = useCallback((action: string, args?: any) => desktop.command('app.marketplace.' + action, args), []);
   const pcLibraryCommand = useCallback((action: string, args?: any) => desktop.command('app.library.' + action, args), []);
   const appCommand = useCallback((action: string, args?: any) => invoke('app.' + action, args), [invoke]);

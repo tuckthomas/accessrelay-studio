@@ -13,7 +13,7 @@ import {
   Sun, Trash2, Upload, Volume2, Waves, X, Zap, ShoppingBag
 } from 'lucide-react';
 
-export interface PageProps { state: any; status: any; command: (action: string, args?: any) => Promise<any> }
+export interface PageProps { state: any; status: any; command: (action: string, args?: any, files?: File[]) => Promise<any> }
 const unsavedDrafts = new Set<symbol>();
 const openModals = new Set<HTMLDialogElement>();
 const modalOpeners = new WeakMap<Element, HTMLElement>();
@@ -392,9 +392,12 @@ export function Meter({ value = 0, label, max = 100, tone = 'mint' }: { value?: 
     <div className={'meter meter-' + tone} role="meter" aria-label={label || 'Level'} aria-valuemin={0} aria-valuemax={max} aria-valuenow={value}>
       <span style={{ width: percentage + '%' }} /></div></div>;
 }
-export function Modal({ open, onClose, title, description, children, footer, wide = false }: {
+export function Modal({ open, onClose, title, description, children, footer, wide = false, onFiles, dropLabel = 'Drop the file to add it' }: {
   open: boolean; onClose: () => void; title: string; description?: ReactNode; children?: ReactNode; footer?: ReactNode; wide?: boolean;
+  /** Accepts files dropped anywhere in the dialog. */
+  onFiles?: (files: File[]) => void; dropLabel?: string;
 }) {
+  const [dropping, setDropping] = useState(false);
   const ref = useRef<HTMLDialogElement>(null); const titleId = useId(), descriptionId = useId();
   useEffect(() => {
     if (!open) return;
@@ -430,7 +433,18 @@ export function Modal({ open, onClose, title, description, children, footer, wid
       else if (event.shiftKey && (document.activeElement === first || document.activeElement === ref.current)) { event.preventDefault(); last.focus(); }
       else if (!event.shiftKey && (document.activeElement === last || document.activeElement === ref.current)) { event.preventDefault(); first.focus(); }
     }}>
-    <div className={'modal ' + (wide ? 'modal-wide' : '')}>
+    <div className={'modal ' + (wide ? 'modal-wide' : '')}
+      onDragOver={event => {
+        if (!onFiles || !event.dataTransfer.types.includes('Files')) return;
+        event.preventDefault(); event.dataTransfer.dropEffect = 'copy'; setDropping(true);
+      }}
+      onDragLeave={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDropping(false); }}
+      onDrop={event => {
+        setDropping(false);
+        if (!onFiles || !event.dataTransfer.files.length) return;
+        event.preventDefault(); onFiles([...event.dataTransfer.files]);
+      }}>
+      {dropping && onFiles && <div className="modal-drop"><Icon name="download" size={28} />{dropLabel}</div>}
       <LiveAnnouncements />
       <div className="modal-heading"><div><h2 id={titleId}>{title}</h2>{description && <p id={descriptionId}>{description}</p>}</div>
         <Button variant="dismiss" className="icon-button" aria-label="Close dialog" onClick={onClose}><Icon name="x" /></Button></div>

@@ -16,7 +16,7 @@ Close this copy of Studio before adding or removing packs. Extract the ZIP files
 
 1. **Narration-English-x64.zip** adds Jasper and Luna. Check for `Narration\AccessRelay.NarrationHost.exe` and `Narration\English`.
 2. **Narration-SavedVoices-x64.zip** is an optional addition to the English pack. It adds `Narration\Profiles`. There are no recordings in either ZIP.
-3. Reopen Studio. Under **Voice → Your voices**, choose **Create reference voice** to save a clean recording if needed. Use your own voice or a voice you have permission to use. Pick the saved voice in **Studio narration**. A saved effects preset has no reference recording and cannot be selected here.
+3. Reopen Studio. Under **Voice → Your voices**, choose **Create reference voice** to save a clean recording if needed. You can browse for a file or drop one into the window. Use your own voice or a voice you have permission to use. Pick the saved voice in **Studio narration**. A saved effects preset has no reference recording and cannot be selected here.
 
 The English models run locally on the CPU, one at a time. They require no cloud account, microphone, virtual device, live voice conversion, recognition service or translation session. No Studio narration voice is installed into Windows. To remove saved-voice support, remove only the pack's `Narration\Profiles` directory while Studio is closed. Removing the optional `Narration` directory removes both packs without deleting your voice library. Choose a Windows voice if an optional voice becomes unavailable.
 

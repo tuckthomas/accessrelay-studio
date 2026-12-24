@@ -5,7 +5,7 @@ import { VoiceWaveform } from './VoiceWaveform';
 export function VoiceClipModal({
   open, onClose, error, status, blocked, clip, clipDuration, trim, setTrim, selectionMs, clipCanSave,
   editorName, setEditorName, playhead, setPlayhead, busy, musicRemovalAvailable, audioSources, run,
-  onBrowse, onClear, onSave, onPlayPause, onClean, onUseCleaned,
+  onBrowse, onFiles, onClear, onSave, onPlayPause, onClean, onUseCleaned,
 }: {
   open: boolean;
   onClose: () => void;
@@ -27,6 +27,7 @@ export function VoiceClipModal({
   audioSources?: AudioSource[];
   run: (action: string, args?: any) => Promise<any>;
   onBrowse: () => void;
+  onFiles: (files: File[]) => void;
   onClear: () => void;
   onSave: () => void;
   onPlayPause: () => void;
@@ -37,6 +38,8 @@ export function VoiceClipModal({
     wide
     open={open}
     onClose={onClose}
+    onFiles={blocked ? undefined : onFiles}
+    dropLabel="Drop the clip to use it"
     title="Create a reference voice"
     description="Choose the part of a clip that sounds most like the voice you want."
     footer={<>
@@ -56,10 +59,10 @@ export function VoiceClipModal({
       <EmptyState
         icon="waves"
         title="Start with a speech clip"
-        description="Choose a local audio file or a downloaded video. Clear speech from one person works best."
+        description="Drop an audio or video file here, or browse for one. Clear speech from one person works best."
         action={
           <Button variant="primary" busy={busy === 'clipBrowse'} disabled={blocked} onClick={onBrowse}>
-            <Icon name="folder" size={17} />Choose audio or video
+            <Icon name="folder" size={17} />Browse files
           </Button>
         }
       />

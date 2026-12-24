@@ -5,6 +5,11 @@ import { workspaceModule } from './WorkspaceModule';
 import { followOtherWindows, initializeTheme } from './theme';
 import './styles.css';
 
+// A file dropped outside a drop area does nothing, instead of opening in place of Studio.
+for (const type of ['dragover', 'drop'] as const) window.addEventListener(type, event => {
+  if (event.defaultPrevented || !event.dataTransfer?.types.includes('Files')) return;
+  event.preventDefault(); event.dataTransfer.dropEffect = 'none';
+});
 initializeTheme();
 followOtherWindows();
 const surfaceParam = new URLSearchParams(location.search).get('surface');

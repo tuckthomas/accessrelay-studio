@@ -26,7 +26,7 @@ export function VoiceRecordingsModal({ open, onClose, onSaved, dataset, audioSou
   error: string;
   busy: string;
   blocked: boolean;
-  run: (action: string, args?: any) => Promise<any>;
+  run: (action: string, args?: any, files?: File[]) => Promise<any>;
   onCancel: () => void;
   openModels?: () => void;
 }) {
@@ -71,6 +71,8 @@ export function VoiceRecordingsModal({ open, onClose, onSaved, dataset, audioSou
     wide
     open={open}
     onClose={onClose}
+    onFiles={blocked ? undefined : files => void run('datasetDrop', undefined, files)}
+    dropLabel="Drop the recordings to add them"
     title="Build a voice from recordings"
     description="Add recordings, pick the person you want, and Studio splices their cleanest speech together."
     footer={<>
@@ -92,7 +94,7 @@ export function VoiceRecordingsModal({ open, onClose, onSaved, dataset, audioSou
       <EmptyState
         icon="audio"
         title="Add one or more recordings"
-        description={`Use audio files or downloaded videos, up to ${dataset.maxMinutes} minutes in total. Other people can be talking in them too.`}
+        description={`Drop audio or video files here, or browse for them. Use up to ${dataset.maxMinutes} minutes in total. Other people can be talking in them too.`}
         action={<Button variant="primary" busy={busy === 'datasetAdd'} disabled={blocked} onClick={() => void run('datasetAdd')}>
           <Icon name="plus" size={17} />Add recordings
         </Button>}

@@ -399,7 +399,8 @@ public sealed partial class DesktopWindow : Window
                 if (_replaceBrowser || _browser is null)
                 {
                     if (_browser is not null) { _browser.Close(); DesktopContent.Children.Remove(_browser); }
-                    _browser = new WebView2();
+                    // WinUI passes files dropped from Windows on to the page only with AllowDrop.
+                    _browser = new WebView2 { AllowDrop = true };
                     DesktopContent.Children.Add(_browser);
                     _replaceBrowser = false;
                 }
@@ -561,6 +562,7 @@ public sealed partial class DesktopWindow : Window
     private async void MessageReceivedAsync(CoreWebView2 sender, CoreWebView2WebMessageReceivedEventArgs args)
     {
         if (_closing || !TrustedPage(args.Source)) return;
+        string[] files = DroppedFiles(args);
         // Navigation may finish before the inventory. Do not expose a partially constructed service graph.
         if (_startup is { } startup && !await startup.Task) return;
         if (_closing || sender != _web) return;
@@ -604,6 +606,8 @@ public sealed partial class DesktopWindow : Window
             else if (method.StartsWith("vision.", StringComparison.Ordinal)) result = await _vision!.InvokeAsync(method[7..], parameters);
             else if (method.StartsWith("voice.", StringComparison.Ordinal))
             {
+                // The page can't see where a dropped file is, so the paths come from WebView2.
+                if (method is "voice.clipDrop" or "voice.datasetDrop") parameters = JsonSerializer.SerializeToElement(new { files });
                 result = await _voice!.InvokeAsync(method[6..], parameters);
                 if (method == "voice.profileDelete") _narration.ProfileRemoved(parameters.Id());
             }
@@ -624,6 +628,9 @@ public sealed partial class DesktopWindow : Window
         }
         finally { if (registered && id is not null) _requests.Remove(id); }
     }
+
+    private static string[] DroppedFiles(CoreWebView2WebMessageReceivedEventArgs args) =>
+        [.. (args.AdditionalObjects ?? []).OfType<CoreWebView2File>().Select(file => file.Path).Where(path => path.Length > 0)];
 
     private async Task<object?> AppCommandAsync(string method, JsonElement args)
     {

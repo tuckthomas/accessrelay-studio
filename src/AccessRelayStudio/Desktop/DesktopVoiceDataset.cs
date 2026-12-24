@@ -51,6 +51,7 @@ internal sealed partial class DesktopVoiceService
                 });
                 await AddRecordingsAsync(chosen);
                 return null;
+            case "datasetDrop": await AddRecordingsAsync(DroppedClips(args)); return null;
             case "datasetRemove":
                 if (_recordings.FirstOrDefault(item => item.Id == args.Id()) is { } removed)
                 {

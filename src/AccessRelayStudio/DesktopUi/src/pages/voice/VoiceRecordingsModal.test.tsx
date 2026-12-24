@@ -34,6 +34,17 @@ describe('building a voice from recordings', () => {
     expect(run).toHaveBeenCalledExactlyOnceWith('datasetAdd');
   });
 
+  it('adds dropped files, but not while it is busy', () => {
+    const file = new File(['sound'], 'party.mp4'), dataTransfer = { types: ['Files'], files: [file] };
+    const { run } = show({ recordings: [] });
+    fireEvent.drop(screen.getByText('Add one or more recordings'), { dataTransfer });
+    expect(run).toHaveBeenCalledExactlyOnceWith('datasetDrop', undefined, [file]);
+    cleanup();
+    const busy = show({ recordings: [] }, undefined, { busy: true });
+    fireEvent.drop(screen.getByText('Add one or more recordings'), { dataTransfer });
+    expect(busy.run).not.toHaveBeenCalled();
+  });
+
   it('sends people to Marketplace for the detector, and works without it for one person', () => {
     const { run, openModels } = show({ detectionInstalled: false });
     expect(button('Find speakers').disabled).toBe(true);

@@ -110,13 +110,9 @@ export function VoicePage({ state = {}, status: liveStatus, command, openModels,
     catch (e) { setError(e instanceof Error ? e.message : String(e)); return undefined; }
     finally { setBusy(''); }
   }
-  const run = (action: string, args?: any) => execute(action, () => command(action, args));
+  const run = (action: string, args?: any, files?: File[]) => execute(action, () => files ? command(action, args, files) : command(action, args));
   const saveTrim = () => command('clipTrim', trim);
-  function importReference() {
-    setError(''); setEditorOpen(true);
-    // Go straight to the file picker unless an add-on offers another way.
-    if (!clip && !state.audioSources?.length) void run('clipBrowse');
-  }
+  const importReference = () => { setError(''); setEditorOpen(true); };
   function openEffects(update = false) {
     const name = update && selected?.kind === 'effects' ? selected.name : (presetLabels[settings.preset] || 'My') + ' voice';
     const replace = update && selected?.kind === 'effects';
@@ -412,6 +408,7 @@ export function VoicePage({ state = {}, status: liveStatus, command, openModels,
       musicRemovalAvailable={!!state.musicRemovalAvailable}
       audioSources={state.audioSources}
       run={run}
+      onFiles={files => transition(() => { void run('clipDrop', undefined, files); }, ['clip'])}
       onBrowse={() => transition(() => { void run('clipBrowse'); }, ['clip'])}
       onClear={() => transition(() => { void (status.busy ? command('cancel').catch(() => {}) : run('clipClear')); }, ['clip'])}
       onSave={() => void execute('clipSave', async () => {
