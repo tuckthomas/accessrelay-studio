@@ -69,7 +69,7 @@ internal sealed partial class ModelHubClient
         truncated |= incomplete;
         paths.UnionWith(files.Where(file => AudioModelCatalog.Listings.Any(listing => listing.File.Sha256 == file.Sha256)).Select(file => file.Path));
         var candidates = new List<AudioModelFile>();
-        foreach (var folder in files.Where(file => paths.Contains(file.Path)).GroupBy(file => Folder(file.Path)))
+        foreach (var folder in files.Where(file => paths.Contains(file.Path)).OrderByDescending(file => Listed(file.Path)).GroupBy(file => Folder(file.Path)))
         {
             if (candidates.Count >= MaxChecked) { truncated = true; break; }
             // A long file list leaves out commits. Listing one folder gives them.

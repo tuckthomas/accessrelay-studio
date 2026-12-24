@@ -66,7 +66,10 @@ internal sealed partial class ModelHubClient
     /// <summary>One file for each model, with likely names first. The order only saves time. The header decides.</summary>
     private static List<Probe> Representatives(IEnumerable<Probe> files) =>
         [.. files.GroupBy(file => Variant(file.Path)).Select(group => group.First())
-            .OrderByDescending(file => AudioModelCatalog.Families.Any(family => file.Path.Contains(family.Id, StringComparison.OrdinalIgnoreCase)))];
+            .OrderByDescending(file => Listed(file.Path) || AudioModelCatalog.Families.Any(family => file.Path.Replace('-', '_').Contains(family.Id, StringComparison.OrdinalIgnoreCase)))];
+
+    /// <summary>Studio's own picks go first, so that a limit never leaves them out.</summary>
+    private static bool Listed(string path) => AudioModelCatalog.Listings.Any(listing => listing.File.Path == path);
 
     private async Task<HubModel> CheckSupportAsync(ModelSite site, HubModel model, IReadOnlyCollection<string> names, IEnumerable<Probe> gguf, bool complete, CancellationToken cancellation)
     {

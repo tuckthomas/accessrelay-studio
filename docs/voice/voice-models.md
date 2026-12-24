@@ -20,7 +20,7 @@ Voice models need a graphics driver with Vulkan. The memory figures are estimate
 
 Install a **Text to speech** model in Marketplace, then open **Voice** and choose **Text to speech**. Type a message and press Enter. Studio says it in your headphones, in your Xbox game or party chat, or through the virtual microphone. **Say it again** repeats the last message, and **Save as WAV** keeps it.
 
-Some models speak in their own voice, some copy a voice from **Your voices**, and some do both. OmniVoice, Qwen3-TTS and VoxCPM 0.5B copy a voice only when you also type the words said in its clip. Studio remembers those words with the voice. Use a voice only with its owner's permission.
+Some models speak in their own voice, some copy a voice from **Your voices**, and some do both. Higgs Audio v3, OmniVoice, Qwen3-TTS and VoxCPM 0.5B copy a voice only when you also type the words said in its clip. Studio remembers those words with the voice. Use a voice only with its owner's permission.
 
 The first message takes longer, because the model has to load. Studio unloads it after 5 minutes without a message. A message can have up to 1,000 characters. Live voice and typed speech can't use the Xbox chat or the virtual microphone at the same time.
 
@@ -35,6 +35,7 @@ The first message takes longer, because the model has to load. Studio unloads it
 | OmniVoice | Its own, or a saved one with its words | 1.4 GB | CC BY-NC, non-commercial use only |
 | Qwen3-TTS 1.7B | A saved one with its words | 2.7 GB | Apache-2.0 |
 | VoxCPM2 | Its own or a saved one | 3 GB | Apache-2.0 |
+| Higgs Audio v3 | Its own, or a saved one with its words | 5.1 GB | Boson Higgs TTS 3 License, research and non-commercial use only |
 Files and SHA-256 values are fixed in `Core/AudioModelCatalog.cs`. XTTS and Phonon need more than one file, and Studio installs them together. Models that need the separate eSpeak NG library, such as Kokoro, Piper and Kitten, don't run in Studio yet.
 
 ## Setup command

@@ -75,6 +75,8 @@ internal static class AudioModelCatalog
             "High quality, in its own voice or a saved one.", Speech: new(OwnVoice: true, SavedVoices: true)),
         new("qwen3_tts", "Qwen3-TTS", TextToSpeech, NeedsGpu: true, OutputPrimeMilliseconds: 0,
             "High quality, in a saved voice with the words in its clip.", Speech: new(OwnVoice: false, SavedVoices: true, NeedsWords: true)),
+        new("higgs_audio_tts", "Higgs Audio v3", TextToSpeech, NeedsGpu: true, OutputPrimeMilliseconds: 0,
+            "High quality, in its own voice, or a saved one with the words in its clip. Needs a large graphics card.", Speech: new(OwnVoice: true, SavedVoices: true, NeedsWords: true)),
         new(MusicRemoval, "MRX", ClipCleanup, NeedsGpu: false, OutputPrimeMilliseconds: 0,
             "Separates speech from background music.")
     ];
@@ -135,6 +137,8 @@ internal static class AudioModelCatalog
             "Apache-2.0", new(Conversions, WholeClipRevision, "VoxCPM2-GGUF/voxcpm2-q8_0.gguf", 2_955_007_488, "8df1faf274e1bdeedef1fd9ddd6aba6632536f66f2e080991d2352af35ceef72")),
         new("qwen3-tts-q8", "Qwen3-TTS 1.7B (8-bit)", "qwen3_tts", "Says what you type in one of your saved voices.",
             "Apache-2.0", new(Conversions, WholeClipRevision, "Qwen3-TTS-12Hz-1.7B-Base-GGUF/qwen3-tts-12hz-1.7b-base-q8_0_v2.gguf", 2_695_186_240, "92641a8022d521efd79a5db45e952589b3f2b781680f9abfcf26f075d37b86c6")),
+        new("higgs-audio-v3-q8", "Higgs Audio v3 (8-bit)", "higgs_audio_tts", "Says what you type, in its own voice or a saved one. A large model.",
+            "Boson Higgs TTS 3 License, research and non-commercial use only", new(Conversions, WholeClipRevision, "Higgs-Audio-v3-TTS-4B-GGUF/higgs-audio-v3-tts-4b-q8_0.gguf", 5_095_359_136, "cfa5cc01adcd199dfcf1baf0f610aa474cda83418fd1802aa6defa82d956a0e4")),
         new("mrx", "MRX music removal", MusicRemoval, "Removes background music from a clip before you save it as a voice.",
             "MIT", new("audiojs/mrx", "dedc823a0bea2ed085d19e8b7f32589d35169ee8", "mrx.int8.onnx", 31_287_081,
                 "d876c92d224f5d8cd2207d528b23369da895a6de71fb24132416fcb16f9f8424"))
