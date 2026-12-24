@@ -12,6 +12,8 @@ Open **Marketplace** and set **Category** to **Voice models**, or choose **Get v
 
 A stopped download continues where it left off. Studio accepts a file only if its size and SHA-256 match the listing. Voice models go in `NeuralVoice/Models` in the app folder, and the music removal model goes in `DialogueSeparation`. Studio's own updates, both installers and a repair keep these folders, and so does uninstalling. If you unzip Studio into a new folder by hand, copy `NeuralVoice` and `DialogueSeparation` across. The first voice model also adds the audio.cpp engine to `NeuralVoice/Engine`. `AccessRelay.VoiceHost.exe` runs each model in its own process.
 
+MeanVC2 changes a voice as a stream. MioCodec V2, Tone Color, Seed-VC and Chatterbox change whole clips, so Studio runs them again for each 160 ms on the last second or so of speech and joins the results. That is more work: Seed-VC and Chatterbox need a fast graphics card.
+
 Voice models need a graphics driver with Vulkan. The memory figures are estimates, so use **Test speed** to be sure.
 
 ## Setup command
@@ -54,8 +56,11 @@ You can select multiple models with `-Model MRX,MeanVC2,MioCodec`. Verified down
 | MRX | `DialogueSeparation/mrx.int8.onnx` | MIT, MERL checkpoint and audiojs ONNX export. [Checkpoint license](https://github.com/merlresearch/cocktail-fork-separation/blob/19b3de827ebc4bfb014570cf92dd32b4ee3b6921/.reuse/dep5) · [ONNX export](https://huggingface.co/audiojs/mrx/tree/dedc823a0bea2ed085d19e8b7f32589d35169ee8) |
 | MeanVC2 | `NeuralVoice/MeanVC2/meanvc2-120ms-40ms-q4_k.gguf`, `audiocpp.dll`, `PlaySignal.MeanVC2Host.exe` | ASLP's core, vocoder and ASR checkpoints are Apache 2.0. The converted UniSpeech speaker tensors are CC BY-SA 3.0. The combined GGUF carries component-specific terms. [ASLP checkpoints](https://huggingface.co/ASLP-lab/MeanVC2/tree/39cdd19522fe896c227da691314d9a0e3b995486) · [UniSpeech license](https://github.com/microsoft/UniSpeech/blob/main/LICENSE) · [GGUF source](https://huggingface.co/audio-cpp/audio.cpp-gguf/tree/a27679cead37af35763d022bf632cd024ffaf482/MeanVC2-GGUF) |
 | MioCodec V2 | `NeuralVoice/MioCodec/miocodec-25hz-44khz-v2-q8_0.gguf`, `audiocpp.dll`, `PlaySignal.MioCodecHost.exe` | MIT-licensed Aratako MioCodec and the official TorchAudio redistribution of MIT-licensed Microsoft WavLM Base+. Setup combines the two checkpoints and quantizes them locally. [Aratako model](https://huggingface.co/Aratako/MioCodec-25Hz-44.1kHz-v2/tree/67faba34153fe74e6665991c432a7327e23c5c1c) · [WavLM license](https://docs.pytorch.org/audio/2.0.0/generated/torchaudio.pipelines.WAVLM_BASE_PLUS.html) |
+| Tone Color (in Studio) | `model.gguf` in its own folder under `NeuralVoice/Models` | MIT, from the OpenVoice project. [OpenVoice license](https://github.com/myshell-ai/OpenVoice/blob/main/LICENSE) |
+| Seed-VC (in Studio) | `model.gguf` in its own folder under `NeuralVoice/Models` | GPL-3.0. [Seed-VC license](https://github.com/Plachtaa/seed-vc/blob/main/LICENSE) |
+| Chatterbox (in Studio) | `model.gguf` in its own folder under `NeuralVoice/Models` | MIT. [Chatterbox license](https://github.com/resemble-ai/chatterbox/blob/master/LICENSE) |
 
-The two reference models use audio.cpp v0.9.4 under Apache 2.0 with its third-party notices. The setup command copies the notices and the applicable model licenses alongside each model. The Microsoft Visual C++ Redistributable has separate Microsoft terms. [audio.cpp release](https://github.com/0xShug0/audio.cpp/releases/tag/v0.9.4) · [Microsoft redistribution terms](https://learn.microsoft.com/en-us/cpp/windows/redistributing-visual-cpp-files)
+The reference voice models use audio.cpp v0.9.4 under Apache 2.0 with its third-party notices. The setup command copies the notices and the applicable model licenses alongside each model. The Microsoft Visual C++ Redistributable has separate Microsoft terms. [audio.cpp release](https://github.com/0xShug0/audio.cpp/releases/tag/v0.9.4) · [Microsoft redistribution terms](https://learn.microsoft.com/en-us/cpp/windows/redistributing-visual-cpp-files)
 
 ## SHA-256 pins
 
@@ -71,6 +76,9 @@ The two reference models use audio.cpp v0.9.4 under Apache 2.0 with its third-pa
 | [MeanVC2 full precision GGUF](https://huggingface.co/audio-cpp/audio.cpp-gguf/resolve/a27679cead37af35763d022bf632cd024ffaf482/MeanVC2-GGUF/meanvc2-120ms-40ms-fp32.gguf) (in Studio) | `340d5dd63cdd9d44045cdc4b394cccf677ae870a9ce4ed18f0007c8788e65245` |
 | [MioCodec V2 8-bit GGUF](https://huggingface.co/audio-cpp/audio.cpp-gguf/resolve/11e3c47bb075d56ca5ecce2a71efd10a912188a9/MioCodec-25Hz-44.1kHz-v2-GGUF/miocodec-25hz-44khz-v2-q8_0.gguf) (in Studio) | `f785604da457327caf26e4f0fc14bd4b8aac20116d6612e9076a386071f3a05b` |
 | [MioCodec V2 16-bit GGUF](https://huggingface.co/audio-cpp/audio.cpp-gguf/resolve/11e3c47bb075d56ca5ecce2a71efd10a912188a9/MioCodec-25Hz-44.1kHz-v2-GGUF/miocodec-25hz-44khz-v2-f16.gguf) (in Studio) | `6b921c62f66839ca6849e53252987a76b44950f1f3e2e0c03bcd34526a4558f4` |
+| [Tone Color 16-bit GGUF](https://huggingface.co/audio-cpp/audio.cpp-gguf/resolve/11e3c47bb075d56ca5ecce2a71efd10a912188a9/Tone-Color-VC-GGUF/tone-color-vc-f16.gguf) (in Studio) | `7dcaff0888e2cdc3468a5a402287edb4f04c461e38a0e7ce69bf73a5c227fe70` |
+| [Seed-VC 8-bit GGUF](https://huggingface.co/audio-cpp/audio.cpp-gguf/resolve/11e3c47bb075d56ca5ecce2a71efd10a912188a9/SeedVC-MLX-GGUF/seed-vc-mlx-q8_0.gguf) (in Studio) | `17aaccb16e230a5b105187b7bccf3a67ec9899047cddac255c335c73091a88c8` |
+| [Chatterbox 8-bit GGUF](https://huggingface.co/audio-cpp/audio.cpp-gguf/resolve/11e3c47bb075d56ca5ecce2a71efd10a912188a9/Chatterbox-GGUF/chatterbox-q8_0.gguf) (in Studio) | `45d71d8d248ba831014813bbbbba74c7d786dd9447c02090fe05c44344f69453` |
 | `audiocpp.dll` extracted from the pinned SDK | `0789dcaaf524070a25d5266e1326e60aa6bbfcb58dfafdd8de2c99171bcb30fd` |
 
 The MioCodec converter embeds input path labels and the configuration directory name in the generated GGUF. Setup verifies the input hashes and prints the generated file's SHA-256. Whole-file hashes can vary with metadata even when all 597 tensor payloads match.
