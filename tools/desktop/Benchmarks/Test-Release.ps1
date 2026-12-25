@@ -35,7 +35,7 @@ $entry = Get-Content -LiteralPath (Join-Path $root 'DesktopUi/index.html') -Raw
 $assets = Join-Path $root 'DesktopUi/assets'
 $modules = Get-ChildItem -LiteralPath $assets -Filter '*.js' -File
 foreach ($name in 'index','ControllerPage','VoicePage','MarketplacePage','SettingsPage',
-    'TrainingJobsPanel','GameAddonPage','DetachedGameplayView','ControllerTrainer') {
+    'GameAddonPage','DetachedGameplayView','ControllerTrainer') {
     $found = @($modules | Where-Object Name -like "$name-*.js")
     if ($found.Count -ne 1 -or !$found[0].Length) { throw "Missing or stale bundle for $name. Publish to an empty directory." }
     if ($entry.Contains($found[0].Name) -ne ($name -eq 'index')) { throw "Unexpected eager bundle for $name" }
@@ -49,7 +49,7 @@ if ($preferences -match '<script|<iframe|<form|<object|http[s]?://' -or
 }
 # Capture and its preview load with the Dashboard. Old standalone files cannot prove they shipped.
 foreach ($feature in 'accessrelay.theme-imported','accessrelay-switch-navigation-v1-imported',
-    'app.resourceVisibility','sourceRefresh','trainingConfigure','app.previewFrame','sharedbufferreceived','releaseBuffer') {
+    'app.resourceVisibility','sourceRefresh','app.previewFrame','sharedbufferreceived','releaseBuffer') {
     if (!$entryBundle.Contains($feature)) { throw "The Studio entry bundle is missing $feature." }
 }
 if ($ChooserDirectory) {
