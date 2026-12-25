@@ -71,6 +71,17 @@ it('says which models Studio can run, and why not, without opening them', async 
   await waitFor(() => expect(command).toHaveBeenCalledWith('install', { site: 'huggingface', id: 'shared-1' }));
 });
 
+it('says how long a voice clip each model wants', async () => {
+  const wanted = '5 to 20 seconds recommended. The model uses up to 10 seconds of it.';
+  const command = host({ load: { ...loaded, models: [{ ...model, clip: wanted }, { ...model, id: 'own', name: 'Own voice', clip: null }] },
+    files: { ...files, files: [{ ...files.files[0], clip: '3 to 10 seconds recommended.' }] } });
+  render(<ModelsPanel command={command} />);
+  expect(await screen.findAllByText(/^Voice clip: /)).toHaveLength(1);
+  expect(screen.getByText('Voice clip: ' + wanted)).toBeTruthy();
+  fireEvent.click(await screen.findByRole('button', { name: 'See files in maker/meanvc2' }));
+  expect(await screen.findByText('Voice clip: 3 to 10 seconds recommended.')).toBeTruthy();
+});
+
 it('keeps installed models usable when Hugging Face is unreachable, and confirms removal', async () => {
   const command = host({ search: new Error('Studio couldn’t reach Hugging Face.') });
   render(<ModelsPanel command={command} openVoice={() => {}} />);

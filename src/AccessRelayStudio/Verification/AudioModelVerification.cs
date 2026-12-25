@@ -25,6 +25,8 @@ internal static class AudioModelVerification
             await SearchAndFiles();
             await ModelScope();
             Descriptions();
+            ClipLengths();
+            await UploadClipLength();
             await Details();
             await Downloads(root);
             Installs(root);
@@ -73,6 +75,15 @@ internal static class AudioModelVerification
         {
             var made = (await client.DetailsAsync(ModelSite.HuggingFace, origin.Repository, default)).Created;
             Require($"{made:yyyy-MM-dd}" == origin.Published, $"{origin.Repository} was published on {made:yyyy-MM-dd}, not {origin.Published}.");
+        }
+        // Prints what each maker's files say today, and fails when they stop agreeing with Studio's list.
+        foreach (var group in AudioModelCatalog.Listings.Where(item => AudioModelCatalog.Family(item.Family)!.CopiesVoices).GroupBy(item => (item.Origin!.Repository, item.Family)))
+        {
+            var says = await client.ClipLengthAsync(ModelSite.HuggingFace, group.Key.Repository, default);
+            var known = AudioModelCatalog.Family(group.Key.Family)!.Clip;
+            Console.WriteLine($"{group.Key.Repository}: files say {says?.Text ?? "nothing"} Studio says {(known ?? ClipLength.Unknown).Text}");
+            Require((says?.Min is null || says.Min == known?.Min) && (says?.Max is null || says.Max == known?.Max) && (says?.Uses is null || says.Uses == known?.Uses),
+                $"{group.Key.Repository} now asks for a different voice clip: {says}");
         }
         foreach (var site in ModelSite.All)
             foreach (var (sort, _, scope) in ModelHubClient.Sorts.Where(item => site == ModelSite.HuggingFace || item.ModelScope is not null))
@@ -282,6 +293,64 @@ internal static class AudioModelVerification
             _ = ModelCard.Describe(hostile);
             Require(clock.Elapsed < TimeSpan.FromSeconds(3), "A hostile description took too long.");
         }
+    }
+
+    private static void ClipLengths()
+    {
+        void Card(string text, double? min, double? max) => Require((ClipLength.FromCard(text) ?? ClipLength.Unknown) == new ClipLength(min, max), $"Read as {ClipLength.FromCard(text)}: {text}");
+        Card("- **Zero-shot voice cloning** from 5-20 seconds of reference audio", 5, 20);
+        Card("Use a 3–10 seconds reference audio clip.", 3, 10);
+        Card("Without any training, it is able to clone a voice given a reference speech of 1~30 seconds.", null, null);
+        Card("Clone a voice with a reference speech of 1~30 seconds.", 1, 30);
+        Card("| Base | Base model capable of 3-second rapid voice clone from user audio input; can be used for fine-tuning (FT) other models. |", 3, null);
+        Card("Voice cloning with just a 6-second audio clip.", 6, null);
+        Card("Provide at least 5 seconds of reference audio. Keep the reference clip under 15 s.", 5, 15);
+        Card("The reference audio should be up to 12.5 secs.", null, 12.5);
+        // Other people's projects, training data, output and speed also mention seconds.
+        Card("- [server](https://example.com/a) Clone any voice with just 20 seconds of audio.", null, null);
+        Card("Voice clone training needs 10-20 seconds of reference audio for each speaker.", null, null);
+        Card("With a reference clip it generates 10 to 15 seconds of audio.", null, null);
+        Card("Sing for 3 to 10 seconds. A reference clip helps.", null, null);
+        Card("Use a reference clip of 20 to 5 seconds, or 0-0 seconds.", null, null);
+        Require(ClipLength.FromConfig("""{"model_args":{"gpt_max_prompt_tokens":70},"max_audio_len": Infinity,"low":-Infinity,"max_ref_len":30}""") == new ClipLength(Uses: 30), "XTTS settings were misread.");
+        Require(ClipLength.FromConfig("""{"max_seconds":30.0,"min_seconds":0.4,"voice":{"ref_seconds":10.0,"min_ref_seconds":2}}""") == new ClipLength(Needs: 2, Uses: 10), "Nested settings were misread.");
+        Require(ClipLength.FromConfig("""{"max_ref_len":4096,"ref_seconds":"10"}""") is null && ClipLength.FromConfig("[1]") is null && ClipLength.FromConfig("{") is null, "A count of frames was read as seconds.");
+        Require(new ClipLength(5, 20, Uses: 10).Text == "5 to 20 seconds recommended. The model uses up to 10 seconds of it." && new ClipLength(6, 30, 0.33, 30).Text == "6 to 30 seconds recommended."
+            && new ClipLength(3).Text == "3 seconds or longer recommended." && ClipLength.Unknown.Text == "The maker doesn’t recommend a length.", "A clip length reads wrong.");
+        foreach (var family in AudioModelCatalog.Families)
+            Require(family.Clip is null || family.CopiesVoices && family.Clip.Checked() == family.Clip && family.Clip.Source is not null, family.Id + " has a wrong clip length.");
+        InstalledAudioModel Model(string family, ClipLength? clip) => new(1, "x", "X", family, "", new("a/b", Commit, "x.gguf", 1, new('0', 64)), Clip: clip);
+        Require(AudioModelCatalog.ClipFor(Model("omnivoice", null)) is { Min: 3, Max: 10 } && AudioModelCatalog.ClipFor(Model("omnivoice", new(4))) is { Min: 4, Max: null }
+            && AudioModelCatalog.ClipFor(Model("chatterbox", new(Uses: 25))) is { Min: 5, Uses: 10 } && AudioModelCatalog.ClipFor(Model("omnivoice", new(-1, 1e9))) is { Min: 3, Max: 10 }
+            && AudioModelCatalog.ClipFor(Model("meanvc2", null)) == ClipLength.Unknown && AudioModelCatalog.ClipFor(Model("soprano_tts", new(4))) is null, "The wrong clip length was chosen.");
+        foreach (string hostile in new[] { new string('9', 60_000), string.Concat(Enumerable.Repeat("reference audio 5-", 4_000)), string.Concat(Enumerable.Repeat("clone a voice ", 5_000)) })
+        {
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            _ = ClipLength.FromCard(hostile);
+            Require(clock.Elapsed < TimeSpan.FromSeconds(3), "A hostile page took too long.");
+        }
+    }
+
+    /// <summary>A conversion says nothing itself, so the answer comes from the model it was made from.</summary>
+    private static async Task UploadClipLength()
+    {
+        string config = """{"ref_seconds":10}""";
+        using var hub = new Hub(request =>
+        {
+            string url = request.RequestUri!.AbsoluteUri;
+            if (url.EndsWith("maker/base/resolve/" + Commit + "/README.md")) return Bytes(request, "Clone a voice from 5-20 seconds of reference audio."u8.ToArray());
+            if (url.EndsWith("/README.md")) return new(HttpStatusCode.NotFound);
+            if (url.EndsWith("/config.json")) return Json(config);
+            if (url.Contains("modelscope.cn")) return Json("""{"data":{"id":"maker/voices","readme":"Use a 3-10 second reference clip."}}""");
+            bool parent = url.EndsWith("maker/base");
+            return Json($$$"""{"id":"{{{(parent ? "maker/base" : "maker/voices")}}}","sha":"{{{Commit}}}","cardData":{"base_model":"maker/base"},"siblings":[{"rfilename":"README.md"}{{{(parent ? ",{\"rfilename\":\"config.json\"}" : "")}}}]}""");
+        });
+        var client = new ModelHubClient(hub.Http);
+        Require(await client.ClipLengthAsync(ModelSite.HuggingFace, "maker/voices", default) == new ClipLength(5, 20, Uses: 10, Source: "https://huggingface.co/maker/base"), "The original model's clip length was missed.");
+        config = "not json";
+        Require(await client.ClipLengthAsync(ModelSite.HuggingFace, "maker/voices", default) is { Min: 5, Uses: null }, "A broken config.json hid the page.");
+        config = "{}";
+        Require(await client.ClipLengthAsync(ModelSite.ModelScope, "maker/voices", default) is { Min: 3, Max: 10 }, "A ModelScope page was misread.");
     }
 
     private static async Task Details()

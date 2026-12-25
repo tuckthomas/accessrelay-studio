@@ -3,6 +3,7 @@ import { selectValue } from '../select-test-helper';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { VoicePage } from './VoicePage';
+import { VoiceClipModal } from './voice/VoiceClipModal';
 import { hasUnsavedChanges } from '../ui';
 
 afterEach(cleanup);
@@ -355,6 +356,19 @@ describe('text to speech', () => {
     expect(screen.queryByLabelText('Message')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Get text to speech models' }));
     expect(openModels).toHaveBeenCalledOnce();
+  });
+
+  it('warns when the saved clip does not suit the model, and lists the lengths while trimming a new one', async () => {
+    const clip = { min: 3, max: 10, uses: null, text: '3 to 10 seconds recommended.' };
+    const models = [{ ...speech.models[0], clip }, { ...speech.models[0], id: 'quiet', name: 'Quiet speaker', clip: { text: 'The maker doesn’t recommend a length.' } }];
+    const state = fixture({ speech: { ...speech, models, profileId: 'coach' }, profiles: [{ ...profiles[0], durationMs: 14_000 }] });
+    const view = open(state, vi.fn().mockResolvedValue(null));
+    expect(screen.getByText('This voice’s clip is 14.0 seconds long. This model’s maker recommends up to 10.')).toBeTruthy();
+    view.unmount();
+    render(<VoiceClipModal {...{ open: true, onClose: vi.fn(), error: '', status: {}, blocked: false, clip: { name: 'Clip', waveform: [] }, clipDuration: 20_000, trim: { startMs: 0, endMs: 15_000 }, setTrim: vi.fn(),
+      selectionMs: 15_000, wanted: [models[0]], clipCanSave: true, editorName: '', setEditorName: vi.fn(), playhead: 0, setPlayhead: vi.fn(), busy: '', musicRemovalAvailable: false,
+      onClear: vi.fn(), onSave: vi.fn(), onPlayPause: vi.fn(), isolateDialogue: false, onIsolate: vi.fn() }} />);
+    expect(screen.getByRole('list', { name: 'Best length for your models', hidden: true }).textContent).toBe('Small speaker: 3 to 10 seconds recommended.');
   });
 
   it('speaks the message on Enter, and Shift with Enter only adds a line', async () => {

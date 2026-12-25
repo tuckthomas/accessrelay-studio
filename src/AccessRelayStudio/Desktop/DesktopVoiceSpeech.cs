@@ -35,7 +35,7 @@ internal sealed partial class DesktopVoiceService
             models = SpeechModelVoice.Installed().Select(model =>
             {
                 var ability = AudioModelCatalog.Family(model.Family)!.Speech!;
-                return new { model.Id, model.Name, ability.OwnVoice, ability.SavedVoices, ability.NeedsWords };
+                return new { model.Id, model.Name, ability.OwnVoice, ability.SavedVoices, ability.NeedsWords, clip = AudioModelCatalog.ClipFor(model)?.View };
             }),
             choice.ModelId, choice.ProfileId, choice.Destination, maxText = SpeechModelVoice.MaxText,
             canTranscribe = SpeechTranscriber.Installed() is not null,

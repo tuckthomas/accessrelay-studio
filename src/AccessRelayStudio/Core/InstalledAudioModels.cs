@@ -5,7 +5,8 @@ using System.Text.RegularExpressions;
 
 namespace AccessRelayStudio.Core;
 
-internal sealed record InstalledAudioModel(int Format, string Id, string Name, string Family, string License, AudioModelFile File, AudioModelFile[]? Extras = null)
+/// <param name="Clip">The voice clip that a community upload asked for when it was installed. Studio's own list keeps this with the model family.</param>
+internal sealed record InstalledAudioModel(int Format, string Id, string Name, string Family, string License, AudioModelFile File, AudioModelFile[]? Extras = null, ClipLength? Clip = null)
 {
     internal long TotalBytes => File.Bytes + (Extras?.Sum(extra => extra.Bytes) ?? 0);
 }

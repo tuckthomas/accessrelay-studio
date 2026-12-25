@@ -136,6 +136,7 @@ internal sealed class DesktopModelService(Func<bool> voiceBusy, Action changed, 
             model.Id, model.Name, summary, purpose = family.Purpose, model.License, model.File.Site, model.File.Repository, file = model.File.Path, bytes = model.TotalBytes,
             installed, removable, testable = installed && family.Purpose == AudioModelCatalog.LiveVoice,
             published = origin?.Published, original = origin is not null && origin.Repository != model.File.Repository,
+            clip = AudioModelCatalog.ClipFor(model)?.Text,
             fit = ModelHardware.Rate(family, model.TotalBytes, EngineReady(model.Family), installed, pc), speed = _speeds.GetValueOrDefault(model.Id)
         };
     }
@@ -195,6 +196,7 @@ internal sealed class DesktopModelService(Func<bool> voiceBusy, Action changed, 
     {
         var pc = _hardware ?? throw new InvalidOperationException("Load the model list first.");
         var found = await Client.FilesAsync(site, repository, _stop.Token, category);
+        var clip = await ClipLengthAsync(site, repository, found.Files);
         var installed = _installed.Read();
         return new
         {
@@ -204,16 +206,25 @@ internal sealed class DesktopModelService(Func<bool> voiceBusy, Action changed, 
                 // The same file as a built-in listing keeps that listing's name and id.
                 var listing = AudioModelCatalog.Listings.FirstOrDefault(entry => entry.File.Sha256 == item.File.Sha256);
                 var model = new InstalledAudioModel(1, listing?.Id ?? InstalledAudioModels.IdFor(item.File),
-                    listing?.Name ?? Path.GetFileNameWithoutExtension(item.File.Name), item.Family, listing?.License ?? found.Model.License, item.File, listing?.Extras);
+                    listing?.Name ?? Path.GetFileNameWithoutExtension(item.File.Name), item.Family, listing?.License ?? found.Model.License, item.File, listing?.Extras, listing is null ? clip : null);
                 _offered[(site.Id, model.Id)] = model;
                 bool has = installed.Any(entry => entry.Id == model.Id) || listing is not null && ScriptInstalled(listing);
                 return new
                 {
-                    model.Id, model.Name, file = item.File.Path, bytes = model.TotalBytes, installed = has,
+                    model.Id, model.Name, file = item.File.Path, bytes = model.TotalBytes, installed = has, clip = AudioModelCatalog.ClipFor(model)?.Text,
                     fit = ModelHardware.Rate(AudioModelCatalog.Family(model.Family)!, model.TotalBytes, EngineReady(model.Family), has, pc)
                 };
             }).ToArray()
         };
+    }
+
+    /// <summary>What an upload says about the voice clip it wants. A collection of several models can't say it for each one.</summary>
+    private async Task<ClipLength?> ClipLengthAsync(ModelSite site, string repository, HubFile[] files)
+    {
+        string[] families = [.. files.Select(item => item.Family).Distinct()];
+        if (families is not [var only] || AudioModelCatalog.Family(only) is not { CopiesVoices: true }) return null;
+        try { return await Client.ClipLengthAsync(site, repository, _stop.Token); }
+        catch (Exception error) when (error is HttpRequestException or InvalidDataException or IOException) { return null; }
     }
 
     private void StartInstall(string id, string site)

@@ -116,7 +116,7 @@ export const previewState: StudioState = {
   voice: { devices: { microphones: [], outputs: [] }, models: [], profiles: [], selectedProfileId: null, selectedModelId: null,
     microphoneId: '', outputId: '', destination: 'xbox', settings: { preset: 'clean', pitchSemitones: 0, gainDb: 0, muted: false },
     musicRemovalAvailable: true, profileDirectory: 'Local voice profile storage', clip: null,
-    speech: { models: [{ id: 'speaker', name: 'Example speaker', ownVoice: true, savedVoices: true, needsWords: false }], modelId: null, profileId: null, destination: 'headphones', maxText: 1000, canTranscribe: false, transcripts: [] },
+    speech: { models: [{ id: 'speaker', name: 'Example speaker', ownVoice: true, savedVoices: true, needsWords: false, clip: { min: 3, max: 10, uses: null, text: '3 to 10 seconds recommended.' } }], modelId: null, profileId: null, destination: 'headphones', maxText: 1000, canTranscribe: false, transcripts: [] },
     dataset: { analysisId: '', maxMinutes: 60, referenceMs: 30_000, trainingMs: 600_000, maxTrainingMs: 1_800_000, recordings: [], pieces: null },
     training: { installed: false, minimumMs: 60_000, goalMs: 600_000, gpu: { supported: true, name: 'Example GPU', reason: null } },
     status: { isRunning: false, isStarting: false, busy: false, message: 'Voice processing is off.', inputPeak: 0, outputPeak: 0, bufferedMilliseconds: 0 } },
@@ -124,7 +124,7 @@ export const previewState: StudioState = {
 };
 const gigabyte = 2 ** 30;
 const previewModel = (id: string, name: string, bytes: number, summary: string, fit = { level: 'good', reason: 'Needs about 0.7 GB of your 12 GB of video memory.' }) =>
-  ({ id, name, summary, purpose: 'Live voice', license: 'MIT', repository: 'example/voice-models', file: id + '.gguf', bytes, installed: false, removable: false, testable: false, fit, published: '2026-07-30', original: true, speed: null as any });
+  ({ id, name, summary, purpose: 'Live voice', license: 'MIT', repository: 'example/voice-models', file: id + '.gguf', bytes, installed: false, removable: false, testable: false, fit, published: '2026-07-30', original: true, clip: null as string | null, speed: null as any });
 export const previewModelState = {
   hardware: { gpuName: 'Example GPU', gpuBytes: 12 * gigabyte, memoryBytes: 32 * gigabyte, freeDiskBytes: 210 * gigabyte, hasVulkan: true },
   families: [{ name: 'MeanVC2', purpose: 'Live voice' }, { name: 'MioCodec', purpose: 'Live voice' }, { name: 'Example speech', purpose: 'Text to speech' }, { name: 'Example writer', purpose: 'Speech to text' }, { name: 'GGUF (llama.cpp)', purpose: 'Language model' }],
@@ -132,8 +132,8 @@ export const previewModelState = {
     previewModel('voice-small', 'Example voice (4-bit)', 342_368_032, 'Changes your live voice to match a saved voice. The smallest option.'),
     previewModel('voice-full', 'Example voice (Full precision)', 1_629_326_784, 'The same voice model without compression.',
       { level: 'tight', reason: 'Needs about 2.2 GB of video memory, which leaves little for the stream and Vision.' }),
-    { ...previewModel('speech-small', 'Example speech (8-bit)', 193_343_328, 'Says what you type, in its own voice or a saved one.'), purpose: 'Text to speech', published: '2026-04-02' },
-    { ...previewModel('speech-large', 'Example speech large (8-bit)', 2_955_007_488, 'Says what you type with 48 kHz sound.'), purpose: 'Text to speech', published: '2026-10-19' },
+    { ...previewModel('speech-small', 'Example speech (8-bit)', 193_343_328, 'Says what you type, in its own voice or a saved one.'), purpose: 'Text to speech', published: '2026-04-02', clip: '5 to 20 seconds recommended. The model uses up to 10 seconds of it.' },
+    { ...previewModel('speech-large', 'Example speech large (8-bit)', 2_955_007_488, 'Says what you type with 48 kHz sound.'), purpose: 'Text to speech', published: '2026-10-19', clip: 'The maker doesn’t recommend a length.' },
     { ...previewModel('writer', 'Example writer (8-bit)', 60_409_088, 'Writes down the words in your saved voices’ clips.',
       { level: 'good', reason: 'Runs on your processor, only while it writes down a clip.' }), purpose: 'Speech to text', published: '2026-01-06' },
     { ...previewModel('dolphin-preview', 'Dolphin 3.0 Llama 3.1 8B (4-bit, Uncensored)', 4_920_749_472, 'Uncensored local assistant model for coding and development.',

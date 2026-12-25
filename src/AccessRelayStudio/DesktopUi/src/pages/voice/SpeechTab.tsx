@@ -2,6 +2,7 @@ import { useState } from 'react';
 import {
   Button, Card, EmptyState, Field, Icon, Notice, Select, SelectOption, SelectableCard, StatusText, Textarea,
 } from '../../ui';
+import { clipAdvice } from './clipLength';
 
 export interface SpeechDraft { text: string; modelId?: string; profileId?: string; destination?: string }
 export const emptySpeech: SpeechDraft = { text: '' };
@@ -54,7 +55,8 @@ export function SpeechTab({ speech = {}, status = {}, profiles, outputName, xbox
           {models.map(item => <SelectOption key={item.id} value={item.id}>{item.name}</SelectOption>)}
         </Select>
       </Field>
-      <Field label="Voice" hint={!model.savedVoices ? 'This model speaks only in its own voice.' : needsVoice ? 'This model copies a saved voice. Create one from a clip in Your voices first.' : undefined}>
+      <Field label="Voice" hint={!model.savedVoices ? 'This model speaks only in its own voice.' : needsVoice ? 'This model copies a saved voice. Create one from a clip in Your voices first.'
+        : voice ? clipAdvice(model.clip, voice.durationMs) || undefined : undefined}>
         <Select value={voice?.id || ''} disabled={disabled} onValueChange={profileId => update({ profileId })}>
           {(model.ownVoice || needsVoice) && <SelectOption value="">{needsVoice ? 'No saved voice yet' : 'The model’s own voice'}</SelectOption>}
           {voices.map(profile => <SelectOption key={profile.id} value={profile.id}>{profile.name}</SelectOption>)}

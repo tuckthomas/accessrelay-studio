@@ -11,6 +11,7 @@ import { VoiceLibraryTab } from './voice/VoiceLibraryTab';
 import { SpeechTab, emptySpeech } from './voice/SpeechTab';
 import { VoiceWordsModal } from './voice/VoiceWordsModal';
 import { VoiceClipModal } from './voice/VoiceClipModal';
+import { clipAdvice } from './voice/clipLength';
 import { TrainingNotice, VoiceTrainModal } from './voice/VoiceTrainModal';
 import { VoiceRecordingsModal } from './voice/VoiceRecordingsModal';
 
@@ -170,7 +171,7 @@ export function VoicePage({ state = {}, status: liveStatus, command, openModels,
             </Select>
           </Field>
           {neural && (
-            <Field label="Reference model" hint={model.description}>
+            <Field label="Reference model" hint={[model.description, selected?.kind === 'reference' && clipAdvice(model.clip, selected.durationMs)].filter(Boolean).join(' ')}>
               <Select value={state.selectedModelId || ''} disabled={blocked || isRecording || (isRunning && route.destination !== 'headphones')}
                 onValueChange={id => { transition(() => { void run('modelSelect', { id }); }, ['effects']); }}>
                 {models.filter(item => item.usesReference && (!item.trained || selected?.trained)).map(item => <SelectOption key={item.id} value={item.id}>{item.name}</SelectOption>)}
@@ -401,6 +402,7 @@ export function VoicePage({ state = {}, status: liveStatus, command, openModels,
       trim={trim}
       setTrim={setTrim}
       selectionMs={selectionMs}
+      wanted={[...models, ...(state.speech?.models || [])].filter(item => item.clip && (item.clip.min || item.clip.max || item.clip.uses))}
       clipCanSave={clipCanSave}
       editorName={editorName}
       setEditorName={setEditorName}

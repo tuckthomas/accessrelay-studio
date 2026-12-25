@@ -106,7 +106,8 @@ internal sealed partial class DesktopVoiceService : IDesktopModule
     {
         commands = new { profileId = _commandProfile, profileName = _runtime()?.ActiveProfileName, settings = _commandSettings, engines = VoiceCommandSession.Engines(), error = _commandLoadError },
         devices = _devices,
-        models = _models.Select(model => new { id = ModelId(model), model.Name, model.Description, model.UsesReference, model.IsAvailable, trained = model.Trainer is not null }),
+        models = _models.Select(model => new { id = ModelId(model), model.Name, model.Description, model.UsesReference, model.IsAvailable, trained = model.Trainer is not null,
+            clip = model.Download is { } download ? AudioModelCatalog.ClipFor(download)?.View : null }),
         profiles = _availableProfiles.Select(profile => new { profile.Id, profile.Name, durationMs = profile.Duration.TotalMilliseconds,
             kind = profile.Effects is null ? "reference" : "effects", profile.Effects,
             trainingMs = profile.Training.TotalMilliseconds, trained = profile.TrainedPath is not null }),

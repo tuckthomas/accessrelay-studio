@@ -17,6 +17,7 @@ Open **Marketplace** and set **Category** to **Voice models**, **Text to speech 
 - **Voice models** lists the models that Studio can run, and other downloads that the Voice page uses, such as voice training tools. **Text to speech models** lists the ones that say what you type, and **Speech to text models** the ones that write down a clip. Each shows its size, license, date, and how well it suits this PC's graphics memory, memory and disk space.
 - **Find more voice models** searches public models on Hugging Face or ModelScope. Studio reads the start of each upload's model files, then says whether it can run them and why not. File names don't count. **See files** lists the ones you can install. Studio runs GGUF files made for audio.cpp in the families it supports, which the page lists. Each result shows a short description from the publisher's own page, and Hugging Face's scan result. A file that the scan marks as unsafe or suspicious gets a warning, and Studio asks before installing it. **Not scanned** means that there is no result, not that the upload is safe. ModelScope doesn't share scan results. AccessRelay hasn't checked community uploads. Your search words go to the website you choose.
 - **Sort by** orders the models by date. **Published** is the day the maker's own Hugging Face page was created, which can be a little before the public release. **Uploaded** is the day that this copy's page was created, which can be long after the model came out. ModelScope can sort by the latest update, but not by upload date.
+- **Voice clip** appears on models that copy a saved voice. It gives the length that the maker recommends and the most speech the model uses, or says that the maker doesn't recommend a length. For a community upload, Studio reads these from the upload's page and `config.json`, then from those of the original model that it names. **Voice** shows the lengths for your installed models while you trim a clip, and tells you when a saved voice is too short or too long for the model you choose.
 - **Test speed** runs an installed voice model for a moment. Live voice needs each 160 ms of speech to take less than 160 ms.
 
 A stopped download continues where it left off. Studio accepts a file only if its size and SHA-256 match the listing. Studio keeps optional voice models in `NeuralVoice/Models` across updates, repairs and uninstalls. If you unzip Studio into a new folder by hand, copy `NeuralVoice` across. The first voice model also adds the audio.cpp engine to `NeuralVoice/Engine`. `AccessRelay.VoiceHost.exe` runs each model in its own process.
@@ -46,6 +47,25 @@ The first message takes longer, because the model has to load. Studio unloads it
 | VoxCPM2 | Its own or a saved one | 3 GB | Apache-2.0 |
 | Higgs Audio v3 | Its own, or a saved one with its words | 5.1 GB | Boson Higgs TTS 3 License, research and non-commercial use only |
 | MOSS-TTS-Local v1.5 | Its own or a saved one | 7.5 GB | Apache-2.0 |
+
+### Voice clip lengths
+
+Studio saves clips of 1 to 30 seconds.
+
+| Model | Recommended | Most it uses |
+| --- | --- | --- |
+| Seed-VC | [1 to 30 seconds](https://raw.githubusercontent.com/Plachtaa/seed-vc/main/README.md) | 25 seconds |
+| Chatterbox | [5 to 20 seconds](https://www.resemble.ai/learn/models/chatterbox) | 10 seconds |
+| Sopro V2 Turbo | [5 to 20 seconds](https://huggingface.co/samuel-vitorino/sopro-v2-turbo) | 10 seconds |
+| XTTS v2 | [6 seconds](https://huggingface.co/coqui/XTTS-v2) to 30 seconds | 30 seconds |
+| PocketTTS | Not stated | [30 seconds](https://kyutai-labs.github.io/pocket-tts/CLI%20Commands/export_voice) |
+| OmniVoice | [3 to 10 seconds](https://raw.githubusercontent.com/k2-fsa/OmniVoice/HEAD/README.md) | Not stated |
+| VoxCPM2 | [5 to 30 seconds](https://voxcpm.readthedocs.io/en/latest/usage_guide.html) | Not stated |
+| Qwen3-TTS | [3 seconds](https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-Base) or longer | Not stated |
+| MeanVC2, MioCodec, Tone Color, MOSS-TTS-Nano, MOSS-TTS-Local, VoxCPM 0.5B, Higgs Audio v3 | Not stated | Not stated |
+
+The most a model uses comes from its settings or from the audio.cpp code that runs it. These values are in `Core/AudioModelCatalog.cs`.
+
 Files and SHA-256 values are fixed in `Core/AudioModelCatalog.cs`. XTTS and Phonon need more than one file, and Studio installs them together. Models that need the separate eSpeak NG library, such as Kokoro, Piper and Kitten, don't run in Studio yet.
 
 ## Speech to text

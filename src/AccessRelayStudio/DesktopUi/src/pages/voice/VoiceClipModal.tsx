@@ -1,9 +1,10 @@
 import { Button, Field, Icon, Input, Modal, Notice, Slider } from '../../ui';
 import { DialogueIsolation } from './AudioSourceForm';
 import { VoiceWaveform } from './VoiceWaveform';
+import type { ClipWanted } from './clipLength';
 
 export function VoiceClipModal({
-  open, onClose, error, status, blocked, clip, clipDuration, trim, setTrim, selectionMs, clipCanSave,
+  open, onClose, error, status, blocked, clip, clipDuration, trim, setTrim, selectionMs, wanted, clipCanSave,
   editorName, setEditorName, playhead, setPlayhead, busy, musicRemovalAvailable,
   onClear, onSave, onPlayPause, isolateDialogue, onIsolate,
 }: {
@@ -17,6 +18,8 @@ export function VoiceClipModal({
   trim: { startMs: number; endMs: number };
   setTrim: (next: { startMs: number; endMs: number }) => void;
   selectionMs: number;
+  /** Installed models that say how long a clip they want. */
+  wanted: { id: string; name: string; clip: ClipWanted }[];
   clipCanSave: boolean;
   editorName: string;
   setEditorName: (name: string) => void;
@@ -100,6 +103,12 @@ export function VoiceClipModal({
             <span className="muted">selected · 1–30 s to save</span>
           </div>
         </div>
+        {wanted.length > 0 && <div className="stack-sm">
+          <h3>Best length for your models</h3>
+          <ul className="field-hint" aria-label="Best length for your models">
+            {wanted.map(model => <li key={model.id}>{model.name}: {model.clip.text}</li>)}
+          </ul>
+        </div>}
         <Field label="Audition position" hint={status.clipPlaying ? 'Pause to choose another starting point.' : 'Choose a starting point within the selection.'}>
           <Slider
             min={trim.startMs}

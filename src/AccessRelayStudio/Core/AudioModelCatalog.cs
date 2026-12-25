@@ -22,8 +22,12 @@ internal sealed record SpeechAbility(bool OwnVoice, bool SavedVoices, bool Needs
 /// <param name="Id">For voice engine models, the exact family name that audio.cpp writes inside its GGUF files.</param>
 /// <param name="Speech">Set when it can speak typed text, whatever its main purpose is.</param>
 /// <param name="LoadedShare">The rough part of the file that stays in memory. Some files hold several models, and live voice loads one.</param>
+/// <param name="Clip">The voice clip to copy, from its maker, and what the engine takes from it. Leave it out when the maker gives no length.</param>
 internal sealed record AudioModelFamily(string Id, string Name, string Purpose, bool NeedsGpu, int OutputPrimeMilliseconds, string Description,
-    double LoadedShare = 1, SpeechAbility? Speech = null);
+    double LoadedShare = 1, SpeechAbility? Speech = null, ClipLength? Clip = null)
+{
+    internal bool CopiesVoices => Purpose == AudioModelCatalog.LiveVoice || Speech is { SavedVoices: true };
+}
 
 /// <param name="Origin">Where the model first appeared. Studio often downloads a later conversion.</param>
 /// <param name="Extras">Other files that the model needs beside its main one, under their own names.</param>
@@ -61,13 +65,16 @@ internal static class AudioModelCatalog
         new("tone_color_vc", "Tone Color", LiveVoice, NeedsGpu: true, OutputPrimeMilliseconds: 40,
             "Small reference-voice model from OpenVoice, in 160 ms blocks. Keeps your own cadence and pitch movement."),
         new("seed_vc", "Seed-VC", LiveVoice, NeedsGpu: true, OutputPrimeMilliseconds: 60,
-            "Reference-voice conversion in 160 ms blocks. Needs a fast GPU, so test its speed first.", LoadedShare: 0.35),
+            "Reference-voice conversion in 160 ms blocks. Needs a fast GPU, so test its speed first.", LoadedShare: 0.35,
+            Clip: new(1, 30, Uses: 25, Source: "https://raw.githubusercontent.com/Plachtaa/seed-vc/main/README.md")),
         new("chatterbox", "Chatterbox", LiveVoice, NeedsGpu: true, OutputPrimeMilliseconds: 60,
-            "Reference-voice conversion in 160 ms blocks. Needs a fast GPU, so test its speed first.", LoadedShare: 0.35),
+            "Reference-voice conversion in 160 ms blocks. Needs a fast GPU, so test its speed first.", LoadedShare: 0.35,
+            Clip: new(5, 20, Uses: 10, Source: "https://www.resemble.ai/learn/models/chatterbox")),
         new("moss_tts_nano", "MOSS-TTS-Nano", TextToSpeech, NeedsGpu: false, OutputPrimeMilliseconds: 0,
             "Small and quick, in its own voice or a saved one.", Speech: new(OwnVoice: true, SavedVoices: true)),
         new("pocket_tts", "PocketTTS", TextToSpeech, NeedsGpu: false, OutputPrimeMilliseconds: 0,
-            "Small and quick, in a saved voice.", Speech: new(OwnVoice: false, SavedVoices: true)),
+            "Small and quick, in a saved voice.", Speech: new(OwnVoice: false, SavedVoices: true),
+            Clip: new(Uses: 30, Source: "https://kyutai-labs.github.io/pocket-tts/CLI%20Commands/export_voice")),
         new("gradium_phonon", "Phonon", TextToSpeech, NeedsGpu: false, OutputPrimeMilliseconds: 0,
             "Very small and quick, in its own voice.", Speech: new(OwnVoice: true, SavedVoices: false)),
         new("soprano_tts", "Soprano", TextToSpeech, NeedsGpu: false, OutputPrimeMilliseconds: 0,
@@ -75,19 +82,24 @@ internal static class AudioModelCatalog
         new("supertonic", "Supertonic", TextToSpeech, NeedsGpu: false, OutputPrimeMilliseconds: 0,
             "Small and quick, in its own voice.", Speech: new(OwnVoice: true, SavedVoices: false)),
         new("sopro_tts", "Sopro", TextToSpeech, NeedsGpu: false, OutputPrimeMilliseconds: 0,
-            "Small and quick, in a saved voice.", Speech: new(OwnVoice: false, SavedVoices: true)),
+            "Small and quick, in a saved voice.", Speech: new(OwnVoice: false, SavedVoices: true),
+            Clip: new(5, 20, Uses: 10, Source: "https://huggingface.co/samuel-vitorino/sopro-v2-turbo")),
         new("xtts_v2", "XTTS v2", TextToSpeech, NeedsGpu: false, OutputPrimeMilliseconds: 0,
-            "Copies a saved voice.", Speech: new(OwnVoice: false, SavedVoices: true)),
+            "Copies a saved voice.", Speech: new(OwnVoice: false, SavedVoices: true),
+            Clip: new(6, 30, Needs: 0.33, Uses: 30, Source: "https://huggingface.co/coqui/XTTS-v2")),
         new("chatterbox_turbo", "Chatterbox Turbo", TextToSpeech, NeedsGpu: true, OutputPrimeMilliseconds: 0,
             "Natural speech in its own voice.", Speech: new(OwnVoice: true, SavedVoices: false)),
         new("voxcpm1", "VoxCPM", TextToSpeech, NeedsGpu: true, OutputPrimeMilliseconds: 0,
             "Its own voice, or a saved one with the words in its clip.", Speech: new(OwnVoice: true, SavedVoices: true, NeedsWords: true)),
         new("omnivoice", "OmniVoice", TextToSpeech, NeedsGpu: true, OutputPrimeMilliseconds: 0,
-            "Its own voice, or a saved one with the words in its clip.", Speech: new(OwnVoice: true, SavedVoices: true, NeedsWords: true)),
+            "Its own voice, or a saved one with the words in its clip.", Speech: new(OwnVoice: true, SavedVoices: true, NeedsWords: true),
+            Clip: new(3, 10, Source: "https://raw.githubusercontent.com/k2-fsa/OmniVoice/HEAD/README.md")),
         new("voxcpm2", "VoxCPM2", TextToSpeech, NeedsGpu: true, OutputPrimeMilliseconds: 0,
-            "High quality, in its own voice or a saved one.", Speech: new(OwnVoice: true, SavedVoices: true)),
+            "High quality, in its own voice or a saved one.", Speech: new(OwnVoice: true, SavedVoices: true),
+            Clip: new(5, 30, Source: "https://voxcpm.readthedocs.io/en/latest/usage_guide.html")),
         new("qwen3_tts", "Qwen3-TTS", TextToSpeech, NeedsGpu: true, OutputPrimeMilliseconds: 0,
-            "High quality, in a saved voice with the words in its clip.", Speech: new(OwnVoice: false, SavedVoices: true, NeedsWords: true)),
+            "High quality, in a saved voice with the words in its clip.", Speech: new(OwnVoice: false, SavedVoices: true, NeedsWords: true),
+            Clip: new(3, Source: "https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-Base")),
         new("higgs_audio_tts", "Higgs Audio v3", TextToSpeech, NeedsGpu: true, OutputPrimeMilliseconds: 0,
             "High quality, in its own voice, or a saved one with the words in its clip. Needs a large graphics card.", Speech: new(OwnVoice: true, SavedVoices: true, NeedsWords: true)),
         new("moss_tts_local", "MOSS-TTS-Local", TextToSpeech, NeedsGpu: true, OutputPrimeMilliseconds: 0,
@@ -226,6 +238,12 @@ internal static class AudioModelCatalog
                 "Qwen2.5-Coder-14B-Instruct-Q4_K_M.gguf", 8_988_111_072, "2946d28c9e1bb2bcae6d42e8678863a31775df6f740315c7d7e6d6b6411f5937"),
             Origin: new("Qwen/Qwen2.5-Coder-14B-Instruct", "2024-11-06")),
     ];
+
+    /// <summary>The voice clip that a model wants, or null when it can't copy a voice. An upload's own numbers come before its family's.</summary>
+    internal static ClipLength? ClipFor(InstalledAudioModel model) =>
+        Family(model.Family) is not { CopiesVoices: true } family ? null
+            // What the engine takes from a clip is the same for the whole family.
+            : (model.Clip?.Checked() is { } own ? (family.Clip?.Uses is { } uses ? own with { Uses = uses } : own) : ClipLength.Unknown).Or(family.Clip);
 
     internal static AudioModelFamily? Family(string? id) => Families.FirstOrDefault(family => family.Id == id);
     internal static bool IsLanguageModel(string? family) => Family(family)?.Purpose == LanguageModel;

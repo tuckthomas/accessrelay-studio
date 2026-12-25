@@ -10,6 +10,8 @@ type Model = {
   packaged?: boolean; installedBytes?: number;
   installed: boolean; removable: boolean; testable: boolean; fit: Fit;
   published?: string | null; original?: boolean;
+  /** The length of voice clip to copy, for a model that can. */
+  clip?: string | null;
   speed?: { typicalMs: number; slowMs: number; verdict: Fit['level'] } | null;
 };
 type Job = { id: string; name: string; stage: 'engine' | 'llmEngine' | 'model' | 'setup' | 'test'; bytes: number; total: number; running: boolean; error?: string | null };
@@ -19,7 +21,7 @@ type State = {
 };
 type Support = { state: 'yes' | 'no' | 'unknown' | 'checking'; reason: string };
 type HubModel = { id: string; downloads: number; license: string; gated: boolean; support: Support; created?: string | null; updated?: string | null };
-type HubFile = { id: string; name: string; file: string; bytes: number; installed: boolean; fit: Fit };
+type HubFile = { id: string; name: string; file: string; bytes: number; installed: boolean; fit: Fit; clip?: string | null };
 type Issue = { path: string; level: 'unsafe' | 'suspicious' | 'caution' };
 type Details = { id: string; description?: string | null; created?: string | null; scan: { state: 'done' | 'unfinished' | 'none' | 'failed'; issues: Issue[] } };
 type HubFiles = { model: HubModel; files: HubFile[]; truncated: boolean };
@@ -250,6 +252,7 @@ export function ModelsPanel({ command, openVoice, query: filter = '', group = 'v
           source={{ label: `Source of ${model.name}` + (model.packaged ? '' : ` on ${siteName(model.site)}`),
             open: () => model.packaged ? void run('sourceOpen', { id: model.id }) : source(model.repository!, model.site) }}
           status={<>
+            {model.clip && <StatusText>{`Voice clip: ${model.clip}`}</StatusText>}
             {model.speed ? <StatusText tone={tones[model.speed.verdict]} live>{speedText(model.speed)}</StatusText>
               : <StatusText tone={tones[model.fit.level]}>{model.fit.reason}</StatusText>}
             {model.repository && !model.packaged && <ScanStatus details={about(model.site, model.repository)} file={model.file} site={model.site} />}
@@ -332,6 +335,7 @@ export function ModelsPanel({ command, openVoice, query: filter = '', group = 'v
                 <div>
                   <h3>{file.name}</h3>
                   <p className="subtle">{file.file} · {size(file.bytes)}</p>
+                  {file.clip && <StatusText>{`Voice clip: ${file.clip}`}</StatusText>}
                   <StatusText tone={tones[file.fit.level]}>{file.fit.reason}</StatusText>
                   <ScanStatus details={about(site, open?.id)} file={file.file} site={site} />
                 </div>
