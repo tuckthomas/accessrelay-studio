@@ -1,0 +1,9 @@
+[package]
+name = "access-relay-transport"
+version = "0.1.0"
+edition = "2024"
+license = "0BSD"
+publish = false
+
+[dependencies]
+str0m = { version = "=0.26.0", default-features = false, features = ["wincrypto"] }
