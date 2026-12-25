@@ -57,7 +57,7 @@ internal static class XboxDecoderBenchmark
         public void DetachDiagnostics(IStreamRecorder recorder) => Recorder = null;
     }
 
-    internal static void RecordingOverhead()
+    internal static void RecordingOverhead(bool exactGpu = false)
     {
         Initialize();
         var samples = new List<nint>();
@@ -67,11 +67,12 @@ internal static class XboxDecoderBenchmark
             Encode(samples, false);
             Trial off = new("decodebin", "D3D12Memory", XboxObservationConversion.Texture);
             Trial on = new("decodebin", "D3D12Memory", XboxObservationConversion.Texture);
+            Console.WriteLine(exactGpu ? "Testing exact D3D11 clips." : "Testing pre-decode H.264 clips.");
             off.CompressedFixture = on.CompressedFixture = true;
             for (int pass = 0; pass < 4; pass++)
             {
                 if (pass % 2 == 0) Replay(off, samples);
-                Replay(on, samples, dir.FullName);
+                Replay(on, samples, dir.FullName, exactGpu);
                 if (pass % 2 == 1) Replay(off, samples);
             }
             foreach (var trial in new[] { off, on })
@@ -114,11 +115,11 @@ internal static class XboxDecoderBenchmark
         finally { gst_element_set_state(pipeline, 1); gst_object_unref(sink); gst_object_unref(pipeline); }
     }
 
-    private static void Replay(Trial trial, List<nint> samples, string? recording = null)
+    private static void Replay(Trial trial, List<nint> samples, string? recording = null, bool exactGpu = false)
     {
         var tap = new Tap();
         var events = new VisionDiagnosticEvents();
-        using var clips = recording == null ? null : new ShotClipRecording(recording, new { fixture = true }, events, null, tap);
+        using var clips = recording == null ? null : new ShotClipRecording(recording, new { fixture = true }, events, null, exactGpu ? null : tap, exactGpu);
         var times = new ConcurrentDictionary<long, (long Start, long End)>();
         int input = 0;
         var observation = new GStreamerH264Headers();

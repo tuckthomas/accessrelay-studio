@@ -32,6 +32,22 @@ internal static class XboxStreamReadingChecks
             gaps.TakeVideoInterval().MaxGapMs >= 125, "Second and ten-second gap windows interfered.");
         string feedback = XboxFeedback.Describe("m=video 9 UDP/TLS/RTP/SAVPF 98 99\r\na=rtpmap:98 H264/90000\r\na=rtcp-fb:98 nack pli\r\na=rtpmap:99 rtx/90000\r\na=fmtp:99 apt=98\r\na=ssrc-group:FID 7 9\r\nm=audio 9 RTP/AVP 111\r\na=rtcp-fb:* nack");
         Check(feedback.Contains("nack=False pli=True") && feedback.Contains("rtx=True FID=True"), "PLI was mistaken for NACK or RTX binding lost.");
+        var previous = new JitterCounters(1, 0, 1, 0, 0);
+        var missing = previous with { Lost = 2 };
+        Check(!GStreamerPeer.ConfirmedGap(49, previous, missing) && GStreamerPeer.ConfirmedGap(50, previous, missing)
+            && !GStreamerPeer.ConfirmedGap(135, previous, previous)
+            && !GStreamerPeer.ConfirmedGap(135, previous, missing with { Success = 1 })
+            && !GStreamerPeer.ConfirmedGap(80, previous, null), "Early keyframe fallback needs confirmed unrepaired loss.");
+        var stages = new StreamStages();
+        stages.Video(25_000_000, now);
+        stages.Audio(20_000_000);
+        stages.Assembly(now - second / 1000, now);
+        stages.Vision(now, now + second / 100, 2);
+        stages.Presented(now, now + second / 50);
+        stages.Presented(now + second / 50, now + second / 25);
+        Check(stages.Take() is { FirstPacketToAuMs: 1, DecodeToDecisionMs: 10, VideoMinusAudioPtsMs: 5,
+            GpuReadbackMs: 2, DecodeToPresentMs: 20, PresentIntervalP95Ms: 20, PresentIntervalP99Ms: 20 } &&
+            stages.Take() is { DecodeToPresentMs: null, PresentIntervalP95Ms: null }, "Unexpected local stage units or reset.");
         var advisor = new BufferAdvisor();
         Check(advisor.Observe(new(1,0,1,0,0), 1, 4, 1, 25) == null &&
             advisor.Observe(new(2,0,2,0,0), 1, 4, 1, 25) == null &&

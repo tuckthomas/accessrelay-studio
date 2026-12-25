@@ -18,6 +18,7 @@ internal sealed class ShotClipRecording : DiagnosticRecording
     private sealed record Frame(FrameEntry Entry, long Queued) : Work
     {
         internal byte[]? Pixels, Packet;
+        internal nint Texture;
         internal bool Counted;
     }
     private sealed class Shot(int number, Press press)
@@ -41,7 +42,8 @@ internal sealed class ShotClipRecording : DiagnosticRecording
     private readonly Queue<Frame> _recent = new(), _encoding = new();
     private readonly List<Shot> _shots = [];
     private readonly List<Clip> _clips = [];
-    private readonly DiagnosticVideoPipeline? _encoder;
+    private DiagnosticVideoPipeline? _encoder;
+    private readonly GpuShotPool? _gpu;
     private readonly ICompressedVideoSource? _sourceTap;
     private readonly CompressedShotRing? _ring;
     private int _width, _height, _presses, _clipCount;
@@ -66,12 +68,13 @@ internal sealed class ShotClipRecording : DiagnosticRecording
         }
     }
 
-    internal ShotClipRecording(string parent, object context, VisionDiagnosticEvents events, DiagnosticVideoPipeline? encoder, ICompressedVideoSource? source = null)
+    internal ShotClipRecording(string parent, object context, VisionDiagnosticEvents events, DiagnosticVideoPipeline? encoder, ICompressedVideoSource? source = null, bool gpu = false)
         : base(parent, context)
     {
         _events = events;
         _encoder = encoder;
-        if ((encoder is null) == (source is null)) throw new ArgumentException("Select exactly one clip source.");
+        if (gpu) _gpu = new();
+        if ((gpu ? 1 : 0) + (encoder != null ? 1 : 0) + (source != null ? 1 : 0) != 1) throw new ArgumentException("Select exactly one clip source.");
         _sourceTap = source;
         if (source != null) _ring = new();
         WriteManifest();
@@ -98,6 +101,19 @@ internal sealed class ShotClipRecording : DiagnosticRecording
         long began = Stopwatch.GetTimestamp();
         var item = new Frame(entry, began);
         if (_ring != null) { Enqueue(item); return; }
+        if (_gpu != null)
+        {
+            if (frame.Surface is not D3D11ClassifiedSurface surface)
+            {
+                Fail(new IOException("GPU clips require a D3D11 classified source. Select compressed clips instead."));
+                return;
+            }
+            try { item.Texture = surface.SnapshotForClip(_gpu); }
+            catch (Exception error) { Fail(error); return; }
+            if (item.Texture == 0) entry.ImageStatus = "encoderQueueFull";
+            if (!Enqueue(item)) Release(item);
+            return;
+        }
         if (_slots.Wait(0))
         {
             try
@@ -121,6 +137,7 @@ internal sealed class ShotClipRecording : DiagnosticRecording
 
     private void Release(Frame frame)
     {
+        if (frame.Texture != 0) { _gpu!.Return(frame.Texture); frame.Texture = 0; }
         if (frame.Pixels is not { } data) return;
         frame.Pixels = null;
         ArrayPool<byte>.Shared.Return(data);
@@ -181,6 +198,7 @@ internal sealed class ShotClipRecording : DiagnosticRecording
         {
             _encoder?.Dispose();
             while (_incoming.Reader.TryRead(out var pending)) if (pending is Frame frame) Release(frame);
+            _gpu?.Dispose();
             _encoding.Clear(); _recent.Clear(); _shots.Clear();
             _cuts.Writer.TryComplete();
             await writer;
@@ -251,6 +269,12 @@ internal sealed class ShotClipRecording : DiagnosticRecording
             _recent.Enqueue(frame);
             foreach (var shot in _shots) if (InWindow(shot, f.CaptureTicks)) shot.Frames.Add(frame);
 
+            if (frame.Texture != 0)
+            {
+                _encoder ??= DiagnosticVideoPipeline.GpuEncoder(_gpu!, f.Width, f.Height);
+                _encoding.Enqueue(frame);
+                _encoder.EncodeTexture(_gpu!, ref frame.Texture);
+            }
             if (frame.Pixels is not null)
             {
                 _encoding.Enqueue(frame);
@@ -349,7 +373,7 @@ internal sealed class ShotClipRecording : DiagnosticRecording
             version = 2, createdAtUtc = CreatedAt, stopwatchFrequency = Stopwatch.Frequency, startedTicks = Started,
             finalized = _finalized, state.Failed, state.Message, stopReason = _stopReason, context = Context,
             scope = "Local capture timestamps. Silent native-resolution H.264 video is compressed. Detection and controller data refer to original analyzed frames. Overlapping clips count each source frame once.",
-            encoder = _encoder?.Name ?? "H264 source", preRollMs = PreRollMs, feedbackTailMs = FeedbackTailMs, noFeedbackMs = NoFeedbackMs,
+            encoder = _encoder?.Name ?? (_gpu != null ? "GPU" : "H264 source"), preRollMs = PreRollMs, feedbackTailMs = FeedbackTailMs, noFeedbackMs = NoFeedbackMs,
             state.ObservedFrames, state.StoredFrames, state.DroppedFrames, compressedBytes = _bytes, clips = _clips.OrderBy(c => c.Number)
         });
     }

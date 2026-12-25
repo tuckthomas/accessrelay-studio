@@ -75,22 +75,25 @@ internal sealed class BufferAdvisor
 internal sealed partial class GStreamerPeer
 {
     private readonly BufferAdvisor _advisor = new();
-    private readonly bool _earlyRecovery = Environment.GetEnvironmentVariable("ACCESSRELAY_STREAM_EXPERIMENTS") == "1";
+    private readonly bool _experiments = Environment.GetEnvironmentVariable("ACCESSRELAY_STREAM_EXPERIMENTS") == "1";
     private JitterCounters? _recoveryBase;
     private long _lastProbe, _probeFrame;
+    internal static bool ConfirmedGap(double ageMs, JitterCounters? prior, JitterCounters? current) =>
+        ageMs >= 50 && prior != null && current != null && current.Lost > prior.Lost &&
+        current.Success == prior.Success && current.Requests >= prior.Requests;
+
     private bool RecoveryDue(long last)
     {
         if (last == 0) return true;
         double age = Stopwatch.GetElapsedTime(last).TotalMilliseconds;
         if (age >= 200) return true;
-        if (!_earlyRecovery) return false;
+        if (!_experiments) return false;
         if (age < 50 && Stopwatch.GetElapsedTime(_lastProbe).TotalMilliseconds < 40) return false;
         if (_probeFrame == last && Stopwatch.GetElapsedTime(_lastProbe).TotalMilliseconds < 15) return false;
         _lastProbe = Stopwatch.GetTimestamp();
         _probeFrame = last;
         var counts = _stats.Clock.VideoJitter();
         if (age < 50) { _recoveryBase = counts; return false; }
-        return counts != null && _recoveryBase != null && counts.Lost > _recoveryBase.Lost &&
-            counts.Success == _recoveryBase.Success && last == _stats.LastDecodedAt;
+        return ConfirmedGap(age, _recoveryBase, counts) && last == _stats.LastDecodedAt;
     }
 }

@@ -521,9 +521,10 @@ internal sealed partial class GStreamerPeer : IDecodedVideoTrack, IXboxInputChan
     // A recording can only begin on a complete picture. The console otherwise sends one rarely.
     private void RequestRecordingStart()
     {
-        if (Stopwatch.GetElapsedTime(_lastKeyframeRequest).TotalSeconds < 1) return;
+        // A user-started game recording takes priority over periodic clip requests.
         if (Volatile.Read(ref _recorder)?.TakeKeyframeRequest() != true &&
-            Volatile.Read(ref _diagnostics)?.TakeKeyframeRequest() != true) return;
+            (Stopwatch.GetElapsedTime(_lastKeyframeRequest).TotalSeconds < 1 ||
+             Volatile.Read(ref _diagnostics)?.TakeKeyframeRequest() != true)) return;
         try { RequestKeyframe(); }
         catch (IOException) { /* The recorder asks again. */ }
     }
@@ -761,7 +762,8 @@ internal sealed partial class GStreamerPeer : IDecodedVideoTrack, IXboxInputChan
     }
 
     private DirectStreamMetrics? _latest;
-    public DirectStreamMetrics? LatestTelemetry => _stats.WithFreeze(Volatile.Read(ref _latest));
+    public DirectStreamMetrics? LatestTelemetry => _experiments
+        ? _stats.WithFreeze(Volatile.Read(ref _latest)) : Volatile.Read(ref _latest);
     internal XboxStatsCollector.VideoInterval TakeVideoInterval() => _stats.TakeVideoInterval();
     private readonly GStreamerH264Headers _headers = new();
     internal string DecoderSequence => _headers.Description +

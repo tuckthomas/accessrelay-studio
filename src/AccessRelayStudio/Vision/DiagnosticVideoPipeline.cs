@@ -34,7 +34,7 @@ internal sealed class DiagnosticVideoPipeline : IDisposable
     internal string Name { get; }
     internal bool IsOpen => _pipeline != 0;
 
-    private DiagnosticVideoPipeline(string name, string pipeline, string? destination = null, string? caps = null)
+    private DiagnosticVideoPipeline(string name, string pipeline, string? destination = null, string? caps = null, nint device = 0)
     {
         Name = name;
         try
@@ -45,6 +45,13 @@ internal sealed class DiagnosticVideoPipeline : IDisposable
             _sink = gst_bin_get_by_name(_pipeline, "sink");
             _bus = gst_element_get_bus(_pipeline);
             if (_source == 0 || _sink == 0 || _bus == 0) throw new IOException($"Incomplete {name} pipeline.");
+            if (device != 0)
+            {
+                var context = gst_d3d11_context_new(device);
+                if (context == 0) throw new IOException("Cannot bind the encoder device.");
+                try { gst_element_set_context(_pipeline, context); }
+                finally { gst_mini_object_unref(context); }
+            }
             if (caps is not null) gst_util_set_object_arg(_source, "caps", caps);
             if (destination is not null) gst_util_set_object_arg(_sink, "location", destination);
             if (gst_element_set_state(_pipeline, 4) == 0) throw new IOException($"Cannot start {name}.");
@@ -91,6 +98,19 @@ internal sealed class DiagnosticVideoPipeline : IDisposable
         return Warm("x264enc", raw + "videoconvert n-threads=3 ! video/x-raw,format=I420 ! x264enc " +
             "speed-preset=ultrafast tune=zerolatency threads=4 key-int-max=1 bframes=0 pass=quant quantizer=16 byte-stream=true" + output);
     }
+
+    internal static DiagnosticVideoPipeline GpuEncoder(GpuShotPool pool, int width, int height)
+    {
+        return new("nvd3d11h264enc", "max-buffers=8 ! d3d11convert ! " +
+            "video/x-raw(memory:D3D11Memory),format=NV12,colorimetry=bt709 ! " +
+            "nvd3d11h264enc preset=p1 tune=ultra-low-latency rc-mode=constqp qp-const-i=16 gop-size=1 bframes=0 zerolatency=true ! " +
+            "h264parse config-interval=-1 ! video/x-h264,stream-format=byte-stream,alignment=au ! " +
+            "appsink name=sink sync=false enable-last-sample=false",
+            caps: $"video/x-raw(memory:D3D11Memory),format=BGRA,width={width},height={height},framerate=60/1,colorimetry=sRGB",
+            device: pool.Device);
+    }
+
+    internal void EncodeTexture(GpuShotPool pool, ref nint texture) => Submit(pool.Wrap(ref texture), _next++ * FrameNs, FrameNs);
 
     // Transfer the pooled capture copy to GStreamer. The final native reference returns
     // it to the pool, even on teardown. Avoid a second full-size allocation/copy per frame.

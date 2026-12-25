@@ -302,8 +302,9 @@ internal sealed class VisionSession : IDisposable
         try
         {
             using var capture = openSource();
-            lock (_gate) _compressedSource = Environment.GetEnvironmentVariable("ACCESSRELAY_STREAM_EXPERIMENTS") == "1"
-                ? (capture as DecodedStreamCapture)?.Compressed : null;
+            bool experiments = capture is DecodedStreamCapture &&
+                Environment.GetEnvironmentVariable("ACCESSRELAY_STREAM_EXPERIMENTS") == "1";
+            lock (_gate) _compressedSource = experiments ? ((DecodedStreamCapture)capture).Compressed : null;
             using var previewDrain = new PreviewDrain(() => previewTask);
             var posePredictor = predictor as IVisionPosePredictor;
             var resolvedPoseModels = posePredictor?.PoseModels ?? poseModels;
@@ -386,7 +387,10 @@ internal sealed class VisionSession : IDisposable
                 if (capture is DecodedStreamCapture { LatestTelemetry: { } measurement }
                     && measurement.CaptureTimestamp > lastTransportSample)
                 {
-                    _runtime.ObserveVisionStreamTelemetry(measurement);
+                    // Continue logging the full sample during the baseline arm. Only
+                    // the experiment feeds the additional gates to the live arbiter.
+                    _runtime.ObserveVisionStreamTelemetry(experiments ? measurement : measurement with
+                    { MaxDecodeGapMs = null, RecentLost = null, RecoveryRequests = 0 });
                     lastTransportSample = measurement.CaptureTimestamp;
                 }
                 var source = capture.Status;
@@ -665,7 +669,10 @@ internal sealed class VisionSession : IDisposable
                             previewAt = completed;
                             var lease = frame.Transfer();
                             var signalForPreview = _signal;
-                            previewTask = Task.Run(() => MaterializePreview(lease, regions, signalForPreview, cancellation));
+                            if (experiments)
+                                previewTask = Task.Run(() => MaterializePreview(lease, regions, signalForPreview, cancellation));
+                            else
+                                MaterializePreview(lease, regions, signalForPreview, cancellation);
                         }
                     }
                 }
@@ -905,8 +912,9 @@ internal sealed class VisionSession : IDisposable
                     assembly = predictor.GetType().Assembly.GetName().Name,
                     version = predictor.GetType().Assembly.GetName().Version?.ToString(), predictor.Action } : null
             };
+            bool exactGpu = source != null && Environment.GetEnvironmentVariable("ACCESSRELAY_EXACT_GPU_CLIPS") == "1";
             _diagnosticRecorder = encoder != null || source != null
-                ? new ShotClipRecording(parent, recordingContext, _runtime.VisionDiagnostics, encoder, source)
+                ? new ShotClipRecording(parent, recordingContext, _runtime.VisionDiagnostics, encoder, exactGpu ? null : source, exactGpu)
                 : new VisionDiagnosticRecorder(parent, recordingContext);
         }
     }

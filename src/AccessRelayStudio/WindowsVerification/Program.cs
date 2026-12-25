@@ -2,7 +2,9 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using AccessRelayStudio.Vision;
 
+if (args is ["--xbox-recording-overhead", "--exact-gpu"]) { XboxDecoderBenchmark.RecordingOverhead(true); return; }
 if (args is ["--xbox-recording-overhead"]) { XboxDecoderBenchmark.RecordingOverhead(); return; }
+if (args is ["--xbox-loss-recovery", "--concealment"]) { XboxConcealmentChecks.Run(); return; }
 if (args is ["--xbox-loss-recovery"])
 {
     await GStreamerLoopbackChecks.Run(impair: true);

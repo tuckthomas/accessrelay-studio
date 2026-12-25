@@ -17,6 +17,7 @@
     <Compile Include="LocalPlaybackMedia.cs" />
     <Compile Include="XboxColorConversionBenchmark.cs" />
     <Compile Include="XboxDecoderBenchmark.cs" />
+    <Compile Include="XboxConcealmentChecks.cs" />
     <Compile Include="XboxTextureChecks.cs" />
     <Compile Include="DirectStreamChecks.cs" />
     <Compile Include="XboxHomeServiceChecks.cs" />
