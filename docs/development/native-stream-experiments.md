@@ -39,7 +39,7 @@ The recording test replays identical 1440p60 pictures in four alternating pairs.
 
 ### Runner handoff
 
-Use one CSV per network profile on original video RTP packets before retransmission. Apply delays independently, using zero-based ordinals. Feed one JSON object per pass per line with keys backend (gstreamer or rust), fixture, pair, workload, profile and metrics. Use the same fixture identifier for the same bitstream, adapter, driver, machine, console, resolution, game build, plugin, input trace and shot profile. Change it whenever any condition changes. Alternate backend order. Include all five profiles and all four workloads where applicable.
+Use one CSV per network profile on original video RTP packets before retransmission. Apply delays independently, using zero-based ordinals. Feed one JSON object per pass per line with keys backend (gstreamer or rust), fixture, pair, workload, profile and metrics. Use the same fixture identifier for the same bitstream, adapter, driver, machine, console, resolution, game build, plugin, input trace and plugin timing profile. Change it whenever any condition changes. Alternate backend order. Include all five profiles and all four workloads where applicable.
 
 Metrics are arrays of raw values in the units printed by --schema. Use one total per reliability field per pass. Include zero only when measured. Omit unavailable fields. Derive vision_delta_ms from matched recording-on minus off observations. Physical-to-photon needs an external measurement. Preserve raw logs separately. The report excludes mismatches, computes median per-pass percentiles and paired Rust minus GStreamer deltas, and flags any failed reliability pass. No automatic promotion is possible.
 

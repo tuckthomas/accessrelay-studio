@@ -305,7 +305,7 @@ Work is split between **Antigravity (Gemini)** and **ChatGPT Codex (Astra 6.3 Ex
 
 **Owner:** Co-Owned (`ChatGPT Codex`: statistical harness, loss/jitter profiles & 9-metric report | `Antigravity`: fixture/backend runner wiring, GPU/CPU/memory instrumentation & Debug-Layer/WARP/live-console integration) | **Sign-off:** Both
 
-- [ ] **[Antigravity] Extend `WindowsVerification` fixture/backend runner wiring for identical-condition A/B runs.** Drive both `gstreamer` and `rust` backends against the exact same 2560 × 1440 / 60 FPS H.264 test fixtures, GPU/CPU/memory instrumentation hooks, and live Xbox Series console + identical game plugin (live shot timing / pose tracking) and shot profile.
+- [ ] **[Antigravity] Extend `WindowsVerification` fixture/backend runner wiring for identical-condition A/B runs.** Drive both `gstreamer` and `rust` backends against the exact same 2560 × 1440 / 60 FPS H.264 test fixtures, GPU/CPU/memory instrumentation hooks, and live Xbox Series console + identical game plugin (live shot timing / pose tracking) and plugin timing profile.
 - [x] **[ChatGPT Codex] Define simulated network profiles and statistical benchmark harness.** Implement repeatable clean-LAN, 0.1%/1% single-packet loss, burst loss, and 5–20 ms jitter profiles with median/p95/p99 aggregation across repeated passes.
   - Codex 103888e. `python tools/desktop/Benchmarks/test_stream_ab.py` passed 3/3. `stream_ab.py --profiles artifacts/codex-profiles` generated 10,000 ordinal schedules with 0, 10, 100 and 99 drops plus independent 5-20 ms jitter. Median per-pass p50/p95/p99 and paired deltas.
 - [ ] **[ChatGPT Codex] Compile all 9 agreed evaluation metrics into a reproducible comparison report** (using raw hardware/Debug-Layer/WARP runs executed with `[Antigravity]`):
@@ -355,4 +355,4 @@ Work is split between **Antigravity (Gemini)** and **ChatGPT Codex (Astra 6.3 Ex
 - [x] **[ChatGPT Codex] Add `--xbox-recording-overhead`** (compare Vision latency and skipped-frame rate with diagnostic recording off vs compressed ring buffer on).
   - Codex 3aaddea, 4f65ff7. `--xbox-recording-overhead` passed the clip, metadata and synchronous readback assertions. See Priority 1 for distributions and skipped frames.
 - [ ] **[Antigravity] Add `--xbox-backend gstreamer|rust` selector** to `--xbox-webrtc-loopback`, `--xbox-decoder-benchmark`, and `--xbox-loss-recovery` for automated Stage 2 A/B reports.
-- [ ] **[Joint] Complete matched live-console hardware validation** on the same PC, console, LAN, resolution, and shot profile before promoting either Stage 1 changes or the Stage 2 Rust backend to default.
+- [ ] **[Joint] Complete matched live-console hardware validation** on the same PC, console, LAN, resolution, and plugin timing profile before promoting either Stage 1 changes or the Stage 2 Rust backend to default.
