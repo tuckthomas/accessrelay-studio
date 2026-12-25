@@ -25,6 +25,7 @@ pub struct Depay {
     fragment: Option<u8>,
     idr: bool,
     invalid: bool,
+    gap: bool,
     synced: bool,
     discontinuity: bool,
     pub damaged: u64,
@@ -34,6 +35,10 @@ pub struct Depay {
 
 impl Depay {
     pub fn lost(&mut self) {
+        self.gap = true;
+        self.unsync();
+    }
+    fn unsync(&mut self) {
         self.discontinuity = true;
         self.synced = false;
         self.request_pli = true;
@@ -104,10 +109,14 @@ impl Depay {
         if let Some((ts, _)) = self.timestamp
             && ts != p.timestamp
         {
-            self.lost();
+            self.unsync();
             self.damaged += 1;
             self.clear()
         }
+        // After a sequence hole, the first surviving packet may be a later
+        // slice of an IDR, even if the previous AU had its marker. Discard
+        // through the next marker before accepting another random access point.
+        self.invalid |= std::mem::take(&mut self.gap);
         let (_, first) = *self.timestamp.get_or_insert((p.timestamp, p.received));
         if !self.invalid && !self.append(&p.bytes) {
             self.invalid = true
@@ -116,7 +125,7 @@ impl Depay {
             return None;
         }
         let out = if self.invalid || self.fragment.is_some() {
-            self.lost();
+            self.unsync();
             self.damaged += 1;
             None
         } else if !self.synced && !self.idr {

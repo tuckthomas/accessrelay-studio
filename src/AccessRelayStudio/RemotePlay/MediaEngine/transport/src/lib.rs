@@ -124,9 +124,17 @@ impl Transport {
             }
             self.rtc.add_remote_candidate(candidate);
         }
-        for addr in ice::fallbacks(&advertised, configured) {
-            self.rtc
-                .add_remote_candidate(Candidate::host(addr, "udp").map_err(|e| e.to_string())?);
+        for (i, addr) in ice::fallbacks(&advertised, configured).iter().enumerate() {
+            // XboxIceCandidates.ForPeer ranks inferred routes behind advertised ones.
+            let line = format!(
+                "candidate:ar{} 1 UDP 255 {} {} typ host",
+                i + 1,
+                addr.ip(),
+                addr.port()
+            );
+            self.rtc.add_remote_candidate(
+                Candidate::from_sdp_string(&line).map_err(|e| e.to_string())?,
+            );
         }
         Ok(())
     }

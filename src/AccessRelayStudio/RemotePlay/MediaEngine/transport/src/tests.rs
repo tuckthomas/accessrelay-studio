@@ -42,6 +42,23 @@ fn h264_reorder_wrap_and_loss() {
     assert!(j.poll(later).unwrap().discontinuity);
 }
 #[test]
+fn missing_first_slice_never_publishes_partial_idr() {
+    let mut j = Jitter::new(5);
+    let now = Instant::now();
+    j.insert(packet(1, 0, true, &[0x65, 1], now));
+    assert!(j.poll(now).is_some());
+    j.insert(packet(3, 1, true, &[0x65, 2], now));
+    let later = now + Duration::from_millis(5);
+    assert!(j.poll(later).is_none());
+    assert!(j.depay.request_pli);
+    j.insert(packet(4, 2, true, &[0x41, 1], later));
+    assert!(j.poll(later).is_none());
+    j.insert(packet(5, 3, true, &[0x65, 1], later));
+    assert!(j.poll(later).unwrap().discontinuity);
+    assert_eq!((j.depay.suppressed, j.depay.damaged), (1, 1));
+}
+
+#[test]
 fn malformed_fragments_fail_closed() {
     let now = Instant::now();
     for p in [
@@ -97,6 +114,12 @@ fn sdp_and_ordered_sctp() {
             "missing {field}: {offer}"
         );
     }
+    client
+        .candidates(
+            &["a=end-of-candidates"],
+            &["192.0.2.10:9002".parse().unwrap()],
+        )
+        .unwrap();
     let mut server = Rtc::builder().build(now);
     server.add_local_candidate(Candidate::host("127.0.0.1:42001".parse().unwrap(), "udp").unwrap());
     let answer = server
