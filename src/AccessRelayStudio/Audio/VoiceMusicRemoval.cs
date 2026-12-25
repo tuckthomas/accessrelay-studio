@@ -14,34 +14,45 @@ internal static class VoiceMusicRemoval
 
     private static Result Remove(string sourcePath, TimeSpan start, TimeSpan end, CancellationToken cancellation)
     {
-        if (!IsAvailable)
-            throw new InvalidOperationException("The bundled dialogue separation model is missing.");
-
         const int rate = VoiceProfiles.ReferenceSampleRate;
         var input = VoiceProfiles.ReadSelection(sourcePath, start, end, DialogueSeparatorModel.SampleRate, cancellation);
         var dialogue = DialogueSeparatorModel.Separate(input, cancellation);
-        cancellation.ThrowIfCancellationRequested();
-        if (dialogue.Length != input.Length)
-            throw new InvalidDataException("Dialogue separation returned an incomplete clip.");
-
         int expected = (int)Math.Round((end - start).TotalSeconds * rate);
         var samples = new WdlResamplingSampleProvider(new DialogueSamples(dialogue), rate);
+        return WriteTemporary(rate, write =>
+        {
+            var buffer = new float[4096];
+            for (int remaining = expected; remaining > 0;)
+            {
+                cancellation.ThrowIfCancellationRequested();
+                int count = samples.Read(buffer, 0, Math.Min(buffer.Length, remaining));
+                if (count == 0) throw new InvalidDataException("The cleaned dialogue could not be resampled.");
+                write(buffer, count);
+                remaining -= count;
+            }
+        }, cancellation);
+    }
+
+    // Keep the model's full sample rate for training and decode to EOF, including fragmented video.
+    internal static Task<Result> RemoveRecordingAsync(string path, int maxMs, Action<int> progress, CancellationToken cancellation) =>
+        Task.Run(() => WriteTemporary(DialogueSeparatorModel.SampleRate, write =>
+            VoiceProfiles.IsolateRecording(path, maxMs, write, progress, cancellation), cancellation), cancellation);
+
+    private static Result WriteTemporary(int rate, Action<Action<float[], int>> produce, CancellationToken cancellation)
+    {
         string path = Path.Combine(Path.GetTempPath(), TemporaryPrefix + Guid.NewGuid().ToString("N") + ".wav");
         bool created = false;
         try
         {
+            int written = 0;
             using (var file = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.Read))
             {
                 created = true;
                 using var writer = new WaveFileWriter(file, new WaveFormat(rate, 16, 1));
                 float peak = 0;
-                var buffer = new float[4096];
-                for (int remaining = expected; remaining > 0;)
+                produce((buffer, count) =>
                 {
                     cancellation.ThrowIfCancellationRequested();
-                    int count = samples.Read(buffer, 0, Math.Min(buffer.Length, remaining));
-                    if (count == 0)
-                        throw new InvalidDataException("The cleaned dialogue could not be resampled.");
                     for (int index = 0; index < count; index++)
                     {
                         float value = buffer[index];
@@ -49,18 +60,17 @@ internal static class VoiceMusicRemoval
                         peak = Math.Max(peak, Math.Abs(buffer[index]));
                     }
                     writer.WriteSamples(buffer, 0, count);
-                    remaining -= count;
-                }
+                    written += count;
+                });
                 if (peak <= 0.0001f)
-                    throw new InvalidDataException("No audible dialogue was found in the selected range.");
+                    throw new InvalidDataException("No audible dialogue was found. Try another recording or uncheck Isolate dialogue.");
             }
             cancellation.ThrowIfCancellationRequested();
-            return new Result(path, TimeSpan.FromSeconds((double)expected / rate));
+            return new Result(path, TimeSpan.FromSeconds((double)written / rate));
         }
         catch
         {
-            if (created)
-                DeleteTemporary(path);
+            if (created) DeleteTemporary(path);
             throw;
         }
     }

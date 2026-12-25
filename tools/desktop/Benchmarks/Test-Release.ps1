@@ -17,6 +17,7 @@ if ([Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes((Join-Path $root 'A
 $required = @(
     'AccessRelayStudio.exe', 'AccessRelayUpdater.exe', 'AccessRelay.VoiceHost.exe', 'AccessRelayStudio.dll', 'AccessRelayStudio.Engine.dll',
     'AccessRelayStudio.Application.dll', 'AccessRelayStudio.Runtime.dll',
+    'Assets/DialogueSeparation/mrx.int8.onnx', 'Assets/DialogueSeparation/MRX.LICENSE.txt',
     'Assets/AccessRelayStudio.ico', 'Assets/AccessRelayStudio.png',
     'DesktopUi/index.html', 'DesktopUi/preferences.html', 'DesktopUi/change-log.json', 'DesktopUi/brand.png', 'DesktopUi/brand.svg',
     'Scene/Viewer/index.html', 'Scene/Viewer/viewer.bundle.js', 'Scene/Viewer/viewer.css',

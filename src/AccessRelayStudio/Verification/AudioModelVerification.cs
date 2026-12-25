@@ -54,7 +54,7 @@ internal static class AudioModelVerification
                 Require(found.Count(model => model.Support.State == "unknown") <= 3, $"{site.Name} left too many {id} models unchecked.");
             }
             // Both sites carry the collection that Studio's own list uses, but ModelScope's copy lacks some of its newer models.
-            foreach (var group in AudioModelCatalog.Listings.Where(item => item.Family != AudioModelCatalog.MusicRemoval).GroupBy(item => item.File.Repository))
+            foreach (var group in AudioModelCatalog.Listings.GroupBy(item => item.File.Repository))
             {
                 // The other models come from their makers' own uploads, which are on one site.
                 if (group.Key != AudioModelCatalog.Conversions && group.First().File.Site != site.Id) continue;
@@ -117,6 +117,8 @@ internal static class AudioModelVerification
 
     private static void Listings()
     {
+        Require(AudioModelCatalog.Family("mrx") is null && AudioModelCatalog.Listings.All(item => item.Id != "mrx"),
+            "Built-in speech cleanup must not be offered as a Marketplace download.");
         Require(AudioModelCatalog.Listings.Select(item => item.Id).Distinct().Count() == AudioModelCatalog.Listings.Length, "Listing ids repeat.");
         foreach (var listing in AudioModelCatalog.Listings)
         {
@@ -148,7 +150,6 @@ internal static class AudioModelVerification
         var none = strong with { GpuBytes = 0, GpuName = null };
         Require(Level(small, none) == "tight" && Level(mio, none) == "no", "A PC without a GPU got the wrong advice.");
         Require(Level(small, strong with { HasVulkan = false }) == "no" && Level(small, strong with { FreeDiskBytes = gb }) == "no", "A missing driver or full disk was ignored.");
-        Require(Level(AudioModelCatalog.Listings.Single(item => item.Id == "mrx"), none with { HasVulkan = false }) == "good", "MRX doesn't need a GPU.");
     }
 
     private static byte[] Gguf(string? family, int padding = 0)

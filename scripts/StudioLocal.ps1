@@ -142,6 +142,7 @@ function Assert-StudioFiles([string]$Directory, $Files, [string]$Interface, [swi
     $Files = [hashtable]::new($Files, [StringComparer]::OrdinalIgnoreCase)
     foreach ($required in 'AccessRelayStudio.exe','AccessRelayStudio.dll','AccessRelayStudio.Engine.dll',
         'AccessRelayStudio.Application.dll','AccessRelayStudio.Runtime.dll','AccessRelayUpdater.exe',
+        'Assets\DialogueSeparation\mrx.int8.onnx','Assets\DialogueSeparation\MRX.LICENSE.txt',
         'Mcp\AccessRelayStudio.Mcp.dll','Scene\Viewer\viewer.bundle.js','coreclr.dll','Microsoft.UI.Xaml.dll') {
         if (!$Files.Contains($required)) { throw "Incomplete Studio build. Missing $required." }
     }

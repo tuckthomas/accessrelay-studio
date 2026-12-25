@@ -92,7 +92,7 @@ async function closeActiveSession(main, viewer) {
   await button('Voice').click();
   await button('Discard changes').click();
   await main.getByLabel('Voice input microphone').waitFor();
-  await command(main, 'voice.clipPlay', { positionMs: 0 });
+  await command(main, 'voice.clipPlay', { positionMs: 0, isolateDialogue: false });
   await until(async () => {
     const audio = (await snapshot()).voice.status;
     if (audio.clipError) throw new Error('Silent reference failed to play');

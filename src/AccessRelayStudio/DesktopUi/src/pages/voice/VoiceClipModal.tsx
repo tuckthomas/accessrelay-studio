@@ -1,11 +1,11 @@
-import { Button, Disclosure, EmptyState, Field, Icon, Input, Modal, Notice, Slider, Toggle } from '../../ui';
-import { AudioSourceForms, type AudioSource } from './AudioSourceForm';
+import { Button, EmptyState, Field, Icon, Input, Modal, Notice, Slider } from '../../ui';
+import { AudioSourceForms, DialogueIsolation, type AudioSource } from './AudioSourceForm';
 import { VoiceWaveform } from './VoiceWaveform';
 
 export function VoiceClipModal({
   open, onClose, error, status, blocked, clip, clipDuration, trim, setTrim, selectionMs, clipCanSave,
   editorName, setEditorName, playhead, setPlayhead, busy, musicRemovalAvailable, audioSources, run,
-  onBrowse, onFiles, onClear, onSave, onPlayPause, onClean, onUseCleaned,
+  onBrowse, onFiles, onClear, onSave, onPlayPause, isolateDialogue, onIsolate,
 }: {
   open: boolean;
   onClose: () => void;
@@ -31,9 +31,11 @@ export function VoiceClipModal({
   onClear: () => void;
   onSave: () => void;
   onPlayPause: () => void;
-  onClean: () => void;
-  onUseCleaned: (enabled: boolean) => void;
+  isolateDialogue: boolean;
+  onIsolate: (enabled: boolean) => void;
 }) {
+  const isolation = <DialogueIsolation available={musicRemovalAvailable} checked={isolateDialogue} blocked={blocked}
+    onChange={onIsolate} hint="Reduce music and background sounds on this PC when you play or save the selection." />;
   return <Modal
     wide
     open={open}
@@ -66,6 +68,7 @@ export function VoiceClipModal({
           </Button>
         }
       />
+      {isolation}
       <AudioSourceForms action="clipFetch" sources={audioSources} busy={busy} blocked={blocked} run={run} />
     </> : (
       <div className="voice-editor-content">
@@ -127,6 +130,7 @@ export function VoiceClipModal({
             onChange={event => setPlayhead(Number(event.target.value))}
           />
         </Field>
+        {isolation}
         <div className="voice-editor-transport">
           <Button active={!!status.clipPlaying} aria-pressed={undefined} disabled={blocked || selectionMs < 1000 || selectionMs > 300_000} onClick={onPlayPause}>
             <Icon name={status.clipPlaying ? 'pause' : 'play'} size={17} />{status.clipPlaying ? 'Pause' : 'Play selection'}
@@ -134,22 +138,6 @@ export function VoiceClipModal({
           <span className="field-hint">Audition uses the Windows default playback device.</span>
         </div>
         {status.clipError && <Notice tone="danger">{status.clipError}</Notice>}
-        <Disclosure title="Speech cleanup" meta="Optional">
-          <p className="muted">Separate speech from background music locally. Audition the result before saving.</p>
-          <Button disabled={blocked || !musicRemovalAvailable || selectionMs < 1000 || selectionMs > 300_000} onClick={onClean}>
-            <Icon name="waves" size={17} />Remove background music
-          </Button>
-          {!musicRemovalAvailable && <p className="field-hint">To remove background music, get MRX music removal from the voice models in Marketplace.</p>}
-          {clip.hasCleaned && (
-            <Toggle
-              label="Use cleaned speech"
-              description="Applies to audition and the saved reference clip."
-              checked={clip.useCleaned === true}
-              disabled={blocked}
-              onChange={onUseCleaned}
-            />
-          )}
-        </Disclosure>
         <Field label="Voice name" hint="Your trimmed reference is saved locally. The original audio or video stays unchanged.">
           <Input value={editorName} maxLength={80} disabled={blocked} onChange={event => setEditorName(event.target.value)} />
         </Field>

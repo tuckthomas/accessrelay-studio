@@ -32,7 +32,7 @@ internal sealed partial class DesktopVoiceService : IDesktopModule
     private VoiceTrimPreview? _clipPreview;
     private VoiceMusicRemoval.Result? _cleaned;
     private int _cleanedStartMs, _cleanedEndMs;
-    private bool _useCleaned;
+    private int _previewOffsetMs;
     private readonly Func<StudioRuntime?> _runtime;
     private readonly VoiceCommandStore _commandStore = new(DesktopEnvironment.DataDirectory("VoiceCommands")
         ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AccessRelayStudio", "VoiceCommands"));
@@ -119,8 +119,7 @@ internal sealed partial class DesktopVoiceService : IDesktopModule
         {
             id = _clipId, name = _clipName, durationMs = _waveform?.Duration.TotalMilliseconds ?? 0,
             startMs = _startMs, endMs = _endMs,
-            waveform = _waveform?.Bins.Select(bin => new { bin.Minimum, bin.Maximum }),
-            hasCleaned = HasCleanedSelection, useCleaned = _useCleaned
+            waveform = _waveform?.Bins.Select(bin => new { bin.Minimum, bin.Maximum })
         },
         dataset = DatasetState(), training = TrainingState(), speech = SpeechState(),
         audioSources = SourceState(),
@@ -147,7 +146,7 @@ internal sealed partial class DesktopVoiceService : IDesktopModule
             status.Error,
             status.InputPeak, status.OutputPeak, status.BufferedMilliseconds, destination = _destination,
             clipPlaying = _clipPreview?.IsPlaying == true,
-            clipPositionMs = (_clipPreview?.Position.TotalMilliseconds ?? 0) + (_useCleaned ? _cleanedStartMs : 0),
+            clipPositionMs = (_clipPreview?.Position.TotalMilliseconds ?? 0) + _previewOffsetMs,
             clipError = _clipPreview?.ErrorMessage,
             training = TrainingStatus(), speech = SpeechStatus(),
             datasetPiece = _datasetPreview?.IsPlaying == true ? _datasetPiece : null, datasetError = _datasetPreview?.ErrorMessage
@@ -348,38 +347,24 @@ internal sealed partial class DesktopVoiceService : IDesktopModule
                     RequireIdle(); RequireClip();
                     int startMs = args.Number("startMs"), endMs = args.Number("endMs");
                     ValidateRange(startMs, endMs, 300_000);
-                    _clipPreview?.Pause(); _startMs = startMs; _endMs = endMs;
-                    if (!HasCleanedSelection) _useCleaned = false;
-                    ResetPreview(); return null;
+                    _startMs = startMs; _endMs = endMs;
+                    _clipPreview?.Pause(); return null;
                 case "clipPlay":
                     RequireIdle(); RequireClip(); ValidateRange(_startMs, _endMs, 300_000);
-                    if (_clipPreview is null) ResetPreview();
                     _session.StopRecordingPlayback();
-                    int offset = _useCleaned ? _cleanedStartMs : 0;
+                    var (previewPath, offset) = await PrepareSelectionAsync(args.Flag("isolateDialogue", true));
+                    _clipPreview = new VoiceTrimPreview(previewPath);
+                    _previewOffsetMs = offset;
                     int position = Math.Clamp(args.Number("positionMs", _startMs), _startMs, _endMs);
                     await RunAsync("audition", "Preparing the selected audio…", token => _clipPreview!.PlayAsync(
                         TimeSpan.FromMilliseconds(_startMs - offset), TimeSpan.FromMilliseconds(_endMs - offset),
                         TimeSpan.FromMilliseconds(position - offset), token));
                     _message = "Playing the selected reference audio through the Windows default playback device."; return null;
                 case "clipPause": _clipPreview?.Pause(); return null;
-                case "clipClean":
-                    RequireIdle(); RequireClip(); ValidateRange(_startMs, _endMs, 300_000);
-                    _clipPreview?.Pause();
-                    var cleaned = await RunAsync("cleanup", "Separating speech from background music locally…", token => VoiceMusicRemoval.RemoveAsync(
-                        _source!, TimeSpan.FromMilliseconds(_startMs), TimeSpan.FromMilliseconds(_endMs), token));
-                    _clipPreview?.Dispose(); _clipPreview = null; _cleaned?.Dispose();
-                    _cleaned = cleaned; _cleanedStartMs = _startMs; _cleanedEndMs = _endMs; _useCleaned = true;
-                    ResetPreview(); _message = "Cleaned speech is ready. Audition it before saving."; return null;
-                case "clipUseCleaned":
-                    RequireIdle();
-                    if (args.Flag("enabled") && !HasCleanedSelection) throw new InvalidDataException("Clean the selected range before choosing cleaned speech.");
-                    _useCleaned = args.Flag("enabled"); ResetPreview(); return null;
                 case "clipSave":
                     RequireIdle(); RequireClip(); ValidateRange(_startMs, _endMs, 30_000);
                     string clipName = ValidName(args.Text("name"));
-                    _clipPreview?.Pause();
-                    int savedOffset = _useCleaned && HasCleanedSelection ? _cleanedStartMs : 0;
-                    string savedPath = _useCleaned && HasCleanedSelection ? _cleaned!.Path : _source!;
+                    var (savedPath, savedOffset) = await PrepareSelectionAsync(args.Flag("isolateDialogue", true));
                     var saved = await RunAsync("save", "Saving the trimmed reference voice…", token => _profiles.ImportAsync(clipName,
                         savedPath, TimeSpan.FromMilliseconds(_startMs - savedOffset), TimeSpan.FromMilliseconds(_endMs - savedOffset), token));
                     SelectSaved(saved); _message = $"Saved {saved.Name} ({saved.Duration.TotalSeconds:0.000} seconds).";
@@ -529,7 +514,7 @@ internal sealed partial class DesktopVoiceService : IDesktopModule
         if (waveform.Duration.TotalMilliseconds > int.MaxValue) throw new InvalidDataException("Choose an audio track shorter than 24 days.");
         _waveform = waveform;
         _startMs = 0; _endMs = (int)Math.Min(15_000, waveform.Duration.TotalMilliseconds);
-        ResetPreview(); _message = "Select 1–30 seconds of clean speech, audition it, then save the reference voice.";
+        _message = "Select 1–30 seconds of clean speech, audition it, then save the reference voice.";
     }
 
     private async Task RunAsync(string name, string message, Func<CancellationToken, Task> action)
@@ -603,12 +588,30 @@ internal sealed partial class DesktopVoiceService : IDesktopModule
             throw new InvalidDataException(maximum == 30_000 ? "Choose between 1 and 30 seconds of speech to save a reference voice."
                 : "Choose between 1 second and 5 minutes to audition or clean.");
     }
-    private bool HasCleanedSelection => _cleaned is not null && _startMs >= _cleanedStartMs && _endMs <= _cleanedEndMs;
+    // Preview and save must use the same choice, even when the trim changes or the user saves without playing.
+    private async Task<(string Path, int OffsetMs)> PrepareSelectionAsync(bool isolateDialogue)
+    {
+        ResetPreview();
+        if (!isolateDialogue) return (_source!, 0);
+        if (_cleaned is null || _startMs < _cleanedStartMs || _endMs > _cleanedEndMs)
+        {
+            var cleaned = await RunAsync("cleanup", "Isolating dialogue on this PC.", token => VoiceMusicRemoval.RemoveAsync(
+                _source!, TimeSpan.FromMilliseconds(_startMs), TimeSpan.FromMilliseconds(_endMs), token));
+            _cleaned?.Dispose();
+            _cleaned = cleaned;
+            _cleanedStartMs = _startMs;
+            _cleanedEndMs = _endMs;
+        }
+        return (_cleaned.Path, _cleanedStartMs);
+    }
+
     private void ResetPreview()
     {
         _clipPreview?.Dispose();
-        _clipPreview = _source is null ? null : new VoiceTrimPreview(_useCleaned && HasCleanedSelection ? _cleaned!.Path : _source);
+        _clipPreview = null;
+        _previewOffsetMs = 0;
     }
+
     private void ClearClip()
     {
         var preview = _clipPreview;
@@ -618,7 +621,7 @@ internal sealed partial class DesktopVoiceService : IDesktopModule
         // or temporary-file cleanup reports an error.
         _clipPreview = null; _cleaned = null;
         _source = null; _waveform = null; _clipName = _clipId = "";
-        _startMs = _endMs = _cleanedStartMs = _cleanedEndMs = 0; _useCleaned = false;
+        _startMs = _endMs = _cleanedStartMs = _cleanedEndMs = _previewOffsetMs = 0;
         try { preview?.Dispose(); }
         finally { cleaned?.Dispose(); _sourceFiles.Discard(source); }
     }

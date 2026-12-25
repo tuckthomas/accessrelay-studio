@@ -15,37 +15,77 @@ internal static class DialogueSeparatorModel
     private static readonly string[] Inputs = ["mag_1024", "mag_2048", "mag_8192"];
     private static readonly string[] Outputs = ["mask_1024", "mask_2048", "mask_8192"];
 
-    private static string ModelPath => Path.Combine(AppContext.BaseDirectory, "DialogueSeparation", "mrx.int8.onnx");
+    private static string ModelPath => Path.Combine(AppContext.BaseDirectory, "Assets", "DialogueSeparation", "mrx.int8.onnx");
     internal static bool IsAvailable => File.Exists(ModelPath);
 
     internal static float[] Separate(float[] mono, CancellationToken cancellation)
     {
+        var result = new float[mono.Length];
+        int position = 0, written = 0;
+        Separate((buffer, offset, count) =>
+        {
+            int take = Math.Min(count, mono.Length - position);
+            mono.AsSpan(position, take).CopyTo(buffer.AsSpan(offset));
+            position += take;
+            return take;
+        }, (samples, count) =>
+        {
+            samples.AsSpan(0, count).CopyTo(result.AsSpan(written));
+            written += count;
+        }, LoudnessGain(mono, cancellation), cancellation);
+        if (written != mono.Length) throw new InvalidDataException("Dialogue separation returned an incomplete clip.");
+        return result;
+    }
+
+    // Hold only one window of a long recording and its uncommitted overlap. A decoder may return short reads.
+    internal static void Separate(Func<float[], int, int, int> read, Action<float[], int> write, float? gain, CancellationToken cancellation)
+    {
         cancellation.ThrowIfCancellationRequested();
         if (!IsAvailable)
-            throw new InvalidOperationException("The bundled dialogue separation model is missing.");
-        if (mono.Length <= Windows[^1].Size / 2)
-            throw new InvalidDataException("The selection is too short for dialogue separation.");
+            throw new InvalidOperationException("The bundled dialogue separation model is missing. Repair or reinstall Studio.");
 
         using var options = new SessionOptions { IntraOpNumThreads = Math.Clamp(Environment.ProcessorCount, 1, 4) };
         using var session = new InferenceSession(ModelPath, options);
         using var run = new RunOptions();
         using var cancelRun = cancellation.Register(() => run.Terminate = true);
-        var result = new float[mono.Length];
-        float gain = LoudnessGain(mono, cancellation);
-
-        for (int start = 0; ; start += SegmentSamples - OverlapSamples)
+        var input = new float[SegmentSamples];
+        var pending = new float[OverlapSamples];
+        int overlap = 0;
+        while (true)
         {
-            int length = Math.Min(SegmentSamples, mono.Length - start);
-            var segment = SeparateSegment(mono.AsSpan(start, length), gain, session, run, cancellation);
-            int overlap = start == 0 ? 0 : OverlapSamples;
+            int length = overlap;
+            while (length < input.Length)
+            {
+                cancellation.ThrowIfCancellationRequested();
+                int count = read(input, length, Math.Min(4096, input.Length - length));
+                if (count == 0) break;
+                length += count;
+            }
+            if (length == overlap && overlap > 0)
+            {
+                write(pending, overlap);
+                return;
+            }
+            if (length <= Windows[^1].Size / 2)
+                throw new InvalidDataException("The selection is too short for dialogue separation.");
+
+            var samples = input.AsSpan(0, length);
+            var segment = SeparateSegment(samples, gain ?? LoudnessGain(samples, cancellation), session, run, cancellation);
             for (int sample = 0; sample < overlap; sample++)
             {
                 float weight = (sample + 1f) / (overlap + 1f);
-                result[start + sample] += weight * (segment[sample] - result[start + sample]);
+                segment[sample] = pending[sample] + weight * (segment[sample] - pending[sample]);
             }
-            segment.AsSpan(overlap).CopyTo(result.AsSpan(start + overlap));
-            if (start + length == mono.Length)
-                return result;
+            if (length < SegmentSamples)
+            {
+                write(segment, length);
+                return;
+            }
+            int step = SegmentSamples - OverlapSamples;
+            segment.AsSpan(step).CopyTo(pending);
+            write(segment, step);
+            input.AsSpan(step).CopyTo(input);
+            overlap = OverlapSamples;
         }
     }
 
@@ -73,7 +113,7 @@ internal static class DialogueSeparatorModel
 
     // Match the reference inference's -27 LUFS input level with mono K-weighted gating.
     // Gain affects only the model magnitudes, leaving reconstructed audio at its original level.
-    private static float LoudnessGain(float[] samples, CancellationToken cancellation)
+    private static float LoudnessGain(ReadOnlySpan<float> samples, CancellationToken cancellation)
     {
         const double offset = -0.691;
         const int stride = SampleRate / 10;

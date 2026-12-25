@@ -2,7 +2,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)] [string] $PublishDirectory,
-    [Parameter(Mandatory)] [ValidateSet('MRX', 'MeanVC2', 'MioCodec')] [string[]] $Model,
+    [Parameter(Mandatory)] [ValidateSet('MeanVC2', 'MioCodec')] [string[]] $Model,
     [string] $CacheDirectory = (Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'AccessRelayStudio/AssetCache/voice'),
     [string] $Python = 'python'
 )
@@ -60,36 +60,22 @@ function Invoke-Checked([string] $Executable, [string[]] $Arguments) {
 
 $work = $null
 try {
-    if ('MeanVC2' -in $selected -or 'MioCodec' -in $selected) {
-        $compiler = Get-Command cl.exe -ErrorAction SilentlyContinue
-        if (-not $compiler -or ($env:VSCMD_ARG_TGT_ARCH -and $env:VSCMD_ARG_TGT_ARCH -ne 'x64')) {
-            throw 'Run this command from an x64 MSVC Developer PowerShell or developer command prompt.'
-        }
-
-        $sdkName = 'audio-v0.9.4-lib-windows-x64-vulkan-portable.zip'
-        $sdkZip = Get-VerifiedDownload $sdkName "$audioCppRelease/$sdkName" `
-            '04536D037F665527C2BB9B2E5FBAEEAC53CAFBA82024CDA7A427C49DAE000A78'
-        $work = Join-Path $cache ('build-' + [Guid]::NewGuid().ToString('N'))
-        New-Item -ItemType Directory -Path $work | Out-Null
-        $sdk = Join-Path $work 'sdk'
-        Expand-Archive -LiteralPath $sdkZip -DestinationPath $sdk
-        $runtime = Join-Path $sdk 'libs/audiocpp.dll'
-        Assert-Hash $runtime $audioCppDllHash
+    $compiler = Get-Command cl.exe -ErrorAction SilentlyContinue
+    if (-not $compiler -or ($env:VSCMD_ARG_TGT_ARCH -and $env:VSCMD_ARG_TGT_ARCH -ne 'x64')) {
+        throw 'Run this command from an x64 MSVC Developer PowerShell or developer command prompt.'
     }
 
-    foreach ($package in $selected) {
-        if ($package -eq 'MRX') {
-            $name = 'mrx.int8.onnx'
-            $weights = Get-VerifiedDownload $name "https://huggingface.co/audiojs/mrx/resolve/dedc823a0bea2ed085d19e8b7f32589d35169ee8/$name" `
-                'D876C92D224F5D8CD2207D528B23369DA895A6DE71FB24132416FCB16F9F8424'
-            $destination = Join-Path $publish 'DialogueSeparation'
-            New-Item -ItemType Directory -Path $destination -Force | Out-Null
-            Copy-Item -LiteralPath $weights, (Join-Path $audio 'DialogueSeparation/MRX.LICENSE.txt'), `
-                (Join-Path $audio 'DialogueSeparation/README.md') -Destination $destination -Force
-            Write-Host 'Installed MRX dialogue separation.'
-            continue
-        }
+    $sdkName = 'audio-v0.9.4-lib-windows-x64-vulkan-portable.zip'
+    $sdkZip = Get-VerifiedDownload $sdkName "$audioCppRelease/$sdkName" `
+        '04536D037F665527C2BB9B2E5FBAEEAC53CAFBA82024CDA7A427C49DAE000A78'
+    $work = Join-Path $cache ('build-' + [Guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Path $work | Out-Null
+    $sdk = Join-Path $work 'sdk'
+    Expand-Archive -LiteralPath $sdkZip -DestinationPath $sdk
+    $runtime = Join-Path $sdk 'libs/audiocpp.dll'
+    Assert-Hash $runtime $audioCppDllHash
 
+    foreach ($package in $selected) {
         $source = Join-Path $audio "NeuralHost/$package"
         $build = Join-Path $work $package
         New-Item -ItemType Directory -Path $build | Out-Null

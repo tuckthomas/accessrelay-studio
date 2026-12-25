@@ -1,17 +1,25 @@
-# Optional voice models
+# Voice models and speech cleanup
 
-AccessRelay Studio includes built-in voice effects. Add models for reference voices, text to speech, speech to text and music removal from inside the app.
+AccessRelay Studio includes voice effects and background music removal. You can download additional models for reference voices, text to speech and speech to text.
+
+## Remove background music offline
+
+Open **Voice** → **Your voices** → **Create reference voice**. Browse for a file, drop an audio or video clip, or enter a YouTube link with the YouTube audio add-on installed.
+
+**Isolate dialogue** starts checked. Studio uses the bundled MRX model on your CPU when you play or save the selection. Uncheck it to compare with the original or save without cleanup. The source stays unchanged. Isolation works offline once you have the clip. Getting audio from a link still needs internet access.
+
+Studio ships the [model and MIT license](../../src/AccessRelayStudio/Audio/DialogueSeparation/) in `Assets/DialogueSeparation` along with the [ONNX Runtime](https://www.nuget.org/packages/Microsoft.ML.OnnxRuntime.Gpu.Windows/1.31.1) notices. If the model is missing, repair or reinstall Studio.
 
 ## Add models in Studio
 
-Open **Marketplace** and set **Category** to **Voice models**, **Text to speech models** or **Speech to text models**. **Voice** also has a button that opens each one. No compiler, Python or website account is needed. AccessRelay doesn't include any models. Each one downloads from its publisher to this PC.
+Open **Marketplace** and set **Category** to **Voice models**, **Text to speech models** or **Speech to text models**. **Voice** also has a button that opens each one. No compiler, Python or website account is needed. Each optional model downloads from its publisher to this PC.
 
 - **Voice models** lists the models that Studio can run, and other downloads that the Voice page uses, such as speaker detection. **Text to speech models** lists the ones that say what you type, and **Speech to text models** the ones that write down a clip. Each shows its size, license, date, and how well it suits this PC's graphics memory, memory and disk space.
 - **Find more voice models** searches public models on Hugging Face or ModelScope. Studio reads the start of each upload's model files, then says whether it can run them and why not. File names don't count. **See files** lists the ones you can install. Studio runs GGUF files made for audio.cpp in the families it supports, which the page lists. Each result shows a short description from the publisher's own page, and Hugging Face's scan result. A file that the scan marks as unsafe or suspicious gets a warning, and Studio asks before installing it. **Not scanned** means that there is no result, not that the upload is safe. ModelScope doesn't share scan results. AccessRelay hasn't checked community uploads. Your search words go to the website you choose.
 - **Sort by** orders the models by date. **Published** is the day the maker's own Hugging Face page was created, which can be a little before the public release. **Uploaded** is the day that this copy's page was created, which can be long after the model came out. ModelScope can sort by the latest update, but not by upload date.
 - **Test speed** runs an installed voice model for a moment. Live voice needs each 160 ms of speech to take less than 160 ms.
 
-A stopped download continues where it left off. Studio accepts a file only if its size and SHA-256 match the listing. Voice models go in `NeuralVoice/Models` in the app folder, and the music removal model goes in `DialogueSeparation`. Studio's own updates, both installers and a repair keep these folders, and so does uninstalling. If you unzip Studio into a new folder by hand, copy `NeuralVoice` and `DialogueSeparation` across. The first voice model also adds the audio.cpp engine to `NeuralVoice/Engine`. `AccessRelay.VoiceHost.exe` runs each model in its own process.
+A stopped download continues where it left off. Studio accepts a file only if its size and SHA-256 match the listing. Studio keeps optional voice models in `NeuralVoice/Models` across updates, repairs and uninstalls. If you unzip Studio into a new folder by hand, copy `NeuralVoice` across. The first voice model also adds the audio.cpp engine to `NeuralVoice/Engine`. `AccessRelay.VoiceHost.exe` runs each model in its own process.
 
 MeanVC2 changes a voice as a stream. MioCodec V2, Tone Color, Seed-VC and Chatterbox change whole clips, so Studio runs them again for each 160 ms on the last second or so of speech and joins the results. That is more work: Seed-VC and Chatterbox need a fast graphics card.
 
@@ -54,17 +62,7 @@ It runs on the processor for a few seconds, on this PC, and then closes. With se
 
 ## Setup command
 
-The command below is for a published build that you prepare yourself. It adds the same models to a published Windows x64 build. It downloads pinned upstream assets, verifies SHA-256, and puts each selected model in the folder Studio reads at startup. Model weights and compiled runtimes are kept outside Git.
-
-### Install a model
-
-Close AccessRelay Studio and use PowerShell 7. Replace `./artifacts/Run` if you published to a different folder containing `AccessRelayStudio.exe`.
-
-```powershell
-./scripts/Install-VoiceModels.ps1 -PublishDirectory ./artifacts/Run -Model MRX
-```
-
-MRX enables **Remove background music** in **Create voice profile**. The published app gets ONNX Runtime 1.31.1 from NuGet, including its MIT license and third-party notices. [ONNX Runtime package](https://www.nuget.org/packages/Microsoft.ML.OnnxRuntime/1.31.1)
+Use PowerShell 7 to add MeanVC2 or MioCodec V2 to a Windows x64 build you published yourself. Close Studio first. Replace `./artifacts/Run` with the folder containing `AccessRelayStudio.exe` if needed. The script verifies each download against its pinned SHA-256.
 
 For **MeanVC2** and **MioCodec V2**, run the setup command in an **x64 MSVC developer shell** with Visual Studio 2022 Build Tools or later and the Desktop development with C++ workload. Install Microsoft's x64 Visual C++ Redistributable version 14.44 or later on the machine that runs the app. The setup command builds each host from the C++ in this repository and places the verified `audiocpp.dll` next to it. [Visual Studio Build Tools](https://learn.microsoft.com/en-us/cpp/build/building-on-the-command-line) · [Microsoft x64 Visual C++ Redistributable](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist)
 
@@ -83,13 +81,13 @@ $voicePython = Join-Path $voiceTools 'Scripts/python.exe'
 ./scripts/Install-VoiceModels.ps1 -PublishDirectory ./artifacts/Run -Model MioCodec -Python $voicePython
 ```
 
-You can select multiple models with `-Model MRX,MeanVC2,MioCodec`. Verified downloads are reused from `%LOCALAPPDATA%\AccessRelayStudio\AssetCache\voice` or a directory passed with `-CacheDirectory`. If the command finds a file with the wrong hash, replace that cache entry with the pinned upstream file. Start Studio after setup to refresh the model choices.
+You can select multiple models with `-Model MeanVC2,MioCodec`. Verified downloads are reused from `%LOCALAPPDATA%\AccessRelayStudio\AssetCache\voice` or a directory passed with `-CacheDirectory`. If the command finds a file with the wrong hash, replace that cache entry with the pinned upstream file. Start Studio after setup to refresh the model choices.
 
 ## Files and licenses
 
 | Model | Files installed under the publish folder | Terms |
 | --- | --- | --- |
-| MRX | `DialogueSeparation/mrx.int8.onnx` | MIT, MERL checkpoint and audiojs ONNX export. [Checkpoint license](https://github.com/merlresearch/cocktail-fork-separation/blob/19b3de827ebc4bfb014570cf92dd32b4ee3b6921/.reuse/dep5) · [ONNX export](https://huggingface.co/audiojs/mrx/tree/dedc823a0bea2ed085d19e8b7f32589d35169ee8) |
+| MRX (built in) | `Assets/DialogueSeparation/mrx.int8.onnx` | MIT, MERL checkpoint and audiojs ONNX export. [Checkpoint license](https://github.com/merlresearch/cocktail-fork-separation/blob/19b3de827ebc4bfb014570cf92dd32b4ee3b6921/.reuse/dep5) · [ONNX export](https://huggingface.co/audiojs/mrx/tree/dedc823a0bea2ed085d19e8b7f32589d35169ee8) |
 | MeanVC2 | `NeuralVoice/MeanVC2/meanvc2-120ms-40ms-q4_k.gguf`, `audiocpp.dll`, `PlaySignal.MeanVC2Host.exe` | ASLP's core, vocoder and ASR checkpoints are Apache 2.0. The converted UniSpeech speaker tensors are CC BY-SA 3.0. The combined GGUF carries component-specific terms. [ASLP checkpoints](https://huggingface.co/ASLP-lab/MeanVC2/tree/39cdd19522fe896c227da691314d9a0e3b995486) · [UniSpeech license](https://github.com/microsoft/UniSpeech/blob/main/LICENSE) · [GGUF source](https://huggingface.co/audio-cpp/audio.cpp-gguf/tree/a27679cead37af35763d022bf632cd024ffaf482/MeanVC2-GGUF) |
 | MioCodec V2 | `NeuralVoice/MioCodec/miocodec-25hz-44khz-v2-q8_0.gguf`, `audiocpp.dll`, `PlaySignal.MioCodecHost.exe` | MIT-licensed Aratako MioCodec and the official TorchAudio redistribution of MIT-licensed Microsoft WavLM Base+. Setup combines the two checkpoints and quantizes them locally. [Aratako model](https://huggingface.co/Aratako/MioCodec-25Hz-44.1kHz-v2/tree/67faba34153fe74e6665991c432a7327e23c5c1c) · [WavLM license](https://docs.pytorch.org/audio/2.0.0/generated/torchaudio.pipelines.WAVLM_BASE_PLUS.html) |
 | Tone Color (in Studio) | `model.gguf` in its own folder under `NeuralVoice/Models` | MIT, from the OpenVoice project. [OpenVoice license](https://github.com/myshell-ai/OpenVoice/blob/main/LICENSE) |

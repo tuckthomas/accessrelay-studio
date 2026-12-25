@@ -9,7 +9,7 @@ beforeAll(() => {
   HTMLDialogElement.prototype.close ??= function (this: HTMLDialogElement) { this.open = false; };
 });
 
-const recordings = [{ id: 'a', name: 'party.mp4', durationMs: 600_000 }, { id: 'b', name: 'stream.wav', durationMs: 300_000 }];
+const recordings = [{ id: 'a', name: 'party.mp4', durationMs: 600_000, isolateDialogue: true }, { id: 'b', name: 'stream.wav', durationMs: 300_000, isolateDialogue: true }];
 const pieces = [
   { id: 0, recording: 0, startMs: 0, durationMs: 4000, speaker: 3, clarity: 20 },
   { id: 1, recording: 0, startMs: 5000, durationMs: 9000, speaker: 7, clarity: 18 },
@@ -20,7 +20,8 @@ const base: VoiceDataset = { detectionInstalled: true, maxMinutes: 60, reference
 
 function show(dataset: Partial<VoiceDataset> = {}, run = vi.fn().mockResolvedValue({ id: 'new' }), status: any = {}) {
   const onSaved = vi.fn(), onCancel = vi.fn(), openModels = vi.fn();
-  render(<VoiceRecordingsModal open onClose={() => {}} onSaved={onSaved} dataset={{ ...base, ...dataset }} status={status}
+  render(<VoiceRecordingsModal open musicRemovalAvailable
+    audioSources={[{ id: 'youtube', form: { label: 'YouTube link', placeholder: 'Link', hint: '' } }]} onClose={() => {}} onSaved={onSaved} dataset={{ ...base, ...dataset }} status={status}
     error="" busy="" blocked={!!status.busy} run={run} onCancel={onCancel} openModels={openModels} />);
   return { run, onSaved, onCancel, openModels };
 }
@@ -31,18 +32,33 @@ describe('building a voice from recordings', () => {
     const { run } = show({ recordings: [] });
     expect(button('Find speakers').disabled).toBe(true);
     fireEvent.click(button('Add recordings'));
-    expect(run).toHaveBeenCalledExactlyOnceWith('datasetAdd');
+    expect(run).toHaveBeenCalledExactlyOnceWith('datasetAdd', { isolateDialogue: true });
   });
 
   it('adds dropped files, but not while it is busy', () => {
     const file = new File(['sound'], 'party.mp4'), dataTransfer = { types: ['Files'], files: [file] };
     const { run } = show({ recordings: [] });
     fireEvent.drop(screen.getByText('Add one or more recordings'), { dataTransfer });
-    expect(run).toHaveBeenCalledExactlyOnceWith('datasetDrop', undefined, [file]);
+    expect(run).toHaveBeenCalledExactlyOnceWith('datasetDrop', { isolateDialogue: true }, [file]);
     cleanup();
     const busy = show({ recordings: [] }, undefined, { busy: true });
     fireEvent.drop(screen.getByText('Add one or more recordings'), { dataTransfer });
     expect(busy.run).not.toHaveBeenCalled();
+  });
+
+  it('applies the import checkbox to links and lets each recording opt out', async () => {
+    const { run } = show({ recordings: [] });
+    const isolation = screen.getByRole('checkbox', { name: 'Isolate dialogue' });
+    expect(isolation).toHaveProperty('checked', true);
+    fireEvent.click(isolation);
+    fireEvent.change(screen.getByRole('textbox', { name: 'YouTube link' }), { target: { value: 'example' } });
+    fireEvent.click(button('Get audio'));
+    await waitFor(() => expect(run).toHaveBeenCalledWith('datasetFetch', { source: 'youtube', input: 'example', isolateDialogue: false }));
+    cleanup();
+    const loaded = show();
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Isolate dialogue in party.mp4' }));
+    expect(loaded.run).toHaveBeenCalledWith('datasetIsolation', { id: 'a', enabled: false });
+    expect(screen.getByRole('checkbox', { name: 'Isolate dialogue in stream.wav' })).toHaveProperty('checked', true);
   });
 
   it('sends people to Marketplace for the detector, and works without it for one person', () => {

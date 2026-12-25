@@ -23,6 +23,7 @@
     <Nullable>enable</Nullable>
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <_DialogueModel>Audio\DialogueSeparation\mrx.int8.onnx</_DialogueModel>
     <ApplicationIcon>Assets\AccessRelayStudio.ico</ApplicationIcon>
     <DefaultItemExcludes>$(DefaultItemExcludes);Verification\**;WindowsVerification\**;Input\Probe\**;Viewer\node_modules\**;DesktopUi\node_modules\**;Audio\VirtualMicHost\target\**;Audio\NeuralHost\**;Run\**;docs\**</DefaultItemExcludes>
     <_VirtualMicIdentityFile>AccessRelay.VirtualMicUsbId.txt</_VirtualMicIdentityFile>
@@ -57,16 +58,16 @@
           CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <None Update="Assets\XboxPlayer-LICENSE.txt" TargetPath="Notices\XboxPlayer-LICENSE.txt"
           CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
-    <None Update="Audio\DialogueSeparation\*.md;Audio\DialogueSeparation\*.txt">
-      <TargetPath>DialogueSeparation\%(Filename)%(Extension)</TargetPath>
+    <None Update="$(_DialogueModel);Audio\DialogueSeparation\README.md;Audio\DialogueSeparation\MRX.LICENSE.txt">
+      <TargetPath>Assets\DialogueSeparation\%(Filename)%(Extension)</TargetPath>
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
       <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
     </None>
     <None Include="$(PkgMicrosoft_ML_OnnxRuntime_Gpu_Windows)\LICENSE" Condition="'$(PkgMicrosoft_ML_OnnxRuntime_Gpu_Windows)' != ''"
-          TargetPath="DialogueSeparation\ONNX-RUNTIME-LICENSE.txt"
+          TargetPath="Assets\DialogueSeparation\ONNX-RUNTIME-LICENSE.txt"
           CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <None Include="$(PkgMicrosoft_ML_OnnxRuntime_Gpu_Windows)\ThirdPartyNotices.txt" Condition="'$(PkgMicrosoft_ML_OnnxRuntime_Gpu_Windows)' != ''"
-          TargetPath="DialogueSeparation\ONNX-RUNTIME-NOTICES.txt"
+          TargetPath="Assets\DialogueSeparation\ONNX-RUNTIME-NOTICES.txt"
           CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <None Update="Audio\VirtualMicHost\AccessRelay.VirtualMicHost.exe;Audio\VirtualMicHost\AccessRelay.VirtualMicUsbId.txt;Audio\VirtualMicHost\PlaySignal.VirtualMicHost.LICENSE.txt;Audio\VirtualMicHost\usbip-audio.LICENSE.txt;Audio\VirtualMicHost\windows-rs.LICENSE.txt;Audio\VirtualMicHost\README.md">
       <TargetPath>VirtualMicrophone\%(Filename)%(Extension)</TargetPath>
@@ -104,6 +105,13 @@
     <Content Include="../../tools/desktop/VoiceTraining/studio_voice.py;../../tools/desktop/VoiceTraining/requirements-windows.txt;../../tools/desktop/VoiceTraining/Notices/*.txt"
              Link="VoiceTraining/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
+  <Target Name="ValidateDialogueModel" BeforeTargets="PrepareForBuild;PrepareForPublish">
+    <GetFileHash Files="$(_DialogueModel)" Algorithm="SHA256">
+      <Output TaskParameter="Hash" PropertyName="_DialogueModelHash" />
+    </GetFileHash>
+    <Error Condition="'$(_DialogueModelHash)' != 'D876C92D224F5D8CD2207D528B23369DA895A6DE71FB24132416FCB16F9F8424'"
+           Text="The bundled MRX model is missing or has changed. Restore $(_DialogueModel) from the repository." />
+  </Target>
   <Target Name="PublishUpdateWorker" AfterTargets="Publish" Condition="'$(StudioPlaybackFixture)' != 'true'">
     <MSBuild Projects="../../tools/desktop/Updater/AccessRelayUpdater.csproj" Targets="Restore;Build"
              RemoveProperties="RuntimeIdentifier;SelfContained;PublishReadyToRun;TargetFramework;WindowsAppSDKSelfContained"

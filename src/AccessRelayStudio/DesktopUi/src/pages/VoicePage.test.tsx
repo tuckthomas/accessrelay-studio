@@ -9,6 +9,7 @@ afterEach(cleanup);
 
 function fixture(overrides: any = {}) {
   return {
+    musicRemovalAvailable: true,
     devices: { microphones: [{ id: 'mic-one', name: 'Desk microphone', isDefault: true }], outputs: [{ id: 'phones-one', name: 'Headphones', isDefault: true }] },
     models: [{ id: 'builtin', name: 'Built-in effects', usesReference: false }], profiles: [],
     microphoneId: 'mic-one', outputId: 'phones-one', destination: 'headphones', selectedModelId: 'builtin',
@@ -170,6 +171,7 @@ describe('voice workflows', () => {
     fireEvent.click(screen.getAllByRole('button', { name: 'Create reference voice' })[0]);
     const heading = await screen.findByText('Start with a speech clip');
     expect(command).not.toHaveBeenCalled();
+    expect(screen.getByRole('checkbox', { name: 'Isolate dialogue' })).toHaveProperty('checked', true);
     const file = new File(['sound'], 'coach.wav');
     const dataTransfer = { types: ['Files'], files: [file], dropEffect: 'none' };
     fireEvent.dragOver(heading, { dataTransfer });
@@ -183,10 +185,34 @@ describe('voice workflows', () => {
     await waitFor(() => expect(command).toHaveBeenLastCalledWith('clipBrowse', undefined));
   });
 
+  it.each([true, false])('isolates a linked clip on preview and respects opt-out on save (installed: %s)', async available => {
+    const command = vi.fn().mockResolvedValue({ added: true });
+    const state = fixture({ musicRemovalAvailable: available, audioSources: [
+      { id: 'youtube', form: { label: 'YouTube link', placeholder: 'Link', hint: '' } },
+    ] });
+    const { rerender } = render(<VoicePage state={state} status={state.status} command={command} />);
+    fireEvent.click(screen.getByRole('tab', { name: /^Your voices/ }));
+    fireEvent.click(screen.getAllByRole('button', { name: 'Create reference voice' })[0]);
+    const option = () => screen.getByRole('checkbox', { name: 'Isolate dialogue' });
+    expect(option()).toHaveProperty('checked', available);
+    expect(option()).toHaveProperty('disabled', !available);
+    expect(!!screen.queryByText(/Repair or reinstall Studio/)).toBe(!available);
+    fireEvent.change(screen.getByRole('textbox', { name: 'YouTube link' }), { target: { value: 'example' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Get audio' }));
+    await waitFor(() => expect(command).toHaveBeenCalledWith('clipFetch', { source: 'youtube', input: 'example' }));
+    const clip = { id: 'clip', name: 'Speech', durationMs: 5000, startMs: 0, endMs: 5000, waveform: [{ minimum: -.5, maximum: .6 }] };
+    rerender(<VoicePage state={{ ...state, clip }} status={state.status} command={command} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Play selection' }));
+    await waitFor(() => expect(command).toHaveBeenCalledWith('clipPlay', { isolateDialogue: available, positionMs: 0 }));
+    if (available) fireEvent.click(option());
+    fireEvent.click(screen.getByRole('button', { name: 'Save reference voice' }));
+    await waitFor(() => expect(command).toHaveBeenCalledWith('clipSave', { name: 'Speech', isolateDialogue: false }));
+  });
+
   it('commits the reviewed trim before saving the reference voice', async () => {
     const command = vi.fn().mockResolvedValue(null);
     const state = fixture({ clip: { id: 'local-clip', name: 'Reference speech', durationMs: 10_000, startMs: 0, endMs: 5000,
-      waveform: [{ minimum: -.5, maximum: .6 }, { minimum: -.2, maximum: .3 }], hasCleaned: false, useCleaned: false } });
+      waveform: [{ minimum: -.5, maximum: .6 }, { minimum: -.2, maximum: .3 }] } });
     render(<VoicePage state={state} status={state.status} command={command} />);
     fireEvent.click(screen.getByRole('tab', { name: /^Your voices/ }));
     fireEvent.click(screen.getAllByRole('button', { name: 'Create reference voice' })[0]);
@@ -198,7 +224,7 @@ describe('voice workflows', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save reference voice' }));
     await waitFor(() => expect(command).toHaveBeenCalledTimes(2));
     expect(command.mock.calls[0]).toEqual(['clipTrim', { startMs: 1000, endMs: 6000 }]);
-    expect(command.mock.calls[1]).toEqual(['clipSave', { name: 'My studio voice' }]);
+    expect(command.mock.calls[1]).toEqual(['clipSave', { name: 'My studio voice', isolateDialogue: true }]);
   });
 
   it('does not treat live effects as unsaved dialog edits when changing tabs', async () => {
@@ -267,7 +293,7 @@ describe('voice workflows', () => {
   it('keeps a reference name and trim when clearing is cancelled', async () => {
     const command = vi.fn().mockResolvedValue(null);
     const state = fixture({ clip: { id: 'local-clip', name: 'Reference speech', durationMs: 10_000, startMs: 0, endMs: 5000,
-      waveform: [{ minimum: -.5, maximum: .6 }], hasCleaned: false, useCleaned: false } });
+      waveform: [{ minimum: -.5, maximum: .6 }] } });
     const { rerender } = render(<VoicePage state={state} status={state.status} command={command} />);
     fireEvent.click(screen.getByRole('tab', { name: /^Your voices/ }));
     fireEvent.click(screen.getAllByRole('button', { name: 'Create reference voice' })[0]);

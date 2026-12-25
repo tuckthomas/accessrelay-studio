@@ -37,13 +37,12 @@ internal sealed record AudioModelListing(string Id, string Name, string Family, 
 /// <param name="Published">The day that page was created, as year-month-day. The live check compares it.</param>
 internal sealed record ModelOrigin(string Repository, string Published);
 
-/// <summary>The models Studio can run, and the exact files it offers for them.</summary>
+/// <summary>Downloadable voice models and the exact files Studio offers for them.</summary>
 internal static class AudioModelCatalog
 {
-    internal const string LiveVoice = "Live voice", ClipCleanup = "Clip cleanup", TextToSpeech = "Text to speech", SpeechToText = "Speech to text";
-    internal const string MusicRemoval = "mrx";
+    internal const string LiveVoice = "Live voice", TextToSpeech = "Text to speech", SpeechToText = "Speech to text";
 
-    /// <summary>The one list of what Studio can run. Search results, file checks and installs all follow it, so add a family here once its host can run it.</summary>
+    /// <summary>Supported GGUF families. Search results, file checks and installs all follow it, so add a family here once its host can run it.</summary>
     internal static readonly AudioModelFamily[] Families =
     [
         new("meanvc2", "MeanVC2", LiveVoice, NeedsGpu: false, OutputPrimeMilliseconds: 200,
@@ -90,8 +89,6 @@ internal static class AudioModelCatalog
             "Writes down speech in 25 European languages."),
         new("qwen3_asr", "Qwen3-ASR", SpeechToText, NeedsGpu: false, OutputPrimeMilliseconds: 0,
             "Writes down speech in many languages, including Chinese, Japanese and Korean."),
-        new(MusicRemoval, "MRX", ClipCleanup, NeedsGpu: false, OutputPrimeMilliseconds: 0,
-            "Separates speech from background music.")
     ];
 
     internal const string Conversions = "audio-cpp/audio.cpp-gguf";
@@ -187,18 +184,12 @@ internal static class AudioModelCatalog
         new("qwen3-asr-q8", "Qwen3-ASR 0.6B (8-bit)", "qwen3_asr", "Writes down the words in your saved voices’ clips, in many languages, including Chinese, Japanese and Korean.",
             "Apache-2.0", new(Conversions, WholeClipRevision, "Qwen3-ASR-0.6B-GGUF/qwen3-asr-0.6b-q8_0.gguf", 1_151_279_968, "5c53bbb9a6b2ade85c16c290c560658ca18b78a23c323378528f1f945683fcbe"),
             Origin: new("Qwen/Qwen3-ASR-0.6B", "2026-01-28")),
-        new("mrx", "MRX music removal", MusicRemoval, "Removes background music from a clip before you save it as a voice.",
-            "MIT", new("audiojs/mrx", "dedc823a0bea2ed085d19e8b7f32589d35169ee8", "mrx.int8.onnx", 31_287_081,
-                "d876c92d224f5d8cd2207d528b23369da895a6de71fb24132416fcb16f9f8424"),
-            Origin: new("audiojs/mrx", "2026-10-07"))
     ];
 
     internal static AudioModelFamily? Family(string? id) => Families.FirstOrDefault(family => family.Id == id);
 
-    /// <summary>The families whose GGUF files Studio can run. Music removal uses one fixed file instead.</summary>
-    internal static IEnumerable<AudioModelFamily> GgufFamilies => Families.Where(family => family.Id != MusicRemoval);
     /// <summary>Whether one GGUF file of this family is all that Studio needs.</summary>
-    internal static bool Runs(string? family) => GgufFamilies.Any(item => item.Id == family) && !NeedsExtras(family);
+    internal static bool Runs(string? family) => Family(family) is not null && !NeedsExtras(family);
     /// <summary>Whether the family needs files beside its main one. Only Studio's own listings say which, so other uploads can't be installed.</summary>
     internal static bool NeedsExtras(string? family) => Listings.Any(listing => listing.Family == family && listing.Extras is { Length: > 0 });
 }
@@ -233,13 +224,11 @@ internal static class ModelHardware
     {
         long memory = EstimatedMemory((long)(bytes * family.LoadedShare));
         ModelFit Result(string level, string reason) => new(level, reason, memory);
-        long disk = bytes + (engineInstalled || family.Id == AudioModelCatalog.MusicRemoval ? 0 : AudioEnginePackage.Bytes + AudioEnginePackage.ExpandedBytes);
+        long disk = bytes + (engineInstalled ? 0 : AudioEnginePackage.Bytes + AudioEnginePackage.ExpandedBytes);
         if (!installed && pc.FreeDiskBytes < disk + Gigabyte)
             return Result("no", $"Needs {Size(disk + Gigabyte)} of free disk space. This drive has {Size(pc.FreeDiskBytes)}.");
         if (pc.MemoryBytes < memory * 2)
             return Result("no", "This PC doesn't have enough memory for it.");
-        if (family.Id == AudioModelCatalog.MusicRemoval)
-            return Result("good", "Runs on your processor, only while you clean a clip.");
         if (family.Purpose == AudioModelCatalog.SpeechToText)
             return Result("good", "Runs on your processor, only while it writes down a clip.");
         if (!pc.HasVulkan)

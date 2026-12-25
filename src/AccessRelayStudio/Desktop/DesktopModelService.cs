@@ -13,7 +13,6 @@ namespace AccessRelayStudio.Desktop;
 internal sealed class DesktopModelService(Func<bool> voiceBusy, Action changed, IVoiceModelPackage[] packages, HttpClient? http = null) : IDisposable
 {
     private const int PageSize = 30, DetailsLimit = 100;
-    private static readonly string MusicRemovalPath = Path.Combine(AppContext.BaseDirectory, "DialogueSeparation", "mrx.int8.onnx");
     private static readonly TimeSpan HardwareAge = TimeSpan.FromSeconds(30);
 
     private readonly HttpClient _http = http ?? new(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false }) { Timeout = Timeout.InfiniteTimeSpan };
@@ -107,7 +106,7 @@ internal sealed class DesktopModelService(Func<bool> voiceBusy, Action changed, 
         {
             bool script = ScriptInstalled(listing);
             var download = downloaded.FirstOrDefault(model => model.Id == listing.Id);
-            bool installed = script || (listing.Family == AudioModelCatalog.MusicRemoval ? File.Exists(MusicRemovalPath) : download is not null);
+            bool installed = script || download is not null;
             return Item(listing.ToInstall() with { File = download?.File ?? listing.File }, listing.Summary, installed, removable: installed && !script, pc, listing.Origin);
         });
         var community = downloaded.Where(model => AudioModelCatalog.Listings.All(listing => listing.Id != model.Id))
@@ -115,7 +114,7 @@ internal sealed class DesktopModelService(Func<bool> voiceBusy, Action changed, 
         return new
         {
             hardware = new { pc.GpuName, pc.GpuBytes, pc.MemoryBytes, pc.FreeDiskBytes, pc.HasVulkan },
-            families = AudioModelCatalog.GgufFamilies.Select(family => new { family.Name, family.Purpose }).ToArray(),
+            families = AudioModelCatalog.Families.Select(family => new { family.Name, family.Purpose }).ToArray(),
             models = listed.Concat(packages.Select(package => PackageItem(package, pc))).Concat(community).ToArray(),
             job = _job is { } job ? new { job.Id, job.Name, job.Stage, bytes = Interlocked.Read(ref job.Bytes), total = Interlocked.Read(ref job.Total), job.Running, job.Error } : null
         };
@@ -205,8 +204,7 @@ internal sealed class DesktopModelService(Func<bool> voiceBusy, Action changed, 
                 var model = new InstalledAudioModel(1, listing?.Id ?? InstalledAudioModels.IdFor(item.File),
                     listing?.Name ?? Path.GetFileNameWithoutExtension(item.File.Name), item.Family, listing?.License ?? found.Model.License, item.File, listing?.Extras);
                 _offered[(site.Id, model.Id)] = model;
-                bool has = installed.Any(entry => entry.Id == model.Id) || listing is not null && ScriptInstalled(listing)
-                    || model.Family == AudioModelCatalog.MusicRemoval && File.Exists(MusicRemovalPath);
+                bool has = installed.Any(entry => entry.Id == model.Id) || listing is not null && ScriptInstalled(listing);
                 return new
                 {
                     model.Id, model.Name, file = item.File.Path, bytes = model.TotalBytes, installed = has,
@@ -224,16 +222,14 @@ internal sealed class DesktopModelService(Func<bool> voiceBusy, Action changed, 
         // A site means the file was chosen from that site's own list, even when Studio also lists the same file.
         var model = site.Length == 0 && listing is not null ? listing.ToInstall()
             : _offered.GetValueOrDefault((site, id)) ?? throw new InvalidDataException("Open the model’s files again, then choose Install.");
-        bool music = model.Family == AudioModelCatalog.MusicRemoval;
-        if (music ? File.Exists(MusicRemovalPath) : _installed.Read().Any(entry => entry.Id == id) || listing is not null && ScriptInstalled(listing))
+        if (_installed.Read().Any(entry => entry.Id == id) || listing is not null && ScriptInstalled(listing))
             throw new InvalidOperationException("This model is already installed.");
         var pc = _hardware = ReadHardware();
         _hardwareAt = DateTime.UtcNow;
         if (ModelHardware.Rate(AudioModelCatalog.Family(model.Family)!, model.TotalBytes, _installed.HasEngine, installed: false, pc) is { Level: "no" } fit)
             throw new InvalidOperationException(fit.Reason);
         Start(new(id, model.Name, "model") { Total = model.TotalBytes }, (job, token) =>
-            music ? _installed.InstallFileAsync(Client, model.File, MusicRemovalPath, job.Report, token)
-                : _installed.InstallAsync(Client, model, job.Report, token), changed);
+            _installed.InstallAsync(Client, model, job.Report, token), changed);
     }
 
     private void StartPackage(IVoiceModelPackage package)
@@ -282,7 +278,6 @@ internal sealed class DesktopModelService(Func<bool> voiceBusy, Action changed, 
         RequireNoJob();
         if (voiceBusy()) throw new InvalidOperationException("Stop voice processing before removing a model.");
         if (Package(id) is { } package) package.Remove();
-        else if (id == AudioModelCatalog.MusicRemoval) File.Delete(MusicRemovalPath);
         else _installed.Remove(id);
         _speeds.Remove(id);
         _job = null;

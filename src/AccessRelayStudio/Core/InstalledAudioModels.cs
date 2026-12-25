@@ -111,23 +111,10 @@ internal sealed partial class InstalledAudioModels(string root)
             done += extra.Bytes;
             extras.Add(partial);
         }
-        await DownloadAsync(client, model.File, partial => Add(model, partial, [.. extras]), (stage, bytes, _) => progress(stage, done + bytes, model.TotalBytes), cancellation).ConfigureAwait(false);
-    }
-
-    /// <summary>Installs a model that is one plain file outside this folder and needs no voice engine.</summary>
-    internal Task InstallFileAsync(ModelHubClient client, AudioModelFile file, string destination, Action<string, long, long> progress, CancellationToken cancellation) =>
-        DownloadAsync(client, file, partial =>
-        {
-            Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
-            File.Move(partial, destination, overwrite: true);
-        }, progress, cancellation);
-
-    private async Task DownloadAsync(ModelHubClient client, AudioModelFile file, Action<string> finish, Action<string, long, long> progress, CancellationToken cancellation)
-    {
-        string partial = PartialPath(file.Sha256);
-        await client.DownloadAsync(file, partial, bytes => progress("model", bytes, file.Bytes), cancellation).ConfigureAwait(false);
+        string weights = PartialPath(model.File.Sha256);
+        await client.DownloadAsync(model.File, weights, bytes => progress("model", done + bytes, model.TotalBytes), cancellation).ConfigureAwait(false);
         cancellation.ThrowIfCancellationRequested();
-        finish(partial);
+        Add(model, weights, [.. extras]);
     }
 
     /// <summary>Removes downloads that were left unfinished for a week.</summary>

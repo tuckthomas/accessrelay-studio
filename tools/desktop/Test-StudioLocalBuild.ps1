@@ -137,6 +137,7 @@ try {
     Set-Content -LiteralPath $library 'existing'
     foreach ($name in $app, 'App.dll', 'Added.dll', 'AccessRelayStudio.dll','AccessRelayStudio.Engine.dll',
         'AccessRelayStudio.Application.dll','AccessRelayStudio.Runtime.dll','AccessRelayUpdater.exe',
+        'Assets\DialogueSeparation\mrx.int8.onnx','Assets\DialogueSeparation\MRX.LICENSE.txt',
         'Mcp\AccessRelayStudio.Mcp.dll','Scene\Viewer\viewer.bundle.js','coreclr.dll','Microsoft.ui.xaml.dll',
         'DesktopUi\preferences.html','DesktopUi\assets\app.js','DesktopUi\assets\style.css','diagnostics-contact.txt') {
         [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName((Join-Path $stage $name)))

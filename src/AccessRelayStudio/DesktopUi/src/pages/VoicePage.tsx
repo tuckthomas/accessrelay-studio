@@ -28,6 +28,8 @@ export function VoicePage({ state = {}, status: liveStatus, command, openModels,
   const { settings } = live;
   const [editorOpen, setEditorOpen] = useState(false);
   const [editorName, setEditorName] = useState('');
+  const [isolate, setIsolate] = useState(true);
+  const isolateDialogue = !!state.musicRemovalAvailable && isolate;
   const [recordingsOpen, setRecordingsOpen] = useState(false);
   const [trainId, setTrainId] = useState('');
   const [wordsId, setWordsId] = useState('');
@@ -112,7 +114,7 @@ export function VoicePage({ state = {}, status: liveStatus, command, openModels,
   }
   const run = (action: string, args?: any, files?: File[]) => execute(action, () => files ? command(action, args, files) : command(action, args));
   const saveTrim = () => command('clipTrim', trim);
-  const importReference = () => { setError(''); setEditorOpen(true); };
+  const importReference = () => { setError(''); setIsolate(true); setEditorOpen(true); };
   function openEffects(update = false) {
     const name = update && selected?.kind === 'effects' ? selected.name : (presetLabels[settings.preset] || 'My') + ' voice';
     const replace = update && selected?.kind === 'effects';
@@ -315,7 +317,7 @@ export function VoicePage({ state = {}, status: liveStatus, command, openModels,
         onRename={profile => setNameAction({ action: 'profileRename', id: profile.id, name: profile.name, originalName: profile.name })}
         onDuplicate={profile => setNameAction({ action: 'profileDuplicate', id: profile.id, name: profile.name + ' copy', originalName: profile.name + ' copy' })}
         onAdjustEffects={profile => transition(() => { void execute('profileSelect', async () => { await command('profileSelect', { id: profile.id }); setTab('live'); }); }, ['effects'])}
-        onTrimCopy={profile => transition(() => { setEditorOpen(true); void run('clipOpenProfile', { id: profile.id }); }, ['clip'])}
+        onTrimCopy={profile => transition(() => { setIsolate(false); setEditorOpen(true); void run('clipOpenProfile', { id: profile.id }); }, ['clip'])}
         onTrain={state.training ? profile => { setError(''); setTrainId(profile.id); void run('trainPrepare'); } : undefined}
         trainingId={training?.running ? training.profileId : undefined}
         onDelete={setDeleteProfile}
@@ -410,20 +412,26 @@ export function VoicePage({ state = {}, status: liveStatus, command, openModels,
       run={run}
       onFiles={files => transition(() => { void run('clipDrop', undefined, files); }, ['clip'])}
       onBrowse={() => transition(() => { void run('clipBrowse'); }, ['clip'])}
-      onClear={() => transition(() => { void (status.busy ? command('cancel').catch(() => {}) : run('clipClear')); }, ['clip'])}
+      onClear={() => transition(() => {
+        if (status.busy) void command('cancel').catch(() => {});
+        else { setIsolate(true); void run('clipClear'); }
+      }, ['clip'])}
       onSave={() => void execute('clipSave', async () => {
         await saveTrim();
-        await command('clipSave', { name: editorName });
+        if (!await command('clipSave', { name: editorName, isolateDialogue })) return;
         setClipBaseline({ id: clip.id, ...trim, name: editorName });
         setEditorOpen(false);
         setTab('library');
       })}
       onPlayPause={() => void execute('clipPlay', async () => {
         if (status.clipPlaying) { setPlayhead(status.clipPositionMs || trim.startMs); await command('clipPause'); }
-        else { await saveTrim(); await command('clipPlay', { positionMs: Math.max(trim.startMs, Math.min(trim.endMs, playhead)) }); }
+        else { await saveTrim(); await command('clipPlay', { isolateDialogue, positionMs: Math.max(trim.startMs, Math.min(trim.endMs, playhead)) }); }
       })}
-      onClean={() => void execute('clipClean', async () => { await saveTrim(); await command('clipClean'); })}
-      onUseCleaned={enabled => void run('clipUseCleaned', { enabled })}
+      isolateDialogue={isolateDialogue}
+      onIsolate={enabled => {
+        if (status.clipPlaying) void run('clipPause');
+        setIsolate(enabled);
+      }}
     />
 
     {state.training && <VoiceTrainModal
@@ -444,6 +452,7 @@ export function VoicePage({ state = {}, status: liveStatus, command, openModels,
       onClose={() => { if (!blocked) { setRecordingsOpen(false); void command('datasetPause').catch(() => {}); } }}
       onSaved={() => { setRecordingsOpen(false); setTab('library'); }}
       dataset={state.dataset}
+      musicRemovalAvailable={!!state.musicRemovalAvailable}
       audioSources={state.audioSources}
       status={status}
       error={error}

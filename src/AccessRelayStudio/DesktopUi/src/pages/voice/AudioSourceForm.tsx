@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Button, Field, Icon, Input, Notice } from '../../ui';
+import { Button, Checkbox, Field, Icon, Input, Notice } from '../../ui';
 
 /** An installed add-on that supplies audio. The add-on provides all of its own text. */
 export interface AudioSource {
@@ -14,6 +14,18 @@ export interface AudioSourceProps {
   busy: string;
   blocked: boolean;
   run: (action: string, args?: any) => Promise<any>;
+}
+
+export function DialogueIsolation({ available, checked, blocked, onChange, hint, label = 'Isolate dialogue' }: {
+  available: boolean; checked: boolean; blocked: boolean; onChange: (checked: boolean) => void; hint: string; label?: string;
+}) {
+  return <div>
+    <label className="check-row">
+      <Checkbox disabled={blocked || !available} checked={available && checked} onChange={event => onChange(event.target.checked)} />
+      {label}
+    </label>
+    <p className="field-hint">{available ? hint : 'The speech cleanup model is missing. Repair or reinstall Studio to restore it.'}</p>
+  </div>;
 }
 
 /** Offers every installed audio add-on beside the file picker. Shows nothing without one. */

@@ -37,7 +37,7 @@ These features are in the public beta, except the [newer work](#on-main-not-rele
 
 - **Voice commands.** Map [spoken phrases or personal sounds](docs/voice/voice-commands.md) to a button press or script. Recognition runs on your PC.
 - **Live voice effects.** Shape [pitch, timbre, EQ, cleanup, modulation and space](docs/voice/live-voice-effects.md), or begin with a preset such as Deep, Radio or Robot. Play the result in your headphones or send it to your Xbox through Studio’s player. Sending it to other apps needs the [virtual microphone](#current-limitations).
-- **AI voices.** Download [voice models](docs/voice/voice-models.md) in Studio and speak with a reference voice. [Build one from recordings](docs/voice/recorded-voices.md): Studio finds each speaker and keeps the clearest speech. Use your own voice or one you have permission to use.
+- **AI voices.** Remove background music from reference clips offline with built-in MRX. Download [voice models](docs/voice/voice-models.md) in Studio and speak with a reference voice. [Build one from recordings](docs/voice/recorded-voices.md): Studio finds each speaker and keeps the clearest speech. Use your own voice or one you have permission to use.
 
 ### Play, capture and record
 
@@ -205,4 +205,4 @@ docs/                               Guides by topic, indexed in docs/README.md
 
 ## License
 
-Studio’s original source uses the [BSD Zero Clause License](LICENSE) (`0BSD`). See [third-party notices](THIRD-PARTY-NOTICES.md) for dependencies and assets. Optional model weights carry their own terms.
+Studio’s original source uses the [BSD Zero Clause License](LICENSE) (`0BSD`). See [third-party notices](THIRD-PARTY-NOTICES.md) for dependencies and assets. The bundled [MRX model](src/AccessRelayStudio/Audio/DialogueSeparation/) uses MIT. Optional model weights carry their own terms.

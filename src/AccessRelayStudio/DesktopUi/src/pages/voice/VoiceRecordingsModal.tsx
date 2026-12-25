@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
-import { AudioSourceForms, type AudioSource } from './AudioSourceForm';
+import { AudioSourceForms, DialogueIsolation, type AudioSource } from './AudioSourceForm';
 import { Badge, Button, Checkbox, Disclosure, EmptyState, Field, Icon, Input, Meter, Modal, Notice, SelectableCard, Toggle, useUnsavedChanges } from '../../ui';
 
 interface Piece { id: number; recording: number; startMs: number; durationMs: number; speaker: number; clarity: number }
-interface Recording { id: string; name: string; durationMs: number }
+interface Recording { id: string; name: string; durationMs: number; isolateDialogue: boolean }
 export interface VoiceDataset {
   detectionInstalled: boolean; maxMinutes: number;
   referenceMs: number; trainingMs: number; maxTrainingMs: number;
@@ -16,12 +16,13 @@ export const speechTime = (ms: number) => ms < 60_000 ? `${(ms / 1000).toFixed(m
 const total = (pieces: Piece[]) => pieces.reduce((sum, piece) => sum + piece.durationMs, 0);
 const clearest = (pieces: Piece[]) => pieces.reduce((best, piece) => piece.clarity > best.clarity ? piece : best);
 
-export function VoiceRecordingsModal({ open, onClose, onSaved, dataset, audioSources, status, error, busy, blocked, run, onCancel, openModels }: {
+export function VoiceRecordingsModal({ open, onClose, onSaved, dataset, audioSources, musicRemovalAvailable, status, error, busy, blocked, run, onCancel, openModels }: {
   open: boolean;
   onClose: () => void;
   onSaved: () => void;
   dataset: VoiceDataset;
   audioSources?: AudioSource[];
+  musicRemovalAvailable: boolean;
   status: any;
   error: string;
   busy: string;
@@ -33,6 +34,9 @@ export function VoiceRecordingsModal({ open, onClose, onSaved, dataset, audioSou
   const { recordings, detectionInstalled } = dataset;
   const pieces = dataset.pieces || undefined;
   const [singleSpeaker, setSingleSpeaker] = useState(false);
+  const [isolate, setIsolate] = useState(true);
+  useEffect(() => { if (!open) setIsolate(true); }, [open]);
+  const isolateDialogue = musicRemovalAvailable && isolate;
   const [chosen, setChosen] = useState<number[]>([]);
   const [excluded, setExcluded] = useState<number[]>([]);
   const [shown, setShown] = useState(PAGE);
@@ -60,7 +64,13 @@ export function VoiceRecordingsModal({ open, onClose, onSaved, dataset, audioSou
   const toggle = (list: number[], value: number) => list.includes(value) ? list.filter(item => item !== value) : [...list, value];
   const needsDownload = !detectionInstalled && !singleSpeaker;
 
-  const sourceForms = <AudioSourceForms action="datasetFetch" sources={audioSources} busy={busy} blocked={blocked} run={run} />;
+  const sourceForms = <>
+    <DialogueIsolation available={musicRemovalAvailable} checked={isolateDialogue} blocked={blocked} onChange={setIsolate}
+      label={recordings.length ? 'Isolate dialogue in new recordings' : 'Isolate dialogue'}
+      hint="Reduce music and background sounds on this PC before finding speech. You can change this for each recording." />
+    <AudioSourceForms action="datasetFetch" sources={audioSources} busy={busy} blocked={blocked}
+      run={(action, args) => run(action, action === 'datasetFetch' ? { ...args, isolateDialogue } : args)} />
+  </>;
 
   async function save() {
     const saved = await run('datasetSave', { name, pieces: kept.map(piece => piece.id), keepTraining });
@@ -71,7 +81,7 @@ export function VoiceRecordingsModal({ open, onClose, onSaved, dataset, audioSou
     wide
     open={open}
     onClose={onClose}
-    onFiles={blocked ? undefined : files => void run('datasetDrop', undefined, files)}
+    onFiles={blocked ? undefined : files => void run('datasetDrop', { isolateDialogue }, files)}
     dropLabel="Drop the recordings to add them"
     title="Build a voice from recordings"
     description="Add recordings, pick the person you want, and Studio splices their cleanest speech together."
@@ -95,7 +105,7 @@ export function VoiceRecordingsModal({ open, onClose, onSaved, dataset, audioSou
         icon="audio"
         title="Add one or more recordings"
         description={`Drop audio or video files here, or browse for them. Use up to ${dataset.maxMinutes} minutes in total. Other people can be talking in them too.`}
-        action={<Button variant="primary" busy={busy === 'datasetAdd'} disabled={blocked} onClick={() => void run('datasetAdd')}>
+        action={<Button variant="primary" busy={busy === 'datasetAdd'} disabled={blocked} onClick={() => void run('datasetAdd', { isolateDialogue })}>
           <Icon name="plus" size={17} />Add recordings
         </Button>}
       />
@@ -107,7 +117,7 @@ export function VoiceRecordingsModal({ open, onClose, onSaved, dataset, audioSou
             <h3>Recordings</h3>
             <div className="voice-library-actions">
               <Button variant="danger" disabled={blocked} onClick={() => void run('datasetClear')}>Remove all</Button>
-              <Button busy={busy === 'datasetAdd'} disabled={blocked} onClick={() => void run('datasetAdd')}><Icon name="plus" size={17} />Add recordings</Button>
+              <Button busy={busy === 'datasetAdd'} disabled={blocked} onClick={() => void run('datasetAdd', { isolateDialogue })}><Icon name="plus" size={17} />Add recordings</Button>
             </div>
           </div>
           <ul className="voice-dataset-list">
@@ -115,6 +125,11 @@ export function VoiceRecordingsModal({ open, onClose, onSaved, dataset, audioSou
               <Icon name="audio" size={18} />
               <span className="voice-dataset-name">{recording.name}</span>
               <span className="muted">{speechTime(recording.durationMs)}</span>
+              {!pieces && musicRemovalAvailable && <label className="check-row">
+                <Checkbox aria-label={'Isolate dialogue in ' + recording.name} checked={recording.isolateDialogue} disabled={blocked}
+                  onChange={event => void run('datasetIsolation', { id: recording.id, enabled: event.target.checked })} />
+                Isolate dialogue
+              </label>}
               <Button variant="danger" aria-label={'Remove ' + recording.name} disabled={blocked} onClick={() => void run('datasetRemove', { id: recording.id })}>
                 <Icon name="x" size={16} />
               </Button>

@@ -171,6 +171,28 @@ public sealed partial class VoiceProfiles
     private const string TrainingFile = "training.wav";
     private const int SpliceGapMs = 150, SpliceFadeMs = 10;
 
+    internal static void IsolateRecording(string path, int maxMs, Action<float[], int> write, Action<int> progress,
+        CancellationToken cancellation) => ReadClip(ResolveSource(path), input =>
+    {
+        const int rate = DialogueSeparatorModel.SampleRate;
+        var source = Resampled(input, rate);
+        long limit = (long)maxMs * rate / 1000;
+        int total = 0;
+        DialogueSeparatorModel.Separate((buffer, offset, count) =>
+        {
+            int read = source.Read(buffer, offset, count);
+            total += read;
+            if (total > limit) throw new InvalidDataException($"Keep all the recordings together under {SpeakerDetection.MaxMinutes} minutes.");
+            for (int index = offset; index < offset + read; index++) buffer[index] = Normalize(buffer[index]);
+            return read;
+        }, (samples, count) =>
+        {
+            write(samples, count);
+            progress((int)(total * 1000L / rate));
+        }, null, cancellation);
+        return true;
+    });
+
     /// <summary>Decodes a whole recording as 16 kHz mono for speaker detection.</summary>
     internal static float[] ReadRecording(string path, int maxSamples, CancellationToken cancellation) => ReadClip(ResolveSource(path), input =>
     {

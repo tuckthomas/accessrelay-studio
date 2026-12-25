@@ -36,6 +36,13 @@ class GameOwnership(unittest.TestCase):
                 issues = self.scan(relative, contents)
                 self.assertTrue(issues and relative in issues[0], issues)
 
+    def test_rejects_unverified_or_misplaced_dialogue_models(self):
+        for published, folder in [(False, "src/AccessRelayStudio/Audio"), (True, "Assets")]:
+            issues = self.scan(folder + "/DialogueSeparation/mrx.int8.onnx", "different", published)
+            self.assertIn("unexpected MRX model contents", issues[0])
+            for name in ("DialogueSeparation/other.onnx", "mrx.int8.onnx"):
+                self.assertTrue(self.scan(folder + "/" + name, published=published))
+
     def test_allows_only_the_exact_sherpa_package_id(self):
         self.assertFalse(self.scan("tools/desktop/Host.csproj", '<PackageReference Include="org.k2fsa.sherpa.onnx" Version="2.0.4" />'))
         self.assertTrue(self.scan("tools/desktop/Host.csproj", '<Content Include="models/org.k2fsa.sherpa.onnx" />'))

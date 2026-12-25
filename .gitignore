@@ -23,6 +23,7 @@ Run/
 *.cat
 *.gguf
 *.onnx
+!/src/AccessRelayStudio/Audio/DialogueSeparation/mrx.int8.onnx
 *.safetensors
 *.pth
 *.pt

@@ -11,11 +11,12 @@ $repository = Split-Path -Parent $PSScriptRoot
 if ((Test-Path -LiteralPath $Archive) -or [IO.Path]::GetFullPath($Archive).StartsWith("$source\", 'OrdinalIgnoreCase')) {
     throw 'Choose a new archive outside the publish directory.'
 }
-foreach ($item in 'InstalledPacks','GamePacks','Plugins','VoiceProfiles','MarketplaceCache','.studio-update','CaptureModels','TrainingPython','TrainingResults','TrainingData','ControllerProfiles','NeuralVoice','Narration','CudaRuntime',
+foreach ($item in 'InstalledPacks','GamePacks','Plugins','VoiceProfiles','MarketplaceCache','.studio-update','CaptureModels','TrainingPython','TrainingResults','TrainingData','ControllerProfiles','NeuralVoice','DialogueSeparation','Narration','CudaRuntime',
     'RemotePlay\GStreamer','WebCache','Fixtures','Diagnostics','Profiles','Preferences') {
     if (Test-Path -LiteralPath (Join-Path $source $item)) { throw 'Use a fresh publish, without installed add-ons, fixtures or user data.' }
 }
 foreach ($item in 'AccessRelayStudio.exe','AccessRelayUpdater.exe','AccessRelay.VoiceHost.exe','AccessRelayStudio.dll','AccessRelayStudio.Runtime.dll','DesktopUi\index.html',
+    'Assets\DialogueSeparation\mrx.int8.onnx','Assets\DialogueSeparation\MRX.LICENSE.txt','Assets\DialogueSeparation\README.md',
     'WebView2Loader.dll','Microsoft.WindowsAppRuntime.dll','Microsoft.UI.Xaml.dll','coreclr.dll','Mcp\AccessRelayStudio.Mcp.exe') {
     if (!(Test-Path -LiteralPath (Join-Path $source $item) -PathType Leaf)) { throw "Incomplete Windows release. Missing $item." }
 }

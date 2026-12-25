@@ -28,6 +28,15 @@ describe('native desktop bridge', () => {
     receive({ type: 'response', id: sent[0].id, ok: true, result: { saved: true } });
     await expect(first).resolves.toEqual({ saved: true }); await expect(second).resolves.toBe('stopped');
   });
+  it('waits for long dialogue isolation jobs while the voice controls can still cancel', async () => {
+    vi.useFakeTimers();
+    const job = bridge.command('voice.datasetAnalyze', { singleSpeaker: true });
+    vi.advanceTimersByTime(181_000);
+    const cancel = bridge.command('voice.cancel');
+    for (const message of sent) receive({ type: 'response', id: message.id, ok: true, result: null });
+    await expect(job).resolves.toBeNull();
+    await expect(cancel).resolves.toBeNull();
+  });
   it('hands dropped files to the host, and says so when the runtime cannot', async () => {
     const file = new File(['sound'], 'coach.wav'), post = vi.fn();
     await expect(bridge.command('voice.clipDrop', undefined, [file])).rejects.toThrow('Browse files');
