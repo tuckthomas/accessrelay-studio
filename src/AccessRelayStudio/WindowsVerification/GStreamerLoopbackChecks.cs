@@ -151,8 +151,73 @@ internal static class GStreamerLoopbackChecks
         }
     }
 
+    // Probe only the synthetic sender, between RTP packetization and the
+    // loopback peer. Repeatable IDR bars give us an exact pixel oracle.
+    private sealed class Impairment : IDisposable
+    {
+        private readonly BufferProbe _probe;
+        private readonly nint _pad;
+        private readonly uint _id;
+        private int _armed, _index, _dropped, _delays;
+        private long _began;
+
+        internal Impairment(nint server)
+        {
+            var element = gst_bin_get_by_name(server, "faults");
+            _pad = gst_element_get_static_pad(element, "src");
+            gst_object_unref(element);
+            _probe = (_, _, _) =>
+            {
+                int mode = Volatile.Read(ref _armed);
+                if (mode == 0) return 1;
+                int index = Interlocked.Increment(ref _index);
+                if (index == 1) Volatile.Write(ref _began, Stopwatch.GetTimestamp());
+                if (mode == 3 && index <= 4)
+                {
+                    Thread.Sleep(index * 5);
+                    Interlocked.Increment(ref _delays);
+                }
+                if (mode < 3 && index <= mode * 2 - 1) { Interlocked.Increment(ref _dropped); return 0; }
+                return 1;
+            };
+            _id = gst_pad_add_probe(_pad, 1u << 4, _probe, 0, 0);
+            if (_id == 0) throw new IOException("No RTP impairment probe.");
+        }
+
+        internal void Run(GStreamerPeer peer, DecodedStreamCapture capture, byte[] bars, CancellationToken ct)
+        {
+            for (int mode = 1; mode <= 3; mode++)
+            {
+                _index = 0; _began = 0;
+                Volatile.Write(ref _armed, mode);
+                double? recovery = null;
+                int verified = 0;
+                long start = Stopwatch.GetTimestamp();
+                while (Stopwatch.GetElapsedTime(start).TotalSeconds < 1.5)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    peer.CheckTransport(); peer.PullFrame();
+                    if (!capture.TryAcquireLatest(out var frame) || frame == null) continue;
+                    using (frame)
+                    {
+                        if (!frame.Pixels.Span.SequenceEqual(bars)) throw new IOException("Damaged frame reached Vision.");
+                        long at = Volatile.Read(ref _began);
+                        if (at != 0 && frame.CaptureTicks > at && _index > (mode == 3 ? 4 : mode * 2 - 1))
+                        { recovery ??= Stopwatch.GetElapsedTime(at, frame.CaptureTicks).TotalMilliseconds; verified++; }
+                    }
+                }
+                Volatile.Write(ref _armed, 0);
+                var stats = peer.ReadStats(ct);
+                if (verified < 5 || recovery == null || stats.JitterCounters == null) throw new IOException("Missing recovery or jitter counters.");
+                Console.WriteLine($"PASS {new[] { "single", "burst", "delay 5-20ms" }[mode-1]} first verified output {recovery:F2}ms, {verified} intact, max decode gap {stats.MaxDecodeGapMs:F2}ms, {stats.JitterCounters}");
+            }
+            if (_dropped != 4 || _delays != 4) throw new IOException("Fault pattern mismatch.");
+        }
+        public void Dispose() { gst_pad_remove_probe(_pad, _id); gst_object_unref(_pad); GC.KeepAlive(_probe); }
+    }
+
     internal static async Task Run(nint window = 0, int renderSeconds = 1, bool forceCpu = false,
-        string? schedule = null, int watchOnlySeconds = 0, bool main1440p = false, bool preferSoftware = false, string? recordTo = null, bool heavy = false)
+        string? schedule = null, int watchOnlySeconds = 0, bool main1440p = false, bool preferSoftware = false, string? recordTo = null, bool heavy = false, bool impair = false)
     {
         XboxVideoPreferences video = main1440p
             ? new(XboxVideoResolution.P1440, XboxVideoFrameRate.Fps60, XboxVideoDecoder.Hardware)
@@ -162,8 +227,11 @@ internal static class GStreamerLoopbackChecks
         using var client = new GStreamerPeer(window != 0, null, window, forceCpu, video: video);
         client.UseLoopbackOnly();
         (int width, int height) = main1440p ? (2560, 1440) : schedule == null ? (320, 180) : (1920, 1080);
-        var server = gst_parse_launch(LocalPlaybackMedia.Pipeline(schedule != null, main1440p: main1440p, heavy: heavy), out var error);
+        var sender = LocalPlaybackMedia.Pipeline(schedule != null, main1440p: main1440p, heavy: heavy);
+        if (impair) sender = sender.Replace("! application/x-rtp,media=video", "! identity name=faults ! application/x-rtp,media=video");
+        var server = gst_parse_launch(sender, out var error);
         if (server == 0 || error != 0) throw Error(error, "Install the full GStreamer fixture encoder and audio plugins.");
+        using var faults = impair ? new Impairment(server) : null;
         var remote = gst_bin_get_by_name(server, "remote");
         ConcurrentQueue<short> received = new();
         ConcurrentQueue<short> buttons = new();
@@ -210,6 +278,7 @@ internal static class GStreamerLoopbackChecks
                 GStreamerPeer.DescriptionText(g_value_get_boxed(gst_structure_get_value(reply, "answer"))), ct);
             CheckVideoSdp(answer, main1440p ? "98" : "96");
             GStreamerPeer.SetDescription(remote, "set-local-description", 3, answer, ct);
+            if (impair) Console.WriteLine("Loopback feedback: " + XboxFeedback.Describe(answer));
             client.AcceptAnswer(answer, ct);
             var localIce = LocalPlaybackMedia.RequireLoopback(await client.LocalIceAsync(ct));
             foreach (var candidate in localIce)
@@ -266,6 +335,13 @@ internal static class GStreamerLoopbackChecks
             {
                 if (first.Width != width || first.Height != height || !first.Pixels.Span.Slice(0, width*4).ContainsAnyExcept((byte)0))
                     throw new Exception("Decoded H.264 geometry or pixels are invalid.");
+                if (faults != null)
+                {
+                    var bars = first.Pixels.ToArray();
+                    first.Dispose();
+                    faults.Run(client, capture, bars, ct);
+                    return;
+                }
             }
             var captureStats = client.ReadStats(ct);
             if (captureStats.ColorConversion is null || (forceCpu && captureStats.ColorConversion != "CPU"))

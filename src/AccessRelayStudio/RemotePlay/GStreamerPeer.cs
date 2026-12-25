@@ -9,7 +9,7 @@ using static AccessRelayStudio.RemotePlay.GStreamerNative;
 
 namespace AccessRelayStudio.RemotePlay;
 
-internal sealed partial class GStreamerPeer : IDecodedVideoTrack, IXboxInputChannel
+internal sealed partial class GStreamerPeer : IDecodedVideoTrack, IXboxInputChannel, ICompressedVideoSource
 {
     private XboxTitleInfo? _title;
     internal XboxTitleInfo? Title => Volatile.Read(ref _title);
@@ -28,6 +28,8 @@ internal sealed partial class GStreamerPeer : IDecodedVideoTrack, IXboxInputChan
     private readonly XboxVideoPreferences _video;
     private readonly QueueHandler _inputDrained;
     private nuint _drainHandler;
+    public void RecordVisionTiming(long decoded, long decision, double readbackMs) =>
+        _stats.Clock.Stages.Vision(decoded, decision, readbackMs);
     public StreamFrameTiming? TimingAt(long receipt) => _stats.Clock.TimingAt(receipt);
     private readonly MessageHandler _beforeDecode, _afterDecode;
     private readonly MessageHandler? _audioTiming;
@@ -39,7 +41,18 @@ internal sealed partial class GStreamerPeer : IDecodedVideoTrack, IXboxInputChan
     private Action<DecodedBgraFrame>? _frame;
     private TryPublishTexture? _texture;
     private bool? _classified;
-    private IStreamRecorder? _recorder;
+    private IStreamRecorder? _recorder, _diagnostics;
+    ICompressedVideoSource IDecodedVideoTrack.Compressed => this;
+    public void AttachDiagnostics(IStreamRecorder recorder)
+    {
+        lock (_gate)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            if (_diagnostics is { IsFinished: false }) throw new InvalidOperationException("Shot recording is active.");
+            Volatile.Write(ref _diagnostics, recorder);
+        }
+    }
+    public void DetachDiagnostics(IStreamRecorder recorder) => Interlocked.CompareExchange(ref _diagnostics, null, recorder);
     private Action? _ended;
     private XboxStreamControllerOutput? _writer;
     private OutputLease? _output;
@@ -89,7 +102,7 @@ internal sealed partial class GStreamerPeer : IDecodedVideoTrack, IXboxInputChan
         return $"webrtcbin name=peer bundle-policy=max-bundle latency={(int)video.StreamBuffer} " +
             // Loss recovery needs complete pictures at the depayloader, before the parser.
             "rtph264depay name=videoInput request-keyframe=true wait-for-keyframe=true ! video/x-h264,alignment=au ! " +
-            GStreamerH264Headers.Parser(reserveSlot) +
+            GStreamerH264Headers.Parser(reserveSlot || Environment.GetEnvironmentVariable("ACCESSRELAY_STREAM_EXPERIMENTS") == "1") +
             "identity name=beforedecode ! decodebin name=videoDecode ! identity name=afterdecode ! tee name=video " +
             "video. ! queue leaky=downstream max-size-buffers=1 ! valve name=observation drop=true drop-mode=forward-sticky-events ! " +
             $"{conversion} ! {caps} ! appsink name=frames max-buffers=1 drop=true sync=false async=false " +
@@ -190,6 +203,7 @@ internal sealed partial class GStreamerPeer : IDecodedVideoTrack, IXboxInputChan
             _stats.FrameAt(XboxStatsCollector.PresentationTimestamp(buffer), false, arrived);
             // Copy the picture before the local decoder setting below edits its header.
             Volatile.Read(ref _recorder)?.Offer(buffer, arrived, _before);
+            Volatile.Read(ref _diagnostics)?.Offer(buffer, arrived, _before);
             _headers.Observe(_before, buffer, reserveSlot && IsDirectXDecoder(Volatile.Read(ref _decoderName)));
         };
         _afterDecode = (_, buffer, _) => { _stats.Frame(buffer, true, _headers.Reserved); timing?.Video(buffer); };
@@ -261,9 +275,12 @@ internal sealed partial class GStreamerPeer : IDecodedVideoTrack, IXboxInputChan
             _colorRoutes = gst_bin_get_by_name(_pipeline, "colorRoutes");
             _decodedAudio = gst_bin_get_by_name(_pipeline, "decodedAudio");
             _volume = gst_bin_get_by_name(_pipeline, "playerVolume");
-            if (timing != null)
             {
-                _audioTiming = (_, buffer, _) => { timing.Audio(buffer); CheckTestAudio(buffer); };
+                _audioTiming = (_, buffer, _) =>
+                {
+                    _stats.Clock.Stages.Audio(XboxStatsCollector.PresentationTimestamp(buffer));
+                    if (timing != null) { timing.Audio(buffer); CheckTestAudio(buffer); }
+                };
                 _audioHandler = g_signal_connect_data(_decodedAudio, "handoff", _audioTiming, 0, 0, 0);
                 gst_util_set_object_arg(_decodedAudio, "signal-handoffs", "true");
             }
@@ -340,7 +357,10 @@ internal sealed partial class GStreamerPeer : IDecodedVideoTrack, IXboxInputChan
     }
 
     internal void AcceptAnswer(string answer, CancellationToken ct)
-        => SetDescription(_peer, "set-remote-description", 3, answer, ct);
+        {
+        SetDescription(_peer, "set-remote-description", 3, answer, ct);
+        _trace?.Invoke("Negotiated video feedback: " + XboxFeedback.Describe(answer));
+    }
 
     internal static void SetDescription(nint peer, string signal, int type, string answer, CancellationToken ct)
     {
@@ -487,11 +507,12 @@ internal sealed partial class GStreamerPeer : IDecodedVideoTrack, IXboxInputChan
         long last = _stats.LastDecodedAt;
         if (last > _lastKeyframeRequest) _recoveryRequests = 0;
         if (_recoveryRequests >= 2 || Stopwatch.GetElapsedTime(_lastKeyframeRequest).TotalSeconds < 1 ||
-            (last != 0 && Stopwatch.GetElapsedTime(last).TotalMilliseconds < 200)) return;
+            !RecoveryDue(last)) return;
         _recoveryRequests++;
         try
         {
             RequestKeyframe();
+            _stats.RequestedRecovery();
             _trace?.Invoke("Requested a fresh Xbox keyframe after a video gap.");
         }
         catch (IOException) { /* A failed recovery request must not end a working session. */ }
@@ -500,7 +521,9 @@ internal sealed partial class GStreamerPeer : IDecodedVideoTrack, IXboxInputChan
     // A recording can only begin on a complete picture. The console otherwise sends one rarely.
     private void RequestRecordingStart()
     {
-        if (Volatile.Read(ref _recorder)?.TakeKeyframeRequest() != true) return;
+        if (Stopwatch.GetElapsedTime(_lastKeyframeRequest).TotalSeconds < 1) return;
+        if (Volatile.Read(ref _recorder)?.TakeKeyframeRequest() != true &&
+            Volatile.Read(ref _diagnostics)?.TakeKeyframeRequest() != true) return;
         try { RequestKeyframe(); }
         catch (IOException) { /* The recorder asks again. */ }
     }
@@ -678,8 +701,19 @@ internal sealed partial class GStreamerPeer : IDecodedVideoTrack, IXboxInputChan
         }
     }
     internal bool HasControllerOutput { get { lock (_gate) return _output is not null && _writer?.IsAvailable == true; } }
-    private sealed class OutputLease(GStreamerPeer owner) : IControllerOutput
+    private sealed class OutputLease(GStreamerPeer owner) : IControllerOutput, ISampledStreamOutput
     {
+        public bool TryWriteSampled(ControllerState state, long sample)
+        {
+            lock (owner._gate)
+            {
+                if (owner._output != this) return false;
+                if (owner._guideDown) return true;
+                if (!owner._writer!.TryWrite(state)) return false;
+                owner._stats.Clock.Stages.Input(sample);
+                return true;
+            }
+        }
         public bool UsesVirtualDevice => false;
         public string Status => IsAvailable ? "Direct Xbox controller connected." : "Direct Xbox controller disconnected.";
         public bool IsAvailable { get { lock (owner._gate) return owner._output == this && owner._writer?.IsAvailable == true; } }
@@ -727,7 +761,7 @@ internal sealed partial class GStreamerPeer : IDecodedVideoTrack, IXboxInputChan
     }
 
     private DirectStreamMetrics? _latest;
-    public DirectStreamMetrics? LatestTelemetry => Volatile.Read(ref _latest);
+    public DirectStreamMetrics? LatestTelemetry => _stats.WithFreeze(Volatile.Read(ref _latest));
     internal XboxStatsCollector.VideoInterval TakeVideoInterval() => _stats.TakeVideoInterval();
     private readonly GStreamerH264Headers _headers = new();
     internal string DecoderSequence => _headers.Description +
@@ -757,9 +791,16 @@ internal sealed partial class GStreamerPeer : IDecodedVideoTrack, IXboxInputChan
             Get(_colorRoutes, "current-path", out int path, 0);
             conversion = path < 0 ? null : _gpuColorRoute && path == 0 ? "D3D12 GPU" : "CPU";
         }
-        var stats = WithPromise("get-stats", 0, _stats.Sample, ct) with { VideoDecoder = Volatile.Read(ref _decoderName),
+        var stats = WithPromise("get-stats", 0, _stats.Sample, ct) with { JitterCounters = _stats.Clock.VideoJitter(), VideoDecoder = Volatile.Read(ref _decoderName),
             VideoCodec = _headers.VideoCodec, VideoMemory = videoMemory, ColorConversion = conversion,
             ControllerStateChanges = _writer?.StateChanges ?? 0 };
+        int? advised = _advisor.Observe(stats.JitterCounters, stats.JitterMs, stats.RttMs, stats.PacketLossPercent, (int)_video.StreamBuffer);
+        foreach (var gap in stats.GapsMs)
+        {
+            string evidence = stats.RecentLost > 0 || stats.RecentLate > 0 ? "loss/late observed" :
+                stats.RecentLost == 0 && stats.RecentLate == 0 ? "no loss/late observed" : "unknown";
+            _trace?.Invoke($"Decode gap {gap:F2} ms, same-sample RTP: {evidence}, repaired={stats.RecentRepaired}, recovery requests={stats.RecoveryRequests}, suggested buffer ms={advised}.");
+        }
         var (rendered, dropped) = Presentation();
         if (rendered.HasValue) stats = stats with { RenderedFrames = rendered, RenderDroppedFrames = dropped };
         GetPointer(_decodedAudio, "stats", out nint audio, 0);
@@ -910,6 +951,7 @@ internal sealed partial class GStreamerPeer : IDecodedVideoTrack, IXboxInputChan
             ended = _ended; _frame = null; _ended = null; _texture = null;
         }
         ended?.Invoke();
+        Interlocked.Exchange(ref _diagnostics, null)?.SourceEnded("The Xbox connection ended.");
         Interlocked.Exchange(ref _recorder, null)?.SourceEnded("The Xbox connection ended.");
         if (_pipeline != 0) gst_element_set_state(_pipeline, 1);
         if (_windowHandler is not null && _bus != 0) gst_bus_set_sync_handler(_bus, null, 0, 0);

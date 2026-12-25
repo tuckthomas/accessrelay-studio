@@ -10,6 +10,9 @@ internal sealed class DecodedStreamCapture : IVisionFrameSource
     private readonly IDisposable _subscription;
     private readonly IDecodedVideoTrack _track;
     internal AccessRelayStudio.Core.DirectStreamMetrics? LatestTelemetry => _track.LatestTelemetry;
+    internal ICompressedVideoSource? Compressed => _track.Compressed;
+    internal void RecordVisionTiming(long decoded, long decision, double readbackMs) =>
+        _track.RecordVisionTiming(decoded, decision, readbackMs);
     internal StreamFrameTiming? TimingAt(long receipt) => _track.TimingAt(receipt);
     private bool _running = true;
     private bool _disposed;
@@ -67,6 +70,7 @@ internal sealed class DecodedStreamCapture : IVisionFrameSource
         }
         catch (Exception ex) when (D3D11ClassifiedSurface.Unavailable(ex))
         {
+            RemotePlay.XboxObservationConversion.InvalidateCache();
             Trace.TraceWarning("GPU classification unavailable, using full pixels: {0}", ex.GetType().Name);
             _scan = null;
             return false;

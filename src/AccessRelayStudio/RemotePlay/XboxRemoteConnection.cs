@@ -465,6 +465,8 @@ internal sealed class XboxRemoteConnection : IXboxPlayback
                 if (sampleDue)
                 {
                     var stats = peer.ReadStats(ct);
+                    if (stats.Path?.Stages is { } stages && BenchmarkTrace.Enabled)
+                        BenchmarkTrace.Record("xbox.local-stages", stages);
                     if (timing != null) BenchmarkTrace.Record("xbox.cadence", timing.Sample());
                     Volatile.Write(ref _stats, stats); sample = Stopwatch.GetTimestamp();
                     if (media.Stalled(stats))
@@ -485,6 +487,7 @@ internal sealed class XboxRemoteConnection : IXboxPlayback
                     {
                         static string Value(double? n) => n?.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture) ?? "unavailable";
                         var video = peer.TakeVideoInterval();
+                        if (stats.Path?.Stages is { } stageSample) Trace($"Local stage sample (ms, empty = unavailable): {stageSample}");
                         Trace($"Decoder buffering: {peer.DecoderSequence}, {video.Buffering}.");
                         if (stats.Path is { } path)
                             Trace($"Local timing: {path.Frames} frames, marker to decode {Value(path.MarkerToDecodeMs)} ms, " +
@@ -503,6 +506,7 @@ internal sealed class XboxRemoteConnection : IXboxPlayback
                             $"loss {Value(video.LossPercent)}% ({video.Lost?.ToString() ?? "unknown"} packets), " +
                             $"{video.Late?.ToString() ?? "unknown"} late, {video.Repaired?.ToString() ?? "unknown"} resent in time, " +
                             $"video {Value(video.Mbps)} Mbps, longest decode gap {Value(video.MaxGapMs)} ms, " +
+                            $"{stats.JitterCounters?.ToString() ?? "rtpjitterbuffer unavailable"}, " +
                             $"renderer {Value(renderFps)} FPS, {overruns} display queue overruns, " +
                             $"{XboxPresentationStats.Read(peer.SwapChain)}, {stats.RenderedFrames?.ToString() ?? "unknown"} frames rendered, " +
                             $"{stats.VoicePacketsSent?.ToString() ?? "no"} voice packets sent, " +

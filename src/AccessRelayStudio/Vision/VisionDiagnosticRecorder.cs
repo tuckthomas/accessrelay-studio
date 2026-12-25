@@ -34,6 +34,7 @@ internal abstract class DiagnosticRecording : IDisposable
         public VisionSceneView? Scene { get; init; }
         public string? File { get; set; }
         public string ImageStatus { get; set; } = "pending";
+        public long? SourcePtsNs { get; init; }
         public double CopyMs { get; set; }
         public double QueueMs { get; set; }
         public double WriteMs { get; set; }
@@ -78,7 +79,7 @@ internal abstract class DiagnosticRecording : IDisposable
     {
         Record(frame, new FrameEntry(frame.Sequence, frame.CaptureTicks, frame.CompositorTicks, frame.SourceGeneration,
             frame.Width, frame.Height, frame.Stride, completedTicks, processingMs, signal, physical,
-            requested, output, receipt, fresh, submitted, accepted, pipeline) { LastAttempt = attempt, StreamTelemetry = streamTelemetry, Scene = scene });
+            requested, output, receipt, fresh, submitted, accepted, pipeline) { SourcePtsNs = frame.SourcePtsNs, LastAttempt = attempt, StreamTelemetry = streamTelemetry, Scene = scene });
     }
     protected abstract void Record(CapturedVisionFrame frame, FrameEntry entry);
 }

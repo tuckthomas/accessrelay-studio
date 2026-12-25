@@ -533,6 +533,15 @@ internal static class InputSchedulingVerification
         direct.Add(sample with { CaptureTimestamp = 2050, PacketLossPercent = 0.2 });
         Check(direct.Assess(2050, 2100, 12, true) is { State: "degraded", CanAdapt: false },
             "Minor packet loss did not enter degraded mode with adaptation paused.");
+        var stalled = new StreamTelemetryWindow(1000);
+        stalled.Add(sample);
+        stalled.Add(sample with { CaptureTimestamp = 2000, MaxDecodeGapMs = 100 });
+        Check(stalled.Assess(2000, 2000, 12, true) is { State: "unstable", CanAdapt: false }, "A freeze allowed tuning.");
+        stalled.Add(sample with { CaptureTimestamp = 4000 });
+        stalled.Add(sample with { CaptureTimestamp = 5000 });
+        Check(stalled.Assess(5000, 5000, 12, true).CanAdapt, "Stable playback failed to recover.");
+        stalled.Add(sample with { CaptureTimestamp = 6000, RecoveryRequests = 1 });
+        Check(!stalled.Assess(6000, 6000, 12, true).CanAdapt, "A recovery request allowed tuning.");
         var degraded = Paddle();
         degraded.ObserveStreamTelemetry(sample with { CaptureTimestamp = 20, PacketLossPercent = 0.2 });
         degraded.ObserveStreamTelemetry(sample with { CaptureTimestamp = 80, PacketLossPercent = 0.2 });

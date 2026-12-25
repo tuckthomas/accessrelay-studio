@@ -47,7 +47,8 @@ internal sealed class StreamDelayTracker(long frequency)
         bool gap = _last > 0 && now - _last > frequency * 3;
         _last = now;
         if (gap) { _video.Break(); _decoder.Break(); _input.Break(); }
-        if (sample.Path is not { } path || sample.Fps is not (>= 50 and <= 70)
+        if (sample.MaxDecodeGapMs >= 100 || sample.RecoveryRequests > 0 ||
+            sample.RecentLost > sample.RecentRepaired.GetValueOrDefault() || sample.Path is not { } path || sample.Fps is not (>= 50 and <= 70)
             || sample.PacketLossPercent is not 0 || sample.JitterMs is not (>= 0 and <= 4))
         {
             _video.Break(); _decoder.Break(); _input.Break();

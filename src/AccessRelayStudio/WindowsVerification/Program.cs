@@ -2,6 +2,12 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using AccessRelayStudio.Vision;
 
+if (args is ["--xbox-recording-overhead"]) { XboxDecoderBenchmark.RecordingOverhead(); return; }
+if (args is ["--xbox-loss-recovery"])
+{
+    await GStreamerLoopbackChecks.Run(impair: true);
+    return;
+}
 if (args is ["--narration-silent-output"])
 {
     NarrationChecks.SilentPlayback().GetAwaiter().GetResult();

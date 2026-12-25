@@ -12,8 +12,10 @@ namespace AccessRelayStudio.RemotePlay;
 internal sealed class XboxFrameClock : IDisposable
 {
     private readonly record struct Marker(uint Source, uint Time, ushort Sequence);
+    internal StreamStages Stages { get; } = new();
+    private readonly Dictionary<(uint Source, uint Time), long> _first = [];
     private readonly Dictionary<Marker, long> _arrivals = [];
-    private readonly Dictionary<long, (long Arrival, long Exit)> _departures = [];
+    private readonly Dictionary<long, (long Arrival, long Exit, long First)> _departures = [];
     private readonly StreamFrameTiming[] _ring = new StreamFrameTiming[240];
     private readonly double[] _decode = new double[180], _buffer = new double[180],
         _pre = new double[180], _total = new double[180], _drain = new double[512];
@@ -21,6 +23,12 @@ internal sealed class XboxFrameClock : IDisposable
     private long _queued;
     private readonly BufferProbe _probe;
     private readonly List<(nint Pad, uint Id)> _pads = [];
+    private readonly Dictionary<nint, nint> _elements = [];
+    private nint _videoPad;
+    internal JitterCounters? VideoJitter()
+    {
+        lock (_pads) return JitterCounters.Read(_elements.GetValueOrDefault(Volatile.Read(ref _videoPad)));
+    }
     private readonly object _gate = new();
     internal volatile int Payload = 96;
     internal XboxFrameClock() => _probe = Probe;
@@ -33,7 +41,11 @@ internal sealed class XboxFrameClock : IDisposable
             if (pad == 0) continue;
             uint id = gst_pad_add_probe(pad, 1u << 4, _probe, name == "sink" ? 0 : 1, 0);
             if (id == 0) gst_object_unref(pad);
-            else lock (_pads) _pads.Add((pad, id));
+            else lock (_pads)
+            {
+                _pads.Add((pad, id));
+                if (name == "sink") _elements[pad] = gst_object_ref(element);
+            }
         }
     }
 
@@ -43,9 +55,20 @@ internal sealed class XboxFrameClock : IDisposable
         nint buffer = gst_pad_probe_info_get_buffer(info);
         Span<byte> header = stackalloc byte[12];
         if (buffer == 0 || gst_buffer_extract(buffer, 0, ref header[0], 12) != 12 ||
-            (header[0] >> 6) != 2 || header[1] != (128 | Payload)) return ok;
+            (header[0] >> 6) != 2 || (header[1] & 127) != Payload) return ok;
+        if (outgoing == 0 && _videoPad != pad) Volatile.Write(ref _videoPad, pad);
         long at = Stopwatch.GetTimestamp();
-        MarkerAt(BinaryPrimitives.ReadUInt32BigEndian(header[8..]), BinaryPrimitives.ReadUInt32BigEndian(header[4..]),
+        uint source = BinaryPrimitives.ReadUInt32BigEndian(header[8..]), time = BinaryPrimitives.ReadUInt32BigEndian(header[4..]);
+        if (outgoing == 0)
+        {
+            lock (_gate)
+            {
+                if (_first.Count >= 256) _first.Clear();
+                _first.TryAdd((source, time), at);
+            }
+        }
+        if ((header[1] & 128) == 0) return ok;
+        MarkerAt(source, time,
             BinaryPrimitives.ReadUInt16BigEndian(header[2..]), at, outgoing == 0 ? null : XboxStatsCollector.PresentationTimestamp(buffer));
         return ok;
     }
@@ -64,7 +87,8 @@ internal sealed class XboxFrameClock : IDisposable
                      now - arrival < Stopwatch.Frequency)
             {
                 if (_departures.Count >= 128) _departures.Clear();
-                if (!_departures.TryAdd(pts, (arrival, now))) _departures[pts] = default;
+                _first.Remove((source, time), out long first);
+                if (!_departures.TryAdd(pts, (arrival, now, first))) _departures[pts] = default;
             }
         }
     }
@@ -83,7 +107,10 @@ internal sealed class XboxFrameClock : IDisposable
                 _total[index] = Ms(packet.Arrival, output);
                 _pre[index] = Ms(packet.Exit, input);
                 _buffer[index] = Ms(packet.Arrival, packet.Exit);
-                frame = new(packet.Arrival, packet.Exit, input, output);
+                long? first = packet.First > 0 && packet.First <= packet.Arrival &&
+                    input - packet.First < Stopwatch.Frequency ? packet.First : null;
+                if (first.HasValue) Stages.Assembly(first.Value, input);
+                frame = new(packet.Arrival, packet.Exit, input, output) { FirstPacketTicks = first };
             }
             _ring[_position] = frame;
             _position = (_position + 1) % _ring.Length;
@@ -125,7 +152,7 @@ internal sealed class XboxFrameClock : IDisposable
         {
             bool paired = _matched > 0 && _matched >= .8 * _frames;
             var sample = new StreamPathSample(_frames, paired ? Median(_total, _matched) : null,
-                Median(_buffer, _matched), Median(_pre, _matched), Median(_decode, _frames), _drains, Median(_drain, _drains));
+                Median(_buffer, _matched), Median(_pre, _matched), Median(_decode, _frames), _drains, Median(_drain, _drains)) { Stages = Stages.Take() };
             _frames = _matched = _drains = 0;
             return sample;
         }
@@ -141,6 +168,8 @@ internal sealed class XboxFrameClock : IDisposable
                 gst_object_unref(pad);
             }
             _pads.Clear();
+            foreach (var element in _elements.Values) gst_object_unref(element);
+            _elements.Clear();
         }
     }
 }

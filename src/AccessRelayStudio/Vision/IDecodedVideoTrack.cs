@@ -1,4 +1,12 @@
+using AccessRelayStudio.RemotePlay;
+
 namespace AccessRelayStudio.Vision;
+
+internal interface ICompressedVideoSource
+{
+    void AttachDiagnostics(IStreamRecorder recorder);
+    void DetachDiagnostics(IStreamRecorder recorder);
+}
 
 /// <summary>The decoder owns the mapped BGRA memory until the synchronous callback returns.</summary>
 internal readonly record struct DecodedBgraFrame(nint Pixels, int ByteLength, int RowPitch, int Width, int Height, long? DecoderReceiptTicks = null, long? SourcePtsNs = null);
@@ -8,8 +16,10 @@ internal delegate bool TryPublishTexture(nint buffer, int width, int height, lon
 
 internal interface IDecodedVideoTrack
 {
+    ICompressedVideoSource? Compressed => null;
     // An observation owns only its subscription. A new connection supplies a new track.
     AccessRelayStudio.Core.DirectStreamMetrics? LatestTelemetry => null;
+    void RecordVisionTiming(long decoded, long decision, double readbackMs) { }
     StreamFrameTiming? TimingAt(long receipt) => null;
     IDisposable Subscribe(Action<DecodedBgraFrame> onFrame, Action onEnded);
     IDisposable SubscribeTextures(Action<DecodedBgraFrame> onFrame, Action onEnded, TryPublishTexture onTexture)

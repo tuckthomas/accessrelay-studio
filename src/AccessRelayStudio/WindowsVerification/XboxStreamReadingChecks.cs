@@ -22,6 +22,20 @@ internal static class XboxStreamReadingChecks
             stats.TakeVideoInterval().Mbps != 24)
             throw new Exception("Invalid byte deltas leaked into the next bitrate reading.");
 
+        var gaps = new XboxStatsCollector();
+        long now = Stopwatch.GetTimestamp();
+        gaps.FrameAt(123, true, now - second / 8);
+        gaps.FrameAt(124, true, now);
+        Check(gaps.WithFreeze(new(now - second, null, null, 0, 4, 60, 0, 0, 0, 0, 1920, 1080)) is
+            { MaxDecodeGapMs: 125, CaptureTimestamp: var at } && at == now, "Freeze notification missed the first recovered frame.");
+        Check(gaps.ReadGaps(now) is { Max: 125, Gaps: [125] } && gaps.ReadGaps(now).Max == null &&
+            gaps.TakeVideoInterval().MaxGapMs >= 125, "Second and ten-second gap windows interfered.");
+        string feedback = XboxFeedback.Describe("m=video 9 UDP/TLS/RTP/SAVPF 98 99\r\na=rtpmap:98 H264/90000\r\na=rtcp-fb:98 nack pli\r\na=rtpmap:99 rtx/90000\r\na=fmtp:99 apt=98\r\na=ssrc-group:FID 7 9\r\nm=audio 9 RTP/AVP 111\r\na=rtcp-fb:* nack");
+        Check(feedback.Contains("nack=False pli=True") && feedback.Contains("rtx=True FID=True"), "PLI was mistaken for NACK or RTX binding lost.");
+        var advisor = new BufferAdvisor();
+        Check(advisor.Observe(new(1,0,1,0,0), 1, 4, 1, 25) == null &&
+            advisor.Observe(new(2,0,2,0,0), 1, 4, 1, 25) == null &&
+            advisor.Observe(new(3,0,3,1,0), 1, 4, 1, 25) == 40, "Buffer growth lacked evidence of repair.");
         CheckRecovery();
         CheckSessionSummary();
         CheckVideoChoices();

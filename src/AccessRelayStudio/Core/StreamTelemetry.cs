@@ -102,12 +102,16 @@ internal sealed class StreamTelemetryWindow(long frequency)
             ? Math.Max(budgetMs, 2000 / nominalFps.Value) : Math.Max(12, budgetMs);
         bool severeLoss = samples.Any(r => r.Loss >= 1.0);
         bool minorLoss = !severeLoss && samples.Any(r => r.Loss > 0);
+        if (samples.Any(r => r.Direct?.MaxDecodeGapMs >= 100))
+            return Result("unstable", "Video decoding paused for at least 100 ms. Automatic tuning is paused.", false, uncertainty);
+        if (samples.Any(r => r.Direct is { } d && (d.RecoveryRequests > 0 || d.RecentLost > d.RecentRepaired.GetValueOrDefault())))
+            minorLoss = true;
         bool unstable = gap || uncertainty > budgetMs || severeLoss || samples.Any(r => r.Decode > DecodeLimit(r)
             || r.Fps < Math.Max(25, nominalFps.GetValueOrDefault() * .8));
         if (unstable) return Result("unstable", "Stream statistics exceeded the timing budget. Automatic tuning is paused.", false, uncertainty);
         if (samples.Any(r => !r.Jitter.HasValue || !r.Decode.HasValue || !r.Fps.HasValue))
             return Result("unavailable", "Waiting for jitter, decoder time and frame rate. Automatic tuning is paused.", false, uncertainty);
-        if (minorLoss) return Result("degraded", "Minor packet loss detected. Automatic tuning is paused.", false, uncertainty);
+        if (minorLoss) return Result("degraded", "Packet loss or video recovery detected. Automatic tuning is paused.", false, uncertainty);
         return recent.Length < 2 ? Result("warmingUp", "Confirming stream statistics before automatic tuning.", false, uncertainty)
             : Result("stable", "Stream statistics are stable.", true, uncertainty);
     }

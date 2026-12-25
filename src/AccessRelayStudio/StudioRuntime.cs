@@ -1176,14 +1176,14 @@ internal sealed class StudioRuntime : IDisposable, IAsyncDisposable
         var trace = _visionTrainingTrace;
         if (trace is null || sampleTicks < _visionTrainingTraceAttachedAt)
         {
-            bool sent = WriteOutputLocked(state);
+            bool sent = WriteOutputLocked(state, kind == VisionTrainingTraceKind.Poll && input.IsConnected ? sampleTicks : 0);
             RecordGameInputLocked(state, sampleTicks, input, sent);
             return sent;
         }
         bool outputAvailable = _output?.IsAvailable == true;
         long before = Stopwatch.GetTimestamp();
         bool accepted = false;
-        try { accepted = WriteOutputLocked(state); return accepted; }
+        try { accepted = WriteOutputLocked(state, kind == VisionTrainingTraceKind.Poll && input.IsConnected ? sampleTicks : 0); return accepted; }
         finally
         {
             long after = Stopwatch.GetTimestamp();
@@ -1197,11 +1197,11 @@ internal sealed class StudioRuntime : IDisposable, IAsyncDisposable
     private void RecordGameInputLocked(ControllerState state, long sampleTicks, ControllerSample input, bool accepted) =>
         _gameInputLog?.Record(new(sampleTicks, Stopwatch.GetTimestamp(), input.State, state, input.HeldPaddles, input.IsConnected, accepted));
 
-    private bool WriteOutputLocked(ControllerState state)
+    private bool WriteOutputLocked(ControllerState state, long physicalSample = 0)
     {
         // This is the sole report-writing path for polling and deadline wakes alike.
         if (_output is null) return false;
-        if (_output.TryWrite(state)) { _vision.RecordOutputSubmitted(state, Stopwatch.GetTimestamp()); return true; }
+        if (physicalSample > 0 && _output is ISampledStreamOutput sampled ? sampled.TryWriteSampled(state, physicalSample) : _output.TryWrite(state)) { _vision.RecordOutputSubmitted(state, Stopwatch.GetTimestamp()); return true; }
         DisconnectOutput(_output.Status);
         return false;
     }

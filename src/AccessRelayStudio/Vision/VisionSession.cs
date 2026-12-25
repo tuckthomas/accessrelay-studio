@@ -64,7 +64,35 @@ internal sealed class VisionSession : IDisposable
     private bool _trainingInhibited, _stopping;
     private string? _modelHash;
     private VisionDiagnosticEvent[] _lastModelEvents = [];
+    // Drain before releasing capture resources, even during cancellation.
+    private sealed class PreviewDrain(Func<Task> current) : IDisposable
+    {
+        public void Dispose() => current().GetAwaiter().GetResult();
+    }
     private VisionPreview? _preview;
+    private ICompressedVideoSource? _compressedSource;
+    private void MaterializePreview(CapturedVisionFrame frame, VisionRegionObservation? regions, VisionSignalObservation? signal,
+        CancellationToken cancellation)
+    {
+        using (frame)
+        {
+            if (cancellation.IsCancellationRequested) return;
+            var copy = ArrayPool<byte>.Shared.Rent(checked(frame.Stride * frame.Height));
+            try
+            {
+                frame.Pixels.Span.CopyTo(copy);
+                lock (_gate)
+                {
+                    if (!_previewEnabled || cancellation.IsCancellationRequested) return;
+                    _preview?.Dispose();
+                    _preview = new(copy, frame.Width, frame.Height, frame.Stride, frame.Sequence, frame.CaptureTicks, regions, signal);
+                    copy = null!;
+                }
+            }
+            catch (Exception ex) { Trace.TraceWarning("Preview skipped: {0}", ex.GetType().Name); }
+            finally { if (copy != null) ArrayPool<byte>.Shared.Return(copy); }
+        }
+    }
     private bool _previewEnabled;
     private VisionSessionStatus _status = new(false, false, false, "Observation is off.", 0, 0, 0, 0, 0);
     private readonly FrameMetric[] _metrics = new FrameMetric[2048];
@@ -267,13 +295,16 @@ internal sealed class VisionSession : IDisposable
         VisionAcquisitionWorker? acquisition = predictor is null && !loadModel && regionTracker is not null
             && settings.TrainingCapture.EvidenceMode == VisionEvidenceMode.Automatic ? new(regionTracker, cancellation) : null;
         bool modelLoadFailed = false;
-        Task telemetryWorker = Task.CompletedTask;
+        Task telemetryWorker = Task.CompletedTask, previewTask = Task.CompletedTask;
         VisionPoseWorker? poses = null;
         VisionSceneView? lastScene = null;
         using var telemetryStop = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
         try
         {
             using var capture = openSource();
+            lock (_gate) _compressedSource = Environment.GetEnvironmentVariable("ACCESSRELAY_STREAM_EXPERIMENTS") == "1"
+                ? (capture as DecodedStreamCapture)?.Compressed : null;
+            using var previewDrain = new PreviewDrain(() => previewTask);
             var posePredictor = predictor as IVisionPosePredictor;
             var resolvedPoseModels = posePredictor?.PoseModels ?? poseModels;
             // Leave the model unloaded when detection starts off. A live
@@ -564,6 +595,8 @@ internal sealed class VisionSession : IDisposable
                         }
                         else if (regions is { Valid: false }) model?.ResetTracking();
                         long completed = Stopwatch.GetTimestamp();
+                        if (capture is DecodedStreamCapture measured)
+                            measured.RecordVisionTiming(frame.CaptureTicks, hasDecision ? completed : 0, frame.OptionalReadbackMs);
                         double processingMs = Stopwatch.GetElapsedTime(started, completed).TotalMilliseconds;
                         lock (_gate) diagnostic = _diagnosticRecorder;
                         // Live inference above always reads the original capture. Do no diagnostic
@@ -590,22 +623,6 @@ internal sealed class VisionSession : IDisposable
                         foreach (var pendingCrop in cropRequests)
                             if (!pendingCrop.Completion.Task.IsCompleted)
                                 pendingCrop.Completion.TrySetResult(SliceCrop(frame, pendingCrop.Crop));
-                        if (buildPreview)
-                        {
-                            // GPU readback can wait on the driver. Never hold the
-                            // UI/Stop state lock while materializing CPU pixels.
-                            var copy = ArrayPool<byte>.Shared.Rent(checked(frame.Stride * frame.Height));
-                            VisionPreview? nextPreview = null;
-                            try { frame.Pixels.Span.CopyTo(copy); nextPreview = new(copy, frame.Width, frame.Height, frame.Stride, frame.Sequence, frame.CaptureTicks, regions, _signal); }
-                            catch { ArrayPool<byte>.Shared.Return(copy); throw; }
-                            lock (_gate)
-                            {
-                                if (_previewEnabled && !cancellation.IsCancellationRequested)
-                                { _preview?.Dispose(); _preview = nextPreview; }
-                                else nextPreview.Dispose();
-                            }
-                            previewAt = completed;
-                        }
                         lock (_gate)
                         {
                             _metrics[_metricIndex] = new(frame.Sequence, frame.CaptureTicks, completed, processingMs,
@@ -643,6 +660,13 @@ internal sealed class VisionSession : IDisposable
                                 { QueueAttemptDiagnostics(completed, "Maximum attempt duration reached."); _attemptNeedsNeutral = true; }
                             }
                         }
+                        if (buildPreview && previewTask.IsCompleted)
+                        {
+                            previewAt = completed;
+                            var lease = frame.Transfer();
+                            var signalForPreview = _signal;
+                            previewTask = Task.Run(() => MaterializePreview(lease, regions, signalForPreview, cancellation));
+                        }
                     }
                 }
                 else if (!source.IsRunning)
@@ -661,7 +685,7 @@ internal sealed class VisionSession : IDisposable
             telemetryWorker.GetAwaiter().GetResult();
             QueueAttemptDiagnostics(Stopwatch.GetTimestamp(), "Observation ended.");
             StopDiagnosticRecording();
-            lock (_gate) _stopping = true;
+            lock (_gate) { _stopping = true; _compressedSource = null; }
             _performance.Finish();
             _runtime.FinishLockMeasurements(_lockMeasurementToken);
             _runtime.InvalidateVisionSession("Vision observation is stopped.");
@@ -850,20 +874,22 @@ internal sealed class VisionSession : IDisposable
         var status = Status;
         // Driver setup can take longer than the entire pre-roll. Keep the capture lock
         // free while warming up, then recheck the session before accepting input.
-        var encoder = status.Running && status.CaptureWidth > 0 && UsesShotClips
+        ICompressedVideoSource? source;
+        lock (_gate) source = UsesShotClips ? _compressedSource : null;
+        var encoder = source == null && status.Running && status.CaptureWidth > 0 && UsesShotClips
             ? _createDiagnosticEncoder(status.CaptureWidth, status.CaptureHeight) : null;
-        try { BeginRecording(parent, context, status, encoder); }
+        try { BeginRecording(parent, context, status, encoder, source); }
         catch { encoder?.Dispose(); throw; }
     }
 
-    private void BeginRecording(string parent, object context, VisionSessionStatus status, DiagnosticVideoPipeline? encoder)
+    private void BeginRecording(string parent, object context, VisionSessionStatus status, DiagnosticVideoPipeline? encoder, ICompressedVideoSource? source)
     {
         lock (_gate)
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
             if (_stopping || !_status.Running || _status.CaptureWidth <= 0 || _activeSettings is null)
                 throw new InvalidOperationException("Start the preview and wait for gameplay before recording diagnostics.");
-            if (UsesShotClips != (encoder is not null) || _status.CaptureWidth != status.CaptureWidth || _status.CaptureHeight != status.CaptureHeight)
+            if (UsesShotClips != (encoder != null || source != null) || (source != null && source != _compressedSource) || _status.CaptureWidth != status.CaptureWidth || _status.CaptureHeight != status.CaptureHeight)
                 throw new InvalidOperationException("The capture changed while preparing diagnostics. Start recording again.");
             if (_diagnosticRecorder?.Snapshot is { IsFinalized: false })
                 throw new InvalidOperationException("A diagnostic recording is already recording or saving.");
@@ -879,8 +905,8 @@ internal sealed class VisionSession : IDisposable
                     assembly = predictor.GetType().Assembly.GetName().Name,
                     version = predictor.GetType().Assembly.GetName().Version?.ToString(), predictor.Action } : null
             };
-            _diagnosticRecorder = encoder is not null
-                ? new ShotClipRecording(parent, recordingContext, _runtime.VisionDiagnostics, encoder)
+            _diagnosticRecorder = encoder != null || source != null
+                ? new ShotClipRecording(parent, recordingContext, _runtime.VisionDiagnostics, encoder, source)
                 : new VisionDiagnosticRecorder(parent, recordingContext);
         }
     }

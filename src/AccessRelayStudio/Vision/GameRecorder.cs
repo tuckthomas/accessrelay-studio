@@ -138,7 +138,7 @@ internal sealed partial class GameRecorder : IStreamRecorder
     }
     private void Accept(Picture picture) { _queue.Enqueue(picture); _needKeyframe = false; }
 
-    private static string? CapsOf(nint element)
+    internal static string? CapsOf(nint element)
     {
         var pad = gst_element_get_static_pad(element, "src");
         if (pad == 0) return null;
@@ -273,11 +273,17 @@ internal sealed partial class GameRecorder : IStreamRecorder
     [GeneratedRegex(@"stream-format=(?:\(string\))?([a-z0-9-]+)")] private static partial Regex StreamFormat();
     [GeneratedRegex(@"(width|height)=(?:\(int\))?(\d+)")] private static partial Regex Dimension();
 
-    private void OpenSegment(string caps, long ticks)
+    internal static string TimedCaps(string caps)
     {
         // Real arrival times set the cadence. A nominal rate would let the muxer move pictures.
         string stream = "video/x-h264,alignment=au,framerate=0/1,stream-format=" + (StreamFormat().Match(caps) is { Success: true } format ? format.Groups[1].Value : "byte-stream");
         if (CodecData().Match(caps) is { Success: true } codec) stream += ",codec_data=(buffer)" + codec.Groups[1].Value;
+        return stream;
+    }
+
+    private void OpenSegment(string caps, long ticks)
+    {
+        var stream = TimedCaps(caps);
         _width = _height = 0;
         foreach (Match size in Dimension().Matches(caps))
             if (size.Groups[1].Value == "width") _width = int.Parse(size.Groups[2].Value, CultureInfo.InvariantCulture);

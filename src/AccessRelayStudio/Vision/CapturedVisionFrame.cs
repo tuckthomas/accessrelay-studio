@@ -57,5 +57,14 @@ internal sealed class CapturedVisionFrame : IDisposable
         : throw new ObjectDisposedException(nameof(CapturedVisionFrame));
     public ReadOnlyMemory<byte> Pixels => Buffer.AsMemory(0, checked(Stride * Height));
 
+    // Move ownership only after the synchronous consumer's final pixel access.
+    internal CapturedVisionFrame Transfer()
+    {
+        var release = Interlocked.Exchange(ref _release, null) ?? throw new ObjectDisposedException(nameof(CapturedVisionFrame));
+        return _surface != null
+            ? new(_surface, Width, Height, CaptureTicks, Sequence, SourceGeneration, release, CompositorTicks, CaptureReadbackMs, SourcePtsNs)
+            : new(_buffer!, Width, Height, CaptureTicks, Sequence, SourceGeneration, release, CaptureReadbackMs, CompositorTicks, SourcePtsNs);
+    }
+
     public void Dispose() => Interlocked.Exchange(ref _release, null)?.Invoke();
 }

@@ -25,6 +25,7 @@ internal sealed class ShotClipRecording : DiagnosticRecording
         internal readonly int Number = number;
         internal readonly Press Press = press;
         internal readonly List<Frame> Frames = [];
+        internal CompressedShotRing.Cut? Cut;
         internal long End = press.Trigger.Timestamp + Ticks(NoFeedbackMs);
         internal long? FeedbackTicks;
         internal VisionActionReceipt? Attempt;
@@ -40,7 +41,9 @@ internal sealed class ShotClipRecording : DiagnosticRecording
     private readonly Queue<Frame> _recent = new(), _encoding = new();
     private readonly List<Shot> _shots = [];
     private readonly List<Clip> _clips = [];
-    private readonly DiagnosticVideoPipeline _encoder;
+    private readonly DiagnosticVideoPipeline? _encoder;
+    private readonly ICompressedVideoSource? _sourceTap;
+    private readonly CompressedShotRing? _ring;
     private int _width, _height, _presses, _clipCount;
     private long _observed, _stored, _dropped, _bytes, _lastTicks, _source;
     private string? _stopReason, _failure;
@@ -63,12 +66,16 @@ internal sealed class ShotClipRecording : DiagnosticRecording
         }
     }
 
-    internal ShotClipRecording(string parent, object context, VisionDiagnosticEvents events, DiagnosticVideoPipeline encoder)
+    internal ShotClipRecording(string parent, object context, VisionDiagnosticEvents events, DiagnosticVideoPipeline? encoder, ICompressedVideoSource? source = null)
         : base(parent, context)
     {
         _events = events;
         _encoder = encoder;
+        if ((encoder is null) == (source is null)) throw new ArgumentException("Select exactly one clip source.");
+        _sourceTap = source;
+        if (source != null) _ring = new();
         WriteManifest();
+        source?.AttachDiagnostics(_ring!);
         _events.Pressed += OnPress;
         _events.Attempted += OnAttempt;
         Completion = Task.Run(ProcessAsync);
@@ -90,6 +97,7 @@ internal sealed class ShotClipRecording : DiagnosticRecording
         if (Volatile.Read(ref _stopReason) is not null) return;
         long began = Stopwatch.GetTimestamp();
         var item = new Frame(entry, began);
+        if (_ring != null) { Enqueue(item); return; }
         if (_slots.Wait(0))
         {
             try
@@ -122,6 +130,8 @@ internal sealed class ShotClipRecording : DiagnosticRecording
     internal override void Stop(string reason = "Recording stopped by the player.")
     {
         if (Interlocked.CompareExchange(ref _stopReason, reason, null) is not null) return;
+        _sourceTap?.DetachDiagnostics(_ring!);
+        _ring?.SourceEnded(reason);
         _events.Pressed -= OnPress;
         _events.Attempted -= OnAttempt;
         _incoming.Writer.TryComplete();
@@ -163,13 +173,13 @@ internal sealed class ShotClipRecording : DiagnosticRecording
                 }
                 await CloseReadyAsync(false);
             }
-            DrainEncoder();
+            if (_encoder != null) DrainEncoder();
             await CloseReadyAsync(true);
         }
         catch (Exception error) { Fail(error); }
         finally
         {
-            _encoder.Dispose();
+            _encoder?.Dispose();
             while (_incoming.Reader.TryRead(out var pending)) if (pending is Frame frame) Release(frame);
             _encoding.Clear(); _recent.Clear(); _shots.Clear();
             _cuts.Writer.TryComplete();
@@ -211,6 +221,7 @@ internal sealed class ShotClipRecording : DiagnosticRecording
             { i++; continue; }
             if (_lastTicks < shot.End) shot.EndReason = "stopped";
             shot.Frames.RemoveAll(f => f.Entry.CaptureTicks > shot.End);
+            shot.Cut = _ring?.Slice(shot.Frames.Select(f => f.Entry));
             _shots.RemoveAt(i);
             await _cuts.Writer.WriteAsync(shot);
         }
@@ -243,7 +254,7 @@ internal sealed class ShotClipRecording : DiagnosticRecording
             if (frame.Pixels is not null)
             {
                 _encoding.Enqueue(frame);
-                try { _encoder.Encode(ref frame.Pixels, checked(f.Stride * f.Height)); }
+                try { _encoder!.Encode(ref frame.Pixels, checked(f.Stride * f.Height)); }
                 finally { if (frame.Pixels is null) _slots.Release(); }
             }
             Receive(false);
@@ -256,7 +267,7 @@ internal sealed class ShotClipRecording : DiagnosticRecording
         while (_encoding.Count > 0)
         {
             // Bound native appsrc backlog too. This wait can only stall the encoder worker.
-            byte[]? packet = _encoder.Read(drain || _encoding.Count >= 8);
+            byte[]? packet = _encoder!.Read(drain || _encoding.Count >= 8);
             if (packet is null) return;
             var frame = _encoding.Dequeue();
             frame.Packet = packet;
@@ -268,7 +279,7 @@ internal sealed class ShotClipRecording : DiagnosticRecording
 
     private void DrainEncoder()
     {
-        _encoder.Finish();
+        _encoder!.Finish();
         Receive(true);
     }
 
@@ -289,7 +300,7 @@ internal sealed class ShotClipRecording : DiagnosticRecording
     private void Save(Shot shot)
     {
         string name = $"shot-{shot.Number:D5}";
-        var samples = shot.Frames.Where(f => f.Packet is not null).Select(f => (f.Entry.CaptureTicks, f.Packet!)).ToArray();
+        var samples = shot.Cut?.Samples ?? shot.Frames.Where(f => f.Packet is not null).Select(f => (f.Entry.CaptureTicks, f.Packet!)).ToArray();
         string? video = null;
         if (samples.Length > 0)
         {
@@ -299,14 +310,15 @@ internal sealed class ShotClipRecording : DiagnosticRecording
             string path = Path.Combine(DirectoryPath, video);
             try
             {
-                DiagnosticVideoPipeline.WriteMp4(path + ".tmp", samples);
+                DiagnosticVideoPipeline.WriteMp4(path + ".tmp", samples, shot.Cut?.Caps);
                 File.Move(path + ".tmp", path);
                 _bytes += new FileInfo(path).Length;
             }
             finally { File.Delete(path + ".tmp"); }
         }
+        bool Saved(Frame f) => shot.Cut?.Matched.Contains(f.Entry.CaptureTicks) ?? (f.Packet != null);
         var clip = new Clip(shot.Number, shot.Press.Trigger.Timestamp, name + ".json", video,
-            samples.Length, shot.Frames.Count - samples.Length, shot.EndReason, shot.FeedbackTicks);
+            samples.Length, shot.Frames.Count(f => !Saved(f)), shot.EndReason, shot.FeedbackTicks);
         var press = shot.Press.Trigger;
         WriteJson(clip.Report, new
         {
@@ -314,13 +326,14 @@ internal sealed class ShotClipRecording : DiagnosticRecording
             trigger = new { press.Timestamp, press.LeftX, press.LeftY, press.ComposedLeftX, press.ComposedLeftY, press.MovementHistory },
             sessionGeneration = shot.Press.Generation, attempt = shot.Attempt, feedback = shot.Feedback,
             videoStartTicks = samples.Length == 0 ? (long?)null : samples[0].CaptureTicks,
-            frames = shot.Frames.Select(f => f.Entry)
+            frames = shot.Frames.Select(f => shot.Cut == null ? f.Entry : f.Entry with
+            { ImageStatus = Saved(f) ? "encoded" : "unmatchedSourcePts" })
         });
         foreach (var frame in shot.Frames)
         {
             if (frame.Counted) continue;
             frame.Counted = true;
-            if (frame.Packet is not null) Interlocked.Increment(ref _stored);
+            if (Saved(frame)) Interlocked.Increment(ref _stored);
             else Interlocked.Increment(ref _dropped);
         }
         _clips.Add(clip);
@@ -336,7 +349,7 @@ internal sealed class ShotClipRecording : DiagnosticRecording
             version = 2, createdAtUtc = CreatedAt, stopwatchFrequency = Stopwatch.Frequency, startedTicks = Started,
             finalized = _finalized, state.Failed, state.Message, stopReason = _stopReason, context = Context,
             scope = "Local capture timestamps. Silent native-resolution H.264 video is compressed. Detection and controller data refer to original analyzed frames. Overlapping clips count each source frame once.",
-            encoder = _encoder.Name, preRollMs = PreRollMs, feedbackTailMs = FeedbackTailMs, noFeedbackMs = NoFeedbackMs,
+            encoder = _encoder?.Name ?? "H264 source", preRollMs = PreRollMs, feedbackTailMs = FeedbackTailMs, noFeedbackMs = NoFeedbackMs,
             state.ObservedFrames, state.StoredFrames, state.DroppedFrames, compressedBytes = _bytes, clips = _clips.OrderBy(c => c.Number)
         });
     }

@@ -10,12 +10,19 @@ namespace AccessRelayStudio.RemotePlay;
 internal sealed record XboxTransportStats(long Timestamp, double? RttMs, double? JitterMs, double? DecodeMs,
     double? DecodedFps, int Width, int Height, double? JitterBufferMs, long? PacketsLost, long? FramesDropped, double? PacketLossPercent, string? RttSource)
 {
+    public JitterCounters? JitterCounters { get; init; }
+    public double[] GapsMs { get; init; } = [];
     public ulong? DecodedAudioBuffers { get; init; }
     public long? VoicePacketsSent { get; init; }
     public ulong? RenderedFrames { get; init; }
     public ulong? RenderDroppedFrames { get; init; }
     public double? VideoMbps { get; init; }
     public string? VideoCodec { get; init; }
+    public double? MaxDecodeGapMs { get; init; }
+    public long? RecentLost { get; init; }
+    public long? RecentLate { get; init; }
+    public long? RecentRepaired { get; init; }
+    public int RecoveryRequests { get; init; }
     public string? VideoDecoder { get; init; }
     public string? ColorConversion { get; init; }
     public string? VideoMemory { get; init; }
@@ -23,7 +30,11 @@ internal sealed record XboxTransportStats(long Timestamp, double? RttMs, double?
     public StreamPathSample? Path { get; init; }
     public long ControllerStateChanges { get; init; }
     internal DirectStreamMetrics Reading => new(Timestamp, RttMs, RttSource, JitterMs, DecodeMs, DecodedFps,
-        PacketLossPercent, JitterBufferMs, PacketsLost, FramesDropped, Width, Height) { ControllerWrites = ControllerWrites, VideoDecoder = VideoDecoder, Path = Path };
+        PacketLossPercent, JitterBufferMs, PacketsLost, FramesDropped, Width, Height) {
+            ControllerWrites = ControllerWrites, VideoDecoder = VideoDecoder, Path = Path,
+            RecentLost = RecentLost, RecentLate = RecentLate, RecentRepaired = RecentRepaired,
+            MaxDecodeGapMs = MaxDecodeGapMs, RecoveryRequests = RecoveryRequests
+        };
 }
 
 internal sealed class XboxStatsCollector
@@ -80,6 +91,33 @@ internal sealed class XboxStatsCollector
     }
     private long _last = Stopwatch.GetTimestamp(), _decoded, _paired;
     private double _decodeMs;
+    private long _secondGap;
+    private readonly List<double> _gaps = [];
+    private int _recoveryRequests;
+    internal void RequestedRecovery() => Interlocked.Increment(ref _recoveryRequests);
+    private sealed record Gap(long At, double Ms);
+    private Gap? _freeze;
+
+    // Surface a freeze on the first decoded picture, before the 1 Hz stats poll.
+    internal DirectStreamMetrics? WithFreeze(DirectStreamMetrics? reading)
+    {
+        var gap = Volatile.Read(ref _freeze);
+        return gap != null && reading != null && gap.At > reading.CaptureTimestamp
+            ? reading with { CaptureTimestamp = gap.At, MaxDecodeGapMs = gap.Ms } : reading;
+    }
+
+    internal (double? Max, double[] Gaps) ReadGaps(long now)
+    {
+        lock (_gate)
+        {
+            if (_lastDecodedAt > 0) _secondGap = Math.Max(_secondGap, now - _lastDecodedAt);
+            double? gap = _secondGap > 0 ? _secondGap * 1000d / Stopwatch.Frequency : null;
+            _secondGap = 0;
+            var gaps = _gaps.ToArray();
+            _gaps.Clear();
+            return (gap, gaps);
+        }
+    }
     private int _width, _height;
     private string? _streamId;
     private double? _bufferSeconds, _bufferCount;
@@ -155,9 +193,18 @@ internal sealed class XboxStatsCollector
             if (decoded)
             {
                 if (!reserved) { _window = _immediate = 0; _recoveredMs = 0; }
+                Clock.Stages.Video(pts, now);
                 _decoded++;
                 _intervalFrames++;
-                if (_lastDecodedAt != 0) _maxGap = Math.Max(_maxGap, now - _lastDecodedAt);
+                if (_lastDecodedAt != 0)
+                {
+                    long gap = now - _lastDecodedAt;
+                    _secondGap = Math.Max(_secondGap, gap);
+                    _maxGap = Math.Max(_maxGap, gap);
+                    double ms = gap * 1000d / Stopwatch.Frequency;
+                    if (ms > 50 && _gaps.Count < 128) _gaps.Add(ms);
+                    if (ms >= 100) Volatile.Write(ref _freeze, new Gap(now, ms));
+                }
                 Volatile.Write(ref _lastDecodedAt, now);
             }
             else { _lastInputAt = now; _inputOrdinal++; }
@@ -267,6 +314,7 @@ internal sealed class XboxStatsCollector
                 var report = g_value_get_boxed(value);
                 if (report != 0) reports[field] = report;
             }
+        long? recentLost = null, recentLate = null, recentRepaired = null;
         double? rtt = null, jitter = null, bufferMs = null;
         long? lost = null, dropped = null, voicePackets = null;
         double? lossPercent = null, videoMbps = null;
@@ -301,12 +349,17 @@ internal sealed class XboxStatsCollector
             if (_streamId == key && received >= _received && lost >= _lost)
             {
                 double missing = lost.Value - _lost.Value;
+                recentLost = (long)missing;
                 double total = received.Value - _received.Value + missing;
                 if (total > 0) lossPercent = 100 * missing / total;
                 _intervalPackets += total;
                 _intervalLost += missing;
             }
-            SampleRecovery(_streamId == key, Number(report, "packets-discarded"), Number(report, "packets-repaired"));
+            var late = Number(report, "packets-discarded");
+            var repaired = Number(report, "packets-repaired");
+            if (_streamId == key && late >= _late) recentLate = (long?)(late - _late);
+            if (_streamId == key && repaired >= _repaired) recentRepaired = (long?)(repaired - _repaired);
+            SampleRecovery(_streamId == key, late, repaired);
             videoMbps = SampleVideoBytes(_streamId == key, Number(report, "bytes-received"), Stopwatch.GetTimestamp());
             _received = received; _lost = lost;
             _streamId = key; _bufferSeconds = seconds; _bufferCount = count;
@@ -319,7 +372,10 @@ internal sealed class XboxStatsCollector
             var result = new XboxTransportStats(now, rtt, jitter, _paired > 0 ? _decodeMs / _paired : null,
                 _decoded / Stopwatch.GetElapsedTime(_last, now).TotalSeconds, _width, _height, bufferMs, lost, dropped, lossPercent, rttSource);
             _last = now; _paired = _decoded = 0; _decodeMs = 0;
-            return result with { Path = Clock.TakeSample(), VideoMbps = videoMbps, VoicePacketsSent = voicePackets };
+            var gaps = ReadGaps(now);
+            return result with { Path = Clock.TakeSample(), VideoMbps = videoMbps, VoicePacketsSent = voicePackets,
+                RecentLost = recentLost, RecentLate = recentLate, RecentRepaired = recentRepaired,
+                MaxDecodeGapMs = gaps.Max, GapsMs = gaps.Gaps, RecoveryRequests = Interlocked.Exchange(ref _recoveryRequests, 0) };
         }
     }
 

@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using AccessRelayStudio.Core;
 using System.Diagnostics;
 using AccessRelayStudio.RemotePlay;
 using AccessRelayStudio.Vision;
@@ -15,6 +16,7 @@ internal static class XboxDecoderBenchmark
         internal string Label => Rtp ? Decoder + (ReserveSlot ? " spare slot" : " original") : Classified ? Decoder + " GPU mask" : Decoder;
         internal readonly List<double> Decode = [], Ready = [];
         internal int Received;
+        internal bool CompressedFixture;
     }
 
     internal static void Run(bool buffering = false)
@@ -48,6 +50,41 @@ internal static class XboxDecoderBenchmark
         finally { foreach (var sample in samples) gst_mini_object_unref(sample); }
     }
 
+    private sealed class Tap : ICompressedVideoSource
+    {
+        internal IStreamRecorder? Recorder;
+        public void AttachDiagnostics(IStreamRecorder recorder) => Recorder = recorder;
+        public void DetachDiagnostics(IStreamRecorder recorder) => Recorder = null;
+    }
+
+    internal static void RecordingOverhead()
+    {
+        Initialize();
+        var samples = new List<nint>();
+        var dir = Directory.CreateTempSubdirectory("ars-clips-");
+        try
+        {
+            Encode(samples, false);
+            Trial off = new("decodebin", "D3D12Memory", XboxObservationConversion.Texture);
+            Trial on = new("decodebin", "D3D12Memory", XboxObservationConversion.Texture);
+            off.CompressedFixture = on.CompressedFixture = true;
+            for (int pass = 0; pass < 4; pass++)
+            {
+                if (pass % 2 == 0) Replay(off, samples);
+                Replay(on, samples, dir.FullName);
+                if (pass % 2 == 1) Replay(off, samples);
+            }
+            foreach (var trial in new[] { off, on })
+                Console.WriteLine($"1440p60 recording {(trial == on ? "ON" : "OFF")} input-to-mask {Distribution(trial.Ready)}, " +
+                    $"timed skipped {4 * (Count - Warmup) - trial.Ready.Count}/{4 * (Count - Warmup)}");
+        }
+        finally
+        {
+            foreach (var sample in samples) gst_mini_object_unref(sample);
+            dir.Delete(true);
+        }
+    }
+
     private static string Distribution(List<double> times)
     {
         var sorted = times.Order().ToArray();
@@ -77,18 +114,23 @@ internal static class XboxDecoderBenchmark
         finally { gst_element_set_state(pipeline, 1); gst_object_unref(sink); gst_object_unref(pipeline); }
     }
 
-    private static void Replay(Trial trial, List<nint> samples)
+    private static void Replay(Trial trial, List<nint> samples, string? recording = null)
     {
+        var tap = new Tap();
+        var events = new VisionDiagnosticEvents();
+        using var clips = recording == null ? null : new ShotClipRecording(recording, new { fixture = true }, events, null, tap);
         var times = new ConcurrentDictionary<long, (long Start, long End)>();
         int input = 0;
         var observation = new GStreamerH264Headers();
         var ordering = new XboxStatsCollector();
         MessageHandler before = (element, b, _) =>
         {
+            long start = Stopwatch.GetTimestamp();
+            tap.Recorder?.Offer(b, start, element);
             ordering.Frame(b, false);
             observation.Observe(element, b, trial.ReserveSlot);
             long pts = XboxStatsCollector.PresentationTimestamp(b);
-            if (++input > Warmup) times[pts] = (Stopwatch.GetTimestamp(), 0);
+            if (++input > Warmup) times[pts] = (start, 0);
         };
         MessageHandler after = (_, b, _) =>
         {
@@ -111,7 +153,7 @@ internal static class XboxDecoderBenchmark
         string transport = trial.Rtp
             ? "rtph264pay ! rtph264depay request-keyframe=true wait-for-keyframe=true ! video/x-h264,alignment=au ! " : "";
         nint pipeline = Parse("appsrc name=source format=time is-live=true ! clocksync sync-to-first=true ! " +
-            transport + GStreamerH264Headers.Parser(trial.Rtp) + $"identity name=before ! {decoder} ! " +
+            transport + GStreamerH264Headers.Parser(trial.Rtp || trial.CompressedFixture) + $"identity name=before ! {decoder} ! " +
             $"video/x-raw(memory:{trial.Memory}),format=NV12 ! identity name=after ! tee name=video " +
             "video. ! queue leaky=downstream max-size-buffers=2 max-size-bytes=0 max-size-time=0 ! fakesink sync=false async=false " +
             $"video. ! queue leaky=downstream max-size-buffers=1 ! {trial.Conversion} ! {caps} ! " +
@@ -140,13 +182,28 @@ internal static class XboxDecoderBenchmark
                     previous = pts;
                     bool timed = times.TryGetValue(pts, out var pair);
                     if (trial.Classified)
-                        pool.PublishMapped(buffer, 0, Width, Height, pair.End, ++received, 1, scan: Scan);
+                        pool.PublishMapped(buffer, 0, Width, Height, pair.End, ++received, 1, scan: Scan, sourcePtsNs: pts);
                     else Publish(pool, buffer, pair.End, ++received, Width, Height);
                     if (!pool.TryAcquireLatest(out var frame) || frame is null) throw new IOException("Frame publication failed.");
                     using (frame)
+                    {
+                        if (received == 90) events.Press(1, new(frame.CaptureTicks, 0, 0, 0, 0));
+                        clips?.Capture(frame, Stopwatch.GetTimestamp(), 0, null, null, null, default, null, true, false, false, null);
+                        if (frame.OptionalReadbackBytes != 0) throw new IOException("Synchronous diagnostic GPU readback.");
                         if (timed && pair.End > pair.Start) trial.Ready.Add(Stopwatch.GetElapsedTime(pair.Start).TotalMilliseconds);
+                    }
                 }
                 finally { gst_mini_object_unref(sample); }
+            }
+            if (clips != null)
+            {
+                clips.Stop();
+                clips.Completion.GetAwaiter().GetResult();
+                if (clips.Snapshot is not { Failed: false, SavedClips: 1, StoredFrames: > 120, DroppedFrames: 0 })
+                    throw new IOException($"Clip timing or mux failed: {clips.Snapshot}");
+                using var report = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(clips.DirectoryPath, "shot-00001.json")));
+                if (report.RootElement.GetProperty("frames").EnumerateArray().Any(f => f.GetProperty("copyMs").GetDouble() != 0))
+                    throw new IOException("Synchronous shot copies detected.");
             }
             int decoded = times.Values.Count(p => p.End > p.Start);
             if (gst_app_sink_is_eos(sink) == 0 || decoded != Count - Warmup || trial.Ready.Count == startCount ||
