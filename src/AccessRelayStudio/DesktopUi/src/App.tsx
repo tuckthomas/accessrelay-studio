@@ -16,6 +16,7 @@ import { NotificationCenter, NotificationToasts, recordError, useNotifications, 
 import { ProfileMenu, useXboxAccount } from './ProfileMenu';
 
 const ControllerPage = workspaceModule(() => import('./pages/ControllerPage').then(module => module.ControllerPage), 'Controller');
+const ScriptBuilderPage = workspaceModule(() => import('./pages/ScriptBuilderPage').then(module => module.ScriptBuilderPage), 'Script Builder');
 const SettingsPage = workspaceModule(() => import('./pages/SettingsPage').then(module => module.SettingsPage), 'Settings');
 const VoicePage = workspaceModule(() => import('./pages/VoicePage').then(module => module.VoicePage), 'Voice');
 const VisionPage = workspaceModule({ default: GameplayPage }, 'Capture');
@@ -25,12 +26,13 @@ const MarketplacePage = workspaceModule(() => import('./pages/MarketplacePage').
 const GameAddonPage = workspaceModule(() => import('./pages/GameAddonPage').then(module => module.GameAddonPage), 'Game add-on');
 const WorkspacePluginPage = workspaceModule(() => import('./pages/WorkspacePluginPage').then(module => module.WorkspacePluginPage), 'Workspace add-on');
 
-type BuiltInPage = 'dashboard' | 'controller' | 'vision' | 'voice' | 'library' | 'plugins' | 'marketplace' | 'gameAddon' | 'settings';
+type BuiltInPage = 'dashboard' | 'controller' | 'scripts' | 'vision' | 'voice' | 'library' | 'plugins' | 'marketplace' | 'gameAddon' | 'settings';
 type Page = BuiltInPage | `workspace:${string}`;
 function preloadPage(next: Page) {
   if (next.startsWith('workspace:')) { WorkspacePluginPage.preload(); return; }
   switch (next) {
     case 'controller': ControllerPage.preload(); break;
+    case 'scripts': ScriptBuilderPage.preload(); break;
     case 'settings': SettingsPage.preload(); break;
     case 'voice': VoicePage.preload(); break;
     case 'library': LibraryPage.preload(); break;
@@ -43,6 +45,7 @@ function preloadPage(next: Page) {
 const navigation: { id: Page; label: string; icon: string }[] = [
   { id: 'dashboard', label: 'Dashboard', icon: 'dashboard' },
   { id: 'controller', label: 'Controller', icon: 'gamepad' },
+  { id: 'scripts', label: 'Script Builder', icon: 'code' },
   { id: 'vision', label: 'Capture', icon: 'camera' },
   { id: 'voice', label: 'Voice', icon: 'audio' },
   { id: 'library', label: 'Library', icon: 'library' },
@@ -493,6 +496,7 @@ export function App() {
         {page === 'dashboard' && <DashboardPage state={state} status={{ controller: controllerStatus, voice: voiceStatus, vision: visionStatus, system: status.system || state.system }}
           command={invoke} navigate={navigate} onStopAll={() => void stopAll()} />}
         {page === 'controller' && <ControllerPage state={{ ...state.controller, directXbox: (status.vision?.xbox ?? state.vision?.xbox)?.direct }} status={controllerStatus} command={controllerCommand} />}
+        {page === 'scripts' && <ScriptBuilderPage state={state.controller || {}} status={controllerStatus} command={controllerCommand} onOpenController={() => navigate('controller')} />}
         {page === 'vision' && <VisionPage state={state.vision || {}} status={visionStatus} command={visionCommand} captureWindow={captureWindow}
           openRecordingSettings={() => { setSettingsTab('recording'); navigate('settings'); }} />}
         {page === 'voice' && <VoicePage state={state.voice || {}} status={voiceStatus} command={voiceCommand} openModels={openModels} openSpeechModels={openSpeechModels} openTranscriptionModels={openTranscriptionModels} />}

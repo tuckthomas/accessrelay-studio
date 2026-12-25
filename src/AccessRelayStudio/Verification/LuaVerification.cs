@@ -274,6 +274,36 @@ internal static class LuaVerification
             arbiter.Sample(default, default, true, true, false, 20, heldPaddles: PaddleButtons.LargeLeft);
             Check(arbiter.Status.ShotToken != 0, "Assigned TriggerControlsMask must trigger shot token.");
             Check(arbiter.ClaimsShot(default, PaddleButtons.LargeLeft, PaddleButtons.None), "Armed TriggerControlsMask must claim shot.");
+
+            // Virtual action.trigger(...) chaining from Lua scripts
+            const string chainedSource = """
+                action.trigger("sample-plugin", "sample-trigger", true)
+                wait(40)
+                output.clear()
+                """;
+            var refs = LuaControllerScript.ReferencedPluginActions(chainedSource);
+            Equal(1, refs.Count);
+            Equal("sample-plugin", refs[0].PluginId);
+            Equal("sample-trigger", refs[0].ActionId);
+            var program = new LuaControllerProgram(new(Guid.NewGuid(), "Chain check", chainedSource));
+            program.Start(ControlId.LargeLeft, 0);
+            program.Tick(default, PaddleButtons.LargeLeft, default, 0, out var luaErr);
+            Check(luaErr is null, "Chained Lua tick failed: " + luaErr);
+            Equal(("sample-plugin", "sample-trigger"), program.ActivePluginTrigger!.Value);
+            program.Tick(default, PaddleButtons.LargeLeft, default, 50, out luaErr);
+            Check(luaErr is null && program.ActivePluginTrigger is null, "output.clear() must clear ActivePluginTrigger.");
+
+            var virtualArbiter = new ControllerOutputArbiter(Stopwatch.Frequency);
+            var virtualAction = unassigned with { AllowVirtualTrigger = true };
+            virtualAction.Validate();
+            virtualArbiter.Configure(VisionSettings.Default, virtualAction);
+            virtualArbiter.BeginSession();
+            virtualArbiter.Sample(default, default, true, true, false, 1);
+            Check(virtualArbiter.SetArmed(true), "Arm virtual action for check.");
+            virtualArbiter.Sample(default, default, true, true, false, 10, virtualTriggerHeld: true);
+            Check(virtualArbiter.Status.ShotToken != 0, "Virtual trigger must open shot token.");
+            virtualArbiter.Sample(default, default, true, true, false, 20, virtualTriggerHeld: false);
+            Check(virtualArbiter.Status.ShotToken == 0, "Releasing virtual trigger must cancel pending shot token.");
         }
         finally
         {

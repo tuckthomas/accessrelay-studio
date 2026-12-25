@@ -252,7 +252,8 @@ internal sealed class DesktopControllerService : IDesktopModule, IMarketplaceIns
                     binding.PluginId, binding.PluginActionId };
             }),
             luaScripts = _active.LuaScripts.Values.OrderBy(script => script.Name).Select(script => new { script.Id, script.Name,
-                training = script.Training?.Summary(script.Source) })
+                training = script.Training?.Summary(script.Source),
+                referencedPluginActions = LuaControllerScript.ReferencedPluginActions(script.Source).Select(item => new { pluginId = item.PluginId, actionId = item.ActionId }) })
         },
         devices = _runtime()?.Latest?.Input.Devices ?? [], selectedDeviceId = _runtime()?.Latest?.Input.DeviceId,
         autoConnect = _autoConnect, hideController = _hideController, canHideController = HidHideDriver.IsInstalled, deadzone = _deadzone, feedback = _feedbackSettings,
@@ -264,7 +265,7 @@ internal sealed class DesktopControllerService : IDesktopModule, IMarketplaceIns
         gamePackErrors = _packErrors,
         controls = ControlMap.All.Select(control => new { id = EnumName(control), label = ControlMap.Label(control), mask = (uint)control }),
         scripts = new[] { new { id = "passthrough", label = "Normal input" }, new { id = "lua", label = "Lua script" } },
-        builtInScripts = BuiltInScripts.All.Select(script => new { script.Id, script.Name }),
+        builtInScripts = BuiltInScripts.All.Select(script => new { script.Id, script.Name, source = script.Source }),
         pluginActions = _visionPlugins().SelectMany(plugin => plugin.ControllerActions.Select(action => new
         {
             pluginId = plugin.Id,
@@ -273,6 +274,8 @@ internal sealed class DesktopControllerService : IDesktopModule, IMarketplaceIns
             label = action.Label,
             kind = EnumName(action.Kind),
             luaScriptId = action.Script?.Id,
+            source = action.Script?.Source,
+            tuning = action.Script?.Tuning,
             description = action.Description ?? ""
         })),
         recordingChannels = Enum.GetValues<RecordingChannels>().Where(value => value != RecordingChannels.None)
@@ -698,7 +701,8 @@ internal sealed class DesktopControllerService : IDesktopModule, IMarketplaceIns
             {
                 var source = args.GetProperty("script").Read<LuaControllerScript>();
                 if (source.Id == Guid.Empty) source = source with { Id = Guid.NewGuid() };
-                _ = new LuaControllerProgram(source); Save(_active.WithLuaScript(source)); break;
+                _ = new LuaControllerProgram(source); Save(_active.WithLuaScript(source));
+                return new { message = _notice, id = source.Id, script = source };
             }
             case "luaDelete":
                 if (!_active.LuaScripts.ContainsKey(args.Id())) throw new InvalidOperationException("That Lua script no longer exists.");

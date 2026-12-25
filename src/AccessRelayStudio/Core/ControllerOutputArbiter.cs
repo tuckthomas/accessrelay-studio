@@ -774,13 +774,14 @@ internal sealed class ControllerOutputArbiter
 
     public ControllerState Sample(ControllerState physical, ControllerState composed, bool connected,
         bool outputAvailable, bool conflictingAutomation, long now, long? inputTimestamp = null,
-        PaddleButtons heldPaddles = PaddleButtons.None, PaddleButtons pressedPaddles = PaddleButtons.None)
+        PaddleButtons heldPaddles = PaddleButtons.None, PaddleButtons pressedPaddles = PaddleButtons.None,
+        bool virtualTriggerHeld = false)
     {
         _composed = connected ? composed : default;
         _lastSampleAt = now;
         _latched &= physical.Buttons;
-        bool usingAssignedTrigger = _action.Kind == VisionActionKind.RightStickStroke && _action.HasAssignedTrigger;
-        bool held = connected && TriggerDown(physical, heldPaddles);
+        bool usingAssignedTrigger = _action.Kind == VisionActionKind.RightStickStroke && (_action.HasAssignedTrigger || _action.AllowVirtualTrigger);
+        bool held = connected && (virtualTriggerHeld || TriggerDown(physical, heldPaddles));
         _physicalNeutral = Math.Abs((int)physical.RightY) < 4000 && Math.Abs((int)physical.RightX) < 4000;
         if ((_physicalNeutral && !(usingAssignedTrigger && held)) || !connected) _axisLatched = false;
         bool tap = _action.ContinueAfterTriggerRelease;

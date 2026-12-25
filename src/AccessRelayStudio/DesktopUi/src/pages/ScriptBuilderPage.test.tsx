@@ -1,0 +1,106 @@
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { ScriptBuilderPage } from './ScriptBuilderPage';
+import { previewState } from '../api';
+import { buildChainedLua, parseChainedLua } from './scriptChain';
+
+afterEach(cleanup);
+
+function makeState(luaScripts: any[] = []) {
+  const state = structuredClone(previewState.controller);
+  state.activeProfile.luaScripts = luaScripts;
+  state.pluginActions = [
+    {
+      pluginId: 'sample-scripts',
+      pluginName: 'Sample Scripts',
+      id: 'micro-step',
+      label: 'Micro Step',
+      kind: 'luaScript',
+      luaScriptId: '7a4e1c01-27aa-4c0b-8b1d-000000000001',
+      source: 'output.axis("RightX", -100)\nwait(tuning.get("flick-ms"))\noutput.clear()',
+      tuning: { 'flick-ms': 40 },
+    },
+    {
+      pluginId: 'sample-vision',
+      pluginName: 'Sample Vision',
+      id: 'assisted-action',
+      label: 'Assisted Action',
+      kind: 'visionTrigger',
+      description: 'Triggers vision assistance.',
+    },
+  ];
+  return state;
+}
+
+describe('ScriptBuilderPage', () => {
+  it('chains a plugin Lua script and a plugin vision trigger, saves via luaSave, and reopens as editable steps', async () => {
+    const savedId = '8b5f2d01-27aa-4c0b-8b1d-000000000001';
+    let savedScript: any = null;
+    const command = vi.fn(async (action: string, args: any) => {
+      if (action === 'luaValidate') return { valid: true };
+      if (action === 'luaSave') {
+        savedScript = { ...args.script, id: savedId };
+        return { message: 'Saved', id: savedId, script: savedScript };
+      }
+      if (action === 'luaGet') return savedScript;
+      return null;
+    });
+
+    const state = makeState();
+    const { rerender } = render(<ScriptBuilderPage state={state} status={state.status} command={command} />);
+
+    fireEvent.click(screen.getAllByRole('button', { name: 'New macro' })[0]);
+    fireEvent.change(screen.getByLabelText('Macro name'), { target: { value: 'Step + Assist' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Add Micro Step' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Add Assisted Action' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save macro' }));
+
+    await waitFor(() => expect(command).toHaveBeenCalledWith('luaValidate', expect.any(Object)));
+    await waitFor(() => expect(command).toHaveBeenCalledWith('luaSave', expect.objectContaining({
+      script: expect.objectContaining({
+        name: 'Step + Assist',
+        tuning: expect.objectContaining({ 'flick-ms': 40 }),
+        source: expect.stringContaining('action.trigger("sample-vision", "assisted-action", true)'),
+      }),
+    })));
+
+    const parsed = parseChainedLua(savedScript.source, state.pluginActions, []);
+    expect(parsed).toHaveLength(2);
+    expect(parsed?.[0].kind).toBe('pluginLua');
+    expect(parsed?.[1].kind).toBe('pluginTrigger');
+
+    // Reopen saved macro from list
+    const updatedState = makeState([{ id: savedId, name: 'Step + Assist', referencedPluginActions: [{ pluginId: 'sample-vision', actionId: 'assisted-action' }] }]);
+    rerender(<ScriptBuilderPage state={updatedState} status={updatedState.status} command={command} />);
+    fireEvent.click(screen.getByText('Step + Assist'));
+    await waitFor(() => expect(screen.getByLabelText('Macro name')).toHaveProperty('value', 'Step + Assist'));
+    expect(screen.getByRole('list', { name: 'Macro chain steps' })).toBeTruthy();
+  });
+
+  it('opens the existing controller recorder modal from Record input', () => {
+    const state = makeState();
+    render(<ScriptBuilderPage state={state} status={state.status} command={vi.fn()} />);
+    fireEvent.click(screen.getAllByRole('button', { name: 'Record input' })[0]);
+    expect(screen.getByRole('dialog', { name: 'Record controller input' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Start recording' })).toBeTruthy();
+  });
+
+  it('buildChainedLua emits isolated do..end blocks and merges tuning', () => {
+    const result = buildChainedLua([
+      { kind: 'delay', durationMs: 25 },
+      {
+        kind: 'pluginLua',
+        pluginId: 'p',
+        pluginName: 'P',
+        actionId: 'a',
+        label: 'A',
+        source: 'wait(tuning.get("x"))',
+        tuning: { x: 15 },
+        waitAfterMs: 10,
+      },
+    ]);
+    expect(result.tuning).toEqual({ x: 15 });
+    expect(result.source).toContain('wait(25)');
+    expect(result.source).toContain('do\n    wait(tuning.get("x"))\nend\nwait(10)');
+  });
+});

@@ -742,7 +742,7 @@ public sealed partial class DesktopWindow : Window
                 string page = args.Text("page", "dashboard");
                 bool isWorkspacePage = page.StartsWith("workspace:", StringComparison.Ordinal)
                     && _gamePlugins?.FindWorkspacePlugin(page[10..]) is not null;
-                if (!isWorkspacePage && page is not ("dashboard" or "controller" or "vision" or "training" or "voice" or "library" or "plugins" or "marketplace" or "gameAddon" or "settings")) throw new InvalidDataException("Choose an available page.");
+                if (!isWorkspacePage && page is not ("dashboard" or "controller" or "scripts" or "vision" or "training" or "voice" or "library" or "plugins" or "marketplace" or "gameAddon" or "settings")) throw new InvalidDataException("Choose an available page.");
                 bool resuming = !_clientVisible || page != _page;
                 _page = page; _clientVisible = args.Flag("visible", true); UpdatePresentation();
                 int request = ++_pageRequest;

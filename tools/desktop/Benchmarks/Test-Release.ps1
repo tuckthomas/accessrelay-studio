@@ -34,7 +34,7 @@ foreach ($relative in $required) {
 $entry = Get-Content -LiteralPath (Join-Path $root 'DesktopUi/index.html') -Raw
 $assets = Join-Path $root 'DesktopUi/assets'
 $modules = Get-ChildItem -LiteralPath $assets -Filter '*.js' -File
-foreach ($name in 'index','ControllerPage','VoicePage','MarketplacePage','SettingsPage',
+foreach ($name in 'index','ControllerPage','ScriptBuilderPage','VoicePage','MarketplacePage','SettingsPage',
     'GameAddonPage','DetachedGameplayView','ControllerTrainer') {
     $found = @($modules | Where-Object Name -like "$name-*.js")
     if ($found.Count -ne 1 -or !$found[0].Length) { throw "Missing or stale bundle for $name. Publish to an empty directory." }

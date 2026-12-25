@@ -127,13 +127,14 @@ public sealed record VisionControllerAction
     public PaddleButtons TriggerPaddle { get; init; }
     public ControlId? TriggerControl { get; init; }
     public uint TriggerControlsMask { get; init; }
+    public bool AllowVirtualTrigger { get; init; }
     public string? ControllerActionPluginId { get; init; }
     public string? ControllerActionId { get; init; }
     public StickDirection? TriggerDirection { get; init; }
     public bool ContinueAfterTriggerRelease { get; init; }
     public bool AdaptStreamDelay { get; init; }
     public bool HasAssignedTrigger => TriggerControlsMask != 0 || TriggerControl.HasValue || TriggerDirection.HasValue || TriggerPaddle != PaddleButtons.None;
-    public bool UsesAssignedTrigger => HasAssignedTrigger || !string.IsNullOrEmpty(ControllerActionPluginId);
+    public bool UsesAssignedTrigger => HasAssignedTrigger || AllowVirtualTrigger || !string.IsNullOrEmpty(ControllerActionPluginId);
     internal PaddleButtons ReservedPaddles => TriggerPaddle | (PaddleButtons)((((uint)(TriggerControl ?? 0) | TriggerControlsMask) >> 18) & 15);
 
     public bool IsTriggerHeld(ControllerState state, PaddleButtons paddles)
@@ -344,6 +345,7 @@ public readonly record struct VisionSignalContext(ControllerState? Physical, lon
     public double? MinimumStrokeLeadMs { get; init; }
     public PaddleButtons HeldPaddles { get; init; }
     public uint AssignedTriggerMask { get; init; }
+    public bool VirtualTriggerHeld { get; init; }
     public long? SourcePtsNs { get; init; }
 }
 

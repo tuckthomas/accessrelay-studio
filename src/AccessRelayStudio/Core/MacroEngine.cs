@@ -44,6 +44,9 @@ public sealed class MacroEngine
     /// <summary>How many times a script has asked to re-examine the last shot. The feedback reader watches for a change.</summary>
     internal long ShotReviewRequests => Interlocked.Read(ref _shotReviewRequests);
 
+    internal (string PluginId, string ActionId)? ActivePluginTrigger { get { lock (_sync) return _lua?.ActivePluginTrigger; } }
+    internal ControlId? ActiveLuaControl { get { lock (_sync) return _luaControl; } }
+
     internal void CancelExternal()
     {
         lock (_sync)

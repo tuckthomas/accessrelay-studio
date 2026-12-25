@@ -23,6 +23,24 @@ public sealed record LuaControllerScript(Guid Id, string Name, string Source)
     public const int MaxScripts = 32;
     public const int MaxSourceLength = 524288;
 
+    private static readonly System.Text.RegularExpressions.Regex ActionTriggerPattern = new(
+        @"action\.trigger\(\s*(?:""([a-z0-9][a-z0-9._-]{0,59})""|'([a-z0-9][a-z0-9._-]{0,59})')\s*,\s*(?:""([a-z0-9][a-z0-9._-]{0,59})""|'([a-z0-9][a-z0-9._-]{0,59})')",
+        System.Text.RegularExpressions.RegexOptions.Compiled);
+
+    public static IReadOnlyList<(string PluginId, string ActionId)> ReferencedPluginActions(string? source)
+    {
+        if (string.IsNullOrEmpty(source)) return [];
+        var seen = new HashSet<(string, string)>();
+        var result = new List<(string, string)>();
+        foreach (System.Text.RegularExpressions.Match match in ActionTriggerPattern.Matches(source))
+        {
+            string pluginId = match.Groups[1].Success ? match.Groups[1].Value : match.Groups[2].Value;
+            string actionId = match.Groups[3].Success ? match.Groups[3].Value : match.Groups[4].Value;
+            if (seen.Add((pluginId, actionId))) result.Add((pluginId, actionId));
+        }
+        return result;
+    }
+
     public void Validate()
     {
         GamePackManifest.ValidateNumbers(Tuning);
@@ -157,8 +175,22 @@ internal sealed class LuaControllerProgram
                 _axisOverrides &= (byte)~(1 << AxisIndex(channel));
             return DynValue.Nil;
         });
-        output["clear"] = Callback(_ => { _buttonOverrides = 0; _axisOverrides = 0; return DynValue.Nil; });
+        output["clear"] = Callback(_ => { _buttonOverrides = 0; _axisOverrides = 0; ActivePluginTrigger = null; return DynValue.Nil; });
         _vm.Globals["output"] = output;
+        var action = new Table(_vm);
+        action["trigger"] = Callback(args =>
+        {
+            string pluginId = Text(args, 0);
+            string actionId = Text(args, 1);
+            if (!GamePackManifest.Identifier(pluginId, 60) || !GamePackManifest.Identifier(actionId, 60))
+                throw new ScriptRuntimeException("action.trigger expects valid plugin and action identifiers.");
+            bool active = args.Count < 3 || args[2].IsNil() ? true
+                : args[2].Type == DataType.Boolean ? args[2].Boolean
+                : throw new ScriptRuntimeException("action.trigger state must be true or false.");
+            ActivePluginTrigger = active ? (pluginId, actionId) : null;
+            return DynValue.Nil;
+        });
+        _vm.Globals["action"] = action;
         _vm.Globals["wait"] = Callback(args =>
         {
             double delay = Number(args, 0);
@@ -202,6 +234,7 @@ internal sealed class LuaControllerProgram
 
     internal string Name { get; }
     internal bool IsRunning => _routine is not null;
+    internal (string PluginId, string ActionId)? ActivePluginTrigger { get; private set; }
     /// <summary>The script called shot.review_last(). The engine clears it after each sample.</summary>
     internal bool ReviewRequested { get; set; }
 
@@ -221,6 +254,7 @@ internal sealed class LuaControllerProgram
         _replay = null;
         _buttonOverrides = 0;
         _axisOverrides = 0;
+        ActivePluginTrigger = null;
     }
 
     internal void Reset() { Cancel(); _state.Clear(); }

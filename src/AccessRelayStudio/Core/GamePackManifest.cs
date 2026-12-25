@@ -57,7 +57,7 @@ public sealed record GamePackManifest
     private const int WorkspacePluginContract = 24;
     private static readonly HashSet<string> ReservedPages = new(StringComparer.OrdinalIgnoreCase)
     {
-        "dashboard", "controller", "vision", "training", "voice",
+        "dashboard", "controller", "scripts", "vision", "training", "voice",
         "library", "plugins", "marketplace", "gameAddon", "settings"
     };
 

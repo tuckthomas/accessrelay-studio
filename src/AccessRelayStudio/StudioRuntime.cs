@@ -367,19 +367,37 @@ internal sealed class StudioRuntime : IDisposable, IAsyncDisposable
         }
     }
 
+    private bool IsLuaPluginTriggerActiveLocked() =>
+        _engine.ActivePluginTrigger is { } active
+        && string.Equals(active.PluginId, _vision.Action.ControllerActionPluginId, StringComparison.Ordinal)
+        && string.Equals(active.ActionId, _vision.Action.ControllerActionId, StringComparison.Ordinal);
+
     private VisionControllerAction ResolveVisionActionLocked(VisionControllerAction action)
     {
         if (action.ControllerActionPluginId is not { Length: > 0 } pluginId || action.ControllerActionId is not { Length: > 0 } actionId)
             return action;
         uint mask = 0;
+        bool hasVirtualTrigger = false;
         foreach (var (control, binding) in _visionProfile.Bindings)
         {
-            if (binding.Enabled && binding.Script == ScriptKind.PluginAction
+            if (!binding.Enabled) continue;
+            if (binding.Script == ScriptKind.PluginAction
                 && string.Equals(binding.PluginId, pluginId, StringComparison.Ordinal)
                 && string.Equals(binding.PluginActionId, actionId, StringComparison.Ordinal))
+            {
                 mask |= (uint)control;
+            }
+            else if (binding.Script == ScriptKind.Lua
+                && binding.LuaScriptId is { } scriptId
+                && _visionProfile.LuaScripts.TryGetValue(scriptId, out var script)
+                && LuaControllerScript.ReferencedPluginActions(script.Source).Any(item =>
+                    string.Equals(item.PluginId, pluginId, StringComparison.Ordinal)
+                    && string.Equals(item.ActionId, actionId, StringComparison.Ordinal)))
+            {
+                hasVirtualTrigger = true;
+            }
         }
-        return action with { TriggerControlsMask = mask, TriggerControl = null, TriggerPaddle = PaddleButtons.None, TriggerDirection = null };
+        return action with { TriggerControlsMask = mask, AllowVirtualTrigger = hasVirtualTrigger, TriggerControl = null, TriggerPaddle = PaddleButtons.None, TriggerDirection = null };
     }
 
     public void ConfigureVision(VisionSettings settings, VisionControllerAction? action = null)
@@ -431,7 +449,8 @@ internal sealed class StudioRuntime : IDisposable, IAsyncDisposable
                 StrokeAnchorTimestamp = _vision.StrokeAnchorTimestamp,
                 MinimumStrokeLeadMs = _vision.MinimumStrokeLeadMs,
                 HeldPaddles = _latest?.Input is { IsConnected: true } connectedInput ? connectedInput.HeldPaddles : PaddleButtons.None,
-                AssignedTriggerMask = _vision.Action.TriggerControlsMask
+                AssignedTriggerMask = _vision.Action.TriggerControlsMask | (IsLuaPluginTriggerActiveLocked() && _engine.ActiveLuaControl is { } luaControl ? (uint)luaControl : 0u),
+                VirtualTriggerHeld = IsLuaPluginTriggerActiveLocked()
             };
         }
     }
@@ -932,7 +951,7 @@ internal sealed class StudioRuntime : IDisposable, IAsyncDisposable
                         var enginePressed = input.PressedPaddles & ~reserved;
                         state = VoiceCommandArbiter.Compose(_engine.Tick(bindingInput, engineHeld, input.IsConnected, now, enginePressed,
                             manual, calibrationTrigger ?? voice.Sequence,
-                            yieldToShot: !_luaCalibrationControl.HasValue && !VisionMacroConflict()
+                            yieldToShot: _engine.ActivePluginTrigger is null && !_luaCalibrationControl.HasValue && !VisionMacroConflict()
                                 && _vision.ClaimsShot(input.State, input.HeldPaddles, input.PressedPaddles)), voice.Pulse);
                     }
                     if (pickingUp) state = pickupState;
@@ -946,8 +965,10 @@ internal sealed class StudioRuntime : IDisposable, IAsyncDisposable
                     if (input.IsConnected && _strokeCapture.Active)
                         _strokeCapture.Observe(input.State, now);
                     if (_engine.Status.IsActive && Movement.Current != null) Movement.Cancel("Script running. Release and hold again.");
+                    bool virtualTriggerHeld = IsLuaPluginTriggerActiveLocked();
                     state = _vision.Sample(input.State, state, input.IsConnected, _output?.IsAvailable == true,
-                        _recorder is not null || VisionMacroConflict(), Stopwatch.GetTimestamp(), sampleTicks, input.HeldPaddles, input.PressedPaddles);
+                        _recorder is not null || VisionMacroConflict(), Stopwatch.GetTimestamp(), sampleTicks, input.HeldPaddles, input.PressedPaddles,
+                        virtualTriggerHeld: virtualTriggerHeld);
                     if (_vision.ScheduledRelease != beforeSchedule) _releaseScheduler.Signal();
                     CancelLostLockFeedbackLocked(beforeVision);
                     _latestInputSampleTicks = sampleTicks;
@@ -1058,8 +1079,8 @@ internal sealed class StudioRuntime : IDisposable, IAsyncDisposable
             return "Stop voice commands before turning on assistance.";
         if (_configuringInput || _inputNeedsNeutral)
             return "Release controller controls before turning on assistance.";
-        if (!string.IsNullOrEmpty(_baseVisionAction.ControllerActionPluginId) && _vision.Action.TriggerControlsMask == 0)
-            return "Assign this add-on to a button or paddle on the Controller page before turning on assistance.";
+        if (!string.IsNullOrEmpty(_baseVisionAction.ControllerActionPluginId) && _vision.Action.TriggerControlsMask == 0 && !_vision.Action.AllowVirtualTrigger)
+            return "Assign this add-on (or a chained Lua macro using it) to a button or paddle on the Controller page before turning on assistance.";
         if (_engine.Status.IsActive || VisionMacroConflict(includePlayerMenu: false))
             return "Disable conflicting macro scripts or sticky controls before turning on assistance.";
         return null;
