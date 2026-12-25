@@ -70,7 +70,6 @@ internal sealed class DecodedStreamCapture : IVisionFrameSource
         }
         catch (Exception ex) when (D3D11ClassifiedSurface.Unavailable(ex))
         {
-            RemotePlay.XboxObservationConversion.InvalidateCache();
             Trace.TraceWarning("GPU classification unavailable, using full pixels: {0}", ex.GetType().Name);
             _scan = null;
             return false;
