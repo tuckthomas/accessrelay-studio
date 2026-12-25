@@ -330,8 +330,12 @@ internal static class XboxHomeServiceChecks
                 Check(selection.SaveVideo(p) && new XboxConsoleSelection(directory).LoadVideo() == p, "Buffer settings did not persist.");
                 Check(p.Video == null && p.Update == null, "A buffer setting changed the console's stream.");
                 string player = GStreamerPeer.PlaybackPipeline(true, "identity", "video/x-raw", true, false, p);
-                Check(player.Contains($" latency={ms} ") && player.Contains($"name=displayQueue leaky=downstream max-size-buffers={frames} "),
-                    "A buffer setting did not reach the player.");
+                Check(player.Contains($" latency={ms} ") && player.Contains("d3d12swapchainsink name=videoDisplay sync=false") &&
+                    player.Contains("name=displayQueue leaky=downstream max-size-buffers=1 "),
+                    "The default low-latency pipeline did not apply the buffer setting.");
+                string syncedPlayer = GStreamerPeer.PlaybackPipeline(true, "identity", "video/x-raw", true, false, p, lowLatency: false);
+                Check(syncedPlayer.Contains($" latency={ms} ") && syncedPlayer.Contains($"name=displayQueue leaky=downstream max-size-buffers={frames} "),
+                    "A buffer setting did not reach the synchronized player.");
             }
             File.WriteAllText(file, """{"Resolution":720,"FrameRate":60,"Decoder":2}""");
             Check(selection.LoadVideo() == new XboxVideoPreferences(XboxVideoResolution.P720, XboxVideoFrameRate.Fps60, XboxVideoDecoder.Software),
@@ -403,8 +407,11 @@ internal static class XboxHomeServiceChecks
             $"Unexpected DXGI QPC correlation sample: {sample}");
 
         var prefs = new XboxVideoPreferences(StreamBuffer: XboxStreamBuffer.High);
+        string defaultPipe = GStreamerPeer.PlaybackPipeline(true, "identity", "video/x-raw", true, false, prefs);
         string synced = GStreamerPeer.PlaybackPipeline(true, "identity", "video/x-raw", true, false, prefs, lowLatency: false);
         string lowLat = GStreamerPeer.PlaybackPipeline(true, "identity", "video/x-raw", true, false, prefs, lowLatency: true);
+        Check(defaultPipe.Contains("d3d12swapchainsink name=videoDisplay sync=false") && defaultPipe.Contains("max-size-buffers=1"),
+            "Default presentation pipeline should enable low-latency presentation.");
         Check(synced.Contains("d3d12swapchainsink name=videoDisplay sync=true") && synced.Contains("max-size-buffers=3"),
             "Synchronized pipeline did not keep buffer settings.");
         Check(lowLat.Contains("d3d12swapchainsink name=videoDisplay sync=false") && lowLat.Contains("max-size-buffers=1"),

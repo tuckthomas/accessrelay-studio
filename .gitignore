@@ -57,5 +57,6 @@ AccessRelay.VirtualMicUsbId.txt
 !/src/AccessRelayStudio/ControllerIsolation/HidHide/**/*.exe
 !/src/AccessRelayStudio/ControllerIsolation/HidHide/**/*.dll
 !/src/AccessRelayStudio/Input/SDL/SDL3.dll
+!/src/AccessRelayStudio/RemotePlay/MediaEngine/AccessRelay.MediaEngine.dll
 !/src/AccessRelayStudio/ControllerIsolation/HidHide/x64/HidHide/*.sys
 !/src/AccessRelayStudio/ControllerIsolation/HidHide/x64/HidHide/*.cat

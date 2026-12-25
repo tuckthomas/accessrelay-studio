@@ -1,11 +1,12 @@
 # Native streaming experiments
 
-Keep GStreamer selected. The Rust crate implements transport only. The experiments are process-local and do not change saved preferences. Restart Studio without these variables for the baseline.
+Keep GStreamer selected unless switching to Rust via `ACCESSRELAY_MEDIA_BACKEND=rust`. Stage 1 streaming improvements (`ACCESSRELAY_STREAM_EXPERIMENTS`), low-latency presentation (`ACCESSRELAY_LOW_LATENCY_PRESENT`), and direct D3D12 NV12 compute (`ACCESSRELAY_D3D12_NV12`) are now **default/standard** (`=0` disables each one for baseline A/B testing). They are process-local and do not change saved preferences. `AccessRelay.MediaEngine.dll` is tracked in git and rebuilt automatically on Release builds unless `SkipRustMediaEngine=true`.
 
-| Variable | Set to 1 for |
+| Variable | Behavior |
 | --- | --- |
-| ACCESSRELAY_STREAM_EXPERIMENTS | Direct Xbox H.264 shot clips, deferred direct preview, early recovery after confirmed loss and additional adaptation gates |
-| ACCESSRELAY_EXACT_GPU_CLIPS | With experiments on, replace compressed clips with independent encoding for classified D3D11 frames using NVIDIA hardware. Requires nvd3d11h264enc. Leave unset for the primary test. |
+| ACCESSRELAY_STREAM_EXPERIMENTS | **Default on (`!= "0"`).** Direct Xbox H.264 shot clips, deferred direct preview, early recovery after confirmed loss and additional adaptation gates. Set to `0` for baseline comparisons. |
+| ACCESSRELAY_LOW_LATENCY_PRESENT | **Default on (`!= "0"`).** Unsynchronized low-latency swap-chain presentation (`sync=false`, `displayQueue max-size-buffers=1`, DXGI waitable object on Rust). Set to `0` for synchronized presentation comparisons. |
+| ACCESSRELAY_EXACT_GPU_CLIPS | Optional override: replace compressed clips with independent encoding for classified D3D11 frames using NVIDIA hardware. Requires `nvd3d11h264enc`. Leave unset for the primary path. |
 
 ## Pixel access and clip timing
 
@@ -25,7 +26,8 @@ dotnet run -c Release --project $w -- --direct-stream
 dotnet run -c Release --project $w -- --xbox-recording-overhead
 dotnet run -c Release --project $w -- --xbox-recording-overhead --exact-gpu
 dotnet run -c Release --project $w -- --xbox-loss-recovery --concealment
-$env:ACCESSRELAY_STREAM_EXPERIMENTS = '1'
+dotnet run -c Release --project $w -- --xbox-loss-recovery
+$env:ACCESSRELAY_STREAM_EXPERIMENTS = '0'
 dotnet run -c Release --project $w -- --xbox-loss-recovery
 Remove-Item Env:ACCESSRELAY_STREAM_EXPERIMENTS
 cargo test --locked --manifest-path src/AccessRelayStudio/RemotePlay/MediaEngine/transport/Cargo.toml

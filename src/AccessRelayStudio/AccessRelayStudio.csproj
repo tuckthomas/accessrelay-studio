@@ -114,7 +114,7 @@
     <Content Include="../../tools/desktop/VoiceTraining/studio_voice.py;../../tools/desktop/VoiceTraining/requirements-windows.txt;../../tools/desktop/VoiceTraining/Notices/*.txt"
              Link="VoiceTraining/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
-  <Target Name="BuildRustMediaEngine" BeforeTargets="PrepareForBuild" Condition="'$(SkipRustMediaEngine)' != 'true' and ('$(BuildRustMediaEngine)' == 'true' or ('$(Configuration)' == 'Release' and !Exists('$(MSBuildProjectDirectory)\RemotePlay\MediaEngine\AccessRelay.MediaEngine.dll')))">
+  <Target Name="BuildRustMediaEngine" BeforeTargets="PrepareForBuild" Condition="'$(SkipRustMediaEngine)' != 'true' and ('$(BuildRustMediaEngine)' == 'true' or '$(Configuration)' == 'Release')">
     <Exec Command="cargo build --release --manifest-path &quot;$(MSBuildProjectDirectory)\RemotePlay\MediaEngine\Cargo.toml&quot;" />
     <Copy SourceFiles="$(MSBuildProjectDirectory)\RemotePlay\MediaEngine\target\release\access_relay_media_engine.dll"
           DestinationFiles="$(MSBuildProjectDirectory)\RemotePlay\MediaEngine\AccessRelay.MediaEngine.dll" SkipUnchangedFiles="true" />

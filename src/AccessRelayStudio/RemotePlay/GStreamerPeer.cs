@@ -102,7 +102,7 @@ internal sealed partial class GStreamerPeer : IXboxMediaPeer
     }
 
     internal static bool LowLatencyPresentationEnabled =>
-        Environment.GetEnvironmentVariable("ACCESSRELAY_LOW_LATENCY_PRESENT") == "1";
+        Environment.GetEnvironmentVariable("ACCESSRELAY_LOW_LATENCY_PRESENT") != "0";
 
     internal static string PlaybackPipeline(bool present, string conversion, string caps, bool compose, bool reserveSlot,
         XboxVideoPreferences video, bool? lowLatency = null)
