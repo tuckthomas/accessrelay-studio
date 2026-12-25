@@ -42,7 +42,7 @@ internal static partial class GStreamerNative
             if (!present)
                 Environment.SetEnvironmentVariable("PATH", current.Length == 0 ? bin : current + Path.PathSeparator + bin);
         }
-        NativeLibrary.SetDllImportResolver(typeof(GStreamerNative).Assembly, Resolve);
+        RegisterExtraResolver(null);
         if (gst_init_check(0, 0, out var error) == 0) throw Error(error, "GStreamer could not initialize.");
         gst_version(out uint major, out uint minor, out uint micro, out uint nano);
         _version = (major, minor, micro, nano);
@@ -88,6 +88,33 @@ internal static partial class GStreamerNative
     {
         try { _ = Initialized.Value; }
         catch (DllNotFoundException) { throw new InvalidOperationException(MissingRuntime); }
+    }
+
+    private static int _resolverInstalled;
+    private static readonly object ResolverGate = new();
+    private static Func<string, Assembly, DllImportSearchPath?, nint>[] _extraResolvers = [];
+
+    internal static void RegisterExtraResolver(Func<string, Assembly, DllImportSearchPath?, nint>? extra)
+    {
+        lock (ResolverGate)
+        {
+            if (extra is not null && !_extraResolvers.Contains(extra))
+                _extraResolvers = [.._extraResolvers, extra];
+            if (Interlocked.Exchange(ref _resolverInstalled, 1) == 0)
+                NativeLibrary.SetDllImportResolver(typeof(GStreamerNative).Assembly, DispatchResolve);
+        }
+    }
+
+    private static nint DispatchResolve(string library, Assembly assembly, DllImportSearchPath? search)
+    {
+        nint gst = Resolve(library, assembly, search);
+        if (gst != 0) return gst;
+        foreach (var extra in Volatile.Read(ref _extraResolvers))
+        {
+            nint handle = extra(library, assembly, search);
+            if (handle != 0) return handle;
+        }
+        return 0;
     }
 
     private static nint Resolve(string library, Assembly assembly, DllImportSearchPath? search)

@@ -25,6 +25,12 @@ impl Jitter {
             reordered: 0,
         }
     }
+    pub fn budget_ms(&self) -> u64 {
+        self.budget.as_millis() as u64
+    }
+    pub fn set_budget_ms(&mut self, budget_ms: u64) {
+        self.budget = Duration::from_millis(budget_ms.clamp(1, 60));
+    }
     pub fn deadline(&self) -> Option<Instant> {
         let (&seq, p) = self.queue.first_key_value()?;
         Some(if Some(seq) == self.next || self.queue.len() >= 256 {

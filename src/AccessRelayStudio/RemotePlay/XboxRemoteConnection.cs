@@ -38,7 +38,7 @@ internal sealed record XboxVideoTarget(Func<nint, int, int, CancellationToken, T
 internal sealed class XboxRemoteConnection : IXboxPlayback
 {
     private readonly CancellationTokenSource _stop = new();
-    private readonly TaskCompletionSource<GStreamerPeer> _ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly TaskCompletionSource<IXboxMediaPeer> _ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly Task _worker;
     private readonly object _cancelGate = new();
     private bool _finished;
@@ -56,8 +56,8 @@ internal sealed class XboxRemoteConnection : IXboxPlayback
     internal XboxTransportStats? Stats => Volatile.Read(ref _stats);
     internal XboxVideoPreferences Video { get; }
     internal XboxStreamSession Measurements { get; }
-    private GStreamerPeer? _livePeer;
-    internal GStreamerPeer? Peer => Volatile.Read(ref _livePeer);
+    private IXboxMediaPeer? _livePeer;
+    internal IXboxMediaPeer? Peer => Volatile.Read(ref _livePeer);
     internal event Action<XboxTitleInfo>? TitleChanged;
     internal bool Ended => _worker.IsCompleted;
     public bool Stopping => _stop.IsCancellationRequested || Ended;
@@ -84,7 +84,7 @@ internal sealed class XboxRemoteConnection : IXboxPlayback
     }
 
     // Runs on the session worker, which owns every native call on this peer.
-    private Task<string>? OfferVoice(GStreamerPeer peer, XboxHomeSession session, CancellationToken ct)
+    private Task<string>? OfferVoice(IXboxMediaPeer peer, XboxHomeSession session, CancellationToken ct)
     {
         if (Volatile.Read(ref _voiceRequested) == 0 || Volatile.Read(ref _voice) != (int)XboxVoiceState.Connecting) return null;
         if (_firstAnswerAcceptsVoice)
@@ -126,7 +126,7 @@ internal sealed class XboxRemoteConnection : IXboxPlayback
         return answer;
     }
 
-    private async Task AcceptVoiceAsync(GStreamerPeer peer, Task<string> exchange, CancellationToken ct)
+    private async Task AcceptVoiceAsync(IXboxMediaPeer peer, Task<string> exchange, CancellationToken ct)
     {
         try
         {
@@ -359,21 +359,21 @@ internal sealed class XboxRemoteConnection : IXboxPlayback
         return payloads.Count == 0 ? "unspecified" : string.Join(", ", payloads);
     }
 
-    private static async Task<GStreamerPeer> OpenPlayerAsync(XboxVideoTarget target, bool forceCpu, XboxVideoPreferences video,
-        GStreamerTiming? timing, CancellationToken ct)
+    private static async Task<IXboxMediaPeer> OpenPlayerAsync(IXboxMediaBackendFactory factory, XboxVideoTarget target,
+        bool forceCpu, XboxVideoPreferences video, GStreamerTiming? timing, CancellationToken ct)
     {
         // Both render paths share the same in-flight home session.
         long started = Stopwatch.GetTimestamp();
-        bool compose = GStreamerPeer.SupportsComposition();
-        Trace($"Media runtime ready in {Stopwatch.GetElapsedTime(started).TotalMilliseconds:F0} ms.");
+        bool compose = factory.SupportsComposition();
+        Trace($"Media runtime ({factory.Backend}) ready in {Stopwatch.GetElapsedTime(started).TotalMilliseconds:F0} ms.");
         ct.ThrowIfCancellationRequested();
         if (compose)
         {
-            GStreamerPeer? candidate = null;
+            IXboxMediaPeer? candidate = null;
             bool attached = false;
             try
             {
-                candidate = new GStreamerPeer(true, message => Trace(message), 0, forceCpu, timing, compose: true, video: video);
+                candidate = factory.Create(true, message => Trace(message), 0, forceCpu, timing, compose: true, video: video);
                 var initial = candidate.CompositionSize();
                 if (initial.Width <= 0 || initial.Height <= 0) throw new InvalidOperationException("The video surface has no size.");
                 await target.AttachSwapChain(candidate.SwapChain, initial.Width, initial.Height, ct);
@@ -392,27 +392,28 @@ internal sealed class XboxRemoteConnection : IXboxPlayback
         ct.ThrowIfCancellationRequested();
         var window = await target.CreateWindow(ct);
         Trace("Video output: native window renderer.");
-        return new GStreamerPeer(true, message => Trace(message), window, forceCpu, timing, video: video);
+        return factory.Create(true, message => Trace(message), window, forceCpu, timing, compose: false, video: video);
     }
 
     private async Task RunAsync(XboxHomeService service, string console, XboxVideoTarget target, bool forceCpu, CancellationToken ct)
     {
         var timing = BenchmarkTrace.Enabled ? new GStreamerTiming() : null;
-        Trace($"Video preferences: resolution {Video.Resolution}, frame rate {Video.FrameRate}, decoder {Video.Decoder}, " +
+        var factory = XboxMediaBackendSelection.CreateFactory();
+        Trace($"Video preferences: backend {factory.Backend}, resolution {Video.Resolution}, frame rate {Video.FrameRate}, decoder {Video.Decoder}, " +
             $"stream buffer {(int)Video.StreamBuffer} ms, audio buffer {Video.AudioBuffer}.");
         // Check the local installation before asking Xbox to wake. Native plugin
         // discovery, GPU checks and swap-chain setup can run while Xbox provisions.
-        GStreamerNative.CheckInstallation();
+        factory.CheckInstallation();
         using var provisioning = CancellationTokenSource.CreateLinkedTokenSource(ct);
         var opening = service.OpenAsync(console, provisioning.Token, message => Trace(message));
-        GStreamerPeer? receiver = null;
+        IXboxMediaPeer? receiver = null;
         string offer;
         try
         {
             ct.ThrowIfCancellationRequested();
             Volatile.Write(ref _progress, 0.14);
             Volatile.Write(ref _status, "Preparing video surface…");
-            receiver = await OpenPlayerAsync(target, forceCpu, Video, timing, ct);
+            receiver = await OpenPlayerAsync(factory, target, forceCpu, Video, timing, ct);
             timing?.Mark("receiver");
             // Setting the local description starts ICE gathering. Only send the
             // offer after provisioning, retaining the full set of candidates.

@@ -27,7 +27,7 @@
     <_SpeakerSegmentation>Audio\SpeakerDetection\segmentation.onnx</_SpeakerSegmentation>
     <_SpeakerEmbedding>Audio\SpeakerDetection\embedding.onnx</_SpeakerEmbedding>
     <ApplicationIcon>Assets\AccessRelayStudio.ico</ApplicationIcon>
-    <DefaultItemExcludes>$(DefaultItemExcludes);Verification\**;WindowsVerification\**;Input\Probe\**;Viewer\node_modules\**;DesktopUi\node_modules\**;Audio\VirtualMicHost\target\**;Audio\NeuralHost\**;Run\**;docs\**</DefaultItemExcludes>
+    <DefaultItemExcludes>$(DefaultItemExcludes);Verification\**;WindowsVerification\**;Input\Probe\**;Viewer\node_modules\**;DesktopUi\node_modules\**;Audio\VirtualMicHost\target\**;Audio\NeuralHost\**;RemotePlay\MediaEngine\target\**;Run\**;docs\**</DefaultItemExcludes>
     <_VirtualMicIdentityFile>AccessRelay.VirtualMicUsbId.txt</_VirtualMicIdentityFile>
     <_VirtualMicHostFile>AccessRelay.VirtualMicHost.exe</_VirtualMicHostFile>
     <_VirtualMicSourceDirectory>$(MSBuildProjectDirectory)\Audio\VirtualMicHost\</_VirtualMicSourceDirectory>
@@ -56,6 +56,8 @@
     <PackageReference Include="Microsoft.ML.OnnxRuntime.Gpu.Windows" Version="1.31.1" GeneratePathProperty="true" />
     <None Include="..\..\scripts\Install-XboxRemotePlay.ps1" Link="RemotePlay\Install-XboxRemotePlay.ps1"
           CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Include="RemotePlay\MediaEngine\AccessRelay.MediaEngine.dll" Condition="Exists('RemotePlay\MediaEngine\AccessRelay.MediaEngine.dll')"
+          TargetPath="AccessRelay.MediaEngine.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <None Update="Assets\XalNode-LICENSE.txt" TargetPath="Notices\XalNode-LICENSE.txt"
           CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <None Update="Assets\XboxPlayer-LICENSE.txt" TargetPath="Notices\XboxPlayer-LICENSE.txt"
@@ -112,6 +114,11 @@
     <Content Include="../../tools/desktop/VoiceTraining/studio_voice.py;../../tools/desktop/VoiceTraining/requirements-windows.txt;../../tools/desktop/VoiceTraining/Notices/*.txt"
              Link="VoiceTraining/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
+  <Target Name="BuildRustMediaEngine" BeforeTargets="PrepareForBuild" Condition="'$(SkipRustMediaEngine)' != 'true' and ('$(BuildRustMediaEngine)' == 'true' or ('$(Configuration)' == 'Release' and !Exists('$(MSBuildProjectDirectory)\RemotePlay\MediaEngine\AccessRelay.MediaEngine.dll')))">
+    <Exec Command="cargo build --release --manifest-path &quot;$(MSBuildProjectDirectory)\RemotePlay\MediaEngine\Cargo.toml&quot;" />
+    <Copy SourceFiles="$(MSBuildProjectDirectory)\RemotePlay\MediaEngine\target\release\access_relay_media_engine.dll"
+          DestinationFiles="$(MSBuildProjectDirectory)\RemotePlay\MediaEngine\AccessRelay.MediaEngine.dll" SkipUnchangedFiles="true" />
+  </Target>
   <Target Name="ValidateAudioModels" BeforeTargets="PrepareForBuild;PrepareForPublish">
     <GetFileHash Files="$(_DialogueModel)" Algorithm="SHA256">
       <Output TaskParameter="Hash" PropertyName="_DialogueModelHash" />

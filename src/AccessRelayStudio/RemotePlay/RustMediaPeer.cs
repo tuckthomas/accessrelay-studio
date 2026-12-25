@@ -1,0 +1,660 @@
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Text.Json;
+using AccessRelayStudio.Core;
+using AccessRelayStudio.Output;
+using AccessRelayStudio.Vision;
+using static AccessRelayStudio.RemotePlay.RustMediaEngineNative;
+
+namespace AccessRelayStudio.RemotePlay;
+
+internal static class XboxMediaBackendSelection
+{
+    internal static XboxMediaBackend? Override { get; set; }
+
+    internal static XboxMediaBackend Selected
+    {
+        get
+        {
+            if (Override is { } explicitChoice) return explicitChoice;
+            string? env = Environment.GetEnvironmentVariable("ACCESSRELAY_MEDIA_BACKEND");
+            return string.Equals(env, "rust", StringComparison.OrdinalIgnoreCase)
+                ? XboxMediaBackend.Rust
+                : XboxMediaBackend.GStreamer;
+        }
+    }
+
+    internal static IXboxMediaBackendFactory CreateFactory(XboxMediaBackend? backend = null) =>
+        (backend ?? Selected) switch
+        {
+            XboxMediaBackend.Rust => new RustMediaBackendFactory(),
+            _ => new GStreamerMediaBackendFactory()
+        };
+}
+
+internal sealed class RustMediaBackendFactory : IXboxMediaBackendFactory
+{
+    private static int _warmed;
+    public XboxMediaBackend Backend => XboxMediaBackend.Rust;
+    public void CheckInstallation()
+    {
+        var info = RustMediaEngineNative.CheckAbi();
+        if ((info.Capabilities & CapD3D12Available) != 0 && Interlocked.Exchange(ref _warmed, 1) == 0)
+            _ = ar_media_warmup(2560, 1440);
+    }
+    public bool SupportsComposition() => (RustMediaEngineNative.CheckAbi().Capabilities & CapD3D12Available) != 0;
+    public IXboxMediaPeer Create(bool present, Action<string>? trace, nint playbackWindow, bool forceCpu,
+        GStreamerTiming? timing, bool compose, XboxVideoPreferences video) =>
+        new RustMediaPeer(present, trace, playbackWindow, compose, video);
+}
+
+/// <summary>Managed `IXboxMediaPeer` wrapper over `AccessRelay.MediaEngine.dll`.</summary>
+internal sealed class RustMediaPeer : IXboxMediaPeer, IRustDecodedVideoTrack
+{
+    private static long _nextGeneration;
+    private readonly object _gate = new();
+    private readonly Action<string>? _trace;
+    private readonly XboxVideoPreferences _video;
+    private readonly ulong _generation;
+    private readonly OnChannelMessageFn _onChannelMessage;
+    private readonly OnCompressedVideoFn _onCompressedVideo;
+    private readonly OnTraceFn _onTrace;
+    private nint _handle;
+    private nint _swapChain;
+    private bool _disposed;
+    private bool _handshakeSent, _authorized;
+    private int _ack;
+    private XboxTitleInfo? _title;
+    private XboxStreamControllerOutput? _writer;
+    private OutputLease? _output;
+    private bool _guideDown;
+    private readonly XboxStatsCollector _stats = new();
+    private readonly XboxPresentationStats.DxgiPresentTracker _presentTracker = new();
+    private IStreamRecorder? _recorder, _diagnostics;
+    private DirectStreamMetrics? _latest;
+    private Action<DecodedBgraFrame>? _frame;
+    private TryPublishTexture? _onTexture;
+    private Action? _ended;
+    private VideoFrame _activeFrame;
+    private int _hasActiveFrame;
+    private bool _spsPatched;
+    private int _actualWidth, _actualHeight;
+    private ulong _prevRendered;
+    private long _prevStatsTicks;
+    private string? _decoderSeqCache;
+    private long _decoderSeqReadAt;
+
+    public XboxMediaBackend Backend => XboxMediaBackend.Rust;
+    public nint SwapChain => _swapChain;
+    public XboxTitleInfo? Title => Volatile.Read(ref _title);
+    public event Action<XboxTitleInfo>? TitleChanged;
+    public string DecoderSequence
+    {
+        get
+        {
+            long now = Stopwatch.GetTimestamp();
+            if (_decoderSeqCache is not null && Stopwatch.GetElapsedTime(_decoderSeqReadAt, now).TotalSeconds < 1.0)
+                return _decoderSeqCache;
+            byte[] buf = new byte[512];
+            lock (_gate)
+            {
+                if (_disposed || _handle == 0) return _decoderSeqCache ?? "SPS unavailable";
+                if (ar_media_session_get_decoder_sequence(_handle, ref buf[0], (nuint)buf.Length, out nuint len) == Ok && len > 0)
+                {
+                    _decoderSeqCache = Encoding.UTF8.GetString(buf, 0, (int)Math.Min(len, (nuint)buf.Length));
+                    _decoderSeqReadAt = now;
+                }
+            }
+            return _decoderSeqCache ?? "SPS unavailable";
+        }
+    }
+    public ICompressedVideoSource Compressed => this;
+    public DirectStreamMetrics? LatestTelemetry => Volatile.Read(ref _latest);
+
+    internal RustMediaPeer(bool present, Action<string>? trace, nint playbackWindow, bool compose,
+        XboxVideoPreferences? video = null, bool loopbackOnly = false)
+    {
+        _ = CheckAbi();
+        _trace = trace;
+        _video = video ?? new();
+        _generation = (ulong)Interlocked.Increment(ref _nextGeneration);
+        var (w, h) = _video.DisplaySize;
+        _actualWidth = w;
+        _actualHeight = h;
+
+        _onChannelMessage = HandleChannelMessage;
+        _onCompressedVideo = HandleCompressedVideo;
+        _onTrace = HandleTrace;
+
+        var cfg = new SessionConfig
+        {
+            StructSize = (uint)Marshal.SizeOf<SessionConfig>(),
+            AbiVersion = AbiVersion,
+            Generation = _generation,
+            StreamBufferMs = (uint)_video.StreamBuffer,
+            AudioBufferMode = (uint)_video.AudioBuffer,
+            DecoderPreference = (uint)_video.Decoder,
+            Compose = compose ? (byte)1 : (byte)0,
+            Present = present ? (byte)1 : (byte)0,
+            LowLatencyPresent = GStreamerPeer.LowLatencyPresentationEnabled ? (byte)1 : (byte)0,
+            LoopbackOnly = loopbackOnly ? (byte)1 : (byte)0,
+            Width = (uint)w,
+            Height = (uint)h,
+            Hwnd = (ulong)playbackWindow
+        };
+        var cbs = new SessionCallbacks
+        {
+            StructSize = (uint)Marshal.SizeOf<SessionCallbacks>(),
+            OnChannelMessage = Marshal.GetFunctionPointerForDelegate(_onChannelMessage),
+            OnCompressedVideo = Marshal.GetFunctionPointerForDelegate(_onCompressedVideo),
+            OnTrace = Marshal.GetFunctionPointerForDelegate(_onTrace)
+        };
+        ThrowIfFailed(ar_media_session_create(in cfg, in cbs, out _handle), "ar_media_session_create");
+        if (compose && ar_media_session_get_swapchain(_handle, out nint sc) == Ok)
+            _swapChain = sc;
+    }
+
+    private void HandleChannelMessage(nint ctx, ulong gen, uint kind, nint data, nuint len)
+    {
+        if (gen != _generation || kind != ChannelMessage || data == 0 || len == 0 || len > 16384) return;
+        try
+        {
+            string message = Marshal.PtrToStringUTF8(data, (int)len);
+            using var json = JsonDocument.Parse(message);
+            if (XboxTitleInfo.IsTitleMessage(json.RootElement))
+            {
+                var title = XboxTitleInfo.Read(json.RootElement);
+                if (title is not null && Interlocked.Exchange(ref _title, title) != title)
+                    TitleChanged?.Invoke(title);
+            }
+            if (json.RootElement.TryGetProperty("type", out var type) && type.GetString() == "HandshakeAck")
+                Volatile.Write(ref _ack, 1);
+        }
+        catch (Exception) { /* Never unwind managed exceptions into Rust. */ }
+    }
+
+    private void HandleCompressedVideo(nint ctx, ulong gen, uint pts90kHz, long qpcTicks, uint flags, nint data, nuint len)
+    {
+        if (gen != _generation || data == 0 || len == 0 || len > 8 * 1024 * 1024) return;
+        try
+        {
+            long ptsNs = (long)pts90kHz * 100_000L / 9L;
+            bool isKey = (flags & 1u) != 0;
+            long arrival = qpcTicks > 0 ? qpcTicks : Stopwatch.GetTimestamp();
+            _stats.FrameAt(ptsNs, decoded: false, arrival, Volatile.Read(ref _spsPatched));
+
+            var rec = Volatile.Read(ref _recorder);
+            var diag = Volatile.Read(ref _diagnostics);
+            if (rec is null && diag is null) return;
+            int cw = Volatile.Read(ref _actualWidth);
+            int ch = Volatile.Read(ref _actualHeight);
+            string? caps = isKey
+                ? $"video/x-h264,stream-format=byte-stream,alignment=au,width={cw},height={ch},framerate=60/1"
+                : null;
+            unsafe
+            {
+                var span = new ReadOnlySpan<byte>((void*)data, (int)len);
+                rec?.OfferBytes(span, ptsNs, arrival, isKey, caps);
+                diag?.OfferBytes(span, ptsNs, arrival, isKey, caps);
+            }
+            if ((rec?.TakeKeyframeRequest() == true) || (diag?.TakeKeyframeRequest() == true))
+            {
+                nint h = Volatile.Read(ref _handle);
+                if (h != 0) _ = ar_media_session_request_keyframe(h);
+            }
+        }
+        catch (Exception) { /* Never unwind managed exceptions into Rust. */ }
+    }
+
+    private void HandleTrace(nint ctx, ulong gen, nint data, nuint len)
+    {
+        if (gen != _generation || data == 0 || len == 0 || len > 4096) return;
+        try { _trace?.Invoke(Marshal.PtrToStringUTF8(data, (int)len)); }
+        catch (Exception) { /* Never unwind managed exceptions into Rust. */ }
+    }
+
+    private Telemetry ReadNativeTelemetry()
+    {
+        var t = new Telemetry { StructSize = (uint)Marshal.SizeOf<Telemetry>() };
+        lock (_gate)
+        {
+            if (_disposed || _handle == 0) return t;
+            _ = ar_media_session_telemetry(_handle, ref t);
+        }
+        return t;
+    }
+
+    public bool IsConnected => ReadNativeTelemetry().PeerState == 2;
+    public bool HasControllerOutput { get { lock (_gate) return _output is not null && _writer?.IsAvailable == true; } }
+    public bool IsOpen => (ReadNativeTelemetry().ChannelOpenMask & ChannelInput) != 0;
+
+    public (int Width, int Height) CompositionSize(bool waitForFrame = false) =>
+        _swapChain == 0 ? default : (Volatile.Read(ref _actualWidth), Volatile.Read(ref _actualHeight));
+
+    internal bool ResizeComposition(int width, int height)
+    {
+        if (width <= 0 || height <= 0) return false;
+        lock (_gate)
+        {
+            if (_disposed || _handle == 0) return false;
+            if (ar_media_session_resize_swapchain(_handle, (uint)width, (uint)height) != Ok)
+                return false;
+            Volatile.Write(ref _actualWidth, width);
+            Volatile.Write(ref _actualHeight, height);
+            return true;
+        }
+    }
+
+    public string CreateOffer(CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        byte[] buf = new byte[32_768];
+        lock (_gate)
+        {
+            ObjectDisposedException.ThrowIf(_disposed || _handle == 0, this);
+            ThrowIfFailed(ar_media_session_get_offer(_handle, ref buf[0], (nuint)buf.Length, out nuint len),
+                "ar_media_session_get_offer");
+            return Encoding.UTF8.GetString(buf, 0, (int)len);
+        }
+    }
+
+    public void AcceptAnswer(string answer, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        byte[] utf8 = Encoding.UTF8.GetBytes(answer);
+        lock (_gate)
+        {
+            ObjectDisposedException.ThrowIf(_disposed || _handle == 0, this);
+            ThrowIfFailed(ar_media_session_accept_answer(_handle, in MemoryMarshal.GetReference(utf8.AsSpan()), (nuint)utf8.Length),
+                "ar_media_session_accept_answer");
+        }
+    }
+
+    public Task<XboxIce[]> LocalIceAsync(CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        byte[] buf = new byte[4096];
+        string text;
+        lock (_gate)
+        {
+            ObjectDisposedException.ThrowIf(_disposed || _handle == 0, this);
+            ThrowIfFailed(ar_media_session_get_local_candidates(_handle, ref buf[0], (nuint)buf.Length, out nuint len),
+                "ar_media_session_get_local_candidates");
+            text = Encoding.UTF8.GetString(buf, 0, (int)len);
+        }
+        var items = text.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries)
+            .Select(line => new XboxIce(line, 0, "0"))
+            .ToArray();
+        return Task.FromResult(items);
+    }
+
+    public void AddRemoteIce(IEnumerable<XboxIce> candidates)
+    {
+        var list = candidates as IReadOnlyList<XboxIce> ?? candidates.ToArray();
+        string lines = string.Join("\r\n", list.Select(c => c.Candidate));
+        // Forward inferred/configured unicast UDP host endpoints so Rust ICE fallback matches XboxIceCandidates.
+        var endpoints = new List<string>();
+        foreach (var item in list)
+        {
+            if (string.IsNullOrEmpty(item.Candidate)) continue;
+            var parts = item.Candidate.Trim().TrimStart('a', '=').Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length >= 6 && parts[2].Equals("UDP", StringComparison.OrdinalIgnoreCase) &&
+                System.Net.IPAddress.TryParse(parts[4], out var ip) &&
+                !System.Net.IPAddress.IsLoopback(ip) &&
+                ushort.TryParse(parts[5], out ushort port) && port > 0)
+            {
+                endpoints.Add(ip.AddressFamily == System.Net.Sockets.AddressFamily.InterNetworkV6
+                    ? $"[{ip}]:{port}" : $"{ip}:{port}");
+            }
+        }
+        string cfgCsv = string.Join(",", endpoints.Distinct(StringComparer.Ordinal));
+        byte[] utf8 = Encoding.UTF8.GetBytes(lines);
+        byte[] cfgUtf8 = Encoding.UTF8.GetBytes(cfgCsv);
+        byte empty = 0;
+        lock (_gate)
+        {
+            ObjectDisposedException.ThrowIf(_disposed || _handle == 0, this);
+            ThrowIfFailed(ar_media_session_add_remote_ice(_handle,
+                in (utf8.Length > 0 ? ref utf8[0] : ref empty), (nuint)utf8.Length,
+                in (cfgUtf8.Length > 0 ? ref cfgUtf8[0] : ref empty), (nuint)cfgUtf8.Length),
+                "ar_media_session_add_remote_ice");
+        }
+    }
+
+    public bool AdvanceHandshake()
+    {
+        if (_authorized) return true;
+        var tel = ReadNativeTelemetry();
+        if ((tel.ChannelOpenMask & ChannelMessage) == 0 || (tel.ChannelOpenMask & ChannelControl) == 0 || (tel.ChannelOpenMask & ChannelInput) == 0)
+            return false;
+        if (!_handshakeSent)
+        {
+            SendText(ChannelMessage, "{\"type\":\"Handshake\",\"version\":\"messageV1\",\"id\":\"0\",\"cv\":\"\"}");
+            _handshakeSent = true;
+            return false;
+        }
+        if (Volatile.Read(ref _ack) == 0) return false;
+        var json = GStreamerMessages.Default;
+        SendText(ChannelControl, JsonSerializer.Serialize(new Authorization("authorizationRequest", "4BDB3609-C1F1-4195-9B37-FEFF45DA8B8E"), json.Authorization));
+        SendText(ChannelControl, JsonSerializer.Serialize(new StreamConfig("Config", "/streaming/characteristics/dimensionschanged",
+            Guid.NewGuid().ToString(), "", JsonSerializer.Serialize(_video.Display, json.DimensionsConfig)), json.StreamConfig));
+        if (_video.Video is { } video)
+            SendText(ChannelControl, JsonSerializer.Serialize(video, json.VideoPreference));
+        if (_video.Update is { } update)
+            SendText(ChannelControl, JsonSerializer.Serialize(update, json.ResolutionUpdate));
+        _writer = new XboxStreamControllerOutput(this);
+        _authorized = true;
+        return true;
+    }
+
+    private void SendText(uint channelKind, string text)
+    {
+        byte[] utf8 = Encoding.UTF8.GetBytes(text);
+        lock (_gate)
+        {
+            if (_disposed || _handle == 0) return;
+            ThrowIfFailed(ar_media_session_send_channel_text(_handle, channelKind, in utf8[0], (nuint)utf8.Length),
+                "ar_media_session_send_channel_text");
+        }
+    }
+
+    public bool TrySend(ReadOnlySpan<byte> report)
+    {
+        lock (_gate)
+        {
+            if (_disposed || _handle == 0 || report.IsEmpty) return false;
+            return ar_media_session_send_controller(_handle, in MemoryMarshal.GetReference(report), (nuint)report.Length) == Ok;
+        }
+    }
+
+    public bool CheckTransport()
+    {
+        uint state = ReadNativeTelemetry().PeerState;
+        if (state == 4) throw new XboxPlaybackFault("connectionLost", "Rust MediaEngine transport failed.");
+        if (state >= 3 && _authorized) throw new XboxPlaybackFault("connectionLost", "Rust MediaEngine transport closed.");
+        return true;
+    }
+
+    public void UseLoopbackOnly() { }
+    public bool WaitForObservation(CancellationToken ct)
+    {
+        ct.WaitHandle.WaitOne(20);
+        return !ct.IsCancellationRequested && !Volatile.Read(ref _disposed);
+    }
+    public bool TryReadRustFrame(nint token, out nint resource, out nint fence, out ulong fenceValue, out long ptsNs)
+    {
+        if (Volatile.Read(ref _hasActiveFrame) != 0 && _activeFrame.D3D12Resource == token && token != 0)
+        {
+            resource = _activeFrame.D3D12Resource;
+            fence = _activeFrame.D3D12Fence;
+            fenceValue = _activeFrame.FenceValue;
+            ptsNs = _activeFrame.PtsNs;
+            return true;
+        }
+        resource = 0;
+        fence = 0;
+        fenceValue = 0;
+        ptsNs = -1;
+        return false;
+    }
+
+    public void PullFrame(ulong timeoutNs = 10_000_000)
+    {
+        uint timeoutMs = (uint)Math.Clamp(timeoutNs / 1_000_000, 1, 500);
+        var frame = new VideoFrame { StructSize = (uint)Marshal.SizeOf<VideoFrame>() };
+        nint handle;
+        lock (_gate) { if (_disposed || _handle == 0) return; handle = _handle; }
+        if (ar_media_session_pull_frame(handle, timeoutMs, ref frame) != Ok) return;
+        try
+        {
+            if (frame.D3D12Resource == 0 || frame.Width == 0 || frame.Height == 0) return;
+            Action<DecodedBgraFrame>? callback;
+            TryPublishTexture? onTexture;
+            lock (_gate) { callback = _frame; onTexture = _onTexture; }
+            if (callback is null && onTexture is null) return;
+            long now = Stopwatch.GetTimestamp();
+            long decodedQpc = frame.DecodedQpc > 0 ? frame.DecodedQpc : now;
+            _stats.FrameAt(frame.PtsNs, decoded: true, decodedQpc, Volatile.Read(ref _spsPatched));
+            _stats.Dimensions((int)frame.Width, (int)frame.Height);
+            Volatile.Write(ref _actualWidth, (int)frame.Width);
+            Volatile.Write(ref _actualHeight, (int)frame.Height);
+            if (_swapChain != 0) _presentTracker.OnDisplayBuffer(_swapChain, decodedQpc, _stats.Clock.Stages);
+            long? receipt = decodedQpc;
+            if (onTexture is not null)
+            {
+                _activeFrame = frame;
+                Volatile.Write(ref _hasActiveFrame, 1);
+                try
+                {
+                    if (onTexture(frame.D3D12Resource, (int)frame.Width, (int)frame.Height, receipt))
+                        return;
+                }
+                finally
+                {
+                    Volatile.Write(ref _hasActiveFrame, 0);
+                    _activeFrame = default;
+                }
+            }
+            if (callback is null) return;
+            ICapturedFrameSurface? surf = null;
+            try
+            {
+                _ = D3D12ClassifiedSurface.ScanResource(ref surf, frame.D3D12Resource, frame.D3D12Fence,
+                    frame.FenceValue, (int)frame.Width, (int)frame.Height,
+                    new(120, 25, 100, 40, 148, 22, 115, 85, 65, 0, 60));
+                byte[] bgra = surf!.ReadPixels();
+                unsafe
+                {
+                    fixed (byte* p = bgra)
+                        callback(new((nint)p, bgra.Length, (int)frame.Width * 4, (int)frame.Width, (int)frame.Height,
+                            receipt, frame.PtsNs));
+                }
+            }
+            finally { (surf as IDisposable)?.Dispose(); }
+        }
+        finally
+        {
+            if (frame.D3D12Resource != 0) Marshal.Release(frame.D3D12Resource);
+            if (frame.D3D12Fence != 0) Marshal.Release(frame.D3D12Fence);
+        }
+    }
+
+    public XboxTransportStats ReadStats(CancellationToken ct)
+    {
+        var t = ReadNativeTelemetry();
+        if (_swapChain != 0) _presentTracker.Poll(_swapChain, _stats.Clock.Stages);
+        Volatile.Write(ref _spsPatched, t.SpsPatched != 0);
+        long now = t.TimestampQpc > 0 ? t.TimestampQpc : Stopwatch.GetTimestamp();
+        var gaps = _stats.ReadGaps(now);
+        double? rttMs = t.RttUs > 0 ? t.RttUs / 1000.0 : null;
+        double? jitterMs = t.JitterUs > 0 ? t.JitterUs / 1000.0 : null;
+        double? decodeMs = t.LastDecodeUs > 0 ? t.LastDecodeUs / 1000.0 : null;
+        double? videoMbps = _stats.SampleVideoBytes(sameStream: true, t.VideoBytesRx > 0 ? t.VideoBytesRx : null, now);
+        double? decodedFps = null;
+        if (_prevStatsTicks > 0 && now > _prevStatsTicks && t.RenderedFrames >= _prevRendered)
+            decodedFps = (t.RenderedFrames - _prevRendered) / Stopwatch.GetElapsedTime(_prevStatsTicks, now).TotalSeconds;
+        _prevRendered = t.RenderedFrames;
+        _prevStatsTicks = now;
+        string rttSource = t.RttUs > 0 ? "Rust str0m ICE/RTCP" : "Rust MediaEngine";
+        string decoderName = t.DecodeTier switch
+        {
+            1 => "rust-d3d12video",
+            2 => "rust-dxva-mft",
+            3 => "rust-sw-mft",
+            _ => $"rust-tier-{t.DecodeTier}"
+        };
+        var stats = new XboxTransportStats(
+            now, rttMs, jitterMs, decodeMs, decodedFps, (int)t.Width, (int)t.Height,
+            t.JitterBudgetMs > 0 ? t.JitterBudgetMs : null,
+            (long)t.PacketsLost, (long)t.DroppedFrames, null, rttSource)
+        {
+            DecodedAudioBuffers = t.AudioPackets,
+            VoicePacketsSent = (long)t.VoicePacketsSent,
+            RenderedFrames = t.RenderedFrames,
+            RenderDroppedFrames = t.DroppedFrames,
+            VideoMbps = videoMbps,
+            RecentLate = (long)t.PacketsLate,
+            MaxDecodeGapMs = gaps.Max,
+            GapsMs = gaps.Gaps,
+            Path = _stats.Clock.TakeSample(),
+            VideoDecoder = decoderName,
+            ColorConversion = "D3D12 GPU",
+            VideoMemory = "D3D12",
+            ControllerWrites = t.AcceptedWrites > 0
+                ? new((long)t.AcceptedWrites, (long)t.RejectedWrites, (int)Math.Min(t.AcceptedWrites, int.MaxValue),
+                    t.LastSendNs / 1e6, t.MaxSendNs / 1e6)
+                : null,
+            ControllerStateChanges = _writer?.StateChanges ?? 0
+        };
+        Volatile.Write(ref _latest, _stats.WithFreeze(stats.Reading));
+        return stats;
+    }
+
+    public XboxStatsCollector.VideoInterval TakeVideoInterval() => _stats.TakeVideoInterval();
+    public long TakeDisplayOverruns() => 0;
+    public (ulong? Rendered, ulong? Dropped) Presentation()
+    {
+        var t = ReadNativeTelemetry();
+        return (t.RenderedFrames, t.DroppedFrames);
+    }
+
+    public string TransportDescription()
+    {
+        var t = ReadNativeTelemetry();
+        return $"Rust str0m state={t.PeerState}, packets={t.VideoPackets}, aus={t.VideoAccessUnits}, nacks={t.Nacks}, plis={t.Plis}.";
+    }
+
+    public string ChannelStatesDescription()
+    {
+        uint mask = ReadNativeTelemetry().ChannelOpenMask;
+        return $"channels control={((mask & ChannelControl) != 0 ? "open" : "closed")}, input={((mask & ChannelInput) != 0 ? "open" : "closed")}, message={((mask & ChannelMessage) != 0 ? "open" : "closed")}";
+    }
+
+    public bool SetPlaybackVolume(int percent, bool muted)
+    {
+        lock (_gate)
+        {
+            if (_disposed || _handle == 0 || percent is < 0 or > 100) return false;
+            return ar_media_session_set_volume(_handle, percent, muted ? (byte)1 : (byte)0) == Ok;
+        }
+    }
+
+    public async Task<bool> PressGuideAsync()
+    {
+        lock (_gate)
+        {
+            if (_disposed || _guideDown || !_authorized || _writer is null) return false;
+            _guideDown = true;
+            if (!_writer.TryWrite(new ControllerState { Buttons = 0x0400 })) { _guideDown = false; return false; }
+        }
+        await Task.Delay(100).ConfigureAwait(false);
+        lock (_gate)
+        {
+            _guideDown = false;
+            _writer?.Neutralize();
+            return !_disposed && _writer?.IsAvailable == true;
+        }
+    }
+
+    public IControllerOutput AttachController()
+    {
+        lock (_gate)
+        {
+            if (_disposed || !_authorized || _output is not null || _writer?.PrepareAttachment() != true)
+                throw new InvalidOperationException("The Rust controller channel is unavailable.");
+            return _output = new OutputLease(this);
+        }
+    }
+
+    private sealed class OutputLease(RustMediaPeer owner) : IControllerOutput
+    {
+        public bool UsesVirtualDevice => false;
+        public string Status => IsAvailable ? "Direct Xbox controller connected." : "Direct Xbox controller disconnected.";
+        public bool IsAvailable { get { lock (owner._gate) return owner._output == this && owner._writer?.IsAvailable == true; } }
+        public bool TryWrite(ControllerState state) { lock (owner._gate) return owner._output == this && (owner._guideDown || owner._writer!.TryWrite(state)); }
+        public void Neutralize() { lock (owner._gate) { if (owner._output == this) owner._writer?.Neutralize(); } }
+        public void Dispose() { lock (owner._gate) { if (owner._output == this) { owner._output = null; owner._writer?.Neutralize(); } } }
+    }
+
+    public string CreateVoiceOffer(CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        byte[] buf = new byte[32_768];
+        lock (_gate)
+        {
+            ObjectDisposedException.ThrowIf(_disposed || _handle == 0, this);
+            ThrowIfFailed(ar_media_session_create_voice_offer(_handle, ref buf[0], (nuint)buf.Length, out nuint len),
+                "ar_media_session_create_voice_offer");
+            return Encoding.UTF8.GetString(buf, 0, (int)len);
+        }
+    }
+
+    public void AllowVoice(bool accepted)
+    {
+        lock (_gate)
+        {
+            if (_disposed || _handle == 0) return;
+            _ = ar_media_session_allow_voice(_handle, accepted ? (byte)1 : (byte)0);
+        }
+    }
+    public bool SendVoice(ReadOnlySpan<float> samples, int leadMilliseconds)
+    {
+        lock (_gate)
+        {
+            if (_disposed || _handle == 0 || samples.IsEmpty) return false;
+            return ar_media_session_send_voice_pcm(_handle, in MemoryMarshal.GetReference(samples), (nuint)samples.Length, leadMilliseconds) == Ok;
+        }
+    }
+
+    public void Record(IStreamRecorder recorder) => Volatile.Write(ref _recorder, recorder);
+    public void StopRecording(IStreamRecorder recorder) => Interlocked.CompareExchange(ref _recorder, null, recorder);
+    public void AttachDiagnostics(IStreamRecorder recorder) => Volatile.Write(ref _diagnostics, recorder);
+    public void DetachDiagnostics(IStreamRecorder recorder) => Interlocked.CompareExchange(ref _diagnostics, null, recorder);
+    public void RecordVisionTiming(long decoded, long decision, double readbackMs) =>
+        _stats.Clock.Stages.Vision(decoded, decision, readbackMs);
+    public StreamFrameTiming? TimingAt(long receipt) => _stats.Clock.TimingAt(receipt);
+
+    public IDisposable Subscribe(Action<DecodedBgraFrame> frame, Action ended) => SubscribeCore(frame, ended, null);
+    public IDisposable SubscribeTextures(Action<DecodedBgraFrame> frame, Action ended, TryPublishTexture onTexture) => SubscribeCore(frame, ended, onTexture);
+    private IDisposable SubscribeCore(Action<DecodedBgraFrame> frame, Action ended, TryPublishTexture? onTexture)
+    {
+        lock (_gate)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            if (_frame is not null) throw new InvalidOperationException("An Xbox observation is already active.");
+            _frame = frame;
+            _onTexture = onTexture;
+            _ended = ended;
+            return new Subscription(this, frame);
+        }
+    }
+    private sealed class Subscription(RustMediaPeer owner, Action<DecodedBgraFrame> frame) : IDisposable
+    {
+        public void Dispose() { lock (owner._gate) if (owner._frame == frame) { owner._frame = null; owner._onTexture = null; owner._ended = null; } }
+    }
+
+    public void Dispose()
+    {
+        nint handle, swapChain;
+        Action? ended;
+        lock (_gate)
+        {
+            if (_disposed) return;
+            _disposed = true;
+            _output?.Dispose();
+            ended = _ended; _frame = null; _onTexture = null; _ended = null;
+            handle = _handle; _handle = 0;
+            swapChain = _swapChain; _swapChain = 0;
+        }
+        ended?.Invoke();
+        Interlocked.Exchange(ref _diagnostics, null)?.SourceEnded("The Xbox connection ended.");
+        Interlocked.Exchange(ref _recorder, null)?.SourceEnded("The Xbox connection ended.");
+        if (handle != 0)
+        {
+            _ = ar_media_session_stop(handle);
+            _ = ar_media_session_destroy(handle);
+        }
+        if (swapChain != 0) Marshal.Release(swapChain);
+    }
+}

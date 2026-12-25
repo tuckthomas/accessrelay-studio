@@ -1,0 +1,17 @@
+//! Native Xbox Remote Play media engine (`AccessRelay.MediaEngine.dll`).
+//! Integrates the sans-I/O `access-relay-transport` crate behind a versioned,
+//! panic-safe C ABI alongside tiered D3D12/D3D11/software decode, DXGI swap-chain
+//! presentation, and audio/voice scaffolds.
+
+pub mod abi;
+pub mod audio;
+pub mod d3d12;
+pub mod d3d12_video;
+pub mod decode;
+pub mod session;
+pub mod sps;
+
+pub use abi::*;
+
+#[cfg(test)]
+mod tests;

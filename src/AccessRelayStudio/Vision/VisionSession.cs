@@ -303,7 +303,7 @@ internal sealed class VisionSession : IDisposable
         {
             using var capture = openSource();
             bool experiments = capture is DecodedStreamCapture &&
-                Environment.GetEnvironmentVariable("ACCESSRELAY_STREAM_EXPERIMENTS") == "1";
+                Environment.GetEnvironmentVariable("ACCESSRELAY_STREAM_EXPERIMENTS") != "0";
             lock (_gate) _compressedSource = experiments ? ((DecodedStreamCapture)capture).Compressed : null;
             using var previewDrain = new PreviewDrain(() => previewTask);
             var posePredictor = predictor as IVisionPosePredictor;

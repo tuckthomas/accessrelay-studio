@@ -122,6 +122,32 @@ internal sealed partial class D3D12ClassifiedSurface : ICapturedFrameSurface, IV
         }
     }
 
+    internal static ulong ScanResource(ref ICapturedFrameSurface? surface, nint srcResource, nint srcFence, ulong fenceVal,
+        int w, int h, VisionColorRules rules)
+    {
+        if (srcResource == 0) throw new NotSupportedException("Missing ID3D12Resource handle.");
+        var resVt = ForResource(srcResource);
+        resVt.GetDesc(srcResource, out var desc);
+        if (desc.Format != FormatNv12 || desc.Width < (ulong)w || desc.Height < (uint)h ||
+            desc.MipLevels != 1 || desc.DepthOrArraySize != 1 || desc.SampleDesc.Count != 1)
+            throw new NotSupportedException($"Unsupported D3D12 NV12 resource format={desc.Format} {desc.Width}x{desc.Height}.");
+
+        nint device = 0;
+        try
+        {
+            Marshal.ThrowExceptionForHR(resVt.GetDevice(srcResource, in IidDevice, out device));
+            var slot = surface as D3D12ClassifiedSurface;
+            if (slot is null || slot._device != device || slot._width != w || slot._height != h || slot._rules != rules)
+            {
+                slot?.Dispose();
+                slot = new D3D12ClassifiedSurface(device, w, h, rules);
+                surface = slot;
+            }
+            return slot.ClassifyResource(srcResource, srcFence, fenceVal, desc.Width, desc.Height);
+        }
+        finally { Release(ref device); }
+    }
+
     internal D3D12ClassifiedSurface(nint device, int w, int h, VisionColorRules rules)
     {
         if (device == 0) throw new ArgumentException("Missing ID3D12Device.", nameof(device));
@@ -259,7 +285,13 @@ internal sealed partial class D3D12ClassifiedSurface : ICapturedFrameSurface, IV
         catch { Dispose(); throw; }
     }
 
-    internal ulong ClassifyResource(nint srcResource, nint srcFence, ulong srcFenceVal)
+    [StructLayout(LayoutKind.Sequential)]
+    private struct D3D12Box { public uint Left, Top, Front, Right, Bottom, Back; }
+
+    internal ulong ClassifyResource(nint srcResource, nint srcFence, ulong srcFenceVal) =>
+        ClassifyResource(srcResource, srcFence, srcFenceVal, (ulong)_width, (uint)_height);
+
+    internal unsafe ulong ClassifyResource(nint srcResource, nint srcFence, ulong srcFenceVal, ulong srcWidth, uint srcHeight)
     {
         ObjectDisposedException.ThrowIf(_device == 0, this);
         if (srcResource == 0) throw new InvalidDataException("Missing D3D12 NV12 resource.");
@@ -290,7 +322,23 @@ internal sealed partial class D3D12ClassifiedSurface : ICapturedFrameSurface, IV
             _cl.ResourceBarrier(_cmdList, 1, in b);
             _nv12State = StateCopyDest;
         }
-        _cl.CopyResource(_cmdList, _nv12, srcResource);
+        if (srcWidth == (ulong)_width && srcHeight == (uint)_height)
+        {
+            _cl.CopyResource(_cmdList, _nv12, srcResource);
+        }
+        else
+        {
+            // Coded D3D12VideoDecoder DPB textures can be padded (e.g. 320x192 for 320x180).
+            var dstY = new TextureCopyLocation { Resource = _nv12, Type = 0, SubresourceIndex = 0 };
+            var srcY = new TextureCopyLocation { Resource = srcResource, Type = 0, SubresourceIndex = 0 };
+            var boxY = new D3D12Box { Left = 0, Top = 0, Front = 0, Right = (uint)_width, Bottom = (uint)_height, Back = 1 };
+            _cl.CopyTextureRegion(_cmdList, in dstY, 0, 0, 0, in srcY, (nint)(&boxY));
+
+            var dstUv = new TextureCopyLocation { Resource = _nv12, Type = 0, SubresourceIndex = 1 };
+            var srcUv = new TextureCopyLocation { Resource = srcResource, Type = 0, SubresourceIndex = 1 };
+            var boxUv = new D3D12Box { Left = 0, Top = 0, Front = 0, Right = (uint)(_width / 2), Bottom = (uint)(_height / 2), Back = 1 };
+            _cl.CopyTextureRegion(_cmdList, in dstUv, 0, 0, 0, in srcUv, (nint)(&boxUv));
+        }
 
         var toSrv = Transition(_nv12, StateCopyDest, StateNonPixelShaderResource);
         _cl.ResourceBarrier(_cmdList, 1, in toSrv);

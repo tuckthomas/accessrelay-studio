@@ -83,11 +83,23 @@ internal sealed class XboxStatsCollector
     private readonly object _gate = new();
     private readonly Dictionary<long,(long At, long Ordinal)> _decoderInput = [];
     private readonly Dictionary<long,long> _decoderOutput = [];
+    private readonly (long Pts, long Qpc)[] _recentDecoded = new (long, long)[32];
+    private int _recentDecodedIndex;
     private long _inputOrdinal, _lastInputAt, _sameInput, _nextInput, _laterInput, _nextGapTicks, _afterNextTicks;
     internal long? DecoderTimestamp(nint buffer)
     {
         long pts = PresentationTimestamp(buffer);
         lock (_gate) return _decoderOutput.Remove(pts, out long timestamp) ? timestamp : null;
+    }
+    internal long PeekDecodedQpc(long pts)
+    {
+        if (pts == -1) return 0;
+        lock (_gate)
+        {
+            for (int i = 0; i < _recentDecoded.Length; i++)
+                if (_recentDecoded[i].Pts == pts) return _recentDecoded[i].Qpc;
+            return 0;
+        }
     }
     private long _last = Stopwatch.GetTimestamp(), _decoded, _paired;
     private double _decodeMs;
@@ -213,6 +225,7 @@ internal sealed class XboxStatsCollector
             {
                 if (_decoderOutput.Count >= 128) _decoderOutput.Clear();
                 _decoderOutput[pts] = now;
+                _recentDecoded[_recentDecodedIndex++ % _recentDecoded.Length] = (pts, now);
                 if (_decoderInput.Remove(pts, out var input) && input.Ordinal > 0 && now >= input.At)
                 {
                     _paired++;

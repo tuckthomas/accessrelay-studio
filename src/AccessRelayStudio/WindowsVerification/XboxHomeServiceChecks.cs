@@ -347,11 +347,78 @@ internal static class XboxHomeServiceChecks
         finally { File.Delete(file); if (Directory.Exists(directory)) Directory.Delete(directory); }
     }
 
+    private static async Task CheckTeardownStressAsync()
+    {
+        for (int i = 0; i < 40; i++)
+        {
+            var store = new Store();
+            store.Save("seed-" + i);
+            var release = new TaskCompletionSource<HttpResponseMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
+            using var http = new HttpClient(new AsyncServiceHandler(async (request, ct) =>
+            {
+                if (request.RequestUri!.AbsolutePath.EndsWith("/token"))
+                    return await release.Task.WaitAsync(ct);
+                return Reply(new { sessionId = "stress-" + i });
+            }));
+            var account = new XboxHomeAccount(http, store);
+            var transfer = account.ServiceAsync(CancellationToken.None);
+            account.SignOut();
+            release.SetResult(Reply(new { access_token = "stale-" + i, refresh_token = "rotated-" + i, expires_in = 3600 }));
+            try { await transfer; }
+            catch (Exception e) when (e is InvalidOperationException or OperationCanceledException or HttpRequestException) { }
+            Check(!account.HasAccount && store.Read() is null, $"Stress cycle {i}: SignOut resurrected refresh token.");
+
+            using var cts = new CancellationTokenSource();
+            var service = new XboxHomeService(http, new Uri("https://example.test"), "test", _ => Task.FromResult(""));
+            var openTask = service.OpenAsync("console-" + i, cts.Token);
+            cts.Cancel();
+            try { await using var session = await openTask; }
+            catch (Exception e) when (e is OperationCanceledException or InvalidOperationException or HttpRequestException) { }
+        }
+        Console.WriteLine("PASS 40 rapid auth/session SignOut and cancellation stress cycles.");
+    }
+
+    private static void CheckDxgiPresentTrackerAndLowLatencyPipeline()
+    {
+        var tracker = new XboxPresentationStats.DxgiPresentTracker();
+        var stages = new StreamStages();
+        long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+        long p1 = t0 + System.Diagnostics.Stopwatch.Frequency / 100; // +10 ms
+        long p2 = p1 + System.Diagnostics.Stopwatch.Frequency / 60;  // +16.67 ms
+        tracker.RecordSubmission(10, t0);
+        tracker.RecordSubmission(11, p1 - System.Diagnostics.Stopwatch.Frequency / 200);
+        // Unmatched present count must be ignored.
+        tracker.Reconcile(new(11, 9, 9, p1), stages);
+        Check(stages.Take().DecodeToPresentMs is null, "Unmatched DXGI present count must not record latency.");
+        // Stale SyncQpcTime before decodedQpc must be ignored.
+        tracker.Reconcile(new(11, 10, 10, t0 - 10), stages);
+        Check(stages.Take().DecodeToPresentMs is null, "Stale DXGI SyncQpcTime must not record latency.");
+        // Matched presents produce exact QPC correlation.
+        tracker.RecordSubmission(12, t0);
+        tracker.Reconcile(new(12, 12, 12, p1), stages);
+        tracker.RecordSubmission(13, p1);
+        tracker.Reconcile(new(13, 13, 13, p2), stages);
+        var sample = stages.Take();
+        Check(sample.DecodeToPresentMs is > 9 and < 20 && sample.PresentIntervalP95Ms is > 15 and < 18,
+            $"Unexpected DXGI QPC correlation sample: {sample}");
+
+        var prefs = new XboxVideoPreferences(StreamBuffer: XboxStreamBuffer.High);
+        string synced = GStreamerPeer.PlaybackPipeline(true, "identity", "video/x-raw", true, false, prefs, lowLatency: false);
+        string lowLat = GStreamerPeer.PlaybackPipeline(true, "identity", "video/x-raw", true, false, prefs, lowLatency: true);
+        Check(synced.Contains("d3d12swapchainsink name=videoDisplay sync=true") && synced.Contains("max-size-buffers=3"),
+            "Synchronized pipeline did not keep buffer settings.");
+        Check(lowLat.Contains("d3d12swapchainsink name=videoDisplay sync=false") && lowLat.Contains("max-size-buffers=1"),
+            "Low-latency presentation pipeline did not disable sink sync and queue depth.");
+        Console.WriteLine("PASS DXGI present QPC correlation and low-latency presentation pipeline.");
+    }
+
     internal static async Task Run()
     {
         await CheckVideoPreferencesAsync();
         await CheckUnclaimedAsync();
         await CheckSignOutRaceAsync();
+        await CheckTeardownStressAsync();
+        CheckDxgiPresentTrackerAndLowLatencyPipeline();
         CheckConsoleSelection();
         CheckMediaProgress();
         await CheckPlaybackOwnerAsync();

@@ -13,7 +13,7 @@ pub use str0m;
 use str0m::change::{SdpAnswer, SdpPendingOffer};
 use str0m::channel::{ChannelConfig, ChannelId};
 use str0m::media::{Direction, KeyframeRequestKind, MediaKind, Mid};
-use str0m::rtp::Ssrc;
+use str0m::rtp::{RtpWrite, SeqNo, Ssrc};
 use str0m::{Candidate, Event, Input, Output, Rtc, RtcError};
 
 #[derive(Default, Debug)]
@@ -26,6 +26,13 @@ pub struct Metrics {
     pub plis: u64,
     pub twcc_packets: u64,
     pub video_packets: u64,
+    pub voice_packets_sent: u64,
+    pub jitter_budget_ms: u64,
+    pub packets_lost: u64,
+    pub packets_late: u64,
+    pub rtt_us: u64,
+    pub jitter_us: u64,
+    pub video_bytes_rx: u64,
 }
 pub enum Action {
     Video(AccessUnit),
@@ -44,6 +51,11 @@ pub struct Transport {
     source: Option<Ssrc>,
     pli_at: Option<Instant>,
     budget_ms: u64,
+    audio_seq: u64,
+    last_offer: String,
+    clean_intervals: u32,
+    prev_nacks: u64,
+    prev_missing: u64,
 }
 
 impl Transport {
@@ -83,6 +95,7 @@ impl Transport {
         let input = add("input", "1.0");
         let message = add("message", "messageV1");
         let (offer, pending) = change.apply().ok_or("no SDP changes")?;
+        let offer_sdp = offer.to_sdp_string();
         Ok((
             Self {
                 rtc,
@@ -92,13 +105,18 @@ impl Transport {
                 audio,
                 video,
                 pending: Some(pending),
-                metrics: Metrics::default(),
+                metrics: Metrics { jitter_budget_ms: budget_ms.clamp(1, 60), ..Default::default() },
                 jitter: Jitter::new(budget_ms),
                 source: None,
                 pli_at: None,
                 budget_ms,
+                audio_seq: 1,
+                last_offer: offer_sdp.clone(),
+                clean_intervals: 0,
+                prev_nacks: 0,
+                prev_missing: 0,
             },
-            offer.to_sdp_string(),
+            offer_sdp,
         ))
     }
     pub fn answer(&mut self, text: &str) -> Result<(), String> {
@@ -150,6 +168,51 @@ impl Transport {
             None => Ok(false),
         }
     }
+    pub fn voice_offer(&mut self) -> Result<String, String> {
+        let mut change = self.rtc.sdp_api();
+        change.set_direction(self.audio, Direction::SendRecv);
+        if let Some((offer, pending)) = change.apply() {
+            let sdp = offer.to_sdp_string();
+            self.pending = Some(pending);
+            self.last_offer = sdp.clone();
+            Ok(sdp)
+        } else {
+            Ok(self.last_offer.clone())
+        }
+    }
+    pub fn request_keyframe(&mut self, now: Instant) -> bool {
+        if self
+            .pli_at
+            .is_some_and(|t| now.saturating_duration_since(t) < Duration::from_millis(50))
+        {
+            return false;
+        }
+        let Some(ssrc) = self.source else {
+            return false;
+        };
+        let mut direct = self.rtc.direct_api();
+        let Some(rx) = direct.stream_rx(&ssrc) else {
+            return false;
+        };
+        rx.request_keyframe(KeyframeRequestKind::Pli);
+        self.pli_at = Some(now);
+        self.jitter.depay.request_pli = false;
+        true
+    }
+    pub fn send_audio_opus(&mut self, payload: &[u8], rtp_time: u32, now: Instant) -> bool {
+        if payload.is_empty() {
+            return false;
+        }
+        let mut direct = self.rtc.direct_api();
+        let Some(tx) = direct.stream_tx_by_mid(self.audio, None) else {
+            return false;
+        };
+        let seq = SeqNo::from(self.audio_seq);
+        self.audio_seq = self.audio_seq.wrapping_add(1);
+        tx.write_rtp(RtpWrite::new(111.into(), seq, rtp_time, now, payload.to_vec()));
+        self.metrics.voice_packets_sent += 1;
+        true
+    }
     pub fn controller(&mut self, report: &[u8]) -> Result<bool, RtcError> {
         let start = Instant::now();
         let result = if matches!((report.len(), report), (15, [8, 0, ..]) | (38, [2, 0, ..]))
@@ -177,16 +240,21 @@ impl Transport {
             if let Some(au) = self.jitter.poll(now) {
                 return Ok(Action::Video(au));
             }
-            if self.jitter.depay.request_pli
-                && self
+            self.metrics.packets_lost = self.jitter.missing;
+            self.metrics.packets_late = self.jitter.late;
+            self.metrics.jitter_budget_ms = self.jitter.budget_ms();
+            if self.jitter.depay.request_pli {
+                let min_interval = if self.jitter.missing > 0 { 50 } else { 200 };
+                if self
                     .pli_at
-                    .is_none_or(|t| now.saturating_duration_since(t) >= Duration::from_millis(200))
-                && let Some(ssrc) = self.source
-                && let Some(rx) = self.rtc.direct_api().stream_rx(&ssrc)
-            {
-                rx.request_keyframe(KeyframeRequestKind::Pli);
-                self.pli_at = Some(now);
-                self.jitter.depay.request_pli = false;
+                    .is_none_or(|t| now.saturating_duration_since(t) >= Duration::from_millis(min_interval))
+                    && let Some(ssrc) = self.source
+                    && let Some(rx) = self.rtc.direct_api().stream_rx(&ssrc)
+                {
+                    rx.request_keyframe(KeyframeRequestKind::Pli);
+                    self.pli_at = Some(now);
+                    self.jitter.depay.request_pli = false;
+                }
             }
             match self.rtc.poll_output()? {
                 Output::Event(Event::RtpPacket(p))
@@ -198,6 +266,7 @@ impl Transport {
                     }
                     self.source = Some(p.header.ssrc);
                     self.metrics.video_packets += 1;
+                    self.metrics.video_bytes_rx += p.payload.len() as u64;
                     if p.header.ext_vals.transport_cc.is_some() {
                         self.metrics.twcc_packets += 1
                     }
@@ -210,9 +279,56 @@ impl Transport {
                     });
                 }
                 Output::Event(Event::MediaIngressStats(s)) if s.mid == self.video => {
+                    let had_loss = self.jitter.missing > self.prev_missing;
+                    let had_nack = s.nacks > self.prev_nacks;
+                    self.prev_missing = self.jitter.missing;
+                    self.prev_nacks = s.nacks;
                     self.metrics.nacks = s.nacks;
                     self.metrics.plis = s.plis;
+                    self.metrics.jitter_us = (u64::from(s.jitter) * 1_000_000) / 90_000;
+                    if let Some(rtt) = s.rtt {
+                        self.metrics.rtt_us = rtt.as_micros().min(u64::MAX as u128) as u64;
+                    }
+                    // Adaptive jitter budget: step up on active loss/repair, step down after 15 clean intervals.
+                    let cur = self.jitter.budget_ms();
+                    let next = if had_loss && had_nack {
+                        self.clean_intervals = 0;
+                        match cur {
+                            0..=15 => 25,
+                            16..=25 => 40,
+                            _ => 60,
+                        }
+                    } else if !had_loss && !had_nack {
+                        self.clean_intervals += 1;
+                        if self.clean_intervals >= 15 && cur > self.budget_ms {
+                            self.clean_intervals = 0;
+                            match cur {
+                                41..=60 => 40,
+                                26..=40 => 25,
+                                _ => 15,
+                            }
+                            .max(self.budget_ms.min(15))
+                        } else {
+                            cur
+                        }
+                    } else {
+                        self.clean_intervals = 0;
+                        cur
+                    };
+                    if next != cur {
+                        self.jitter.set_budget_ms(next);
+                        self.metrics.jitter_budget_ms = next;
+                    }
                     return Ok(Action::Network(Output::Event(Event::MediaIngressStats(s))));
+                }
+                Output::Event(Event::PeerStats(ps)) => {
+                    if let Some(rtt) = ps
+                        .rtt
+                        .or_else(|| ps.selected_candidate_pair.as_ref().and_then(|p| p.current_round_trip_time))
+                    {
+                        self.metrics.rtt_us = rtt.as_micros().min(u64::MAX as u128) as u64;
+                    }
+                    return Ok(Action::Network(Output::Event(Event::PeerStats(ps))));
                 }
                 Output::Timeout(at) => {
                     return Ok(Action::Network(Output::Timeout(

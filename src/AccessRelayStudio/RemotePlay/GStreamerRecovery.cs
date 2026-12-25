@@ -75,7 +75,7 @@ internal sealed class BufferAdvisor
 internal sealed partial class GStreamerPeer
 {
     private readonly BufferAdvisor _advisor = new();
-    private readonly bool _experiments = Environment.GetEnvironmentVariable("ACCESSRELAY_STREAM_EXPERIMENTS") == "1";
+    private readonly bool _experiments = Environment.GetEnvironmentVariable("ACCESSRELAY_STREAM_EXPERIMENTS") != "0";
     private JitterCounters? _recoveryBase;
     private long _lastProbe, _probeFrame;
     internal static bool ConfirmedGap(double ageMs, JitterCounters? prior, JitterCounters? current) =>

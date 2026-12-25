@@ -96,6 +96,8 @@ internal sealed partial class GameRecorder : IStreamRecorder
     // setting that follows needs to be its only owner.
     public bool IsFinished => Status.IsFinished;
     public void Offer(nint buffer, long ticks, nint element) => Copy(buffer, ticks, element, 0);
+    public void OfferBytes(ReadOnlySpan<byte> annexB, long ptsNs, long arrivalTicks, bool isKeyFrame, string? caps) =>
+        Offer(annexB, arrivalTicks, ptsNs, isKeyFrame ? caps : null);
     internal void OfferSample(nint buffer, long ticks, nint caps) => Copy(buffer, ticks, 0, caps);
 
     private void Copy(nint buffer, long ticks, nint element, nint sampleCaps)

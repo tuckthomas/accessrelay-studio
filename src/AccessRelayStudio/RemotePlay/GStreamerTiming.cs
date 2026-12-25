@@ -58,7 +58,7 @@ internal sealed class GStreamerTiming
     // The window fallback can repeat setup. Keep the timestamp of the successful path.
     internal void Mark(string name) => _stages[name] = Stopwatch.GetElapsedTime(_origin).TotalMilliseconds;
     internal double? FirstRenderedMs { get; private set; }
-    internal void CheckFirstRender(GStreamerPeer peer)
+    internal void CheckFirstRender(IXboxMediaPeer peer)
     {
         if (FirstRenderedMs == null && peer.Presentation().Rendered is > 0)
             FirstRenderedMs = Stopwatch.GetElapsedTime(_origin).TotalMilliseconds;

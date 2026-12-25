@@ -25,9 +25,86 @@ internal static class XboxD3D12Nv12Checks
 
         VerifySynthetic(warp: true, requireZeroMessages: debugEnabled);
         VerifySynthetic(warp: false, requireZeroMessages: debugEnabled);
+        VerifyRustTier1UnderDebugLayer(requireZeroMessages: debugEnabled);
 
         Initialize();
         VerifyGStreamerPipeline();
+        VerifyPeerTeardownStress();
+    }
+
+    private static void VerifyRustTier1UnderDebugLayer(bool requireZeroMessages)
+    {
+        var abi = RustMediaEngineNative.CheckAbi();
+        if ((abi.Capabilities & RustMediaEngineNative.CapD3D12VideoDecode) == 0)
+        {
+            Console.WriteLine("SKIP Rust Tier 1 D3D12 Debug Layer check: ID3D12VideoDevice unavailable.");
+            return;
+        }
+        string fixturePath = Path.Combine(AppContext.BaseDirectory, "Fixtures", "bars-320x180.h264");
+        byte[] annexB = File.ReadAllBytes(fixturePath);
+        var frame = new RustMediaEngineNative.VideoFrame
+        {
+            StructSize = (uint)Marshal.SizeOf<RustMediaEngineNative.VideoFrame>()
+        };
+        RustMediaEngineNative.ThrowIfFailed(
+            RustMediaEngineNative.ar_media_decode_annex_b_test_tier(
+                in MemoryMarshal.GetReference(annexB.AsSpan()), (nuint)annexB.Length, 0, ref frame),
+            "ar_media_decode_annex_b_test_tier(Debug Layer)");
+        ICapturedFrameSurface? surface = null;
+        nint dev = 0;
+        try
+        {
+            if (frame.DecodeTier != 1)
+                throw new Exception($"Expected Rust Tier 1 ID3D12VideoDecoder, got tier={frame.DecodeTier}.");
+            if (frame.Width != 320 || frame.Height != 180 || frame.D3D12Resource == 0 || frame.D3D12Fence == 0)
+                throw new Exception($"Unexpected Rust Tier 1 frame metadata: {frame.Width}x{frame.Height}.");
+
+            ForResource(frame.D3D12Resource).GetDevice(frame.D3D12Resource, in IidDevice, out dev);
+            ulong hash = D3D12ClassifiedSurface.ScanResource(
+                ref surface, frame.D3D12Resource, frame.D3D12Fence, frame.FenceValue,
+                (int)frame.Width, (int)frame.Height, Rules);
+            var d12 = (D3D12ClassifiedSurface)surface!;
+            uint px = d12.ReadPixel(90 * 320 + 160);
+            if ((px & 0x00FFFFFFu) == 0)
+                throw new Exception($"Rust Tier 1 Debug Layer check returned black center pixel (0x{px:X8}).");
+
+            if (requireZeroMessages && dev != 0)
+            {
+                var messages = new List<string>();
+                DrainInfoQueue(dev, out int errors, out int warnings, messages);
+                foreach (var m in messages) Console.WriteLine($"  D3D12[Rust Tier 1] {m}");
+                if (errors > 0 || warnings > 0)
+                    throw new Exception($"Rust Tier 1 D3D12 Debug Layer reported {errors} errors and {warnings} warnings.");
+                Console.WriteLine($"PASS Rust Tier 1 D3D12 Debug Layer: 0 errors, 0 warnings, hash=0x{hash:X16}, px=0x{px:X8}.");
+            }
+            else
+            {
+                Console.WriteLine($"PASS Rust Tier 1 D3D12 decode: hash=0x{hash:X16}, px=0x{px:X8}.");
+            }
+        }
+        finally
+        {
+            (surface as IDisposable)?.Dispose();
+            if (dev != 0) Marshal.Release(dev);
+            if (frame.D3D12Resource != 0) Marshal.Release(frame.D3D12Resource);
+            if (frame.D3D12Fence != 0) Marshal.Release(frame.D3D12Fence);
+        }
+    }
+
+    private static void VerifyPeerTeardownStress()
+    {
+        for (int i = 0; i < 10; i++)
+        {
+            using var peer = new GStreamerPeer(present: false, trace: null, playbackWindow: 0, forceCpu: true);
+            string offer = peer.CreateOffer(CancellationToken.None);
+            if (!offer.Contains("v=0", StringComparison.Ordinal))
+                throw new Exception($"GStreamerPeer teardown stress cycle {i}: invalid offer.");
+            using (var capture = new DecodedStreamCapture(peer))
+            {
+                _ = capture.Status;
+            }
+        }
+        Console.WriteLine("PASS 10 rapid GStreamerPeer open/offer/subscribe/dispose stress cycles.");
     }
 
     private static (byte[] Y, byte[] Uv) BuildSyntheticNv12(int w, int h)

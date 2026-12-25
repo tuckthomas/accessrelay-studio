@@ -61,4 +61,62 @@ internal static class XboxPresentationStats
             : "frame statistics unavailable";
         return $"DXGI submissions {submitted}, {display}";
     }
+
+    // Correlates DXGI PresentCount + SyncQpcTime against decoded QPC timestamps without
+    // substituting sink-delivery callbacks for real compositor presentation times.
+    internal sealed class DxgiPresentTracker
+    {
+        private readonly object _gate = new();
+        private readonly (uint ExpectedPresentCount, long DecodedQpc)[] _pending = new (uint, long)[16];
+        private int _writeIndex;
+        private uint _lastSyncedPresentCount;
+
+        internal void OnDisplayBuffer(nint swapChain, long decodedQpc, StreamStages stages)
+        {
+            var sample = TryRead(swapChain);
+            if (sample is null) return;
+            lock (_gate)
+            {
+                ReconcileLocked(sample.Value, stages);
+                if (decodedQpc > 0)
+                    _pending[_writeIndex++ % _pending.Length] = (sample.Value.LastPresentCount + 1, decodedQpc);
+            }
+        }
+
+        internal void Poll(nint swapChain, StreamStages stages)
+        {
+            var sample = TryRead(swapChain);
+            if (sample is null) return;
+            lock (_gate) ReconcileLocked(sample.Value, stages);
+        }
+
+        internal void RecordSubmission(uint expectedPresentCount, long decodedQpc)
+        {
+            if (decodedQpc <= 0) return;
+            lock (_gate) _pending[_writeIndex++ % _pending.Length] = (expectedPresentCount, decodedQpc);
+        }
+
+        internal void Reconcile(DxgiPresentSample sample, StreamStages stages)
+        {
+            lock (_gate) ReconcileLocked(sample, stages);
+        }
+
+        private void ReconcileLocked(DxgiPresentSample sample, StreamStages stages)
+        {
+            if (sample.SyncQpcTime <= 0 || sample.PresentCount <= _lastSyncedPresentCount) return;
+            for (int i = 0; i < _pending.Length; i++)
+            {
+                var (expected, decoded) = _pending[i];
+                if (decoded <= 0 || expected != sample.PresentCount) continue;
+                _pending[i] = default;
+                if (sample.SyncQpcTime >= decoded &&
+                    System.Diagnostics.Stopwatch.GetElapsedTime(decoded, sample.SyncQpcTime).TotalMilliseconds < 500)
+                {
+                    _lastSyncedPresentCount = sample.PresentCount;
+                    stages.Presented(decoded, sample.SyncQpcTime);
+                }
+                return;
+            }
+        }
+    }
 }

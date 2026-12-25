@@ -21,7 +21,7 @@
     <Compile Include="$(Studio)/Vision/ICapturedFrameSurface.cs;$(Studio)/Vision/D3D11ClassifiedSurface.cs;$(Studio)/Vision/D3D11BandAnalysis.cs;$(Studio)/Vision/D3D11ComputeNative.cs;$(Studio)/Vision/D3D12ComputeNative.cs;$(Studio)/Vision/D3D12ClassifiedSurface.cs;$(Studio)/Vision/D3D12BandAnalysis.cs" Link="Vision/%(Filename)%(Extension)" />
     <Compile Include="$(Studio)/RemotePlay/GStreamer*.cs;$(Studio)/RemotePlay/WindowsMediaRuntime.cs;$(Studio)/RemotePlay/XboxPlaybackFault.cs"
              Link="RemotePlay/%(Filename)%(Extension)" />
-    <Compile Include="$(Studio)/RemotePlay/XboxIce.cs;$(Studio)/RemotePlay/XboxObservationConversion.cs;$(Studio)/RemotePlay/XboxTransportStats.cs;$(Studio)/RemotePlay/XboxFrameClock.cs;$(Studio)/RemotePlay/XboxTitleInfo.cs;$(Studio)/RemotePlay/XboxVideoPreferences.cs"
+    <Compile Include="$(Studio)/RemotePlay/XboxIce.cs;$(Studio)/RemotePlay/XboxObservationConversion.cs;$(Studio)/RemotePlay/XboxTransportStats.cs;$(Studio)/RemotePlay/XboxFrameClock.cs;$(Studio)/RemotePlay/XboxTitleInfo.cs;$(Studio)/RemotePlay/XboxVideoPreferences.cs;$(Studio)/RemotePlay/IXboxMediaPeer.cs;$(Studio)/RemotePlay/XboxPresentationStats.cs"
              Link="RemotePlay/%(Filename)%(Extension)" />
     <Compile Include="../../../src/AccessRelayStudio/WindowsVerification/LocalPlaybackMedia.cs" Link="LocalPlaybackMedia.cs" />
     <Compile Include="../../../src/AccessRelayStudio/WindowsVerification/LocalPlaybackSender.cs" Link="LocalPlaybackSender.cs" />

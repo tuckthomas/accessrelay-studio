@@ -48,6 +48,15 @@ internal sealed class CompressedShotRing : IStreamRecorder
         catch (Exception) { Reset(); } // Never unwind through the native handoff.
     }
 
+    public void OfferBytes(ReadOnlySpan<byte> annexB, long ptsNs, long arrivalTicks, bool isKeyFrame, string? caps)
+    {
+        if (IsFinished) return;
+        if (!isKeyFrame && Volatile.Read(ref _lastKey) == 0) return;
+        if (ptsNs < 0 || annexB.Length is 0 or > 8 * 1024 * 1024) { Reset(); return; }
+        if (isKeyFrame && string.IsNullOrEmpty(caps)) { Reset(); return; }
+        Add(new(ptsNs, arrivalTicks, isKeyFrame ? GameRecorder.TimedCaps(caps!) : null, annexB.ToArray()));
+    }
+
     private void Reset()
     {
         lock (_pictures) { _pictures.Clear(); _size = 0; Volatile.Write(ref _lastKey, 0); }

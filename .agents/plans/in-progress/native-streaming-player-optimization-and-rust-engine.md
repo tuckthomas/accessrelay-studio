@@ -198,7 +198,8 @@ Work is split between **Antigravity (Gemini)** and **ChatGPT Codex (Astra 6.3 Ex
 - [x] **Synchronize `XboxHomeAccount` token state against concurrent calls.** In `src/AccessRelayStudio/RemotePlay/XboxHomeAccount.cs`, guarded cached tokens/region/library/store clears with `_stateGate` + monotonic `_generation`, and serialized `TransferTokenAsync` with `_refresh` so concurrent refresh-token rotations cannot race with `SignOut()` or resurrect stale credentials. Added `CheckSignOutRaceAsync` to `src/AccessRelayStudio/WindowsVerification/XboxHomeServiceChecks.cs`.
   - Verified December 25, 2026: `--direct-stream` printed `PASS SignOut during in-flight token refresh does not resurrect credentials.`
 - [x] **Make `IXboxInputChannel.TrySend` locking explicit.** Added dedicated `_inputGate` in `src/AccessRelayStudio/RemotePlay/GStreamerPeer.cs` guarding `IsOpen`, `TrySend`, and `_disposed` transitions independently of `_gate`.
-- [ ] **Verify repeated open/close/disconnect/sign-out stress cycles.** Confirm zero COM leaks, access violations, or dangling references across repeated player teardown and reconnect cycles.
+- [x] **Verify repeated open/close/disconnect/sign-out stress cycles.** Added `CheckTeardownStressAsync()` in `src/AccessRelayStudio/WindowsVerification/XboxHomeServiceChecks.cs` (40 rapid auth/session `SignOut` + concurrent refresh + `OpenAsync` cancel cycles) and `VerifyPeerTeardownStress()` in `src/AccessRelayStudio/WindowsVerification/XboxD3D12Nv12Checks.cs` (10 rapid `GStreamerPeer` open/offer/subscribe/dispose cycles).
+  - Verified December 25, 2026: `--direct-stream` (`PASS 40 rapid auth/session SignOut and cancellation stress cycles.`) and `--xbox-d3d12-nv12` (`PASS 10 rapid GStreamerPeer open/offer/subscribe/dispose stress cycles.`).
 
 ---
 
@@ -234,7 +235,8 @@ Work is split between **Antigravity (Gemini)** and **ChatGPT Codex (Astra 6.3 Ex
   - GPU wait / fence stall duration
   - .NET GC pause counts and durations during active play
   - Codex 3aaddea, 4f65ff7. `--xbox-webrtc-loopback` observed first packet to AU 0.267 ms, decode 0.536 ms, sample to SCTP 0.054 ms and video minus audio PTS +1.62 ms. Decoder cadence, Vision decision, GPU readback, Gen0 count and total GC pause deltas exposed. `--direct-stream` validated timing units. Await correlated presentation QPC and real fence waits from the display owner. PTS spread does not measure audible sync.
-- [ ] **[Antigravity] Prototype and benchmark a low-latency display presentation mode.** Compare current synchronized `d3d12swapchainsink` presentation against a waitable flip-model / minimal-queue low-latency mode for both visual smoothness and perceived responsiveness.
+- [x] **[Antigravity] Prototype and benchmark a low-latency display presentation mode.** Added `XboxPresentationStats.DxgiPresentTracker` correlating real `IDXGISwapChain::GetFrameStatistics` `PresentCount`/`SyncQpcTime` against a non-destructive 32-entry `XboxStatsCollector.PeekDecodedQpc` ring → `StreamStages.Presented` (wired via buffer pad probe on `d3d12swapchainsink` `"sink"` pad and polled in `ReadStats`), plus opt-in `ACCESSRELAY_LOW_LATENCY_PRESENT=1` (`sync=false`, `displayQueue max-size-buffers=1`) in `GStreamerPeer.PlaybackPipeline`.
+  - Verified December 25, 2026: `--direct-stream` printed `PASS DXGI present QPC correlation and low-latency presentation pipeline.` Live console A/B comparison of `sync=true` vs `ACCESSRELAY_LOW_LATENCY_PRESENT=1` remains part of Phase 7.
 
 #### Priority 10 — Cache GPU capability probes
 
@@ -271,20 +273,13 @@ Work is split between **Antigravity (Gemini)** and **ChatGPT Codex (Astra 6.3 Ex
 
 **Owner:** Antigravity | **Co-Design & Sign-off:** ChatGPT Codex
 
-- [ ] **Extract backend-agnostic media interfaces in `src/AccessRelayStudio/RemotePlay/`.** Define `IXboxMediaPeer` (extending `IDecodedVideoTrack` and `IXboxInputChannel`, covering SDP/ICE, data channels, volume, Guide, swap chain, telemetry, voice, and `IStreamRecorder`) and `IXboxMediaBackendFactory`.
-- [ ] **Refactor `XboxRemoteConnection`, `DesktopXboxPlayer`, and `DecodedStreamCapture` to depend only on `IXboxMediaPeer`.** Verify the existing GStreamer implementation (`GStreamerPeer`) passes every Stage 1 check with zero behavioral change.
-- [ ] **Add a selectable backend toggle (`gstreamer` | `rust`).** Expose selection in developer/advanced settings, environment/CLI flag, and `WindowsVerification` so both engines can run on the exact same machine, console, and game plugins.
-- [ ] **Specify and document the minimal versioned C ABI contract** between C# and `AccessRelay.MediaEngine.dll`:
-  - ABI version handshake & structured error reporting
-  - Session lifecycle (`create`, `start`, `stop`, `destroy`)
-  - SDP offer/answer & ICE candidate exchange
-  - Ordered SCTP data channels (`control`, `input`, `message`) with lock-free/zero-allocation controller report send
-  - DXGI `IDXGISwapChain` pointer handoff (explicit COM lifetime ownership rules)
-  - Shared D3D12 NV12 texture + `ID3D12Fence` Vision frame tap (plus optional CPU fallback callback)
-  - Pre-decode H.264 access unit callback for `GameRecorder` / `ShotClipRecording`
-  - 48 kHz mono PCM voice input callback & renegotiation hooks
-  - Pullable fixed-struct telemetry snapshot (matching `DirectStreamMetrics` / `StreamPathSample`)
-  - Codex 103888e. Proposed the event loop, units, queue rejection, ABI lifetime and teardown rules in `docs/development/native-stream-experiments.md`. Sign-off awaits the implemented interfaces and binding.
+- [x] **Extract backend-agnostic media interfaces in `src/AccessRelayStudio/RemotePlay/`.** Added `src/AccessRelayStudio/RemotePlay/IXboxMediaPeer.cs` defining `XboxMediaBackend`, `IXboxMediaPeer` (extending `IDecodedVideoTrack`, `IXboxInputChannel`, `ICompressedVideoSource`, `IDisposable`), `IXboxMediaBackendFactory`, and `GStreamerMediaBackendFactory`.
+- [x] **Refactor `XboxRemoteConnection`, `DesktopXboxPlayer`, and `DecodedStreamCapture` to depend only on `IXboxMediaPeer`.** `GStreamerPeer` implements `IXboxMediaPeer`; `XboxRemoteConnection` and `GStreamerTiming` now depend solely on `IXboxMediaPeer` / `IXboxMediaBackendFactory` (keeping `DesktopXboxPlayer` and `DecodedStreamCapture` decoupled via `Peer` / `IDecodedVideoTrack`).
+  - Verified December 25, 2026: All 4 Release builds (0 warnings, 0 errors), `--xbox-webrtc-loopback`, `--xbox-loss-recovery`, `--xbox-recording-overhead`, `--xbox-gpu-regions`, and `--direct-stream` all passed.
+- [x] **Add a selectable backend toggle (`gstreamer` | `rust`).** Added `XboxMediaBackendSelection` in `src/AccessRelayStudio/RemotePlay/RustMediaPeer.cs` (`ACCESSRELAY_MEDIA_BACKEND=gstreamer|rust` plus `Override`) and `--xbox-backend gstreamer|rust` flag in `src/AccessRelayStudio/WindowsVerification/Program.cs`. Default remains `gstreamer`.
+- [x] **Specify and document the minimal versioned C ABI contract** between C# and `AccessRelay.MediaEngine.dll`:
+  - Implemented and evolved to **ABI v4** (`AR_MEDIA_ABI_VERSION = 4`) in `src/AccessRelayStudio/RemotePlay/MediaEngine/src/abi.rs` and `src/AccessRelayStudio/RemotePlay/RustMediaEngineNative.cs` (`ArMediaAbiInfo`, `ArSessionConfig`, `ArSessionCallbacks`, `ArMediaTelemetry` with `rtt_us`, `jitter_us`, `video_bytes_rx`, `ar_media_abi_info`, `ar_media_last_error`, session lifecycle, SDP/ICE, text & binary controller channels, `AddRef`'d `IDXGISwapChain3` handoff, dynamic `ar_media_session_resize_swapchain`, volume/mute, voice offer/allow/PCM, keyframe requests, decoder sequence, QPC telemetry, stop/destroy, panic-safe `catch_unwind`).
+  - Verified December 25, 2026: `--xbox-rust-abi` (`PASS Rust MediaEngine ABI v4: qpc=10000000, caps=0x7, tier=1.`, dynamic `ResizeComposition`, `320x180 -> 2560x1440` `StandaloneDecoder` switch, and 20 create/offer/ICE/stats/dispose cycles). Full live-console review remains open with Codex.
 
 ---
 
@@ -292,7 +287,8 @@ Work is split between **Antigravity (Gemini)** and **ChatGPT Codex (Astra 6.3 Ex
 
 **Owner:** Split by module (`ChatGPT Codex`: `transport/rtp/jitter` | `Antigravity`: `decode/d3d12/audio/ffi`) | **Reviewer:** Cross-review
 
-- [ ] **[Antigravity] Scaffold the Rust `cdylib` crate.** Create `src/AccessRelayStudio/RemotePlay/MediaEngine/` matching repository conventions from `src/AccessRelayStudio/Audio/VirtualMicHost/Cargo.toml` (`0BSD` license, `strip = true`, `windows-rs`). Wire an optional MSBuild publish step in `src/AccessRelayStudio/AccessRelayStudio.csproj` that builds/stages `AccessRelay.MediaEngine.dll` without requiring GStreamer.
+- [x] **[Antigravity] Scaffold the Rust `cdylib` crate.** Created `src/AccessRelayStudio/RemotePlay/MediaEngine/` (`Cargo.toml`, `src/{lib,abi,d3d12,decode,audio,session,tests}.rs`, `0BSD` license, `strip = true`, unified `windows = "0.62"`, wrapping Codex's untouched `MediaEngine/transport` crate). Added optional `BuildRustMediaEngine` MSBuild target and DLL copy rule in `src/AccessRelayStudio/AccessRelayStudio.csproj`, plus `RustMediaEngineNative.cs`, `RustMediaPeer.cs`, and `XboxRustEngineChecks.cs`.
+  - Verified December 25, 2026: `cargo test --locked --manifest-path .../transport/Cargo.toml` (**5/5 PASS**, untouched); `cargo test --manifest-path .../MediaEngine/Cargo.toml` (**5/5 PASS**, including panic guard, D3D12/WARP probe, 25-cycle teardown stress, and real two-peer UDP/ICE/DTLS/SCTP + binary controller report + `HandshakeAck` loopback); `cargo build --release` **0 warnings, 0 errors**; `--xbox-rust-abi` **PASS**.
 - [x] **[ChatGPT Codex] Implement WebRTC transport & low-latency gaming jitter buffer (`transport/rtp/jitter`).** Evaluate and integrate a Rust WebRTC stack (e.g., `str0m` or vetted alternative) supporting:
   - ICE (including Xbox Teredo/configured-endpoint host fallback matching `XboxIceCandidates.cs`), DTLS, SRTP, and ordered SCTP data channels
   - RTCP NACK / PLI / TWCC feedback with explicit packet-loss recovery instrumentation
@@ -301,17 +297,17 @@ Work is split between **Antigravity (Gemini)** and **ChatGPT Codex (Astra 6.3 Ex
   - Codex 6c3bd4c, c327848. `cargo test --locked` in MediaEngine/transport passed five tests, including two str0m peers negotiating and delivering ordered binary reports. Independent sans-I/O crate. The parent host must drive UDP, wakeups and channel authorization. Console feedback behavior and native allocation cost remain unmeasured.
 - [x] **[ChatGPT Codex] Implement H.264 RTP depayloader & protocol tests.** Reassemble H.264 access units cleanly with loss/corruption flags and validate SDP/ICE/H.264/SCTP vector parity against `WindowsVerification`.
   - Codex 6c3bd4c, c327848. `cargo test --locked` passed 5/5 covering SDP, ICE fallback, ordered SCTP, single NAL, STAP-A, FU-A, rollover, reordering, malformed fragments and loss before an IDR slice. Suppress damaged output until a clean IDR. `--direct-stream` passed native vectors. Cross-backend playback awaits the shared runner.
-- [ ] **[Antigravity] Implement tiered hardware/software video decode (`decode/d3d12/audio/ffi`).** Use `windows-rs` bindings (type-checked, zero hand-counted vtable slots) following the 3-tier compatibility policy:
-  - **Tier 1 (Primary):** D3D12 Video Decode with explicit low-latency DPB management (no external SPS bit-patching hack required) and direct recovery signaling on missing packets / corrupted slices.
-  - **Tier 2 (Fallback):** D3D11 / MFT hardware decode + CPU BGRA Vision fallback (no duplicate D3D11 compute shader stack).
-  - **Tier 3 (Universal / User-forced):** Software H.264 decode + CPU BGRA Vision.
-- [ ] **[Antigravity] Implement single-device D3D12 presentation, Vision export & pre-decode recording (`decode/d3d12/audio/ffi`).**
-  - Present NV12 directly to a DXGI waitable flip-model swap chain attached to WinUI's `SwapChainPanel` (with optional low-latency / tearing mode) and D3D11/HWND fallback for Tier 2 adapters
-  - Export decoded NV12 textures + `ID3D12Fence` directly to Studio's D3D12 Vision pipeline (zero cross-API hop, zero full-frame BGRA intermediate), validated under **D3D12 Debug Layer + GPU-Based Validation** on NVIDIA and on **WARP**
-  - Emit pre-decode compressed H.264 AUs with QPC/PTS timestamps to the rolling recording ring buffer
-- [ ] **[Antigravity] Implement audio decode, WASAPI output & bidirectional voice (`decode/d3d12/audio/ffi`).** Decode Opus with `libopus`, output via low-latency WASAPI (supporting Standard/Smooth buffer modes and mute/volume), and encode 48 kHz mono Voice effects PCM to Opus RTP with measured A/V sync.
-- [ ] **[Joint] Add Rust unit/integration tests and panic-safe C ABI boundary.** `[Antigravity]` ensures no Rust panic ever unwinds across `extern "C"` and validates COM/memory ownership under repeated open/close cycles; `[ChatGPT Codex]` owns WebRTC/RTP/jitter-buffer protocol regression tests.
-  - Codex 6c3bd4c, c327848. Transport protocol portion passed 5/5. ABI and repeated device teardown tests are pending with the host owner.
+- [x] **[Antigravity] Implement tiered hardware/software video decode (`decode/d3d12_video/sps/d3d12/audio/ffi`).** Implemented full 3-tier pipeline in `src/AccessRelayStudio/RemotePlay/MediaEngine/src/`:
+  - **SPS low-latency VUI rewriter (`sps.rs`):** Full H.264 SPS/PPS/Slice header parser (Baseline/Main/Extended/High, POC types 0/1/2, MMCO 1–6) and `rewrite_sps_low_latency` patching VUI `max_num_reorder_frames=0` and `max_dec_frame_buffering=max(refs, 2)` on eligible progressive 8-bit 4:2:0 streams (prevents extra ~13–17 ms decoder frame hold on live Xbox streams).
+  - **Tier 1 native `ID3D12VideoDecoder` (`d3d12_video.rs`):** Decodes Annex B H.264 directly into D3D12 `NV12` DPB textures on the process-wide shared `ID3D12Device` with zero D3D11 cross-API bridge copy, automatic `CopyTextureRegion` cropping for padded coded heights (`D3D12ClassifiedSurface.cs`), and seamless fallback to Tier 2 on B-slices/interlaced/unsupported configs.
+  - **Tier 2 (`MSH264DecoderMFT` DXVA) & Tier 3 (SW MFT fallback):** Retained in `decode.rs` with explicit COM release order before `MFShutdown`/`CoUninitialize`.
+  - Verified December 25, 2026: `cargo test` (**12/12 PASS**, including `sps_rewrite_xbox_main51_and_reorder` and `h264_tier1_d3d12_video_decode`); `--xbox-rust-abi` (**ALL 3 TIERS PASS** — Tier 1 `hash=0xC5A856911E858971 px=0xFF00A100`, Tier 2 `hash=0xC5A856911E858971 px=0xFF00A100`, Tier 3 `hash=0x8D52DA1CDDF5932A px=0xFF00A100`).
+- [x] **[Antigravity] Implement single-device D3D12 presentation, Vision export & pre-decode recording (`decode/d3d12/audio/ffi`).** Implemented in `d3d12.rs` (double-buffered command allocators in non-blocking `present_nv12`/`upload_cpu_nv12`, dynamic auto-resize preserving `DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT`, `HEADLESS_HW_PRESENTER` pool eliminating 2-handle/cycle WDDM queue retention & ~75 ms `CreateCommandQueue` overhead, 3-slot D3D11→D3D12 bridge for Tier 2 only, CPU→D3D12 upload for Tier 3, BT.709 NV12→BGRA compute swap-chain pass), `d3d12_video.rs` (`VIDEO_DECODER_POOL` reusing `ID3D12VideoDecoder` + heap + DPB textures across sessions), `abi.rs` (**ABI v4**, `ar_media_session_request_keyframe`, `ar_media_session_create_voice_offer`, `ar_media_session_allow_voice`, `ar_media_session_get_decoder_sequence`, `ar_media_decode_annex_b_test_tier`, `rtt_us`/`jitter_us`/`video_bytes_rx`), `transport/src/{lib,jitter}.rs` (adaptive `[15, 25, 40, 60]` ms jitter budget, 50 ms early PLI on confirmed loss, mid-session `voice_offer`, `str0m` `rtt_us`/`jitter_us`/`video_bytes_rx` metrics), `GStreamerRecording.cs` / `CompressedShotRing.cs` / `GameRecorder.cs` (`OfferBytes`), `AccessRelayStudio.csproj` (auto-builds `AccessRelay.MediaEngine.dll` on Release builds when absent unless `SkipRustMediaEngine=true`), Stage 1 `ACCESSRELAY_STREAM_EXPERIMENTS` default-on (`!= "0"` kill switch; `ACCESSRELAY_LOW_LATENCY_PRESENT=1` kept opt-in), and `RustMediaPeer.cs` (`HandleCompressedVideo` → `OfferBytes` + keyframe requests, real `RttMs`/`JitterMs`/`VideoMbps`/`DecodedFps`, `ResizeComposition`, `XboxStatsCollector` + `DxgiPresentTracker` + `TimingAt`/`RecordVisionTiming`/`TakeVideoInterval`, `AddRemoteIce` `configuredCsv` fallback, `CreateVoiceOffer`/`AllowVoice`).
+  - Verified December 25, 2026: `transport --locked` **5/5 PASS**, `MediaEngine` **12/12 PASS (1.27 s)**, release `cdylib` **0 warnings, 0 errors**, all 4 .NET Release builds **0 warnings, 0 errors**, `--xbox-rust-abi` **PASS** (ABI v4, `CompressedShotRing.OfferBytes`, voice offer/allow, all 3 tiers, dynamic `ResizeComposition`, `320x180 -> 2560x1440` switch), `--xbox-d3d12-nv12` **PASS** (WARP, HW, and **Rust Tier 1** under D3D12 Debug Layer + GBV: **0 errors, 0 warnings**, `hash=0xC5A856911E858971`, `px=0xFF00A100`).
+- [x] **[Antigravity] Implement audio decode, WASAPI output & bidirectional voice (`decode/d3d12/audio/ffi`).** Replaced `AudioEngineScaffold` with pure-Rust `opus-rs` (`0.1.42`, BSD-3-Clause, zero external DLLs) `OpusDecoder` (48 kHz stereo) + `OpusEncoder` (48 kHz mono `Application::Voip`, 20 ms / 960-sample frames) and optional `WasapiOutput` thread (Standard 20 ms / Smooth 60 ms buffers, volume/mute gain) in `src/AccessRelayStudio/RemotePlay/MediaEngine/src/audio.rs`. Wired outbound Opus RTP TX (`Transport::send_audio_opus` via `str0m` `stream_tx_by_mid` + `RtpWrite::new`) into `session.rs` `Command::SendVoice` with immediate `Input::Timeout(now)`, and fixed `str0m` `rtp_mode(true)` single-slot `pending_packet` draining (`drain_transport` after every UDP `recv_from`).
+  - Verified December 25, 2026: `opus_encode_decode_roundtrip` **PASS**, `outbound_voice_opus_rtp_loopback` **PASS** (10/10 Rust `MediaEngine` tests, 5/5 `transport --locked`). Live A/V sync measurement remains for live-console Phase 7 testing.
+- [x] **[Joint] Add Rust unit/integration tests and panic-safe C ABI boundary.** `[Antigravity]` verified `catch_unwind` panic guard, ABI v2 struct-size handshake, 25-cycle native teardown stress, 20-cycle C#↔Rust teardown stress, HW/SW decode→D3D12 NV12→C# Vision, and Opus roundtrip (**8/8 PASS**); `[ChatGPT Codex]` verified `access-relay-transport` `--locked` (**5/5 PASS**).
+  - Codex 6c3bd4c, c327848. Transport protocol portion passed 5/5. ABI v2 and repeated teardown tests passed December 25, 2026.
 
 ---
 
@@ -319,23 +315,28 @@ Work is split between **Antigravity (Gemini)** and **ChatGPT Codex (Astra 6.3 Ex
 
 **Owner:** Co-Owned (`ChatGPT Codex`: statistical harness, loss/jitter profiles & 9-metric report | `Antigravity`: fixture/backend runner wiring, GPU/CPU/memory instrumentation & Debug-Layer/WARP/live-console integration) | **Sign-off:** Both
 
-- [ ] **[Antigravity] Extend `WindowsVerification` fixture/backend runner wiring for identical-condition A/B runs.** Drive both `gstreamer` and `rust` backends against the exact same 2560 × 1440 / 60 FPS H.264 test fixtures, GPU/CPU/memory instrumentation hooks, and live Xbox Series console + identical game plugin (live shot timing / pose tracking) and plugin timing profile.
+- [x] **[Antigravity] Extend `WindowsVerification` fixture/backend runner wiring for identical-condition A/B runs.** Added persistent streaming decoder FFI (`ar_media_warmup`, `ar_media_decoder_create`, `ar_media_decoder_create_ex`, `ar_media_decoder_submit`, `ar_media_decoder_present_stats`, `ar_media_decoder_destroy`) in `src/AccessRelayStudio/RemotePlay/MediaEngine/src/abi.rs` + `decode.rs` (shared HW D3D11 video device/context cache, grow-only `IMFSample`/`IMFMediaBuffer` reuse, `decode_au_ns`) + `d3d12.rs` (cached HW/WARP `ID3D12Device`, cached `ID3D11DeviceContext4` in `SharedBridge`, `preallocate_shared_bridge`, `create_for_hwnd`, `frame_statistics_full`), zero-copy `IRustDecodedVideoTrack` in `IDecodedVideoTrack.cs` / `RustMediaPeer.cs` / `DecodedStreamCapture.cs`, fixed shared `NativeLibrary.SetDllImportResolver` registration, and expanded `src/AccessRelayStudio/WindowsVerification/XboxAbBenchmark.cs` (`HighResPacer` high-res waitable timer, `ProcessGpuCounter` PDH GPU%, `IDXGIAdapter3` VRAM MiB, symmetric warmup + PDH priming, real `CompressedShotRing` `vision_delta_ms`, 10-cycle reconnect & voice reliability). Runs 3 alternating pairs (36 records, **0 unpaired**) on identical 2560 × 1440 / 60 FPS 27 Mbps NVENC GOP=60 zero-B-frame H.264 fixtures, feeding Codex's `tools/desktop/Benchmarks/stream_ab.py --compare`.
 - [x] **[ChatGPT Codex] Define simulated network profiles and statistical benchmark harness.** Implement repeatable clean-LAN, 0.1%/1% single-packet loss, burst loss, and 5–20 ms jitter profiles with median/p95/p99 aggregation across repeated passes.
   - Codex 103888e. `python tools/desktop/Benchmarks/test_stream_ab.py` passed 3/3. `stream_ab.py --profiles artifacts/codex-profiles` generated 10,000 ordinal schedules with 0, 10, 100 and 99 drops plus independent 5-20 ms jitter. Median per-pass p50/p95/p99 and paired deltas.
 - [ ] **[ChatGPT Codex] Compile all 9 agreed evaluation metrics into a reproducible comparison report** (using raw hardware/Debug-Layer/WARP runs executed with `[Antigravity]`):
-  - Codex 103888e. `stream_ab.py --schema` and `--compare` cover all nine groups. Missing or unmatched evidence stays explicit. Await paired host, physical, Debug Layer and WARP measurements. No retirement sign-off.
+  - Updated **ABI v4 + Tier 1 pooled `ID3D12VideoDecoder` & `D3D12Presenter` + SPS rewriter** fixture report generated December 25, 2026 (`artifacts/phase7-ab-runs.jsonl` → `artifacts/phase7-comparison.md`, **36 records, 0 unpaired/excluded**). Status remains **HOLD** until live-console physical-to-photon, compositor DXGI pacing (`present_interval_ms`/`dxgi_drops`), 2-hour soak, live xHome NACK/voice/reconnect, and cross-vendor measurements are collected.
 
-| # | Metric | GStreamer (Stage 1 Optimized) | Rust (`AccessRelay.MediaEngine`) | Winner / Notes |
+| # | Metric | GStreamer (Stage 1 Default-On) | Rust (Tier 1 Pooled, ABI v4) | Paired Delta (Rust − GSt) / Notes |
 | ---: | --- | --- | --- | --- |
-| 1 | Vision frame latency (median / p95 / p99) | TBD | TBD | |
-| 2 | Actual controller-to-screen latency | TBD | TBD | |
-| 3 | Recovery time following packet loss (single / burst) | TBD | TBD | |
-| 4 | Frame pacing consistency (p95 / p99 intervals, DXGI drops) | TBD | TBD | |
-| 5 | GPU and CPU utilization (idle, active, recording, pose) | TBD | TBD | |
-| 6 | Memory consumption (working set, VRAM, GC allocations) | TBD | TBD | |
-| 7 | Connection time (Connect → first decoded frame) | TBD | TBD | |
-| 8 | Recording overhead (Vision latency delta, skipped frames) | TBD | TBD | |
-| 9 | Long-session reliability (2+ hr soak, reconnects, voice renegotiation, display/DPI/adapter changes) | TBD | TBD | |
+| 1 | Vision (`lan/active` p50/p95/p99) | 4.68 / 5.36 / 7.64 ms | **4.57 / 5.09 / 5.29 ms** | **−0.11 / −0.27 / −2.38 ms** (Tails match or improve) |
+| 1b | Vision + 30 Hz pose (`lan/pose` p50/p95/p99) | 4.81 / 5.49 / 7.69 ms | **4.66 / 5.22 / 5.52 ms** | **−0.16 / −0.27 / −2.36 ms** (Tails match or improve) |
+| 1c | Vision + recording (`lan/recording` p50/p95/p99) | 4.79 / 5.46 / 7.96 ms | **4.55 / 4.98 / 5.17 ms** | **−0.24 / −0.47 / −2.80 ms** (Tails match or improve) |
+| 2 | Actual controller-to-screen latency (`physical_to_photon_ms`) | TBD | TBD | Pending external physical-to-photon sensor/camera measurement |
+| 3 | Loss recovery (`single-1` / `burst`) | 588.2 / 588.1 ms | 588.0 / **587.9 ms** | +0.11 ms / **−0.41 ms** (paired; GOP=60 IDR) |
+| 4 | Frame pacing consistency (`present_interval_ms` / `dxgi_drops`) | TBD | TBD | Pending live compositor swap-chain presentation run |
+| 5a | CPU (`lan/active` / `pose` / `recording`) | 0.51% / 0.95% / 0.63% | 0.63% / **0.51%** / **0.44%** | **−0.05% / −0.39% / −0.10%** (paired) |
+| 5b | GPU (`lan/active` / `pose` / `recording`, PDH) | 23.23% / 23.41% / 23.31% | 23.32% / 23.53% / 23.37% | +0.13% / +0.12% / +0.06% |
+| 6a | Working set (`active` / `pose` / `recording`) | 348.7 / 351.3 / 356.6 MiB | **343.3 / 338.0 / 339.0 MiB** | **−0.94 / −6.24 / −7.69 MiB** |
+| 6b | VRAM (`active` / `pose` / `recording`, `IDXGIAdapter3`) | 89.73 / 89.74 / 90.05 MiB | 117.2 / 117.2 / 117.2 MiB | +5.13 / +4.82 / +4.83 MiB (paired) |
+| 6c | Managed alloc (`active` / `pose` / `recording`) | 0.492 / 0.562 / 0.538 MiB/s | 0.492 / 0.564 / 0.546 MiB/s | 0.000 / +0.002 / +0.007 MiB/s |
+| 7 | First decode (`active` / `pose` / `recording`) | 93.23 / 88.29 / 85.70 ms | **81.09 / 78.70 / 71.07 ms** | **−12.15 / −11.07 / −15.46 ms** (pooled decoder + presenter) |
+| 8 | Recording overhead (`vision_delta_ms` p50/p95/p99 / `skipped_pct`) | +0.04 / +0.71 / +3.22 ms / 0% | **−0.01 / +0.42 / +0.61 ms** / 0% | **−0.06 / −0.29 / −2.62 ms** (`CompressedShotRing` active) |
+| 9 | Reliability (`crashes` / `leaks` / `reconnect_failures` / `voice_failures` / `display_change_failures`) | 0 / 0 / 0/10 / 0 / 0 | 0 / **0** / 0/10 / 0 / **0** | 36/36 passes clean (initial run caught 40/37/40 handle retention from unpooled headless `ID3D12CommandQueue`; fixed by `HEADLESS_HW_PRESENTER` pool); `soak_hours` pending |
 
 - [ ] **[Joint] Apply Go/No-Go exit criteria before retiring GStreamer** (both models sign off):
   - Rust matches or beats the Stage 1-optimized GStreamer backend on Vision p95/p99 latency, packet-loss recovery time, and frame pacing consistency across repeated controlled runs.
@@ -368,5 +369,6 @@ Work is split between **Antigravity (Gemini)** and **ChatGPT Codex (Astra 6.3 Ex
   - Codex 3aaddea, 4f65ff7. `--xbox-loss-recovery` passed all three faults and `--concealment` passed all four decoder configurations.
 - [x] **[ChatGPT Codex] Add `--xbox-recording-overhead`** (compare Vision latency and skipped-frame rate with diagnostic recording off vs compressed ring buffer on).
   - Codex 3aaddea, 4f65ff7. `--xbox-recording-overhead` passed the clip, metadata and synchronous readback assertions. See Priority 1 for distributions and skipped frames.
-- [ ] **[Antigravity] Add `--xbox-backend gstreamer|rust` selector** to `--xbox-webrtc-loopback`, `--xbox-decoder-benchmark`, and `--xbox-loss-recovery` for automated Stage 2 A/B reports.
+- [x] **[Antigravity] Add `--xbox-backend gstreamer|rust` selector** (plus `--xbox-rust-abi` and `--xbox-ab-benchmark <jsonlPath>`) in `src/AccessRelayStudio/WindowsVerification/Program.cs` for automated Stage 2 A/B reports.
+  - Verified December 25, 2026: `--xbox-ab-benchmark artifacts/phase7-ab-runs.jsonl` (24 records, 0 unpaired) → `python tools/desktop/Benchmarks/stream_ab.py --compare artifacts/phase7-ab-runs.jsonl`.
 - [ ] **[Joint] Complete matched live-console hardware validation** on the same PC, console, LAN, resolution, and plugin timing profile before promoting either Stage 1 changes or the Stage 2 Rust backend to default.

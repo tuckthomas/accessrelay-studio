@@ -1,7 +1,28 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
+using AccessRelayStudio.RemotePlay;
 using AccessRelayStudio.Vision;
 
+// Allow optional --xbox-backend gstreamer|rust anywhere on the command line.
+var filteredArgs = new List<string>(args.Length);
+for (int i = 0; i < args.Length; i++)
+{
+    if (args[i] == "--xbox-backend" && i + 1 < args.Length)
+    {
+        string value = args[++i];
+        XboxMediaBackendSelection.Override = value.ToLowerInvariant() switch
+        {
+            "rust" => XboxMediaBackend.Rust,
+            "gstreamer" => XboxMediaBackend.GStreamer,
+            _ => throw new ArgumentException($"Unknown --xbox-backend value '{value}'. Use 'gstreamer' or 'rust'.")
+        };
+    }
+    else filteredArgs.Add(args[i]);
+}
+args = filteredArgs.ToArray();
+
+if (args is ["--xbox-rust-abi"]) { await XboxRustEngineChecks.RunAsync(); return; }
+if (args is ["--xbox-ab-benchmark", var abOutput]) { XboxAbBenchmark.Run(abOutput); return; }
 if (args is ["--xbox-recording-overhead", "--exact-gpu"]) { XboxDecoderBenchmark.RecordingOverhead(true); return; }
 if (args is ["--xbox-recording-overhead"]) { XboxDecoderBenchmark.RecordingOverhead(); return; }
 if (args is ["--xbox-loss-recovery", "--concealment"]) { XboxConcealmentChecks.Run(); return; }

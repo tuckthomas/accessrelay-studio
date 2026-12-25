@@ -9,11 +9,12 @@ using static AccessRelayStudio.RemotePlay.GStreamerNative;
 
 namespace AccessRelayStudio.RemotePlay;
 
-internal sealed partial class GStreamerPeer : IDecodedVideoTrack, IXboxInputChannel, ICompressedVideoSource
+internal sealed partial class GStreamerPeer : IXboxMediaPeer
 {
+    public XboxMediaBackend Backend => XboxMediaBackend.GStreamer;
     private XboxTitleInfo? _title;
-    internal XboxTitleInfo? Title => Volatile.Read(ref _title);
-    internal event Action<XboxTitleInfo>? TitleChanged;
+    public XboxTitleInfo? Title => Volatile.Read(ref _title);
+    public event Action<XboxTitleInfo>? TitleChanged;
     private readonly object _gate = new();
     private readonly object _inputGate = new();
     private readonly object _voiceGate = new();
@@ -67,12 +68,16 @@ internal sealed partial class GStreamerPeer : IDecodedVideoTrack, IXboxInputChan
     private readonly Action<string>? _trace;
     private readonly BusSyncHandler? _windowHandler;
     private nint _renderer;
+    private nint _rendererSinkPad;
+    private uint _presentProbe;
+    private BufferProbe? _onPresentBuffer;
+    private readonly XboxPresentationStats.DxgiPresentTracker _presentTracker = new();
     private nint _displayQueue;
     private readonly QueueHandler? _onOverrun;
     private nuint _overrunHandler;
     private long _displayOverruns;
     // Borrowed from the sink. The desktop must finish attaching it before this peer is disposed.
-    internal nint SwapChain { get; }
+    public nint SwapChain { get; }
     private readonly bool _gpuColorRoute;
     private nint _colorRoutes;
     private int _lastPeerState = -1;
@@ -84,7 +89,7 @@ internal sealed partial class GStreamerPeer : IDecodedVideoTrack, IXboxInputChan
     static partial void ConfigureTestAudio(ref string decoder, ref string sink);
     static partial void CheckTestAudio(nint buffer);
     static partial void ConfigureTestIce(nint peer);
-    internal void UseLoopbackOnly() => BindLoopback(_peer);
+    public void UseLoopbackOnly() => BindLoopback(_peer);
 
     internal static bool SupportsComposition()
     {
@@ -96,10 +101,17 @@ internal sealed partial class GStreamerPeer : IDecodedVideoTrack, IXboxInputChan
         return true;
     }
 
-    internal static string PlaybackPipeline(bool present, string conversion, string caps, bool compose, bool reserveSlot, XboxVideoPreferences video)
+    internal static bool LowLatencyPresentationEnabled =>
+        Environment.GetEnvironmentVariable("ACCESSRELAY_LOW_LATENCY_PRESENT") == "1";
+
+    internal static string PlaybackPipeline(bool present, string conversion, string caps, bool compose, bool reserveSlot,
+        XboxVideoPreferences video, bool? lowLatency = null)
     {
+        bool lowLat = lowLatency ?? LowLatencyPresentationEnabled;
+        string syncMode = compose && lowLat ? "false" : "true";
+        int queueBuffers = compose && lowLat ? 1 : video.DisplayFrames;
         string screen = compose
-            ? "d3d12swapchainsink name=videoDisplay sync=true qos=false max-lateness=-1 processing-deadline=0 enable-last-sample=false"
+            ? $"d3d12swapchainsink name=videoDisplay sync={syncMode} qos=false max-lateness=-1 processing-deadline=0 enable-last-sample=false"
             : present ? "autovideosink sync=true" : "fakesink sync=false";
         string audio = present ? "autoaudiosink" : "fakesink";
         string opus = "opusdec";
@@ -107,12 +119,12 @@ internal sealed partial class GStreamerPeer : IDecodedVideoTrack, IXboxInputChan
         return $"webrtcbin name=peer bundle-policy=max-bundle latency={(int)video.StreamBuffer} " +
             // Loss recovery needs complete pictures at the depayloader, before the parser.
             "rtph264depay name=videoInput request-keyframe=true wait-for-keyframe=true ! video/x-h264,alignment=au ! " +
-            GStreamerH264Headers.Parser(reserveSlot || Environment.GetEnvironmentVariable("ACCESSRELAY_STREAM_EXPERIMENTS") == "1") +
+            GStreamerH264Headers.Parser(reserveSlot || Environment.GetEnvironmentVariable("ACCESSRELAY_STREAM_EXPERIMENTS") != "0") +
             "identity name=beforedecode ! decodebin name=videoDecode ! identity name=afterdecode ! tee name=video " +
             "video. ! queue leaky=downstream max-size-buffers=1 ! valve name=observation drop=true drop-mode=forward-sticky-events ! " +
             $"{conversion} ! {caps} ! appsink name=frames max-buffers=1 drop=true sync=false async=false " +
             // Pace only the display. The queue holds what the stream buffer needs without backing up capture.
-            $"video. ! queue name=displayQueue leaky=downstream max-size-buffers={video.DisplayFrames} max-size-bytes=0 max-size-time=0 ! videoconvert ! {screen} " +
+            $"video. ! queue name=displayQueue leaky=downstream max-size-buffers={queueBuffers} max-size-bytes=0 max-size-time=0 ! videoconvert ! {screen} " +
             $"rtpopusdepay name=audioInput ! {opus} ! identity name=decodedAudio signal-handoffs=false ! audioconvert ! audioresample ! volume name=playerVolume ! {audio} name=speakers sync=false" + VoicePipeline;
     }
 
@@ -263,6 +275,21 @@ internal sealed partial class GStreamerPeer : IDecodedVideoTrack, IXboxInputChan
                 GetPointer(_renderer, "swapchain", out var chain, 0);
                 if (chain == 0) throw new InvalidOperationException("Windows could not create the Xbox video surface.");
                 SwapChain = chain;
+                _rendererSinkPad = gst_element_get_static_pad(_renderer, "sink");
+                if (_rendererSinkPad != 0)
+                {
+                    _onPresentBuffer = (_, info, _) =>
+                    {
+                        nint buffer = gst_pad_probe_info_get_buffer(info);
+                        if (buffer != 0 && SwapChain != 0)
+                        {
+                            long decodedQpc = _stats.PeekDecodedQpc(XboxStatsCollector.PresentationTimestamp(buffer));
+                            _presentTracker.OnDisplayBuffer(SwapChain, decodedQpc, _stats.Clock.Stages);
+                        }
+                        return 1; // GST_PAD_PROBE_OK
+                    };
+                    _presentProbe = gst_pad_add_probe(_rendererSinkPad, 16u /* GST_PAD_PROBE_TYPE_BUFFER */, _onPresentBuffer, 0, 0);
+                }
             }
             else if (playbackWindow != 0)
             {
@@ -349,7 +376,7 @@ internal sealed partial class GStreamerPeer : IDecodedVideoTrack, IXboxInputChan
         }
         finally { gst_structure_free(options); }
     }
-    internal string CreateOffer(CancellationToken ct) => WithPromise("create-offer", 0, reply =>
+    public string CreateOffer(CancellationToken ct) => WithPromise("create-offer", 0, reply =>
     {
         var value = gst_structure_get_value(reply, "offer");
         if (value == 0) throw new InvalidOperationException("The Xbox SDP offer is missing.");
@@ -365,7 +392,7 @@ internal sealed partial class GStreamerPeer : IDecodedVideoTrack, IXboxInputChan
         try { return Text(text); } finally { g_free(text); }
     }
 
-    internal void AcceptAnswer(string answer, CancellationToken ct)
+    public void AcceptAnswer(string answer, CancellationToken ct)
         {
         SetDescription(_peer, "set-remote-description", 3, answer, ct);
         _trace?.Invoke("Negotiated video feedback: " + XboxFeedback.Describe(answer));
@@ -405,7 +432,7 @@ internal sealed partial class GStreamerPeer : IDecodedVideoTrack, IXboxInputChan
         finally { gst_mini_object_unref(promise); }
     }
 
-    internal Task<XboxIce[]> LocalIceAsync(CancellationToken ct) => LocalIceAsync(_peer, ct);
+    public Task<XboxIce[]> LocalIceAsync(CancellationToken ct) => LocalIceAsync(_peer, ct);
     internal static async Task<XboxIce[]> LocalIceAsync(nint peer, CancellationToken ct)
     {
         var complete = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -449,7 +476,7 @@ internal sealed partial class GStreamerPeer : IDecodedVideoTrack, IXboxInputChan
         return candidates.ToArray();
     }
 
-    internal void AddRemoteIce(IEnumerable<XboxIce> candidates)
+    public void AddRemoteIce(IEnumerable<XboxIce> candidates)
     {
         foreach (var candidate in candidates)
         {
@@ -472,7 +499,7 @@ internal sealed partial class GStreamerPeer : IDecodedVideoTrack, IXboxInputChan
             throw new IOException("The Xbox control channel could not accept a message.");
     }
 
-    internal bool AdvanceHandshake()
+    public bool AdvanceHandshake()
     {
         if (!CheckTransport()) return false;
         if (!_handshakeSent && Open(_message))
@@ -555,7 +582,7 @@ internal sealed partial class GStreamerPeer : IDecodedVideoTrack, IXboxInputChan
     }
 
     /// <summary>Saves the received video as it arrives. The recorder ends itself when this session does.</summary>
-    internal void Record(IStreamRecorder recorder)
+    public void Record(IStreamRecorder recorder)
     {
         lock (_gate)
         {
@@ -564,7 +591,7 @@ internal sealed partial class GStreamerPeer : IDecodedVideoTrack, IXboxInputChan
             Volatile.Write(ref _recorder, recorder);
         }
     }
-    internal void StopRecording(IStreamRecorder recorder) => Interlocked.CompareExchange(ref _recorder, null, recorder);
+    public void StopRecording(IStreamRecorder recorder) => Interlocked.CompareExchange(ref _recorder, null, recorder);
 
     private nint ReadPlaybackError()
     {
@@ -582,7 +609,7 @@ internal sealed partial class GStreamerPeer : IDecodedVideoTrack, IXboxInputChan
         return 0;
     }
 
-    internal bool CheckTransport()
+    public bool CheckTransport()
     {
         if (Volatile.Read(ref _linkFailure) is { } failure) throw new IOException($"Could not route the negotiated Xbox media track ({failure}).");
         var error = ReadPlaybackError();
@@ -641,7 +668,7 @@ internal sealed partial class GStreamerPeer : IDecodedVideoTrack, IXboxInputChan
         return true;
     }
 
-    internal string TransportDescription()
+    public string TransportDescription()
     {
         Get(_peer, "connection-state", out int peer, 0);
         Get(_peer, "ice-connection-state", out int ice, 0);
@@ -663,12 +690,12 @@ internal sealed partial class GStreamerPeer : IDecodedVideoTrack, IXboxInputChan
         return $"WebRTC {peerState}, ICE {iceState}, DTLS {dtlsState}.";
     }
 
-    internal bool IsConnected { get { Get(_peer, "connection-state", out int state, 0); return state == 2; } }
+    public bool IsConnected { get { Get(_peer, "connection-state", out int state, 0); return state == 2; } }
 
-    internal string ChannelStatesDescription() =>
+    public string ChannelStatesDescription() =>
         $"channels control={(Open(_control) ? "open" : "closed")}, input={(Open(_input) ? "open" : "closed")}, message={(Open(_message) ? "open" : "closed")}";
 
-    internal bool SetPlaybackVolume(int percent, bool muted)
+    public bool SetPlaybackVolume(int percent, bool muted)
     {
         lock (_gate)
         {
@@ -683,7 +710,7 @@ internal sealed partial class GStreamerPeer : IDecodedVideoTrack, IXboxInputChan
     // The on-screen Guide shares the negotiated writer and packet counter.
     // Never leave a controller attached after a mouse-only press. Keep the
     // physical lease neutral while the button is held, including on shutdown.
-    internal async Task<bool> PressGuideAsync()
+    public async Task<bool> PressGuideAsync()
     {
         lock (_gate)
         {
@@ -717,7 +744,7 @@ internal sealed partial class GStreamerPeer : IDecodedVideoTrack, IXboxInputChan
             try { SendGamepad(false); } catch (IOException) { }
     }
 
-    internal IControllerOutput AttachController()
+    public IControllerOutput AttachController()
     {
         lock (_gate)
         {
@@ -726,7 +753,7 @@ internal sealed partial class GStreamerPeer : IDecodedVideoTrack, IXboxInputChan
             return _output = new OutputLease(this);
         }
     }
-    internal bool HasControllerOutput { get { lock (_gate) return _output is not null && _writer?.IsAvailable == true; } }
+    public bool HasControllerOutput { get { lock (_gate) return _output is not null && _writer?.IsAvailable == true; } }
     private sealed class OutputLease(GStreamerPeer owner) : IControllerOutput, ISampledStreamOutput
     {
         public bool TryWriteSampled(ControllerState state, long sample)
@@ -795,13 +822,14 @@ internal sealed partial class GStreamerPeer : IDecodedVideoTrack, IXboxInputChan
     private DirectStreamMetrics? _latest;
     public DirectStreamMetrics? LatestTelemetry => _experiments
         ? _stats.WithFreeze(Volatile.Read(ref _latest)) : Volatile.Read(ref _latest);
-    internal XboxStatsCollector.VideoInterval TakeVideoInterval() => _stats.TakeVideoInterval();
+    public XboxStatsCollector.VideoInterval TakeVideoInterval() => _stats.TakeVideoInterval();
     private readonly GStreamerH264Headers _headers = new();
-    internal string DecoderSequence => _headers.Description +
+    public string DecoderSequence => _headers.Description +
         FormattableString.Invariant($", recovered video delay {_stats.RecoveredVideoDelayMs:0.0} ms");
-    internal long TakeDisplayOverruns() => Interlocked.Exchange(ref _displayOverruns, 0);
-    internal XboxTransportStats ReadStats(CancellationToken ct)
+    public long TakeDisplayOverruns() => Interlocked.Exchange(ref _displayOverruns, 0);
+    public XboxTransportStats ReadStats(CancellationToken ct)
     {
+        if (SwapChain != 0) _presentTracker.Poll(SwapChain, _stats.Clock.Stages);
         string? videoMemory = null;
         var caps = gst_pad_get_current_caps(_decodedPad);
         if (caps != 0)
@@ -859,7 +887,7 @@ internal sealed partial class GStreamerPeer : IDecodedVideoTrack, IXboxInputChan
         return stats;
     }
 
-    internal (int Width, int Height) CompositionSize(bool waitForFrame = false)
+    public (int Width, int Height) CompositionSize(bool waitForFrame = false)
     {
         // The sink resizes on its first rendered buffer, after decoder caps are known.
         if (SwapChain == 0 || waitForFrame && (_stats.LastDecodedAt == 0 || Presentation().Rendered is not > 0)) return default;
@@ -868,7 +896,7 @@ internal sealed partial class GStreamerPeer : IDecodedVideoTrack, IXboxInputChan
         return (width, height);
     }
 
-    internal (ulong? Rendered, ulong? Dropped) Presentation()
+    public (ulong? Rendered, ulong? Dropped) Presentation()
     {
         nint renderer = Volatile.Read(ref _renderer);
         if (renderer == 0) return default;
@@ -883,7 +911,7 @@ internal sealed partial class GStreamerPeer : IDecodedVideoTrack, IXboxInputChan
         finally { gst_structure_free(presentation); }
     }
 
-    internal bool WaitForObservation(CancellationToken ct)
+    public bool WaitForObservation(CancellationToken ct)
     {
         try
         {
@@ -894,7 +922,7 @@ internal sealed partial class GStreamerPeer : IDecodedVideoTrack, IXboxInputChan
         catch (ObjectDisposedException) { return false; }
     }
 
-    internal void PullFrame(ulong timeoutNs = 10_000_000)
+    public void PullFrame(ulong timeoutNs = 10_000_000)
     {
         var sample = gst_app_sink_try_pull_sample(_sink, timeoutNs);
         if (sample == 0) return;
@@ -1109,9 +1137,10 @@ internal sealed partial class GStreamerPeer : IDecodedVideoTrack, IXboxInputChan
         if (_beforeHandler != 0) g_signal_handler_disconnect(_before, _beforeHandler);
         if (_afterHandler != 0) g_signal_handler_disconnect(_after, _afterHandler);
         if (_audioHandler != 0) g_signal_handler_disconnect(_decodedAudio, _audioHandler);
+        if (_presentProbe != 0 && _rendererSinkPad != 0) gst_pad_remove_probe(_rendererSinkPad, _presentProbe);
         if (_overrunHandler != 0) g_signal_handler_disconnect(_displayQueue, _overrunHandler);
         if (_handler != 0) g_signal_handler_disconnect(_message, _handler);
-        foreach (var obj in new[] { _renderer, _displayQueue, _colorRoutes, _videoPad, _audioPad, _before, _after, _decodedPad, _observationValve, _decodedAudio, _volume, _voice, _bus, _control, _input, _message, _sink, _peer, _pipeline })
+        foreach (var obj in new[] { _rendererSinkPad, _renderer, _displayQueue, _colorRoutes, _videoPad, _audioPad, _before, _after, _decodedPad, _observationValve, _decodedAudio, _volume, _voice, _bus, _control, _input, _message, _sink, _peer, _pipeline })
             if (obj != 0) gst_object_unref(obj);
         _nv12FallbackBgra = null;
         _observing.Dispose();

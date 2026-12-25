@@ -25,3 +25,9 @@ internal interface IDecodedVideoTrack
     IDisposable SubscribeTextures(Action<DecodedBgraFrame> onFrame, Action onEnded, TryPublishTexture onTexture)
         => Subscribe(onFrame, onEnded);
 }
+
+/// <summary>Zero-copy decoded video track backed by Rust `AccessRelay.MediaEngine` D3D12 NV12 resources.</summary>
+internal interface IRustDecodedVideoTrack : IDecodedVideoTrack
+{
+    bool TryReadRustFrame(nint token, out nint resource, out nint fence, out ulong fenceValue, out long ptsNs);
+}

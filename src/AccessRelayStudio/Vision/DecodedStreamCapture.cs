@@ -26,10 +26,17 @@ internal sealed class DecodedStreamCapture : IVisionFrameSource
     {
         _track = track;
         if (rules is { } filters)
-            _scan = (ref ICapturedFrameSurface? surface, nint buffer, int w, int h) =>
-                D3D12ClassifiedSurface.IsD3D12Buffer(buffer)
-                    ? D3D12ClassifiedSurface.Scan(ref surface, buffer, w, h, filters)
-                    : D3D11ClassifiedSurface.Scan(ref surface, buffer, w, h, filters);
+            _scan = track is IRustDecodedVideoTrack rustTrack
+                ? (ref ICapturedFrameSurface? surface, nint buffer, int w, int h) =>
+                {
+                    if (!rustTrack.TryReadRustFrame(buffer, out nint res, out nint fence, out ulong fv, out _))
+                        throw new NotSupportedException("Rust decoded frame handle is no longer valid.");
+                    return D3D12ClassifiedSurface.ScanResource(ref surface, res, fence, fv, w, h, filters);
+                }
+                : (ref ICapturedFrameSurface? surface, nint buffer, int w, int h) =>
+                    D3D12ClassifiedSurface.IsD3D12Buffer(buffer)
+                        ? D3D12ClassifiedSurface.Scan(ref surface, buffer, w, h, filters)
+                        : D3D11ClassifiedSurface.Scan(ref surface, buffer, w, h, filters);
         void Ended() => End("The Xbox video track ended.");
         try { _subscription = rules.HasValue ? track.SubscribeTextures(Publish, Ended, PublishTexture) : track.Subscribe(Publish, Ended); }
         catch
@@ -65,8 +72,17 @@ internal sealed class DecodedStreamCapture : IVisionFrameSource
         if (_scan is not { } scan) return false;
         try
         {
-            long rawPts = RemotePlay.XboxStatsCollector.PresentationTimestamp(buffer);
-            long? sourcePtsNs = rawPts >= 0 ? rawPts : null;
+            long? sourcePtsNs = null;
+            if (_track is IRustDecodedVideoTrack rustTrack)
+            {
+                if (rustTrack.TryReadRustFrame(buffer, out _, out _, out _, out long rustPts) && rustPts >= 0)
+                    sourcePtsNs = rustPts;
+            }
+            else
+            {
+                long rawPts = RemotePlay.XboxStatsCollector.PresentationTimestamp(buffer);
+                sourcePtsNs = rawPts >= 0 ? rawPts : null;
+            }
             Publish(new(buffer, 0, 0, width, height, receipt, sourcePtsNs), scan);
             return true;
         }
