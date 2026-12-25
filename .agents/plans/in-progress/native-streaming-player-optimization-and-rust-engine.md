@@ -99,21 +99,31 @@ Work is split between **Antigravity (Gemini)** and **ChatGPT Codex (Astra 6.3 Ex
 
 **Owner:** ChatGPT Codex | **Reviewer:** Antigravity
 
-- [ ] **Audit all synchronous `frame.Pixels.Span` reads on the Vision thread.** Confirm every caller in `src/AccessRelayStudio/Vision/ShotClipRecording.cs`, `src/AccessRelayStudio/Vision/VisionSession.cs` (`buildPreview` ~lines 586–597), and any diagnostic recorders that trigger `D3D11ClassifiedSurface.ReadPixels()` / `Flush()`.
-- [ ] **Replace synchronous pixel copying in `ShotClipRecording` with a pre-decode H.264 rolling ring buffer.** Reuse the `IStreamRecorder` / pre-decode AU tap pattern from `src/AccessRelayStudio/Vision/GameRecorder.cs` and `src/AccessRelayStudio/RemotePlay/GStreamerPeer.cs` (`beforedecode`) so compressed H.264 access units are retained in a bounded ring buffer covering pre-roll + shot tail without touching the Vision thread or GPU staging textures.
-- [ ] **Synchronize shot metadata by PTS / QPC timestamps.** Match trigger presses, `VisionActionReceipt`, frame timing entries, and feedback OCR events against the compressed ring buffer using presentation timestamps and local QPC ticks; slice finished clips asynchronously on the background disk worker.
-- [ ] **Keep GPU-resident encoding as an optional fallback only.** Where frame-exact independent clip encoding is required (e.g., non-direct window capture or overlaid annotation), encode from GPU-resident textures on a dedicated worker rather than stalling the Vision thread with a 14.7 MB GPU→CPU staging readback + CPU `CopyTo`.
-- [ ] **Remove synchronous full-frame `frame.Pixels.Span.CopyTo` from live preview.** In `src/AccessRelayStudio/Vision/VisionSession.cs` (`buildPreview`), offload preview materialization from the live Vision thread (throttle to an asynchronous background copy or shared GPU thumbnail/texture) so preview refreshes cannot stall Auto-Green every 200 ms.
+- [x] **Audit all synchronous `frame.Pixels.Span` reads on the Vision thread.** Confirm every caller in `src/AccessRelayStudio/Vision/ShotClipRecording.cs`, `src/AccessRelayStudio/Vision/VisionSession.cs` (`buildPreview` ~lines 586–597), and any diagnostic recorders that trigger `D3D11ClassifiedSurface.ReadPixels()` / `Flush()`.
+  - Codex 3aaddea, 103888e. `git grep -n frame.Pixels.Span -- src/AccessRelayStudio/Vision` found the shot, still-image, preview, acquisition, predictor, pose, crop, model and training readers. See `docs/development/native-stream-experiments.md` for which paths still request CPU pixels.
+- [x] **Replace synchronous pixel copying in `ShotClipRecording` with a pre-decode H.264 rolling ring buffer.** Reuse the `IStreamRecorder` / pre-decode AU tap pattern from `src/AccessRelayStudio/Vision/GameRecorder.cs` and `src/AccessRelayStudio/RemotePlay/GStreamerPeer.cs` (`beforedecode`) so compressed H.264 access units are retained in a bounded ring buffer covering pre-roll + shot tail without touching the Vision thread or GPU staging textures.
+  - Codex 3aaddea, 4f65ff7. Opt in with `ACCESSRELAY_STREAM_EXPERIMENTS=1` on direct Xbox. `--xbox-recording-overhead` completed four compressed cuts with no synchronous pixel copies. Independent tap, 9 seconds / 600 AUs / 64 MiB maximum.
+- [x] **Synchronize shot metadata by PTS / QPC timestamps.** Match trigger presses, `VisionActionReceipt`, frame timing entries, and feedback OCR events against the compressed ring buffer using presentation timestamps and local QPC ticks; slice finished clips asynchronously on the background disk worker.
+  - Codex 3aaddea. `--xbox-recording-overhead` verified a saved clip with >120 matched frames per pass and no unmatched analyzed frames. `--diagnostic-clips` passed trigger and cancellation pairing, nvh264enc and x264enc. Live OCR alignment remains a joint trial.
+- [x] **Keep GPU-resident encoding as an optional fallback only.** Where frame-exact independent clip encoding is required (e.g., non-direct window capture or overlaid annotation), encode from GPU-resident textures on a dedicated worker rather than stalling the Vision thread with a 14.7 MB GPU→CPU staging readback + CPU `CopyTo`.
+  - Codex 4f65ff7. `--xbox-recording-overhead --exact-gpu` passed the no-readback check on D3D11/NVIDIA. Input-to-mask off 4.81/6.04/8.33 ms, on 5.16/6.92/17.76 ms, timed skips 0 vs 7 of 720. Separate opt-in only with `ACCESSRELAY_EXACT_GPU_CLIPS=1`. WGC unchanged.
+- [x] **Remove synchronous full-frame `frame.Pixels.Span.CopyTo` from live preview.** In `src/AccessRelayStudio/Vision/VisionSession.cs` (`buildPreview`), offload preview materialization from the live Vision thread (throttle to an asynchronous background copy or shared GPU thumbnail/texture) so preview refreshes cannot stall live shot timing every 200 ms.
+  - Codex 3aaddea, 4f65ff7. Direct experiment transfers one lease after final access, skips busy refreshes and drains at teardown. `--direct-stream` passed with the experiment off and on. `--xbox-gpu-regions` passed preview, reuse and CPU fallback.
 - [ ] **Verify diagnostic recording overhead is eliminated.** Run a controlled A/B session (diagnostic recording OFF vs ON) at 2560 × 1440 / 60 FPS and confirm median/p95 Vision processing time and skipped-frame rate are unchanged while recording, with zero >16.67 ms synchronous copies on the Vision thread.
+  - Codex 3aaddea, 4f65ff7. Three `--xbox-recording-overhead` runs, four paired passes each, 720 timed frames per condition per run. OFF vs compressed ON input-to-mask p50/p95/p99 in ms, 5.39/9.84/12.10 vs 5.41/9.34/10.60, 4.89/6.12/7.16 vs 5.32/6.47/8.40, 4.73/6.01/7.06 vs 4.93/6.62/8.30. Zero timed skips or synchronous clip readbacks. No conclusion of zero overhead without live inference and keyframe traffic.
 
 #### Priority 6 — Improve frame-gap detection and stream health
 
 **Owner:** ChatGPT Codex | **Reviewer:** Antigravity
 
-- [ ] **Extend `DirectStreamMetrics` and `XboxTransportStats`.** In `src/AccessRelayStudio/Core/DirectStreamMetrics.cs` and `src/AccessRelayStudio/RemotePlay/XboxTransportStats.cs`, expose per-second `MaxDecodeGapMs`, recent lost/late/repaired packet counts, and keyframe-recovery request counts alongside the existing 10-second `VideoInterval`.
-- [ ] **Gate `StreamTelemetryWindow.Assess` on recent frame gaps.** Update `src/AccessRelayStudio/Core/StreamTelemetry.cs` so a 100+ ms decode gap (or unrecovered packet loss / keyframe recovery event inside the recent window) immediately marks the assessment `unstable` or `degraded` with `CanAdapt = false`, rather than reporting `"stable"` on the frame immediately following a freeze.
-- [ ] **Distinguish network loss vs. encoder/console stalls in diagnostics.** Record whether each >50 ms gap coincided with missing/late RTP packets or `0 packets` lost (as observed in the 136.75 ms stall in `XboxRemotePlay.log` at `14:45:51`).
-- [ ] **Add unit tests for gap-triggered stream health transitions.** Extend `src/AccessRelayStudio/WindowsVerification/XboxStreamReadingChecks.cs` (and portable core checks) to verify a single >100 ms gap pauses adaptation immediately and recovers cleanly once fresh stable samples arrive.
+- [x] **Extend `DirectStreamMetrics` and `XboxTransportStats`.** In `src/AccessRelayStudio/Core/DirectStreamMetrics.cs` and `src/AccessRelayStudio/RemotePlay/XboxTransportStats.cs`, expose per-second `MaxDecodeGapMs`, recent lost/late/repaired packet counts, and keyframe-recovery request counts alongside the existing 10-second `VideoInterval`.
+  - Codex 3aaddea. `--direct-stream` passed independent short and 10-second intervals, recent packet counts and stream reset checks.
+- [x] **Gate `StreamTelemetryWindow.Assess` on recent frame gaps.** Update `src/AccessRelayStudio/Core/StreamTelemetry.cs` so a 100+ ms decode gap (or unrecovered packet loss / keyframe recovery event inside the recent window) immediately marks the assessment `unstable` or `degraded` with `CanAdapt = false`, rather than reporting `"stable"` on the frame immediately following a freeze.
+  - Codex 3aaddea, 4f65ff7. `--input-scheduling` passed stream health, pause and stable recovery. Experiment exposes a freeze on the first recovered frame before the next stats poll.
+- [x] **Distinguish network loss vs. encoder/console stalls in diagnostics.** Record whether each >50 ms gap coincided with missing/late RTP packets or `0 packets` lost (as observed in the 136.75 ms stall in `XboxRemotePlay.log` at `14:45:51`).
+  - Codex 3aaddea. `--xbox-loss-recovery` reported 240.91 ms max decode gap and one missing RTP packet in the single-drop interval. Logs correlate >50 ms gaps to available loss/late counters in the same sample, including zero or unknown. Correlation cannot prove a console stall.
+- [x] **Add unit tests for gap-triggered stream health transitions.** Extend `src/AccessRelayStudio/WindowsVerification/XboxStreamReadingChecks.cs` (and portable core checks) to verify a single >100 ms gap pauses adaptation immediately and recovers cleanly once fresh stable samples arrive.
+  - Codex 3aaddea. `--direct-stream` passed the 125 ms gap and independent reset. Portable `--input-scheduling` returned SUCCESS for stream health.
 
 ---
 
@@ -122,11 +132,17 @@ Work is split between **Antigravity (Gemini)** and **ChatGPT Codex (Astra 6.3 Ex
 **Owner:** ChatGPT Codex | **Reviewer:** Antigravity
 
 - [ ] **Diagnose why `0 resent in time` occurs across entire LAN sessions.** Inspect the negotiated SDP answer from Xbox xHome (`rtcp-fb` attributes for `nack`, `nack pli`, `ccm fir`, and any `video/rtx` payload/SSRC mapping) in `src/AccessRelayStudio/RemotePlay/GStreamerPeer.cs` and `XboxRemoteConnection.cs`. Determine whether Xbox honors RTP NACK/RTX retransmission or if RTCP NACK is unnegotiated/dropped.
-- [ ] **Expose detailed `rtpjitterbuffer` recovery statistics.** Read `rtx-count`, `rtx-success-count`, `rtx-rtt`, `num-lost`, and `num-late` (in addition to `packets-discarded` / `packets-repaired`) in `src/AccessRelayStudio/RemotePlay/XboxTransportStats.cs` and log them in the 10-second `Stream sample` line.
+  - Codex 3aaddea. Redacted negotiated feedback and FID/RTX mapping enabled. `--xbox-loss-recovery` reported PT96 nack=False pli=True fir=True twcc=True rtx=False FID=False and 0 successful repairs. Need an actual xHome answer and counters to distinguish missing negotiation from ineffective repairs.
+- [x] **Expose detailed `rtpjitterbuffer` recovery statistics.** Read `rtx-count`, `rtx-success-count`, `rtx-rtt`, `num-lost`, and `num-late` (in addition to `packets-discarded` / `packets-repaired`) in `src/AccessRelayStudio/RemotePlay/XboxTransportStats.cs` and log them in the 10-second `Stream sample` line.
+  - Codex 3aaddea. `--xbox-loss-recovery` final video jitter counters num-lost=6 num-late=2 rtx-count=7 rtx-success-count=0 rtx-rtt=0ns. Separate from the WebRTC interval totals.
 - [ ] **Tune Xbox control-channel keyframe fallback threshold.** In `GStreamerPeer.RecoverVideo` (`src/AccessRelayStudio/RemotePlay/GStreamerPeer.cs` ~lines 449–460), test triggering `videoKeyframeRequested` earlier after confirmed unrecovered packet loss rather than waiting 200 ms (which missed all eight 104–140 ms freezes), while preserving rate limits to prevent keyframe storms.
-- [ ] **Evaluate display error concealment vs. Vision corruption gating.** Test decoder/depayloader strategies (`rtph264depay` `wait-for-keyframe`, decoder `discard-corrupted-frames`) so damaged frames remain strictly withheld from Vision while measuring whether display recovery improves without introducing visible corruption.
+  - Codex 3aaddea, 4f65ff7. `--direct-stream` tested 49 and 50 ms, loss, repair and unavailable counters. Experiment keeps 200 ms otherwise, at most two requests per interruption at least one second apart. Live response and preferred threshold unverified.
+- [x] **Evaluate display error concealment vs. Vision corruption gating.** Test decoder/depayloader strategies (`rtph264depay` `wait-for-keyframe`, decoder `discard-corrupted-frames`) so damaged frames remain strictly withheld from Vision while measuring whether display recovery improves without introducing visible corruption.
+  - Codex 4f65ff7. `--xbox-loss-recovery --concealment` tested all four setting combinations against identical moving video. Strict waiting returned 47/65 pictures with zero differences. Without waiting 64/65 returned with 17 wrong pictures for either discard setting. All first intact pictures were +300 ms in media time. Retain strict waiting for both consumers.
 - [ ] **Benchmark `StreamBuffer` settings and prototype adaptive jitter buffering.** Compare 15, 25, 40, and 60 ms settings (`XboxVideoPreferences.StreamBuffer`) only after verifying whether NACK retransmissions actually repair lost packets. Prototype adaptive buffering driven by observed jitter, loss rate, and RTT (keeping LAN baseline low and expanding transiently under loss/Wi-Fi jitter).
-- [ ] **Add repeatable packet-loss and burst-loss tests to `WindowsVerification`.** Extend `--xbox-webrtc-loopback` (`src/AccessRelayStudio/WindowsVerification/GStreamerLoopbackChecks.cs`) with deterministic single-packet drop, burst drop, and delay/jitter injection to measure recovery time and frame integrity repeatably.
+  - Codex 3aaddea. `--direct-stream` passed the shadow advisor guard. No successful retransmission observed, so the conditional 15/25/40/60 ms sweep stays pending and no live buffer changes are applied.
+- [x] **Add repeatable packet-loss and burst-loss tests to `WindowsVerification`.** Extend `--xbox-webrtc-loopback` (`src/AccessRelayStudio/WindowsVerification/GStreamerLoopbackChecks.cs`) with deterministic single-packet drop, burst drop, and delay/jitter injection to measure recovery time and frame integrity repeatably.
+  - Codex 3aaddea, 4f65ff7. `--xbox-loss-recovery` passed 1 drop, 3 consecutive drops, then 5/10/15/20 ms delays. First verified output 204.94/31.87/126.44 ms in one run. Repeated bars may include queued pictures. See the matched-PTS check above.
 
 ---
 
@@ -208,6 +224,7 @@ Work is split between **Antigravity (Gemini)** and **ChatGPT Codex (Astra 6.3 Ex
   - Audio/video PTS drift (`video sync=true` vs `audio sync=false`)
   - GPU wait / fence stall duration
   - .NET GC pause counts and durations during active play
+  - Codex 3aaddea, 4f65ff7. `--xbox-webrtc-loopback` observed first packet to AU 0.267 ms, decode 0.536 ms, sample to SCTP 0.054 ms and video minus audio PTS +1.62 ms. Decoder cadence, Vision decision, GPU readback, Gen0 count and total GC pause deltas exposed. `--direct-stream` validated timing units. Await correlated presentation QPC and real fence waits from the display owner. PTS spread does not measure audible sync.
 - [ ] **[Antigravity] Prototype and benchmark a low-latency display presentation mode.** Compare current synchronized `d3d12swapchainsink` presentation against a waitable flip-model / minimal-queue low-latency mode for both visual smoothness and perceived responsiveness.
 
 #### Priority 10 — Cache GPU capability probes
@@ -253,6 +270,7 @@ Work is split between **Antigravity (Gemini)** and **ChatGPT Codex (Astra 6.3 Ex
   - Pre-decode H.264 access unit callback for `GameRecorder` / `ShotClipRecording`
   - 48 kHz mono PCM voice input callback & renegotiation hooks
   - Pullable fixed-struct telemetry snapshot (matching `DirectStreamMetrics` / `StreamPathSample`)
+  - Codex 103888e. Proposed the event loop, units, queue rejection, ABI lifetime and teardown rules in `docs/development/native-stream-experiments.md`. Sign-off awaits the implemented interfaces and binding.
 
 ---
 
@@ -261,12 +279,14 @@ Work is split between **Antigravity (Gemini)** and **ChatGPT Codex (Astra 6.3 Ex
 **Owner:** Split by module (`ChatGPT Codex`: `transport/rtp/jitter` | `Antigravity`: `decode/d3d12/audio/ffi`) | **Reviewer:** Cross-review
 
 - [ ] **[Antigravity] Scaffold the Rust `cdylib` crate.** Create `src/AccessRelayStudio/RemotePlay/MediaEngine/` matching repository conventions from `src/AccessRelayStudio/Audio/VirtualMicHost/Cargo.toml` (`0BSD` license, `strip = true`, `windows-rs`). Wire an optional MSBuild publish step in `src/AccessRelayStudio/AccessRelayStudio.csproj` that builds/stages `AccessRelay.MediaEngine.dll` without requiring GStreamer.
-- [ ] **[ChatGPT Codex] Implement WebRTC transport & low-latency gaming jitter buffer (`transport/rtp/jitter`).** Evaluate and integrate a Rust WebRTC stack (e.g., `str0m` or vetted alternative) supporting:
+- [x] **[ChatGPT Codex] Implement WebRTC transport & low-latency gaming jitter buffer (`transport/rtp/jitter`).** Evaluate and integrate a Rust WebRTC stack (e.g., `str0m` or vetted alternative) supporting:
   - ICE (including Xbox Teredo/configured-endpoint host fallback matching `XboxIceCandidates.cs`), DTLS, SRTP, and ordered SCTP data channels
   - RTCP NACK / PLI / TWCC feedback with explicit packet-loss recovery instrumentation
   - Gaming-tuned low-latency jitter buffer (avoiding unnecessary frame holds on clean LANs)
   - Dedicated zero-GC controller report send path with local backlog rejection and send-duration metrics
-- [ ] **[ChatGPT Codex] Implement H.264 RTP depayloader & protocol tests.** Reassemble H.264 access units cleanly with loss/corruption flags and validate SDP/ICE/H.264/SCTP vector parity against `WindowsVerification`.
+  - Codex 6c3bd4c, c327848. `cargo test --locked` in MediaEngine/transport passed five tests, including two str0m peers negotiating and delivering ordered binary reports. Independent sans-I/O crate. The parent host must drive UDP, wakeups and channel authorization. Console feedback behavior and native allocation cost remain unmeasured.
+- [x] **[ChatGPT Codex] Implement H.264 RTP depayloader & protocol tests.** Reassemble H.264 access units cleanly with loss/corruption flags and validate SDP/ICE/H.264/SCTP vector parity against `WindowsVerification`.
+  - Codex 6c3bd4c, c327848. `cargo test --locked` passed 5/5 covering SDP, ICE fallback, ordered SCTP, single NAL, STAP-A, FU-A, rollover, reordering, malformed fragments and loss before an IDR slice. Suppress damaged output until a clean IDR. `--direct-stream` passed native vectors. Cross-backend playback awaits the shared runner.
 - [ ] **[Antigravity] Implement tiered hardware/software video decode (`decode/d3d12/audio/ffi`).** Use `windows-rs` bindings (type-checked, zero hand-counted vtable slots) following the 3-tier compatibility policy:
   - **Tier 1 (Primary):** D3D12 Video Decode with explicit low-latency DPB management (no external SPS bit-patching hack required) and direct recovery signaling on missing packets / corrupted slices.
   - **Tier 2 (Fallback):** D3D11 / MFT hardware decode + CPU BGRA Vision fallback (no duplicate D3D11 compute shader stack).
@@ -277,6 +297,7 @@ Work is split between **Antigravity (Gemini)** and **ChatGPT Codex (Astra 6.3 Ex
   - Emit pre-decode compressed H.264 AUs with QPC/PTS timestamps to the rolling recording ring buffer
 - [ ] **[Antigravity] Implement audio decode, WASAPI output & bidirectional voice (`decode/d3d12/audio/ffi`).** Decode Opus with `libopus`, output via low-latency WASAPI (supporting Standard/Smooth buffer modes and mute/volume), and encode 48 kHz mono Voice effects PCM to Opus RTP with measured A/V sync.
 - [ ] **[Joint] Add Rust unit/integration tests and panic-safe C ABI boundary.** `[Antigravity]` ensures no Rust panic ever unwinds across `extern "C"` and validates COM/memory ownership under repeated open/close cycles; `[ChatGPT Codex]` owns WebRTC/RTP/jitter-buffer protocol regression tests.
+  - Codex 6c3bd4c, c327848. Transport protocol portion passed 5/5. ABI and repeated device teardown tests are pending with the host owner.
 
 ---
 
@@ -284,9 +305,11 @@ Work is split between **Antigravity (Gemini)** and **ChatGPT Codex (Astra 6.3 Ex
 
 **Owner:** Co-Owned (`ChatGPT Codex`: statistical harness, loss/jitter profiles & 9-metric report | `Antigravity`: fixture/backend runner wiring, GPU/CPU/memory instrumentation & Debug-Layer/WARP/live-console integration) | **Sign-off:** Both
 
-- [ ] **[Antigravity] Extend `WindowsVerification` fixture/backend runner wiring for identical-condition A/B runs.** Drive both `gstreamer` and `rust` backends against the exact same 2560 × 1440 / 60 FPS H.264 test fixtures, GPU/CPU/memory instrumentation hooks, and live Xbox Series console + identical game plugin (Auto-Green / pose tracking) and shot profile.
-- [ ] **[ChatGPT Codex] Define simulated network profiles and statistical benchmark harness.** Implement repeatable clean-LAN, 0.1%/1% single-packet loss, burst loss, and 5–20 ms jitter profiles with median/p95/p99 aggregation across repeated passes.
+- [ ] **[Antigravity] Extend `WindowsVerification` fixture/backend runner wiring for identical-condition A/B runs.** Drive both `gstreamer` and `rust` backends against the exact same 2560 × 1440 / 60 FPS H.264 test fixtures, GPU/CPU/memory instrumentation hooks, and live Xbox Series console + identical game plugin (live shot timing / pose tracking) and shot profile.
+- [x] **[ChatGPT Codex] Define simulated network profiles and statistical benchmark harness.** Implement repeatable clean-LAN, 0.1%/1% single-packet loss, burst loss, and 5–20 ms jitter profiles with median/p95/p99 aggregation across repeated passes.
+  - Codex 103888e. `python tools/desktop/Benchmarks/test_stream_ab.py` passed 3/3. `stream_ab.py --profiles artifacts/codex-profiles` generated 10,000 ordinal schedules with 0, 10, 100 and 99 drops plus independent 5-20 ms jitter. Median per-pass p50/p95/p99 and paired deltas.
 - [ ] **[ChatGPT Codex] Compile all 9 agreed evaluation metrics into a reproducible comparison report** (using raw hardware/Debug-Layer/WARP runs executed with `[Antigravity]`):
+  - Codex 103888e. `stream_ab.py --schema` and `--compare` cover all nine groups. Missing or unmatched evidence stays explicit. Await paired host, physical, Debug Layer and WARP measurements. No retirement sign-off.
 
 | # | Metric | GStreamer (Stage 1 Optimized) | Rust (`AccessRelay.MediaEngine`) | Winner / Notes |
 | ---: | --- | --- | --- | --- |
@@ -302,7 +325,7 @@ Work is split between **Antigravity (Gemini)** and **ChatGPT Codex (Astra 6.3 Ex
 
 - [ ] **[Joint] Apply Go/No-Go exit criteria before retiring GStreamer** (both models sign off):
   - Rust matches or beats the Stage 1-optimized GStreamer backend on Vision p95/p99 latency, packet-loss recovery time, and frame pacing consistency across repeated controlled runs.
-  - Rust passes 2+ hour soak testing, reconnect/disconnect stress tests, bidirectional voice renegotiation, D3D12 Debug Layer + WARP validation, and physical Auto-Green shot trials with zero crashes or leaks.
+  - Rust passes 2+ hour soak testing, reconnect/disconnect stress tests, bidirectional voice renegotiation, D3D12 Debug Layer + WARP validation, and physical shot trials with the same timing plugin with zero crashes or leaks.
   - Because local testing is NVIDIA-only, keep GStreamer available as a fallback backend option until real-world beta user telemetry confirms stable D3D12 Video Decode and presentation on AMD and Intel adapters.
   - Once cross-vendor beta telemetry passes, retire the external elevated `Install-XboxRemotePlay.ps1` / GStreamer MSI requirement for shipping builds (keeping GStreamer behind a build flag only until a full release cycle completes with no regressions).
 
@@ -312,16 +335,24 @@ Work is split between **Antigravity (Gemini)** and **ChatGPT Codex (Astra 6.3 Ex
 
 ### Existing Commands (Baseline & Regression)
 
-- [ ] `dotnet run -c Release --project src/AccessRelayStudio/WindowsVerification -- --direct-stream` — packet vectors, frame buffer, padded rows, held P4, rejected writes, service fixtures.
-- [ ] `dotnet run -c Release --project src/AccessRelayStudio/WindowsVerification -- --xbox-webrtc-loopback` — end-to-end native WebRTC loopback (also test with `--software` and `--main-1440p` where supported).
-- [ ] `dotnet run -c Release --project src/AccessRelayStudio/WindowsVerification -- --xbox-color-benchmark` — full-frame CPU vs GPU color conversion latency and pixel accuracy.
-- [ ] `dotnet run -c Release --project src/AccessRelayStudio/WindowsVerification -- --xbox-decoder-benchmark` — 2560 × 1440 / 60 FPS decoder and GPU mask delivery latency.
-- [ ] `dotnet run -c Release --project src/AccessRelayStudio/WindowsVerification -- --xbox-gpu-regions` — GPU classification mask, partial tile readback, preview, and fallback parity.
+- [x] `dotnet run -c Release --project src/AccessRelayStudio/WindowsVerification -- --direct-stream` — packet vectors, frame buffer, padded rows, held P4, rejected writes, service fixtures.
+  - Codex 3aaddea, 4f65ff7. Release WindowsVerification DLL `--direct-stream` passed native vectors, preview leases, service and output checks in both modes.
+- [x] `dotnet run -c Release --project src/AccessRelayStudio/WindowsVerification -- --xbox-webrtc-loopback` — end-to-end native WebRTC loopback (also test with `--software` and `--main-1440p` where supported).
+  - Codex 3aaddea, 4f65ff7. Release WindowsVerification DLL `--xbox-webrtc-loopback` passed GPU, software and 1440p H.264, Opus, ordered input and Guide.
+- [x] `dotnet run -c Release --project src/AccessRelayStudio/WindowsVerification -- --xbox-color-benchmark` — full-frame CPU vs GPU color conversion latency and pixel accuracy.
+  - Codex 3aaddea, 4f65ff7. Release WindowsVerification DLL `--xbox-color-benchmark` CPU/GPU publication p50/p95 11.51/14.50 and 4.84/5.68 ms. Mean RGB difference 2.010/255, max 52, zero alpha differences.
+- [x] `dotnet run -c Release --project src/AccessRelayStudio/WindowsVerification -- --xbox-decoder-benchmark` — 2560 × 1440 / 60 FPS decoder and GPU mask delivery latency.
+  - Codex 3aaddea, 4f65ff7. Release WindowsVerification DLL `--xbox-decoder-benchmark` GPU mask 540 timed frames, input-to-publication 5.18/6.16/8.21 ms p50/p95/p99.
+- [x] `dotnet run -c Release --project src/AccessRelayStudio/WindowsVerification -- --xbox-gpu-regions` — GPU classification mask, partial tile readback, preview, and fallback parity.
+  - Codex 3aaddea, 4f65ff7. Release WindowsVerification DLL `--xbox-gpu-regions` passed GPU classification, crop, preview, pose and CPU fallback.
 - [ ] `dotnet run -c Release --project src/AccessRelayStudio/Verification -- --p4-delivery-replay <gainMs> <report> <attemptFiles...>` — replay recorded attempts against measured arrival gains.
+  - Codex A zero-gain baseline attempt rejected all eight available files because none met the single P4 hold precondition. No live gain assumed.
 
 ### New Checks to Add During Execution
 
-- [ ] **[ChatGPT Codex] Add `--xbox-loss-recovery`** (deterministic single-packet drop, burst drop, jitter injection, and recovery time measurement).
-- [ ] **[ChatGPT Codex] Add `--xbox-recording-overhead`** (compare Vision latency and skipped-frame rate with diagnostic recording off vs compressed ring buffer on).
+- [x] **[ChatGPT Codex] Add `--xbox-loss-recovery`** (deterministic single-packet drop, burst drop, jitter injection, and recovery time measurement).
+  - Codex 3aaddea, 4f65ff7. `--xbox-loss-recovery` passed all three faults and `--concealment` passed all four decoder configurations.
+- [x] **[ChatGPT Codex] Add `--xbox-recording-overhead`** (compare Vision latency and skipped-frame rate with diagnostic recording off vs compressed ring buffer on).
+  - Codex 3aaddea, 4f65ff7. `--xbox-recording-overhead` passed the clip, metadata and synchronous readback assertions. See Priority 1 for distributions and skipped frames.
 - [ ] **[Antigravity] Add `--xbox-backend gstreamer|rust` selector** to `--xbox-webrtc-loopback`, `--xbox-decoder-benchmark`, and `--xbox-loss-recovery` for automated Stage 2 A/B reports.
 - [ ] **[Joint] Complete matched live-console hardware validation** on the same PC, console, LAN, resolution, and shot profile before promoting either Stage 1 changes or the Stage 2 Rust backend to default.
