@@ -17,6 +17,9 @@ foreach ($item in 'InstalledPacks','GamePacks','Plugins','VoiceProfiles','Market
 }
 foreach ($item in 'AccessRelayStudio.exe','AccessRelayUpdater.exe','AccessRelay.VoiceHost.exe','AccessRelayStudio.dll','AccessRelayStudio.Runtime.dll','DesktopUi\index.html',
     'Assets\DialogueSeparation\mrx.int8.onnx','Assets\DialogueSeparation\MRX.LICENSE.txt','Assets\DialogueSeparation\README.md',
+    'Assets\SpeakerDetection\segmentation.onnx', 'Assets\SpeakerDetection\embedding.onnx', 'Assets\SpeakerDetection\README.md',
+    'SpeakerHost\Notices\pyannote-segmentation.LICENSE.txt', 'SpeakerHost\Notices\3D-Speaker.LICENSE.txt',
+    'SpeakerHost\AccessRelay.SpeakerHost.exe', 'SpeakerHost\sherpa-onnx-c-api.dll', 'SpeakerHost\onnxruntime.dll',
     'WebView2Loader.dll','Microsoft.WindowsAppRuntime.dll','Microsoft.UI.Xaml.dll','coreclr.dll','Mcp\AccessRelayStudio.Mcp.exe') {
     if (!(Test-Path -LiteralPath (Join-Path $source $item) -PathType Leaf)) { throw "Incomplete Windows release. Missing $item." }
 }

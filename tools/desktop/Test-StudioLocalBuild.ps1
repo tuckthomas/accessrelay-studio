@@ -138,6 +138,9 @@ try {
     foreach ($name in $app, 'App.dll', 'Added.dll', 'AccessRelayStudio.dll','AccessRelayStudio.Engine.dll',
         'AccessRelayStudio.Application.dll','AccessRelayStudio.Runtime.dll','AccessRelayUpdater.exe',
         'Assets\DialogueSeparation\mrx.int8.onnx','Assets\DialogueSeparation\MRX.LICENSE.txt',
+        'Assets\SpeakerDetection\segmentation.onnx', 'Assets\SpeakerDetection\embedding.onnx', 'Assets\SpeakerDetection\README.md',
+        'SpeakerHost\Notices\pyannote-segmentation.LICENSE.txt', 'SpeakerHost\Notices\3D-Speaker.LICENSE.txt',
+        'SpeakerHost\AccessRelay.SpeakerHost.exe', 'SpeakerHost\sherpa-onnx-c-api.dll', 'SpeakerHost\onnxruntime.dll',
         'Mcp\AccessRelayStudio.Mcp.dll','Scene\Viewer\viewer.bundle.js','coreclr.dll','Microsoft.ui.xaml.dll',
         'DesktopUi\preferences.html','DesktopUi\assets\app.js','DesktopUi\assets\style.css','diagnostics-contact.txt') {
         [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName((Join-Path $stage $name)))

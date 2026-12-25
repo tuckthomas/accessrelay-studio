@@ -72,6 +72,19 @@ internal sealed class VoiceTrimPreview(string path) : IDisposable
         }
     }
 
+    // The pre-spliced track can be longer than the five-minute trim preview. Stream it from disk.
+    internal void PlayTrack()
+    {
+        lock (_gate)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            StopPlayback();
+            var reader = new WaveFileReader(path);
+            try { _playback = new Playback(reader, TimeSpan.Zero, reader.TotalTime); }
+            catch { reader.Dispose(); throw; }
+        }
+    }
+
     public void Pause()
     {
         lock (_gate)
@@ -126,12 +139,17 @@ internal sealed class VoiceTrimPreview(string path) : IDisposable
         private string? _errorMessage;
         private int _complete;
 
-        public Playback(Selection selection, TimeSpan position)
+        private readonly IDisposable? _track;
+
+        public Playback(Selection selection, TimeSpan position) : this(
+            new SelectionSamples(selection.Samples, Math.Clamp((int)Math.Round((position - selection.Start).TotalSeconds
+                * VoiceProfiles.ReferenceSampleRate), 0, selection.Samples.Length - 1)), position, selection.End) { }
+
+        internal Playback(IWaveProvider source, TimeSpan start, TimeSpan end)
         {
-            const int rate = VoiceProfiles.ReferenceSampleRate;
-            int offset = Math.Clamp((int)Math.Round((position - selection.Start).TotalSeconds * rate), 0, selection.Samples.Length - 1);
-            _start = selection.Start + TimeSpan.FromSeconds((double)offset / rate);
-            _end = selection.End;
+            _start = start;
+            _end = end;
+            _track = source as IDisposable;
 
             using var devices = new MMDeviceEnumerator();
             _device = devices.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia);
@@ -139,7 +157,7 @@ internal sealed class VoiceTrimPreview(string path) : IDisposable
             try
             {
                 output = new WasapiOut(_device, AudioClientShareMode.Shared, true, 20);
-                output.Init(new SelectionSamples(selection.Samples, offset));
+                output.Init(source);
                 output.PlaybackStopped += Stopped;
                 _output = output;
                 _clock.Start();
@@ -184,7 +202,7 @@ internal sealed class VoiceTrimPreview(string path) : IDisposable
         {
             _output.PlaybackStopped -= Stopped;
             try { _output.Dispose(); }
-            finally { _device.Dispose(); }
+            finally { _track?.Dispose(); _device.Dispose(); }
         }
     }
 

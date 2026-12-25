@@ -70,7 +70,7 @@ function ScanStatus({ details, file, site }: { details?: Details; file?: string;
 const stages = { engine: 'Downloading the voice engine for', llmEngine: 'Downloading the llama.cpp runtime for', model: 'Downloading', setup: 'Setting up', test: 'Testing the speed of' };
 const licenses: Record<string, string> = { mit: 'MIT', 'MIT License': 'MIT', other: 'Custom license', unknown: 'License not stated' };
 const license = (value: string) => !value ? 'License not stated' : licenses[value] ?? value;
-const icons: Record<string, string> = { 'Live voice': 'mic', 'Voices from recordings': 'user', 'Voice training': 'book', 'Text to speech': 'audio', 'Speech to text': 'list', 'Language model': 'code' };
+const icons: Record<string, string> = { 'Live voice': 'mic', 'Voice training': 'book', 'Text to speech': 'audio', 'Speech to text': 'list', 'Language model': 'code' };
 const reason = (error: unknown) => error instanceof Error ? error.message : String(error);
 export const size = (bytes: number) => bytes >= 2 ** 30 ? (bytes / 2 ** 30).toFixed(1).replace('.0', '') + ' GB' : Math.round(bytes / 2 ** 20) + ' MB';
 

@@ -26,9 +26,12 @@ HOST_RECORDS = {
 # Published release notes say which add-on versions a Studio release works with.
 RELEASE_NOTES = re.compile(r"docs/releases/\d+\.\d+\.\d+(?:-beta\.\d+)?\.md")
 APP = "src/AccessRelayStudio/"
-# Only this pinned, game-independent speech model ships with Studio.
-DIALOGUE_MODEL = "DialogueSeparation/mrx.int8.onnx"
-DIALOGUE_SHA256 = "d876c92d224f5d8cd2207d528b23369da895a6de71fb24132416fcb16f9f8424"
+# Only these pinned, game-independent speech models ship with Studio.
+AUDIO_MODELS = {
+    "DialogueSeparation/mrx.int8.onnx": "d876c92d224f5d8cd2207d528b23369da895a6de71fb24132416fcb16f9f8424",
+    "SpeakerDetection/segmentation.onnx": "220ad67ca923bef2fa91f2390c786097bf305bceb5e261d4af67b38e938e1079",
+    "SpeakerDetection/embedding.onnx": "98daf9bcf1c8abf3db374fec4c27a5eda7c58705bb3f180d057b085a72a88bb5",
+}
 # Only the pre-Lua wire decoder and its migration tests may name obsolete enum members.
 LEGACY = {APP + "Core/LegacyInputFormat.cs", *(APP + "Verification/" + name + ".cs"
           for name in ("LegacyProfiles", "LuaConversionVerification", "Program"))}
@@ -90,9 +93,10 @@ def check(root, published=False):
         if path.is_symlink():
             problems.append(f"{rel}: linked files cannot be inspected as Studio sources")
             continue
-        if rel == ("Assets/" if published else APP + "Audio/") + DIALOGUE_MODEL:
-            if hashlib.sha256(path.read_bytes()).hexdigest() != DIALOGUE_SHA256:
-                problems.append(f"{rel}: unexpected MRX model contents")
+        prefix = "Assets/" if published else APP + "Audio/"
+        if rel.startswith(prefix) and (expected := AUDIO_MODELS.get(rel[len(prefix):])):
+            if hashlib.sha256(path.read_bytes()).hexdigest() != expected:
+                problems.append(f"{rel}: unexpected audio model contents")
             continue
         ext = path.suffix.lower()
         example = not published and rel in FORMAT_EXAMPLES

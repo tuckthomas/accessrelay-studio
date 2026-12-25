@@ -24,6 +24,8 @@ Run/
 *.gguf
 *.onnx
 !/src/AccessRelayStudio/Audio/DialogueSeparation/mrx.int8.onnx
+!/src/AccessRelayStudio/Audio/SpeakerDetection/segmentation.onnx
+!/src/AccessRelayStudio/Audio/SpeakerDetection/embedding.onnx
 *.safetensors
 *.pth
 *.pt

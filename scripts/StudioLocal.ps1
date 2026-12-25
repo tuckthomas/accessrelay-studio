@@ -143,6 +143,9 @@ function Assert-StudioFiles([string]$Directory, $Files, [string]$Interface, [swi
     foreach ($required in 'AccessRelayStudio.exe','AccessRelayStudio.dll','AccessRelayStudio.Engine.dll',
         'AccessRelayStudio.Application.dll','AccessRelayStudio.Runtime.dll','AccessRelayUpdater.exe',
         'Assets\DialogueSeparation\mrx.int8.onnx','Assets\DialogueSeparation\MRX.LICENSE.txt',
+        'Assets\SpeakerDetection\segmentation.onnx', 'Assets\SpeakerDetection\embedding.onnx', 'Assets\SpeakerDetection\README.md',
+        'SpeakerHost\Notices\pyannote-segmentation.LICENSE.txt', 'SpeakerHost\Notices\3D-Speaker.LICENSE.txt',
+        'SpeakerHost\AccessRelay.SpeakerHost.exe', 'SpeakerHost\sherpa-onnx-c-api.dll', 'SpeakerHost\onnxruntime.dll',
         'Mcp\AccessRelayStudio.Mcp.dll','Scene\Viewer\viewer.bundle.js','coreclr.dll','Microsoft.UI.Xaml.dll') {
         if (!$Files.Contains($required)) { throw "Incomplete Studio build. Missing $required." }
     }

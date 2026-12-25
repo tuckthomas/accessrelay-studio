@@ -10,7 +10,6 @@ export interface AudioSource {
 
 export interface AudioSourceProps {
   sources?: AudioSource[];
-  action: 'clipFetch' | 'datasetFetch';
   busy: string;
   blocked: boolean;
   run: (action: string, args?: any) => Promise<any>;
@@ -33,10 +32,11 @@ export function AudioSourceForms({ sources = [], ...props }: AudioSourceProps) {
   return <>{sources.map(source => <AudioSourceForm key={source.id} source={source} {...props} />)}</>;
 }
 
-function AudioSourceForm({ source, action, busy, blocked, run }: Omit<AudioSourceProps, 'sources'> & { source: AudioSource }) {
+function AudioSourceForm({ source, busy, blocked, run }: Omit<AudioSourceProps, 'sources'> & { source: AudioSource }) {
   const [input, setInput] = useState('');
   const [started, setStarted] = useState('');
   const { form, setup } = source;
+  const action = 'datasetFetch';
   const ready = !setup && !blocked && !!input.trim();
 
   // Another add-on can run the same action, so only the one that started it shows progress.

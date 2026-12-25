@@ -28,8 +28,8 @@ export function VoicePage({ state = {}, status: liveStatus, command, openModels,
   const { settings } = live;
   const [editorOpen, setEditorOpen] = useState(false);
   const [editorName, setEditorName] = useState('');
-  const [isolate, setIsolate] = useState(true);
-  const isolateDialogue = !!state.musicRemovalAvailable && isolate;
+  const [isolate, setIsolate] = useState(false);
+  const isolateDialogue = !!state.musicRemovalAvailable && !state.clip?.fromSpeaker && isolate;
   const [recordingsOpen, setRecordingsOpen] = useState(false);
   const [trainId, setTrainId] = useState('');
   const [wordsId, setWordsId] = useState('');
@@ -101,7 +101,7 @@ export function VoicePage({ state = {}, status: liveStatus, command, openModels,
       else transition(() => setTab(next), ['effects', 'clip']);
     }
   };
-  const closeEditor = () => { if (!blocked) transition(() => { setEditorOpen(false); void command('clipPause').catch(() => {}); }, ['clip']); };
+  const closeEditor = () => { if (!blocked) transition(() => { setEditorOpen(false); void run('clipClear'); }, ['clip']); };
   const closeEffects = () => { if (!blocked) transition(() => setEffectsOpen(false), ['effectsName']); };
   const closeName = () => { if (!blocked) transition(() => setNameAction(null), ['profileName']); };
   const closeDelete = useCallback(() => setDeleteProfile(null), []);
@@ -114,7 +114,7 @@ export function VoicePage({ state = {}, status: liveStatus, command, openModels,
   }
   const run = (action: string, args?: any, files?: File[]) => execute(action, () => files ? command(action, args, files) : command(action, args));
   const saveTrim = () => command('clipTrim', trim);
-  const importReference = () => { setError(''); setIsolate(true); setEditorOpen(true); };
+  const importReference = () => { setError(''); setIsolate(false); setEditorOpen(true); };
   function openEffects(update = false) {
     const name = update && selected?.kind === 'effects' ? selected.name : (presetLabels[settings.preset] || 'My') + ' voice';
     const replace = update && selected?.kind === 'effects';
@@ -391,7 +391,7 @@ export function VoicePage({ state = {}, status: liveStatus, command, openModels,
     />
 
     <VoiceClipModal
-      open={editorOpen}
+      open={editorOpen && !!clip}
       onClose={closeEditor}
       error={error}
       status={status}
@@ -408,13 +408,9 @@ export function VoicePage({ state = {}, status: liveStatus, command, openModels,
       setPlayhead={setPlayhead}
       busy={busy}
       musicRemovalAvailable={!!state.musicRemovalAvailable}
-      audioSources={state.audioSources}
-      run={run}
-      onFiles={files => transition(() => { void run('clipDrop', undefined, files); }, ['clip'])}
-      onBrowse={() => transition(() => { void run('clipBrowse'); }, ['clip'])}
       onClear={() => transition(() => {
         if (status.busy) void command('cancel').catch(() => {});
-        else { setIsolate(true); void run('clipClear'); }
+        else { setIsolate(false); void run('clipClear'); }
       }, ['clip'])}
       onSave={() => void execute('clipSave', async () => {
         await saveTrim();
@@ -448,8 +444,9 @@ export function VoicePage({ state = {}, status: liveStatus, command, openModels,
     />}
 
     {state.dataset && <VoiceRecordingsModal
-      open={recordingsOpen}
-      onClose={() => { if (!blocked) { setRecordingsOpen(false); void command('datasetPause').catch(() => {}); } }}
+      open={recordingsOpen || (editorOpen && !clip)}
+      reference={editorOpen}
+      onClose={() => { if (!blocked) { setRecordingsOpen(false); setEditorOpen(false); void command('datasetPause').catch(() => {}); } }}
       onSaved={() => { setRecordingsOpen(false); setTab('library'); }}
       dataset={state.dataset}
       musicRemovalAvailable={!!state.musicRemovalAvailable}
@@ -460,7 +457,6 @@ export function VoicePage({ state = {}, status: liveStatus, command, openModels,
       blocked={blocked}
       run={run}
       onCancel={() => { void command('cancel').catch(e => setError(String(e))); }}
-      openModels={openModels}
     />}
 
     <DiscardDialog open={nextAction !== null} onKeep={() => setNextAction(null)} onDiscard={() => {

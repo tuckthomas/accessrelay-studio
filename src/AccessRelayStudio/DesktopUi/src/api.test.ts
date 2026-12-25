@@ -28,9 +28,9 @@ describe('native desktop bridge', () => {
     receive({ type: 'response', id: sent[0].id, ok: true, result: { saved: true } });
     await expect(first).resolves.toEqual({ saved: true }); await expect(second).resolves.toBe('stopped');
   });
-  it('waits for long dialogue isolation jobs while the voice controls can still cancel', async () => {
+  it.each(['datasetAnalyze', 'datasetAdd', 'datasetDrop', 'datasetFetch', 'datasetIsolation', 'datasetRemove'])('allows cancellation during long %s jobs', async action => {
     vi.useFakeTimers();
-    const job = bridge.command('voice.datasetAnalyze', { singleSpeaker: true });
+    const job = bridge.command('voice.' + action, { isolateDialogue: true });
     vi.advanceTimersByTime(181_000);
     const cancel = bridge.command('voice.cancel');
     for (const message of sent) receive({ type: 'response', id: message.id, ok: true, result: null });
@@ -39,10 +39,10 @@ describe('native desktop bridge', () => {
   });
   it('hands dropped files to the host, and says so when the runtime cannot', async () => {
     const file = new File(['sound'], 'coach.wav'), post = vi.fn();
-    await expect(bridge.command('voice.clipDrop', undefined, [file])).rejects.toThrow('Browse files');
+    await expect(bridge.command('voice.datasetDrop', undefined, [file])).rejects.toThrow('Browse files');
     (window as any).chrome.webview.postMessageWithAdditionalObjects = post;
-    const dropped = bridge.command('voice.clipDrop', undefined, [file]);
-    expect(post).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ protocol: 1, method: 'voice.clipDrop' }), [file]);
+    const dropped = bridge.command('voice.datasetDrop', undefined, [file]);
+    expect(post).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ protocol: 1, method: 'voice.datasetDrop' }), [file]);
     receive({ type: 'response', id: post.mock.calls[0][0].id, ok: true, result: null });
     await expect(dropped).resolves.toBeNull();
   });

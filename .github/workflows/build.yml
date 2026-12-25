@@ -91,6 +91,8 @@ jobs:
             'Microsoft.ML.OnnxRuntime.dll', 'onnxruntime.dll', 'onnxruntime_providers_shared.dll', 'onnxruntime_providers_cuda.dll',
             'RemotePlay/Install-XboxRemotePlay.ps1', 'Notices/XalNode-LICENSE.txt', 'Notices/XboxPlayer-LICENSE.txt',
             'Assets/DialogueSeparation/mrx.int8.onnx', 'Assets/DialogueSeparation/MRX.LICENSE.txt',
+            'Assets/SpeakerDetection/segmentation.onnx', 'Assets/SpeakerDetection/embedding.onnx', 'Assets/SpeakerDetection/README.md',
+            'SpeakerHost/Notices/pyannote-segmentation.LICENSE.txt', 'SpeakerHost/Notices/3D-Speaker.LICENSE.txt',
             'Assets/DialogueSeparation/README.md', 'Assets/DialogueSeparation/ONNX-RUNTIME-LICENSE.txt',
             'Assets/DialogueSeparation/ONNX-RUNTIME-NOTICES.txt',
             'NAudio.Wasapi.dll', 'SDL3.dll', 'Assets/SDL3-LICENSE.txt', 'System.Speech.dll', 'DesktopUi/index.html', 'Scene/Viewer/index.html',
@@ -170,7 +172,7 @@ jobs:
             $file
           })
           dotnet run --project $checks -c Release --no-build -- --voice-dataset-worker ./artifacts/Run/SpeakerHost/AccessRelay.SpeakerHost.exe `
-            "$env:RUNNER_TEMP/speaker-models" "$env:RUNNER_TEMP/speaker-voices" @speech
+            ./artifacts/Run/Assets/SpeakerDetection "$env:RUNNER_TEMP/speaker-voices" @speech
       - name: Check fragmented MP4 audio, which audio add-ons can supply
         run: dotnet run --project ./src/AccessRelayStudio/WindowsVerification/WindowsVerification.csproj -c Release --no-build -- --fragmented-audio
       - name: Check native helpers

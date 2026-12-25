@@ -50,34 +50,14 @@ internal static class SpeechPieces
         return [.. pieces];
     }
 
-    /// <summary>For recordings of one person. Finds speech by level alone, with no model.</summary>
-    internal static SpeakerTurn[] SingleSpeaker(IReadOnlyList<float[]> recordings)
+    // Resolve every ID against the current analysis. Never take ranges or speaker assignments from the UI.
+    internal static SpeechPiece[] SelectSpeaker(IReadOnlyList<SpeechPiece> pieces, int speaker, int[]? ids = null)
     {
-        var turns = new List<SpeakerTurn>();
-        double offsetMs = 0;
-        foreach (var samples in recordings)
-        {
-            var levels = Levels(samples, 0, samples.Length);
-            var sorted = levels.Order().ToArray();
-            double floor = sorted.Length == 0 ? 0 : sorted[sorted.Length / 10], loud = sorted.Length == 0 ? 0 : sorted[sorted.Length * 9 / 10];
-            double threshold = Math.Max(MinLevelDb - 10, floor + (loud - floor) * 0.35);
-            int start = -1, last = -1;
-            for (int frame = 0; frame <= levels.Length; frame++)
-            {
-                bool speech = frame < levels.Length && levels[frame] >= threshold;
-                if (speech) { if (start < 0) start = frame; last = frame; }
-                // A pause longer than half a second ends the turn. Shorter ones belong to natural speech.
-                else if (start >= 0 && (frame == levels.Length || frame - last > 500 / FrameMs))
-                {
-                    int from = Math.Max(0, start * FrameMs - 2 * EdgeMs);
-                    int to = Math.Min((int)(samples.Length * 1000L / SpeakerDetection.SampleRate), (last + 1) * FrameMs + 2 * EdgeMs);
-                    turns.Add(new((int)(offsetMs + from), (int)(offsetMs + to), 0));
-                    start = -1;
-                }
-            }
-            offsetMs += samples.Length * 1000d / SpeakerDetection.SampleRate + GapMs;
-        }
-        return [.. turns];
+        var wanted = ids?.ToHashSet();
+        var selected = pieces.Where(piece => piece.Speaker == speaker && (wanted is null || wanted.Contains(piece.Id))).ToArray();
+        if (selected.Length == 0 || wanted is not null && selected.Length != wanted.Count)
+            throw new InvalidDataException("Choose speech from exactly one speaker.");
+        return selected;
     }
 
     /// <summary>The clearest pieces first, up to the requested length. The last one can be shortened to fit.</summary>
@@ -217,12 +197,25 @@ public sealed partial class VoiceProfiles
         return samples;
     });
 
+    internal static TemporaryVoiceClip CreateSpeakerTrack(IReadOnlyList<string> recordings, SpeechPiece[] pieces, CancellationToken cancellation)
+    {
+        RequireOneSpeaker(pieces);
+        return TemporaryVoiceClip.Create(ReferenceSampleRate, stream =>
+            WriteSplice(stream, recordings, pieces, ReferenceSampleRate, cancellation), cancellation);
+    }
+
+    private static void RequireOneSpeaker(IReadOnlyCollection<SpeechPiece> pieces)
+    {
+        if (pieces.Count == 0 || pieces.Select(piece => piece.Speaker).Distinct().Skip(1).Any())
+            throw new InvalidDataException("Choose speech from exactly one speaker.");
+    }
+
     internal VoiceProfile CreateFromPieces(string name, IReadOnlyList<string> recordings, IReadOnlyCollection<SpeechPiece> pieces,
         bool keepTraining, CancellationToken cancellation)
     {
         name = name.Trim();
         if (!ValidName(name)) throw new ArgumentException("Enter a voice profile name between 1 and 80 characters.", nameof(name));
-        if (pieces.Count == 0) throw new InvalidDataException("Choose at least one piece of speech.");
+        RequireOneSpeaker(pieces);
         // Models with a short memory only use the start of a reference, so the clearest speech goes first.
         // The pauses between pieces count toward the 30-second limit.
         var reference = SpeechPieces.Best(pieces, MaxSamples / (ReferenceSampleRate / 1000));
@@ -292,6 +285,13 @@ public sealed partial class VoiceProfiles
         pieces.Sum(piece => piece.DurationMs) + SpliceGapMs * Math.Max(0, pieces.Count - 1);
 
     private static int WriteSplice(string destination, IReadOnlyList<string> recordings, IReadOnlyList<SpeechPiece> pieces, int rate,
+        CancellationToken cancellation)
+    {
+        using var file = File.Create(destination);
+        return WriteSplice(file, recordings, pieces, rate, cancellation);
+    }
+
+    private static int WriteSplice(Stream destination, IReadOnlyList<string> recordings, IReadOnlyList<SpeechPiece> pieces, int rate,
         CancellationToken cancellation)
     {
         // Decode each recording once, then write in the requested order.

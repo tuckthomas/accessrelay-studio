@@ -1,5 +1,7 @@
 * text=auto
 /src/AccessRelayStudio/Audio/DialogueSeparation/mrx.int8.onnx binary
+/src/AccessRelayStudio/Audio/SpeakerDetection/segmentation.onnx binary
+/src/AccessRelayStudio/Audio/SpeakerDetection/embedding.onnx binary
 
 # Bundled game-pack resource hashes cover exact bytes on every checkout.
 /src/AccessRelayStudio/Verification/Fixtures/**/scripts/*.lua text eol=lf

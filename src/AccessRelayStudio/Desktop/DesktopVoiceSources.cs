@@ -25,23 +25,20 @@ internal sealed partial class DesktopVoiceService
             return null;
         }
 
-        bool dataset = action == "datasetFetch";
         string key = source.Key(args.Text("input")), origin = source.Id + ":" + key;
-        if (dataset && _recordings.Any(item => item.Origin == origin)) throw new InvalidDataException("That recording is already in the list.");
-        if (dataset && _recordings.Count >= MaxRecordings) throw new InvalidDataException($"Use up to {MaxRecordings} recordings at a time.");
+        if (_recordings.Any(item => item.Origin == origin)) throw new InvalidDataException("That recording is already in the list.");
+        if (_recordings.Count >= MaxRecordings) throw new InvalidDataException($"Use up to {MaxRecordings} recordings at a time.");
         var room = TimeSpan.FromMinutes(SpeakerDetection.MaxMinutes);
-        if (dataset) room -= TimeSpan.FromMilliseconds(_recordings.Sum(item => (long)item.DurationMs));
+        room -= TimeSpan.FromMilliseconds(_recordings.Sum(item => (long)item.DurationMs));
         if (room < TimeSpan.FromSeconds(1)) throw new InvalidDataException("There is no room left for another recording. Remove one first.");
 
         var clip = await RunAsync("fetch", "Getting the audio…", token => _sourceFiles.FetchAsync(source, key, room, message => _message = message, token));
-        bool used = false;
-        try
+        try { await AddRecordingsAsync([clip.Path], args.Flag("isolateDialogue", true), clip, origin); }
+        finally
         {
-            if (dataset) await AddRecordingsAsync([clip.Path], args.Flag("isolateDialogue", true), clip, origin);
-            else await LoadClipAsync(clip.Path, clip.Title);
-            used = true;
+            // Analysis can fail or be cancelled after the recording was added. Keep it available for a retry.
+            if (!_recordings.Any(item => item.Path == clip.Path)) _sourceFiles.Discard(clip.Path);
         }
-        finally { if (!used) _sourceFiles.Discard(clip.Path); }
         return new { added = true };
     }
 }

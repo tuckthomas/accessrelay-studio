@@ -12,26 +12,27 @@ internal sealed partial class DesktopVoiceService
     private const int RecommendedTrainingMs = 10 * 60_000;
     private sealed record DatasetRecording(Guid Id, string Path, string Name, int DurationMs, string? Origin, bool IsolateDialogue)
     {
-        internal VoiceMusicRemoval.Result? Cleaned { get; set; }
+        internal TemporaryVoiceClip? Cleaned { get; set; }
         internal string AudioPath => Cleaned?.Path ?? Path;
     }
     private static readonly HttpClient DownloadHttp = new();
-    private readonly SpeakerDetection _detection = new(DesktopEnvironment.DataDirectory("SpeakerDetection"));
+    private readonly SpeakerDetection _detection = new();
     private readonly List<DatasetRecording> _recordings = [];
     private SpeechPiece[]? _pieces;
     private VoiceTrimPreview? _datasetPreview;
-    private int? _datasetPiece;
+    private int? _datasetPiece, _playingSpeaker;
+    private TemporaryVoiceClip? _speakerPreview;
+    private Guid _analysisId;
 
     /// <summary>Downloads for this page that Marketplace lists with the voice models.</summary>
     internal IVoiceModelPackage[] ModelPackages() => [
-        new SpeakerDetectionPackage(_detection, DownloadHttp),
         new VoiceTrainingPackage(_trainer, DownloadHttp, () => TrainingActive ? "A voice is training. Wait for it to finish or stop it on the Voice page."
             : BusyForUpdates ? "Stop voice processing first." : null)
     ];
 
     private object DatasetState() => new
     {
-        detectionInstalled = _detection.IsInstalled,
+        analysisId = _analysisId,
         maxMinutes = SpeakerDetection.MaxMinutes, referenceMs = 30_000,
         trainingMs = RecommendedTrainingMs, maxTrainingMs = VoiceProfiles.MaxTrainingMinutes * 60_000,
         recordings = _recordings.Select(item => new { item.Id, item.Name, item.DurationMs, item.IsolateDialogue }),
@@ -42,6 +43,11 @@ internal sealed partial class DesktopVoiceService
     {
         if (action == "datasetPause") { _datasetPreview?.Pause(); return null; }
         RequireIdle();
+        if (action is "datasetPlay" or "datasetPlaySpeaker" or "datasetTrim" or "datasetSave")
+        {
+            if (_pieces is null || args.Text("analysisId") != _analysisId.ToString())
+                throw new InvalidOperationException("The recordings changed. Choose the speaker again.");
+        }
         switch (action)
         {
             case "datasetAdd":
@@ -65,26 +71,54 @@ internal sealed partial class DesktopVoiceService
                 ResetPieces();
                 recording.Cleaned?.Dispose();
                 _recordings[index] = recording with { IsolateDialogue = enabled, Cleaned = null };
+                await AnalyzeAsync();
                 return null;
             case "datasetRemove":
                 if (_recordings.FirstOrDefault(item => item.Id == args.Id()) is { } removed)
                 {
                     _recordings.Remove(removed); ResetPieces(); removed.Cleaned?.Dispose(); _sourceFiles.Discard(removed.Path);
+                    if (_recordings.Count > 0) await AnalyzeAsync();
                 }
                 return null;
             case "datasetClear": ClearRecordings(); return null;
-            case "datasetAnalyze": await AnalyzeAsync(args.Flag("singleSpeaker")); return null;
+            case "datasetAnalyze": await AnalyzeAsync(); return null;
             case "datasetPlay":
                 var piece = Pieces.FirstOrDefault(item => item.Id == args.Number("piece", -1)) ?? throw new InvalidDataException("Choose a piece of speech to play.");
-                _clipPreview?.Pause(); _session.StopRecordingPlayback(); _datasetPreview?.Dispose();
+                _clipPreview?.Pause(); _session.StopRecordingPlayback(); ResetDatasetPreview();
                 _datasetPreview = new(_recordings[piece.Recording].AudioPath); _datasetPiece = piece.Id;
                 await RunAsync("audition", "Preparing the selected speech…", token => _datasetPreview.PlayAsync(
                     TimeSpan.FromMilliseconds(piece.StartMs), TimeSpan.FromMilliseconds(piece.EndMs), TimeSpan.FromMilliseconds(piece.StartMs), token));
                 _message = "Playing the selected speech through the Windows default playback device."; return null;
+            case "datasetPlaySpeaker":
+            case "datasetTrim":
+            {
+                int speaker = args.Number("speaker", -1);
+                bool trim = action == "datasetTrim";
+                var speech = SpeechPieces.SelectSpeaker(Pieces, speaker, trim ? args.GetProperty("pieces").Read<int[]>() : null);
+                string[] audio = [.. _recordings.Select(item => item.AudioPath)];
+                _clipPreview?.Pause(); _session.StopRecordingPlayback(); ResetDatasetPreview();
+                var track = await RunAsync("splice", "Joining this speaker's speech.", token =>
+                    Task.Run(() => VoiceProfiles.CreateSpeakerTrack(audio, speech, token), token));
+                try
+                {
+                    if (trim)
+                    {
+                        await LoadClipAsync(track.Path, Path.GetFileNameWithoutExtension(_recordings[speech[0].Recording].Name));
+                        _speakerClip = track;
+                        return new { ready = true };
+                    }
+                    _datasetPreview = new(track.Path);
+                    _datasetPreview.PlayTrack();
+                    _speakerPreview = track;
+                    _playingSpeaker = speaker;
+                    _message = "Playing this speaker's speech.";
+                    return null;
+                }
+                catch { track.Dispose(); throw; }
+            }
             case "datasetSave":
                 string name = ValidName(args.Text("name"));
-                var wanted = args.GetProperty("pieces").Read<int[]>().ToHashSet();
-                var selected = Pieces.Where(item => wanted.Contains(item.Id)).ToArray();
+                var selected = SpeechPieces.SelectSpeaker(Pieces, args.Number("speaker", -1), args.GetProperty("pieces").Read<int[]>());
                 bool keepTraining = args.Flag("keepTraining");
                 string[] paths = [.. _recordings.Select(item => item.AudioPath)];
                 _datasetPreview?.Pause();
@@ -118,11 +152,11 @@ internal sealed partial class DesktopVoiceService
         }).ToArray(), token));
         if (_recordings.Concat(read).Sum(item => (long)item.DurationMs) > SpeakerDetection.MaxMinutes * 60_000L)
             throw new InvalidDataException($"Keep all the recordings together under {SpeakerDetection.MaxMinutes} minutes.");
-        _recordings.AddRange(read); ResetPieces();
-        _message = "Recordings added. Find the speakers when you are ready.";
+        _recordings.AddRange(read);
+        await AnalyzeAsync();
     }
 
-    private async Task AnalyzeAsync(bool singleSpeaker)
+    private async Task AnalyzeAsync()
     {
         if (_recordings.Count == 0) throw new InvalidOperationException("Add at least one recording first.");
         ResetPieces();
@@ -149,13 +183,13 @@ internal sealed partial class DesktopVoiceService
                 recordings.Add(VoiceProfiles.ReadRecording(path, room, token));
                 room -= recordings[^1].Length;
             }
-            if (singleSpeaker) return SpeechPieces.Find(recordings, SpeechPieces.SingleSpeaker(recordings));
             _message = "Finding the speakers…";
             var turns = await _detection.FindAsync(SpeechPieces.Join(recordings), percent => _message = $"Finding the speakers… {percent}%", token).ConfigureAwait(false);
             return SpeechPieces.Find(recordings, turns);
         }, token));
         if (pieces.Length == 0)
             throw new InvalidDataException("No clean speech was found. Try recordings with less background sound, or with one person talking at a time.");
+        _analysisId = Guid.NewGuid();
         _pieces = pieces;
         _message = "Choose whose voice you want.";
     }
@@ -171,5 +205,17 @@ internal sealed partial class DesktopVoiceService
         _recordings.Clear();
     }
 
-    private void ResetPieces() { _datasetPreview?.Dispose(); _datasetPreview = null; _datasetPiece = null; _pieces = null; }
+    private void ResetDatasetPreview()
+    {
+        _datasetPreview?.Dispose();
+        _speakerPreview?.Dispose();
+        _datasetPreview = null; _speakerPreview = null; _datasetPiece = _playingSpeaker = null;
+    }
+
+    private void ResetPieces()
+    {
+        ResetDatasetPreview();
+        if (_speakerClip is not null) ClearClip();
+        _pieces = null;
+    }
 }

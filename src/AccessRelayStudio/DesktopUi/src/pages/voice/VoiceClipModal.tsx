@@ -1,11 +1,11 @@
-import { Button, EmptyState, Field, Icon, Input, Modal, Notice, Slider } from '../../ui';
-import { AudioSourceForms, DialogueIsolation, type AudioSource } from './AudioSourceForm';
+import { Button, Field, Icon, Input, Modal, Notice, Slider } from '../../ui';
+import { DialogueIsolation } from './AudioSourceForm';
 import { VoiceWaveform } from './VoiceWaveform';
 
 export function VoiceClipModal({
   open, onClose, error, status, blocked, clip, clipDuration, trim, setTrim, selectionMs, clipCanSave,
-  editorName, setEditorName, playhead, setPlayhead, busy, musicRemovalAvailable, audioSources, run,
-  onBrowse, onFiles, onClear, onSave, onPlayPause, isolateDialogue, onIsolate,
+  editorName, setEditorName, playhead, setPlayhead, busy, musicRemovalAvailable,
+  onClear, onSave, onPlayPause, isolateDialogue, onIsolate,
 }: {
   open: boolean;
   onClose: () => void;
@@ -24,10 +24,6 @@ export function VoiceClipModal({
   setPlayhead: (ms: number) => void;
   busy: string;
   musicRemovalAvailable: boolean;
-  audioSources?: AudioSource[];
-  run: (action: string, args?: any) => Promise<any>;
-  onBrowse: () => void;
-  onFiles: (files: File[]) => void;
   onClear: () => void;
   onSave: () => void;
   onPlayPause: () => void;
@@ -40,8 +36,6 @@ export function VoiceClipModal({
     wide
     open={open}
     onClose={onClose}
-    onFiles={blocked ? undefined : onFiles}
-    dropLabel="Drop the clip to use it"
     title="Create a reference voice"
     description="Choose the part of a clip that sounds most like the voice you want."
     footer={<>
@@ -57,20 +51,7 @@ export function VoiceClipModal({
         <Button variant="ghost" onClick={onClear}>Cancel</Button>
       </Notice>
     )}
-    {!clip ? <>
-      <EmptyState
-        icon="waves"
-        title="Start with a speech clip"
-        description="Drop an audio or video file here, or browse for one. Clear speech from one person works best."
-        action={
-          <Button variant="primary" busy={busy === 'clipBrowse'} disabled={blocked} onClick={onBrowse}>
-            <Icon name="folder" size={17} />Browse files
-          </Button>
-        }
-      />
-      {isolation}
-      <AudioSourceForms action="clipFetch" sources={audioSources} busy={busy} blocked={blocked} run={run} />
-    </> : (
+    {clip && (
       <div className="voice-editor-content">
         <div className="voice-editor-file">
           <span>
@@ -79,8 +60,7 @@ export function VoiceClipModal({
             <span className="muted">{(clipDuration / 1000).toFixed(1)} s total</span>
           </span>
           <div className="voice-library-actions">
-            <Button variant="ghost" disabled={blocked} onClick={onBrowse}>Choose another clip</Button>
-            <Button variant="ghost" disabled={blocked} onClick={onClear}>Clear editor</Button>
+            <Button variant="ghost" disabled={blocked} onClick={onClear}>{clip.fromSpeaker ? 'Back to speakers' : 'Clear editor'}</Button>
           </div>
         </div>
         <VoiceWaveform
@@ -130,7 +110,7 @@ export function VoiceClipModal({
             onChange={event => setPlayhead(Number(event.target.value))}
           />
         </Field>
-        {isolation}
+        {!clip.fromSpeaker && isolation}
         <div className="voice-editor-transport">
           <Button active={!!status.clipPlaying} aria-pressed={undefined} disabled={blocked || selectionMs < 1000 || selectionMs > 300_000} onClick={onPlayPause}>
             <Icon name={status.clipPlaying ? 'pause' : 'play'} size={17} />{status.clipPlaying ? 'Pause' : 'Play selection'}
@@ -142,7 +122,7 @@ export function VoiceClipModal({
           <Input value={editorName} maxLength={80} disabled={blocked} onChange={event => setEditorName(event.target.value)} />
         </Field>
         {(selectionMs < 1000 || selectionMs > 30_000) && (
-          <Notice tone="warning">Select between 1 and 30 seconds to save a reference voice. Longer selections, up to five minutes, can be auditioned or cleaned first.</Notice>
+          <Notice tone="warning">Select between 1 and 30 seconds to save a reference voice. Longer selections, up to five minutes, can be auditioned first.</Notice>
         )}
       </div>
     )}

@@ -625,7 +625,7 @@ public sealed partial class DesktopWindow : Window
             else if (method.StartsWith("voice.", StringComparison.Ordinal))
             {
                 // The page can't see where a dropped file is, so the paths come from WebView2.
-                if (method is "voice.clipDrop" or "voice.datasetDrop")
+                if (method == "voice.datasetDrop")
                     parameters = JsonSerializer.SerializeToElement(new { files, isolateDialogue = parameters.Flag("isolateDialogue", true) });
                 result = await _voice!.InvokeAsync(method[6..], parameters);
                 if (method == "voice.profileDelete") _narration.ProfileRemoved(parameters.Id());

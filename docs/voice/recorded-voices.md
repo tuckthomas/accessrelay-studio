@@ -1,13 +1,12 @@
 # Build a voice from recordings
 
-Go to **Voice → Your voices → Build from recordings**.
+Open **Voice**, then **Your voices**. Use **Create reference voice** to trim a short sample or **Build from recordings** to let Studio choose the clearest parts and optionally keep extra speech for training.
 
-1. **Add recordings.** Browse, drop files or use a YouTube link with the YouTube audio add-on. Add up to 50 recordings and 60 minutes in total. **Isolate dialogue** starts checked. You can uncheck it for individual recordings before finding speakers.
-2. **Find speakers.** Studio isolates dialogue locally in the checked recordings, then uses that audio for speaker detection, playback, the saved voice and any training clips. Long recordings can take some time. Multiple speakers require the separate 36 MB speaker detection models. Studio then tells voices apart across all the recordings, so the same person keeps one entry. If only one person talks, turn on **Only one person talks in these recordings**. That needs no download.
-3. **Pick a person.** Play each speaker to check. Choose two entries if one person was heard as two.
-4. **Save.** Studio splices the clearest speech into a reference of up to 30 seconds. Open **Choose the pieces yourself** to leave pieces out.
-
-Studio drops speech where people overlap, pieces shorter than a second, clipped or very quiet audio, and speech that is not clearly above the background. The clearest piece opens the reference because some models only listen to the start.
+1. Browse for audio or video, drop files, or paste a YouTube link with the YouTube audio add-on installed. Use up to 50 recordings and 60 minutes in total.
+2. **Isolate dialogue** starts checked. Studio reduces music and background sound, then automatically finds who speaks when. Uncheck it to run speaker detection on the original audio. Changing a recording's checkbox runs detection again.
+3. Use the play button beside a speaker to hear only their clean speech in order. Select a speaker to keep their speech. Selecting someone else replaces your choice. If only one usable speaker is found, Studio selects them automatically.
+4. Review the result. Studio discards detected overlaps, pieces shorter than a second, clipped or very quiet audio, and speech that is hard to distinguish from background noise. Speaker detection can make mistakes. Use **Choose the pieces yourself** to listen to individual pieces and uncheck any that do not belong.
+5. For a reference, choose **Trim selected speech** and save 1 to 30 seconds. For **Build from recordings**, enter a voice name and choose **Save voice**. Studio puts the clearest speech first and saves up to 30 seconds. Both paths leave the originals unchanged.
 
 **Keep extra speech for training** also saves up to 30 minutes as `training.wav` (48 kHz mono) in the voice's folder. You can then [train the voice](voice-training.md). Ten minutes is the amount shown as the goal.
 
@@ -17,7 +16,7 @@ Everything runs on this PC on the CPU. Use your own voice or a voice you have pe
 
 `SpeakerHost/AccessRelay.SpeakerHost.exe` ships with Studio. It receives 16 kHz mono audio over a private pipe, returns who spoke when, and exits. It is a separate process because Studio's capture uses a different ONNX Runtime. In a Linux check on four CPU threads, 11 minutes of audio took 75 seconds and about 335 MB of memory.
 
-The models are stored in `%LOCALAPPDATA%\AccessRelayStudio\SpeakerDetection`. Delete that folder to remove them.
+Studio ships both models in **Assets/SpeakerDetection** and their licenses in **SpeakerHost/Notices**. No separate download is needed. See the [model sources and licenses](../../src/AccessRelayStudio/Audio/SpeakerDetection/README.md).
 
 | File | Source | License | SHA-256 |
 | --- | --- | --- | --- |

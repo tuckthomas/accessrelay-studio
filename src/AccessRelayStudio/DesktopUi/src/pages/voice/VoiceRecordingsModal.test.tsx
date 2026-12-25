@@ -15,22 +15,22 @@ const pieces = [
   { id: 1, recording: 0, startMs: 5000, durationMs: 9000, speaker: 7, clarity: 18 },
   { id: 2, recording: 1, startMs: 2000, durationMs: 8000, speaker: 7, clarity: 34 },
 ];
-const base: VoiceDataset = { detectionInstalled: true, maxMinutes: 60, referenceMs: 30_000,
+const base: VoiceDataset = { analysisId: 'take', maxMinutes: 60, referenceMs: 30_000,
   trainingMs: 600_000, maxTrainingMs: 1_800_000, recordings, pieces: null };
 
 function show(dataset: Partial<VoiceDataset> = {}, run = vi.fn().mockResolvedValue({ id: 'new' }), status: any = {}) {
-  const onSaved = vi.fn(), onCancel = vi.fn(), openModels = vi.fn();
+  const onSaved = vi.fn(), onCancel = vi.fn();
   render(<VoiceRecordingsModal open musicRemovalAvailable
     audioSources={[{ id: 'youtube', form: { label: 'YouTube link', placeholder: 'Link', hint: '' } }]} onClose={() => {}} onSaved={onSaved} dataset={{ ...base, ...dataset }} status={status}
-    error="" busy="" blocked={!!status.busy} run={run} onCancel={onCancel} openModels={openModels} />);
-  return { run, onSaved, onCancel, openModels };
+    error="" busy="" blocked={!!status.busy} run={run} onCancel={onCancel} />);
+  return { run, onSaved, onCancel };
 }
 const button = (name: string | RegExp) => screen.getByRole('button', { name }) as HTMLButtonElement;
 
 describe('building a voice from recordings', () => {
   it('starts by adding recordings', () => {
     const { run } = show({ recordings: [] });
-    expect(button('Find speakers').disabled).toBe(true);
+    expect(screen.queryByRole('button', { name: /Find speakers|Retry/ })).toBeNull();
     fireEvent.click(button('Add recordings'));
     expect(run).toHaveBeenCalledExactlyOnceWith('datasetAdd', { isolateDialogue: true });
   });
@@ -61,39 +61,52 @@ describe('building a voice from recordings', () => {
     expect(screen.getByRole('checkbox', { name: 'Isolate dialogue in stream.wav' })).toHaveProperty('checked', true);
   });
 
-  it('sends people to Marketplace for the detector, and works without it for one person', () => {
-    const { run, openModels } = show({ detectionInstalled: false });
-    expect(button('Find speakers').disabled).toBe(true);
-    fireEvent.click(button('Get speaker detection in Marketplace'));
-    expect(openModels).toHaveBeenCalledOnce();
-    expect(run).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Only one person talks in these recordings' }));
-    expect(screen.queryByRole('button', { name: /Marketplace/ })).toBeNull();
-    fireEvent.click(button('Find clean speech'));
-    expect(run).toHaveBeenLastCalledWith('datasetAnalyze', { singleSpeaker: true });
+  it('offers retry after cancellation without a download or a speaker bypass', () => {
+    const { run } = show();
+    expect(screen.queryByText(/Marketplace|Only one person/)).toBeNull();
+    fireEvent.click(button('Retry speaker detection'));
+    expect(run).toHaveBeenLastCalledWith('datasetAnalyze');
   });
 
-  it('lists the main speaker first, plays their clearest speech and saves only the chosen pieces', async () => {
+  it('lists the main speaker first, plays their isolated track and saves only the chosen pieces', async () => {
     const { run, onSaved } = show({ pieces });
     const people = screen.getAllByRole('button', { name: /^Speaker/ });
     expect(people.map(item => item.textContent)).toEqual(['Speaker 117 s of clean speech · 2 of 2 recordings', 'Speaker 24.0 s of clean speech · 1 of 2 recordings']);
     expect(button('Save voice').disabled).toBe(true);
     fireEvent.click(button('Play Speaker 1'));
-    expect(run).toHaveBeenLastCalledWith('datasetPlay', { piece: 2 });
+    expect(run).toHaveBeenLastCalledWith('datasetPlaySpeaker', { analysisId: 'take', speaker: 7 });
 
     fireEvent.click(people[0]);
     fireEvent.click(screen.getByRole('checkbox', { name: 'Use party.mp4 at 5.0 s' }));
     fireEvent.change(screen.getByRole('textbox', { name: 'Voice name' }), { target: { value: 'Mine' } });
     fireEvent.click(button('Save voice'));
     await waitFor(() => expect(onSaved).toHaveBeenCalledOnce());
-    expect(run).toHaveBeenLastCalledWith('datasetSave', { name: 'Mine', pieces: [2], keepTraining: true });
+    expect(run).toHaveBeenLastCalledWith('datasetSave', { analysisId: 'take', speaker: 7, name: 'Mine', pieces: [2], keepTraining: true });
   });
 
-  it('can join one person who was heard as two', () => {
-    show({ pieces });
-    screen.getAllByRole('button', { name: /^Speaker/ }).forEach(item => fireEvent.click(item));
-    expect(screen.getByText('3 of 3 used')).toBeTruthy();
-    expect(screen.getByRole('meter', { name: 'Voice cloning: 21 s of 30 s' })).toBeTruthy();
+  it('replaces the selected speaker and splices only the newly selected voice', async () => {
+    const { run } = show({ pieces });
+    const [first, second] = screen.getAllByRole('button', { name: /^Speaker/ });
+    fireEvent.click(first);
+    expect(run).toHaveBeenLastCalledWith('datasetPlaySpeaker', { analysisId: 'take', speaker: 7 });
+    fireEvent.click(second);
+    expect(run).toHaveBeenLastCalledWith('datasetPlaySpeaker', { analysisId: 'take', speaker: 3 });
+    expect(first.getAttribute('aria-pressed')).toBe('false');
+    expect(second.getAttribute('aria-pressed')).toBe('true');
+    expect(screen.getByText('1 of 1 used')).toBeTruthy();
+    fireEvent.change(screen.getByRole('textbox', { name: 'Voice name' }), { target: { value: 'Solo' } });
+    fireEvent.click(button('Save voice'));
+    await waitFor(() => expect(run).toHaveBeenLastCalledWith('datasetSave', {
+      analysisId: 'take', speaker: 3, pieces: [0], name: 'Solo', keepTraining: true,
+    }));
+  });
+
+  it('can listen to a speaker without selecting it or starting a second track', () => {
+    const { run } = show({ pieces }, undefined, { playingSpeaker: 7 });
+    fireEvent.click(button('Stop Speaker 1'));
+    expect(run).toHaveBeenLastCalledWith('datasetPause');
+    expect(button('Save voice').disabled).toBe(true);
+    expect(screen.queryByRole('textbox', { name: 'Voice name' })).toBeNull();
   });
 
   it('selects a single speaker automatically and keeps the dialog open after a failed save', async () => {

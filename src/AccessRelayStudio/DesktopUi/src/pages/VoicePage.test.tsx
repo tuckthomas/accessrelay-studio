@@ -10,6 +10,7 @@ afterEach(cleanup);
 function fixture(overrides: any = {}) {
   return {
     musicRemovalAvailable: true,
+    dataset: { analysisId: 'empty', maxMinutes: 60, referenceMs: 30_000, trainingMs: 600_000, maxTrainingMs: 1_800_000, recordings: [] },
     devices: { microphones: [{ id: 'mic-one', name: 'Desk microphone', isDefault: true }], outputs: [{ id: 'phones-one', name: 'Headphones', isDefault: true }] },
     models: [{ id: 'builtin', name: 'Built-in effects', usesReference: false }], profiles: [],
     microphoneId: 'mic-one', outputId: 'phones-one', destination: 'headphones', selectedModelId: 'builtin',
@@ -178,14 +179,14 @@ describe('voice workflows', () => {
     expect(screen.getByText('Drop the clip to use it')).toBeTruthy();
     fireEvent.drop(heading, { dataTransfer });
     expect(screen.queryByText('Drop the clip to use it')).toBeNull();
-    await waitFor(() => expect(command).toHaveBeenCalledExactlyOnceWith('clipDrop', undefined, [file]));
+    await waitFor(() => expect(command).toHaveBeenCalledExactlyOnceWith('datasetDrop', { isolateDialogue: true }, [file]));
     const browse = screen.getByRole('button', { name: 'Browse files' }) as HTMLButtonElement;
     await waitFor(() => expect(browse.disabled).toBe(false));
     fireEvent.click(browse);
-    await waitFor(() => expect(command).toHaveBeenLastCalledWith('clipBrowse', undefined));
+    await waitFor(() => expect(command).toHaveBeenLastCalledWith('datasetAdd', { isolateDialogue: true }));
   });
 
-  it.each([true, false])('isolates a linked clip on preview and respects opt-out on save (installed: %s)', async available => {
+  it.each([true, false])('analyzes a link before trimming one speaker and avoids repeating cleanup (installed: %s)', async available => {
     const command = vi.fn().mockResolvedValue({ added: true });
     const state = fixture({ musicRemovalAvailable: available, audioSources: [
       { id: 'youtube', form: { label: 'YouTube link', placeholder: 'Link', hint: '' } },
@@ -199,12 +200,23 @@ describe('voice workflows', () => {
     expect(!!screen.queryByText(/Repair or reinstall Studio/)).toBe(!available);
     fireEvent.change(screen.getByRole('textbox', { name: 'YouTube link' }), { target: { value: 'example' } });
     fireEvent.click(screen.getByRole('button', { name: 'Get audio' }));
-    await waitFor(() => expect(command).toHaveBeenCalledWith('clipFetch', { source: 'youtube', input: 'example' }));
-    const clip = { id: 'clip', name: 'Speech', durationMs: 5000, startMs: 0, endMs: 5000, waveform: [{ minimum: -.5, maximum: .6 }] };
-    rerender(<VoicePage state={{ ...state, clip }} status={state.status} command={command} />);
+    await waitFor(() => expect(command).toHaveBeenCalledWith('datasetFetch', { source: 'youtube', input: 'example', isolateDialogue: available }));
+    const dataset = { ...state.dataset, analysisId: 'result',
+      recordings: [{ id: 'one', name: 'Speech', durationMs: 11000, isolateDialogue: available }],
+      pieces: [0, 1].map(id => ({ id, recording: 0, startMs: id * 6000, durationMs: 5000, speaker: id, clarity: 24 })),
+    };
+    rerender(<VoicePage state={{ ...state, dataset }} status={state.status} command={command} />);
+    const trim = screen.getByRole('button', { name: 'Trim selected speech' }) as HTMLButtonElement;
+    expect(trim.disabled).toBe(true);
+    fireEvent.click(screen.getAllByRole('button', { name: /^Speaker/ })[0]);
+    await waitFor(() => expect(trim.disabled).toBe(false));
+    fireEvent.click(trim);
+    await waitFor(() => expect(command).toHaveBeenCalledWith('datasetTrim', { analysisId: 'result', speaker: 0, pieces: [0] }));
+    const clip = { id: 'clip', fromSpeaker: true, name: 'Speech', durationMs: 5000, startMs: 0, endMs: 5000, waveform: [{ minimum: -.5, maximum: .6 }] };
+    rerender(<VoicePage state={{ ...state, dataset, clip }} status={state.status} command={command} />);
+    expect(screen.queryByRole('checkbox', { name: 'Isolate dialogue' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Play selection' }));
-    await waitFor(() => expect(command).toHaveBeenCalledWith('clipPlay', { isolateDialogue: available, positionMs: 0 }));
-    if (available) fireEvent.click(option());
+    await waitFor(() => expect(command).toHaveBeenCalledWith('clipPlay', { isolateDialogue: false, positionMs: 0 }));
     fireEvent.click(screen.getByRole('button', { name: 'Save reference voice' }));
     await waitFor(() => expect(command).toHaveBeenCalledWith('clipSave', { name: 'Speech', isolateDialogue: false }));
   });
@@ -224,7 +236,7 @@ describe('voice workflows', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save reference voice' }));
     await waitFor(() => expect(command).toHaveBeenCalledTimes(2));
     expect(command.mock.calls[0]).toEqual(['clipTrim', { startMs: 1000, endMs: 6000 }]);
-    expect(command.mock.calls[1]).toEqual(['clipSave', { name: 'My studio voice', isolateDialogue: true }]);
+    expect(command.mock.calls[1]).toEqual(['clipSave', { name: 'My studio voice', isolateDialogue: false }]);
   });
 
   it('does not treat live effects as unsaved dialog edits when changing tabs', async () => {

@@ -8,7 +8,7 @@ const example: AudioSource = { id: 'example-audio', form: { label: 'Or enter an 
 const input = () => screen.getByRole('textbox', { name: 'Or enter an example' }) as HTMLInputElement;
 const button = (name: string) => screen.getByRole('button', { name }) as HTMLButtonElement;
 function show(sources: AudioSource[] | undefined = [example], run = vi.fn().mockResolvedValue({ added: true }), blocked = false) {
-  const { container } = render(<AudioSourceForms action="datasetFetch" sources={sources} busy="" blocked={blocked} run={run} />);
+  const { container } = render(<AudioSourceForms sources={sources} busy="" blocked={blocked} run={run} />);
   return { run, container };
 }
 

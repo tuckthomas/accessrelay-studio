@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using System.Net;
 using AccessRelayStudio.Audio;
 using NAudio.Wave;
 
@@ -35,7 +34,6 @@ internal static class VoiceDatasetChecks
     internal static async Task RunAsync()
     {
         CheckPieces();
-        CheckSingleSpeaker();
         var root = Directory.CreateTempSubdirectory("studio-voice-dataset-").FullName;
         try
         {
@@ -43,7 +41,7 @@ internal static class VoiceDatasetChecks
             await CheckInstallAsync(Path.Combine(root, "models"));
         }
         finally { Directory.Delete(root, recursive: true); }
-        Console.WriteLine("SUCCESS: speaker overlap, recording boundaries, splitting, clarity, single-speaker detection, best-first splicing, training audio, duplication, deletion and download verification.");
+        Console.WriteLine("SUCCESS: speaker overlap, recording boundaries, splitting, clarity, single-speaker selection, best-first splicing, training audio, duplication, deletion and missing model detection.");
     }
 
     private static void CheckPieces()
@@ -70,14 +68,6 @@ internal static class VoiceDatasetChecks
         Check(best.Length == 2 && best[0].Id == 1 && best[1] is { Id: 2, DurationMs: 2000 }, "The clearest speech was not chosen first.");
     }
 
-    private static void CheckSingleSpeaker()
-    {
-        float[] recording = [.. Speech(4000), .. Speech(2000, level: 0), .. Speech(4000)];
-        var turns = SpeechPieces.SingleSpeaker([recording, Speech(3000)]);
-        Check(turns.Length == 3 && turns.All(turn => turn.Speaker == 0), "Pauses did not separate speech.");
-        Check(turns[0].EndMs < 4300 && turns[1].StartMs > 5600 && turns[2].StartMs >= 11_000, "Speech was placed at the wrong time.");
-    }
-
     private static void CheckProfile(string root)
     {
         var profiles = new VoiceProfiles(Path.Combine(root, "profiles"));
@@ -92,6 +82,24 @@ internal static class VoiceDatasetChecks
 
         var pieces = Enumerable.Range(0, 11).Select(index => new SpeechPiece(index, 0, index * 5000, index * 5000 + 5000, 0, 20))
             .Append(new(11, 1, 2000, 6000, 0, 40)).ToArray();
+        SpeechPiece[] mixed = [pieces[0], pieces[^1] with { Speaker = 1 }, pieces[1]];
+        try { profiles.CreateFromPieces("Mixed", [first, second], mixed, true, default); Check(false, "Mixed speakers were saved."); }
+        catch (InvalidDataException) { }
+        foreach (int[] ids in new int[][] { [0, 11], [0, 999], [] })
+        {
+            try { SpeechPieces.SelectSpeaker(mixed, 0, ids); Check(false, "Invalid speaker selection was accepted."); }
+            catch (InvalidDataException) { }
+        }
+        var solo = SpeechPieces.SelectSpeaker(mixed, 0);
+        Check(solo.Length == 2 && solo.All(item => item.Speaker == 0), "Other speakers were included.");
+        string temporary;
+        using (var track = VoiceProfiles.CreateSpeakerTrack([first, second], solo, default))
+        {
+            temporary = track.Path;
+            var speech = VoiceProfiles.ReadRecording(temporary, 12 * Rate, default);
+            Check(speech.Length == 10 * Rate + 2400 && speech.Max() < 0.5f, "The speaker preview included another voice or lost a turn.");
+        }
+        Check(!File.Exists(temporary), "The temporary speaker preview was left behind.");
         var saved = profiles.CreateFromPieces("Spliced", [first, second], pieces, keepTraining: true, default);
         var loaded = profiles.LoadAll().Single();
         Check(loaded.Id == saved.Id && loaded.Duration.TotalSeconds is > 28 and <= 30, "The reference is not close to 30 seconds.");
@@ -123,27 +131,20 @@ internal static class VoiceDatasetChecks
         Check(!Directory.EnumerateFileSystemEntries(profiles.DirectoryPath).Any(), "Deleting a voice left audio behind.");
     }
 
-    private sealed class WrongFile : HttpMessageHandler
-    {
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellation) =>
-            Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(new byte[5_992_913]) });
-    }
-
     private static async Task CheckInstallAsync(string directory)
     {
         var detection = new SpeakerDetection(directory, "missing");
-        using var http = new HttpClient(new WrongFile());
-        try { await detection.InstallAsync(http, _ => { }, default); Check(false, "An unverified model was installed."); }
-        catch (InvalidDataException) { }
-        Check(!detection.IsInstalled && !Directory.EnumerateFiles(directory).Any(), "A rejected download was left on disk.");
+        Check(!detection.IsInstalled, "Missing speaker models were accepted.");
+        try { await detection.FindAsync([], _ => { }, default); Check(false, "Missing speaker detection worker ran."); }
+        catch (InvalidOperationException error) when (error.Message.Contains("Reinstall Studio")) { }
+        Check(!Directory.Exists(directory), "A missing model triggered an install.");
     }
 
-    /// <summary>Runs the real worker and models on local WAV files. Downloads the models if the folder is empty.</summary>
+    /// <summary>Runs the published worker and models on local WAV files.</summary>
     internal static async Task RunWorkerAsync(string host, string models, string output, string[] files)
     {
         var detection = new SpeakerDetection(models, Path.GetFullPath(host));
-        using var http = new HttpClient();
-        if (!detection.IsInstalled) await detection.InstallAsync(http, _ => { }, default);
+        Check(detection.IsInstalled, "The published speaker detection files are missing.");
         var recordings = files.Select(file => VoiceProfiles.ReadRecording(file, 3600 * Rate, default)).ToArray();
         var timer = Stopwatch.StartNew();
         int last = 0;

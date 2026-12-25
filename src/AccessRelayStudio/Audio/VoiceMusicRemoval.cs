@@ -5,14 +5,12 @@ namespace AccessRelayStudio.Audio;
 
 internal static class VoiceMusicRemoval
 {
-    private const string TemporaryPrefix = "AccessRelay-voice-cleaned-";
-
     public static bool IsAvailable => DialogueSeparatorModel.IsAvailable;
 
-    public static Task<Result> RemoveAsync(string sourcePath, TimeSpan start, TimeSpan end, CancellationToken cancellation) =>
+    public static Task<TemporaryVoiceClip> RemoveAsync(string sourcePath, TimeSpan start, TimeSpan end, CancellationToken cancellation) =>
         Task.Run(() => Remove(sourcePath, start, end, cancellation), cancellation);
 
-    private static Result Remove(string sourcePath, TimeSpan start, TimeSpan end, CancellationToken cancellation)
+    private static TemporaryVoiceClip Remove(string sourcePath, TimeSpan start, TimeSpan end, CancellationToken cancellation)
     {
         const int rate = VoiceProfiles.ReferenceSampleRate;
         var input = VoiceProfiles.ReadSelection(sourcePath, start, end, DialogueSeparatorModel.SampleRate, cancellation);
@@ -34,77 +32,33 @@ internal static class VoiceMusicRemoval
     }
 
     // Keep the model's full sample rate for training and decode to EOF, including fragmented video.
-    internal static Task<Result> RemoveRecordingAsync(string path, int maxMs, Action<int> progress, CancellationToken cancellation) =>
+    internal static Task<TemporaryVoiceClip> RemoveRecordingAsync(string path, int maxMs, Action<int> progress, CancellationToken cancellation) =>
         Task.Run(() => WriteTemporary(DialogueSeparatorModel.SampleRate, write =>
             VoiceProfiles.IsolateRecording(path, maxMs, write, progress, cancellation), cancellation), cancellation);
 
-    private static Result WriteTemporary(int rate, Action<Action<float[], int>> produce, CancellationToken cancellation)
+    private static TemporaryVoiceClip WriteTemporary(int rate, Action<Action<float[], int>> produce, CancellationToken cancellation)
     {
-        string path = Path.Combine(Path.GetTempPath(), TemporaryPrefix + Guid.NewGuid().ToString("N") + ".wav");
-        bool created = false;
-        try
+        return TemporaryVoiceClip.Create(rate, stream =>
         {
             int written = 0;
-            using (var file = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.Read))
+            using var writer = new WaveFileWriter(stream, new WaveFormat(rate, 16, 1));
+            float peak = 0;
+            produce((buffer, count) =>
             {
-                created = true;
-                using var writer = new WaveFileWriter(file, new WaveFormat(rate, 16, 1));
-                float peak = 0;
-                produce((buffer, count) =>
+                cancellation.ThrowIfCancellationRequested();
+                for (int index = 0; index < count; index++)
                 {
-                    cancellation.ThrowIfCancellationRequested();
-                    for (int index = 0; index < count; index++)
-                    {
-                        float value = buffer[index];
-                        buffer[index] = float.IsFinite(value) ? Math.Clamp(value, -1, 1) : 0;
-                        peak = Math.Max(peak, Math.Abs(buffer[index]));
-                    }
-                    writer.WriteSamples(buffer, 0, count);
-                    written += count;
-                });
-                if (peak <= 0.0001f)
-                    throw new InvalidDataException("No audible dialogue was found. Try another recording or uncheck Isolate dialogue.");
-            }
-            cancellation.ThrowIfCancellationRequested();
-            return new Result(path, TimeSpan.FromSeconds((double)written / rate));
-        }
-        catch
-        {
-            if (created) DeleteTemporary(path);
-            throw;
-        }
-    }
-
-    private static void DeleteTemporary(string path)
-    {
-        try { File.Delete(path); }
-        catch (IOException) { _ = RetryDeleteAsync(path); }
-        catch (UnauthorizedAccessException) { }
-    }
-
-    private static async Task RetryDeleteAsync(string path)
-    {
-        // A canceled preview can still be closing its reader when the temporary clip is released.
-        for (int attempt = 0; attempt < 4; attempt++)
-        {
-            await Task.Delay(150).ConfigureAwait(false);
-            try { File.Delete(path); return; }
-            catch (IOException) { }
-            catch (UnauthorizedAccessException) { return; }
-        }
-    }
-
-    internal sealed class Result(string path, TimeSpan duration) : IDisposable
-    {
-        private int _disposed;
-        public string Path { get; } = path;
-        public TimeSpan Duration { get; } = duration;
-
-        public void Dispose()
-        {
-            if (Interlocked.Exchange(ref _disposed, 1) == 0)
-                DeleteTemporary(Path);
-        }
+                    float value = buffer[index];
+                    buffer[index] = float.IsFinite(value) ? Math.Clamp(value, -1, 1) : 0;
+                    peak = Math.Max(peak, Math.Abs(buffer[index]));
+                }
+                writer.WriteSamples(buffer, 0, count);
+                written += count;
+            });
+            if (peak <= 0.0001f)
+                throw new InvalidDataException("No audible dialogue was found. Try another recording or uncheck Isolate dialogue.");
+            return written;
+        }, cancellation);
     }
 
     private sealed class DialogueSamples(float[] samples) : ISampleProvider

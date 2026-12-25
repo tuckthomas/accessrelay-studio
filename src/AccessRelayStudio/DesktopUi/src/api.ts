@@ -64,7 +64,7 @@ export class DesktopBridge {
     const id = crypto.randomUUID();
     return new Promise((resolve, reject) => {
       // CPU separation of up to an hour of recordings can outlast the normal command timeout.
-      const timeout = method === 'voice.datasetAnalyze' ? 2 * 60 * 60_000
+      const timeout = method.startsWith('voice.dataset') ? 2 * 60 * 60_000
         : method === 'voice.clipPlay' && params?.isolateDialogue ? 15 * 60_000 : 180_000;
       const timer = window.setTimeout(() => { this.pending.delete(id); reject(new Error('This action is taking too long. Check its status before trying again.')); }, timeout);
       this.pending.set(id, { resolve, reject, timer });
@@ -117,7 +117,7 @@ export const previewState: StudioState = {
     microphoneId: '', outputId: '', destination: 'xbox', settings: { preset: 'clean', pitchSemitones: 0, gainDb: 0, muted: false },
     musicRemovalAvailable: true, profileDirectory: 'Local voice profile storage', clip: null,
     speech: { models: [{ id: 'speaker', name: 'Example speaker', ownVoice: true, savedVoices: true, needsWords: false }], modelId: null, profileId: null, destination: 'headphones', maxText: 1000, canTranscribe: false, transcripts: [] },
-    dataset: { detectionInstalled: false, maxMinutes: 60, referenceMs: 30_000, trainingMs: 600_000, maxTrainingMs: 1_800_000, recordings: [], pieces: null },
+    dataset: { analysisId: '', maxMinutes: 60, referenceMs: 30_000, trainingMs: 600_000, maxTrainingMs: 1_800_000, recordings: [], pieces: null },
     training: { installed: false, minimumMs: 60_000, goalMs: 600_000, gpu: { supported: true, name: 'Example GPU', reason: null } },
     status: { isRunning: false, isStarting: false, busy: false, message: 'Voice processing is off.', inputPeak: 0, outputPeak: 0, bufferedMilliseconds: 0 } },
   settings: { driverAvailable: true, profileDirectory: 'Local profile storage', appDirectory: 'Installed application folder', platform: 'Windows x64', resourceMonitoringEnabled: true }
@@ -132,8 +132,6 @@ export const previewModelState = {
     previewModel('voice-small', 'Example voice (4-bit)', 342_368_032, 'Changes your live voice to match a saved voice. The smallest option.'),
     previewModel('voice-full', 'Example voice (Full precision)', 1_629_326_784, 'The same voice model without compression.',
       { level: 'tight', reason: 'Needs about 2.2 GB of video memory, which leaves little for the stream and Vision.' }),
-    { ...previewModel('speaker-detection', 'Speaker detection', 35_589_892, 'Tells people apart in your recordings, so you can build a voice from one of them.',
-      { level: 'good', reason: 'Runs on your processor, only while you build a voice.' }), purpose: 'Voices from recordings', packaged: true, published: '' },
     { ...previewModel('speech-small', 'Example speech (8-bit)', 193_343_328, 'Says what you type, in its own voice or a saved one.'), purpose: 'Text to speech', published: '2026-04-02' },
     { ...previewModel('speech-large', 'Example speech large (8-bit)', 2_955_007_488, 'Says what you type with 48 kHz sound.'), purpose: 'Text to speech', published: '2026-10-19' },
     { ...previewModel('writer', 'Example writer (8-bit)', 60_409_088, 'Writes down the words in your saved voices’ clips.',
