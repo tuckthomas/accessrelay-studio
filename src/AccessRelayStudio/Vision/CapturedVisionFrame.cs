@@ -12,7 +12,7 @@ internal sealed class CapturedVisionFrame : IDisposable
     private Action? _release;
 
     internal CapturedVisionFrame(byte[] buffer, int width, int height, long captureTicks,
-        long sequence, long sourceGeneration, Action release, double? captureReadbackMs = null, long? compositorTicks = null)
+        long sequence, long sourceGeneration, Action release, double? captureReadbackMs = null, long? compositorTicks = null, long? sourcePtsNs = null)
     {
         if (captureReadbackMs is { } duration && (!double.IsFinite(duration) || duration < 0))
             throw new ArgumentOutOfRangeException(nameof(captureReadbackMs));
@@ -25,15 +25,17 @@ internal sealed class CapturedVisionFrame : IDisposable
         _release = release;
         CaptureReadbackMs = captureReadbackMs;
         CompositorTicks = compositorTicks;
+        SourcePtsNs = sourcePtsNs;
     }
 
     internal CapturedVisionFrame(ICapturedFrameSurface surface, int width, int height, long captureTicks,
-        long sequence, long sourceGeneration, Action release, long? compositorTicks = null, double? captureReadbackMs = null)
+        long sequence, long sourceGeneration, Action release, long? compositorTicks = null, double? captureReadbackMs = null, long? sourcePtsNs = null)
     {
         _surface = surface; Width = width; Height = height; CaptureTicks = captureTicks;
         Sequence = sequence; SourceGeneration = sourceGeneration; _release = release;
         CompositorTicks = compositorTicks;
         CaptureReadbackMs = captureReadbackMs;
+        SourcePtsNs = sourcePtsNs;
     }
 
     public int Width { get; }
@@ -41,6 +43,7 @@ internal sealed class CapturedVisionFrame : IDisposable
     public int Stride => checked(Width * 4);
     public long CaptureTicks { get; }
     public long? CompositorTicks { get; }
+    public long? SourcePtsNs { get; }
     public long Sequence { get; }
     public long SourceGeneration { get; }
     public double? CaptureReadbackMs { get; }

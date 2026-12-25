@@ -481,7 +481,8 @@ internal sealed class VisionSession : IDisposable
                             Volatile.Write(ref _pose, overlayPose);
                         }
                         VisionSignalContext? signalContext = sampled with { MinimumStrokeLeadMs = sampled.MinimumStrokeLeadMs
-                            + Math.Max(0, Stopwatch.GetElapsedTime(frame.CaptureTicks, Stopwatch.GetTimestamp()).TotalMilliseconds) };
+                            + Math.Max(0, Stopwatch.GetElapsedTime(frame.CaptureTicks, Stopwatch.GetTimestamp()).TotalMilliseconds),
+                            SourcePtsNs = frame.SourcePtsNs };
                         bool blockOverlayPose = false;
                         if (predictor is not null && (fresh || gapTiming is null))
                         {

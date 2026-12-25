@@ -530,6 +530,14 @@ internal static class InputSchedulingVerification
         direct.Add(sample); direct.Add(sample with { CaptureTimestamp = 1800 });
         Check(direct.Assess(1800, 2100, 12, true) is { CanAdapt: true, Latest: null, Direct.RttMs: null, Direct.Width: 1920 },
             "Missing RTT hid measured native statistics or fabricated overlay evidence.");
+        direct.Add(sample with { CaptureTimestamp = 2050, PacketLossPercent = 0.2 });
+        Check(direct.Assess(2050, 2100, 12, true) is { State: "degraded", CanAdapt: false },
+            "Minor packet loss did not enter degraded mode with adaptation paused.");
+        var degraded = Paddle();
+        degraded.ObserveStreamTelemetry(sample with { CaptureTimestamp = 20, PacketLossPercent = 0.2 });
+        degraded.ObserveStreamTelemetry(sample with { CaptureTimestamp = 80, PacketLossPercent = 0.2 });
+        Check(degraded.Submit(Prediction(degraded, 1, 100, 100), 100) && degraded.Status.CancelledAttempts == 0,
+            "Minor packet loss hard-cancelled a valid shot.");
         direct.Add(sample with { CaptureTimestamp = 2100, PacketLossPercent = 2 });
         Check(!direct.Assess(2100, 2200, 12, true).CanAdapt, "Native packet loss permitted adaptation.");
         direct.Add(sample with { CaptureTimestamp = 3000, DecodeMs = null });

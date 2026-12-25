@@ -60,7 +60,9 @@ internal sealed class DecodedStreamCapture : IVisionFrameSource
         if (_scan is not { } scan) return false;
         try
         {
-            Publish(new(buffer, 0, 0, width, height, receipt), scan);
+            long rawPts = RemotePlay.XboxStatsCollector.PresentationTimestamp(buffer);
+            long? sourcePtsNs = rawPts >= 0 ? rawPts : null;
+            Publish(new(buffer, 0, 0, width, height, receipt, sourcePtsNs), scan);
             return true;
         }
         catch (Exception ex) when (D3D11ClassifiedSurface.Unavailable(ex))
@@ -95,7 +97,7 @@ internal sealed class DecodedStreamCapture : IVisionFrameSource
                 _latestTicks = _changedTicks = 0;
             }
             bool published = _frames.PublishMapped(frame.Pixels, (uint)frame.RowPitch, _width, _height, receipt,
-                _published + 1, _generation, readbackStartedTicks: copyStarted, scan: scan);
+                _published + 1, _generation, readbackStartedTicks: copyStarted, sourcePtsNs: frame.SourcePtsNs, scan: scan);
             _callbacks++;
             if (!published) return;
 

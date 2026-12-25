@@ -825,6 +825,8 @@ internal sealed partial class GStreamerPeer : IDecodedVideoTrack, IXboxInputChan
             lock (_gate) { callback = _frame; texture = _texture; }
             if (callback is null) return;
             long? receipt = _stats.DecoderTimestamp(buffer);
+            long rawPts = XboxStatsCollector.PresentationTimestamp(buffer);
+            long? sourcePtsNs = rawPts >= 0 ? rawPts : null;
             if (texture is not null)
             {
                 bool classified = gst_caps_features_contains(gst_caps_get_features(gst_sample_get_caps(sample), 0), "memory:D3D11Memory") != 0 &&
@@ -855,7 +857,7 @@ internal sealed partial class GStreamerPeer : IDecodedVideoTrack, IXboxInputChan
                 long length = checked((long)map.Size - offset);
                 if (offset < 0 || stride < w * 4 || length < (long)(h - 1) * stride + w * 4 || length > int.MaxValue
                     || meta == 0 && length != (long)stride * h) throw new IOException("The decoder returned an unsupported BGRA row layout.");
-                callback(new(pixels, (int)length, stride, w, h, receipt));
+                callback(new(pixels, (int)length, stride, w, h, receipt, sourcePtsNs));
             }
             finally
             {

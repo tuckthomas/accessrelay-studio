@@ -29,7 +29,7 @@ internal sealed class LatestFrameBuffer : IDisposable
 
     internal bool PublishMapped(nint pixels, uint rowPitch, int width, int height,
         long captureTicks, long sequence, long sourceGeneration, long? readbackStartedTicks = null, long? compositorTicks = null,
-        TextureScanner? scan = null)
+        TextureScanner? scan = null, long? sourcePtsNs = null)
     {
         int stride = checked(width * 4), bytes = checked(stride * height);
         if (width <= 0 || height <= 0 || bytes > MaximumFrameBytes || (scan == null && rowPitch < stride) || pixels == 0)
@@ -86,6 +86,7 @@ internal sealed class LatestFrameBuffer : IDisposable
                 slot.Height = height;
                 slot.CaptureTicks = captureTicks;
                 slot.CompositorTicks = compositorTicks;
+                slot.SourcePtsNs = sourcePtsNs;
                 slot.Sequence = sequence;
                 slot.Generation = sourceGeneration;
                 slot.ReadbackMs = readbackStartedTicks is { } start ? Stopwatch.GetElapsedTime(start).TotalMilliseconds : null;
@@ -131,9 +132,9 @@ internal sealed class LatestFrameBuffer : IDisposable
             slot.State = SlotState.Leased;
             frame = slot.Classified
                 ? new(slot.Surface!, slot.Width, slot.Height, slot.CaptureTicks, slot.Sequence, slot.Generation, slot.Release,
-                    slot.CompositorTicks, slot.ReadbackMs)
+                    slot.CompositorTicks, slot.ReadbackMs, slot.SourcePtsNs)
                 : new(slot.Buffer, slot.Width, slot.Height, slot.CaptureTicks,
-                    slot.Sequence, slot.Generation, slot.Release, slot.ReadbackMs, slot.CompositorTicks);
+                    slot.Sequence, slot.Generation, slot.Release, slot.ReadbackMs, slot.CompositorTicks, slot.SourcePtsNs);
             return true;
         }
     }
@@ -182,11 +183,12 @@ internal sealed class LatestFrameBuffer : IDisposable
         internal byte[] Buffer = [];
         internal bool Classified;
         internal ICapturedFrameSurface? Surface;
-        internal void Clear() { Buffer = []; (Surface as IDisposable)?.Dispose(); Surface = null; }
+        internal void Clear() { Buffer = []; (Surface as IDisposable)?.Dispose(); Surface = null; SourcePtsNs = null; }
         internal SlotState State;
         internal int Width, Height;
         internal long CaptureTicks, Sequence, Generation;
         internal long? CompositorTicks;
+        internal long? SourcePtsNs;
         internal double? ReadbackMs;
         internal Action Release { get; }
     }

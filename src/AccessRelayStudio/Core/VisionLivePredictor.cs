@@ -331,6 +331,7 @@ public readonly record struct VisionSignalContext(ControllerState? Physical, lon
     // Current scheduler budget in capture time, including its active per-profile corrections.
     public double? MinimumStrokeLeadMs { get; init; }
     public PaddleButtons HeldPaddles { get; init; }
+    public long? SourcePtsNs { get; init; }
 }
 
 public sealed record VisionSignalObservation(long Sequence, long CaptureTimestamp, bool Acquired,

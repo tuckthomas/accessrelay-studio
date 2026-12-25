@@ -1,7 +1,7 @@
 namespace AccessRelayStudio.Vision;
 
 /// <summary>The decoder owns the mapped BGRA memory until the synchronous callback returns.</summary>
-internal readonly record struct DecodedBgraFrame(nint Pixels, int ByteLength, int RowPitch, int Width, int Height, long? DecoderReceiptTicks = null);
+internal readonly record struct DecodedBgraFrame(nint Pixels, int ByteLength, int RowPitch, int Width, int Height, long? DecoderReceiptTicks = null, long? SourcePtsNs = null);
 
 // The subscriber must copy while the sample is valid. False requests the same frame on the CPU.
 internal delegate bool TryPublishTexture(nint buffer, int width, int height, long? receipt);
