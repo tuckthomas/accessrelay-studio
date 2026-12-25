@@ -4,7 +4,7 @@ using System.IO;
 namespace AccessRelayStudio.Core;
 
 public sealed record ScriptBinding(ScriptKind Script, bool Enabled = true, bool Consume = false, Guid? RecordingId = null,
-    Guid? LuaScriptId = null);
+    Guid? LuaScriptId = null, string? PluginId = null, string? PluginActionId = null);
 
 public sealed record StudioProfile
 {
@@ -111,10 +111,12 @@ public sealed record StudioProfile
             || (entry.Value.Script == ScriptKind.Recorded
                 && (entry.Value.RecordingId is not Guid id || !Recordings.ContainsKey(id)))
             || (entry.Value.Script == ScriptKind.Lua
-                && (entry.Value.LuaScriptId is not Guid luaId || !LuaScripts.ContainsKey(luaId)))))
+                && (entry.Value.LuaScriptId is not Guid luaId || !LuaScripts.ContainsKey(luaId)))
+            || (entry.Value.Script == ScriptKind.PluginAction
+                && (!GamePackManifest.Identifier(entry.Value.PluginId, 60) || !GamePackManifest.Identifier(entry.Value.PluginActionId, 60)))))
             throw new InvalidDataException("The profile contains an invalid control or script binding.");
         if (Timings is null || (Timings.Count != 0 && Timings.Count != Enum.GetValues<ShotVariant>().Length)
-            || (Timings.Count == 0 && Bindings.Values.Any(binding => binding.Script is not (ScriptKind.Passthrough or ScriptKind.Lua or ScriptKind.Recorded))))
+            || (Timings.Count == 0 && Bindings.Values.Any(binding => binding.Script is not (ScriptKind.Passthrough or ScriptKind.Lua or ScriptKind.Recorded or ScriptKind.PluginAction))))
             throw new InvalidDataException("The legacy profile has an incomplete timing table.");
         foreach (var variant in Timings.Keys)
         {

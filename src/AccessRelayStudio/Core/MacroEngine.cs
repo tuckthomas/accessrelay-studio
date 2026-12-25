@@ -87,7 +87,7 @@ public sealed class MacroEngine
             return new(phases, phases.Sum(phase => phase.DurationMs));
         }
         var plans = profile.Bindings.Values.Select(b => b.Script)
-            .Where(kind => kind is not (ScriptKind.Passthrough or ScriptKind.Recorded or ScriptKind.Lua))
+            .Where(kind => kind is not (ScriptKind.Passthrough or ScriptKind.Recorded or ScriptKind.Lua or ScriptKind.PluginAction))
             .Distinct().ToDictionary(kind => kind, kind => (Decode(kind, false),
                 Trajectory.Alternates(kind) ? Decode(kind, true) : null));
         var recordingPlans = profile.Recordings.ToDictionary(
@@ -97,7 +97,7 @@ public sealed class MacroEngine
         uint consume = 0;
         foreach (var (control, binding) in profile.Bindings)
         {
-            if (binding.Enabled && binding.Consume && binding.Script != ScriptKind.Passthrough)
+            if (binding.Enabled && binding.Consume && binding.Script is not (ScriptKind.Passthrough or ScriptKind.PluginAction))
                 consume |= (uint)control;
         }
 
@@ -246,7 +246,7 @@ public sealed class MacroEngine
             if ((rising & (uint)control) == 0 || _active?.Control == control || _luaControl == control)
                 continue;
             var binding = _profile.GetBinding(control);
-            if (!binding.Enabled || binding.Script == ScriptKind.Passthrough)
+            if (!binding.Enabled || binding.Script is ScriptKind.Passthrough or ScriptKind.PluginAction)
                 continue;
             _externalRun = external;
             _lua?.Cancel();

@@ -47,7 +47,7 @@ public static class ControlMap
     public static bool IsPressed(ControlId control, ControllerState input, PaddleButtons paddles) =>
         (PressedMask(input, paddles) & (uint)control) != 0;
 
-    internal static uint PressedMask(ControllerState input, PaddleButtons paddles)
+    public static uint PressedMask(ControllerState input, PaddleButtons paddles)
     {
         const int triggerThreshold = 30;
         uint mask = (uint)input.Buttons | (((uint)paddles & 0xF) << 18);

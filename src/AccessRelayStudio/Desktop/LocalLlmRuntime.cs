@@ -126,6 +126,7 @@ internal sealed class LocalLlmRuntime(InstalledAudioModels models, HttpClient ht
                     if (res.IsSuccessStatusCode)
                     {
                         _state = "running";
+                        if (Volatile.Read(ref _activeRequests) == 0) ScheduleIdleTimer();
                         return (_baseUrl, _apiKey, startupWarning);
                     }
                 }

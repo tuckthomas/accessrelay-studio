@@ -69,6 +69,7 @@ internal sealed class StudioLlmManager : IStudioLlmService, IDisposable
                 AiProviderKind.LocalGguf when installed.Length == 0 => "Install a language model from Marketplace → Language models.",
                 AiProviderKind.LocalGguf when entry.LocalModelId.Length > 0 && installed.All(m => m.Id != entry.LocalModelId) => "Selected local model is no longer installed.",
                 AiProviderKind.LocalGguf when _localRuntime.IsRunning => $"Loaded: {_localRuntime.LoadedModelName}",
+                AiProviderKind.LocalGguf => "Stopped — click Start to load into memory.",
                 AiProviderKind.OpenAiCompatible when entry.BaseUrl.Length == 0 => "Enter an endpoint URL.",
                 AiProviderKind.OpenAi or AiProviderKind.Anthropic or AiProviderKind.Gemini when !hasKey => "API key required.",
                 _ => "Ready"
@@ -145,12 +146,27 @@ internal sealed class StudioLlmManager : IStudioLlmService, IDisposable
                 return await TestConnectionAsync(args.Text("id"), cancellationToken).ConfigureAwait(false);
             case "listModels":
                 return new { models = await ListModelsAsync(args.Text("id"), cancellationToken).ConfigureAwait(false) };
+            case "loadLocal":
+                await LoadLocalModelAsync(args.Text("id"), cancellationToken).ConfigureAwait(false);
+                return await GetStateAsync(cancellationToken).ConfigureAwait(false);
             case "unloadLocal":
                 await UnloadLocalModelAsync(cancellationToken).ConfigureAwait(false);
                 return await GetStateAsync(cancellationToken).ConfigureAwait(false);
             default:
                 throw new InvalidDataException("Unknown AI provider action.");
         }
+    }
+
+    internal async Task LoadLocalModelAsync(string? providerId = null, CancellationToken cancellationToken = default)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        var entry = RequireProvider(providerId);
+        if (entry.Kind != AiProviderKind.LocalGguf)
+            throw new InvalidOperationException("Only local GGUF providers can be loaded into memory.");
+        var localModel = RequireLocalModel(entry);
+        await _localRuntime.EnsureRunningAsync(
+            localModel, entry.ContextLength, entry.GpuLayers, entry.IdleUnloadMinutes,
+            ReadHardware(), null, cancellationToken).ConfigureAwait(false);
     }
 
     public async Task UnloadLocalModelAsync(CancellationToken cancellationToken = default)

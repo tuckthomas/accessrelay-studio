@@ -23,7 +23,6 @@ export function GameAddonPage({
   captureWindow,
   onBack,
   openMarketplace,
-  openTraining,
 }: {
   state?: any;
   status?: any;
@@ -34,7 +33,6 @@ export function GameAddonPage({
   captureWindow?: GameplayWindowControls;
   onBack: () => void;
   openMarketplace?: () => void;
-  openTraining?: (pluginId: string) => Promise<any>;
 }) {
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
@@ -73,13 +71,6 @@ export function GameAddonPage({
   return <div className="page-stack">
     <div className="game-addon-nav">
       <Button variant="ghost" onClick={onBack}><Icon name="arrowLeft" size={17} />Back to Add-ons</Button>
-      <div className="button-group">
-        {installed && openTraining && (
-          <Button disabled={locked || working} onClick={() => void openTraining(pluginId)}>
-            <Icon name="book" size={17} />Model Training
-          </Button>
-        )}
-      </div>
     </div>
 
     <section className="game-addon-hero">

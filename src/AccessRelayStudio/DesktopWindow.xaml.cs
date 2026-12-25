@@ -217,7 +217,7 @@ public sealed partial class DesktopWindow : Window
             using var controllerTiming = BenchmarkTrace.Measure("service.controller");
             _controller = new DesktopControllerService(AppWindow.Id, profiles, new([], []), () => _runtime, StopAllAsync,
                 path => _vision?.ImportGamePackModelAsync(path) ?? throw new InvalidOperationException("Vision is unavailable."),
-                () => gamePlugins.ControllerAdapters);
+                () => gamePlugins.ControllerAdapters, () => gamePlugins.Plugins);
         }
     }
 

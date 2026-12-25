@@ -190,7 +190,7 @@ test('audits all Studio pages and tabs in light mode (1440x900)', async ({ page 
   await page.goto('/');
   await waitPageReady(page);
 
-  const navPages = ['Dashboard', 'Controller', 'Capture', 'Model Training', 'Voice', 'Add-ons', 'Marketplace', 'Settings'];
+  const navPages = ['Dashboard', 'Controller', 'Capture', 'Voice', 'Add-ons', 'Marketplace', 'Settings'];
   for (const name of navPages) {
     await page.getByRole('button', { name, exact: true }).click();
     await waitPageReady(page);

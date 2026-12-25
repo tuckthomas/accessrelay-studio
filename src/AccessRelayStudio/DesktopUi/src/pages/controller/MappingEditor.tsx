@@ -39,12 +39,31 @@ export function MappingEditor({ state, status, command, openScript }: PageProps 
     if (control === selected) return;
     if (dirty) setNextControl(control); else setSelected(control);
   };
-  const selectedScript = draft.script === 'lua' ? 'lua:' + draft.luaScriptId : draft.script;
+  const selectedScript = draft.script === 'lua' ? 'lua:' + draft.luaScriptId
+    : draft.script === 'pluginAction' ? 'plugin:' + draft.pluginId + ':' + draft.pluginActionId
+      : draft.script;
+  const pluginActions: any[] = state.pluginActions || [];
+  const pluginLuaIds = new Set(pluginActions.filter(item => item.kind === 'luaScript' && item.luaScriptId).map(item => item.luaScriptId as string));
+  const ownLuaScripts = (profile.luaScripts || []).filter((item: any) => !pluginLuaIds.has(item.id));
+  const pluginGroupMap = new Map<string, any[]>();
+  for (const action of pluginActions) {
+    const key = String(action.pluginName || action.pluginId);
+    const list = pluginGroupMap.get(key) || [];
+    list.push(action);
+    pluginGroupMap.set(key, list);
+  }
+  const pluginGroups = Array.from(pluginGroupMap.entries());
+  const activePluginAction = draft.script === 'pluginAction'
+    ? pluginActions.find(item => item.pluginId === draft.pluginId && item.id === draft.pluginActionId)
+    : null;
   // Studio's own scripts join the profile the first time one is assigned.
   const builtIn = (state.builtInScripts || []).filter((item: any) => !profile.luaScripts?.some((script: any) => script.id === item.id));
   const scriptName = (item: any) => item.script === 'lua'
     ? profile.luaScripts?.find((script: any) => script.id === item.luaScriptId)?.name || 'Lua script'
-    : 'Normal input';
+    : item.script === 'pluginAction'
+      ? pluginActions.find(action => action.pluginId === item.pluginId && action.id === item.pluginActionId)?.label || item.pluginActionId || 'Add-on action'
+      : 'Normal input';
+  const hasSavedLua = draft.script === 'lua' && !!profile.luaScripts?.some((script: any) => script.id === draft.luaScriptId);
 
   return <div className="controller-layout mapping-layout">
     <div className="stack">
@@ -84,18 +103,35 @@ export function MappingEditor({ state, status, command, openScript }: PageProps 
         <h2>{binding.label}</h2>
       </div>
       <div className="stack">
-        <Field label="What should it do?" hint={draft.script === 'passthrough' ? "Keep this control's usual behavior." : 'Run this script when the control is pressed.'}>
+        <Field label="What should it do?" hint={draft.script === 'passthrough' ? "Keep this control's usual behavior." : draft.script === 'pluginAction' ? (activePluginAction?.description || 'Trigger this add-on action when the control is pressed.') : 'Run this script when the control is pressed.'}>
           <Select value={selectedScript} disabled={status.training} onValueChange={selectionValue => {
-            const [script, id] = selectionValue.split(':');
-            setDraft({ ...draft, script, recordingId: null, luaScriptId: script === 'lua' ? id : null });
+            if (selectionValue.startsWith('plugin:')) {
+              const [, pluginId, pluginActionId] = selectionValue.split(':');
+              setDraft({ ...draft, script: 'pluginAction', recordingId: null, luaScriptId: null, pluginId, pluginActionId, consume: false });
+            } else {
+              const [script, id] = selectionValue.split(':');
+              setDraft({ ...draft, script, recordingId: null, luaScriptId: script === 'lua' ? id : null, pluginId: null, pluginActionId: null });
+            }
             setMessage('');
           }}>
             {(state.scripts || []).filter((item: any) => item.id === 'passthrough').map((item: any) => (
               <SelectOption key={item.id} value={item.id}>{item.label}</SelectOption>
             ))}
-            {!!profile.luaScripts?.length && (
+            {pluginGroups.map(([pluginName, actions]) => (
+              <SelectGroup key={pluginName} label={pluginName}>
+                {actions.map((action: any) => (
+                  <SelectOption
+                    key={action.pluginId + ':' + action.id}
+                    value={action.kind === 'visionTrigger' ? 'plugin:' + action.pluginId + ':' + action.id : 'lua:' + action.luaScriptId}
+                  >
+                    {action.label}
+                  </SelectOption>
+                ))}
+              </SelectGroup>
+            ))}
+            {!!ownLuaScripts.length && (
               <SelectGroup label="Your Lua scripts">
-                {profile.luaScripts.map((item: any) => <SelectOption key={item.id} value={'lua:' + item.id}>{item.name}</SelectOption>)}
+                {ownLuaScripts.map((item: any) => <SelectOption key={item.id} value={'lua:' + item.id}>{item.name}</SelectOption>)}
               </SelectGroup>
             )}
             {builtIn.length > 0 && (
@@ -106,7 +142,7 @@ export function MappingEditor({ state, status, command, openScript }: PageProps 
           </Select>
         </Field>
         <Toggle label="Use this mapping" checked={draft.enabled !== false} disabled={status.training} onChange={enabled => setDraft({ ...draft, enabled })} />
-        {!/^(small|large)/.test(selected) && draft.script !== 'passthrough' && (
+        {!/^(small|large)/.test(selected) && draft.script !== 'passthrough' && draft.script !== 'pluginAction' && (
           <Toggle
             label="Replace the physical press"
             description="Run the script without also passing this button press to the game."
@@ -115,10 +151,13 @@ export function MappingEditor({ state, status, command, openScript }: PageProps 
             onChange={consume => setDraft({ ...draft, consume })}
           />
         )}
-        {draft.script !== 'passthrough' && (
+        {draft.script === 'pluginAction' && (
+          <StatusText>{activePluginAction?.description || 'Triggers this add-on when pressed while it is turned on.'}</StatusText>
+        )}
+        {draft.script === 'lua' && (
           <>
             <StatusText>{!status.outputActive ? 'Start controller to use this mapping.' : !status.scriptsEnabled ? 'Scripts are paused. Turn on Run scripts to use this mapping.' : 'Runs when you press this control.'}</StatusText>
-            {!builtIn.some((item: any) => item.id === draft.luaScriptId) && <Button variant="ghost" onClick={() => openScript(draft.luaScriptId)}><Icon name="code" size={17} />Edit script<Icon name="arrowRight" size={16} /></Button>}
+            {hasSavedLua && <Button variant="ghost" onClick={() => openScript(draft.luaScriptId)}><Icon name="code" size={17} />Edit script<Icon name="arrowRight" size={16} /></Button>}
           </>
         )}
         <DirtyFormFooter

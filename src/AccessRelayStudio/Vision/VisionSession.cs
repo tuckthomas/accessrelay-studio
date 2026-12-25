@@ -280,6 +280,12 @@ internal sealed class VisionSession : IDisposable
             // preference change can enable it without restarting capture.
             void PreparePose()
             {
+                if (_runtime.Movement.Current is { } binding && poses is null)
+                {
+                    poses = new VisionPoseWorker(resolvedPoseModels ?? binding.Plugin.MovementModels,
+                        settings.ExecutionProvider, binding.Root, sceneAnalyzer);
+                    return;
+                }
                 bool allowed = posePredictor?.PoseDetectionEnabled ?? _poseEnabled;
                 if (poses is null && (loadModel || _poseOverlayActive) && poseRoot is not null && resolvedPoseModels is not null && allowed)
                     poses = new VisionPoseWorker(resolvedPoseModels, settings.ExecutionProvider, poseRoot, sceneAnalyzer);
@@ -363,6 +369,7 @@ internal sealed class VisionSession : IDisposable
                 bool cadenceGap = gapTiming is not null && lastFreshCapture > 0 &&
                     Stopwatch.GetElapsedTime(lastFreshCapture, source.LatestFrameTicks > lastFreshCapture
                         ? source.LatestFrameTicks : now).TotalMilliseconds > gapLimit;
+                if (!fresh && _runtime.Movement.Active != null) _runtime.CancelMovementHold();
                 if (sourceReady && (!fresh || cadenceGap) && source.IsRunning &&
                     source.SourceGeneration == sourceGeneration && source.Width == sourceWidth && source.Height == sourceHeight)
                     PauseSameSource(now);
@@ -387,6 +394,7 @@ internal sealed class VisionSession : IDisposable
                             fresh = false;
                             if (sourceReady) PauseSameSource(now);
                         }
+                        if (!fresh && _runtime.Movement.Active != null) _runtime.CancelMovementHold();
                         if (fresh) lastFreshCapture = frame.CaptureTicks;
                         var observedStatus = _runtime.VisionStatus;
                         if (sourceReady && !observedStatus.SourceReady)
@@ -458,8 +466,11 @@ internal sealed class VisionSession : IDisposable
                         lock (_gate) diagnostic = _diagnosticRecorder;
                         bool diagnosticActive = diagnostic is { AcceptingFrames: true };
                         var sampled = _runtime.ReadVisionSignalContext();
-                        bool poseAllowed = posePredictor?.PoseDetectionEnabled ?? _poseEnabled;
+                        var movement = _runtime.Movement.Active;
+                        bool poseAllowed = (posePredictor?.PoseDetectionEnabled ?? _poseEnabled) || movement != null;
                         if (poses is null) PreparePose();
+                        if (poses?.Failed == true && _runtime.Movement.Current != null)
+                            _runtime.ConfigureMovement(null);
                         bool wideScan = poses?.WideScan == true;
                         var overlayPose = poses?.TakeOverlay();
                         VisionSceneView? newScene = null;
@@ -503,8 +514,8 @@ internal sealed class VisionSession : IDisposable
                                         poses.Offer(frame, context, request, allowPostAnchor: diagnosticActive);
                                     else if (diagnosticActive && context.Armed && context.ShotToken != 0 && (!signal.HasDecision || context.StrokeAnchorTimestamp != 0))
                                         poses.Offer(frame, context, posePredictor?.PoseRequest ?? poses.DiagnosticRequest(frame.CaptureTicks), allowPostAnchor: true);
-                                    else if (!signal.HasDecision && _poseOverlayActive)
-                                        poses.OfferOverlay(frame, posePredictor?.SceneFocus);
+                                    else if (!signal.HasDecision && (_poseOverlayActive || movement != null))
+                                        poses.OfferOverlay(frame, posePredictor?.SceneFocus, movement: movement);
                                     else if (!diagnosticActive)
                                         poses.Cancel();
                                 }
@@ -533,8 +544,8 @@ internal sealed class VisionSession : IDisposable
                         else if (gapTiming is not null) Volatile.Write(ref _signal, null);
                         if (predictor is null && poses is not null)
                         {
-                            if (fresh && _poseOverlayActive && poseAllowed && !blockOverlayPose)
-                                poses.OfferOverlay(frame);
+                            if (fresh && (_poseOverlayActive || movement != null) && poseAllowed && !blockOverlayPose)
+                                poses.OfferOverlay(frame, movement: movement);
                             else poses.Cancel();
                         }
                         if (model is not null && (regions is null || regions.Valid))

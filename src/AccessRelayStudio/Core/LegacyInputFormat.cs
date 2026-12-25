@@ -4,7 +4,7 @@ namespace AccessRelayStudio.Core;
 
 // Persisted version 1-5 names and public signatures are also used by previously installed
 // extensions. They decode saved inputs only. New controller profiles have no timing table.
-public enum ScriptKind { Passthrough, Rhythm, IntentionalMiss, Moving, Stepback, Recorded, Lua }
+public enum ScriptKind { Passthrough, Rhythm, IntentionalMiss, Moving, Stepback, Recorded, Lua, PluginAction }
 public enum ShotVariant { Rhythm, MissEarly, MissLate, Moving, Stepback }
 
 public sealed record ScriptTiming(

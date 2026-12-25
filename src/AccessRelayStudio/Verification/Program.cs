@@ -14,7 +14,9 @@ if (args is ["--controller-trainer-fixture", var trainerRoot, var trainerManifes
 if (args is ["--goals"]) { GoalEngineVerification.Run(); return; }
 if (args is ["--input-scheduling"]) { InputSchedulingVerification.Run(); return; }
 
-if (args is ["--vision-only"]) { VisionVerification.Run(); InputSchedulingVerification.Run(); Console.WriteLine("SUCCESS Vision output verification."); return; }
+if (args is ["--movement-pack", var movementManifest, var modelManifest]) { MovementVerification.VerifyPackages(movementManifest, modelManifest); return; }
+if (args is ["--movement"]) { MovementVerification.Run(); return; }
+if (args is ["--vision-only"]) { MovementVerification.Run(); VisionVerification.Run(); InputSchedulingVerification.Run(); Console.WriteLine("SUCCESS Vision output verification."); return; }
 if (args is ["--committed-stroke-replay", var attempts, var replayOutput]) { CommittedStrokeReplayVerification.Run(attempts, replayOutput); return; }
 if (args is ["--p4-delivery-replay", var gain, var deliveryReport, _, ..]) { PaddleDeliveryReplay.Run(gain, deliveryReport, args[3..]); return; }
 

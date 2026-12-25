@@ -50,9 +50,36 @@ internal sealed class StudioRuntime : IDisposable, IAsyncDisposable
     private readonly Stopwatch _clock = Stopwatch.StartNew();
     private readonly ControllerOutputArbiter _vision = new(Stopwatch.Frequency);
     private readonly VisionStrokeCapture _strokeCapture = new(Stopwatch.Frequency);
+    internal VisionMovement Movement => _vision.Movement;
+    internal void CancelMovementHold()
+    {
+        lock (_sync) Movement.Cancel("Video paused. Release and hold again.");
+    }
+    internal void ConfigureMovement(VisionMovement.Binding? binding)
+    {
+        lock (_sync)
+        {
+            if (binding is not null)
+            {
+                if (VisionArmBlockerLocked() is { } blocker) throw new InvalidOperationException(blocker);
+                if (_visionProfile.StickyControls.Contains(binding.Control) ||
+                    _engine.ScriptsEnabled && _visionProfile.GetBinding(binding.Control) is { Enabled: true, Script: not ScriptKind.Passthrough })
+                    throw new InvalidOperationException("Choose a control without a script or sticky binding.");
+                if (_visionTrainingRecording || _recorder is not null || VisionMacroConflict())
+                    throw new InvalidOperationException("Stop recording or conflicting automation before enabling movement.");
+                if ((_vision.Action.Kind == VisionActionKind.ButtonRelease && binding.Control == _vision.Settings.ShootButton) ||
+                    binding.Control == _vision.Action.TriggerControl ||
+                    ((uint)binding.Control & _vision.Action.TriggerControlsMask) != 0 ||
+                    ((uint)binding.Control & ((uint)_vision.Action.ReservedPaddles << 18)) != 0)
+                    throw new InvalidOperationException("Choose a control that is not assigned to the shot trigger.");
+            }
+            Movement.Configure(binding);
+        }
+    }
     internal VisionDiagnosticEvents VisionDiagnostics => _vision.Diagnostics;
     private readonly ReleaseScheduler _releaseScheduler;
     private StudioProfile _visionProfile;
+    private VisionControllerAction _baseVisionAction = new();
     private StickDeadzone _stickDeadzone;
     private IControllerOutput? _output;
     private string _outputStatus = "Virtual output off";
@@ -340,9 +367,30 @@ internal sealed class StudioRuntime : IDisposable, IAsyncDisposable
         }
     }
 
+    private VisionControllerAction ResolveVisionActionLocked(VisionControllerAction action)
+    {
+        if (action.ControllerActionPluginId is not { Length: > 0 } pluginId || action.ControllerActionId is not { Length: > 0 } actionId)
+            return action;
+        uint mask = 0;
+        foreach (var (control, binding) in _visionProfile.Bindings)
+        {
+            if (binding.Enabled && binding.Script == ScriptKind.PluginAction
+                && string.Equals(binding.PluginId, pluginId, StringComparison.Ordinal)
+                && string.Equals(binding.PluginActionId, actionId, StringComparison.Ordinal))
+                mask |= (uint)control;
+        }
+        return action with { TriggerControlsMask = mask, TriggerControl = null, TriggerPaddle = PaddleButtons.None, TriggerDirection = null };
+    }
+
     public void ConfigureVision(VisionSettings settings, VisionControllerAction? action = null)
     {
-        lock (_sync) { CancelLuaCalibrationLocked("Capture configuration changed."); _feedback?.Stop(); _vision.Configure(settings, action); }
+        lock (_sync)
+        {
+            CancelLuaCalibrationLocked("Capture configuration changed.");
+            _feedback?.Stop();
+            _baseVisionAction = action ?? new();
+            _vision.Configure(settings, ResolveVisionActionLocked(_baseVisionAction));
+        }
         _releaseScheduler.Signal();
     }
 
@@ -350,7 +398,9 @@ internal sealed class StudioRuntime : IDisposable, IAsyncDisposable
     {
         lock (_sync)
         {
-            if (!_vision.TryAdjustTiming(update, action)) return false;
+            var resolved = action is null ? null : ResolveVisionActionLocked(action);
+            if (!_vision.TryAdjustTiming(update, resolved)) return false;
+            if (action is not null) _baseVisionAction = action;
         }
         _releaseScheduler.Signal();
         return true;
@@ -380,7 +430,8 @@ internal sealed class StudioRuntime : IDisposable, IAsyncDisposable
                 HoldStartedTimestamp = _vision.HoldStartedTimestamp, TriggerSample = _vision.TriggerSample,
                 StrokeAnchorTimestamp = _vision.StrokeAnchorTimestamp,
                 MinimumStrokeLeadMs = _vision.MinimumStrokeLeadMs,
-                HeldPaddles = _latest?.Input is { IsConnected: true } connectedInput ? connectedInput.HeldPaddles : PaddleButtons.None
+                HeldPaddles = _latest?.Input is { IsConnected: true } connectedInput ? connectedInput.HeldPaddles : PaddleButtons.None,
+                AssignedTriggerMask = _vision.Action.TriggerControlsMask
             };
         }
     }
@@ -539,6 +590,7 @@ internal sealed class StudioRuntime : IDisposable, IAsyncDisposable
             _sticky.Configure(profile.StickyControls);
             _smoother.Configure(profile.Smoothing);
             _visionProfile = profile;
+            _vision.UpdateAction(ResolveVisionActionLocked(_baseVisionAction));
             _navigation.ResetInput();
             InvalidateVisionLocked("Controller profile changed. Release the activation button, then turn vision assistance back on.");
             if (changed) _feedback?.TryPublish(FeedbackCueKind.ProfileChanged, new(0, ++_profileFeedbackToken), _latest?.Input.ConnectionVersion ?? 0);
@@ -893,6 +945,7 @@ internal sealed class StudioRuntime : IDisposable, IAsyncDisposable
                     var beforeSchedule = _vision.ScheduledRelease;
                     if (input.IsConnected && _strokeCapture.Active)
                         _strokeCapture.Observe(input.State, now);
+                    if (_engine.Status.IsActive && Movement.Current != null) Movement.Cancel("Script running. Release and hold again.");
                     state = _vision.Sample(input.State, state, input.IsConnected, _output?.IsAvailable == true,
                         _recorder is not null || VisionMacroConflict(), Stopwatch.GetTimestamp(), sampleTicks, input.HeldPaddles, input.PressedPaddles);
                     if (_vision.ScheduledRelease != beforeSchedule) _releaseScheduler.Signal();
@@ -1005,6 +1058,8 @@ internal sealed class StudioRuntime : IDisposable, IAsyncDisposable
             return "Stop voice commands before turning on assistance.";
         if (_configuringInput || _inputNeedsNeutral)
             return "Release controller controls before turning on assistance.";
+        if (!string.IsNullOrEmpty(_baseVisionAction.ControllerActionPluginId) && _vision.Action.TriggerControlsMask == 0)
+            return "Assign this add-on to a button or paddle on the Controller page before turning on assistance.";
         if (_engine.Status.IsActive || VisionMacroConflict(includePlayerMenu: false))
             return "Disable conflicting macro scripts or sticky controls before turning on assistance.";
         return null;
@@ -1033,6 +1088,7 @@ internal sealed class StudioRuntime : IDisposable, IAsyncDisposable
 
     private void InvalidateVisionLocked(string reason)
     {
+        Movement.Configure(null);
         CancelLuaCalibrationLocked(reason);
         _voiceCommands.Reset(reason); _engine.CancelExternal();
         _feedback?.Stop();

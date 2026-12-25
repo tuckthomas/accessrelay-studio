@@ -288,6 +288,13 @@ internal sealed class InstalledGamePlugins(
         return Hash("pose.onnx") is { } pose && Hash("text-det.onnx") is { } detector && Hash("text-rec.onnx") is { } recognizer
             ? new("feedback-" + pack.ManifestSha256, pose, detector, recognizer, Hash("hand.onnx")) : null;
     }
+    internal string? PoseDirectory(string hash)
+    {
+        var match = _active.FirstOrDefault(item => item.Pack.Manifest.Assets.Any(a =>
+            a.Kind == GamePackAssetKind.CaptureModel && a.Path == "capture-models/pose.onnx" &&
+            string.Equals(a.Sha256, hash, StringComparison.OrdinalIgnoreCase)));
+        return match is null ? null : ModelDirectory(match.Vision.Id);
+    }
     internal string ModelDirectory(string gameId) => Path.Combine(Require(gameId).Pack.DirectoryPath, "capture-models");
     private Loaded Require(string gameId) => _active.FirstOrDefault(item => item.Vision.Id == gameId)
         ?? throw new InvalidOperationException("The game implementation is not installed.");

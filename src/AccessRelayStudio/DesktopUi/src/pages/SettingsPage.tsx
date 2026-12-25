@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Button, Card, Disclosure, Field, Icon, KeyValueList, Notice, SectionHeader, Select, SelectOption, StatusText, Tabs, type PageProps } from '../ui';
 import { DiagnosticsSettings } from './settings/DiagnosticsSettings';
 import { RecordingSettings } from './settings/RecordingSettings';
+import { TrainingJobsPanel } from './TrainingJobsPanel';
 import { AssistantPanel } from './AssistantPanel';
 import { AiProvidersSettings } from './settings/AiProvidersSettings';
 import { NarrationPanel } from './NarrationPanel';
@@ -87,7 +88,10 @@ export function SettingsPage({ state, command, llmCommand, tab, onTab, openSwitc
     </div>}
     {tab === 'recording' && <RecordingSettings openCapture={openCapture} />}
     {tab === 'diagnostics' && <DiagnosticsSettings command={command} />}
-    {tab === 'assistant' && <AssistantPanel initial={state.assistant} command={command} />}
+    {tab === 'assistant' && <>
+      <AssistantPanel initial={state.assistant} command={command} />
+      <Disclosure title="Offline training jobs"><TrainingJobsPanel initial={state.assistant} command={command} /></Disclosure>
+    </>}
     {tab === 'ai' && llmCommand && <AiProvidersSettings command={llmCommand} openLanguageModels={openLanguageModels} />}
     {tab === 'updates' && <>
       {updates?.phase === 'local' ? <Card title="Studio updates" description="Builds from the source files saved on this PC, including uncommitted changes.">

@@ -35,7 +35,7 @@ export function AssistantPanel({ initial, command }: { initial: any; command: (a
       {!panel?.bridgeAvailable && <Notice tone="warning">Open the complete published app to include the assistant bridge and rehearsal worker.</Notice>}
       <p className="subtle">Access starts off each time Studio opens. This connection exposes no raw audio or screenshots and cannot start controllers, capture, speech, or models.</p>
       <Toggle label="Allow configuration drafts" description="You review and apply drafts here; the assistant cannot apply them." checked={drafts} onChange={setDrafts} />
-      <Toggle label="Allow offline training workflows" description="Use only datasets and tools you register in Model Training." checked={offline} onChange={setOffline} />
+      <Toggle label="Allow offline training workflows" description="Use only datasets and tools you register under Offline training jobs." checked={offline} onChange={setOffline} />
       <div className="form-grid">
         <Field label="Access duration">
           <Select value={minutes} onValueChange={selectionValue => setMinutes(Number(selectionValue))}>

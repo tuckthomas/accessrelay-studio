@@ -117,7 +117,7 @@ internal sealed partial class DesktopVisionService : IDesktopModule
         var selectedModel = _models.FirstOrDefault(m => m.ManifestPath == _settings.ModelManifestPath);
         return new
         {
-            plugins = _plugins().Select(plugin => new { plugin.Id, plugin.Name, plugin.OutputContract }), pluginErrors = _installedPlugins?.Errors ?? [], selectedPluginId = _plugin?.Id ?? "",
+            plugins = _plugins().Select(plugin => new { plugin.Id, plugin.Name, plugin.OutputContract, movement = plugin is IVisionMovementPlugin }), pluginErrors = _installedPlugins?.Errors ?? [], selectedPluginId = _plugin?.Id ?? "",
             profiles = _plugin?.Profiles.Select(profile => profile.ExportProfile()) ?? [],
             selectedProfile = _profile?.ExportProfile(), selectedFingerprint = _profile?.ConfigurationFingerprint,
             xbox = XboxSnapshot(), sources = _sources.Select(s => new { id = SourceId(s), s.Title, s.ProcessId }), selectedSourceId = _selectedSourceId,
@@ -156,6 +156,7 @@ internal sealed partial class DesktopVisionService : IDesktopModule
             xbox = XboxSnapshot(), sources = _sources.Select(source => new { id = SourceId(source), source.Title, source.ProcessId }),
             selectedSourceId = _selectedSourceId, captureLayoutConfirmed = _settings.TrainingCapture.Configured,
             stopping = _session?.IsStopping == true, output = _runtime()?.VisionStatus,
+            movement = _runtime()?.Movement.Snapshot,
             controllerConnection = new { connected = ControllerReady,
                 inputConnected = _runtime()?.Latest?.Input.IsConnected == true,
                 message = _runtime()?.Latest?.OutputStatus ?? "Controller output is off." },
@@ -196,6 +197,28 @@ internal sealed partial class DesktopVisionService : IDesktopModule
     public async Task<object?> InvokeAsync(string action, JsonElement args)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
+        if (action == "movementSet")
+        {
+            var rt = _runtime();
+            if (!args.Flag("enabled")) { rt?.ConfigureMovement(null); return null; }
+            if (rt is null || _session?.Status is not { Running: true, SourceStale: false, Frames: > 0 } || _session.IsStopping)
+                throw new InvalidOperationException("Start live capture and wait for fresh frames.");
+            var id = args.Text("id");
+            if (_plugins().FirstOrDefault(p => p.Id == id) is not IVisionMovementPlugin provider)
+                throw new InvalidOperationException("Choose an installed movement add-on.");
+            if (!Enum.TryParse<ControlId>(args.Text("control"), out var control) || !Enum.IsDefined(control))
+                throw new InvalidOperationException("Choose an activation control.");
+            var models = provider.MovementModels;
+            if (_profile?.PoseModels is { } selected && selected.PoseSha256 != models.PoseSha256)
+                throw new InvalidOperationException("This capture profile uses a different pose model.");
+            var root = _installedPlugins?.PoseDirectory(models.PoseSha256) ?? Path.Combine(AppContext.BaseDirectory, "CaptureModels", models.Id);
+            if (!File.Exists(Path.Combine(root, "pose.onnx")))
+                throw new InvalidOperationException("Install the shared pose model before enabling movement.");
+            var settings = args.GetProperty("settings").Clone();
+            _ = provider.CreateMovementTracker(settings);
+            rt.ConfigureMovement(new(id, control, provider, settings, root));
+            return rt.Movement.Snapshot;
+        }
         if (action == "xboxCancel")
         {
             if (_consoleCheck != null) _consoleCheck.Cancel();

@@ -208,3 +208,13 @@ describe('dashboard controls and resource use', () => {
     expect(screen.queryByRole('meter', { name: 'Video memory used' })).toBeNull();
   });
 });
+
+it('disables only the movement add-on without stopping capture', () => {
+  const props = fixture();
+  props.status.vision = { session: { running: true }, movement: { id: 'companion', enabled: true } };
+  const state = { ...props.state, vision: { ...props.state.vision, plugins: [{ id: 'companion', name: 'Positioning' }] } };
+  render(<DashboardPage {...props} state={state} />);
+  fireEvent.click(screen.getByRole('button', { name: 'Disable Positioning' }));
+  expect(props.command).toHaveBeenCalledWith('vision.movementSet', { enabled: false });
+  expect(props.command).not.toHaveBeenCalledWith('vision.stop', expect.anything());
+});

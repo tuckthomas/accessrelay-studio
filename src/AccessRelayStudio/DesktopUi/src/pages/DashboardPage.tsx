@@ -148,6 +148,12 @@ export function DashboardPage({ state, status, command, navigate, onStopAll }: {
     />
     {state.settings?.startupError && <Notice tone="danger">{state.settings.startupError}</Notice>}
     <Card title="Controls" className="dashboard-controls" actions={anyActive ? <Button variant="danger" aria-keyshortcuts="F9" title="Stop All (F9)" onClick={stopAll}>Stop All</Button> : undefined}>
+      {vision.movement?.enabled && <div className="row">
+        <Button active={true} onClick={() => void command('vision.movementSet', { enabled: false }).catch(() => {})}>
+          Disable {state.vision?.plugins?.find((plugin: any) => plugin.id === vision.movement.id)?.name ?? 'assisted movement'}
+        </Button>
+        <span role="status">{vision.movement.message}</span>
+      </div>}
       <div className="session-list">{rows.map(row => {
         const needsGamepad = row.id === 'controller' && !engaged.controller && !controller.training && !controller.connected;
         const needsDriver = row.id === 'controller' && !engaged.controller && !controller.training && controller.connected && !xbox?.direct && !state.controller?.driverAvailable;

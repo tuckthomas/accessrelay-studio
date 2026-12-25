@@ -30,7 +30,6 @@ export function PluginsPage({
   runningPluginId = '',
   openGameAddon,
   openWorkspace,
-  openTraining,
   openControllerPacks,
   openMarketplace,
 }: {
@@ -43,7 +42,6 @@ export function PluginsPage({
   runningPluginId?: string;
   openGameAddon?: (addon: { gameId: string; pluginId: string; title: string; coverUrl?: string | null }) => Promise<any>;
   openWorkspace?: (sidebarPageId: string) => void;
-  openTraining?: (pluginId: string) => Promise<any>;
   openControllerPacks?: () => void;
   openMarketplace: () => void;
 }) {
@@ -129,15 +127,6 @@ export function PluginsPage({
     finally { setBusy(''); }
   }
 
-  async function launchTraining(entry: MarketplaceEntry) {
-    if (!entry.trainingPluginId || !openTraining) return;
-    setBusy(`${entry.id}:training`);
-    setError('');
-    try { await openTraining(entry.trainingPluginId); }
-    catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); }
-    finally { setBusy(''); }
-  }
-
   for (const ws of workspaceDescriptors) {
     if (installedEntries.some(entry => entry.id === ws.packageId)) continue;
     installedEntries.push({
@@ -176,7 +165,6 @@ export function PluginsPage({
               const descriptor = gameDescriptors.find(d => d.id === group.gameId || d.packageId === primaryEntry?.id);
               const coverUrl = group.entries.find(e => e.coverUrl)?.coverUrl || descriptor?.coverUrl || null;
               const interactivePluginId = resolvePluginId(group.entries, group.gameId);
-              const trainingEntry = group.entries.find(e => e.trainingPluginId);
               const hasUpdate = group.entries.some(e => e.updateAvailable);
               const isRunning = !!runningPluginId && runningPluginId === interactivePluginId;
 
@@ -186,13 +174,11 @@ export function PluginsPage({
                   aria-label={`Open ${meta.title}`}
                   onClick={() => void launchGame(group.gameId, interactivePluginId!, meta.title, coverUrl)}>
                   <Icon name="play" size={17} />Open</Button>}
-                {trainingEntry && openTraining && <Button disabled={!!busy} busy={busy === `${trainingEntry.id}:training`}
-                  onClick={() => void launchTraining(trainingEntry)}><Icon name="book" size={17} />Open training</Button>}
               </>;
               return <MarketplaceCard key={group.gameId} title={meta.title}
                 badge={isRunning ? <Badge tone="mint">Running</Badge> : hasUpdate ? <Badge tone="warning">Update available</Badge> : undefined}
                 cover={coverUrl ? <img src={coverUrl} alt={`${meta.title} cover art`} /> : <div className="game-cover-fallback" />}
-                actions={canOpen || (trainingEntry && openTraining) ? actions : undefined}>
+                actions={canOpen ? actions : undefined}>
                 {group.entries.map(entry => {
                   const versionText = entry.installedVersion || entry.version;
                   return <MarketplaceDetails key={entry.id + entry.version} description={entry.description}
@@ -218,9 +204,6 @@ export function PluginsPage({
                   actions={ws && openWorkspace
                     ? <Button variant="primary" aria-label={`Open ${ws.sidebarPage.label}`} onClick={() => openWorkspace(ws.sidebarPage.id)}>
                       <Icon name={ws.sidebarPage.icon || 'code'} size={17} />Open</Button>
-                    : entry.trainingPluginId && openTraining
-                    ? <Button variant="primary" disabled={!!busy} busy={busy === `${entry.id}:training`} onClick={() => void launchTraining(entry)}>
-                      <Icon name="book" size={17} />Open training</Button>
                     : entry.kind === 'controller-profile' && openControllerPacks
                       ? <Button variant="primary" onClick={openControllerPacks}><Icon name="gamepad" size={17} />Open in Controller</Button>
                       : entry.updateAvailable && <Button variant="primary" onClick={openMarketplace}><Icon name="download" size={17} />Update in Marketplace</Button>} />;

@@ -15,6 +15,7 @@ public sealed class ProfileStore
     private const int LuaOnlyVersion = 6;
     private const int ControllerTrainingVersion = 7;
     private const int PackMovesVersion = 8;
+    private const int PluginActionVersion = 9;
     private const int MaxFileBytes = 12 * 1024 * 1024;
     private const string SelectionFile = "active-macro-profile.txt";
     private const string StickDeadzoneFile = "stick-deadzones.json";
@@ -300,7 +301,7 @@ public sealed class ProfileStore
         {
             throw new InvalidDataException("The profile file is invalid.", error);
         }
-        if (document is null || document.Version is not (OriginalVersion or RecordingVersion or LuaVersion or AccessibilityVersion or GamePackVersion or LuaOnlyVersion or ControllerTrainingVersion or PackMovesVersion) || document.Profile is null)
+        if (document is null || document.Version is not (OriginalVersion or RecordingVersion or LuaVersion or AccessibilityVersion or GamePackVersion or LuaOnlyVersion or ControllerTrainingVersion or PackMovesVersion or PluginActionVersion) || document.Profile is null)
             throw new InvalidDataException("The profile file format is unsupported.");
         document.Profile.Validate();
         return document.Profile;
@@ -311,7 +312,8 @@ public sealed class ProfileStore
         profile.Validate();
         WriteAtomically(path, stream =>
         {
-            int version = profile.LuaScripts.Values.Any(script => script.Origin is not null) ? PackMovesVersion
+            int version = profile.Bindings.Values.Any(binding => binding.Script == ScriptKind.PluginAction) ? PluginActionVersion
+                : profile.LuaScripts.Values.Any(script => script.Origin is not null) ? PackMovesVersion
                 : profile.LuaScripts.Values.Any(script => script.Training is not null) ? ControllerTrainingVersion
                 : profile.Timings.Count == 0 && profile.Recordings.Count == 0 ? LuaOnlyVersion
                 : profile.GamePack is not null || profile.LuaScripts.Values.Any(script => script.Tuning.Count != 0) ? GamePackVersion

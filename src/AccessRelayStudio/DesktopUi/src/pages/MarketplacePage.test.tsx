@@ -22,12 +22,12 @@ it('loads Marketplace on opening and requests only the chosen package for instal
 });
 
 it('groups game add-ons onto a game card with cover art provided by the add-on and opens the bespoke Demo Adventure page when installed', async () => {
-  const command = vi.fn(), openGameAddon = vi.fn().mockResolvedValue(null), openTraining = vi.fn().mockResolvedValue(null);
+  const command = vi.fn(), openGameAddon = vi.fn().mockResolvedValue(null);
   const coverUrl = 'https://media.accessrelay.test/marketplace/cover/example-hash';
   render(<MarketplacePage state={{
     loaded: true,
     entries: [{ ...entries[1], id: 'sample-key', name: 'Demo Adventure', kind: 'training-plugin', gameId: 'sample-key', installed: true, trainingPluginId: 'sample-key', coverUrl }]
-  }} command={command} openGameAddon={openGameAddon} openTraining={openTraining} />);
+  }} command={command} openGameAddon={openGameAddon} />);
 
   const cover = screen.getByRole('img', { name: 'Demo Adventure cover art' }) as HTMLImageElement;
   expect(cover.getAttribute('src')).toBe(coverUrl);
@@ -36,8 +36,7 @@ it('groups game add-ons onto a game card with cover art provided by the add-on a
   fireEvent.click(openButton);
   await waitFor(() => expect(openGameAddon).toHaveBeenCalledWith({ gameId: 'sample-key', pluginId: 'sample-key', title: 'Demo Adventure', coverUrl }));
 
-  fireEvent.click(screen.getByRole('button', { name: 'Open training' }));
-  await waitFor(() => expect(openTraining).toHaveBeenCalledWith('sample-key'));
+  expect(screen.queryByRole('button', { name: 'Open training' })).toBeNull();
   expect(screen.getByRole('button', { name: /Source/ })).toBeTruthy();
   expect(command).not.toHaveBeenCalled();
 });
@@ -77,11 +76,11 @@ it('filters scripts/plugins using shared controls and offers no second install',
 });
 
 it('requires explicit installation before opening a game add-on and filters every content type', async () => {
-  const command = vi.fn().mockResolvedValue(null), openGameAddon = vi.fn(), openTraining = vi.fn();
+  const command = vi.fn().mockResolvedValue(null), openGameAddon = vi.fn();
   const training = { ...entries[0], id: 'example-game-training', name: 'Example Training', kind: 'training-plugin', gameId: 'example-game', installed: false };
   render(<MarketplacePage state={{ loaded: true, entries: [...entries, training,
     { ...entries[0], id: 'profile', name: 'Controller config', kind: 'controller-profile', gameId: 'another-game', installed: false }] }}
-    command={command} openGameAddon={openGameAddon} openTraining={openTraining} />);
+    command={command} openGameAddon={openGameAddon} />);
 
   expect(screen.queryByRole('button', { name: 'Open Example Game' })).toBeNull();
   expect(screen.queryByRole('button', { name: 'Open training' })).toBeNull();
@@ -92,7 +91,6 @@ it('requires explicit installation before opening a game add-on and filters ever
   fireEvent.click(screen.getByRole('button', { name: 'Install' }));
   await waitFor(() => expect(command).toHaveBeenCalledWith('install', { id: training.id, version: training.version }));
   expect(openGameAddon).not.toHaveBeenCalled();
-  expect(openTraining).not.toHaveBeenCalled();
 
   selectValue(screen.getByRole('combobox', { name: 'Category' }), 'controller-profile');
   expect(screen.getByRole('heading', { name: 'Controller config' })).toBeTruthy();

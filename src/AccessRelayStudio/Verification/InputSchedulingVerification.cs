@@ -681,7 +681,7 @@ internal static class InputSchedulingVerification
             real.Sample(default, default, true, true, false, clock, clock, PaddleButtons.LargeRight);
             Check(real.Submit(Prediction(real, shot + 1, clock, 95) with { ContextLoad = (shot % 5) * 0.2 }, clock),
                 $"CSPRNG shot {shot} rejected prediction.");
-            for (int step = 0; step < 120; step++)
+            for (int step = 0; step < 150; step++)
             {
                 clock += 2;
                 var sent = real.Sample(default, default, true, true, false, clock, clock, PaddleButtons.LargeRight);
@@ -795,7 +795,7 @@ internal static class InputSchedulingVerification
             Check(bezArb.Submit(Prediction(bezArb, shot + 1, bClock, 110), bClock), $"Perturbed Bezier shot {shot} rejected.");
             var midSamples = new List<short>();
             long strokeStart = 0;
-            for (int step = 0; step < 120; step++)
+            for (int step = 0; step < 150; step++)
             {
                 bClock += 2;
                 var sent = bezArb.Sample(default, default, true, true, false, bClock, bClock, PaddleButtons.LargeRight);
@@ -846,7 +846,7 @@ internal static class InputSchedulingVerification
             tClock += 20;
             tremorArb.Sample(default, default, true, true, false, tClock, tClock, PaddleButtons.LargeRight);
             Check(tremorArb.Submit(Prediction(tremorArb, shot + 1, tClock, 160), tClock), $"OU tremor shot {shot} rejected.");
-            for (int step = 0; step < 120; step++)
+            for (int step = 0; step < 150; step++)
             {
                 tClock += 2;
                 var sent = tremorArb.Sample(default, default, true, true, false, tClock, tClock, PaddleButtons.LargeRight);
@@ -972,6 +972,66 @@ internal static class InputSchedulingVerification
         // Switching profileId clears previous profile's captured templates.
         gated.Start(5000, requireFeedback: true, targetCount: 2, existingCount: 0, countdownSeconds: 0, profileId: "profile-b");
         Check(gated.Status(5000) is { ProfileId: "profile-b", Count: 0, TotalKept: 0, Completed: false }, "Switching profile did not clear captured flicks.");
+
+        // 6. Live FPS-derived minimum end-hold floor: ceil(2000 / clamp(fps, 15, 60)) + 2 ms.
+        Check(ControllerOutputArbiter.MinimumEndHoldForFps(null) == 0, "Null FPS must return 0 floor.");
+        Check(ControllerOutputArbiter.MinimumEndHoldForFps(60) == 36, $"60 FPS floor expected 36, got {ControllerOutputArbiter.MinimumEndHoldForFps(60)}.");
+        Check(ControllerOutputArbiter.MinimumEndHoldForFps(59.4) == 36, $"59.4 FPS floor expected 36, got {ControllerOutputArbiter.MinimumEndHoldForFps(59.4)}.");
+        Check(ControllerOutputArbiter.MinimumEndHoldForFps(120) == 36, $"120 FPS floor expected 36, got {ControllerOutputArbiter.MinimumEndHoldForFps(120)}.");
+        Check(ControllerOutputArbiter.MinimumEndHoldForFps(30) == 69, $"30 FPS floor expected 69, got {ControllerOutputArbiter.MinimumEndHoldForFps(30)}.");
+
+        var floorAction = new VisionControllerAction
+        {
+            Kind = VisionActionKind.RightStickStroke,
+            TriggerControl = ControlId.LargeRight,
+            StrokeDurationMs = 56,
+            AnchorFraction = 0.85,
+            EndHoldMs = 20,
+            Curve = VisionStrokeCurve.CubicBezier,
+            Variation = new VisionStrokeVariation { Enabled = true, EndHoldMinMs = 15, EndHoldMaxMs = 60 },
+        };
+        var floorArb = new ControllerOutputArbiter(1000);
+        floorArb.Configure(VisionSettings.Default with { EstimatedVideoDelayMs = 0, EstimatedInputDelayMs = 0, CorrectionMs = 0 }, floorAction);
+        floorArb.BeginSession();
+        floorArb.Sample(default, default, true, true, false, 1);
+        Check(floorArb.SetArmed(true), "Could not arm FPS floor arbiter.");
+        floorArb.ObserveStreamTelemetry(new DirectStreamMetrics(1, 5, "test", 0.1, 3, 60, 0, null, 0, 0, 2560, 1440));
+        long fClock = 10;
+        for (int shot = 0; shot < 20; shot++)
+        {
+            fClock += 20;
+            floorArb.Sample(default, default, true, true, false, fClock, fClock, PaddleButtons.LargeRight);
+            Check(floorArb.Submit(Prediction(floorArb, shot + 1, fClock, 110), fClock), $"FPS floor 60Hz shot {shot} rejected.");
+            for (int step = 0; step < 150; step++)
+            {
+                fClock += 2;
+                var sent = floorArb.Sample(default, default, true, true, false, fClock, fClock, PaddleButtons.LargeRight);
+                floorArb.RecordOutputSubmitted(sent, fClock);
+                if (floorArb.Status.ShotToken == 0) break;
+            }
+            var rf = floorArb.LastAction ?? throw new Exception($"FPS floor 60Hz shot {shot} had no receipt.");
+            Check(rf.AppliedEndHoldMs is >= 36 and <= 60, $"60 FPS hold out of [36, 60]: {rf.AppliedEndHoldMs}.");
+            fClock += 10;
+            floorArb.Sample(default, default, true, true, false, fClock, fClock);
+        }
+        var floorArb30 = new ControllerOutputArbiter(1000);
+        floorArb30.Configure(VisionSettings.Default with { EstimatedVideoDelayMs = 0, EstimatedInputDelayMs = 0, CorrectionMs = 0, StreamTelemetry = new() { Enabled = false } }, floorAction);
+        floorArb30.BeginSession();
+        floorArb30.Sample(default, default, true, true, false, 1);
+        Check(floorArb30.SetArmed(true), "Could not arm 30 FPS floor arbiter.");
+        floorArb30.ObserveStreamTelemetry(new DirectStreamMetrics(1, 5, "test", 0.1, 3, 30, 0, null, 0, 0, 2560, 1440));
+        long f30Clock = 30;
+        floorArb30.Sample(default, default, true, true, false, f30Clock, f30Clock, PaddleButtons.LargeRight);
+        Check(floorArb30.Submit(Prediction(floorArb30, 1, f30Clock, 110), f30Clock), "FPS floor 30Hz shot rejected.");
+        for (int step = 0; step < 150; step++)
+        {
+            f30Clock += 2;
+            var sent = floorArb30.Sample(default, default, true, true, false, f30Clock, f30Clock, PaddleButtons.LargeRight);
+            floorArb30.RecordOutputSubmitted(sent, f30Clock);
+            if (floorArb30.Status.ShotToken == 0) break;
+        }
+        var rf30 = floorArb30.LastAction ?? throw new Exception("FPS floor 30Hz shot had no receipt.");
+        Check(rf30.AppliedEndHoldMs >= 69, $"30 FPS hold expected >= 69, got {rf30.AppliedEndHoldMs}.");
     }
     private static void Check(bool pass, string message) { if (!pass) throw new InvalidOperationException(message); }
 }

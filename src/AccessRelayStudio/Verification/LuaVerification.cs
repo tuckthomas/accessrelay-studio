@@ -13,6 +13,7 @@ internal static class LuaVerification
         ShotReview();
         InvalidPrograms();
         Persistence();
+        PluginActions();
         Benchmark();
     }
 
@@ -211,6 +212,68 @@ internal static class LuaVerification
             try { (profile with { LuaScripts = ImmutableDictionary<Guid, LuaControllerScript>.Empty }).Validate(); }
             catch (System.IO.InvalidDataException) { rejected = true; }
             Check(rejected, "Missing bound script IDs are rejected.");
+        }
+        finally
+        {
+            if (Directory.Exists(directory))
+            {
+                foreach (string file in Directory.EnumerateFiles(directory)) File.Delete(file);
+                Directory.Delete(directory);
+            }
+        }
+    }
+
+    private static void PluginActions()
+    {
+        string directory = Path.Combine(Path.GetTempPath(), "AccessRelay.PluginAction." + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var binding = new ScriptBinding(ScriptKind.PluginAction, Enabled: true, Consume: false,
+                PluginId: "sample-plugin", PluginActionId: "sample-trigger");
+            var profile = (StudioProfile.CreateDefault() with { ScriptsEnabled = true })
+                .WithBinding(ControlId.LargeRight, binding);
+            profile.Validate();
+            var migrated = LuaProfileMigration.Convert(profile);
+            Equal(ScriptKind.PluginAction, migrated.GetBinding(ControlId.LargeRight).Script);
+
+            var store = new ProfileStore(directory);
+            store.Save(profile);
+            string path = Path.Combine(directory, profile.Id.ToString("N") + ".json");
+            Equal(9, JsonNode.Parse(File.ReadAllText(path))!["version"]!.GetValue<int>());
+            var loaded = store.Load(profile.Id);
+            Equal(binding, loaded.GetBinding(ControlId.LargeRight));
+
+            var engine = new MacroEngine();
+            engine.Apply(loaded);
+            engine.Tick(default, PaddleButtons.None, true, 0);
+            var physical = new ControllerState((ushort)ControlId.A, 0, 0, 0, 0, 0, 0);
+            var result = engine.Tick(physical, PaddleButtons.LargeRight, true, 10);
+            Equal(physical, result);
+            Check(!engine.Status.IsActive, "MacroEngine must ignore PluginAction bindings.");
+
+            // ControllerOutputArbiter: TriggerControlsMask triggers when assigned; unassigned ControllerActionPluginId never falls back to RS down.
+            var arbiter = new ControllerOutputArbiter(Stopwatch.Frequency);
+            var unassigned = new VisionControllerAction
+            {
+                Kind = VisionActionKind.RightStickStroke,
+                ControllerActionPluginId = "sample-plugin",
+                ControllerActionId = "sample-trigger"
+            };
+            unassigned.Validate();
+            arbiter.Configure(VisionSettings.Default, unassigned);
+            arbiter.BeginSession();
+            arbiter.Sample(default, default, true, true, false, 1);
+            Check(arbiter.SetArmed(true), "Arm unassigned action for check.");
+            var rsDown = new ControllerState(0, 0, 0, 0, 0, 0, short.MinValue);
+            arbiter.Sample(rsDown, rsDown, true, true, false, 10);
+            Check(arbiter.Status.ShotToken == 0, "Unassigned plugin action must not trigger on RS down.");
+
+            var assigned = unassigned with { TriggerControlsMask = (uint)ControlId.LargeLeft };
+            assigned.Validate();
+            arbiter.UpdateAction(assigned);
+            arbiter.Sample(default, default, true, true, false, 20, heldPaddles: PaddleButtons.LargeLeft);
+            Check(arbiter.Status.ShotToken != 0, "Assigned TriggerControlsMask must trigger shot token.");
+            Check(arbiter.ClaimsShot(default, PaddleButtons.LargeLeft, PaddleButtons.None), "Armed TriggerControlsMask must claim shot.");
         }
         finally
         {

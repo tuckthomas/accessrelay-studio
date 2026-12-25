@@ -189,6 +189,33 @@ describe('controller workflows', () => {
 
 
 
+  it('assigns a plugin vision trigger and plugin Lua script from their plugin group', async () => {
+    const quickId = '7a4e1c01-27aa-4c0b-8b1d-000000000001';
+    const state = {
+      ...setup(),
+      pluginActions: [
+        { pluginId: 'sample-vision-addon', pluginName: 'Sample Vision', id: 'assisted-shot', label: 'Assisted Shot', kind: 'visionTrigger', description: 'Triggers vision assistance.' },
+        { pluginId: 'sample-script-addon', pluginName: 'Sample Scripts', id: 'quick-action', label: 'Quick Action', kind: 'luaScript', luaScriptId: quickId, description: 'Runs quick action.' },
+      ],
+    };
+    const command = vi.fn().mockResolvedValue(null);
+    render(<ControllerPage state={state} status={state.status} command={command} />);
+    fireEvent.click(screen.getByRole('button', { name: /^A button:/ }));
+    await selectValue(screen.getByLabelText('What should it do?'), 'plugin:sample-vision-addon:assisted-shot');
+    expect(screen.queryByRole('button', { name: 'Edit script' })).toBeNull();
+    expect(screen.queryByLabelText('Replace the physical press')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Save mapping' }));
+    await waitFor(() => expect(command).toHaveBeenCalledWith('bindingSave', expect.objectContaining({
+      control: 'a', script: 'pluginAction', pluginId: 'sample-vision-addon', pluginActionId: 'assisted-shot', enabled: true,
+    })));
+    await selectValue(screen.getByLabelText('What should it do?'), 'lua:' + quickId);
+    expect(screen.queryByRole('button', { name: 'Edit script' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Save mapping' }));
+    await waitFor(() => expect(command).toHaveBeenCalledWith('bindingSave', expect.objectContaining({
+      control: 'a', script: 'lua', luaScriptId: quickId, enabled: true,
+    })));
+  });
+
   it('keeps setup deletion deliberate and disables deleting the last setup', async () => {
     const state = setup(), command = vi.fn();
     render(<ControllerPage state={state} status={state.status} command={command} />);

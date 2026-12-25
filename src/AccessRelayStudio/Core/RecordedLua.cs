@@ -151,7 +151,7 @@ public static class LuaProfileMigration
         var builtins = new Dictionary<ScriptKind, Guid>();
         foreach (var (control, binding) in source.Bindings)
         {
-            if (binding.Script is ScriptKind.Passthrough or ScriptKind.Lua) continue;
+            if (binding.Script is ScriptKind.Passthrough or ScriptKind.Lua or ScriptKind.PluginAction) continue;
             Guid id;
             if (binding.Script == ScriptKind.Recorded) id = recordingIds[binding.RecordingId!.Value];
             else if (!builtins.TryGetValue(binding.Script, out id))

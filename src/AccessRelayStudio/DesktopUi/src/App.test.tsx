@@ -516,5 +516,6 @@ describe('dynamic sidebar workspace plugins', () => {
     expect(screen.getByRole('dialog', { name: 'Discard unsaved changes?' })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Discard changes' }));
     await screen.findByRole('heading', { name: 'Development' });
+    expect(screen.queryByRole('button', { name: 'Model Training' })).toBeNull();
   });
 });

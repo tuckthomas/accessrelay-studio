@@ -48,7 +48,6 @@ export function MarketplacePage({
   gameDescriptors = [],
   command,
   openGameAddon,
-  openTraining,
   initialCategory = 'all',
   modelCommand,
   openVoice,
@@ -61,7 +60,6 @@ export function MarketplacePage({
   gameDescriptors?: { id: string; packageId?: string; version?: string; coverUrl?: string | null }[];
   command: (action: string, args?: any) => Promise<any>;
   openGameAddon?: (addon: { gameId: string; pluginId: string; title: string; coverUrl?: string | null }) => Promise<any>;
-  openTraining?: (pluginId: string) => Promise<any>;
   themes?: InstalledTheme[];
   initialCategory?: 'all' | 'theme' | 'voice-models' | 'speech-models' | 'transcription-models' | 'llm-models';
   modelCommand?: (action: string, args?: any) => Promise<any>;
@@ -144,16 +142,6 @@ export function MarketplacePage({
     setError('');
     setMessage('');
     try { await openGameAddon({ gameId, pluginId, title, coverUrl }); }
-    catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); }
-    finally { setBusy(''); }
-  }
-
-  async function launchTraining(entry: Entry) {
-    if (!entry.trainingPluginId || !openTraining) return;
-    setBusy(entry.id + ':training');
-    setError('');
-    setMessage('');
-    try { await openTraining(entry.trainingPluginId); }
     catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); }
     finally { setBusy(''); }
   }
@@ -326,7 +314,6 @@ export function MarketplacePage({
               const descriptor = gameDescriptors.find(d => d.id === group.gameId || d.packageId === primaryEntry?.id);
               const coverUrl = group.entries.find(e => e.coverUrl)?.coverUrl || descriptor?.coverUrl || null;
               const interactivePluginId = resolvePluginId(group.entries, group.gameId);
-              const trainingEntry = group.entries.find(e => e.installed && e.trainingPluginId);
               const canOpen = Boolean(interactivePluginId && openGameAddon);
 
               const item = (entry: Entry) => ({
@@ -341,14 +328,12 @@ export function MarketplacePage({
                   aria-label={`Open ${meta.title}`}
                   onClick={() => void launchGame(group.gameId, interactivePluginId!, meta.title, coverUrl)}>
                   <Icon name="play" size={17} />Open</Button>}
-                {trainingEntry && openTraining && <Button disabled={!!busy} busy={busy === trainingEntry.id + ':training'}
-                  onClick={() => void launchTraining(trainingEntry)}><Icon name="book" size={17} />Open training</Button>}
                 {single && !primaryEntry.installed && install(primaryEntry)}
               </>;
               return <MarketplaceCard key={group.gameId} title={meta.title} badge={badge(group.entries)}
                 cover={coverUrl ? <img src={coverUrl} alt={`${meta.title} cover art`} />
                   : <div className="game-cover-fallback" style={{ ['--game-accent' as any]: meta.accent }} />}
-                actions={canOpen || (trainingEntry && openTraining) || (single && !primaryEntry.installed) ? actions : undefined}>
+                actions={canOpen || (single && !primaryEntry.installed) ? actions : undefined}>
                 {group.entries.map(entry => <MarketplaceDetails key={entry.id + entry.version} {...item(entry)}
                   title={!single || entry.name !== meta.title ? entry.name : undefined}
                   actions={!single && !entry.installed ? install(entry) : undefined} />)}
@@ -371,9 +356,6 @@ export function MarketplacePage({
                   actions={workspace && openWorkspace
                     ? <Button variant="primary" aria-label={`Open ${workspace.sidebarPage.label}`} onClick={() => openWorkspace(workspace.sidebarPage.id)}>
                       <Icon name={workspace.sidebarPage.icon || 'code'} size={17} />Open</Button>
-                    : entry.installed && entry.trainingPluginId && openTraining
-                    ? <Button variant="primary" disabled={!!busy} busy={busy === entry.id + ':training'} onClick={() => void launchTraining(entry)}>
-                      <Icon name="book" size={17} />Open training</Button>
                     : !entry.installed && <Button variant="primary" disabled={!!busy} busy={busy === entry.id}
                       onClick={() => void run('install', selection(entry))}><Icon name="download" size={17} />Install</Button>} />;
               })}

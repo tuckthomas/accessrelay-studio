@@ -368,7 +368,11 @@ internal sealed class ControllerOutputArbiter
         _shotEndHoldMs = _action.EndHoldMs;
         _shotTemplate = null;
         _shotAnchorTimeFraction = _action.AnchorTimeFraction;
-        if (_action.Variation is not { Enabled: true } v) return;
+        if (_action.Variation is not { Enabled: true } v)
+        {
+            _shotEndHoldMs = Math.Max(_action.EndHoldMs, MinimumEndHoldForFps(_streamFps > 0 ? _streamFps : null));
+            return;
+        }
         if (_unitRandom is null)
         {
             System.Security.Cryptography.RandomNumberGenerator.Fill(_rngBuffer);
@@ -457,25 +461,29 @@ internal sealed class ControllerOutputArbiter
             : _shotUsePerturbedBezier
                 ? VisionControllerAction.InvertCurve(VisionStrokeCurve.CubicBezier, _action.AnchorFraction, _shotBezierP1X, _shotBezierP2X, _shotBezierP1Y, _shotBezierP2Y)
                 : VisionControllerAction.InvertCurve(_action.Curve, _action.AnchorFraction, _shotBezierP1X, _shotBezierP2X, _shotBezierP1Y, _shotBezierP2Y);
+        double frameFloor = MinimumEndHoldForFps(_streamFps > 0 ? _streamFps : null);
         if (v.EndHoldMaxMs > v.EndHoldMinMs && v.EndHoldMaxMs > 0)
         {
+            double effectiveMin = Math.Max(v.EndHoldMinMs, frameFloor);
+            double effectiveMax = Math.Max(v.EndHoldMaxMs, effectiveMin);
             if (v.Distribution == VisionJitterDistribution.Uniform)
             {
-                _shotEndHoldMs = v.EndHoldMinMs + SampleUnit() * (v.EndHoldMaxMs - v.EndHoldMinMs);
+                _shotEndHoldMs = effectiveMin + SampleUnit() * (effectiveMax - effectiveMin);
             }
             else
             {
                 double uHold = Math.Clamp(0.30 * Math.Exp(0.55 * SampleNormal()), 0, 1);
-                _shotEndHoldMs = v.EndHoldMinMs + uHold * (v.EndHoldMaxMs - v.EndHoldMinMs);
+                _shotEndHoldMs = effectiveMin + uHold * (effectiveMax - effectiveMin);
             }
         }
         else if (_shotTemplate is { EndHoldMs: >= 15 } holdTpl)
         {
-            _shotEndHoldMs = Math.Clamp(holdTpl.EndHoldMs * (1.0 + SampleNormal() * 0.12), 15, 200);
+            double minHold = Math.Max(15, frameFloor);
+            _shotEndHoldMs = Math.Clamp(holdTpl.EndHoldMs * (1.0 + SampleNormal() * 0.12), minHold, Math.Max(200, minHold));
         }
         else
         {
-            _shotEndHoldMs = _action.EndHoldMs;
+            _shotEndHoldMs = Math.Max(_action.EndHoldMs, frameFloor);
         }
         if (_downEntryX != 0) _shotAxisStartX = _downEntryX;
         _shotReturnDecayMs = Math.Clamp(VisionControllerAction.DefaultReturnDecayMs + SampleNormal() * 2.5, 16, 32);
@@ -495,11 +503,18 @@ internal sealed class ControllerOutputArbiter
     };
 
     private StreamDelayTracker _delay;
-    private double _recoveredVideoMs, _shotRecoveryMs, _shotDelayMs;
+    private double _recoveredVideoMs, _shotRecoveryMs, _shotDelayMs, _streamFps;
     private bool _shotDelayChanging;
     private long? _forecastTarget;
+    internal static double MinimumEndHoldForFps(double? fps)
+    {
+        if (fps is not > 0 || !double.IsFinite(fps.Value)) return 0;
+        double effectiveHz = Math.Clamp(fps.Value, 15, 60);
+        return Math.Ceiling(2000.0 / effectiveHz) + 2;
+    }
     public void ObserveStreamTelemetry(DirectStreamMetrics reading)
     {
+        if (reading.Fps is > 0 && double.IsFinite(reading.Fps.Value)) _streamFps = reading.Fps.Value;
         _recoveredVideoMs = reading.RecoveredVideoDelayMs is > 0 and <= 17 ? reading.RecoveredVideoDelayMs : 0;
         if (_settings.StreamTelemetry.Enabled)
         {
@@ -507,7 +522,11 @@ internal sealed class ControllerOutputArbiter
             if (_action.AdaptStreamDelay) _delay.Observe(reading, _recoveredVideoMs);
         }
     }
-    public void ObserveStreamTelemetry(StreamTelemetryReading reading) => _telemetry.Add(reading);
+    public void ObserveStreamTelemetry(StreamTelemetryReading reading)
+    {
+        if (reading.Fps > 0 && double.IsFinite(reading.Fps)) _streamFps = reading.Fps;
+        _telemetry.Add(reading);
+    }
     public StreamTelemetryAssessment StreamTelemetry(long now) => _telemetry.Assess(_shotStarted > 0 ? _shotStarted : now, now,
         _settings.MaximumUncertaintyMs, _settings.StreamTelemetry.Enabled);
     public VisionSettings Settings => _settings;
@@ -536,6 +555,7 @@ internal sealed class ControllerOutputArbiter
         }
     }
     internal bool StrokeStartDue(long now) => _action.Kind == VisionActionKind.RightStickStroke && !_strokeStarted && !_returnActive && _deadline is { } due && due <= now;
+    internal VisionMovement Movement { get; } = new();
     public ControllerState Output
     {
         get
@@ -543,7 +563,7 @@ internal sealed class ControllerOutputArbiter
             int buttons = _composed.Buttons;
             if (_shot != 0 && _action.ContinueAfterTriggerRelease && _action.Kind == VisionActionKind.ButtonRelease)
                 buttons |= (ushort)_settings.ShootButton;
-            var output = _composed with { Buttons = (ushort)(buttons & ~_latched) };
+            var output = Movement.Apply(_composed) with { Buttons = (ushort)(buttons & ~_latched) };
             if (_returnActive)
                 return output with { RightX = _rightX, RightY = _rightY };
             return _ownsRightStick || _axisLatched ? output with { RightX = _axisLatched ? (short)0 : _rightX, RightY = _axisLatched ? (short)0 : _rightY } : output;
@@ -560,6 +580,12 @@ internal sealed class ControllerOutputArbiter
         : _deadline.HasValue && !_returnActive ? VisionRunState.ReleaseScheduled
         : _shot != 0 ? VisionRunState.TrackingShot : VisionRunState.Ready;
 
+    internal void UpdateAction(VisionControllerAction action)
+    {
+        action.Validate();
+        _action = action;
+    }
+
     public void Configure(VisionSettings settings, VisionControllerAction? action = null)
     {
         settings.Validate();
@@ -567,7 +593,7 @@ internal sealed class ControllerOutputArbiter
         Invalidate("Vision configuration changed. Validate the source and model again.", sourceLost: true, disarm: true);
         _action = action ?? new();
         _settings = settings;
-        _recoveredVideoMs = _shotRecoveryMs = 0;
+        _recoveredVideoMs = _shotRecoveryMs = _streamFps = 0;
         _sessionDrift = 0;
         ResetShotVariation();
         _delay = new(_frequency);
@@ -615,6 +641,7 @@ internal sealed class ControllerOutputArbiter
         }
         Invalidate("Observation ready. Release the trigger before turning on assistance.", disarm: true);
         _sessionDrift = 0;
+        _streamFps = 0;
         _sourceReady = true;
         return _generation;
     }
@@ -622,6 +649,7 @@ internal sealed class ControllerOutputArbiter
     internal void PauseCapture(VisionSignalContext observed, long? backupAnchor, bool allowTiming, long now)
     {
         if (!_sourceReady) return;
+        Movement.Cancel("Video paused. Release and hold again.");
         _capturePaused = true;
         _sourceReady = false;
         _needsPhysicalRelease = true;
@@ -701,6 +729,7 @@ internal sealed class ControllerOutputArbiter
 
     public void SetTrainingRecording(bool recording)
     {
+        if (recording) Movement.Configure(null);
         _trainingRecording = recording;
         Invalidate(recording ? "Training recording is active. Automatic release is inhibited."
             : "Training recording ended. Release the trigger, then turn assistance back on.", disarm: true);
@@ -727,7 +756,7 @@ internal sealed class ControllerOutputArbiter
         _lastFrame = -1;
         _needsPhysicalRelease = true;
         _message = reason;
-        if (sourceLost) _sourceReady = false;
+        if (sourceLost) { _sourceReady = false; Movement.Configure(null); }
         if (disarm) _armed = false;
         // A release latch survives reconfiguration/disarming while its physical button is still held.
     }
@@ -737,9 +766,11 @@ internal sealed class ControllerOutputArbiter
         _armed && (_shot != 0 || TriggerDown(physical, heldPaddles)
             || (_action.ContinueAfterTriggerRelease && (_action.ReservedPaddles & pressedPaddles) != 0));
 
-    private bool TriggerDown(ControllerState physical, PaddleButtons heldPaddles) => _action.Kind == VisionActionKind.RightStickStroke
-        ? _action.IsTriggerStillHeld(physical, heldPaddles, _held)
-        : (physical.Buttons & (ushort)_settings.ShootButton) != 0;
+    private bool TriggerDown(ControllerState physical, PaddleButtons heldPaddles) =>
+        !string.IsNullOrEmpty(_action.ControllerActionPluginId) && _action.TriggerControlsMask == 0 ? false
+        : _action.Kind == VisionActionKind.RightStickStroke
+            ? _action.IsTriggerStillHeld(physical, heldPaddles, _held)
+            : (physical.Buttons & (ushort)_settings.ShootButton) != 0;
 
     public ControllerState Sample(ControllerState physical, ControllerState composed, bool connected,
         bool outputAvailable, bool conflictingAutomation, long now, long? inputTimestamp = null,
@@ -758,6 +789,7 @@ internal sealed class ControllerOutputArbiter
         bool hardwareReady = connected && outputAvailable && !_trainingRecording;
         _hardwareReady = hardwareReady;
         bool eligible = hardwareReady && !conflictingAutomation;
+        Movement.Poll(physical, _composed, heldPaddles, eligible && _shot == 0 && !(_armed && (held || paddlePulse)), now, _frequency);
         long tick = inputTimestamp is > 0 && inputTimestamp <= now ? inputTimestamp.Value : now;
         if (eligible && (_sourceReady || _capturePaused)) RecordMovement(tick);
         else _movementCount = 0;

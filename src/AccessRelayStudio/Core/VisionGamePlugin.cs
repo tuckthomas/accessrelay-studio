@@ -68,12 +68,23 @@ public sealed record VisionPlayerMenu(
 
 public sealed record VisionEvidenceRegion(string Name, string File, int Width, int Height, VisionCrop Crop);
 
+public enum PluginControllerActionKind { LuaScript, VisionTrigger }
+
+public sealed record PluginControllerAction(
+    string Id,
+    string Label,
+    PluginControllerActionKind Kind,
+    LuaControllerScript? Script = null,
+    string? Description = null);
+
 /// <summary>Installed, trusted game implementation. The host owns device activation and capture lifecycle.</summary>
 public interface IVisionGamePlugin
 {
     string Id { get; }
     string Name { get; }
     string OutputContract { get; }
+    /// <summary>Assignable controller actions exposed by this add-on on Studio's Controller page.</summary>
+    IReadOnlyList<PluginControllerAction> ControllerActions => [];
     // Older packages remain loadable. Optional services are created only by an installed implementation.
     IVisionFeedbackSession? CreateFeedbackSession(VisionSettings settings) => null;
     IVisionEnvironmentMonitor? CreateEnvironmentMonitor(VisionSettings settings) => null;

@@ -126,14 +126,20 @@ public sealed record VisionControllerAction
     // Retained for existing plugins and stored actions.
     public PaddleButtons TriggerPaddle { get; init; }
     public ControlId? TriggerControl { get; init; }
+    public uint TriggerControlsMask { get; init; }
+    public string? ControllerActionPluginId { get; init; }
+    public string? ControllerActionId { get; init; }
     public StickDirection? TriggerDirection { get; init; }
     public bool ContinueAfterTriggerRelease { get; init; }
     public bool AdaptStreamDelay { get; init; }
-    public bool HasAssignedTrigger => TriggerControl.HasValue || TriggerDirection.HasValue || TriggerPaddle != PaddleButtons.None;
-    internal PaddleButtons ReservedPaddles => TriggerPaddle | (PaddleButtons)(((uint)(TriggerControl ?? 0) >> 18) & 15);
+    public bool HasAssignedTrigger => TriggerControlsMask != 0 || TriggerControl.HasValue || TriggerDirection.HasValue || TriggerPaddle != PaddleButtons.None;
+    public bool UsesAssignedTrigger => HasAssignedTrigger || !string.IsNullOrEmpty(ControllerActionPluginId);
+    internal PaddleButtons ReservedPaddles => TriggerPaddle | (PaddleButtons)((((uint)(TriggerControl ?? 0) | TriggerControlsMask) >> 18) & 15);
 
     public bool IsTriggerHeld(ControllerState state, PaddleButtons paddles)
     {
+        if (TriggerControlsMask != 0) return (ControlMap.PressedMask(state, paddles) & TriggerControlsMask) != 0;
+        if (!string.IsNullOrEmpty(ControllerActionPluginId)) return false;
         if (TriggerControl is { } control) return ControlMap.IsPressed(control, state, paddles);
         if (TriggerDirection is { } direction) return Deflection(state, direction) >= AxisThreshold;
         if (TriggerPaddle != PaddleButtons.None) return (paddles & TriggerPaddle) == TriggerPaddle;
@@ -146,6 +152,7 @@ public sealed record VisionControllerAction
 
     internal ControllerState WithoutAssignedTrigger(ControllerState state)
     {
+        if (TriggerControlsMask != 0) return ControlMap.Consume(state, TriggerControlsMask);
         if (TriggerControl is { } control) return ControlMap.Consume(state, (uint)control);
         if (TriggerDirection is not { } direction || Deflection(state, direction) <= 0) return state;
         return direction switch
@@ -176,12 +183,17 @@ public sealed record VisionControllerAction
     public void Validate()
     {
         Variation?.Validate();
+        uint allControlsMask = ControlMap.All.Aggregate(0u, (acc, id) => acc | (uint)id);
         if (!Enum.IsDefined(Kind) || !Enum.IsDefined(Curve)
             || (TriggerPaddle & ~SupportedPaddles) != 0 || (HasAssignedTrigger && Kind != VisionActionKind.RightStickStroke)
+            || (TriggerControlsMask & ~allControlsMask) != 0
             || (TriggerControl is { } control && !Enum.IsDefined(control))
             || (TriggerDirection is { } direction && !Enum.IsDefined(direction))
             || (TriggerControl.HasValue && TriggerDirection.HasValue)
-            || (ContinueAfterTriggerRelease && Kind == VisionActionKind.RightStickStroke && !HasAssignedTrigger)
+            || (TriggerControlsMask != 0 && (TriggerControl.HasValue || TriggerDirection.HasValue || TriggerPaddle != PaddleButtons.None))
+            || ((ControllerActionPluginId is not null || ControllerActionId is not null)
+                && (!GamePackManifest.Identifier(ControllerActionPluginId, 60) || !GamePackManifest.Identifier(ControllerActionId, 60)))
+            || (ContinueAfterTriggerRelease && Kind == VisionActionKind.RightStickStroke && !UsesAssignedTrigger)
             || (TriggerPaddle != PaddleButtons.None && (TriggerControl.HasValue || TriggerDirection.HasValue))
             || !double.IsFinite(HoldQualificationMs)
             || HoldQualificationMs is < 0 or > 500 || AxisThreshold is < 4000 or > 30000
@@ -331,6 +343,7 @@ public readonly record struct VisionSignalContext(ControllerState? Physical, lon
     // Current scheduler budget in capture time, including its active per-profile corrections.
     public double? MinimumStrokeLeadMs { get; init; }
     public PaddleButtons HeldPaddles { get; init; }
+    public uint AssignedTriggerMask { get; init; }
     public long? SourcePtsNs { get; init; }
 }
 

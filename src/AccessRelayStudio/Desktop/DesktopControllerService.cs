@@ -17,6 +17,7 @@ internal sealed class DesktopControllerService : IDesktopModule, IMarketplaceIns
     private readonly Func<Task> _stopAll;
     private readonly ProfileStore _store;
     private readonly Func<IReadOnlyList<IGameControllerPlugin>> _gamePlugins;
+    private readonly Func<IReadOnlyList<IVisionGamePlugin>> _visionPlugins;
     private IReadOnlyList<StudioProfile> _profiles = [];
     private StudioProfile _active = StudioProfile.CreateDefault(), _persisted;
     private StickDeadzone _deadzone;
@@ -194,9 +195,9 @@ internal sealed class DesktopControllerService : IDesktopModule, IMarketplaceIns
         { return new StartupProfiles(store, [], error.Message); }
     }, cancellation);
 
-    internal DesktopControllerService(WindowId owner, StartupProfiles startup, GamePackInventory inventory, Func<StudioRuntime?> runtime, Func<Task> stopAll, Func<string, Task>? importPackModel = null, Func<IReadOnlyList<IGameControllerPlugin>>? gamePlugins = null)
+    internal DesktopControllerService(WindowId owner, StartupProfiles startup, GamePackInventory inventory, Func<StudioRuntime?> runtime, Func<Task> stopAll, Func<string, Task>? importPackModel = null, Func<IReadOnlyList<IGameControllerPlugin>>? gamePlugins = null, Func<IReadOnlyList<IVisionGamePlugin>>? visionPlugins = null)
     {
-        _owner = owner; _runtime = runtime; _stopAll = stopAll; _importPackModel = importPackModel; _gamePlugins = gamePlugins ?? (() => []);
+        _owner = owner; _runtime = runtime; _stopAll = stopAll; _importPackModel = importPackModel; _gamePlugins = gamePlugins ?? (() => []); _visionPlugins = visionPlugins ?? (() => []);
         _store = startup.Store;
         Output = new(runtime, cancellation => VirtualOutput.TryOpenAsync(cancellation))
         { Stopped = message => _notice = _autoConnectError = "The controller stopped because it could not return to this PC: " + message };
@@ -247,7 +248,8 @@ internal sealed class DesktopControllerService : IDesktopModule, IMarketplaceIns
             {
                 var binding = _active.GetBinding(control);
                 return new { control = EnumName(control), label = ControlMap.Label(control), binding.Script,
-                    binding.Enabled, binding.Consume, binding.RecordingId, binding.LuaScriptId };
+                    binding.Enabled, binding.Consume, binding.RecordingId, binding.LuaScriptId,
+                    binding.PluginId, binding.PluginActionId };
             }),
             luaScripts = _active.LuaScripts.Values.OrderBy(script => script.Name).Select(script => new { script.Id, script.Name,
                 training = script.Training?.Summary(script.Source) })
@@ -263,6 +265,16 @@ internal sealed class DesktopControllerService : IDesktopModule, IMarketplaceIns
         controls = ControlMap.All.Select(control => new { id = EnumName(control), label = ControlMap.Label(control), mask = (uint)control }),
         scripts = new[] { new { id = "passthrough", label = "Normal input" }, new { id = "lua", label = "Lua script" } },
         builtInScripts = BuiltInScripts.All.Select(script => new { script.Id, script.Name }),
+        pluginActions = _visionPlugins().SelectMany(plugin => plugin.ControllerActions.Select(action => new
+        {
+            pluginId = plugin.Id,
+            pluginName = plugin.Name,
+            id = action.Id,
+            label = action.Label,
+            kind = EnumName(action.Kind),
+            luaScriptId = action.Script?.Id,
+            description = action.Description ?? ""
+        })),
         recordingChannels = Enum.GetValues<RecordingChannels>().Where(value => value != RecordingChannels.None)
             .Select(value => new { id = EnumName(value), label = ChannelLabel(value) }),
         driverAvailable = VirtualMicDriver.IsAvailable, profileDirectory = _store.DirectoryPath, status = GetStatus(),
@@ -567,10 +579,33 @@ internal sealed class DesktopControllerService : IDesktopModule, IMarketplaceIns
             {
                 var control = args.EnumValue<ControlId>("control");
                 var script = args.EnumValue<ScriptKind>("script");
-                if (script is not (ScriptKind.Passthrough or ScriptKind.Lua)) throw new InvalidDataException("Choose normal input or a Lua script.");
+                if (script is not (ScriptKind.Passthrough or ScriptKind.Lua or ScriptKind.PluginAction))
+                    throw new InvalidDataException("Choose normal input, a Lua script, or an add-on action.");
+                if (script == ScriptKind.PluginAction)
+                {
+                    string pluginId = args.Text("pluginId").Trim();
+                    string pluginActionId = args.Text("pluginActionId").Trim();
+                    if (!GamePackManifest.Identifier(pluginId, 60) || !GamePackManifest.Identifier(pluginActionId, 60))
+                        throw new InvalidDataException("Choose a supported add-on action.");
+                    var existingBinding = _active.GetBinding(control);
+                    bool alreadySaved = existingBinding.Script == ScriptKind.PluginAction
+                        && existingBinding.PluginId == pluginId && existingBinding.PluginActionId == pluginActionId;
+                    bool exposed = _visionPlugins().Any(plugin => plugin.Id == pluginId && plugin.ControllerActions.Any(
+                        item => item.Kind == PluginControllerActionKind.VisionTrigger && item.Id == pluginActionId));
+                    if (!exposed && !alreadySaved)
+                        throw new InvalidDataException("That add-on action is not currently installed.");
+                    Save(_active.WithBinding(control, new(ScriptKind.PluginAction, args.Flag("enabled", true), false, null, null, pluginId, pluginActionId)));
+                    _notice = ControlMap.Label(control) + " mapping saved."; break;
+                }
                 Guid? recordingId = Guid.TryParse(args.Text("recordingId"), out var rid) ? rid : null;
                 Guid? luaId = Guid.TryParse(args.Text("luaScriptId"), out var lid) ? lid : null;
                 var profile = script == ScriptKind.Lua && luaId is { } chosen ? BuiltInScripts.Include(_active, chosen) : _active;
+                if (script == ScriptKind.Lua && luaId is { } pluginLuaId && !profile.LuaScripts.ContainsKey(pluginLuaId))
+                {
+                    var actionScript = _visionPlugins().SelectMany(plugin => plugin.ControllerActions)
+                        .FirstOrDefault(item => item.Kind == PluginControllerActionKind.LuaScript && item.Script?.Id == pluginLuaId)?.Script;
+                    if (actionScript is not null) profile = profile.WithLuaScript(actionScript);
+                }
                 Save(profile.WithBinding(control, new(script, args.Flag("enabled", true), args.Flag("consume"), recordingId, luaId)));
                 _notice = ControlMap.Label(control) + " mapping saved."; break;
             }

@@ -44,7 +44,7 @@ internal sealed class DesktopTrainingJob : IDisposable
         {
             if (_state == "running") throw new InvalidOperationException("A training job is already running.");
             if (!Directory.Exists(Configuration.DatasetRoot) || !Directory.Exists(Configuration.WorkspaceRoot) || !File.Exists(Configuration.Python))
-                throw new InvalidOperationException("Choose the training data folder, model output folder and Python interpreter in Model Training settings.");
+                throw new InvalidOperationException("Choose the training data folder, model output folder and Python interpreter before starting training.");
             string data = Path.TrimEndingDirectorySeparator(Path.GetFullPath(Configuration.DatasetRoot));
             string workspace = Path.TrimEndingDirectorySeparator(Path.GetFullPath(Configuration.WorkspaceRoot));
             if (workspace.Equals(data, StringComparison.OrdinalIgnoreCase) || workspace.StartsWith(data + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
