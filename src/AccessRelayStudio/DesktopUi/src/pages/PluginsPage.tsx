@@ -25,9 +25,11 @@ export function PluginsPage({
   themes = [],
   installedPlugins = [],
   gameDescriptors = [],
+  workspaceDescriptors = [],
   controllerPacks = [],
   runningPluginId = '',
   openGameAddon,
+  openWorkspace,
   openTraining,
   openControllerPacks,
   openMarketplace,
@@ -36,9 +38,11 @@ export function PluginsPage({
   marketplace?: { entries?: MarketplaceEntry[] };
   installedPlugins?: { id: string; name?: string }[];
   gameDescriptors?: { id: string; packageId?: string; version?: string; coverUrl?: string | null }[];
+  workspaceDescriptors?: { id: string; packageId: string; name: string; version: string; sidebarPage: { id: string; label: string; icon: string } }[];
   controllerPacks?: { key: string; manifest?: { id?: string; name?: string; version?: string; description?: string; gameId?: string; controllerTrainer?: unknown } }[];
   runningPluginId?: string;
   openGameAddon?: (addon: { gameId: string; pluginId: string; title: string; coverUrl?: string | null }) => Promise<any>;
+  openWorkspace?: (sidebarPageId: string) => void;
   openTraining?: (pluginId: string) => Promise<any>;
   openControllerPacks?: () => void;
   openMarketplace: () => void;
@@ -134,6 +138,20 @@ export function PluginsPage({
     finally { setBusy(''); }
   }
 
+  for (const ws of workspaceDescriptors) {
+    if (installedEntries.some(entry => entry.id === ws.packageId)) continue;
+    installedEntries.push({
+      id: ws.packageId,
+      name: ws.name,
+      kind: 'plugin',
+      version: ws.version,
+      installed: true,
+      installedVersion: ws.version,
+      localOnly: true,
+      description: 'Installed workspace add-on',
+      author: '',
+    });
+  }
   const hasAny = gameGroups.length > 0 || generalEntries.length > 0 || standalonePacks.length > 0 || themes.length > 0;
 
   return <div className="page-stack">
@@ -190,18 +208,22 @@ export function PluginsPage({
           <section className="page-stack" aria-label="Installed scripts and packs">
             {gameGroups.length > 0 && <h2>Scripts &amp; controller packs</h2>}
             <div className="marketplace-grid">
-              {generalEntries.map(entry => (
-                <MarketplaceCard key={entry.id + entry.version} title={entry.name} description={entry.description}
-                  icon={entry.kind === 'script' ? 'code' : entry.kind === 'training-plugin' ? 'book' : 'gamepad'}
+              {generalEntries.map(entry => {
+                const ws = workspaceDescriptors.find(w => w.packageId === entry.id || w.id === entry.id);
+                return <MarketplaceCard key={entry.id + entry.version} title={entry.name} description={entry.description}
+                  icon={ws ? (ws.sidebarPage.icon || 'code') : entry.kind === 'script' ? 'code' : entry.kind === 'training-plugin' ? 'book' : 'gamepad'}
                   badge={entry.updateAvailable ? <Badge tone="warning">Update available</Badge> : undefined}
                   meta={[entry.author, `v${entry.installedVersion || entry.version}`].filter(Boolean).join(' · ')}
-                  actions={entry.trainingPluginId && openTraining
+                  actions={ws && openWorkspace
+                    ? <Button variant="primary" onClick={() => openWorkspace(ws.sidebarPage.id)}>
+                      <Icon name={ws.sidebarPage.icon || 'code'} size={17} />Open {ws.sidebarPage.label}</Button>
+                    : entry.trainingPluginId && openTraining
                     ? <Button variant="primary" disabled={!!busy} busy={busy === `${entry.id}:training`} onClick={() => void launchTraining(entry)}>
                       <Icon name="book" size={17} />Open training</Button>
                     : entry.kind === 'controller-profile' && openControllerPacks
                       ? <Button variant="primary" onClick={openControllerPacks}><Icon name="gamepad" size={17} />Open in Controller</Button>
-                      : entry.updateAvailable && <Button variant="primary" onClick={openMarketplace}><Icon name="download" size={17} />Update in Marketplace</Button>} />
-              ))}
+                      : entry.updateAvailable && <Button variant="primary" onClick={openMarketplace}><Icon name="download" size={17} />Update in Marketplace</Button>} />;
+              })}
               {standalonePacks.map(pack => (
                 <MarketplaceCard key={pack.key} title={pack.manifest?.name || pack.manifest?.id || 'Controller pack'} icon="gamepad"
                   description={pack.manifest?.description || 'Installed controller pack'}

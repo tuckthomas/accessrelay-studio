@@ -5,7 +5,8 @@ namespace AccessRelayStudio.Core;
 public enum GamePackAssetKind { Lua, Model, VisionManifest, Runtime, Ui, Workflow, CaptureModel, Data, Theme }
 public enum GamePackTuningKind { Range, Choice }
 public sealed record GamePackAsset(string Path, GamePackAssetKind Kind, long Bytes, string Sha256);
-public sealed record GamePackRuntime(string Assembly, string Factory, string UiEntry, string TrainingEntry, string ModelDirectory, int ContractVersion = 1, string AuditEntry = "", string ExperimentsEntry = "");
+public sealed record GamePackSidebarPage(string Id, string Label, string Icon, int Order = 100);
+public sealed record GamePackRuntime(string Assembly, string Factory, string UiEntry, string TrainingEntry, string ModelDirectory, int ContractVersion = 1, string AuditEntry = "", string ExperimentsEntry = "", GamePackSidebarPage? SidebarPage = null);
 public sealed record GamePackChoice(string Label, double Value);
 public sealed record GamePackTuning(string Id, string Label, GamePackTuningKind Kind, double Minimum,
     double Maximum, double Step, double Default, ImmutableArray<GamePackChoice> Choices);
@@ -49,9 +50,16 @@ public sealed record GamePackReference(string Id, string Version, string Manifes
 }
 public sealed record GamePackManifest
 {
-    internal const int MaximumRuntimeContract = 23;
+    internal const int MaximumRuntimeContract = 24;
     // The first contract with packages that supply audio and belong to no game.
     private const int AudioSourceContract = 21;
+    // The first contract with non-game plugins that contribute a sidebar workspace page.
+    private const int WorkspacePluginContract = 24;
+    private static readonly HashSet<string> ReservedPages = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "dashboard", "controller", "vision", "training", "voice",
+        "library", "plugins", "marketplace", "gameAddon", "settings"
+    };
 
     public int SchemaVersion { get; init; } = 1;
     public int ApiVersion { get; init; } = 1;
@@ -133,11 +141,32 @@ public sealed record GamePackManifest
             || runtime.Factory.Split('.').Any(part => part.Length == 0 || !part.All(c => char.IsAsciiLetterOrDigit(c) || c == '_'))
             || !Assets.Any(a => a.Kind == GamePackAssetKind.Runtime && a.Path == runtime.Assembly)))
             throw new InvalidDataException("The runtime must declare a supported contract, factory and checked implementation resources.");
-        if (Runtime is { } service && GameId.Length == 0 && (service is not { UiEntry: "", TrainingEntry: "", AuditEntry: "", ExperimentsEntry: "", ModelDirectory: "" }
-            || VisionAdapter != "none" || Assets.Any(a => a.Kind is not (GamePackAssetKind.Runtime or GamePackAssetKind.Data))
-            || !Bindings.IsDefaultOrEmpty || !Tuning.IsDefaultOrEmpty || !Presets.IsDefaultOrEmpty))
-            throw new InvalidDataException("An add-on without a game can only declare its runtime and data resources.");
-        if (Runtime is { } game && GameId.Length != 0 && (!Assets.Any(a => a.Kind == GamePackAssetKind.Ui && a.Path == game.UiEntry)
+        if (Runtime is { } service && GameId.Length == 0)
+        {
+            if (service.SidebarPage is { } sidebarPage)
+            {
+                if (service.ContractVersion < WorkspacePluginContract)
+                    throw new InvalidDataException($"A sidebar-page add-on requires runtime contract {WorkspacePluginContract} or newer.");
+                if (!Identifier(sidebarPage.Id, 40) || ReservedPages.Contains(sidebarPage.Id)
+                    || !Text(sidebarPage.Label, 40) || !Identifier(sidebarPage.Icon, 40)
+                    || sidebarPage.Order is < 0 or > 10000)
+                    throw new InvalidDataException("The sidebar page declaration needs a unique non-reserved id, label, icon and valid order.");
+                if (service is not { TrainingEntry: "", AuditEntry: "", ExperimentsEntry: "", ModelDirectory: "" }
+                    || !Assets.Any(a => a.Kind == GamePackAssetKind.Ui && a.Path == service.UiEntry)
+                    || VisionAdapter != "none" || TrainingAdapter != "none"
+                    || Assets.Any(a => a.Kind is not (GamePackAssetKind.Runtime or GamePackAssetKind.Ui or GamePackAssetKind.Data))
+                    || !Bindings.IsDefaultOrEmpty || !Tuning.IsDefaultOrEmpty || !Presets.IsDefaultOrEmpty)
+                    throw new InvalidDataException("A sidebar-page add-on can only declare its runtime, interface and data resources.");
+            }
+            else if (service is not { UiEntry: "", TrainingEntry: "", AuditEntry: "", ExperimentsEntry: "", ModelDirectory: "" }
+                || VisionAdapter != "none" || Assets.Any(a => a.Kind is not (GamePackAssetKind.Runtime or GamePackAssetKind.Data))
+                || !Bindings.IsDefaultOrEmpty || !Tuning.IsDefaultOrEmpty || !Presets.IsDefaultOrEmpty)
+            {
+                throw new InvalidDataException("An add-on without a game can only declare its runtime and data resources.");
+            }
+        }
+        if (Runtime is { } game && GameId.Length != 0 && (game.SidebarPage is not null
+            || !Assets.Any(a => a.Kind == GamePackAssetKind.Ui && a.Path == game.UiEntry)
             || !Assets.Any(a => a.Kind == GamePackAssetKind.Workflow && a.Path == game.TrainingEntry)
             || new[] { game.AuditEntry, game.ExperimentsEntry }.Any(path => path is null || (path.Length != 0 && !Assets.Any(a => a.Kind == GamePackAssetKind.Workflow && a.Path == path)))
             || game.ModelDirectory != "capture-models"))

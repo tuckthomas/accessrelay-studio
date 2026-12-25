@@ -39,7 +39,8 @@ internal sealed partial class ModelHubClient(HttpClient http)
         ("voice", "filter=voice-conversion", "filter.custom_tag=voice-conversion"),
         ("speech", "pipeline_tag=text-to-speech", "filter.task=text-to-speech"),
         ("transcription", "pipeline_tag=automatic-speech-recognition", "filter.task=auto-speech-recognition"),
-        ("cleanup", "pipeline_tag=audio-to-audio", "filter.task=acoustic-noise-suppression")
+        ("cleanup", "pipeline_tag=audio-to-audio", "filter.task=acoustic-noise-suppression"),
+        ("llm", "pipeline_tag=text-generation&library=gguf", "filter.task=text-generation")
     ];
 
     internal static readonly (string Id, string HuggingFace, string? ModelScope)[] Sorts =
@@ -60,26 +61,27 @@ internal sealed partial class ModelHubClient(HttpClient http)
         // ModelScope can't sort by the day an upload was created.
         string order = Sorts.FirstOrDefault(item => item.Id == sort) is { Id: not null } known && (site == ModelSite.ModelScope ? known.ModelScope : known.HuggingFace) is { } name
             ? name : throw new InvalidDataException("Choose a listed order.");
-        if (site == ModelSite.ModelScope) return await SearchModelScopeAsync(filters.ModelScope, text, limit, order, cancellation).ConfigureAwait(false);
+        if (site == ModelSite.ModelScope) return await SearchModelScopeAsync(filters.ModelScope, text, limit, order, cancellation, llm: category == "llm").ConfigureAwait(false);
         string url = $"{site.Home}api/models?{filters.HuggingFace}&sort={order}&direction=-1&full=true&limit={Math.Clamp(limit, 1, 96)}"
             + (text.Length == 0 ? "" : "&search=" + Uri.EscapeDataString(text));
         using var json = await ReadJsonAsync(site, url, cancellation).ConfigureAwait(false);
         if (json.RootElement.ValueKind != JsonValueKind.Array) throw new InvalidDataException("Hugging Face returned an unexpected answer.");
         var found = json.RootElement.EnumerateArray().Select(item => (Model: ReadModel(item), Names: FileNames(item).ToArray())).Where(item => item.Model is not null).ToArray();
         return await CheckAllAsync(found.Select(item => (Func<CancellationToken, Task<HubModel>>)(token =>
-            CheckHuggingFaceAsync(item.Model!, item.Names, token))), cancellation).ConfigureAwait(false);
+            CheckHuggingFaceAsync(item.Model!, item.Names, token, llm: category == "llm"))), cancellation).ConfigureAwait(false);
     }
 
-    internal async Task<HubFiles> FilesAsync(ModelSite site, string repository, CancellationToken cancellation)
+    internal async Task<HubFiles> FilesAsync(ModelSite site, string repository, CancellationToken cancellation, string category = "")
     {
+        bool llm = category == "llm";
         if (!ValidRepository(repository)) throw new InvalidDataException("Choose a listed model.");
-        if (site == ModelSite.ModelScope) return await ModelScopeFilesAsync(repository, cancellation).ConfigureAwait(false);
+        if (site == ModelSite.ModelScope) return await ModelScopeFilesAsync(repository, cancellation, llm).ConfigureAwait(false);
         using var info = await ReadJsonAsync(site, $"{site.Home}api/models/{repository}", cancellation).ConfigureAwait(false);
         var model = ReadModel(info.RootElement) ?? throw new InvalidDataException("Hugging Face returned an unexpected answer.");
         if (model.Gated) return new(model, [], false);
         string[] names = [.. FileNames(info.RootElement)];
         var listed = AudioModelCatalog.Listings.Where(listing => listing.File.Repository == repository).Select(listing => listing.File.Path).ToHashSet();
-        var (paths, truncated) = await RunnableAsync(site, [.. names.Where(ModelSupport.IsGguf).Select(name => HuggingFaceProbe(model, name))], cancellation).ConfigureAwait(false);
+        var (paths, truncated) = await RunnableAsync(site, [.. names.Where(ModelSupport.IsGguf).Select(name => HuggingFaceProbe(model, name))], cancellation, llm).ConfigureAwait(false);
         paths.UnionWith(names.Where(listed.Contains));
 
         // Only the folders that hold a runnable file. Some repositories list thousands of others.
@@ -99,7 +101,7 @@ internal sealed partial class ModelHubClient(HttpClient http)
                 if (Digest().IsMatch(digest) && bytes > 0) candidates.Add(new(repository, model.Revision, name, bytes, digest));
             }
         }
-        return await CheckAsync(site, model, candidates, truncated, cancellation).ConfigureAwait(false);
+        return await CheckAsync(site, model, candidates, truncated, cancellation, llm).ConfigureAwait(false);
     }
 
     private static Probe HuggingFaceProbe(HubModel model, string name)
@@ -109,17 +111,20 @@ internal sealed partial class ModelHubClient(HttpClient http)
     }
 
     /// <summary>Reads the start of every file to offer, so that each one is known to hold a model Studio can run.</summary>
-    private async Task<HubFiles> CheckAsync(ModelSite site, HubModel model, List<AudioModelFile> candidates, bool truncated, CancellationToken cancellation)
+    private async Task<HubFiles> CheckAsync(ModelSite site, HubModel model, List<AudioModelFile> candidates, bool truncated, CancellationToken cancellation, bool llm = false)
     {
         if (candidates.Count > MaxChecked) { truncated = true; candidates.RemoveRange(MaxChecked, candidates.Count - MaxChecked); }
         var files = await Task.WhenAll(candidates.Select(async file =>
         {
             // Studio's own list already fixes what these contents are.
             if (AudioModelCatalog.Listings.FirstOrDefault(listing => listing.File.Sha256 == file.Sha256) is { } listed) return new HubFile(file, listed.Family);
+            if (llm && ModelSupport.IsAuxiliaryOrSplitGguf(file.Path)) return new HubFile(file, "");
             var header = await HeaderAsync(site, new(file.Path, file.Sha256, () => FileUrl(file)), cancellation).ConfigureAwait(false);
             return new HubFile(file, header?.Family ?? "");
         })).ConfigureAwait(false);
-        files = [.. files.Where(file => AudioModelCatalog.Runs(file.Family) || AudioModelCatalog.Listings.Any(listing => listing.File.Sha256 == file.File.Sha256))];
+        files = [.. files.Where(file => llm
+            ? AudioModelCatalog.IsLanguageModel(file.Family) && !ModelSupport.IsAuxiliaryOrSplitGguf(file.File.Path)
+            : AudioModelCatalog.RunsAudio(file.Family) || AudioModelCatalog.Listings.Any(listing => listing.File.Sha256 == file.File.Sha256 && !AudioModelCatalog.IsLanguageModel(listing.Family)))];
         return new(model with { Support = files.Length > 0 ? ModelSupport.Yes : model.Support }, files, truncated);
     }
 
@@ -136,6 +141,9 @@ internal sealed partial class ModelHubClient(HttpClient http)
 
     internal Task DownloadEngineAsync(string partial, Action<long> progress, CancellationToken cancellation) =>
         DownloadAsync(GitHub, AudioEnginePackage.Url, AudioEnginePackage.Bytes, AudioEnginePackage.Sha256, partial, progress, cancellation);
+
+    internal Task DownloadLlmEngineAsync(string partial, Action<long> progress, CancellationToken cancellation) =>
+        DownloadAsync(GitHub, LlmEnginePackage.Url, LlmEnginePackage.Bytes, LlmEnginePackage.Sha256, partial, progress, cancellation);
 
     /// <summary>Downloads a file that Studio pins itself, from Hugging Face or GitHub.</summary>
     internal Task DownloadAsync(string url, long bytes, string sha256, string partial, Action<long> progress, CancellationToken cancellation) =>

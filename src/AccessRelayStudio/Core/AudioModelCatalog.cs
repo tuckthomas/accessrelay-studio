@@ -40,7 +40,16 @@ internal sealed record ModelOrigin(string Repository, string Published);
 /// <summary>Downloadable voice models and the exact files Studio offers for them.</summary>
 internal static class AudioModelCatalog
 {
-    internal const string LiveVoice = "Live voice", TextToSpeech = "Text to speech", SpeechToText = "Speech to text";
+    internal const string LiveVoice = "Live voice", TextToSpeech = "Text to speech", SpeechToText = "Speech to text", LanguageModel = "Language model";
+    internal const string LlmFamilyId = "llama_cpp";
+
+    internal static readonly HashSet<string> LlmArchitectures = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "llama", "qwen2", "qwen2moe", "qwen3", "qwen3moe", "gemma", "gemma2", "gemma3",
+        "phi2", "phi3", "deepseek2", "starcoder2", "command-r", "cohere2", "granite",
+        "olmo2", "mistral3", "internlm2", "falcon", "mpt", "gpt2", "gptneox", "baichuan",
+        "chatglm", "minicpm", "smollm3", "exaone", "nemotron", "glm4", "hunyuan", "gptoss", "lfm2"
+    };
 
     /// <summary>Supported GGUF families. Search results, file checks and installs all follow it, so add a family here once its host can run it.</summary>
     internal static readonly AudioModelFamily[] Families =
@@ -89,6 +98,8 @@ internal static class AudioModelCatalog
             "Writes down speech in 25 European languages."),
         new("qwen3_asr", "Qwen3-ASR", SpeechToText, NeedsGpu: false, OutputPrimeMilliseconds: 0,
             "Writes down speech in many languages, including Chinese, Japanese and Korean."),
+        new(LlmFamilyId, "GGUF (llama.cpp)", LanguageModel, NeedsGpu: false, OutputPrimeMilliseconds: 0,
+            "Runs local GGUF language models on GPU (Vulkan) or CPU."),
     ];
 
     internal const string Conversions = "audio-cpp/audio.cpp-gguf";
@@ -184,14 +195,58 @@ internal static class AudioModelCatalog
         new("qwen3-asr-q8", "Qwen3-ASR 0.6B (8-bit)", "qwen3_asr", "Writes down the words in your saved voices’ clips, in many languages, including Chinese, Japanese and Korean.",
             "Apache-2.0", new(Conversions, WholeClipRevision, "Qwen3-ASR-0.6B-GGUF/qwen3-asr-0.6b-q8_0.gguf", 1_151_279_968, "5c53bbb9a6b2ade85c16c290c560658ca18b78a23c323378528f1f945683fcbe"),
             Origin: new("Qwen/Qwen3-ASR-0.6B", "2026-01-28")),
+        new("dolphin3-llama3.1-8b-q4", "Dolphin 3.0 Llama 3.1 8B (4-bit, Uncensored)", LlmFamilyId,
+            "Uncensored general-purpose and coding assistant model based on Llama 3.1 8B. Balanced speed and quality for 8 GB+ GPUs.",
+            "Llama 3.1 Community License", new("bartowski/Dolphin3.0-Llama3.1-8B-GGUF", "a6274707ba8c5f12d4521eabbce1b318bb2f27f5",
+                "Dolphin3.0-Llama3.1-8B-Q4_K_M.gguf", 4_920_749_472, "268390e07edd407ad93ea21a868b7ae995b5950e01cad0db9e1802ae5049d405"),
+            Origin: new("cognitivecomputations/Dolphin3.0-Llama3.1-8B", "2024-12-29")),
+        new("dolphin3-llama3.1-8b-q6", "Dolphin 3.0 Llama 3.1 8B (6-bit, Uncensored)", LlmFamilyId,
+            "Higher-precision quantization of Dolphin 3.0 Llama 3.1 8B. Uncensored assistant best suited for 10 GB+ GPUs.",
+            "Llama 3.1 Community License", new("bartowski/Dolphin3.0-Llama3.1-8B-GGUF", "a6274707ba8c5f12d4521eabbce1b318bb2f27f5",
+                "Dolphin3.0-Llama3.1-8B-Q6_K.gguf", 6_596_023_776, "e9d53c8290f7350edc9d27f09b0963139d222a8cde03c61784df3ef9426e6299"),
+            Origin: new("cognitivecomputations/Dolphin3.0-Llama3.1-8B", "2024-12-29")),
+        new("dolphin3-qwen2.5-3b-q4", "Dolphin 3.0 Qwen2.5 3B (4-bit, Uncensored)", LlmFamilyId,
+            "Compact uncensored assistant based on Qwen2.5 3B. Fast on modest GPUs or CPU.",
+            "Qwen Research License", new("bartowski/Dolphin3.0-Qwen2.5-3b-GGUF", "4f84a9b5b7ecc4c49367838cf226677008f37c1e",
+                "Dolphin3.0-Qwen2.5-3b-Q4_K_M.gguf", 1_929_906_144, "0cb1908c5f444e1dc2c5b5619d62ac4957a22ad39cd42f2d0b48e2d8b1c358ab"),
+            Origin: new("cognitivecomputations/Dolphin3.0-Qwen2.5-3b", "2025-01-03")),
+        new("qwen2.5-coder-3b-q4", "Qwen2.5-Coder 3B Instruct (4-bit)", LlmFamilyId,
+            "Fast local coding model for quick edits, reviews, and small GPUs or CPU.",
+            "Qwen Research License", new("bartowski/Qwen2.5-Coder-3B-Instruct-GGUF", "7c137640ef0332dfedb229f2504c58d83ed4307a",
+                "Qwen2.5-Coder-3B-Instruct-Q4_K_M.gguf", 1_929_903_360, "3da3afe6cf5c674ac195803ea0dd6fee7e1c228c2105c1ce8c66890d1d4ab460"),
+            Origin: new("Qwen/Qwen2.5-Coder-3B-Instruct", "2024-11-06")),
+        new("qwen2.5-coder-7b-q4", "Qwen2.5-Coder 7B Instruct (4-bit)", LlmFamilyId,
+            "Strong local coding and tool-calling model. Fits comfortably on 8 GB+ GPUs.",
+            "Apache-2.0", new("bartowski/Qwen2.5-Coder-7B-Instruct-GGUF", "1f629da0c8bed16b9e50cee91c70693650e66c35",
+                "Qwen2.5-Coder-7B-Instruct-Q4_K_M.gguf", 4_683_074_336, "1664fccab734674a50763490a8c6931b70e3f2f8ec10031b54806d30e5f956b6"),
+            Origin: new("Qwen/Qwen2.5-Coder-7B-Instruct", "2024-09-17")),
+        new("qwen2.5-coder-14b-q4", "Qwen2.5-Coder 14B Instruct (4-bit)", LlmFamilyId,
+            "High-capability local coding model for C#, TypeScript, and Python. Best on 12 GB+ GPUs.",
+            "Apache-2.0", new("bartowski/Qwen2.5-Coder-14B-Instruct-GGUF", "5b379ec4bf71bafecb5f9081ad28b19939128988",
+                "Qwen2.5-Coder-14B-Instruct-Q4_K_M.gguf", 8_988_111_072, "2946d28c9e1bb2bcae6d42e8678863a31775df6f740315c7d7e6d6b6411f5937"),
+            Origin: new("Qwen/Qwen2.5-Coder-14B-Instruct", "2024-11-06")),
     ];
 
     internal static AudioModelFamily? Family(string? id) => Families.FirstOrDefault(family => family.Id == id);
+    internal static bool IsLanguageModel(string? family) => Family(family)?.Purpose == LanguageModel;
+    internal static bool IsLlmArchitecture(string? arch) => arch is not null && LlmArchitectures.Contains(arch);
 
+    /// <summary>Whether one GGUF file of this audio family is all that Studio needs.</summary>
+    internal static bool RunsAudio(string? family) => Family(family) is { Purpose: not LanguageModel } && !NeedsExtras(family);
     /// <summary>Whether one GGUF file of this family is all that Studio needs.</summary>
     internal static bool Runs(string? family) => Family(family) is not null && !NeedsExtras(family);
     /// <summary>Whether the family needs files beside its main one. Only Studio's own listings say which, so other uploads can't be installed.</summary>
     internal static bool NeedsExtras(string? family) => Listings.Any(listing => listing.Family == family && listing.Extras is { Length: > 0 });
+}
+
+/// <summary>The shared native inference server for local GGUF language models, published by llama.cpp.</summary>
+internal static class LlmEnginePackage
+{
+    internal const string Version = "b13708";
+    internal const string Executable = "llama-server.exe";
+    internal const string Url = "https://github.com/ggml-org/llama.cpp/releases/download/b13708/llama-b13708-bin-win-vulkan-x64.zip";
+    internal const string Sha256 = "0a3da03bb171c3e587044b727765617c1822f0198318dd86b9f4476a761bb680";
+    internal const long Bytes = 31_191_924, ExpandedBytes = 120_000_000;
 }
 
 /// <summary>The shared native engine for voice models, published by the audio.cpp project.</summary>
@@ -222,6 +277,8 @@ internal static class ModelHardware
 
     internal static ModelFit Rate(AudioModelFamily family, long bytes, bool engineInstalled, bool installed, PcHardware pc)
     {
+        if (family.Purpose == AudioModelCatalog.LanguageModel)
+            return RateLanguageModel(bytes, engineInstalled, installed, pc);
         long memory = EstimatedMemory((long)(bytes * family.LoadedShare));
         ModelFit Result(string level, string reason) => new(level, reason, memory);
         long disk = bytes + (engineInstalled ? 0 : AudioEnginePackage.Bytes + AudioEnginePackage.ExpandedBytes);
@@ -246,19 +303,62 @@ internal static class ModelHardware
         return Result("good", $"Needs about {Size(memory)} of your {Size(pc.GpuBytes)} of video memory.");
     }
 
+    internal static long EstimateLlmMemoryBytes(long fileBytes) => fileBytes + fileBytes / 6 + 600L * 1024 * 1024;
+
+    internal static string? CheckAvailableGpuVramWarning(long fileBytes, PcHardware pc)
+    {
+        long needed = EstimateLlmMemoryBytes(fileBytes);
+        if (!pc.HasVulkan || pc.GpuBytes < 2L << 30)
+            return $"No compatible Vulkan GPU with 2+ GB VRAM was detected. Running on CPU and system RAM (~{Size(needed)} needed), which will be slower.";
+        if (needed > pc.GpuBytes)
+            return $"This model needs about {Size(needed)} of memory, which exceeds your GPU's {Size(pc.GpuBytes)} VRAM. Extra layers will run in system RAM and generation will be slower.";
+        long available = pc.GpuUsedBytes > 0 ? Math.Max(0, pc.GpuBytes - pc.GpuUsedBytes) : pc.GpuBytes;
+        if (pc.GpuUsedBytes > 0 && needed > available)
+            return $"This model needs about {Size(needed)} of VRAM, but only {Size(available)} of your {Size(pc.GpuBytes)} GPU memory is currently free ({Size(pc.GpuUsedBytes)} used by other apps). Layers will spill into system RAM and run slower unless you close GPU-heavy apps.";
+        return null;
+    }
+
+    private static ModelFit RateLanguageModel(long bytes, bool engineInstalled, bool installed, PcHardware pc)
+    {
+        // Weights + KV cache overhead for an 8K context.
+        long memory = EstimateLlmMemoryBytes(bytes);
+        long disk = bytes + (engineInstalled ? 0 : LlmEnginePackage.Bytes + LlmEnginePackage.ExpandedBytes);
+        if (!installed && pc.FreeDiskBytes < disk + Gigabyte)
+            return new("no", $"Needs {Size(disk + Gigabyte)} of free disk space. This drive has {Size(pc.FreeDiskBytes)}.", memory);
+        if (pc.MemoryBytes < memory + 2 * Gigabyte)
+            return new("no", $"Needs about {Size(memory)} of memory. This PC has {Size(pc.MemoryBytes)}.", memory);
+        if (pc.HasVulkan && pc.GpuBytes >= 2 * Gigabyte)
+        {
+            if (memory <= pc.GpuBytes - Gigabyte)
+                return new("good", $"Fits fully in your {Size(pc.GpuBytes)} of video memory (~{Size(memory)} needed).", memory);
+            if (memory <= pc.GpuBytes + pc.MemoryBytes / 2)
+                return new("tight", $"Needs about {Size(memory)}; will split layers across GPU ({Size(pc.GpuBytes)}) and system RAM.", memory);
+        }
+        return new("tight", $"Runs on system RAM/CPU (~{Size(memory)} needed); generation will be slower than GPU offload.", memory);
+    }
+
     internal static string Size(long bytes) => bytes >= Gigabyte ? FormattableString.Invariant($"{bytes / (double)Gigabyte:0.#} GB")
         : FormattableString.Invariant($"{Math.Max(0, bytes) / (1024d * 1024):0} MB");
 }
 
-/// <param name="Family">The audio.cpp model family, or null when the file doesn't name one.</param>
+/// <param name="Family">The audio.cpp model family or llama_cpp for LLM GGUFs, or null when unsupported.</param>
 /// <param name="AudioCpp">Whether audio.cpp's own converter made the file. Parts of larger models have no family.</param>
-internal sealed record GgufModel(string? Family, bool AudioCpp);
+/// <param name="Architecture">The GGUF general.architecture value, when present.</param>
+internal sealed record GgufModel(string? Family, bool AudioCpp, string? Architecture = null);
 
 /// <summary>Reads only the leading metadata of a GGUF file, from bytes that may stop at any point.</summary>
 internal static class GgufHeader
 {
-    // audio.cpp writes both values before anything long, so the start of the file is enough.
-    internal static GgufModel Read(ReadOnlySpan<byte> data) => new(Family(data), Value(data, "general.architecture"u8) == "audiocpp");
+    // Both audio.cpp and llama.cpp write general.architecture before tensor metadata.
+    internal static GgufModel Read(ReadOnlySpan<byte> data)
+    {
+        string? arch = Value(data, "general.architecture"u8);
+        bool audioCpp = arch == "audiocpp";
+        string? family = audioCpp ? Family(data) : null;
+        if (family is null && !audioCpp && AudioModelCatalog.IsLlmArchitecture(arch) && Value(data, "general.type"u8) != "mmproj")
+            family = AudioModelCatalog.LlmFamilyId;
+        return new(family, audioCpp, arch);
+    }
 
     /// <summary>The audio.cpp model family, or null for other formats and unreadable files.</summary>
     internal static string? Family(ReadOnlySpan<byte> data) => Value(data, "audiocpp.model_spec.family"u8);

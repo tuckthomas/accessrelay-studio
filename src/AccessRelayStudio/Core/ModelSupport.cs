@@ -7,7 +7,7 @@ namespace AccessRelayStudio.Core;
 /// <summary>Whether Studio can run an upload, decided from the contents of its files.</summary>
 /// <param name="State">"yes", "no", or "unknown" when the files couldn't be read.</param>
 /// <param name="Reason">A sentence for people, which is empty for "yes".</param>
-internal sealed record ModelSupport(string State, string Reason)
+internal sealed partial record ModelSupport(string State, string Reason)
 {
     internal static readonly ModelSupport Yes = new("yes", "");
     internal static readonly ModelSupport Unknown = new("unknown", "Studio couldn’t check this model’s files.");
@@ -19,20 +19,38 @@ internal sealed record ModelSupport(string State, string Reason)
     ];
 
     internal static bool IsGguf(string path) => path.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase);
-
-    /// <summary>The answer for an upload without GGUF files, which its file names are enough to give.</summary>
-    internal static ModelSupport WithoutGguf(IReadOnlyCollection<string> files)
+    internal static bool IsAuxiliaryOrSplitGguf(string path)
     {
-        string? format = Formats.FirstOrDefault(item => files.Any(file => item.Endings.Any(ending => file.EndsWith(ending, StringComparison.OrdinalIgnoreCase)))).Name;
-        return No(format is null ? "It has no model files that Studio recognizes." : $"Its files are in {format} format. Studio needs GGUF files made for audio.cpp.");
+        string name = path[(path.LastIndexOf('/') + 1)..];
+        return name.Contains("mmproj", StringComparison.OrdinalIgnoreCase)
+            || name.Contains("imatrix", StringComparison.OrdinalIgnoreCase)
+            || SplitSuffix().IsMatch(name);
     }
 
-    internal static ModelSupport FromHeaders(IReadOnlyCollection<GgufModel?> headers, bool complete)
+    [GeneratedRegex(@"-\d{5}-of-\d{5}\.gguf\z", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex SplitSuffix();
+
+    /// <summary>The answer for an upload without GGUF files, which its file names are enough to give.</summary>
+    internal static ModelSupport WithoutGguf(IReadOnlyCollection<string> files, bool llm = false)
     {
-        if (headers.Any(header => AudioModelCatalog.Runs(header?.Family))) return Yes;
+        string? format = Formats.FirstOrDefault(item => files.Any(file => item.Endings.Any(ending => file.EndsWith(ending, StringComparison.OrdinalIgnoreCase)))).Name;
+        string engine = llm ? "llama.cpp" : "audio.cpp";
+        return No(format is null ? "It has no model files that Studio recognizes." : $"Its files are in {format} format. Studio needs GGUF files made for {engine}.");
+    }
+
+    internal static ModelSupport FromHeaders(IReadOnlyCollection<GgufModel?> headers, bool complete, bool llm = false)
+    {
+        if (llm)
+        {
+            if (headers.Any(header => AudioModelCatalog.IsLanguageModel(header?.Family))) return Yes;
+            if (!complete || headers.Count == 0) return Unknown;
+            return No("Its GGUF files aren't a supported language model architecture for llama.cpp.");
+        }
+        if (headers.Any(header => AudioModelCatalog.RunsAudio(header?.Family))) return Yes;
         if (!complete || headers.Count == 0) return Unknown;
         // These names come from the file, so show only plain ones.
-        var families = headers.Select(header => header?.Family).OfType<string>().Where(name => name.All(letter => char.IsAsciiLetterOrDigit(letter) || letter is '-' or '_' or '.')).Distinct().ToArray();
+        var families = headers.Select(header => header?.Family).OfType<string>()
+            .Where(name => !AudioModelCatalog.IsLanguageModel(name) && name.All(letter => char.IsAsciiLetterOrDigit(letter) || letter is '-' or '_' or '.')).Distinct().ToArray();
         return No(families.Length switch
         {
             0 when headers.Any(header => header?.AudioCpp == true) => "Its GGUF files don’t name a model family, which usually means they are parts of a larger model.",
@@ -71,12 +89,13 @@ internal sealed partial class ModelHubClient
     /// <summary>Studio's own picks go first, so that a limit never leaves them out.</summary>
     private static bool Listed(string path) => AudioModelCatalog.Listings.Any(listing => listing.File.Path == path);
 
-    private async Task<HubModel> CheckSupportAsync(ModelSite site, HubModel model, IReadOnlyCollection<string> names, IEnumerable<Probe> gguf, bool complete, CancellationToken cancellation)
+    private async Task<HubModel> CheckSupportAsync(ModelSite site, HubModel model, IReadOnlyCollection<string> names, IEnumerable<Probe> gguf, bool complete, CancellationToken cancellation, bool llm = false)
     {
         if (model.Gated) return model with { Support = ModelSupport.No($"Needs a {site.Name} account, which Studio doesn’t support yet.") };
-        if (AudioModelCatalog.Listings.Any(listing => listing.File.Repository == model.Id && names.Contains(listing.File.Path))) return model with { Support = ModelSupport.Yes };
-        var probes = Representatives(gguf);
-        if (probes.Count == 0) return model with { Support = complete ? ModelSupport.WithoutGguf(names) : ModelSupport.Unknown };
+        if (AudioModelCatalog.Listings.Any(listing => listing.File.Repository == model.Id && names.Contains(listing.File.Path) && AudioModelCatalog.IsLanguageModel(listing.Family) == llm))
+            return model with { Support = ModelSupport.Yes };
+        var probes = Representatives(llm ? gguf.Where(p => !ModelSupport.IsAuxiliaryOrSplitGguf(p.Path)) : gguf);
+        if (probes.Count == 0) return model with { Support = complete ? ModelSupport.WithoutGguf(names, llm) : ModelSupport.Unknown };
         if (probes.Count > MaxSearchProbes) { complete = false; probes.RemoveRange(MaxSearchProbes, probes.Count - MaxSearchProbes); }
         var headers = new List<GgufModel?>();
         foreach (var batch in probes.Chunk(4))
@@ -88,24 +107,25 @@ internal sealed partial class ModelHubClient
             })).ConfigureAwait(false);
             complete &= results.All(result => result.Read);
             headers.AddRange(results.Where(result => result.Read).Select(result => result.Header));
-            if (cancellation.IsCancellationRequested || headers.Any(header => AudioModelCatalog.Runs(header?.Family))) break;
+            if (cancellation.IsCancellationRequested || headers.Any(header => llm ? AudioModelCatalog.IsLanguageModel(header?.Family) : AudioModelCatalog.RunsAudio(header?.Family))) break;
         }
-        return model with { Support = ModelSupport.FromHeaders(headers, complete && !cancellation.IsCancellationRequested) };
+        return model with { Support = ModelSupport.FromHeaders(headers, complete && !cancellation.IsCancellationRequested, llm) };
     }
 
     /// <summary>The answer for one upload that a search had no time to check.</summary>
-    internal async Task<ModelSupport> SupportAsync(ModelSite site, string repository, CancellationToken cancellation)
+    internal async Task<ModelSupport> SupportAsync(ModelSite site, string repository, CancellationToken cancellation, string category = "")
     {
+        bool llm = category == "llm";
         if (!ValidRepository(repository)) throw new InvalidDataException("Choose a listed model.");
         if (site == ModelSite.ModelScope)
-            return (await CheckModelScopeAsync(new(repository, "", 0, 0, "", null, false, ModelSupport.Unknown), cancellation).ConfigureAwait(false)).Support;
+            return (await CheckModelScopeAsync(new(repository, "", 0, 0, "", null, false, ModelSupport.Unknown), cancellation, llm).ConfigureAwait(false)).Support;
         using var info = await ReadJsonAsync(site, $"{site.Home}api/models/{repository}", cancellation).ConfigureAwait(false);
         var model = ReadModel(info.RootElement) ?? throw new InvalidDataException("Hugging Face returned an unexpected answer.");
-        return (await CheckHuggingFaceAsync(model, [.. FileNames(info.RootElement)], cancellation).ConfigureAwait(false)).Support;
+        return (await CheckHuggingFaceAsync(model, [.. FileNames(info.RootElement)], cancellation, llm).ConfigureAwait(false)).Support;
     }
 
-    private Task<HubModel> CheckHuggingFaceAsync(HubModel model, string[] names, CancellationToken cancellation) =>
-        CheckSupportAsync(ModelSite.HuggingFace, model, names, names.Where(ModelSupport.IsGguf).Select(name => HuggingFaceProbe(model, name)), true, cancellation);
+    private Task<HubModel> CheckHuggingFaceAsync(HubModel model, string[] names, CancellationToken cancellation, bool llm = false) =>
+        CheckSupportAsync(ModelSite.HuggingFace, model, names, names.Where(ModelSupport.IsGguf).Select(name => HuggingFaceProbe(model, name)), true, cancellation, llm);
 
     /// <summary>Checks search results for a few seconds, so a slow website can't hold up the list. The rest stay unknown for now.</summary>
     private static async Task<HubModel[]> CheckAllAsync(IEnumerable<Func<CancellationToken, Task<HubModel>>> checks, CancellationToken cancellation)
@@ -118,14 +138,19 @@ internal sealed partial class ModelHubClient
     }
 
     /// <summary>The files whose model Studio has code to run.</summary>
-    private async Task<(HashSet<string> Paths, bool Truncated)> RunnableAsync(ModelSite site, IReadOnlyCollection<Probe> files, CancellationToken cancellation)
+    private async Task<(HashSet<string> Paths, bool Truncated)> RunnableAsync(ModelSite site, IReadOnlyCollection<Probe> files, CancellationToken cancellation, bool llm = false)
     {
-        var probes = Representatives(files);
+        var eligible = llm ? files.Where(f => !ModelSupport.IsAuxiliaryOrSplitGguf(f.Path)).ToArray() : files;
+        var probes = Representatives(eligible);
         bool truncated = probes.Count > MaxProbes;
         var headers = await Task.WhenAll(probes.Take(MaxProbes).Select(async probe =>
-            (Variant: Variant(probe.Path), Runs: AudioModelCatalog.Runs((await HeaderAsync(site, probe, cancellation).ConfigureAwait(false))?.Family)))).ConfigureAwait(false);
+        {
+            string? family = (await HeaderAsync(site, probe, cancellation).ConfigureAwait(false))?.Family;
+            bool runs = llm ? AudioModelCatalog.IsLanguageModel(family) : AudioModelCatalog.RunsAudio(family);
+            return (Variant: Variant(probe.Path), Runs: runs);
+        })).ConfigureAwait(false);
         var variants = headers.Where(item => item.Runs).Select(item => item.Variant).ToHashSet();
-        return (files.Select(file => file.Path).Where(path => variants.Contains(Variant(path))).ToHashSet(), truncated);
+        return (eligible.Select(file => file.Path).Where(path => variants.Contains(Variant(path))).ToHashSet(), truncated);
     }
 
     private async Task<GgufModel?> HeaderAsync(ModelSite site, Probe probe, CancellationToken cancellation)

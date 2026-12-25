@@ -33,7 +33,7 @@ function load(descriptor: GameUiDescriptor) {
       ]);
       if (typeof entry.createPlugin !== 'function') throw new Error('The add-on has no compatible interface entry point.');
       const module = entry.createPlugin({ ...gameUiHost, notifications: pluginNotifications(descriptor.id) }) as GameUiModule;
-      if (!module || typeof module.VisionWorkspace !== 'function') throw new Error('The add-on has no compatible training workspace.');
+      if (!module || (typeof module.VisionWorkspace !== 'function' && typeof module.SidebarPage !== 'function')) throw new Error('The add-on has no compatible interface.');
       return module;
     })();
     cache.set(descriptor.uiModule, pending);
@@ -68,4 +68,5 @@ export function GamePluginProvider({ descriptors = [], requested, initial = {}, 
 export function useGamePluginRetry(id: string) { return React.useContext(Context)[id]?.retry; }
 export function useGameVisionWorkspace(id: string) { return React.useContext(Context)[id]?.module?.VisionWorkspace; }
 export function useGameControllerTuning(id?: string) { return React.useContext(Context)[id ?? '']?.module?.ControllerTuning; }
+export function useWorkspaceSidebarPage(id: string) { return React.useContext(Context)[id]?.module?.SidebarPage; }
 export function useGamePluginError(id: string) { return React.useContext(Context)[id]?.error; }

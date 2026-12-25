@@ -495,3 +495,26 @@ describe('topbar plugin tabs', () => {
     await waitFor(() => expect(screen.queryByRole('navigation', { name: 'Workspace tabs' })).toBeNull());
   });
 });
+
+describe('dynamic sidebar workspace plugins', () => {
+  it('renders installed workspace plugins in the main sidebar and guards unsaved changes', async () => {
+    state.workspacePlugins = [{
+      id: 'sample-workshop',
+      packageId: 'sample-workshop',
+      name: 'Sample Workshop',
+      version: '1.0.0',
+      uiModule: 'https://invalid.test/plugins/index.js',
+      sidebarPage: { id: 'sample-dev', label: 'Development', icon: 'code', order: 80 },
+    }];
+    state.controller.activeProfile.luaScripts = [{ id: draftScriptId, name: 'Recorded action', source: 'wait(80)' }];
+    render(<App />);
+    const devNav = await screen.findByRole('button', { name: 'Development' });
+    expect(devNav).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Controller' }));
+    selectValue(await screen.findByLabelText('What should it do?'), 'lua:' + draftScriptId);
+    fireEvent.click(devNav);
+    expect(screen.getByRole('dialog', { name: 'Discard unsaved changes?' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Discard changes' }));
+    await screen.findByRole('heading', { name: 'Development' });
+  });
+});

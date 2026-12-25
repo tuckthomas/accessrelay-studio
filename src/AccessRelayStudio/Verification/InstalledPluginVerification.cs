@@ -67,14 +67,29 @@ internal static class InstalledPluginVerification
         var inventory = loader.Reload(); Check(loader.Errors.Length == 0, string.Join("\n", loader.Errors));
         Check(inventory.Packs.Single().ManifestSha256 == imported.ManifestSha256 && inventory.Errors.IsEmpty && empty.Packs.IsEmpty,
             "Activation and controller inventory did not retain separate, consistent snapshots.");
-        Check(loader.Plugins.Count == 1, "An installed implementation did not load.");
-        var plugin = loader.Plugins.Single();
-        Check(plugin.Id == imported.Manifest.GameId, "Game identity changed.");
-        Check(plugin.GetType().Assembly != typeof(IGamePluginFactory).Assembly, "Game code was compiled into the shared contract assembly.");
-        Check(plugin.GetType().GetInterfaces().Contains(typeof(IVisionGamePlugin)), "The extension loaded a second copy of the shared contract.");
-        Check(loader.ControllerAdapters.Count == (plugin is IGameControllerPlugin ? 1 : 0), "Controller extension registration changed.");
-        string workflow = loader.WorkflowPath(plugin.Id);
-        Check(File.Exists(workflow) && workflow.StartsWith(imported.DirectoryPath + Path.DirectorySeparatorChar), "Workflow did not resolve inside the installed package.");
+        bool isWorkspace = imported.Manifest.GameId.Length == 0 && imported.Manifest.Runtime?.SidebarPage is not null;
+        object activeInstance;
+        if (isWorkspace)
+        {
+            Check(loader.WorkspacePlugins.Count == 1, "An installed workspace implementation did not load.");
+            var workspace = loader.WorkspacePlugins.Single();
+            Check(workspace.Id == imported.Manifest.Id, "Workspace identity changed.");
+            Check(workspace.GetType().Assembly != typeof(IWorkspacePluginFactory).Assembly, "Workspace code was compiled into the shared contract assembly.");
+            Check(workspace.GetType().GetInterfaces().Contains(typeof(IWorkspacePlugin)), "The workspace loaded a second copy of the shared contract.");
+            activeInstance = workspace;
+        }
+        else
+        {
+            Check(loader.Plugins.Count == 1, "An installed implementation did not load.");
+            var plugin = loader.Plugins.Single();
+            Check(plugin.Id == imported.Manifest.GameId, "Game identity changed.");
+            Check(plugin.GetType().Assembly != typeof(IGamePluginFactory).Assembly, "Game code was compiled into the shared contract assembly.");
+            Check(plugin.GetType().GetInterfaces().Contains(typeof(IVisionGamePlugin)), "The extension loaded a second copy of the shared contract.");
+            Check(loader.ControllerAdapters.Count == (plugin is IGameControllerPlugin ? 1 : 0), "Controller extension registration changed.");
+            string workflow = loader.WorkflowPath(plugin.Id);
+            Check(File.Exists(workflow) && workflow.StartsWith(imported.DirectoryPath + Path.DirectorySeparatorChar), "Workflow did not resolve inside the installed package.");
+            activeInstance = plugin;
+        }
         string prefix = "https://plugins.accessrelay.test/plugins/" + imported.Manifest.Id + "/" + imported.ManifestSha256 + "/";
         foreach (var asset in imported.Manifest.Assets.Where(a => a.Kind == GamePackAssetKind.Ui))
             Check(loader.ReadUi(new Uri(prefix + asset.Path)) is { } bytes && Convert.ToHexStringLower(SHA256.HashData(bytes)) == asset.Sha256, "UI resource did not match its declared hash.");
@@ -88,13 +103,14 @@ internal static class InstalledPluginVerification
             catch (InvalidDataException) { }
             var rejected = loader.Reload();
             Check(rejected.Packs.IsEmpty && rejected.Errors.Length == 1 && rejected.Errors.SequenceEqual(loader.Errors)
-                && loader.Plugins.Count == 0 && inventory.Packs.Length == 1 && inventory.Errors.IsEmpty,
+                && loader.Plugins.Count == 0 && loader.WorkspacePlugins.Count == 0 && inventory.Packs.Length == 1 && inventory.Errors.IsEmpty,
                 "An invalid refresh retained executable content or mutated the earlier inventory.");
         }
         finally { File.WriteAllBytes(scriptPath, original); }
         string? fingerprint = null;
-        if (profileFile is not null)
+        if (!isWorkspace && profileFile is not null)
         {
+            var plugin = (IVisionGamePlugin)activeInstance;
             using var profile = JsonDocument.Parse(File.ReadAllBytes(profileFile));
             var document = profile.RootElement.TryGetProperty("profile", out var wrapped) ? wrapped : profile.RootElement;
             var saved = plugin.SaveProfile(document, ""); fingerprint = saved.ConfigurationFingerprint;
@@ -102,16 +118,18 @@ internal static class InstalledPluginVerification
             var restored = factory.Create(new(imported.DirectoryPath, Path.Combine(evidence, "Plugins", plugin.Id, "Profiles")));
             Check(restored.Profiles.Single(p => p.Id == saved.Id).ConfigurationFingerprint == fingerprint, "Existing profile fields/fingerprint did not survive the installed runtime round trip.");
         }
-        loader.Reload(); Check(ReferenceEquals(plugin, loader.Plugins.Single()), "A library refresh replaced active add-on state.");
-        VerifyPreferredActivation(library, loader, imported, plugin);
+        loader.Reload();
+        object reloaded = isWorkspace ? loader.WorkspacePlugins.Single() : loader.Plugins.Single();
+        Check(ReferenceEquals(activeInstance, reloaded), "A library refresh replaced active add-on state.");
+        VerifyPreferredActivation(library, loader, imported, activeInstance, isWorkspace);
         File.WriteAllText(Path.Combine(evidence, "result.json"), JsonSerializer.Serialize(new { success = true, imported.Manifest.Id, imported.Manifest.Version,
-            imported.ManifestSha256, implementationAssembly = plugin.GetType().Assembly.GetName().Name,
+            imported.ManifestSha256, implementationAssembly = activeInstance.GetType().Assembly.GetName().Name,
             resourceCount = imported.Manifest.Assets.Length, profileFingerprint = fingerprint }, new JsonSerializerOptions { WriteIndented = true }));
         Console.WriteLine("SUCCESS installed extension loaded from its own assembly, shared the host contract and served only checked UI resources."
             + (fingerprint is null ? "" : " Existing profile fingerprint retained: " + fingerprint));
     }
     private static void VerifyPreferredActivation(string library, InstalledGamePlugins loader,
-        GamePackDefinition installed, IVisionGamePlugin original)
+        GamePackDefinition installed, object original, bool isWorkspace)
     {
         var packs = new GamePackLibrary(library);
         string next = Path.Combine(library, "next-version");
@@ -122,16 +140,19 @@ internal static class InstalledPluginVerification
         void Write(GamePackManifest value) =>
             File.WriteAllBytes(manifest, JsonSerializer.SerializeToUtf8Bytes(value, GamePackDefinition.Json));
 
+        int Count() => isWorkspace ? loader.WorkspacePlugins.Count : loader.Plugins.Count;
+        object Single() => isWorkspace ? loader.WorkspacePlugins.Single() : loader.Plugins.Single();
+
         void Compare(bool fallback)
         {
             loader.Activate(packs.Scan());
             string[] errors = loader.Errors;
-            int count = loader.Plugins.Count;
+            int count = Count();
             var preferred = packs.ScanPreferred();
             loader.Activate(preferred);
-            Check(errors.Length > 0 && errors.SequenceEqual(loader.Errors) && count == loader.Plugins.Count,
+            Check(errors.Length > 0 && errors.SequenceEqual(loader.Errors) && count == Count(),
                 "Preferred activation changed a full scan failure.");
-            Check(fallback ? ReferenceEquals(original, loader.Plugins.Single()) : count == 0,
+            Check(fallback ? ReferenceEquals(original, Single()) : count == 0,
                 "An invalid implementation ran or selected a different fallback.");
             Check(preferred.Resolve(default).Packs.Length == packs.Scan().Packs.Length,
                 "Deferred versions failed to round-trip after a rejected activation.");
@@ -148,7 +169,7 @@ internal static class InstalledPluginVerification
         Compare(true);
         Directory.Move(next, Path.Combine(library, ".removed-version"));
         var restored = loader.Activate(packs.Refresh(null, (newer.Id, newer.Version)));
-        Check(restored.Packs.Length == 1 && loader.Errors.Length == 0 && ReferenceEquals(original, loader.Plugins.Single()),
+        Check(restored.Packs.Length == 1 && loader.Errors.Length == 0 && ReferenceEquals(original, Single()),
             "Removing a rejected update invalidated the working implementation.");
     }
 

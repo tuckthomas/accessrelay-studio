@@ -12,7 +12,7 @@ type Model = {
   published?: string | null; original?: boolean;
   speed?: { typicalMs: number; slowMs: number; verdict: Fit['level'] } | null;
 };
-type Job = { id: string; name: string; stage: 'engine' | 'model' | 'setup' | 'test'; bytes: number; total: number; running: boolean; error?: string | null };
+type Job = { id: string; name: string; stage: 'engine' | 'llmEngine' | 'model' | 'setup' | 'test'; bytes: number; total: number; running: boolean; error?: string | null };
 type State = {
   hardware: { gpuName?: string | null; gpuBytes: number; memoryBytes: number; freeDiskBytes: number };
   families: { name: string; purpose: string }[]; models: Model[]; job?: Job | null;
@@ -25,14 +25,20 @@ type Details = { id: string; description?: string | null; created?: string | nul
 type HubFiles = { model: HubModel; files: HubFile[]; truncated: boolean };
 
 /** The Marketplace categories that hold models. */
-export type ModelGroup = 'voice' | 'speech' | 'transcription';
+export type ModelGroup = 'voice' | 'speech' | 'transcription' | 'llm';
 const groupOf = (model: { purpose: string }): ModelGroup =>
-  model.purpose === 'Text to speech' ? 'speech' : model.purpose === 'Speech to text' ? 'transcription' : 'voice';
-const searchWords: Record<ModelGroup, string> = { voice: 'voice model', speech: 'text to speech tts', transcription: 'speech to text stt asr transcription' };
+  model.purpose === 'Language model' ? 'llm' : model.purpose === 'Text to speech' ? 'speech' : model.purpose === 'Speech to text' ? 'transcription' : 'voice';
+const searchWords: Record<ModelGroup, string> = {
+  voice: 'voice model',
+  speech: 'text to speech tts',
+  transcription: 'speech to text stt asr transcription',
+  llm: 'language model llm gguf coder dolphin chat assistant',
+};
 const wording = {
   voice: { title: 'Voice models', many: 'voice models', icon: 'mic', privacy: 'Models run on this PC, and your voice stays here.' },
   speech: { title: 'Text to speech models', many: 'text to speech models', icon: 'audio', privacy: 'Models run on this PC, and what you type stays here.' },
   transcription: { title: 'Speech to text models', many: 'speech to text models', icon: 'list', privacy: 'Models run on this PC, and your clips stay here.' },
+  llm: { title: 'Language models', many: 'language models', icon: 'code', privacy: 'Models run locally via llama.cpp, and your prompts stay on this PC.' },
 };
 /** A calendar day from the host, the same in every time zone. */
 const day = (value: string) => new Date(value + 'T00:00:00Z').toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric', timeZone: 'UTC' });
@@ -61,10 +67,10 @@ function ScanStatus({ details, file, site }: { details?: Details; file?: string;
     : state === 'unfinished' ? `Not fully scanned by ${name} yet.`
       : state === 'failed' ? 'Studio couldn’t get a scan result.' : `Not scanned. ${name} doesn’t share scan results.`}</StatusText>;
 }
-const stages = { engine: 'Downloading the voice engine for', model: 'Downloading', setup: 'Setting up', test: 'Testing the speed of' };
+const stages = { engine: 'Downloading the voice engine for', llmEngine: 'Downloading the llama.cpp runtime for', model: 'Downloading', setup: 'Setting up', test: 'Testing the speed of' };
 const licenses: Record<string, string> = { mit: 'MIT', 'MIT License': 'MIT', other: 'Custom license', unknown: 'License not stated' };
 const license = (value: string) => !value ? 'License not stated' : licenses[value] ?? value;
-const icons: Record<string, string> = { 'Live voice': 'mic', 'Voices from recordings': 'user', 'Voice training': 'book', 'Text to speech': 'audio', 'Speech to text': 'list' };
+const icons: Record<string, string> = { 'Live voice': 'mic', 'Voices from recordings': 'user', 'Voice training': 'book', 'Text to speech': 'audio', 'Speech to text': 'list', 'Language model': 'code' };
 const reason = (error: unknown) => error instanceof Error ? error.message : String(error);
 export const size = (bytes: number) => bytes >= 2 ** 30 ? (bytes / 2 ** 30).toFixed(1).replace('.0', '') + ' GB' : Math.round(bytes / 2 ** 20) + ' MB';
 
@@ -128,7 +134,7 @@ export function ModelsPanel({ command, openVoice, query: filter = '', group = 'v
     for (let start = 0; start < waiting.length && turn === searched.current; start += 6) {
       const ids = waiting.slice(start, start + 6);
       let answers: (Support & { id: string })[] = [];
-      try { answers = (await command('support', { site: from, repositories: ids }))?.support ?? []; } catch { /* Shown as unchecked. */ }
+      try { answers = (await command('support', { site: from, repositories: ids, category: category === 'llm' ? 'llm' : undefined }))?.support ?? []; } catch { /* Shown as unchecked. */ }
       if (turn !== searched.current) return;
       setResults(current => current && { ...current, results: current.results.map(model => !ids.includes(model.id) ? model
         : { ...model, support: answers.find(item => item.id === model.id) ?? { state: 'unknown', reason: 'Studio couldn’t check this model’s files.' } }) });
@@ -179,7 +185,7 @@ export function ModelsPanel({ command, openVoice, query: filter = '', group = 'v
     opened.current = model.id;
     setOpen(model); setFiles(null); setFilesError('');
     try {
-      const next = await command('files', { site, repository: model.id });
+      const next = await command('files', { site, repository: model.id, ...(category === 'llm' ? { category: 'llm' } : {}) });
       if (opened.current === model.id) setFiles(next);
     } catch (failure) { if (opened.current === model.id) setFilesError(reason(failure)); }
   }
@@ -258,8 +264,8 @@ export function ModelsPanel({ command, openVoice, query: filter = '', group = 'v
           </>} />)}
       </div>
       {!models.length && <EmptyState icon={words.icon} title={`No matching ${words.many}`} description={suitable ? 'Clear the search or the filter for this PC to see them all.' : 'Change the search, or look on a model website below.'} />}
-      <p className="subtle">Your first model also downloads a 29 MB voice engine. {words.privacy}</p>
-      {openVoice && state.models.some(model => model.installed && groupOf(model) === id && (id !== 'voice' || model.testable))
+      <p className="subtle">{id === 'llm' ? 'Your first language model also downloads the llama.cpp runtime (~30 MB). ' : 'Your first model also downloads a 29 MB voice engine. '}{words.privacy}</p>
+      {id !== 'llm' && openVoice && state.models.some(model => model.installed && groupOf(model) === id && (id !== 'voice' || model.testable))
         && <div className="row"><Button onClick={openVoice}><Icon name="audio" size={17} />{id === 'transcription' ? 'Open Voice' : 'Choose a model in Voice'}</Button></div>}
     </section>)}
 

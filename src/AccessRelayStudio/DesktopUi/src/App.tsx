@@ -24,9 +24,12 @@ const LibraryPage = workspaceModule(() => import('./pages/LibraryPage').then(mod
 const PluginsPage = workspaceModule(() => import('./pages/PluginsPage').then(module => module.PluginsPage), 'Add-ons');
 const MarketplacePage = workspaceModule(() => import('./pages/MarketplacePage').then(module => module.MarketplacePage), 'Marketplace');
 const GameAddonPage = workspaceModule(() => import('./pages/GameAddonPage').then(module => module.GameAddonPage), 'Game add-on');
+const WorkspacePluginPage = workspaceModule(() => import('./pages/WorkspacePluginPage').then(module => module.WorkspacePluginPage), 'Workspace add-on');
 
-type Page = 'dashboard' | 'controller' | 'vision' | 'training' | 'voice' | 'library' | 'plugins' | 'marketplace' | 'gameAddon' | 'settings';
+type BuiltInPage = 'dashboard' | 'controller' | 'vision' | 'training' | 'voice' | 'library' | 'plugins' | 'marketplace' | 'gameAddon' | 'settings';
+type Page = BuiltInPage | `workspace:${string}`;
 function preloadPage(next: Page) {
+  if (next.startsWith('workspace:')) { WorkspacePluginPage.preload(); return; }
   switch (next) {
     case 'controller': ControllerPage.preload(); break;
     case 'settings': SettingsPage.preload(); break;
@@ -131,11 +134,20 @@ export function App() {
     preloadPage(next);
     if (hasUnsavedChanges()) setPendingPage({ page: next }); else setPage(next);
   }, [page]);
-  const [marketplaceCategory, setMarketplaceCategory] = useState<'all' | 'voice-models' | 'speech-models' | 'transcription-models' | 'theme'>('all');
+  const [marketplaceCategory, setMarketplaceCategory] = useState<'all' | 'voice-models' | 'speech-models' | 'transcription-models' | 'llm-models' | 'theme'>('all');
   const openThemes = () => { setMarketplaceCategory('theme'); navigate('marketplace'); };
   const openModels = () => { setMarketplaceCategory('voice-models'); navigate('marketplace'); };
   const openTranscriptionModels = () => { setMarketplaceCategory('transcription-models'); navigate('marketplace'); };
   const openSpeechModels = () => { setMarketplaceCategory('speech-models'); navigate('marketplace'); };
+  const openLanguageModels = () => { setMarketplaceCategory('llm-models'); navigate('marketplace'); };
+  const openMarketplaceCategory = useCallback((cat: 'all' | 'voice-models' | 'speech-models' | 'transcription-models' | 'llm-models' | 'theme') => {
+    setMarketplaceCategory(cat);
+    navigate('marketplace');
+  }, [navigate]);
+  const openSettingsTab = useCallback((tab: import('./pages/SettingsPage').SettingsTab = 'general') => {
+    setSettingsTab(tab);
+    navigate('settings');
+  }, [navigate]);
   useEffect(() => { if (page !== 'marketplace') setMarketplaceCategory('all'); }, [page]);
   useEffect(() => {
     if (page !== 'gameAddon') setLastMainPage(page);
@@ -205,6 +217,7 @@ export function App() {
   }, [loaded, stopAll]);
   const controllerStatus = status.controller || state?.controller?.status || {};
   const modelCommand = useCallback((action: string, args?: any) => desktop.command('app.models.' + action, args), []);
+  const llmCommand = useCallback((action: string, args?: any) => desktop.command('app.llm.' + action, args), []);
   const voiceStatus = status.voice || state?.voice?.status || {};
   const visionStatus = status.vision || state?.vision?.status || {};
   const selectedPluginId = state?.vision?.selectedPluginId ?? '';
@@ -350,13 +363,29 @@ export function App() {
     finally { setLaunchingPlayer(false); }
   };
   const announcement = useStatusAnnouncements(!!state, controllerStatus, voiceStatus, visionStatus, error);
+  const workspacePlugins = state?.workspacePlugins ?? [];
+  const combinedDescriptors = useMemo(
+    () => [...(state?.gamePlugins || []), ...(state?.workspacePlugins || [])],
+    [state?.gamePlugins, state?.workspacePlugins],
+  );
+  const allNavItems: { id: Page; label: string; icon: string }[] = useMemo(() => [
+    ...navigation,
+    ...workspacePlugins.map(ws => ({
+      id: `workspace:${ws.sidebarPage.id}` as Page,
+      label: ws.sidebarPage.label,
+      icon: ws.sidebarPage.icon || 'code',
+    })),
+  ], [workspacePlugins]);
+  const activeWorkspace = page.startsWith('workspace:')
+    ? workspacePlugins.find(ws => ws.sidebarPage.id === page.slice(10)) ?? null
+    : null;
   const currentLabel = page === 'settings'
     ? 'Settings'
     : page === 'gameAddon'
       ? (activeGameAddon?.title || 'Game add-on')
-      : navigation.find(item => item.id === page)?.label || 'Dashboard';
+      : allNavItems.find(item => item.id === page)?.label || 'Dashboard';
   const mainTabPage = page === 'gameAddon' ? lastMainPage : page;
-  const mainTabItem = navigation.find(item => item.id === mainTabPage);
+  const mainTabItem = allNavItems.find(item => item.id === mainTabPage);
   const mainTabLabel = mainTabPage === 'settings' ? 'Settings' : mainTabItem?.label || 'Dashboard';
   const mainTabIcon = mainTabPage === 'settings' ? 'settings' : mainTabItem?.icon || 'dashboard';
   useNarration(state?.settings?.narration, currentLabel, announcement);
@@ -372,14 +401,14 @@ export function App() {
     <p>{bootError || 'Opening AccessRelay Studio…'}</p>
     {bootError && <Button variant="primary" onClick={() => void bootstrap()}>Try again</Button>}
   </div></main>;
-  const preparing = page !== 'dashboard' && state.preparedPage !== undefined && state.preparedPage !== page;
-  const requestedPlugin = preparing ? undefined : page === 'training' ? state.vision?.selectedPluginId : page === 'gameAddon' ? activeGameAddon?.pluginId : undefined;
-  return <GamePluginProvider descriptors={state.gamePlugins} requested={requestedPlugin}><AnnouncementContext.Provider value={announcement}><div className="app-shell">
+  const preparing = page !== 'dashboard' && !page.startsWith('workspace:') && state.preparedPage !== undefined && state.preparedPage !== page;
+  const requestedPlugin = preparing ? undefined : page === 'training' ? state.vision?.selectedPluginId : page === 'gameAddon' ? activeGameAddon?.pluginId : activeWorkspace?.id;
+  return <GamePluginProvider descriptors={combinedDescriptors} requested={requestedPlugin}><AnnouncementContext.Provider value={announcement}><div className="app-shell">
     {traceHome && <TraceCommit />}
     <LiveAnnouncements />
     <aside className="sidebar" aria-label="Main navigation">
       <div className="brand"><img src="./brand.svg" alt="" /><div className="brand-name">AccessRelay<span>Studio</span></div></div>
-      <nav className="primary-nav" aria-label="Studio pages">{navigation.map(item =>
+      <nav className="primary-nav" aria-label="Studio pages">{allNavItems.map(item =>
         <NavItem key={item.id} label={item.label} icon={item.icon}
           active={page === item.id || (item.id === 'plugins' && page === 'gameAddon')}
           collapsed={collapsedNav} onClick={() => navigate(item.id)} />
@@ -479,22 +508,27 @@ export function App() {
           themes={themes}
           installedPlugins={state.vision?.plugins || []}
           gameDescriptors={state.gamePlugins || []}
+          workspaceDescriptors={workspacePlugins}
           controllerPacks={state.controller?.gamePacks || []}
           runningPluginId={runningPluginId}
           openGameAddon={addon => openPluginTab(addon)}
+          openWorkspace={id => navigate(`workspace:${id}`)}
           openTraining={async pluginId => {
             if (state.vision?.selectedPluginId !== pluginId) await visionCommand('pluginSelect', { id: pluginId });
             navigate('training');
           }}
           openControllerPacks={() => navigate('controller')}
           openMarketplace={() => navigate('marketplace')} />}
-        {page === 'marketplace' && <MarketplacePage state={state.marketplace || {}} installedPlugins={state.vision?.plugins || []} gameDescriptors={state.gamePlugins || []} command={marketplaceCommand} themes={themes}
+        {page === 'marketplace' && <MarketplacePage state={state.marketplace || {}} installedPlugins={state.vision?.plugins || []} gameDescriptors={state.gamePlugins || []} workspaceDescriptors={workspacePlugins} command={marketplaceCommand} themes={themes}
           initialCategory={marketplaceCategory} modelCommand={modelCommand} openVoice={() => navigate('voice')}
           openGameAddon={addon => openPluginTab(addon)}
+          openWorkspace={id => navigate(`workspace:${id}`)}
           openTraining={async pluginId => {
             if (state.vision?.selectedPluginId !== pluginId) await visionCommand('pluginSelect', { id: pluginId });
             navigate('training');
           }} />}
+        {activeWorkspace && <WorkspacePluginPage descriptor={activeWorkspace} llmCommand={llmCommand} modelCommand={modelCommand}
+          openMarketplaceCategory={openMarketplaceCategory} openSettings={openSettingsTab} />}
         {page === 'gameAddon' && activeGameAddon && <GameAddonPage state={state.vision || {}} status={visionStatus} command={visionCommand}
           controller={{ state: state.controller || {}, status: controllerStatus, command: controllerCommand }}
           addon={activeGameAddon} gameDescriptors={state.gamePlugins || []} captureWindow={captureWindow}
@@ -505,7 +539,8 @@ export function App() {
             navigate('training');
           }} />}
         {page === 'settings' && <SettingsPage state={{ ...state.settings, studioUpdate: state.studioUpdate, narrationStatus: status.narration, version: state.version, notifications: notifications.state, controller: state.controller, themes }}
-          status={controllerStatus} command={appCommand} tab={settingsTab} onTab={setSettingsTab} openCapture={() => navigate('vision')} openThemes={openThemes}
+          status={controllerStatus} command={appCommand} llmCommand={llmCommand} tab={settingsTab} onTab={setSettingsTab} openCapture={() => navigate('vision')} openThemes={openThemes}
+          openLanguageModels={openLanguageModels}
           openSwitchNavigation={() => setNavigationRequest(value => value + 1)} />}
         </>}
       </div></main>

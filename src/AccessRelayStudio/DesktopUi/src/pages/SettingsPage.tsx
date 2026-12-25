@@ -3,19 +3,21 @@ import { Button, Card, Disclosure, Field, Icon, KeyValueList, Notice, SectionHea
 import { DiagnosticsSettings } from './settings/DiagnosticsSettings';
 import { RecordingSettings } from './settings/RecordingSettings';
 import { AssistantPanel } from './AssistantPanel';
+import { AiProvidersSettings } from './settings/AiProvidersSettings';
 import { NarrationPanel } from './NarrationPanel';
 import { AppearanceSettings } from './settings/AppearanceSettings';
 import { NotificationSettings } from './settings/NotificationSettings';
 import { ChangeLog } from './settings/ChangeLog';
 
-export type SettingsTab = 'general' | 'devices' | 'recording' | 'diagnostics' | 'assistant' | 'updates';
+export type SettingsTab = 'general' | 'devices' | 'recording' | 'diagnostics' | 'assistant' | 'ai' | 'updates';
 const settingsTabs: { id: SettingsTab; label: string }[] = [
   { id: 'general', label: 'General' }, { id: 'devices', label: 'Devices' }, { id: 'recording', label: 'Recording' },
-  { id: 'diagnostics', label: 'Diagnostics' }, { id: 'assistant', label: 'Assistant' }, { id: 'updates', label: 'Updates and about' },
+  { id: 'diagnostics', label: 'Diagnostics' }, { id: 'assistant', label: 'Assistant' }, { id: 'ai', label: 'AI providers' }, { id: 'updates', label: 'Updates and about' },
 ];
 
-export function SettingsPage({ state, command, tab, onTab, openSwitchNavigation, openCapture, openThemes }: PageProps & {
+export function SettingsPage({ state, command, llmCommand, tab, onTab, openSwitchNavigation, openCapture, openThemes, openLanguageModels }: PageProps & {
   tab: SettingsTab; onTab: (tab: SettingsTab) => void; openSwitchNavigation?: () => void; openCapture?: () => void; openThemes?: () => void;
+  llmCommand?: (action: string, args?: any) => Promise<any>; openLanguageModels?: () => void;
 }) {
   const [result, setResult] = useState(''); const [busy, setBusy] = useState('');
   const run = async (action: string) => { setBusy(action); setResult(''); try { const value = await command(action); setResult(typeof value === 'string' ? value : value?.message || 'Done.'); } catch {} finally { setBusy(''); } };
@@ -86,6 +88,7 @@ export function SettingsPage({ state, command, tab, onTab, openSwitchNavigation,
     {tab === 'recording' && <RecordingSettings openCapture={openCapture} />}
     {tab === 'diagnostics' && <DiagnosticsSettings command={command} />}
     {tab === 'assistant' && <AssistantPanel initial={state.assistant} command={command} />}
+    {tab === 'ai' && llmCommand && <AiProvidersSettings command={llmCommand} openLanguageModels={openLanguageModels} />}
     {tab === 'updates' && <>
       {updates?.phase === 'local' ? <Card title="Studio updates" description="Builds from the source files saved on this PC, including uncommitted changes.">
         <div className="stack">

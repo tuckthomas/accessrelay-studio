@@ -14,7 +14,7 @@ internal sealed partial class ModelHubClient
     /// <param name="Files">The GGUF files, with the commit that added each one when the site gives it.</param>
     private sealed record ModelScopeList(string[] Names, List<AudioModelFile> Files, bool Truncated);
 
-    private async Task<HubModel[]> SearchModelScopeAsync(string filter, string text, int limit, string order, CancellationToken cancellation)
+    private async Task<HubModel[]> SearchModelScopeAsync(string filter, string text, int limit, string order, CancellationToken cancellation, bool llm = false)
     {
         // Few voice models there are tagged as such, so a typed voice search looks through every kind of model.
         bool everything = text.Length > 0 && filter.StartsWith("filter.custom_tag", StringComparison.Ordinal);
@@ -37,19 +37,19 @@ internal sealed partial class ModelHubClient
         }
 
         // Search results don't include file names, so list the files of each upload.
-        return await CheckAllAsync(found.Select(model => (Func<CancellationToken, Task<HubModel>>)(token => CheckModelScopeAsync(model, token))), cancellation).ConfigureAwait(false);
+        return await CheckAllAsync(found.Select(model => (Func<CancellationToken, Task<HubModel>>)(token => CheckModelScopeAsync(model, token, llm))), cancellation).ConfigureAwait(false);
     }
 
-    private async Task<HubModel> CheckModelScopeAsync(HubModel model, CancellationToken cancellation)
+    private async Task<HubModel> CheckModelScopeAsync(HubModel model, CancellationToken cancellation, bool llm = false)
     {
-        if (model.Gated) return await CheckSupportAsync(ModelSite.ModelScope, model, [], [], true, cancellation).ConfigureAwait(false);
+        if (model.Gated) return await CheckSupportAsync(ModelSite.ModelScope, model, [], [], true, cancellation, llm).ConfigureAwait(false);
         try
         {
             await _listSlots.WaitAsync(cancellation).ConfigureAwait(false);
             ModelScopeList listing;
             try { listing = await ModelScopeListAsync(model.Id, cancellation).ConfigureAwait(false); }
             finally { _listSlots.Release(); }
-            return await CheckSupportAsync(ModelSite.ModelScope, model, listing.Names, listing.Files.Select(ModelScopeProbe), !listing.Truncated, cancellation).ConfigureAwait(false);
+            return await CheckSupportAsync(ModelSite.ModelScope, model, listing.Names, listing.Files.Select(ModelScopeProbe), !listing.Truncated, cancellation, llm).ConfigureAwait(false);
         }
         catch (Exception error) when (error is HttpRequestException or InvalidDataException or IOException or OperationCanceledException) { return model with { Support = ModelSupport.Unknown }; }
     }
@@ -58,16 +58,16 @@ internal sealed partial class ModelHubClient
     private static Probe ModelScopeProbe(AudioModelFile file) =>
         new(file.Path, file.Sha256, () => ModelScopeFileUrl(file.Revision.Length > 0 ? file : file with { Revision = "master" }));
 
-    private async Task<HubFiles> ModelScopeFilesAsync(string repository, CancellationToken cancellation)
+    private async Task<HubFiles> ModelScopeFilesAsync(string repository, CancellationToken cancellation, bool llm = false)
     {
         using var info = await ReadJsonAsync(ModelSite.ModelScope, $"{ModelScopeRoot}openapi/v1/models/{repository}", cancellation).ConfigureAwait(false);
         var model = info.RootElement.TryGetProperty("data", out var data) ? ReadModelScope(data) : null;
         if (model is null) throw new InvalidDataException("ModelScope returned an unexpected answer.");
         if (model.Gated) return new(model, [], false);
         var (_, files, incomplete) = await ModelScopeListAsync(repository, cancellation).ConfigureAwait(false);
-        var (paths, truncated) = await RunnableAsync(ModelSite.ModelScope, [.. files.Select(ModelScopeProbe)], cancellation).ConfigureAwait(false);
+        var (paths, truncated) = await RunnableAsync(ModelSite.ModelScope, [.. files.Select(ModelScopeProbe)], cancellation, llm).ConfigureAwait(false);
         truncated |= incomplete;
-        paths.UnionWith(files.Where(file => AudioModelCatalog.Listings.Any(listing => listing.File.Sha256 == file.Sha256)).Select(file => file.Path));
+        paths.UnionWith(files.Where(file => AudioModelCatalog.Listings.Any(listing => listing.File.Sha256 == file.Sha256 && AudioModelCatalog.IsLanguageModel(listing.Family) == llm)).Select(file => file.Path));
         var candidates = new List<AudioModelFile>();
         foreach (var folder in files.Where(file => paths.Contains(file.Path)).OrderByDescending(file => Listed(file.Path)).GroupBy(file => Folder(file.Path)))
         {
@@ -76,7 +76,7 @@ internal sealed partial class ModelHubClient
             var pinned = folder.All(file => file.Revision.Length > 0) ? files : (await ModelScopeListAsync(repository, cancellation, folder.Key).ConfigureAwait(false)).Files;
             candidates.AddRange(folder.Select(file => pinned.FirstOrDefault(entry => entry.Path == file.Path && entry.Revision.Length > 0)).OfType<AudioModelFile>());
         }
-        return await CheckAsync(ModelSite.ModelScope, model, candidates, truncated, cancellation).ConfigureAwait(false);
+        return await CheckAsync(ModelSite.ModelScope, model, candidates, truncated, cancellation, llm).ConfigureAwait(false);
     }
 
     /// <summary>The files in an upload.</summary>

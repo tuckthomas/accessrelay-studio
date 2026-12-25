@@ -36,7 +36,7 @@ const filterKinds: Record<Entry['kind'], string> = {
   theme: 'Themes',
 };
 
-const modelKinds: Record<ModelGroup, string> = { voice: 'voice-models', speech: 'speech-models', transcription: 'transcription-models' };
+const modelKinds: Record<ModelGroup, string> = { voice: 'voice-models', speech: 'speech-models', transcription: 'transcription-models', llm: 'llm-models' };
 
 const offerKey = (entry: Entry) => [entry.id, entry.version, entry.manifestSha256].join('@');
 const selection = ({ id, version, manifestSha256 }: Entry) => ({ id, version, manifestSha256 });
@@ -52,6 +52,8 @@ export function MarketplacePage({
   modelCommand,
   openVoice,
   themes = [],
+  workspaceDescriptors = [],
+  openWorkspace,
 }: {
   state: any;
   installedPlugins?: { id: string; name?: string }[];
@@ -60,9 +62,11 @@ export function MarketplacePage({
   openGameAddon?: (addon: { gameId: string; pluginId: string; title: string; coverUrl?: string | null }) => Promise<any>;
   openTraining?: (pluginId: string) => Promise<any>;
   themes?: InstalledTheme[];
-  initialCategory?: 'all' | 'theme' | 'voice-models' | 'speech-models' | 'transcription-models';
+  initialCategory?: 'all' | 'theme' | 'voice-models' | 'speech-models' | 'transcription-models' | 'llm-models';
   modelCommand?: (action: string, args?: any) => Promise<any>;
   openVoice?: () => void;
+  workspaceDescriptors?: { id: string; packageId: string; name: string; version: string; sidebarPage: { id: string; label: string; icon: string } }[];
+  openWorkspace?: (sidebarPageId: string) => void;
 }) {
   const [catalog, setCatalog] = useState(state);
   const [query, setQuery] = useState('');
@@ -224,7 +228,7 @@ export function MarketplacePage({
   return <div className="page-stack">
     <SectionHeader
       title="Marketplace"
-      description="Game add-ons, scripts, controller packs, themes, voice models and text to speech."
+      description="Game add-ons, scripts, controller packs, themes, voice models, text to speech, and language models."
       actions={<>
         <Button disabled={!!busy} onClick={() => void run('refresh')}><Icon name="refresh" size={17} />Refresh</Button>
         <Button onClick={() => openSource()}><Icon name="code" size={17} />Community repository</Button>
@@ -280,6 +284,7 @@ export function MarketplacePage({
           {modelCommand && <SelectOption value={modelKinds.voice}>Voice models</SelectOption>}
           {modelCommand && <SelectOption value={modelKinds.speech}>Text to speech models</SelectOption>}
           {modelCommand && <SelectOption value={modelKinds.transcription}>Speech to text models</SelectOption>}
+          {modelCommand && <SelectOption value={modelKinds.llm}>Language models</SelectOption>}
         </Select>
       </Field>
       {!modelGroup && <Field label="Game">
@@ -344,17 +349,21 @@ export function MarketplacePage({
           <section className="page-stack" aria-label="Scripts and general add-ons">
             <h2>Scripts &amp; general add-ons</h2>
             <div className="marketplace-grid">
-              {generalEntries.map(entry => (
-                <MarketplaceCard key={entry.id + entry.version} title={entry.name} badge={badge([entry])}
+              {generalEntries.map(entry => {
+                const workspace = entry.installed ? workspaceDescriptors.find(w => w.packageId === entry.id || w.id === entry.id) : undefined;
+                return <MarketplaceCard key={entry.id + entry.version} title={entry.name} badge={badge([entry])}
                   icon={entry.kind === 'script' ? 'code' : entry.kind === 'training-plugin' ? 'book' : entry.kind === 'plugin' && entry.nativeCode ? 'plugins' : 'gamepad'}
                   description={entry.description} meta={[entry.author, version(entry)].filter(Boolean).join(' · ')}
                   source={{ open: () => openSource(entry) }}
-                  actions={entry.installed && entry.trainingPluginId && openTraining
+                  actions={workspace && openWorkspace
+                    ? <Button variant="primary" onClick={() => openWorkspace(workspace.sidebarPage.id)}>
+                      <Icon name={workspace.sidebarPage.icon || 'code'} size={17} />Open {workspace.sidebarPage.label}</Button>
+                    : entry.installed && entry.trainingPluginId && openTraining
                     ? <Button variant="primary" disabled={!!busy} busy={busy === entry.id + ':training'} onClick={() => void launchTraining(entry)}>
                       <Icon name="book" size={17} />Open training</Button>
                     : !entry.installed && <Button variant="primary" disabled={!!busy} busy={busy === entry.id}
-                      onClick={() => void run('install', selection(entry))}><Icon name="download" size={17} />Install</Button>} />
-              ))}
+                      onClick={() => void run('install', selection(entry))}><Icon name="download" size={17} />Install</Button>} />;
+              })}
             </div>
           </section>
         )}

@@ -42,6 +42,7 @@ public sealed partial class DesktopWindow : Window
     private DesktopAssistantService? _assistant;
     private DesktopMarketplaceService? _marketplace;
     private DesktopModelService? _audioModels;
+    private StudioLlmManager? _llm;
     private InstalledGamePlugins? _gamePlugins;
     private readonly StudioNotifications _notifications;
     private int _notificationsQueued;
@@ -200,7 +201,13 @@ public sealed partial class DesktopWindow : Window
     private async Task PrepareControllerAsync()
     {
         using (BenchmarkTrace.Measure("service.plugins"))
-            _gamePlugins ??= new InstalledGamePlugins(DesktopEnvironment.GamePackDirectory, DesktopEnvironment.DataDirectory, _notifications);
+            _gamePlugins ??= new InstalledGamePlugins(DesktopEnvironment.GamePackDirectory, DesktopEnvironment.DataDirectory, _notifications,
+                () => EnsureLlmManager(),
+                (pluginId, evt) => DispatcherQueue.TryEnqueue(() =>
+                {
+                    if (_ready && !_closing)
+                        Post(new { type = "workspaceEvent", pluginId, eventType = evt.Type, payload = evt.Payload }, "bridge.workspaceEvent");
+                }));
         var gamePlugins = _gamePlugins;
         if (_controller is null)
         {
@@ -595,6 +602,8 @@ public sealed partial class DesktopWindow : Window
             if ((method.StartsWith("controller.", StringComparison.Ordinal) || method.StartsWith("vision.", StringComparison.Ordinal) || method.StartsWith("voice.", StringComparison.Ordinal))
                 && method.Split('.')[1] is not ("state" or "recordGet" or "luaGet" or "trajectory" or "libraryLoad" or "accountLoad" or "gameRecordList" or "diagnosticList"))
                 _assistant?.ForegroundCommand();
+            if (method is "voice.start" or "vision.xboxConnect" or "vision.start")
+                await (_llm?.UnloadLocalModelAsync(_lifetime.Token) ?? Task.CompletedTask);
             if (method is "controller.profileSelect" or "controller.profileCreate" or "controller.profileDuplicate"
                 or "controller.profileDelete" or "controller.profileImport" or "controller.packImport"
                 or "controller.packCreateSetup" or "controller.outputStart" or "controller.scriptsSet"
@@ -602,7 +611,16 @@ public sealed partial class DesktopWindow : Window
                 or "vision.xboxConnect" or "vision.libraryPlay" or "vision.start" or "vision.recordStart" or "vision.trainingStart"
                 or "vision.profileSelect" or "vision.profileDuplicate" or "vision.profileDelete" or "app.stopAll")
                 PauseBackgroundChecks();
-            if (method.StartsWith("controller.", StringComparison.Ordinal)) result = await _controller!.InvokeAsync(method[11..], parameters);
+            if (method.StartsWith("workspace.", StringComparison.Ordinal))
+            {
+                string rest = method[10..];
+                int dot = rest.IndexOf('.');
+                if (dot <= 0 || dot == rest.Length - 1) throw new InvalidDataException("Invalid workspace command.");
+                string pluginId = rest[..dot], action = rest[(dot + 1)..];
+                var workspace = _gamePlugins?.FindWorkspacePlugin(pluginId) ?? throw new InvalidDataException("That workspace add-on is not installed.");
+                result = await workspace.InvokeAsync(action, parameters, _lifetime.Token);
+            }
+            else if (method.StartsWith("controller.", StringComparison.Ordinal)) result = await _controller!.InvokeAsync(method[11..], parameters);
             else if (method.StartsWith("vision.", StringComparison.Ordinal)) result = await _vision!.InvokeAsync(method[7..], parameters);
             else if (method.StartsWith("voice.", StringComparison.Ordinal))
             {
@@ -618,7 +636,8 @@ public sealed partial class DesktopWindow : Window
             // Bootstrap already contains a full snapshot. Start the periodic interval on successful delivery.
             if (initial && sent) _snapshotAt = Stopwatch.GetTimestamp();
             if (!method.StartsWith("app.diagnostics.", StringComparison.Ordinal) && !method.StartsWith("app.recordings.", StringComparison.Ordinal)
-                && !method.StartsWith("app.models.", StringComparison.Ordinal) && !method.StartsWith("app.notifications.", StringComparison.Ordinal)
+                && !method.StartsWith("app.models.", StringComparison.Ordinal) && !method.StartsWith("app.llm.", StringComparison.Ordinal)
+                && !method.StartsWith("app.notifications.", StringComparison.Ordinal) && !method.StartsWith("workspace.", StringComparison.Ordinal)
                 && (!method.StartsWith("app.narration.", StringComparison.Ordinal) || method is "app.narration.configure" or "app.narration.pause" or "app.narration.resume")
                 && method is not ("app.firstFrame" or "app.page" or "app.bootstrap" or "app.draftState" or "app.themeSet" or "app.benchmark" or "app.resourceVisibility")) PublishSnapshot();
         }
@@ -644,8 +663,10 @@ public sealed partial class DesktopWindow : Window
             return await (_pcLibrary ??= new(AppWindow.Id, DesktopEnvironment.DataDirectory("Preferences"))).InvokeAsync(method[12..], args);
         if (method.StartsWith("app.models.", StringComparison.Ordinal))
             return await (_audioModels ??= new(() => _voice?.HoldsModels() == true, () => { _voice?.ModelsChanged(); PublishSnapshot(); },
-                _voice?.ModelPackages() ?? []))
+                _voice?.ModelPackages() ?? [], onBeforeRemoveLlm: id => _llm?.UnloadIfLoadedAsync(id) ?? Task.CompletedTask))
                 .InvokeAsync(method[11..], args);
+        if (method.StartsWith("app.llm.", StringComparison.Ordinal))
+            return await EnsureLlmManager().InvokeAsync(method[8..], args, _lifetime.Token);
         if (method.StartsWith("app.notifications.", StringComparison.Ordinal))
             return NotificationCommand(method[18..], args);
         if (method.StartsWith("app.recordings.", StringComparison.Ordinal))
@@ -719,7 +740,9 @@ public sealed partial class DesktopWindow : Window
                 await OpenNativeHomeAsync(); return null;
             case "app.page":
                 string page = args.Text("page", "dashboard");
-                if (page is not ("dashboard" or "controller" or "vision" or "training" or "voice" or "library" or "plugins" or "marketplace" or "gameAddon" or "settings")) throw new InvalidDataException("Choose an available page.");
+                bool isWorkspacePage = page.StartsWith("workspace:", StringComparison.Ordinal)
+                    && _gamePlugins?.FindWorkspacePlugin(page[10..]) is not null;
+                if (!isWorkspacePage && page is not ("dashboard" or "controller" or "vision" or "training" or "voice" or "library" or "plugins" or "marketplace" or "gameAddon" or "settings")) throw new InvalidDataException("Choose an available page.");
                 bool resuming = !_clientVisible || page != _page;
                 _page = page; _clientVisible = args.Flag("visible", true); UpdatePresentation();
                 int request = ++_pageRequest;
@@ -809,13 +832,22 @@ public sealed partial class DesktopWindow : Window
         }
     }
 
+    private StudioLlmManager EnsureLlmManager()
+    {
+        if (_llm is not null) return _llm;
+        string prefs = DesktopEnvironment.DataDirectory("Preferences") ?? Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AccessRelayStudio", "Preferences");
+        return _llm = new StudioLlmManager(prefs, VoiceModelOption.Downloads);
+    }
+
     // A page names its add-on. Studio supplies the name that the user sees.
     private (string Id, string Name) NotificationSource(JsonElement args)
     {
         string id = args.Text("source", StudioNotifications.StudioSource);
         if (id == StudioNotifications.StudioSource) return (id, "Studio");
-        var plugin = _gamePlugins?.Plugins.FirstOrDefault(item => item.Id == id) ?? throw new InvalidDataException("This add-on is not installed.");
-        return (id, plugin.Name);
+        if (_gamePlugins?.Plugins.FirstOrDefault(item => item.Id == id) is { } plugin) return (id, plugin.Name);
+        if (_gamePlugins?.FindWorkspacePlugin(id) is { } workspace) return (id, workspace.Id);
+        throw new InvalidDataException("This add-on is not installed.");
     }
 
     private void Deliver(StudioNotification notification)
@@ -871,6 +903,7 @@ public sealed partial class DesktopWindow : Window
         {
             addOnUpdates = _marketplace?.UpdateSummary(), studioUpdate = _studioUpdates?.State(),
             version = BuildInfo.Version, preparedPage = "dashboard", themes = _controller!.Themes,
+            workspacePlugins = _gamePlugins!.WorkspacePresentations,
             controller = _controller!.HomeState(), voice = _voice!.GetState(), vision = _vision!.HomeState(),
             settings = new { nativeHome = _nativeHome is not null, startupError = _startupError, resourceMonitoringEnabled = _resourceMonitoringEnabled,
                 narration = _narration.Snapshot(),
@@ -881,7 +914,9 @@ public sealed partial class DesktopWindow : Window
         {
             addOnUpdates = _marketplace?.UpdateSummary(), studioUpdate = _studioUpdates?.State(),
             version = BuildInfo.Version, preparedPage = _preparedPage, themes = _controller!.Themes,
-            controller = _controller!.GetState(), vision = _vision!.GetState(), voice = _voice!.GetState(), marketplace = _marketplace!.GetState(), gamePlugins = _gamePlugins!.Presentations,
+            controller = _controller!.GetState(), vision = _vision!.GetState(), voice = _voice!.GetState(), marketplace = _marketplace!.GetState(),
+            gamePlugins = _gamePlugins!.Presentations,
+            workspacePlugins = _gamePlugins!.WorkspacePresentations,
             settings = new { xboxCpuConversion = _vision!.XboxCpuConversion, driverAvailable = VirtualMicDriver.IsAvailable, buildFolder = AppContext.BaseDirectory, appDirectory = AppContext.BaseDirectory,
                 narration = _narration.Snapshot(),
                 profileDirectory = _controller!.ProfileDirectory,
@@ -1097,6 +1132,7 @@ public sealed partial class DesktopWindow : Window
         try { if (_vision is not null) await _vision.InvokeAsync("stop", JsonSerializer.SerializeToElement(new { })); } catch (Exception error) { failures.Add(error); }
         try { if (_voice is not null) await _voice.InvokeAsync("stop", JsonSerializer.SerializeToElement(new { })); } catch (Exception error) { failures.Add(error); }
         try { _runtime?.SetScriptsEnabled(false); } catch (Exception error) { failures.Add(error); }
+        try { if (_llm is not null) await _llm.UnloadLocalModelAsync(); } catch (Exception error) { failures.Add(error); }
         try { if (_vision is not null) await _vision.StopPlayerAsync(); } catch (Exception error) { failures.Add(error); }
         if (failures.Count != 0) throw new AggregateException("Processing stop reported an error.", failures);
     }
@@ -1361,6 +1397,8 @@ public sealed partial class DesktopWindow : Window
             using (BenchmarkTrace.Measure("close.assistant.stop")) _assistant?.Stop();
             _pcLibrary?.Dispose();
             _audioModels?.Dispose();
+            Cleanup(() => _gamePlugins?.DisposeWorkspaces());
+            Cleanup(() => _llm?.Dispose());
             if (_recordingFolders is not null) await _recordingFolders.DisposeAsync();
             using (BenchmarkTrace.Measure("close.marketplace")) _marketplace?.Dispose();
             using (BenchmarkTrace.Measure("close.controller")) Cleanup(() => _controller?.Dispose());

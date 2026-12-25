@@ -5,17 +5,39 @@ using System.Security.Cryptography;
 namespace AccessRelayStudio.Core;
 
 /// <summary>Loads checked, installed extensions. Native/.NET plugins are trusted code, not a sandbox.</summary>
-internal sealed class InstalledGamePlugins(string directory, Func<string, string?> dataDirectory, StudioNotifications? notifications = null)
+internal sealed class InstalledGamePlugins(
+    string directory,
+    Func<string, string?> dataDirectory,
+    StudioNotifications? notifications = null,
+    Func<IStudioLlmService>? llmService = null,
+    Action<string, WorkspacePluginEvent>? onWorkspaceEvent = null)
 {
     private sealed record Loaded(GamePackDefinition Pack, IVisionGamePlugin Vision);
+    private sealed record LoadedWorkspace(GamePackDefinition Pack, IWorkspacePlugin Plugin);
     private readonly Dictionary<string, Loaded> _loaded = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, LoadedWorkspace> _loadedWorkspaces = new(StringComparer.Ordinal);
     // Entry points that already passed Verify. Loading the same assembly again would keep a second copy.
     private readonly Dictionary<string, object> _factories = new(StringComparer.Ordinal);
     private sealed record LoadedSource(GamePackDefinition Pack, IAudioSourcePlugin Source);
     private readonly Dictionary<string, LoadedSource> _loadedSources = new(StringComparer.Ordinal);
     private LoadedSource[] _activeSources = [];
+    private LoadedWorkspace[] _activeWorkspaces = [];
     /// <summary>Installed add-ons that supply audio. They belong to no game.</summary>
     internal IReadOnlyList<IAudioSourcePlugin> AudioSources => _activeSources.Select(item => item.Source).ToArray();
+    /// <summary>Installed non-game add-ons that contribute a sidebar workspace page.</summary>
+    internal IReadOnlyList<IWorkspacePlugin> WorkspacePlugins => _activeWorkspaces.Select(item => item.Plugin).ToArray();
+    internal IWorkspacePlugin? FindWorkspacePlugin(string id) =>
+        _activeWorkspaces.FirstOrDefault(item => item.Plugin.Id == id || item.Pack.Manifest.Runtime?.SidebarPage?.Id == id)?.Plugin;
+    internal void DisposeWorkspaces()
+    {
+        foreach (var item in _loadedWorkspaces.Values)
+        {
+            try { item.Plugin.Dispose(); }
+            catch (Exception) { }
+        }
+        _loadedWorkspaces.Clear();
+        _activeWorkspaces = [];
+    }
     private Loaded[] _active = [];
     internal IReadOnlyList<IVisionGamePlugin> Plugins => _active.Select(item => item.Vision).ToArray();
     internal IReadOnlyList<IGameControllerPlugin> ControllerAdapters => _active.Select(item => item.Vision).OfType<IGameControllerPlugin>().ToArray();
@@ -55,30 +77,47 @@ internal sealed class InstalledGamePlugins(string directory, Func<string, string
         replayPracticeAvailable = item.Pack.Manifest.ControllerTrainer is null ? (bool?)null : item.Vision.ReplayPractice is not null,
         coverUrl = FindCover(item.Pack) is { } cover ? BaseUrl(item.Pack) + cover.Path : null
     }).ToArray();
+    internal object WorkspacePresentations => _activeWorkspaces
+        .OrderBy(item => item.Pack.Manifest.Runtime!.SidebarPage!.Order)
+        .ThenBy(item => item.Pack.Manifest.Runtime!.SidebarPage!.Label, StringComparer.OrdinalIgnoreCase)
+        .Select(item =>
+        {
+            var page = item.Pack.Manifest.Runtime!.SidebarPage!;
+            return new {
+                id = item.Plugin.Id,
+                packageId = item.Pack.Manifest.Id,
+                name = item.Pack.Manifest.Name,
+                version = item.Pack.Manifest.Version,
+                uiModule = BaseUrl(item.Pack) + item.Pack.Manifest.Runtime!.UiEntry,
+                coverUrl = FindCover(item.Pack) is { } cover ? BaseUrl(item.Pack) + cover.Path : null,
+                sidebarPage = new { id = page.Id, label = page.Label, icon = page.Icon, order = page.Order }
+            };
+        }).ToArray();
     internal static bool Supports(GamePackManifest manifest) => manifest is
         { SchemaVersion: 2, ApiVersion: 2, Runtime.ContractVersion: >= 1 and <= GamePackManifest.MaximumRuntimeContract };
     private static string BaseUrl(GamePackDefinition pack) => "https://plugins.accessrelay.test/plugins/" + pack.Manifest.Id + "/" + pack.ManifestSha256 + "/";
     private static GamePackAsset? FindCover(GamePackDefinition pack) => pack.Manifest.Assets.FirstOrDefault(a =>
         a.Kind == GamePackAssetKind.Data && a.Path is "data/cover.jpg" or "data/cover.jpeg" or "data/cover.png" or "data/cover.webp");
+    private IEnumerable<GamePackDefinition> UiPacks => _active.Select(item => item.Pack).Concat(_activeWorkspaces.Select(item => item.Pack));
     internal (byte[] Bytes, string ContentType)? ReadCover(Uri uri)
     {
         if (uri.Scheme != "https" || uri.Host != "plugins.accessrelay.test" || !uri.IsDefaultPort || uri.Query.Length != 0 || uri.Fragment.Length != 0) return null;
-        var item = _active.FirstOrDefault(entry => uri.AbsoluteUri.StartsWith(BaseUrl(entry.Pack), StringComparison.Ordinal));
-        if (item is null) return null;
-        string path = uri.AbsoluteUri[BaseUrl(item.Pack).Length..];
-        var asset = FindCover(item.Pack);
+        var pack = UiPacks.FirstOrDefault(entry => uri.AbsoluteUri.StartsWith(BaseUrl(entry), StringComparison.Ordinal));
+        if (pack is null) return null;
+        string path = uri.AbsoluteUri[BaseUrl(pack).Length..];
+        var asset = FindCover(pack);
         if (asset is null || !string.Equals(asset.Path, path, StringComparison.Ordinal)) return null;
-        return (ReadChecked(item.Pack, asset), ContentTypeForImage(asset.Path));
+        return (ReadChecked(pack, asset), ContentTypeForImage(asset.Path));
     }
     internal (byte[] Bytes, string ContentType)? ReadCoverByPackage(string id, string version)
     {
-        var item = _active.FirstOrDefault(entry => entry.Pack.Manifest.Id == id && entry.Pack.Manifest.Version == version);
-        if (item is null) return null;
-        var asset = FindCover(item.Pack);
-        return asset is null ? null : (ReadChecked(item.Pack, asset), ContentTypeForImage(asset.Path));
+        var pack = UiPacks.FirstOrDefault(entry => entry.Manifest.Id == id && entry.Manifest.Version == version);
+        if (pack is null) return null;
+        var asset = FindCover(pack);
+        return asset is null ? null : (ReadChecked(pack, asset), ContentTypeForImage(asset.Path));
     }
     internal bool HasCover(string id, string version) =>
-        _active.Any(entry => entry.Pack.Manifest.Id == id && entry.Pack.Manifest.Version == version && FindCover(entry.Pack) is not null);
+        UiPacks.Any(entry => entry.Manifest.Id == id && entry.Manifest.Version == version && FindCover(entry) is not null);
     internal static string ContentTypeForImage(string path) => Path.GetExtension(path).ToLowerInvariant() switch
     {
         ".png" => "image/png",
@@ -93,7 +132,7 @@ internal sealed class InstalledGamePlugins(string directory, Func<string, string
     {
         HasInventory = true;
         using var timing = BenchmarkTrace.Measure("plugins.activate");
-        var errors = inventory.Errors.ToList(); var active = new List<Loaded>(); var sources = new List<LoadedSource>();
+        var errors = inventory.Errors.ToList(); var active = new List<Loaded>(); var sources = new List<LoadedSource>(); var workspaces = new List<LoadedWorkspace>();
         foreach (var group in inventory.Packs.Where(pack => Supports(pack.Manifest)).GroupBy(pack => (pack.Manifest.GameId, pack.Manifest.GameId.Length == 0 ? pack.Manifest.Id : "")))
         {
             // New implementations supersede older enabling manifests without deleting user data.
@@ -102,11 +141,22 @@ internal sealed class InstalledGamePlugins(string directory, Func<string, string
             {
                 if (pack.Manifest.GameId.Length == 0)
                 {
-                    if (!_loadedSources.TryGetValue(pack.ManifestSha256, out var source))
+                    if (pack.Manifest.Runtime?.SidebarPage is not null)
                     {
-                        source = new(pack, CreateSource(pack)); _loadedSources.Add(pack.ManifestSha256, source);
+                        if (!_loadedWorkspaces.TryGetValue(pack.ManifestSha256, out var workspace))
+                        {
+                            workspace = new(pack, CreateWorkspace(pack)); _loadedWorkspaces.Add(pack.ManifestSha256, workspace);
+                        }
+                        workspaces.Add(workspace);
                     }
-                    sources.Add(source);
+                    else
+                    {
+                        if (!_loadedSources.TryGetValue(pack.ManifestSha256, out var source))
+                        {
+                            source = new(pack, CreateSource(pack)); _loadedSources.Add(pack.ManifestSha256, source);
+                        }
+                        sources.Add(source);
+                    }
                     continue;
                 }
                 if (!_loaded.TryGetValue(pack.ManifestSha256, out var loaded))
@@ -117,7 +167,7 @@ internal sealed class InstalledGamePlugins(string directory, Func<string, string
             }
             catch (Exception error) { errors.Add(pack.Manifest.Name + ": " + error.GetBaseException().Message); }
         }
-        _active = active.ToArray(); _activeSources = sources.ToArray(); Errors = errors.ToArray();
+        _active = active.ToArray(); _activeSources = sources.ToArray(); _activeWorkspaces = workspaces.ToArray(); Errors = errors.ToArray();
         return inventory;
     }
 
@@ -146,6 +196,49 @@ internal sealed class InstalledGamePlugins(string directory, Func<string, string
         return source;
     }
 
+    private IWorkspacePlugin CreateWorkspace(GamePackDefinition pack)
+    {
+        string id = pack.Manifest.Id;
+        var factory = Factory<IWorkspacePluginFactory>(pack);
+        string dataRoot = dataDirectory("") ?? Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AccessRelayStudio");
+        string data = dataDirectory(Path.Combine("Plugins", id)) ?? Path.Combine(dataRoot, "Plugins", id);
+        var context = new GamePluginContext(pack.DirectoryPath, data)
+        {
+            DataDirectory = data,
+            AppDirectory = AppContext.BaseDirectory,
+            Notifications = Channel(id, pack, hasPage: true),
+            Llm = llmService?.Invoke() ?? NullStudioLlmService.Instance,
+            PublishEvent = evt => onWorkspaceEvent?.Invoke(id, evt),
+            GetStudioInfo = () => BuildStudioInfo(dataRoot)
+        };
+        var plugin = factory.Create(context);
+        if (plugin.Id != id) throw new InvalidDataException("The loaded implementation does not match its package declaration.");
+        _factories[pack.ManifestSha256] = factory;
+        return plugin;
+    }
+
+    private StudioWorkspaceInfo BuildStudioInfo(string dataRoot)
+    {
+        var installed = _active.Select(item => new StudioInstalledPluginInfo(
+            item.Pack.Manifest.Id,
+            item.Pack.Manifest.Name,
+            item.Pack.Manifest.Version,
+            item.Pack.DirectoryPath,
+            item.Pack.Manifest.GameId,
+            item.Pack.Manifest.Runtime?.TrainingEntry,
+            item.Pack.Manifest.Runtime?.AuditEntry,
+            item.Pack.Manifest.Runtime?.ExperimentsEntry))
+            .Concat(_activeWorkspaces.Select(item => new StudioInstalledPluginInfo(
+                item.Pack.Manifest.Id,
+                item.Pack.Manifest.Name,
+                item.Pack.Manifest.Version,
+                item.Pack.DirectoryPath,
+                null, null, null, null)))
+            .ToArray();
+        return new(AppContext.BaseDirectory, dataRoot, directory, installed);
+    }
+
     private IPluginNotifications Channel(string id, GamePackDefinition pack, bool hasPage) =>
         notifications?.For(id, pack.Manifest.Name, hasPage) ?? NoPluginNotifications.Instance;
 
@@ -162,11 +255,19 @@ internal sealed class InstalledGamePlugins(string directory, Func<string, string
     internal void Verify(GamePackDefinition pack)
     {
         if (!Supports(pack.Manifest)) throw new InvalidDataException("This package has no compatible implementation.");
-        if (_loaded.ContainsKey(pack.ManifestSha256) || _loadedSources.ContainsKey(pack.ManifestSha256)) return;
-        if (pack.Manifest.GameId.Length == 0) _ = CreateSource(pack); else _ = Create(pack);
+        if (_loaded.ContainsKey(pack.ManifestSha256) || _loadedSources.ContainsKey(pack.ManifestSha256) || _loadedWorkspaces.ContainsKey(pack.ManifestSha256)) return;
+        if (pack.Manifest.GameId.Length == 0)
+        {
+            if (pack.Manifest.Runtime?.SidebarPage is not null)
+            {
+                using var created = CreateWorkspace(pack);
+            }
+            else _ = CreateSource(pack);
+        }
+        else _ = Create(pack);
     }
     internal bool IsActive(string manifestSha256) =>
-        _active.Select(item => item.Pack).Concat(_activeSources.Select(item => item.Pack))
+        _active.Select(item => item.Pack).Concat(_activeSources.Select(item => item.Pack)).Concat(_activeWorkspaces.Select(item => item.Pack))
             .Any(pack => pack.ManifestSha256.Equals(manifestSha256, StringComparison.OrdinalIgnoreCase));
 
     internal string WorkflowPath(string gameId, string role = "train")
@@ -194,11 +295,11 @@ internal sealed class InstalledGamePlugins(string directory, Func<string, string
     internal byte[]? ReadUi(Uri uri)
     {
         if (uri.Scheme != "https" || uri.Host != "plugins.accessrelay.test" || !uri.IsDefaultPort || uri.Query.Length != 0 || uri.Fragment.Length != 0) return null;
-        var item = _active.FirstOrDefault(item => uri.AbsoluteUri.StartsWith(BaseUrl(item.Pack), StringComparison.Ordinal));
-        if (item is null) return null;
-        string path = uri.AbsoluteUri[BaseUrl(item.Pack).Length..];
-        var asset = item.Pack.Manifest.Assets.FirstOrDefault(a => a.Kind == GamePackAssetKind.Ui && a.Path == path);
-        return asset is null ? null : ReadChecked(item.Pack, asset);
+        var pack = UiPacks.FirstOrDefault(item => uri.AbsoluteUri.StartsWith(BaseUrl(item), StringComparison.Ordinal));
+        if (pack is null) return null;
+        string path = uri.AbsoluteUri[BaseUrl(pack).Length..];
+        var asset = pack.Manifest.Assets.FirstOrDefault(a => a.Kind == GamePackAssetKind.Ui && a.Path == path);
+        return asset is null ? null : ReadChecked(pack, asset);
     }
     private static byte[] ReadChecked(GamePackDefinition pack, GamePackAsset asset)
     {

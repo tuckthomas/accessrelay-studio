@@ -20,6 +20,9 @@ internal sealed partial class InstalledAudioModels(string root)
     private string Downloads => Path.Combine(root, ".downloads");
     internal string EngineDirectory => Path.Combine(root, "Engine", AudioEnginePackage.Version);
     internal bool HasEngine => File.Exists(Path.Combine(EngineDirectory, AudioEnginePackage.Library));
+    internal string LlmEngineDirectory => Path.Combine(root, "LlmEngine", LlmEnginePackage.Version);
+    internal string LlmServerPath => Path.Combine(LlmEngineDirectory, LlmEnginePackage.Executable);
+    internal bool HasLlmEngine => File.Exists(LlmServerPath);
 
     [GeneratedRegex(@"\A[a-z0-9][a-z0-9-]{0,79}\z")] private static partial Regex Identifier();
 
@@ -96,7 +99,11 @@ internal sealed partial class InstalledAudioModels(string root)
     /// <summary>Downloads the shared engine when it is missing, then the model. Cancelling keeps the partial file for next time.</summary>
     internal async Task InstallAsync(ModelHubClient client, InstalledAudioModel model, Action<string, long, long> progress, CancellationToken cancellation)
     {
-        if (!HasEngine)
+        if (AudioModelCatalog.IsLanguageModel(model.Family))
+        {
+            await EnsureLlmEngineAsync(client, (bytes, total) => progress("llmEngine", bytes, total), cancellation).ConfigureAwait(false);
+        }
+        else if (!HasEngine)
         {
             string archive = PartialPath(AudioEnginePackage.Sha256);
             await client.DownloadEngineAsync(archive, bytes => progress("engine", bytes, AudioEnginePackage.Bytes), cancellation).ConfigureAwait(false);
@@ -115,6 +122,14 @@ internal sealed partial class InstalledAudioModels(string root)
         await client.DownloadAsync(model.File, weights, bytes => progress("model", done + bytes, model.TotalBytes), cancellation).ConfigureAwait(false);
         cancellation.ThrowIfCancellationRequested();
         Add(model, weights, [.. extras]);
+    }
+
+    internal async Task EnsureLlmEngineAsync(ModelHubClient client, Action<long, long>? progress, CancellationToken cancellation)
+    {
+        if (HasLlmEngine) return;
+        string archive = PartialPath(LlmEnginePackage.Sha256);
+        await client.DownloadLlmEngineAsync(archive, bytes => progress?.Invoke(bytes, LlmEnginePackage.Bytes), cancellation).ConfigureAwait(false);
+        AddLlmEngine(archive);
     }
 
     /// <summary>Removes downloads that were left unfinished for a week.</summary>
@@ -149,6 +164,32 @@ internal sealed partial class InstalledAudioModels(string root)
             Directory.CreateDirectory(Path.GetDirectoryName(EngineDirectory)!);
             if (Directory.Exists(EngineDirectory)) Directory.Delete(EngineDirectory, recursive: true);
             Directory.Move(staging, EngineDirectory);
+        }
+        finally { if (Directory.Exists(staging)) Directory.Delete(staging, recursive: true); }
+        File.Delete(verifiedArchive);
+    }
+
+    internal void AddLlmEngine(string verifiedArchive)
+    {
+        string staging = Path.Combine(Downloads, "llm-engine-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(staging);
+        try
+        {
+            using (var archive = ZipFile.OpenRead(verifiedArchive))
+                foreach (var entry in archive.Entries)
+                {
+                    if (entry.Name.Length == 0) continue;
+                    bool binary = entry.Name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)
+                        || entry.Name.EndsWith(".dll", StringComparison.OrdinalIgnoreCase);
+                    bool license = entry.Name.StartsWith("LICENSE", StringComparison.OrdinalIgnoreCase);
+                    if (binary || license)
+                        entry.ExtractToFile(Path.Combine(staging, entry.Name), overwrite: true);
+                }
+            if (!File.Exists(Path.Combine(staging, LlmEnginePackage.Executable)))
+                throw new InvalidDataException("The language model engine archive is missing " + LlmEnginePackage.Executable + ".");
+            Directory.CreateDirectory(Path.GetDirectoryName(LlmEngineDirectory)!);
+            if (Directory.Exists(LlmEngineDirectory)) Directory.Delete(LlmEngineDirectory, recursive: true);
+            Directory.Move(staging, LlmEngineDirectory);
         }
         finally { if (Directory.Exists(staging)) Directory.Delete(staging, recursive: true); }
         File.Delete(verifiedArchive);

@@ -114,4 +114,10 @@ public sealed record GamePluginContext(string PackageDirectory, string? ProfileD
 {
     // Contract 22.
     public IPluginNotifications Notifications { get; init; } = NoPluginNotifications.Instance;
+    // Contract 24.
+    public string DataDirectory { get; init; } = ProfileDirectory ?? "";
+    public string AppDirectory { get; init; } = AppContext.BaseDirectory;
+    public Action<WorkspacePluginEvent> PublishEvent { get; init; } = static _ => { };
+    public IStudioLlmService Llm { get; init; } = NullStudioLlmService.Instance;
+    public Func<StudioWorkspaceInfo> GetStudioInfo { get; init; } = static () => new("", "", "", []);
 }

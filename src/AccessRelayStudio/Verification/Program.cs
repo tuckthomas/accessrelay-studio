@@ -70,6 +70,7 @@ var tests = new (string Name, Action Run)[]
     ("Local voice command bounds, cancellation, synthetic acoustic templates, queue overload and recognizer faults", VoiceCommandVerification.Run),
     ("Live voice windows, seams, silence and sample rates", LiveWindowVerification.Run),
     ("AI model listings, hardware advice, resumable checked downloads, redirects and installs", AudioModelVerification.Run),
+    ("Sidebar workspace plugin contracts, LLM catalog/GGUF headers, provider config and DPAPI secret storage", WorkspaceAndLlmVerification.Run),
     ("Co-pilot ownership, disconnects, conflicts, whole-vector axes, persistence and trace provenance", CoPilotVerification.Run),
     ("Automatic controller start: new connections, manual stops and persistence", AutoConnectVerification.Run),
     ("Hiding the physical controller: driver lists, other tools, failures, crashes and lost input", ControllerIsolationVerification.Run),

@@ -226,3 +226,13 @@ it('gives speech to text models their own category, and searches again when it c
   expect(headings('Speech to text models')).toEqual(['Writer']);
   expect(screen.getByRole('button', { name: 'Open Voice' })).toBeTruthy();
 });
+
+it('gives language models their own Marketplace category with llama.cpp search', async () => {
+  const llm = { ...model, id: 'dolphin3', name: 'Dolphin 3.0 Llama 3.1 8B (4-bit, Uncensored)', purpose: 'Language model' };
+  const command = host({ load: { ...loaded, families: [...loaded.families, { name: 'GGUF (llama.cpp)', purpose: 'Language model' }], models: [model, llm] } });
+  render(<MarketplacePage state={{ loaded: true, entries: [] }} command={vi.fn()} modelCommand={command} initialCategory="llm-models" />);
+  await waitFor(() => expect(headings('Language models')).toEqual(['Dolphin 3.0 Llama 3.1 8B (4-bit, Uncensored)']));
+  await waitFor(() => expect(command).toHaveBeenCalledWith('search', expect.objectContaining({ category: 'llm' })));
+  expect(screen.queryByRole('heading', { name: 'Small voice' })).toBeNull();
+  expect(screen.getByText(/Your first language model also downloads the llama\.cpp runtime/)).toBeTruthy();
+});

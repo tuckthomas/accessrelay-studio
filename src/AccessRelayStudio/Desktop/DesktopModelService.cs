@@ -10,7 +10,7 @@ namespace AccessRelayStudio.Desktop;
 /// <param name="voiceBusy">Whether live voice may be using a model file.</param>
 /// <param name="changed">Called after the installed models change.</param>
 /// <param name="packages">Other voice downloads to list, which install themselves.</param>
-internal sealed class DesktopModelService(Func<bool> voiceBusy, Action changed, IVoiceModelPackage[] packages, HttpClient? http = null) : IDisposable
+internal sealed class DesktopModelService(Func<bool> voiceBusy, Action changed, IVoiceModelPackage[] packages, HttpClient? http = null, Func<string, Task>? onBeforeRemoveLlm = null) : IDisposable
 {
     private const int PageSize = 30, DetailsLimit = 100;
     private static readonly TimeSpan HardwareAge = TimeSpan.FromSeconds(30);
@@ -66,13 +66,13 @@ internal sealed class DesktopModelService(Func<bool> voiceBusy, Action changed, 
                 }
                 return State();
             case "search": return await SearchAsync(Site(args), args.Text("category", "voice"), args.Text("query"), args.Number("limit", PageSize), args.Text("sort", "downloads"));
-            case "files": return await FilesAsync(Site(args), args.Text("repository"));
-            case "support": return await SupportAsync(Site(args), args.GetProperty("repositories").Read<string[]>());
+            case "files": return await FilesAsync(Site(args), args.Text("repository"), args.Text("category"));
+            case "support": return await SupportAsync(Site(args), args.GetProperty("repositories").Read<string[]>(), args.Text("category"));
             case "details": return await DetailsAsync(Site(args), args.GetProperty("repositories").Read<string[]>());
             case "install": StartInstall(args.Text("id"), args.Text("site")); return State();
             case "test": StartTest(args.Text("id")); return State();
             case "cancel": _jobStop?.Cancel(); return State();
-            case "remove": Remove(args.Text("id")); return State();
+            case "remove": await RemoveAsync(args.Text("id")); return State();
             case "sourceOpen":
                 if (Package(args.Text("id")) is { } listed) { await Windows.System.Launcher.LaunchUriAsync(new Uri(listed.SourceUrl)); return null; }
                 string repository = args.Text("repository");
@@ -126,6 +126,8 @@ internal sealed class DesktopModelService(Func<bool> voiceBusy, Action changed, 
         package.Installed, removable = package.CanRemove, testable = false, fit = package.Rate(pc)
     };
 
+    private bool EngineReady(string family) => AudioModelCatalog.IsLanguageModel(family) ? _installed.HasLlmEngine : _installed.HasEngine;
+
     private object Item(InstalledAudioModel model, string? summary, bool installed, bool removable, PcHardware pc, ModelOrigin? origin = null)
     {
         var family = AudioModelCatalog.Family(model.Family)!;
@@ -134,7 +136,7 @@ internal sealed class DesktopModelService(Func<bool> voiceBusy, Action changed, 
             model.Id, model.Name, summary, purpose = family.Purpose, model.License, model.File.Site, model.File.Repository, file = model.File.Path, bytes = model.TotalBytes,
             installed, removable, testable = installed && family.Purpose == AudioModelCatalog.LiveVoice,
             published = origin?.Published, original = origin is not null && origin.Repository != model.File.Repository,
-            fit = ModelHardware.Rate(family, model.TotalBytes, _installed.HasEngine, installed, pc), speed = _speeds.GetValueOrDefault(model.Id)
+            fit = ModelHardware.Rate(family, model.TotalBytes, EngineReady(model.Family), installed, pc), speed = _speeds.GetValueOrDefault(model.Id)
         };
     }
 
@@ -161,13 +163,13 @@ internal sealed class DesktopModelService(Func<bool> voiceBusy, Action changed, 
         finally { if (ReferenceEquals(_search, search)) _search = null; }
     }
 
-    private async Task<object> SupportAsync(ModelSite site, string[] repositories)
+    private async Task<object> SupportAsync(ModelSite site, string[] repositories, string category)
     {
         if (repositories.Length > DetailsLimit) throw new InvalidDataException("Ask for fewer models at once.");
         return new { support = await Task.WhenAll(repositories.Distinct().Select(async repository =>
         {
             ModelSupport answer;
-            try { answer = await Client.SupportAsync(site, repository, _stop.Token); }
+            try { answer = await Client.SupportAsync(site, repository, _stop.Token, category); }
             catch (Exception error) when (error is HttpRequestException or InvalidDataException or IOException) { answer = ModelSupport.Unknown; }
             return new { id = repository, answer.State, answer.Reason };
         })) };
@@ -189,10 +191,10 @@ internal sealed class DesktopModelService(Func<bool> voiceBusy, Action changed, 
         return new { details = found };
     }
 
-    private async Task<object> FilesAsync(ModelSite site, string repository)
+    private async Task<object> FilesAsync(ModelSite site, string repository, string category)
     {
         var pc = _hardware ?? throw new InvalidOperationException("Load the model list first.");
-        var found = await Client.FilesAsync(site, repository, _stop.Token);
+        var found = await Client.FilesAsync(site, repository, _stop.Token, category);
         var installed = _installed.Read();
         return new
         {
@@ -208,7 +210,7 @@ internal sealed class DesktopModelService(Func<bool> voiceBusy, Action changed, 
                 return new
                 {
                     model.Id, model.Name, file = item.File.Path, bytes = model.TotalBytes, installed = has,
-                    fit = ModelHardware.Rate(AudioModelCatalog.Family(model.Family)!, model.TotalBytes, _installed.HasEngine, has, pc)
+                    fit = ModelHardware.Rate(AudioModelCatalog.Family(model.Family)!, model.TotalBytes, EngineReady(model.Family), has, pc)
                 };
             }).ToArray()
         };
@@ -226,7 +228,7 @@ internal sealed class DesktopModelService(Func<bool> voiceBusy, Action changed, 
             throw new InvalidOperationException("This model is already installed.");
         var pc = _hardware = ReadHardware();
         _hardwareAt = DateTime.UtcNow;
-        if (ModelHardware.Rate(AudioModelCatalog.Family(model.Family)!, model.TotalBytes, _installed.HasEngine, installed: false, pc) is { Level: "no" } fit)
+        if (ModelHardware.Rate(AudioModelCatalog.Family(model.Family)!, model.TotalBytes, EngineReady(model.Family), installed: false, pc) is { Level: "no" } fit)
             throw new InvalidOperationException(fit.Reason);
         Start(new(id, model.Name, "model") { Total = model.TotalBytes }, (job, token) =>
             _installed.InstallAsync(Client, model, job.Report, token), changed);
@@ -273,10 +275,13 @@ internal sealed class DesktopModelService(Func<bool> voiceBusy, Action changed, 
         finally { job.Running = false; _jobStop = null; }
     }
 
-    private void Remove(string id)
+    private async Task RemoveAsync(string id)
     {
         RequireNoJob();
-        if (voiceBusy()) throw new InvalidOperationException("Stop voice processing before removing a model.");
+        var model = _installed.Read().FirstOrDefault(item => item.Id == id);
+        bool isLlm = model is not null && AudioModelCatalog.IsLanguageModel(model.Family);
+        if (!isLlm && voiceBusy()) throw new InvalidOperationException("Stop voice processing before removing a model.");
+        if (isLlm && onBeforeRemoveLlm is not null) await onBeforeRemoveLlm(id);
         if (Package(id) is { } package) package.Remove();
         else _installed.Remove(id);
         _speeds.Remove(id);
