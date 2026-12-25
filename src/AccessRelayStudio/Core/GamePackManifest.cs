@@ -70,6 +70,7 @@ public sealed record GamePackManifest
     public string License { get; init; } = "";
     public string VisionAdapter { get; init; } = "none";
     public string GameId { get; init; } = "";
+    public string GameName { get; init; } = "";
     public string TrainingAdapter { get; init; } = "none";
     public GamePackRuntime? Runtime { get; init; }
     public ControllerTrainerDefinition? ControllerTrainer { get; init; }
@@ -96,7 +97,9 @@ public sealed record GamePackManifest
         if (!((SchemaVersion == 1 && ApiVersion == 1) || (SchemaVersion == 2 && ApiVersion == 2)) || !Identifier(Id, 60) || !Identifier(Version, 40) || !Text(Name, 80)
             || !Text(Description, 1000) || !Text(License, 300) || VisionAdapter is not ("none" or "temporal-release-v1"))
             throw new InvalidDataException("Unsupported game-pack schema/API, identity, metadata or typed vision adapter.");
-        if (GameId is null || (GameId.Length != 0 && !Identifier(GameId, 60)) || !Identifier(TrainingAdapter, 80)
+        if (GameId is null || (GameId.Length != 0 && !Identifier(GameId, 60))
+            || GameName is null || (GameName.Length != 0 && !Text(GameName, 80))
+            || !Identifier(TrainingAdapter, 80)
             || (TrainingAdapter != "none" && (GameId.Length == 0 || VisionAdapter == "none" || Bindings.IsDefaultOrEmpty == false)))
             throw new InvalidDataException("A training add-on must identify its game and adapter independently of controller bindings.");
         // Checked early, because a newer contract can change the rules below.

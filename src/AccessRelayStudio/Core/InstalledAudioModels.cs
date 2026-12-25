@@ -25,6 +25,7 @@ internal sealed partial class InstalledAudioModels(string root)
     internal bool HasLlmEngine => File.Exists(LlmServerPath);
 
     [GeneratedRegex(@"\A[a-z0-9][a-z0-9-]{0,79}\z")] private static partial Regex Identifier();
+    internal static bool IsValidId(string id) => Identifier().IsMatch(id);
 
     [GeneratedRegex(@"\A[A-Za-z0-9_][A-Za-z0-9_.-]{0,79}\z")] private static partial Regex ExtraName();
 

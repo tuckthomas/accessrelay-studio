@@ -96,7 +96,7 @@ internal static class WorkspaceAndLlmVerification
         const long gb = 1L << 30;
         var family = AudioModelCatalog.Family(AudioModelCatalog.LlmFamilyId)!;
         var strong = new PcHardware("Test GPU", 16 * gb, 1 * gb, 32 * gb, 16, 200 * gb, true);
-        var coder7 = AudioModelCatalog.Listings.Single(l => l.Id == "qwen2.5-coder-7b-q4");
+        var coder7 = AudioModelCatalog.Listings.Single(l => l.Id == "qwen2-5-coder-7b-q4");
         Check(ModelHardware.Rate(family, coder7.File.Bytes, engineInstalled: false, installed: false, strong).Level == "good",
             "7B Q4 should fit well on 16 GB GPU.");
         var smallGpu = strong with { GpuBytes = 4 * gb };

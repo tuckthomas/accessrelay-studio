@@ -31,7 +31,9 @@ it('groups game add-ons onto a game card with cover art provided by the add-on a
 
   const cover = screen.getByRole('img', { name: 'Demo Adventure cover art' }) as HTMLImageElement;
   expect(cover.getAttribute('src')).toBe(coverUrl);
-  fireEvent.click(screen.getByRole('button', { name: 'Open Demo Adventure' }));
+  const openButton = screen.getByRole('button', { name: 'Open Demo Adventure' });
+  expect(openButton.textContent).toBe('Open');
+  fireEvent.click(openButton);
   await waitFor(() => expect(openGameAddon).toHaveBeenCalledWith({ gameId: 'sample-key', pluginId: 'sample-key', title: 'Demo Adventure', coverUrl }));
 
   fireEvent.click(screen.getByRole('button', { name: 'Open training' }));
@@ -107,9 +109,32 @@ it('keeps Open Example Game available and offers Update instead of Install when 
   }} command={command} openGameAddon={openGameAddon} />);
 
   expect(screen.queryByRole('button', { name: 'Install' })).toBeNull();
-  expect(screen.getByRole('button', { name: 'Open Example Game' })).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Open Example Game' }).textContent).toBe('Open');
   fireEvent.click(screen.getByRole('button', { name: 'Update to 2.1.1' }));
   await waitFor(() => expect(command).toHaveBeenCalledWith('install', { id: 'example-game', version: '2.1.1' }));
+});
+
+it('indexes and filters plugins by gameName even when the game name is omitted from title', () => {
+  const command = vi.fn();
+  render(<MarketplacePage state={{
+    loaded: true,
+    entries: [
+      { ...entries[1], id: 'sample-a', name: 'Feature A', gameId: 'sample-a', gameName: 'Sample Title', tags: ['action'] },
+      { ...entries[1], id: 'sample-b', name: 'Feature B', gameId: 'sample-b', gameName: 'Sample Title', tags: ['utility'] },
+      { ...entries[1], id: 'other-c', name: 'Feature C', gameId: 'other-c', gameName: 'Other Title', tags: ['utility'] },
+    ],
+  }} command={command} />);
+
+  fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'Sample Title' } });
+  expect(screen.getByRole('heading', { name: 'Feature A' })).toBeTruthy();
+  expect(screen.getByRole('heading', { name: 'Feature B' })).toBeTruthy();
+  expect(screen.queryByRole('heading', { name: 'Feature C' })).toBeNull();
+
+  fireEvent.change(screen.getByRole('searchbox'), { target: { value: '' } });
+  selectValue(screen.getByRole('combobox', { name: 'Game' }), 'Sample Title');
+  expect(screen.getByRole('heading', { name: 'Feature A' })).toBeTruthy();
+  expect(screen.getByRole('heading', { name: 'Feature B' })).toBeTruthy();
+  expect(screen.queryByRole('heading', { name: 'Feature C' })).toBeNull();
 });
 
 const offers = [

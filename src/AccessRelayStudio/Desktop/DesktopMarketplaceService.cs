@@ -64,7 +64,7 @@ internal sealed class DesktopMarketplaceService(IMarketplaceInstallation control
                 : installed && visionPlugins.HasCover(entry.Id, installedPack?.Manifest.Version ?? entry.Version)
                     ? $"{entry.Id}/{installedPack?.Manifest.Version ?? entry.Version}" : null;
             return new { entry.Id, entry.Name, entry.Description, entry.Author, entry.Version,
-                entry.Kind, entry.GameId, entry.License, entry.Tags, entry.NativeCode, entry.ManifestSha256,
+                entry.Kind, entry.GameId, entry.GameName, entry.License, entry.Tags, entry.NativeCode, entry.ManifestSha256,
                 installed, installedVersion = installedPack?.Manifest.Version, updateAvailable,
                 coverUrl = coverKey is null ? null : "https://media.accessrelay.test/marketplace/cover/" + coverKey,
                 suppliesAudio = visionPlugins.AudioSources.Any(source => source.Id == entry.Id),

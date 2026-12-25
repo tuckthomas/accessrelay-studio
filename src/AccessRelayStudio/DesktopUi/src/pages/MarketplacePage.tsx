@@ -15,6 +15,7 @@ type Entry = {
   version: string;
   kind: 'script' | 'plugin' | 'controller-profile' | 'training-plugin' | 'theme';
   gameId?: string;
+  gameName?: string;
   license: string;
   tags: string[];
   installed: boolean;
@@ -178,10 +179,11 @@ export function MarketplacePage({
     });
   }
 
+  const entryGameKey = (entry: Entry) => entry.gameName || entry.gameId || '';
   const entries = allEntries.filter(entry =>
     (kind === 'all' || entry.kind === kind)
-    && (game === 'all' || entry.gameId === game)
-    && [entry.name, entry.description, entry.author, entry.gameId ?? '', ...entry.tags]
+    && (game === 'all' || entryGameKey(entry) === game)
+    && [entry.name, entry.description, entry.author, entry.gameId ?? '', entry.gameName ?? '', ...entry.tags]
       .join(' ')
       .toLowerCase()
       .includes(query.toLowerCase()));
@@ -213,7 +215,17 @@ export function MarketplacePage({
     }
   }
 
-  const availableGames = [...new Set<string>(allEntries.flatMap(entry => entry.gameId ? [entry.gameId] : []))];
+  const availableGames = (() => {
+    const seen = new Map<string, string>();
+    for (const entry of allEntries) {
+      if (!entry.gameId) continue;
+      const key = entryGameKey(entry);
+      if (!seen.has(key)) {
+        seen.set(key, entry.gameName || getGameMeta(entry.gameId, installedPlugins.find(plugin => plugin.id === entry.gameId)?.name).title);
+      }
+    }
+    return [...seen.entries()].map(([id, label]) => ({ id, label }));
+  })();
 
   function resolvePluginId(groupEntries: Entry[], gameId: string): string | undefined {
     const installedEntryPlugin = groupEntries.find(e => e.installed && e.trainingPluginId)?.trainingPluginId;
@@ -290,7 +302,7 @@ export function MarketplacePage({
       {!modelGroup && <Field label="Game">
         <Select value={game} onValueChange={setGame}>
           <SelectOption value="all">All games</SelectOption>
-          {availableGames.map(id => <SelectOption key={id} value={id}>{getGameMeta(id, installedPlugins.find(plugin => plugin.id === id)?.name).title}</SelectOption>)}
+          {availableGames.map(item => <SelectOption key={item.id} value={item.id}>{item.label}</SelectOption>)}
         </Select>
       </Field>}
     </div>
@@ -326,8 +338,9 @@ export function MarketplacePage({
                 onClick={() => void run('install', selection(entry))}><Icon name="download" size={17} />Install</Button>;
               const actions = <>
                 {canOpen && <Button variant="primary" disabled={!!busy && busy !== 'refresh'} busy={busy === `open:${group.gameId}`}
+                  aria-label={`Open ${meta.title}`}
                   onClick={() => void launchGame(group.gameId, interactivePluginId!, meta.title, coverUrl)}>
-                  <Icon name="play" size={17} />Open {meta.title}</Button>}
+                  <Icon name="play" size={17} />Open</Button>}
                 {trainingEntry && openTraining && <Button disabled={!!busy} busy={busy === trainingEntry.id + ':training'}
                   onClick={() => void launchTraining(trainingEntry)}><Icon name="book" size={17} />Open training</Button>}
                 {single && !primaryEntry.installed && install(primaryEntry)}
@@ -356,8 +369,8 @@ export function MarketplacePage({
                   description={entry.description} meta={[entry.author, version(entry)].filter(Boolean).join(' · ')}
                   source={{ open: () => openSource(entry) }}
                   actions={workspace && openWorkspace
-                    ? <Button variant="primary" onClick={() => openWorkspace(workspace.sidebarPage.id)}>
-                      <Icon name={workspace.sidebarPage.icon || 'code'} size={17} />Open {workspace.sidebarPage.label}</Button>
+                    ? <Button variant="primary" aria-label={`Open ${workspace.sidebarPage.label}`} onClick={() => openWorkspace(workspace.sidebarPage.id)}>
+                      <Icon name={workspace.sidebarPage.icon || 'code'} size={17} />Open</Button>
                     : entry.installed && entry.trainingPluginId && openTraining
                     ? <Button variant="primary" disabled={!!busy} busy={busy === entry.id + ':training'} onClick={() => void launchTraining(entry)}>
                       <Icon name="book" size={17} />Open training</Button>

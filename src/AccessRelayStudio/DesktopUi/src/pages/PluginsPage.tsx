@@ -183,8 +183,9 @@ export function PluginsPage({
               const canOpen = !!interactivePluginId && !!openGameAddon;
               const actions = <>
                 {canOpen && <Button variant="primary" disabled={!!busy} busy={busy === `open:${group.gameId}`}
+                  aria-label={`Open ${meta.title}`}
                   onClick={() => void launchGame(group.gameId, interactivePluginId!, meta.title, coverUrl)}>
-                  <Icon name="play" size={17} />Open {meta.title}</Button>}
+                  <Icon name="play" size={17} />Open</Button>}
                 {trainingEntry && openTraining && <Button disabled={!!busy} busy={busy === `${trainingEntry.id}:training`}
                   onClick={() => void launchTraining(trainingEntry)}><Icon name="book" size={17} />Open training</Button>}
               </>;
@@ -215,8 +216,8 @@ export function PluginsPage({
                   badge={entry.updateAvailable ? <Badge tone="warning">Update available</Badge> : undefined}
                   meta={[entry.author, `v${entry.installedVersion || entry.version}`].filter(Boolean).join(' · ')}
                   actions={ws && openWorkspace
-                    ? <Button variant="primary" onClick={() => openWorkspace(ws.sidebarPage.id)}>
-                      <Icon name={ws.sidebarPage.icon || 'code'} size={17} />Open {ws.sidebarPage.label}</Button>
+                    ? <Button variant="primary" aria-label={`Open ${ws.sidebarPage.label}`} onClick={() => openWorkspace(ws.sidebarPage.id)}>
+                      <Icon name={ws.sidebarPage.icon || 'code'} size={17} />Open</Button>
                     : entry.trainingPluginId && openTraining
                     ? <Button variant="primary" disabled={!!busy} busy={busy === `${entry.id}:training`} onClick={() => void launchTraining(entry)}>
                       <Icon name="book" size={17} />Open training</Button>

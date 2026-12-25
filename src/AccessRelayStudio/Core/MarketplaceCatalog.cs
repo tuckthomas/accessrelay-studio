@@ -7,7 +7,7 @@ namespace AccessRelayStudio.Core;
 
 internal sealed record MarketplaceEntry(string Id, string Name, string Description, string Author, string Version,
     string Kind, string License, string ManifestPath, string ManifestSha256, string[] Tags, string GameId = "", bool NativeCode = false,
-    string? CoverPath = null, string? CoverSha256 = null);
+    string? CoverPath = null, string? CoverSha256 = null, string GameName = "");
 internal sealed record MarketplaceCatalog(int SchemaVersion, MarketplaceEntry[] Entries)
 {
     internal void Validate()
@@ -20,6 +20,7 @@ internal sealed record MarketplaceCatalog(int SchemaVersion, MarketplaceEntry[] 
             if (!GamePackManifest.Identifier(entry.Id, 60) || !GamePackManifest.Identifier(entry.Version, 40)
                 || entry.Kind is not ("script" or "plugin" or "controller-profile" or "training-plugin" or "theme")
                 || entry.GameId is null || (entry.GameId.Length != 0 && !GamePackManifest.Identifier(entry.GameId, 60))
+                || entry.GameName is null || (entry.GameName.Length != 0 && !Text(entry.GameName, 80))
                 || (entry.Kind == "training-plugin" && entry.GameId.Length == 0)
                 || (entry.Kind == "theme" && (entry.GameId.Length != 0 || entry.NativeCode)) || !Text(entry.Name, 80) || !Text(entry.Description, 1000)
                 || !Text(entry.Author, 80) || !Text(entry.License, 300) || !GamePackManifest.Hash(entry.ManifestSha256)
@@ -100,7 +101,7 @@ internal sealed class MarketplaceClient(HttpClient http)
         manifest.Validate();
         if (manifest.Id != entry.Id || manifest.Version != entry.Version || manifest.Name != entry.Name || manifest.License != entry.License)
             throw new InvalidDataException("The package does not match its listing.");
-        if (entry.GameId != manifest.GameId || (entry.Kind == "training-plugin") != (manifest.TrainingAdapter != "none"))
+        if (entry.GameId != manifest.GameId || entry.GameName != manifest.GameName || (entry.Kind == "training-plugin") != (manifest.TrainingAdapter != "none"))
             throw new InvalidDataException("The package capabilities or game do not match its listing.");
         if ((entry.Kind == "theme") != manifest.IsTheme) throw new InvalidDataException("The package type does not match its listing.");
         if (entry.NativeCode != (manifest.Runtime is not null)) throw new InvalidDataException("The package runtime does not match its listing.");

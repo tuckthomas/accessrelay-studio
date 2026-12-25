@@ -122,6 +122,7 @@ internal static class AudioModelVerification
         Require(AudioModelCatalog.Listings.Select(item => item.Id).Distinct().Count() == AudioModelCatalog.Listings.Length, "Listing ids repeat.");
         foreach (var listing in AudioModelCatalog.Listings)
         {
+            Require(InstalledAudioModels.IsValidId(listing.Id), listing.Id + " is not a valid install folder id.");
             Require(AudioModelCatalog.Family(listing.Family) is not null, listing.Id + " has no family.");
             Require(listing.Origin is { } origin && ModelHubClient.ValidRepository(origin.Repository) && DateOnly.TryParseExact(origin.Published, "yyyy-MM-dd", out _), listing.Id + " has no date.");
             Require(listing.File.Sha256.Length == 64 && listing.File.Bytes > 0 && listing.License.Length > 0, listing.Id + " is incomplete.");
