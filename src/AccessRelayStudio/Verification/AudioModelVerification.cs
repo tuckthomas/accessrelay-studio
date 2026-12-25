@@ -60,7 +60,7 @@ internal static class AudioModelVerification
             {
                 // The other models come from their makers' own uploads, which are on one site.
                 if (group.Key != AudioModelCatalog.Conversions && group.First().File.Site != site.Id) continue;
-                var files = await client.FilesAsync(site, group.Key, default);
+                var files = await client.FilesAsync(site, group.Key, default, AudioModelCatalog.IsLanguageModel(group.First().Family) ? "llm" : "");
                 foreach (var listing in group)
                 {
                     var file = files.Files.FirstOrDefault(item => item.File.Path == listing.File.Path);
