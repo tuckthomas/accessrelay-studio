@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Runtime.InteropServices;
 
 namespace AccessRelayStudio.Vision;
@@ -5,6 +6,49 @@ namespace AccessRelayStudio.Vision;
 /// <summary>Fixed Windows SDK D3D11 ABI declarations; no external plugin code.</summary>
 internal static class D3D11ComputeNative
 {
+    private static readonly ConcurrentDictionary<nint, ContextVtable> ContextVtables = new();
+
+    internal sealed class ContextVtable
+    {
+        internal readonly Map Map;
+        internal readonly Unmap Unmap;
+        internal readonly Dispatch Dispatch;
+        internal readonly CopyRegion CopyRegion;
+        internal readonly CopyResource CopyResource;
+        internal readonly Update Update;
+        internal readonly UpdateRegion UpdateRegion;
+        internal readonly SetResources SetResources;
+        internal readonly SetResources SetConstantBuffers;
+        internal readonly SetUavs SetUavs;
+        internal readonly SetShader SetShader;
+
+        internal ContextVtable(nint table)
+        {
+            Map = Slot<Map>(table, 14);
+            Unmap = Slot<Unmap>(table, 15);
+            Dispatch = Slot<Dispatch>(table, 41);
+            CopyRegion = Slot<CopyRegion>(table, 46);
+            CopyResource = Slot<CopyResource>(table, 47);
+            Update = Slot<Update>(table, 48);
+            UpdateRegion = Slot<UpdateRegion>(table, 48);
+            SetResources = Slot<SetResources>(table, 67);
+            SetUavs = Slot<SetUavs>(table, 68);
+            SetShader = Slot<SetShader>(table, 69);
+            SetConstantBuffers = Slot<SetResources>(table, 71);
+        }
+
+        private static T Slot<T>(nint table, int slot) where T : Delegate =>
+            Marshal.GetDelegateForFunctionPointer<T>(Marshal.ReadIntPtr(table, slot * nint.Size));
+    }
+
+    internal static ContextVtable ForContext(nint context)
+    {
+        nint table = Marshal.ReadIntPtr(context);
+        return ContextVtables.TryGetValue(table, out var cached)
+            ? cached
+            : ContextVtables.GetOrAdd(table, static t => new ContextVtable(t));
+    }
+
     internal static T Method<T>(nint instance, int slot) where T : Delegate =>
         Marshal.GetDelegateForFunctionPointer<T>(Marshal.ReadIntPtr(Marshal.ReadIntPtr(instance), slot * nint.Size));
     internal static void Release(ref nint instance) { nint old = instance; instance = 0; if (old != 0) Marshal.Release(old); }

@@ -26,15 +26,25 @@ internal sealed class XboxHomeAccount(HttpClient http, IXboxRefreshStore store)
     private Uri? _region;
     private XboxLibraryClient? _library;
     private DateTimeOffset _libraryExpires;
-    // Remote Play and the library can ask for a token at the same time.
+    // Remote Play, the library and transfer-token requests can run concurrently.
+    // _refresh serializes OAuth refresh-token rotations; _stateGate guards cached
+    // in-memory tokens and _generation so SignOut never races with in-flight calls.
     private readonly SemaphoreSlim _refresh = new(1, 1);
+    private readonly object _stateGate = new();
+    private long _generation;
 
     internal bool HasAccount => store.Read() is not null;
     internal void SignOut()
     {
-        store.Clear();
-        _access = _streamToken = null;
-        _region = null; _library = null;
+        lock (_stateGate)
+        {
+            _generation++;
+            _access = _streamToken = null;
+            _accessExpires = _streamExpires = _libraryExpires = default;
+            _region = null;
+            _library = null;
+            store.Clear();
+        }
     }
 
     internal async Task SignInAsync(Action<XboxDevicePrompt?> show, CancellationToken ct)
@@ -59,8 +69,13 @@ internal sealed class XboxHomeAccount(HttpClient http, IXboxRefreshStore store)
                     var token = await FormAsync(Login + "token", new() { ["client_id"] = ClientId,
                         ["grant_type"] = "urn:ietf:params:oauth:grant-type:device_code", ["device_code"] = code }, deadline.Token);
                     ct.ThrowIfCancellationRequested();
-                    AcceptToken(token, requireRefresh: true);
-                    _region = null; _streamToken = null; _library = null;
+                    lock (_stateGate)
+                    {
+                        _generation++;
+                        AcceptTokenCore(token, requireRefresh: true);
+                        _region = null; _streamToken = null; _library = null;
+                        _streamExpires = _libraryExpires = default;
+                    }
                     return;
                 }
                 catch (XboxHomeHttpException e) when (e.Code == "authorization_pending") { }
@@ -73,8 +88,13 @@ internal sealed class XboxHomeAccount(HttpClient http, IXboxRefreshStore store)
 
     internal async Task<XboxHomeService> ServiceAsync(CancellationToken ct)
     {
-        if (_region is not null && _streamToken is not null && _streamExpires > DateTimeOffset.UtcNow.AddMinutes(1))
-            return new(http, _region, _streamToken, TransferTokenAsync);
+        long generation;
+        lock (_stateGate)
+        {
+            if (_region is not null && _streamToken is not null && _streamExpires > DateTimeOffset.UtcNow.AddMinutes(1))
+                return new(http, _region, _streamToken, TransferTokenAsync);
+            generation = _generation;
+        }
         var xsts = await AuthorizeAsync("http://gssv.xboxlive.com/", ct);
         using var login = new HttpRequestMessage(HttpMethod.Post, "https://xhome.gssv-play-prod.xboxlive.com/v2/login/user");
         login.Headers.Add("X-Gssv-Client", "XboxComBrowser");
@@ -86,58 +106,118 @@ internal sealed class XboxHomeAccount(HttpClient http, IXboxRefreshStore store)
             || address.Scheme != "https" || !address.IsDefaultPort || address.UserInfo.Length != 0 || !address.Host.EndsWith(".xboxlive.com", StringComparison.Ordinal))
             throw new InvalidDataException("Xbox did not return a default home streaming region.");
         ct.ThrowIfCancellationRequested();
-        _region = new Uri(address.GetLeftPart(UriPartial.Authority));
-        _streamToken = stream.GetProperty("gsToken").GetString() ?? throw new InvalidDataException("Xbox did not return a home token.");
-        _streamExpires = DateTimeOffset.UtcNow.AddSeconds(Math.Clamp(stream.GetProperty("durationInSeconds").GetInt32(), 0, 86400));
-        return new(http, _region, _streamToken, TransferTokenAsync);
+        var nextRegion = new Uri(address.GetLeftPart(UriPartial.Authority));
+        string nextToken = stream.GetProperty("gsToken").GetString() ?? throw new InvalidDataException("Xbox did not return a home token.");
+        var nextExpires = DateTimeOffset.UtcNow.AddSeconds(Math.Clamp(stream.GetProperty("durationInSeconds").GetInt32(), 0, 86400));
+        lock (_stateGate)
+        {
+            if (generation != _generation)
+                throw new InvalidOperationException("Sign in to your Microsoft account first.");
+            _region = nextRegion;
+            _streamToken = nextToken;
+            _streamExpires = nextExpires;
+            return new(http, nextRegion, nextToken, TransferTokenAsync);
+        }
     }
 
     /// <summary>Uses the same Microsoft sign-in as Remote Play. No further permission is requested.</summary>
     internal async Task<XboxLibraryClient> LibraryAsync(CancellationToken ct)
     {
-        if (_library is not null && _libraryExpires > DateTimeOffset.UtcNow.AddMinutes(1)) return _library;
+        long generation;
+        lock (_stateGate)
+        {
+            if (_library is not null && _libraryExpires > DateTimeOffset.UtcNow.AddMinutes(1)) return _library;
+            generation = _generation;
+        }
         var xsts = await AuthorizeAsync("http://xboxlive.com", ct);
         var claims = xsts.GetProperty("DisplayClaims").GetProperty("xui")[0];
         string xuid = claims.GetProperty("xid").GetString() ?? "", hash = claims.GetProperty("uhs").GetString() ?? "";
         if (xuid.Length is 0 or > 20 || !xuid.All(char.IsAsciiDigit) || hash.Length == 0) throw new InvalidDataException("Xbox did not identify the signed-in account.");
         ct.ThrowIfCancellationRequested();
-        _libraryExpires = xsts.TryGetProperty("NotAfter", out var expires) && expires.TryGetDateTimeOffset(out var until)
+        var expires = xsts.TryGetProperty("NotAfter", out var notAfter) && notAfter.TryGetDateTimeOffset(out var until)
             ? until : DateTimeOffset.UtcNow.AddMinutes(30);
-        return _library = new(http, xuid, $"XBL3.0 x={hash};{xsts.GetProperty("Token").GetString()}");
+        var client = new XboxLibraryClient(http, xuid, $"XBL3.0 x={hash};{xsts.GetProperty("Token").GetString()}");
+        lock (_stateGate)
+        {
+            if (generation != _generation)
+                throw new InvalidOperationException("Sign in to your Microsoft account first.");
+            _libraryExpires = expires;
+            return _library = client;
+        }
     }
 
     private async Task<JsonElement> AuthorizeAsync(string service, CancellationToken ct)
     {
+        string access;
         await _refresh.WaitAsync(ct);
         try
         {
-            if (_access is null || _accessExpires <= DateTimeOffset.UtcNow.AddMinutes(1))
+            string? cached;
+            string? refresh;
+            long generation;
+            lock (_stateGate)
             {
+                cached = _access is not null && _accessExpires > DateTimeOffset.UtcNow.AddMinutes(1) ? _access : null;
+                refresh = cached is null ? store.Read() : null;
+                generation = _generation;
+            }
+            if (cached is not null)
+            {
+                access = cached;
+            }
+            else
+            {
+                if (refresh is null) throw new InvalidOperationException("Sign in to your Microsoft account first.");
                 var token = await FormAsync(Login + "token", new() { ["client_id"] = ClientId, ["grant_type"] = "refresh_token",
-                    ["refresh_token"] = Refresh(), ["scope"] = Scope }, ct);
+                    ["refresh_token"] = refresh, ["scope"] = Scope }, ct);
                 ct.ThrowIfCancellationRequested();
-                AcceptToken(token, requireRefresh: false);
+                lock (_stateGate)
+                {
+                    if (generation != _generation)
+                        throw new InvalidOperationException("Sign in to your Microsoft account first.");
+                    access = AcceptTokenCore(token, requireRefresh: false);
+                }
             }
         }
         catch (XboxHomeHttpException e) when (e.Code == "invalid_grant")
         { SignOut(); throw new InvalidOperationException("Your Microsoft sign-in expired. Sign in again."); }
         finally { _refresh.Release(); }
         var user = await XboxPost("https://user.auth.xboxlive.com/user/authenticate", new { Properties = new {
-            AuthMethod = "RPS", RpsTicket = "d=" + _access, SiteName = "user.auth.xboxlive.com" }, RelyingParty = "http://auth.xboxlive.com", TokenType = "JWT" }, ct);
+            AuthMethod = "RPS", RpsTicket = "d=" + access, SiteName = "user.auth.xboxlive.com" }, RelyingParty = "http://auth.xboxlive.com", TokenType = "JWT" }, ct);
         return await XboxPost("https://xsts.auth.xboxlive.com/xsts/authorize", new { Properties = new {
             SandboxId = "RETAIL", UserTokens = new[] { user.GetProperty("Token").GetString() } }, RelyingParty = service, TokenType = "JWT" }, ct);
     }
 
     private async Task<string> TransferTokenAsync(CancellationToken ct)
     {
-        var result = await FormAsync("https://login.live.com/oauth20_token.srf", new() { ["client_id"] = ClientId,
-            ["grant_type"] = "refresh_token", ["refresh_token"] = Refresh(),
-            ["scope"] = "service::http://Passport.NET/purpose::PURPOSE_XBOX_CLOUD_CONSOLE_TRANSFER_TOKEN" }, ct);
-        return result.GetProperty("access_token").GetString()!;
+        await _refresh.WaitAsync(ct);
+        try
+        {
+            string refresh;
+            long generation;
+            lock (_stateGate)
+            {
+                refresh = RefreshCore();
+                generation = _generation;
+            }
+            var result = await FormAsync("https://login.live.com/oauth20_token.srf", new() { ["client_id"] = ClientId,
+                ["grant_type"] = "refresh_token", ["refresh_token"] = refresh,
+                ["scope"] = "service::http://Passport.NET/purpose::PURPOSE_XBOX_CLOUD_CONSOLE_TRANSFER_TOKEN" }, ct);
+            ct.ThrowIfCancellationRequested();
+            lock (_stateGate)
+            {
+                if (generation != _generation)
+                    throw new InvalidOperationException("Sign in to your Microsoft account first.");
+                if (result.TryGetProperty("refresh_token", out var rotated) && !string.IsNullOrEmpty(rotated.GetString()))
+                    store.Save(rotated.GetString()!);
+            }
+            return result.GetProperty("access_token").GetString()!;
+        }
+        finally { _refresh.Release(); }
     }
 
-    private string Refresh() => store.Read() ?? throw new InvalidOperationException("Sign in to your Microsoft account first.");
-    private void AcceptToken(JsonElement token, bool requireRefresh)
+    private string RefreshCore() => store.Read() ?? throw new InvalidOperationException("Sign in to your Microsoft account first.");
+    private string AcceptTokenCore(JsonElement token, bool requireRefresh)
     {
         string? access = token.GetProperty("access_token").GetString();
         if (string.IsNullOrWhiteSpace(access)) throw new InvalidDataException("Microsoft returned an empty access token.");
@@ -145,6 +225,7 @@ internal sealed class XboxHomeAccount(HttpClient http, IXboxRefreshStore store)
         if (token.TryGetProperty("refresh_token", out var refresh) && !string.IsNullOrEmpty(refresh.GetString())) store.Save(refresh.GetString()!);
         else if (requireRefresh) throw new InvalidDataException("Microsoft did not return a refresh token.");
         _access = access; _accessExpires = expires;
+        return access;
     }
 
     private async Task<JsonElement> FormAsync(string url, Dictionary<string,string> values, CancellationToken ct)

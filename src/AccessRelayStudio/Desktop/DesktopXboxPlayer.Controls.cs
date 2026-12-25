@@ -49,11 +49,18 @@ public sealed partial class DesktopXboxPlayer
         var dispatcher = DispatcherQueue;
         _navigation = new(command => dispatcher.TryEnqueue(() => OnController(command)));
         _runtime?.SetPlayerNavigation(_navigation);
+        connection.TitleChanged += OnTitleChanged;
         ShowPanel(Panel.Grip);
         StartSplash();
         RefreshPluginMenuState();
         RefreshPlayerState();
+        if (connection.Peer?.Title is not null) _ = ObserveTitle?.Invoke();
         _refresh?.Start();
+    }
+
+    private void OnTitleChanged(XboxTitleInfo title)
+    {
+        if (!_closing) DispatcherQueue.TryEnqueue(() => { if (!_closing) _ = ObserveTitle?.Invoke(); });
     }
 
     internal void ShowDisconnected(string? message)
@@ -111,7 +118,9 @@ public sealed partial class DesktopXboxPlayer
         _saveVideo = null;
         _navigation?.SetView(false, false);
         _runtime?.SetPlayerNavigation(null);
-        _navigation = null; _runtime = null; _feedback = null; _connection = null; _report = null;
+        _navigation = null; _runtime = null; _feedback = null;
+        if (_connection is { } previousConnection) previousConnection.TitleChanged -= OnTitleChanged;
+        _connection = null; _report = null;
     }
 
     private void InitializeControls()
@@ -120,7 +129,7 @@ public sealed partial class DesktopXboxPlayer
         if (File.Exists(iconPath)) SplashIcon.Source = new BitmapImage(new Uri(iconPath));
         _refresh = DispatcherQueue.CreateTimer();
         _refresh.Interval = TimeSpan.FromSeconds(1);
-        _refresh.Tick += (_, _) => { if (!_closing) { RefreshPlayerState(); _ = ObserveTitle?.Invoke(); } };
+        _refresh.Tick += (_, _) => { if (!_closing) RefreshPlayerState(); };
         InitializePluginMenu();
         Guide.LostFocus += (_, _) => RestoreGuideCursor();
         foreach (var button in new[] { Grip, PluginButton, PluginQuickButton, PluginMenuClose, More, Guide, Dismiss, Sound, Expand, Overlays, PoseOverlays, Settings, Feedback,

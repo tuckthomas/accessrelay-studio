@@ -18,6 +18,7 @@ internal sealed partial class D3D11ClassifiedSurface : ICapturedFrameSurface, IV
     private const byte Pending = 1, Copying = 2, Available = 3;
     private readonly VisionColorRules _rules;
     private nint _owner, _context, _shader, _image, _view, _staging, _flags, _flagsReadback, _constants;
+    internal readonly ContextVtable _dc;
     private readonly nint[] _inputs = new nint[1], _outputs = new nint[1], _settings = new nint[1], _empty = new nint[1];
     private readonly int _width, _height, _words, _tileCols;
     private readonly int[] _result;
@@ -94,6 +95,7 @@ internal sealed partial class D3D11ClassifiedSurface : ICapturedFrameSurface, IV
             nint device = gst_d3d11_device_get_device_handle(owner);
             _context = gst_d3d11_device_get_device_context_handle(owner);
             if (device == 0 || _context == 0) throw new NotSupportedException("D3D11 compute is unavailable.");
+            _dc = ForContext(_context);
             _shader = CreateShader(device, Bytecode.Value);
             var desc = new TextureDescription { Width = (uint)w, Height = (uint)h, Format = 87, Mips = 1, ArraySize = 1, Samples = 1, BindFlags = 8 };
             Marshal.ThrowExceptionForHR(Method<CreateTexture>(device, 5)(device, ref desc, 0, out _image));
@@ -119,26 +121,27 @@ internal sealed partial class D3D11ClassifiedSurface : ICapturedFrameSurface, IV
         _full = false; _misses = 0; Array.Clear(_tiles);
         CpuReadbackBytes = 0; CpuReadbackMs = 0;
         var c = _context;
+        var dc = _dc;
         gst_d3d11_device_lock(_owner);
         try
         {
-            Method<CopyResource>(c, 47)(c, _image, source);
-            Method<SetResources>(c, 67)(c, 0, 1, _inputs);
-            Method<SetUavs>(c, 68)(c, 0, 1, _outputs, 0);
-            Method<SetResources>(c, 71)(c, 0, 1, _settings);
-            Method<SetShader>(c, 69)(c, _shader, 0, 0);
-            try { Method<Dispatch>(c, 41)(c, (uint)(_width + 63) / 64, (uint)(_height + 7) / 8, 1); }
+            dc.CopyResource(c, _image, source);
+            dc.SetResources(c, 0, 1, _inputs);
+            dc.SetUavs(c, 0, 1, _outputs, 0);
+            dc.SetConstantBuffers(c, 0, 1, _settings);
+            dc.SetShader(c, _shader, 0, 0);
+            try { dc.Dispatch(c, (uint)(_width + 63) / 64, (uint)(_height + 7) / 8, 1); }
             finally
             {
-                Method<SetResources>(c, 67)(c, 0, 1, _empty);
-                Method<SetUavs>(c, 68)(c, 0, 1, _empty, 0);
-                Method<SetResources>(c, 71)(c, 0, 1, _empty);
-                Method<SetShader>(c, 69)(c, 0, 0, 0);
+                dc.SetResources(c, 0, 1, _empty);
+                dc.SetUavs(c, 0, 1, _empty, 0);
+                dc.SetConstantBuffers(c, 0, 1, _empty);
+                dc.SetShader(c, 0, 0, 0);
             }
-            Method<CopyResource>(c, 47)(c, _flagsReadback, _flags);
-            Marshal.ThrowExceptionForHR(Method<D3D11ComputeNative.Map>(c, 14)(c, _flagsReadback, 0, 1, 0, out var mapped));
+            dc.CopyResource(c, _flagsReadback, _flags);
+            Marshal.ThrowExceptionForHR(dc.Map(c, _flagsReadback, 0, 1, 0, out var mapped));
             try { Marshal.Copy(mapped.Data, _result, 0, _result.Length); }
-            finally { Method<Unmap>(c, 15)(c, _flagsReadback, 0); }
+            finally { dc.Unmap(c, _flagsReadback, 0); }
         }
         finally { gst_d3d11_device_unlock(_owner); }
         ulong hash = 14695981039346656037;
@@ -220,13 +223,14 @@ internal sealed partial class D3D11ClassifiedSurface : ICapturedFrameSurface, IV
         }
         if (_regions.Count == 0) return;
         var c = _context;
+        var dc = _dc;
         gst_d3d11_device_lock(_owner);
         try
         {
-            var copy = Method<CopyRegion>(c, 46);
+            var copy = dc.CopyRegion;
             foreach (ref var box in CollectionsMarshal.AsSpan(_regions))
                 copy(c, _staging, 0, box.Left, box.Top, 0, _image, 0, ref box);
-            Marshal.ThrowExceptionForHR(Method<D3D11ComputeNative.Map>(c, 14)(c, _staging, 0, 1, 0, out var mapped));
+            Marshal.ThrowExceptionForHR(dc.Map(c, _staging, 0, 1, 0, out var mapped));
             try
             {
                 foreach (var box in _regions)
@@ -238,7 +242,7 @@ internal sealed partial class D3D11ClassifiedSurface : ICapturedFrameSurface, IV
                 }
                 _tiles.AsSpan().Replace(Copying, Available);
             }
-            finally { Method<Unmap>(c, 15)(c, _staging, 0); }
+            finally { dc.Unmap(c, _staging, 0); }
         }
         catch
         {

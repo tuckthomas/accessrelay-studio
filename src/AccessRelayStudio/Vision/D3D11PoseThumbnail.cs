@@ -77,25 +77,26 @@ void main(uint3 id : SV_DispatchThreadID) {
             _parameters[4] = w; _parameters[5] = h;
             _parameters[6] = frame._width; _parameters[7] = frame._height;
             nint c = frame._context;
+            var dc = frame._dc;
             gst_d3d11_device_lock(frame._owner);
             try
             {
-                Method<Update>(c, 48)(c, _data, 0, 0, Marshal.UnsafeAddrOfPinnedArrayElement(_parameters, 0), 0, 0);
-                Method<SetResources>(c, 67)(c, 0, 2, _inputs);
-                Method<SetUavs>(c, 68)(c, 0, 1, _outputs, 0);
-                Method<SetShader>(c, 69)(c, _shader, 0, 0);
-                try { Method<Dispatch>(c, 41)(c, (uint)(w + 7) / 8, (uint)(h + 7) / 8, 1); }
+                dc.Update(c, _data, 0, 0, Marshal.UnsafeAddrOfPinnedArrayElement(_parameters, 0), 0, 0);
+                dc.SetResources(c, 0, 2, _inputs);
+                dc.SetUavs(c, 0, 1, _outputs, 0);
+                dc.SetShader(c, _shader, 0, 0);
+                try { dc.Dispatch(c, (uint)(w + 7) / 8, (uint)(h + 7) / 8, 1); }
                 finally
                 {
-                    Method<SetResources>(c, 67)(c, 0, 2, _empty);
-                    Method<SetUavs>(c, 68)(c, 0, 1, _empty, 0);
-                    Method<SetShader>(c, 69)(c, 0, 0, 0);
+                    dc.SetResources(c, 0, 2, _empty);
+                    dc.SetUavs(c, 0, 1, _empty, 0);
+                    dc.SetShader(c, 0, 0, 0);
                 }
                 Box area = new() { Right = (uint)(w * h * 4), Bottom = 1, Back = 1 };
-                Method<CopyRegion>(c, 46)(c, _readback, 0, 0, 0, 0, _result, 0, ref area);
-                Marshal.ThrowExceptionForHR(Method<D3D11ComputeNative.Map>(c, 14)(c, _readback, 0, 1, 0, out var map));
+                dc.CopyRegion(c, _readback, 0, 0, 0, 0, _result, 0, ref area);
+                Marshal.ThrowExceptionForHR(dc.Map(c, _readback, 0, 1, 0, out var map));
                 try { Marshal.Copy(map.Data, target, 0, w * h * 4); }
-                finally { Method<Unmap>(c, 15)(c, _readback, 0); }
+                finally { dc.Unmap(c, _readback, 0); }
             }
             finally { gst_d3d11_device_unlock(frame._owner); }
         }

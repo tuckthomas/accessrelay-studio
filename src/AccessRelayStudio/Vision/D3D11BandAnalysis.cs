@@ -147,26 +147,27 @@ internal sealed partial class D3D11ClassifiedSurface
             }
 
             nint c = frame._context;
+            var dc = frame._dc;
             gst_d3d11_device_lock(frame._owner);
             try
             {
                 Box upload = new() { Right = (uint)at * 4, Bottom = 1, Back = 1 };
-                Method<UpdateRegion>(c, 48)(c, _data, 0, ref upload, Marshal.UnsafeAddrOfPinnedArrayElement(_parameters, 0), 0, 0);
-                Method<SetResources>(c, 67)(c, 0, 2, _inputs);
-                Method<SetUavs>(c, 68)(c, 0, 1, _outputs, 0);
-                Method<SetShader>(c, 69)(c, _shader, 0, 0);
-                try { Method<Dispatch>(c, 41)(c, (uint)bands.Length, 1, 1); }
+                dc.UpdateRegion(c, _data, 0, ref upload, Marshal.UnsafeAddrOfPinnedArrayElement(_parameters, 0), 0, 0);
+                dc.SetResources(c, 0, 2, _inputs);
+                dc.SetUavs(c, 0, 1, _outputs, 0);
+                dc.SetShader(c, _shader, 0, 0);
+                try { dc.Dispatch(c, (uint)bands.Length, 1, 1); }
                 finally
                 {
-                    Method<SetResources>(c, 67)(c, 0, 2, _empty);
-                    Method<SetUavs>(c, 68)(c, 0, 1, _empty, 0);
-                    Method<SetShader>(c, 69)(c, 0, 0, 0);
+                    dc.SetResources(c, 0, 2, _empty);
+                    dc.SetUavs(c, 0, 1, _empty, 0);
+                    dc.SetShader(c, 0, 0, 0);
                 }
                 Box region = new() { Right = (uint)bands.Length * 16, Bottom = 1, Back = 1 };
-                Method<CopyRegion>(c, 46)(c, _readback, 0, 0, 0, 0, _result, 0, ref region);
-                Marshal.ThrowExceptionForHR(Method<D3D11ComputeNative.Map>(c, 14)(c, _readback, 0, 1, 0, out var map));
+                dc.CopyRegion(c, _readback, 0, 0, 0, 0, _result, 0, ref region);
+                Marshal.ThrowExceptionForHR(dc.Map(c, _readback, 0, 1, 0, out var map));
                 try { Marshal.Copy(map.Data, _scores, 0, bands.Length * 4); }
-                finally { Method<Unmap>(c, 15)(c, _readback, 0); }
+                finally { dc.Unmap(c, _readback, 0); }
             }
             finally { gst_d3d11_device_unlock(frame._owner); }
             for (int i = 0; i < bands.Length; i++)

@@ -351,6 +351,7 @@ internal static class XboxHomeServiceChecks
     {
         await CheckVideoPreferencesAsync();
         await CheckUnclaimedAsync();
+        await CheckSignOutRaceAsync();
         CheckConsoleSelection();
         CheckMediaProgress();
         await CheckPlaybackOwnerAsync();
@@ -502,6 +503,38 @@ internal static class XboxHomeServiceChecks
         try { await account.SignInAsync(_ => throw new Exception("Foreign browser page opened."), stop.Token); throw new Exception("Foreign sign-in URL accepted."); }
         catch (InvalidDataException) { }
         Console.WriteLine("PASS home sign-in, refresh, console discovery, session exchange, keepalive, failure and cancellation fixtures.");
+    }
+
+    private sealed class AsyncServiceHandler(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> serve) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct) => serve(request, ct);
+    }
+
+    private static async Task CheckSignOutRaceAsync()
+    {
+        var store = new Store();
+        store.Save("initial-refresh");
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var http = new HttpClient(new AsyncServiceHandler(async (request, ct) =>
+        {
+            if (request.RequestUri!.AbsolutePath.EndsWith("/token"))
+            {
+                entered.TrySetResult();
+                await release.Task.WaitAsync(ct);
+                return Reply(new { access_token = "stale-access", refresh_token = "stale-refresh", expires_in = 3600 });
+            }
+            return Reply(new { }, HttpStatusCode.BadRequest);
+        }));
+        var account = new XboxHomeAccount(http, store);
+        var pending = account.ServiceAsync(CancellationToken.None);
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        account.SignOut();
+        release.SetResult();
+        try { await pending; throw new Exception("In-flight refresh succeeded after SignOut."); }
+        catch (InvalidOperationException) { }
+        Check(!account.HasAccount && store.Read() is null, "SignOut race resurrected a stale refresh token.");
+        Console.WriteLine("PASS SignOut during in-flight token refresh does not resurrect credentials.");
     }
 
     private static void CheckIceRoutes()

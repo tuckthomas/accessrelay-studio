@@ -55,12 +55,12 @@ internal sealed partial class GStreamerPeer
         }
     }
 
-    internal void AllowVoice(bool accepted) { lock (_gate) _voiceAccepted = accepted; }
+    internal void AllowVoice(bool accepted) { lock (_voiceGate) _voiceAccepted = accepted; }
 
     /// <summary>Queues 48 kHz mono speech. The lead covers the time between two deliveries from the voice effects.</summary>
     internal bool SendVoice(ReadOnlySpan<float> samples, int leadMilliseconds)
     {
-        lock (_gate)
+        lock (_voiceGate)
         {
             if (_disposed || !_voiceAccepted || samples.IsEmpty) return false;
             ulong now = gst_element_get_current_running_time(_pipeline);

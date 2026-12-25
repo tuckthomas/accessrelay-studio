@@ -41,7 +41,11 @@ internal sealed class VisionPoseWorker : IDisposable
             VisionAnalysisModels? model = null;
             try
             {
-                try { D3D11ClassifiedSurface.WarmThumbnail(); }
+                try
+                {
+                    D3D12ClassifiedSurface.WarmThumbnail();
+                    D3D11ClassifiedSurface.WarmThumbnail();
+                }
                 catch (Exception e) when (D3D11ClassifiedSurface.Unavailable(e))
                 { Trace.TraceWarning("GPU thumbnail unavailable ({0}).", e.GetType().Name); }
                 model = new(set, provider, root, poseOnly: true);
@@ -369,7 +373,9 @@ internal sealed class VisionPoseWorker : IDisposable
         double scale = Math.Min(1.0, MaxPatchSide / Math.Max(width, height));
         int w = Math.Clamp((int)Math.Round(width * scale), 1, MaxPatchSide);
         int h = Math.Clamp((int)Math.Round(height * scale), 1, MaxPatchSide);
-        if (frame.Surface is D3D11ClassifiedSurface gpu)
+        if (frame.Surface is D3D12ClassifiedSurface d12)
+            d12.CopyThumbnail(crop, w, h, _patch);
+        else if (frame.Surface is D3D11ClassifiedSurface gpu)
             gpu.CopyThumbnail(crop, w, h, _patch);
         else
         {
@@ -415,7 +421,9 @@ internal sealed class VisionPoseWorker : IDisposable
         double scale = Size / Math.Max(width, height);
         int w = Math.Clamp((int)Math.Round(width * scale), 1, Size);
         int h = Math.Clamp((int)Math.Round(height * scale), 1, Size);
-        if (frame.Surface is D3D11ClassifiedSurface gpu)
+        if (frame.Surface is D3D12ClassifiedSurface d12)
+            d12.CopyThumbnail(crop, w, h, image);
+        else if (frame.Surface is D3D11ClassifiedSurface gpu)
             gpu.CopyThumbnail(crop, w, h, image);
         else
         {

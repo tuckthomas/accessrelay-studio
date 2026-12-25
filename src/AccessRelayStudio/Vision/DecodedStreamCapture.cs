@@ -27,7 +27,9 @@ internal sealed class DecodedStreamCapture : IVisionFrameSource
         _track = track;
         if (rules is { } filters)
             _scan = (ref ICapturedFrameSurface? surface, nint buffer, int w, int h) =>
-                D3D11ClassifiedSurface.Scan(ref surface, buffer, w, h, filters);
+                D3D12ClassifiedSurface.IsD3D12Buffer(buffer)
+                    ? D3D12ClassifiedSurface.Scan(ref surface, buffer, w, h, filters)
+                    : D3D11ClassifiedSurface.Scan(ref surface, buffer, w, h, filters);
         void Ended() => End("The Xbox video track ended.");
         try { _subscription = rules.HasValue ? track.SubscribeTextures(Publish, Ended, PublishTexture) : track.Subscribe(Publish, Ended); }
         catch
@@ -70,6 +72,7 @@ internal sealed class DecodedStreamCapture : IVisionFrameSource
         }
         catch (Exception ex) when (D3D11ClassifiedSurface.Unavailable(ex))
         {
+            RemotePlay.XboxObservationConversion.InvalidateCache();
             Trace.TraceWarning("GPU classification unavailable, using full pixels: {0}", ex.GetType().Name);
             _scan = null;
             return false;

@@ -944,6 +944,11 @@ internal sealed class VisionSession : IDisposable
         int y1 = Math.Clamp((int)Math.Ceiling((crop.Top + crop.Height) * frame.Height), y0 + 1, frame.Height);
         int cw = x1 - x0, ch = y1 - y0, cStride = cw * 4;
         byte[] pixels = new byte[checked(cStride * ch)];
+        if (frame.Surface is D3D12ClassifiedSurface d12)
+        {
+            d12.CopyCrop(x0, y0, cw, ch, pixels);
+            return new(pixels, cw, ch, cStride, frame.CaptureTicks);
+        }
         if (frame.Surface is D3D11ClassifiedSurface gpu)
         {
             gpu.CopyCrop(x0, y0, cw, ch, pixels);

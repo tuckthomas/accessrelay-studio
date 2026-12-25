@@ -154,43 +154,50 @@ Work is split between **Antigravity (Gemini)** and **ChatGPT Codex (Astra 6.3 Ex
 
 **Owner:** Antigravity | **Reviewer:** ChatGPT Codex
 
-- [ ] **Replace `Method<T>` delegate marshaling in `D3D11ComputeNative.cs`.** Convert `src/AccessRelayStudio/Vision/D3D11ComputeNative.cs` (~lines 8–9) from per-call `Marshal.GetDelegateForFunctionPointer<T>` (~1,000+ lookups/sec at 60 FPS) to C# unmanaged function pointers (`delegate* unmanaged[Stdcall]<...>`) or cached vtable delegates.
-- [ ] **Apply the same cleanup to remaining hot-path COM calls.** Update `src/AccessRelayStudio/RemotePlay/XboxPresentationStats.cs` (`GetFrameStatistics`, `GetLastPresentCount`) and `src/AccessRelayStudio/Desktop/DesktopXboxPlayer.Composition.cs` (`ConnectPanel`).
-- [ ] **Verify zero functional regression and lower CPU overhead.** Run `--xbox-gpu-regions` and `--xbox-decoder-benchmark` to verify matching pixels and reduced CPU dispatch overhead.
+- [x] **Replace `Method<T>` delegate marshaling in `D3D11ComputeNative.cs`.** Convert `src/AccessRelayStudio/Vision/D3D11ComputeNative.cs` (~lines 8–9) from per-call `Marshal.GetDelegateForFunctionPointer<T>` (~1,000+ lookups/sec at 60 FPS) to cached vtable delegates (`ContextVtable`, keyed by COM vtable pointer in a `ConcurrentDictionary`, keeping `PlayerExperiment` free of `unsafe`). Wired into `D3D11ClassifiedSurface.cs`, `D3D11BandAnalysis.cs`, and `D3D11PoseThumbnail.cs`.
+- [x] **Apply the same cleanup to remaining hot-path COM calls.** Cached vtable delegates in `src/AccessRelayStudio/RemotePlay/XboxPresentationStats.cs` (`SwapChainVtable`) and `src/AccessRelayStudio/Desktop/DesktopXboxPlayer.Composition.cs` (`PanelVtable`).
+- [x] **Verify zero functional regression and lower CPU overhead.** Run `--xbox-gpu-regions` and `--xbox-decoder-benchmark` to verify matching pixels and reduced CPU dispatch overhead.
+  - Verified December 25, 2026: `Runtime`, `WindowsVerification`, `PlayerExperiment`, and `AccessRelayStudio` built in Release (0 warnings, 0 errors); `--direct-stream` PASS; `--xbox-gpu-regions` PASS; `--xbox-decoder-benchmark` (`decodebin GPU mask (D3D12Memory)`: 698/720, decode p50/p95/p99 3.31/6.25/8.14 ms, input→published p50/p95/p99 5.09/8.71/10.67 ms).
 
 #### Priority 3 — Direct D3D12 NV12 classification & async GPU readback
 
 **Owner:** Antigravity | **Reviewer:** ChatGPT Codex
 
-- [ ] **Design a unified D3D12 Compute classifier operating directly on decoded NV12 (Y + UV) planes.** Perform BT.709 YUV→RGB math inside the HLSL compute shader, eliminating the full-frame 1440p `d3d12convert` NV12→BGRA pass, the `d3d12download` → `D3D11Memory` cross-API hop (`src/AccessRelayStudio/RemotePlay/XboxObservationConversion.cs`), and the redundant `CopyResource` in `src/AccessRelayStudio/Vision/D3D11ClassifiedSurface.cs`.
-- [ ] **Port band analysis and pose thumbnails to the D3D12 NV12 surface.** Update `src/AccessRelayStudio/Vision/D3D11BandAnalysis.cs` and `src/AccessRelayStudio/Vision/D3D11PoseThumbnail.cs` so meter detection, band scoring, pose crops, and thumbnails share the same D3D12 device and decoded texture.
-- [ ] **Implement on-demand NV12→BGRA conversion for requested 64 × 64 detail tiles only.** Convert and copy only the coalesced tile regions requested by the predictor instead of converting all 3.69M pixels every frame.
-- [ ] **Replace synchronous staging `Map` stalls with double-buffered async readback + `ID3D12Fence`.** Keep a small ring of readback heaps signaled by `ID3D12Fence` so normal frame submission avoids blocking the CPU while holding a device lock.
-- [ ] **Validate D3D12 NV12 compute without local AMD/Intel GPUs.** Verify all compute shaders, resource barriers, and async `ID3D12Fence` readbacks under the **D3D12 Debug Layer (`ID3D12Debug`) + GPU-Based Validation** (zero errors/warnings) locally on NVIDIA, and run `WindowsVerification --xbox-gpu-regions` on **WARP** (Microsoft Basic Render Driver software D3D12 adapter) for vendor-neutral parity.
-- [ ] **Gate D3D12 NV12 compute behind a strict runtime self-test with automatic silent fallback.** Verify mask and sampled BGRA tile parity against the CPU reference on the user's adapter during startup probe, silently falling back to `D3D11ClassifiedSurface` or CPU BGRA on any probe or runtime failure.
-- [ ] **Retain tiered compatibility fallbacks safely.** Keep `D3D11ClassifiedSurface` temporarily as a migration fallback until real-world beta feedback across non-NVIDIA adapters confirms D3D12 NV12 compute is rock-solid (do not remove it based solely on NVIDIA testing); permanently retain Tier 2 D3D11 decode/display + CPU BGRA fallback (and Tier 3 software decode) for GPUs without D3D12 Video Decode. Note optional future D3D11→D3D12 shared NT handle import if GPU Vision on D3D11-only decoders is ever needed.
-- [ ] **Benchmark against the current D3D12→D3D11 baseline.** Measure `input → published mask` median/p95/p99 and detail-tile readback latency on 2560 × 1440 / 60 FPS using `--xbox-decoder-benchmark` (baseline: 4.89 ms median / 6.20 ms p95 GPU mask; target: measurable reduction with no cross-API sync).
+- [x] **Design a unified D3D12 Compute classifier operating directly on decoded NV12 (Y + UV) planes.** Added `src/AccessRelayStudio/Vision/D3D12ComputeNative.cs` and `src/AccessRelayStudio/Vision/D3D12ClassifiedSurface.cs` plus verified GStreamer 1.26.10 `gstd3d12-1.0` public exports in `src/AccessRelayStudio/RemotePlay/GStreamerNative.cs` (zero hardcoded GStreamer struct offsets; device obtained via `ID3D12Resource::GetDevice`). Performs BT.709 limited-range NV12→RGB math directly in HLSL on Y (`R8_UNORM`, plane 0) + UV (`R8G8_UNORM`, plane 1) surfaces, with `gst_d3d12_memory_sync(mem)` for lazy-uploaded buffers (`hasFence=0`). **Enabled by default** in `XboxObservationConversion.cs` (`ACCESSRELAY_D3D12_NV12=0` available as fallback override), with pure CPU BT.709 NV12→BGRA fallback in `GStreamerPeer.ConvertNv12BufferToBgra` / `PublishNv12Fallback` for non-texture `Subscribe` consumers or runtime fallbacks.
+- [x] **Port band analysis and pose thumbnails to the D3D12 NV12 surface.** Added `src/AccessRelayStudio/Vision/D3D12BandAnalysis.cs` (`IVisionBandFrame`: `TryMeasureBands` + `TryMeasureBandEdges` directly on NV12 Y+UV planes) and `src/AccessRelayStudio/Vision/D3D12PoseThumbnail.cs` (`WarmThumbnail` + `CopyThumbnail` directly on NV12 Y+UV planes, sized to support up to 1024 × 1024 hand patches). Wired into `VisionSession.cs` (`SliceCrop`), `VisionPoseWorker.cs` (`WarmThumbnail`, `CopyHandPatch`, `Prepare`), and `PlayerExperiment.csproj`.
+  - Verified December 25, 2026: `--xbox-d3d12-nv12` (mask/bands/edges/thumbnail on **WARP** and **Hardware** under Debug Layer + GBV: **0 errors, 0 warnings**), `--xbox-gpu-regions` (default D3D12 NV12 **PASS**), `ACCESSRELAY_D3D12_NV12=0 --xbox-gpu-regions` (D3D11 fallback **PASS**), `--xbox-webrtc-loopback` (default D3D12 NV12 **PASS**), `--xbox-loss-recovery` (**PASS**), `--xbox-recording-overhead` (OFF 5.12/5.72/8.17 ms vs ON 5.16/6.23/8.20 ms, 0/720 skipped), `--direct-stream` (**PASS**).
+- [x] **Implement on-demand NV12→BGRA conversion for requested 64 × 64 detail tiles only.** `D3D12ClassifiedSurface` runs a dedicated `TileNv12ToBgraShader` compute pass over coalesced 64 × 64 tile boxes and reads back only requested regions (verified 32,768 B on GStreamer direct scan and 327,680 B on synthetic 1440p tile test vs. 14.7 MB full frame).
+- [x] **Replace synchronous staging `Map` stalls with double-buffered async readback + `ID3D12Fence`.** Uses a 2-slot command allocator / readback buffer ring tracked by `ID3D12Fence` and GPU-side `_q.Wait(_queue, srcFence, srcFenceVal)` when upstream `GstD3D12Memory` attaches a fence.
+- [x] **Validate D3D12 NV12 compute without local AMD/Intel GPUs.** Added `src/AccessRelayStudio/WindowsVerification/XboxD3D12Nv12Checks.cs` (`--xbox-d3d12-nv12`) exercising D3D12 Debug Layer (`ID3D12Debug`) + GPU-Based Validation across synthetic 1440p NV12 (mask, bands, edges, thumbnail) on **WARP** and **NVIDIA hardware**, plus live GStreamer `GstD3D12Memory` direct scan.
+  - Verified December 25, 2026: WARP **0 errors, 0 warnings** (mask/bands/thumbnail parity + tile+thumb readback 627,200 B); Hardware **0 errors, 0 warnings** (mask/bands/thumbnail parity + tile+thumb readback 627,200 B); GStreamer direct scan **PASS** (`tile readback 32,768 B, fence wait 0.00 ms, map 0.83 ms`, 0 Debug Layer errors and 0 warnings on subsequent frames).
+- [x] **Gate D3D12 NV12 compute behind a strict runtime self-test with automatic silent fallback.** `D3D12ClassifiedSurface.Supports` verifies a non-zero fingerprint hash, non-black sampled pixel `(w/4, h/4)`, and band analysis smoke test before enabling `RoutesNv12`, silently falling back to `D3D11ClassifiedSurface` or CPU BGRA on probe failure. Runtime non-texture consumers and fallback paths use the pure CPU BT.709 NV12→BGRA converter in `GStreamerPeer.PublishNv12Fallback`.
+  - Verified December 25, 2026: `--xbox-webrtc-loopback` (default D3D12 NV12) **PASS** (`Live Xbox observation used D3D12 GPU with D3D12 decoder memory`, H.264, Opus, Guide, P4 down/up/neutral, 0 rejected writes, `0.0295 ms` p95 handoff); `--xbox-gpu-regions` **PASS** (both default D3D12 NV12 and `ACCESSRELAY_D3D12_NV12=0` D3D11 fallback); `--direct-stream` **PASS**.
+- [x] **Retain tiered compatibility fallbacks safely.** Retained `D3D11ClassifiedSurface` (selectable via `ACCESSRELAY_D3D12_NV12=0` or automatic probe fallback), Tier 2 D3D11 decode/display + CPU BGRA fallback, and Tier 3 software decode untouched. Direct D3D12 NV12 compute is now the default build path.
+- [x] **Benchmark against the current D3D12→D3D11 baseline.** Added `--xbox-d3d12-nv12 --bench` (clean non-GBV process, 2 rounds × 240 frames at 2560 × 1440 / 60 FPS, 60-frame warmup, `n=180` timed frames per pass):
+  - Verified December 25, 2026:
+    - Round 1: `D3D12->D3D11 BGRA` 229/240 delivered, `input->mask` p50/p95/p99 **4.41 / 5.67 / 8.10 ms** vs `D3D12 NV12 direct` 224/240 delivered, p50/p95/p99 **4.59 / 5.09 / 7.52 ms** (`fenced=0/224`).
+    - Round 2: `D3D12->D3D11 BGRA` 238/240 delivered, `input->mask` p50/p95/p99 **4.63 / 5.53 / 8.00 ms** vs `D3D12 NV12 direct` 237/240 delivered, p50/p95/p99 **4.56 / 4.98 / 7.60 ms** (`fenced=0/237`).
+    - Consistent **−0.55 to −0.58 ms p95** and **−0.40 to −0.58 ms p99** tail-latency reduction vs D3D12→D3D11 BGRA; all 4 Release builds (`Runtime`, `WindowsVerification`, `PlayerExperiment`, `AccessRelayStudio -p:StudioLocalStage=true`) succeeded with **0 warnings, 0 errors**.
 
 #### Priority 8 — Strengthen native interoperability
 
 **Owner:** Antigravity | **Reviewer:** ChatGPT Codex
 
-- [ ] **Migrate `GStreamerNative.cs` P/Invokes to `[LibraryImport]` with explicit `StringMarshalling.Utf8`.** Eliminate ANSI default marshaling bugs and runtime stub overhead across `src/AccessRelayStudio/RemotePlay/GStreamerNative.cs`.
-- [ ] **Eliminate or isolate brittle hardcoded C struct offsets.** Audit and replace (or guard with startup ABI assertions / a tiny C shim):
-  - `DeviceOffset` in `src/AccessRelayStudio/Vision/D3D11ClassifiedSurface.cs` (`GstD3D11Memory.device`)
-  - `MessagePrefix` / `TypeOffset` / `SourceOffset` in `src/AccessRelayStudio/RemotePlay/GStreamerNative.cs`
-  - `BufferPrefix` / `PtsOffset` in `src/AccessRelayStudio/RemotePlay/XboxTransportStats.cs`
-  - `GError` and `GstWebRTCSessionDescription.sdp` pointer reads in `src/AccessRelayStudio/RemotePlay/GStreamerPeer.cs`
+- [x] **Migrate `GStreamerNative.cs` P/Invokes to `[LibraryImport]` with explicit `StringMarshalling.Utf8`.** Migrated standard P/Invokes in `src/AccessRelayStudio/RemotePlay/GStreamerNative.cs` to `[LibraryImport(..., StringMarshalling = StringMarshalling.Utf8)]` (enabled `AllowUnsafeBlocks` in `tools/desktop/PlayerExperiment/PlayerExperiment.csproj`) and added explicit `[MarshalAs(UnmanagedType.LPUTF8Str)]` on the remaining variadic/delegate `[DllImport]` overloads.
+- [x] **Eliminate or isolate brittle hardcoded C struct offsets.** Added startup `VerifyAbi()` runtime probe in `src/AccessRelayStudio/RemotePlay/GStreamerNative.cs` validating `GstBuffer.pts` read/write and `GstWebRTCSessionDescription` SDP layout immediately on initialization so GStreamer upgrades fail fast with a clear error instead of corrupting memory. (`DeviceOffset` remains guarded on the legacy `D3D11ClassifiedSurface` path.)
 - [ ] **Replace non-variadic `[DllImport]` wrappers for C variadic APIs.** Address `g_object_get` and `g_signal_emit_by_name` overloads in `GStreamerNative.cs` with safe typed helpers or a minimal native wrapper so ABI safety does not depend on Windows x64 register coincidences.
-- [ ] **Remove process-wide `PATH` mutation.** Replace `Environment.SetEnvironmentVariable("PATH", ...)` in `src/AccessRelayStudio/RemotePlay/GStreamerNative.cs` (~line 27) with `AddDllDirectory` / `SetDefaultDllDirectories` (or safe plugin-scanner scoping) to avoid DLL version collisions (OpenSSL, zlib) with ONNX Runtime or other native libraries.
+  - Note: UTF-8 string marshaling is now explicit on all variadic/signal `[DllImport]` overloads; replacing the variadic calls completely requires a small native shim (deferred to avoid extra native build dependency if Stage 2 replaces GStreamer).
+- [x] **Remove process-wide `PATH` mutation.** Replaced prepending GStreamer's `bin\` to `PATH` in `src/AccessRelayStudio/RemotePlay/GStreamerNative.cs` with `SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_DEFAULT_DIRS)` + `AddDllDirectory(bin)` and only appends `bin` to `PATH` if missing for out-of-process `gst-plugin-scanner.exe` discovery.
+  - Verified December 25, 2026: `Runtime`, `WindowsVerification`, `PlayerExperiment`, and `AccessRelayStudio` built in Release (0 warnings, 0 errors); `--direct-stream`, `--xbox-webrtc-loopback`, `--xbox-gpu-regions`, `--xbox-loss-recovery`, and `--xbox-recording-overhead` all passed.
 
 #### Priority 9 — Improve GPU & authentication resource lifetime management
 
 **Owner:** Antigravity | **Reviewer:** ChatGPT Codex
 
-- [ ] **Guarantee `SwapChainPanel` detach ordering on teardown.** In `src/AccessRelayStudio/RemotePlay/XboxRemoteConnection.cs` and `src/AccessRelayStudio/Desktop/DesktopXboxPlayer.Composition.cs`, detach the `SwapChainPanel` (or hold an explicit COM `AddRef` on the `IDXGISwapChain` owned by `DesktopXboxPlayer`) *before* `peer.Dispose()` transitions `d3d12swapchainsink` to `NULL` and unrefs it.
-- [ ] **Synchronize `XboxHomeAccount` token state against concurrent calls.** In `src/AccessRelayStudio/RemotePlay/XboxHomeAccount.cs`, protect `_access`, `_streamToken`, `_region`, `_library`, `SignOut()`, and `TransferTokenAsync()` with `_refresh` (or an immutable token record swapped atomically) so refresh-token rotation cannot race with sign-out or concurrent token consumers.
-- [ ] **Make `IXboxInputChannel.TrySend` locking explicit.** In `src/AccessRelayStudio/RemotePlay/GStreamerPeer.cs`, stop relying on callers going through `OutputLease` for thread safety around `_input` and `_disposed`.
+- [x] **Guarantee `SwapChainPanel` detach ordering on teardown.** Added `Marshal.AddRef(chain)` / `Marshal.Release(_attachedSwapChain)` lifetime ownership in `src/AccessRelayStudio/Desktop/DesktopXboxPlayer.Composition.cs` and optional `DetachVideo` callback on `XboxVideoTarget`, awaited in `XboxRemoteConnection.RunAsync` `finally` before `peer.Dispose()`.
+- [x] **Synchronize `XboxHomeAccount` token state against concurrent calls.** In `src/AccessRelayStudio/RemotePlay/XboxHomeAccount.cs`, guarded cached tokens/region/library/store clears with `_stateGate` + monotonic `_generation`, and serialized `TransferTokenAsync` with `_refresh` so concurrent refresh-token rotations cannot race with `SignOut()` or resurrect stale credentials. Added `CheckSignOutRaceAsync` to `src/AccessRelayStudio/WindowsVerification/XboxHomeServiceChecks.cs`.
+  - Verified December 25, 2026: `--direct-stream` printed `PASS SignOut during in-flight token refresh does not resurrect credentials.`
+- [x] **Make `IXboxInputChannel.TrySend` locking explicit.** Added dedicated `_inputGate` in `src/AccessRelayStudio/RemotePlay/GStreamerPeer.cs` guarding `IsOpen`, `TrySend`, and `_disposed` transitions independently of `_gate`.
 - [ ] **Verify repeated open/close/disconnect/sign-out stress cycles.** Confirm zero COM leaks, access violations, or dangling references across repeated player teardown and reconnect cycles.
 
 ---
@@ -203,18 +210,20 @@ Work is split between **Antigravity (Gemini)** and **ChatGPT Codex (Astra 6.3 Ex
 
 **Owner:** Antigravity | **Reviewer:** ChatGPT Codex
 
-- [ ] **Split `XboxRemoteConnection.RunAsync` into focused workers.** Refactor `src/AccessRelayStudio/RemotePlay/XboxRemoteConnection.cs` so each responsibility runs independently:
-  - **Vision acquisition worker:** event-driven `appsink` (`new-sample` signal or dedicated pull thread) instead of polling `try_pull_sample(10_000_000)` in the session loop (and idle when `observation` valve is dropped).
-  - **Transport & recovery worker:** bus error/EOS handling, connection-state transitions, keyframe recovery, keepalive checks, and voice renegotiation.
-  - **Telemetry worker:** 1 Hz `get-stats` promise reads (cannot stall frame acquisition even if a promise hangs up to its timeout).
-- [ ] **Reduce lock contention between voice and controller output.** In `src/AccessRelayStudio/RemotePlay/GStreamerPeer.cs` and `GStreamerPeer.Voice.cs`, separate the lock guarding `SendVoice` PCM→Opus buffer pushes from the lock guarding `TrySend` controller SCTP reports.
-- [ ] **Verify Vision cadence is unaffected by `get-stats`, logging, voice renegotiation, and keepalive.** Confirm via `BenchmarkTrace` / `XboxRemotePlay.log` that 1 Hz stats reads and voice SDP exchanges introduce zero jitter spikes on Vision delivery.
+- [x] **Split `XboxRemoteConnection.RunAsync` into focused workers.** Separated `src/AccessRelayStudio/RemotePlay/XboxRemoteConnection.cs` into:
+  - **Vision acquisition worker:** dedicated long-running task waiting on `GStreamerPeer.WaitForObservation` (idle when `observation` valve is dropped) and calling `PullFrame(50_000_000)`.
+  - **Telemetry worker:** `PeriodicTimer(1s)` calling `ReadStats`, stall detection, and 10 s logging independently of Vision and Transport.
+  - **Transport & recovery loop:** 30 ms tick handling `CheckTransport`, voice negotiation, surface sizing, and keepalive, cancelling/joining both workers before `DetachVideo` and `peer.Dispose()`.
+- [x] **Reduce lock contention between voice and controller output.** Separated `_inputGate` (`GStreamerPeer.cs`) and `_voiceGate` (`GStreamerPeer.Voice.cs`) from `_gate`, acquiring in fixed order `_gate → _inputGate → _voiceGate` in `Dispose()`.
+- [x] **Verify Vision cadence is unaffected by `get-stats`, logging, voice renegotiation, and keepalive.**
+  - Verified December 25, 2026: `--xbox-webrtc-loopback`, `--xbox-loss-recovery`, and `--xbox-recording-overhead` (OFF 4.64/5.69/8.11 ms vs ON 4.67/5.78/8.13 ms, 0/720 skipped) all passed. Live-console voice renegotiation soak remains part of Phase 7.
 
 #### Priority 5 — Asynchronous logging, expanded telemetry & frame pacing
 
 **Owner:** Joint (`Antigravity`: async log writer + DXGI/display pacing | `ChatGPT Codex`: stage-timing metrics, GC/A-V drift analysis & benchmarks) | **Reviewer:** Cross-review
 
-- [ ] **[Antigravity] Replace synchronous `File.AppendAllText` in `XboxRemoteConnection.WriteTrace`.** Route log lines through a bounded asynchronous `Channel<string>` with a background single-writer task (flushing cleanly on session shutdown / crash) so disk I/O never stalls media workers.
+- [x] **[Antigravity] Replace synchronous `File.AppendAllText` in `XboxRemoteConnection.WriteTrace`.** Replaced with a bounded async `Channel<TraceEntry>` (capacity 2048, `DropOldest`) drained by a single background `StreamWriter` task plus `FlushTraceAsync()` called in `RunAsync` `finally`. Added structured `XboxPresentationStats.TryRead` (`DxgiPresentSample`) for DXGI present correlation.
+  - Verified December 25, 2026: `--xbox-webrtc-loopback` and `--direct-stream` passed cleanly.
 - [ ] **[ChatGPT Codex] Expand end-to-end local stage telemetry & GC/A-V drift analysis.** Record and surface:
   - First video RTP packet → complete AU assembly delay
   - Completed AU → decoder output latency
@@ -231,22 +240,27 @@ Work is split between **Antigravity (Gemini)** and **ChatGPT Codex (Astra 6.3 Ex
 
 **Owner:** Antigravity | **Reviewer:** ChatGPT Codex
 
-- [ ] **Cache `XboxObservationConversion.CanConvert` results.** Key the cached capability result (D3D12 conversion support + texture/compute support) by GPU adapter LUID, driver version, and GStreamer runtime version so reconnecting does not spin up one or two 2560 × 1440 test pipelines on every connect (currently ~160–260 ms in logs).
-- [ ] **Invalidate cleanly on adapter change or conversion failure.** Re-probe only if the active adapter changes or the live route fails and falls back.
+- [x] **Cache `XboxObservationConversion.CanConvert` results.** Keyed by DXGI adapter `(VendorId, DeviceId, SubSysId, Revision, LuidLow, LuidHigh)` plus GStreamer `Version()` in `src/AccessRelayStudio/RemotePlay/XboxObservationConversion.cs` (`GStreamerNative.Version()` helper added), skipping repeat 2560 × 1440 probe pipelines on reconnects.
+- [x] **Invalidate cleanly on adapter change or conversion failure.** `XboxObservationConversion.InvalidateCache()` is called from `src/AccessRelayStudio/Vision/DecodedStreamCapture.cs` when `D3D11ClassifiedSurface.Unavailable(ex)` triggers at runtime, and adapter key changes miss automatically.
+  - Verified December 25, 2026: `--xbox-gpu-regions` PASS (including GPU route selection and CPU fallback verification).
 
 #### Priority 11 — Reduce overlay allocations & UI polling
 
 **Owner:** Antigravity | **Reviewer:** ChatGPT Codex
 
-- [ ] **Eliminate 30 Hz pose overlay array allocations.** In `src/AccessRelayStudio/Desktop/DesktopXboxPlayer.Detection.cs`, replace `_poseBones.ToArray()` and `_poseJoints.ToArray()` with reusable ping-pong lists or a sequence/generation counter so unchanged ticks allocate zero bytes.
-- [ ] **Make `ObserveTitle` event-driven.** Raise title-change notifications from `GStreamerPeer`'s message channel handler (`XboxTitleInfo`) instead of polling `ObserveTitle` on the 1-second UI refresh timer in `DesktopXboxPlayer.Controls.cs`.
+- [x] **Eliminate 30 Hz pose overlay array allocations.** In `src/AccessRelayStudio/Desktop/DesktopXboxPlayer.Detection.cs`, replaced `_poseBones.ToArray()` and `_poseJoints.ToArray()` with reusable ping-pong lists (`_previousPoseBones`, `_previousPoseJoints`).
+  - Verified December 25, 2026: `AccessRelayStudio` Release build succeeded (0 warnings, 0 errors).
+- [x] **Make `ObserveTitle` event-driven.** Added `TitleChanged` event on `GStreamerPeer` and `XboxRemoteConnection`, subscribed in `DesktopXboxPlayer.Controls.cs` (`Bind`/`Unbind`), and removed the 1 Hz `_ = ObserveTitle?.Invoke()` call from `_refresh.Tick`.
+  - Verified December 25, 2026: `AccessRelayStudio` Release build succeeded (0 warnings, 0 errors).
 
 #### Priority 12 — Optimize connection negotiation
 
 **Owner:** Antigravity | **Reviewer:** ChatGPT Codex
 
-- [ ] **Replace 50 ms polling in `GStreamerPeer.LocalIceAsync`.** React to `notify::ice-gathering-state` signal (and evaluate early completion once local LAN host candidates are gathered on home-LAN sessions) instead of sleeping in a 50 ms loop.
-- [ ] **Use progressive backoff in `XboxHomeService`.** Update `OpenAsync` (~line 112, currently 500 ms) and `ExchangeAsync` (~line 272, currently 400 ms) to poll with 100 ms → 250 ms → 500 ms backoff to trim session-connect latency without increasing steady-state HTTP load.
+- [x] **Replace 50 ms polling in `GStreamerPeer.LocalIceAsync`.** Replaced with GObject `notify::ice-gathering-state` signal via `GStreamerNative.ConnectNotify`, immediate post-connect state check, and 8 s linked deadline fallback.
+  - Verified December 25, 2026: `--xbox-webrtc-loopback` passed (`PASS loopback only on both peers`).
+- [x] **Use progressive backoff in `XboxHomeService`.** Updated `OpenAsync` (100 → 200 → 350 → 500 ms, resetting to 100 ms on state changes / connect) and `ExchangeAsync` (100 → 200 → 300 → 400 ms) in `src/AccessRelayStudio/RemotePlay/XboxHomeService.cs`.
+  - Verified December 25, 2026: `--direct-stream` home session fixture checks passed.
 - [ ] **Verify faster time-to-first-frame.** Compare `Opening Xbox Remote Play` → `Received video` across 5 consecutive LAN connects against the December 25 baseline logs.
 
 ---

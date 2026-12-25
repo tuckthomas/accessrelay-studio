@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Threading.Channels;
 using AccessRelayStudio.Core;
 
 namespace AccessRelayStudio.RemotePlay;
@@ -32,7 +33,7 @@ internal sealed class XboxMediaProgress
 
 // These are desktop-dispatcher operations. Video frames never cross this boundary.
 internal sealed record XboxVideoTarget(Func<nint, int, int, CancellationToken, Task> AttachSwapChain,
-    Func<CancellationToken, Task<nint>> CreateWindow, Action<int, int> SetSize);
+    Func<CancellationToken, Task<nint>> CreateWindow, Action<int, int> SetSize, Func<Task>? DetachVideo = null);
 
 internal sealed class XboxRemoteConnection : IXboxPlayback
 {
@@ -57,6 +58,7 @@ internal sealed class XboxRemoteConnection : IXboxPlayback
     internal XboxStreamSession Measurements { get; }
     private GStreamerPeer? _livePeer;
     internal GStreamerPeer? Peer => Volatile.Read(ref _livePeer);
+    internal event Action<XboxTitleInfo>? TitleChanged;
     internal bool Ended => _worker.IsCompleted;
     public bool Stopping => _stop.IsCancellationRequested || Ended;
     public Task Completion => _worker;
@@ -180,30 +182,82 @@ internal sealed class XboxRemoteConnection : IXboxPlayback
         });
     }
 
-    private static readonly object TraceGate = new();
+    private readonly record struct TraceEntry(string Line, bool Start, TaskCompletionSource? Flush);
+    private static readonly Channel<TraceEntry> TraceQueue = Channel.CreateBounded<TraceEntry>(
+        new BoundedChannelOptions(2048) { SingleReader = true, FullMode = BoundedChannelFullMode.DropOldest });
+    private static readonly Task TraceWriter = Task.Run(DrainTraceAsync);
+
     internal static void Trace(string message, bool start = false)
     {
-        // Provisioning and local media initialization can both report progress.
-        lock (TraceGate) WriteTrace(message, start);
+        // Only callers' stage names, states and counters belong here. SDP, addresses and sign-in data stay out of the log.
+        string line = $"{DateTimeOffset.Now:O} {message}";
+        TraceQueue.Writer.TryWrite(new(line, start, null));
     }
 
-    private static void WriteTrace(string message, bool start)
+    internal static async Task FlushTraceAsync(int timeoutMs = 500)
     {
-        // Only callers' stage names, states and counters belong here. SDP, addresses and sign-in data stay out of the log.
+        var flushed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        if (!TraceQueue.Writer.TryWrite(new("", false, flushed))) return;
+        try { await flushed.Task.WaitAsync(TimeSpan.FromMilliseconds(timeoutMs)).ConfigureAwait(false); }
+        catch (TimeoutException) { }
+    }
+
+    private static async Task DrainTraceAsync()
+    {
+        var directory = Path.Combine(AppContext.BaseDirectory, "Diagnostics");
+        var path = Path.Combine(directory, "XboxRemotePlay.log");
+        StreamWriter? writer = null;
         try
         {
-            var directory = Path.Combine(AppContext.BaseDirectory, "Diagnostics");
-            var path = Path.Combine(directory, "XboxRemotePlay.log");
-            string line = $"{DateTimeOffset.Now:O} {message}{Environment.NewLine}";
-            if (start)
+            while (await TraceQueue.Reader.WaitToReadAsync().ConfigureAwait(false))
             {
-                Directory.CreateDirectory(directory);
-                if (File.Exists(path)) File.Move(path, Path.Combine(directory, "XboxRemotePlay.previous.log"), overwrite: true);
-                File.WriteAllText(path, line);
+                bool dirty = false;
+                while (TraceQueue.Reader.TryRead(out var entry))
+                {
+                    if (entry.Flush is { } flush)
+                    {
+                        try { if (dirty && writer is not null) writer.Flush(); }
+                        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+                        dirty = false;
+                        flush.TrySetResult();
+                        continue;
+                    }
+                    try
+                    {
+                        if (entry.Start)
+                        {
+                            writer?.Dispose();
+                            writer = null;
+                            Directory.CreateDirectory(directory);
+                            if (File.Exists(path)) File.Move(path, Path.Combine(directory, "XboxRemotePlay.previous.log"), overwrite: true);
+                            writer = new StreamWriter(new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.ReadWrite)) { AutoFlush = false };
+                        }
+                        else if (writer is null)
+                        {
+                            Directory.CreateDirectory(directory);
+                            writer = new StreamWriter(new FileStream(path, FileMode.Append, FileAccess.Write, FileShare.ReadWrite)) { AutoFlush = false };
+                        }
+                        writer.WriteLine(entry.Line);
+                        dirty = true;
+                    }
+                    catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+                    {
+                        writer?.Dispose();
+                        writer = null;
+                    }
+                }
+                if (dirty && writer is not null)
+                {
+                    try { writer.Flush(); }
+                    catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+                    {
+                        writer.Dispose();
+                        writer = null;
+                    }
+                }
             }
-            else File.AppendAllText(path, line);
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        finally { writer?.Dispose(); }
     }
 
     internal static bool IsActiveSessionState(string state) => state is "Provisioned" or "ReadyToConnect" or "Provisioning";
@@ -421,69 +475,70 @@ internal sealed class XboxRemoteConnection : IXboxPlayback
         Trace("Xbox data channels connected and authorized.");
         Volatile.Write(ref _progress, 0.92);
         Volatile.Write(ref _status, "Waiting for Xbox video…");
+        Action<XboxTitleInfo> onTitleChanged = title =>
+        {
+            try { TitleChanged?.Invoke(title); }
+            catch { /* Never break media loop on UI subscriber errors. */ }
+        };
+        peer.TitleChanged += onTitleChanged;
         Volatile.Write(ref _livePeer, peer);
         _ready.TrySetResult(peer);
         peer.TakeVideoInterval(); // Exclude session allocation and negotiation from the first playback interval.
         peer.TakeDisplayOverruns();
         ulong? lastRendered = peer.Presentation().Rendered ?? 0;
-        long sample = Stopwatch.GetTimestamp(), keepAlive = sample, lastReport = sample;
+        long keepAlive = Stopwatch.GetTimestamp(), lastReport = keepAlive;
         var media = new XboxMediaProgress();
         using var keepAliveStop = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        using var workerStop = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var workerFault = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        void Fault(Exception ex) { workerFault.TrySetException(ex); workerStop.Cancel(); }
         Task? ping = null;
         Task<string>? voice = null;
-        bool videoStarted = false, audioStarted = false, keepAliveConfirmed = false, keepAliveUseStateCheck = false;
+        int videoStarted = 0, audioStarted = 0;
+        bool keepAliveConfirmed = false, keepAliveUseStateCheck = false;
         (int Width, int Height) surface = default;
-        try
+
+        // Dedicated Vision acquisition worker: blocks cleanly when observation is disabled.
+        var visionWorker = Task.Factory.StartNew(() =>
         {
-            while (true)
+            try
             {
-                ct.ThrowIfCancellationRequested();
-                peer.CheckTransport();
-                peer.PullFrame();
-                if (voice is null) voice = OfferVoice(peer, session, keepAliveStop.Token);
-                else if (voice.IsCompleted)
+                while (!workerStop.IsCancellationRequested && peer.WaitForObservation(workerStop.Token))
+                    peer.PullFrame(50_000_000);
+            }
+            catch (OperationCanceledException) when (workerStop.IsCancellationRequested) { }
+            catch (Exception e) { Fault(e); }
+        }, workerStop.Token, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+
+        // Dedicated Telemetry worker: keeps 1 Hz get-stats promises and 10 s logging off Vision and Transport.
+        var telemetryWorker = Task.Run(async () =>
+        {
+            try
+            {
+                using var timer = new PeriodicTimer(TimeSpan.FromSeconds(1));
+                while (await timer.WaitForNextTickAsync(workerStop.Token).ConfigureAwait(false))
                 {
-                    var answered = voice;
-                    voice = null;
-                    await AcceptVoiceAsync(peer, answered, ct);
-                }
-                timing?.CheckFirstRender(peer);
-                if (!Volatile.Read(ref _videoStarted) && peer.Presentation().Rendered is > 0)
-                {
-                    Volatile.Write(ref _progress, 1.0);
-                    Volatile.Write(ref _videoStarted, true);
-                    Volatile.Write(ref _status, "AccessRelay Remote Play connected.");
-                }
-                bool sampleDue = Stopwatch.GetElapsedTime(sample).TotalSeconds >= 1;
-                if (peer.SwapChain != 0 && (surface == default || sampleDue) &&
-                    peer.CompositionSize(waitForFrame: !sampleDue) is { Width: > 0, Height: > 0 } size && surface != size)
-                {
-                    surface = size;
-                    target.SetSize(size.Width, size.Height);
-                    Trace($"Video surface: {size.Width}x{size.Height}.");
-                }
-                if (sampleDue)
-                {
-                    var stats = peer.ReadStats(ct);
+                    var stats = peer.ReadStats(workerStop.Token);
                     if (stats.Path?.Stages is { } stages && BenchmarkTrace.Enabled)
                         BenchmarkTrace.Record("xbox.local-stages", stages);
                     if (timing != null) BenchmarkTrace.Record("xbox.cadence", timing.Sample());
-                    Volatile.Write(ref _stats, stats); sample = Stopwatch.GetTimestamp();
+                    Volatile.Write(ref _stats, stats);
+                    long sample = Stopwatch.GetTimestamp();
                     if (media.Stalled(stats))
                     {
                         Trace($"Media stalled: audio buffers={stats.DecodedAudioBuffers?.ToString() ?? "none"}, rendered={stats.RenderedFrames?.ToString() ?? "none"}, voice sent={stats.VoicePacketsSent?.ToString() ?? "no"}. {peer.TransportDescription()} {peer.ChannelStatesDescription()}.");
                         throw new XboxPlaybackFault("mediaStalled", "Xbox audio and video stopped arriving.");
                     }
-                    if (!videoStarted && stats.Width > 0 && stats.Height > 0)
+                    if (stats.Width > 0 && stats.Height > 0 && Interlocked.Exchange(ref videoStarted, 1) == 0)
                     {
                         Trace($"Received video: {stats.Width}x{stats.Height}, decoder {stats.VideoDecoder}, {stats.VideoMemory} memory.");
-                        videoStarted = true;
                         Volatile.Write(ref _progress, 1.0);
                         Volatile.Write(ref _videoStarted, true);
                         Volatile.Write(ref _status, "AccessRelay Remote Play connected.");
                     }
-                    if (!audioStarted && stats.DecodedAudioBuffers > 0) { Trace("Received decoded Xbox audio."); audioStarted = true; }
-                    if (Stopwatch.GetElapsedTime(lastReport).TotalSeconds >= 10)
+                    if (stats.DecodedAudioBuffers > 0 && Interlocked.Exchange(ref audioStarted, 1) == 0)
+                        Trace("Received decoded Xbox audio.");
+                    if (Stopwatch.GetElapsedTime(lastReport, sample).TotalSeconds >= 10)
                     {
                         static string Value(double? n) => n?.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture) ?? "unavailable";
                         var video = peer.TakeVideoInterval();
@@ -513,6 +568,39 @@ internal sealed class XboxRemoteConnection : IXboxPlayback
                             $"{stats.RenderDroppedFrames?.ToString() ?? "unknown"} dropped by player, capture conversion {stats.ColorConversion ?? "pending"}, {input}.");
                         lastReport = sample;
                     }
+                }
+            }
+            catch (OperationCanceledException) when (workerStop.IsCancellationRequested) { }
+            catch (Exception e) { Fault(e); }
+        }, workerStop.Token);
+
+        try
+        {
+            while (true)
+            {
+                ct.ThrowIfCancellationRequested();
+                if (workerFault.Task.IsFaulted) await workerFault.Task.ConfigureAwait(false);
+                peer.CheckTransport();
+                if (voice is null) voice = OfferVoice(peer, session, keepAliveStop.Token);
+                else if (voice.IsCompleted)
+                {
+                    var answered = voice;
+                    voice = null;
+                    await AcceptVoiceAsync(peer, answered, ct);
+                }
+                timing?.CheckFirstRender(peer);
+                if (!Volatile.Read(ref _videoStarted) && peer.Presentation().Rendered is > 0)
+                {
+                    Volatile.Write(ref _progress, 1.0);
+                    Volatile.Write(ref _videoStarted, true);
+                    Volatile.Write(ref _status, "AccessRelay Remote Play connected.");
+                }
+                if (peer.SwapChain != 0 &&
+                    peer.CompositionSize(waitForFrame: true) is { Width: > 0, Height: > 0 } size && surface != size)
+                {
+                    surface = size;
+                    target.SetSize(size.Width, size.Height);
+                    Trace($"Video surface: {size.Width}x{size.Height}.");
                 }
                 if (ping?.IsCompleted == true)
                 {
@@ -574,6 +662,11 @@ internal sealed class XboxRemoteConnection : IXboxPlayback
                         : session.KeepAliveAsync(keepAliveStop.Token);
                     keepAlive = Stopwatch.GetTimestamp();
                 }
+                try { await Task.Delay(30, workerStop.Token).ConfigureAwait(false); }
+                catch (OperationCanceledException) when (workerFault.Task.IsFaulted)
+                {
+                    await workerFault.Task.ConfigureAwait(false);
+                }
             }
         }
         catch (XboxPlaybackFault fault)
@@ -585,7 +678,17 @@ internal sealed class XboxRemoteConnection : IXboxPlayback
         }
         finally
         {
+            peer.TitleChanged -= onTitleChanged;
             Volatile.Write(ref _livePeer, null);
+            workerStop.Cancel();
+            await visionWorker.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            await telemetryWorker.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            // Detach WinUI SwapChainPanel before disposing the GStreamer sink that owns the swap chain.
+            if (target.DetachVideo is { } detach)
+            {
+                try { await detach().WaitAsync(TimeSpan.FromMilliseconds(500)).ConfigureAwait(false); }
+                catch (Exception e) when (e is OperationCanceledException or TimeoutException) { }
+            }
             peer.Dispose();
             // Avoid waiting on the HTTP timeout after the media transport has ended.
             keepAliveStop.Cancel();
@@ -595,6 +698,7 @@ internal sealed class XboxRemoteConnection : IXboxPlayback
                 try { await ping; }
                 catch (Exception e) when (e is OperationCanceledException or HttpRequestException or IOException) { }
             }
+            await FlushTraceAsync().ConfigureAwait(false);
         }
     }
 

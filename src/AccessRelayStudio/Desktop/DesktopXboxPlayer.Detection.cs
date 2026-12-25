@@ -26,8 +26,8 @@ public sealed partial class DesktopXboxPlayer
     internal Func<VisionPlayerMenu?>? ReadPluginMenu { private get; init; }
     internal Func<string, System.Text.Json.JsonElement, Task<VisionPlayerMenu?>>? ApplyPluginControl { private get; init; }
     private OverlayOutline _subjectBox, _signalBox, _feedbackBox;
-    private readonly List<BoneSegment> _poseBones = [];
-    private readonly List<JointDot> _poseJoints = [];
+    private List<BoneSegment> _poseBones = [], _previousPoseBones = [];
+    private List<JointDot> _poseJoints = [], _previousPoseJoints = [];
     private readonly List<Line> _poseLinePool = [];
     private readonly List<Ellipse> _poseJointPool = [];
     private double _outlineScale;
@@ -153,8 +153,8 @@ public sealed partial class DesktopXboxPlayer
 
     private bool RefreshPoseOverlay(double dpi)
     {
-        var previousBones = _poseBones.ToArray();
-        var previousJoints = _poseJoints.ToArray();
+        (_poseBones, _previousPoseBones) = (_previousPoseBones, _poseBones);
+        (_poseJoints, _previousPoseJoints) = (_previousPoseJoints, _poseJoints);
         _poseBones.Clear();
         _poseJoints.Clear();
         if (_showPose && ReadPoseData?.Invoke() is { CaptureRunning: true, PoseAllowed: true, Width: > 0, Height: > 0 } data)
@@ -163,11 +163,11 @@ public sealed partial class DesktopXboxPlayer
             OverlayGeometry.AddPose(fit, data.People, data.TrackedKeypoints, data.Hands, data.Scene, _poseBones, _poseJoints);
         }
 
-        bool changed = previousBones.Length != _poseBones.Count || previousJoints.Length != _poseJoints.Count;
+        bool changed = _previousPoseBones.Count != _poseBones.Count || _previousPoseJoints.Count != _poseJoints.Count;
         if (!changed)
         {
-            for (int i = 0; i < _poseBones.Count && !changed; i++) changed = previousBones[i] != _poseBones[i];
-            for (int i = 0; i < _poseJoints.Count && !changed; i++) changed = previousJoints[i] != _poseJoints[i];
+            for (int i = 0; i < _poseBones.Count && !changed; i++) changed = _previousPoseBones[i] != _poseBones[i];
+            for (int i = 0; i < _poseJoints.Count && !changed; i++) changed = _previousPoseJoints[i] != _poseJoints[i];
         }
         if (!changed) return false;
 

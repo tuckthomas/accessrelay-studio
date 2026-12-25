@@ -79,6 +79,7 @@ internal sealed class XboxHomeService(HttpClient http, Uri region, string bearer
             timeout.CancelAfter(TimeSpan.FromSeconds(90));
             bool connected = false, retried = false;
             string? previous = null;
+            int delayMs = 100;
             while (true)
             {
                 timeout.Token.ThrowIfCancellationRequested();
@@ -88,6 +89,7 @@ internal sealed class XboxHomeService(HttpClient http, Uri region, string bearer
                 {
                     trace?.Invoke($"Home session state: {status}.");
                     previous = status;
+                    delayMs = 100;
                 }
                 switch (status)
                 {
@@ -98,6 +100,7 @@ internal sealed class XboxHomeService(HttpClient http, Uri region, string bearer
                         string ticket = await transferToken(timeout.Token);
                         await RequestAsync(HttpMethod.Post, session.Path + "/connect", new { userToken = ticket }, timeout.Token);
                         connected = true;
+                        delayMs = 100;
                         break;
                     case "New": case "Provisioning": case "WaitingForResources": case "ReadyToConnect": break;
                     default:
@@ -108,10 +111,12 @@ internal sealed class XboxHomeService(HttpClient http, Uri region, string bearer
                             !await CanRetryWakeAsync(session, console, timeout.Token)) throw failure;
                         retried = true;
                         previous = null;
+                        delayMs = 100;
                         session = await CreateSessionAsync(console, timeout.Token);
                         continue;
                 }
-                await Task.Delay(500, timeout.Token);
+                await Task.Delay(delayMs, timeout.Token);
+                delayMs = delayMs switch { < 200 => 200, < 350 => 350, _ => 500 };
             }
         }
         catch
@@ -278,6 +283,7 @@ internal sealed class XboxHomeSession(XboxHomeService service, string path) : IA
         deadline.CancelAfter(TimeSpan.FromSeconds(30));
         string endpoint = Path + "/" + name;
         await service.RequestAsync(HttpMethod.Post, endpoint, body, deadline.Token);
+        int delayMs = 100;
         while (true)
         {
             var json = await service.RequestAsync(HttpMethod.Get, endpoint, null, deadline.Token);
@@ -286,7 +292,8 @@ internal sealed class XboxHomeSession(XboxHomeService service, string path) : IA
                 using var inner = JsonDocument.Parse(response.GetString()!);
                 return inner.RootElement.Clone();
             }
-            await Task.Delay(400, deadline.Token);
+            await Task.Delay(delayMs, deadline.Token);
+            delayMs = Math.Min(400, delayMs + 100);
         }
     }
 

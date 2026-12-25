@@ -13,7 +13,11 @@ internal sealed partial class GStreamerPeer : IDecodedVideoTrack, IXboxInputChan
 {
     private XboxTitleInfo? _title;
     internal XboxTitleInfo? Title => Volatile.Read(ref _title);
+    internal event Action<XboxTitleInfo>? TitleChanged;
     private readonly object _gate = new();
+    private readonly object _inputGate = new();
+    private readonly object _voiceGate = new();
+    private readonly ManualResetEventSlim _observing = new(false);
     private readonly MessageHandler _messageHandler;
     private nint _pipeline, _peer, _sink, _bus, _control, _input, _message;
     private nuint _handler, _beforeHandler, _afterHandler, _padHandler;
@@ -72,6 +76,7 @@ internal sealed partial class GStreamerPeer : IDecodedVideoTrack, IXboxInputChan
     private readonly bool _gpuColorRoute;
     private nint _colorRoutes;
     private int _lastPeerState = -1;
+    private byte[]? _nv12FallbackBgra;
 
     // decodebin chooses the installed decoder. These bounded queues keep presentation
     // and CPU analysis independent; local console audio uses the default audio sink.
@@ -219,7 +224,11 @@ internal sealed partial class GStreamerPeer : IDecodedVideoTrack, IXboxInputChan
                     var title = XboxTitleInfo.Read(json.RootElement);
                     if (title is null) _trace?.Invoke("Xbox titleinfo ignored: invalid ID or focus.");
                     else if (Interlocked.Exchange(ref _title, title) != title)
+                    {
                         _trace?.Invoke($"Xbox title ID={title.Id} hex=0x{title.Id:X8} focused={title.Focused}");
+                        try { TitleChanged?.Invoke(title); }
+                        catch { /* Never unwind managed subscribers into GLib. */ }
+                    }
                 }
                 if (json.RootElement.TryGetProperty("type", out var type) && type.GetString() == "HandshakeAck") Volatile.Write(ref _ack, 1);
             }
@@ -399,12 +408,28 @@ internal sealed partial class GStreamerPeer : IDecodedVideoTrack, IXboxInputChan
     internal Task<XboxIce[]> LocalIceAsync(CancellationToken ct) => LocalIceAsync(_peer, ct);
     internal static async Task<XboxIce[]> LocalIceAsync(nint peer, CancellationToken ct)
     {
-        long started = Stopwatch.GetTimestamp();
-        while (Stopwatch.GetElapsedTime(started).TotalSeconds < 8)
+        var complete = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        NotifyHandler onState = (obj, _, _) =>
+        {
+            Get(obj, "ice-gathering-state", out int s, 0);
+            if (s == 2) complete.TrySetResult();
+        };
+        nuint notifyId = ConnectNotify(peer, "notify::ice-gathering-state", onState, 0, 0, 0);
+        try
         {
             Get(peer, "ice-gathering-state", out int state, 0);
-            if (state == 2) break;
-            await Task.Delay(50, ct).ConfigureAwait(false);
+            if (state != 2)
+            {
+                using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                deadline.CancelAfter(TimeSpan.FromSeconds(8));
+                try { await complete.Task.WaitAsync(deadline.Token).ConfigureAwait(false); }
+                catch (OperationCanceledException) when (!ct.IsCancellationRequested) { /* Use gathered candidates so far. */ }
+            }
+        }
+        finally
+        {
+            if (notifyId != 0) g_signal_handler_disconnect(peer, notifyId);
+            GC.KeepAlive(onState);
         }
         GetPointer(peer, "local-description", out var desc, 0);
         if (desc == 0) throw new InvalidOperationException("Local ICE description is unavailable.");
@@ -733,23 +758,29 @@ internal sealed partial class GStreamerPeer : IDecodedVideoTrack, IXboxInputChan
             }
         }
     }
-    bool IXboxInputChannel.IsOpen => !_disposed && Open(_input);
+    bool IXboxInputChannel.IsOpen
+    {
+        get { lock (_inputGate) return !_disposed && Open(_input); }
+    }
     bool IXboxInputChannel.TrySend(ReadOnlySpan<byte> report)
     {
         long start = Stopwatch.GetTimestamp();
         bool accepted = false;
         try
         {
-            if (_disposed || !Open(_input) || report.IsEmpty) return false;
-            GetSize(_input, "buffered-amount", out ulong pending, 0);
-            if (pending > 4096) return false;
-            var bytes = g_bytes_new(in MemoryMarshal.GetReference(report), (nuint)report.Length);
-            try
+            lock (_inputGate)
             {
-                if (pending == 0) _stats.Clock.Sending(Stopwatch.GetTimestamp());
-                return accepted = gst_webrtc_data_channel_send_data_full(_input, bytes, 0) != 0;
+                if (_disposed || !Open(_input) || report.IsEmpty) return false;
+                GetSize(_input, "buffered-amount", out ulong pending, 0);
+                if (pending > 4096) return false;
+                var bytes = g_bytes_new(in MemoryMarshal.GetReference(report), (nuint)report.Length);
+                try
+                {
+                    if (pending == 0) _stats.Clock.Sending(Stopwatch.GetTimestamp());
+                    return accepted = gst_webrtc_data_channel_send_data_full(_input, bytes, 0) != 0;
+                }
+                finally { g_bytes_unref(bytes); }
             }
-            finally { g_bytes_unref(bytes); }
         }
         finally
         {
@@ -852,9 +883,20 @@ internal sealed partial class GStreamerPeer : IDecodedVideoTrack, IXboxInputChan
         finally { gst_structure_free(presentation); }
     }
 
-    internal void PullFrame()
+    internal bool WaitForObservation(CancellationToken ct)
     {
-        var sample = gst_app_sink_try_pull_sample(_sink, 10_000_000);
+        try
+        {
+            _observing.Wait(ct);
+            return !Volatile.Read(ref _disposed);
+        }
+        catch (OperationCanceledException) { return false; }
+        catch (ObjectDisposedException) { return false; }
+    }
+
+    internal void PullFrame(ulong timeoutNs = 10_000_000)
+    {
+        var sample = gst_app_sink_try_pull_sample(_sink, timeoutNs);
         if (sample == 0) return;
         try
         {
@@ -872,7 +914,9 @@ internal sealed partial class GStreamerPeer : IDecodedVideoTrack, IXboxInputChan
             long? sourcePtsNs = rawPts >= 0 ? rawPts : null;
             if (texture is not null)
             {
-                bool classified = gst_caps_features_contains(gst_caps_get_features(gst_sample_get_caps(sample), 0), "memory:D3D11Memory") != 0 &&
+                var features = gst_caps_get_features(gst_sample_get_caps(sample), 0);
+                bool classified = (gst_caps_features_contains(features, "memory:D3D12Memory") != 0 ||
+                    gst_caps_features_contains(features, "memory:D3D11Memory") != 0) &&
                     texture(buffer, w, h, receipt);
                 if (classified != _classified)
                 {
@@ -881,6 +925,12 @@ internal sealed partial class GStreamerPeer : IDecodedVideoTrack, IXboxInputChan
                         : "Vision using full-frame CPU analysis.");
                 }
                 if (classified) return;
+            }
+            nint fmtPtr = gst_structure_get_string(caps, "format");
+            if (fmtPtr != 0 && string.Equals(Text(fmtPtr), "NV12", StringComparison.Ordinal))
+            {
+                PublishNv12Fallback(buffer, w, h, receipt, sourcePtsNs, callback);
+                return;
             }
             nint meta = gst_buffer_get_video_meta(buffer), pixels;
             Map map;
@@ -911,6 +961,97 @@ internal sealed partial class GStreamerPeer : IDecodedVideoTrack, IXboxInputChan
         finally { gst_mini_object_unref(sample); }
     }
 
+    internal static unsafe bool ConvertNv12BufferToBgra(nint buffer, int w, int h, byte[] destination)
+    {
+        if ((w & 1) != 0 || (h & 1) != 0) throw new IOException("The decoder returned unsupported NV12 dimensions.");
+        int dstLength = checked(w * h * 4);
+        int dstStride = checked(w * 4);
+        if (destination.Length < dstLength) throw new ArgumentException("Destination BGRA buffer is too small.", nameof(destination));
+
+        nint meta = gst_buffer_get_video_meta(buffer);
+        if (meta != 0)
+        {
+            if (gst_video_meta_map(meta, 0, out Map yMap, out nint yPtr, out int yStride, 1) == 0) return false;
+            try
+            {
+                if (gst_video_meta_map(meta, 1, out Map uvMap, out nint uvPtr, out int uvStride, 1) == 0) return false;
+                try
+                {
+                    long yOffset = yPtr - yMap.Data, yLen = checked((long)yMap.Size - yOffset);
+                    long uvOffset = uvPtr - uvMap.Data, uvLen = checked((long)uvMap.Size - uvOffset);
+                    if (yOffset < 0 || yStride < w || yLen < (long)(h - 1) * yStride + w ||
+                        uvOffset < 0 || uvStride < w || uvLen < (long)(h / 2 - 1) * uvStride + w)
+                        throw new IOException("The decoder returned an unsupported NV12 plane layout.");
+                    ConvertNv12Planes((byte*)yPtr, yStride, (byte*)uvPtr, uvStride, w, h, dstStride, destination);
+                    return true;
+                }
+                finally { gst_video_meta_unmap(meta, 1, ref uvMap); }
+            }
+            finally { gst_video_meta_unmap(meta, 0, ref yMap); }
+        }
+        else
+        {
+            if (gst_buffer_map(buffer, out Map map, 1) == 0) return false;
+            try
+            {
+                long required = (long)w * h * 3 / 2;
+                if ((long)map.Size < required)
+                    throw new IOException("The decoder returned an unsupported NV12 buffer size.");
+                byte* yPtr = (byte*)map.Data;
+                byte* uvPtr = yPtr + (long)w * h;
+                ConvertNv12Planes(yPtr, w, uvPtr, w, w, h, dstStride, destination);
+                return true;
+            }
+            finally { gst_buffer_unmap(buffer, ref map); }
+        }
+    }
+
+    private static unsafe void ConvertNv12Planes(byte* yPlane, int yStride, byte* uvPlane, int uvStride,
+        int w, int h, int dstStride, byte[] destination)
+    {
+        fixed (byte* dst = destination)
+        {
+            for (int row = 0; row < h; row++)
+            {
+                byte* yRow = yPlane + (long)row * yStride;
+                byte* uvRow = uvPlane + (long)(row >> 1) * uvStride;
+                byte* outRow = dst + (long)row * dstStride;
+                for (int col = 0; col < w; col += 2)
+                {
+                    int d = uvRow[col] - 128;
+                    int e = uvRow[col + 1] - 128;
+                    int rOff = 117489 * e + 32768;
+                    int gOff = -13975 * d - 34925 * e + 32768;
+                    int bOff = 138438 * d + 32768;
+
+                    int c0 = (yRow[col] - 16) * 76309;
+                    outRow[0] = (byte)Math.Clamp((c0 + bOff) >> 16, 0, 255);
+                    outRow[1] = (byte)Math.Clamp((c0 + gOff) >> 16, 0, 255);
+                    outRow[2] = (byte)Math.Clamp((c0 + rOff) >> 16, 0, 255);
+                    outRow[3] = 255;
+
+                    int c1 = (yRow[col + 1] - 16) * 76309;
+                    outRow[4] = (byte)Math.Clamp((c1 + bOff) >> 16, 0, 255);
+                    outRow[5] = (byte)Math.Clamp((c1 + gOff) >> 16, 0, 255);
+                    outRow[6] = (byte)Math.Clamp((c1 + rOff) >> 16, 0, 255);
+                    outRow[7] = 255;
+                    outRow += 8;
+                }
+            }
+        }
+    }
+
+    private unsafe void PublishNv12Fallback(nint buffer, int w, int h, long? receipt, long? sourcePtsNs, Action<DecodedBgraFrame> callback)
+    {
+        int dstLength = checked(w * h * 4);
+        int dstStride = checked(w * 4);
+        if (_nv12FallbackBgra is null || _nv12FallbackBgra.Length != dstLength)
+            _nv12FallbackBgra = GC.AllocateUninitializedArray<byte>(dstLength);
+        if (!ConvertNv12BufferToBgra(buffer, w, h, _nv12FallbackBgra)) return;
+        fixed (byte* dst = _nv12FallbackBgra)
+            callback(new((nint)dst, dstLength, dstStride, w, h, receipt, sourcePtsNs));
+    }
+
     public IDisposable Subscribe(Action<DecodedBgraFrame> frame, Action ended)
         => SubscribeCore(frame, ended, null);
 
@@ -925,6 +1066,7 @@ internal sealed partial class GStreamerPeer : IDecodedVideoTrack, IXboxInputChan
             if (_frame is not null) throw new InvalidOperationException("An Xbox observation is already active.");
             _frame = frame; _ended = ended; _texture = texture; _classified = null;
             gst_util_set_object_arg(_observationValve, "drop", "false");
+            _observing.Set();
             return new Subscription(this, frame);
         }
     }
@@ -936,6 +1078,7 @@ internal sealed partial class GStreamerPeer : IDecodedVideoTrack, IXboxInputChan
             {
                 gst_util_set_object_arg(owner._observationValve, "drop", "true");
                 owner._frame = null; owner._ended = null; owner._texture = null;
+                if (!owner._disposed) owner._observing.Reset();
             }
         }
     }
@@ -949,7 +1092,9 @@ internal sealed partial class GStreamerPeer : IDecodedVideoTrack, IXboxInputChan
         {
             if (_disposed) return;
             ReleaseGuide();
-            _output?.Dispose(); _disposed = true;
+            _output?.Dispose();
+            lock (_inputGate) lock (_voiceGate) _disposed = true;
+            _observing.Set();
             ended = _ended; _frame = null; _ended = null; _texture = null;
         }
         ended?.Invoke();
@@ -968,5 +1113,7 @@ internal sealed partial class GStreamerPeer : IDecodedVideoTrack, IXboxInputChan
         if (_handler != 0) g_signal_handler_disconnect(_message, _handler);
         foreach (var obj in new[] { _renderer, _displayQueue, _colorRoutes, _videoPad, _audioPad, _before, _after, _decodedPad, _observationValve, _decodedAudio, _volume, _voice, _bus, _control, _input, _message, _sink, _peer, _pipeline })
             if (obj != 0) gst_object_unref(obj);
+        _nv12FallbackBgra = null;
+        _observing.Dispose();
     }
 }

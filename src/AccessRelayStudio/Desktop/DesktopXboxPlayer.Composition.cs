@@ -9,6 +9,7 @@ public sealed partial class DesktopXboxPlayer
 {
     private SwapChainPanel? _videoPanel;
     private nint _nativePanel;
+    private nint _attachedSwapChain;
 
     // The connection owns the GStreamer sink. The dispatcher owns the panel.
     // Only initial attachment and a change of source dimensions require UI work.
@@ -23,7 +24,8 @@ public sealed partial class DesktopXboxPlayer
                 if (_closing || _videoPanel is not { } panel) return;
                 panel.Width = width;
                 panel.Height = height;
-            }));
+            }),
+            () => OnDispatcher(() => { DetachVideo(); return true; }, CancellationToken.None));
 
         async Task<T> OnDispatcher<T>(Func<T> action, CancellationToken ct)
         {
@@ -50,9 +52,20 @@ public sealed partial class DesktopXboxPlayer
     [UnmanagedFunctionPointer(CallingConvention.StdCall)]
     private delegate int SetSwapChain(nint panel, nint swapChain);
 
-    private static int ConnectPanel(nint panel, nint swapChain) =>
-        Marshal.GetDelegateForFunctionPointer<SetSwapChain>(
-            Marshal.ReadIntPtr(Marshal.ReadIntPtr(panel), 3 * nint.Size))(panel, swapChain);
+    private sealed record PanelVtable(nint Table, SetSwapChain Invoke);
+    private static PanelVtable? _panelVtable;
+
+    private static int ConnectPanel(nint panel, nint swapChain)
+    {
+        nint table = Marshal.ReadIntPtr(panel);
+        var vtable = Volatile.Read(ref _panelVtable);
+        if (vtable is null || vtable.Table != table)
+        {
+            vtable = new(table, Marshal.GetDelegateForFunctionPointer<SetSwapChain>(Marshal.ReadIntPtr(table, 3 * nint.Size)));
+            Volatile.Write(ref _panelVtable, vtable);
+        }
+        return vtable.Invoke(panel, swapChain);
+    }
 
     private void AttachVideo(nint chain, int width, int height)
     {
@@ -66,7 +79,17 @@ public sealed partial class DesktopXboxPlayer
         try
         {
             VideoArea.Children.Add(view);
-            Marshal.ThrowExceptionForHR(ConnectPanel(native, chain));
+            Marshal.AddRef(chain);
+            try
+            {
+                Marshal.ThrowExceptionForHR(ConnectPanel(native, chain));
+            }
+            catch
+            {
+                Marshal.Release(chain);
+                throw;
+            }
+            _attachedSwapChain = chain;
             _nativePanel = native;
             _videoPanel = panel;
         }
@@ -85,10 +108,20 @@ public sealed partial class DesktopXboxPlayer
             try { ConnectPanel(_nativePanel, 0); }
             finally
             {
+                if (_attachedSwapChain != 0)
+                {
+                    Marshal.Release(_attachedSwapChain);
+                    _attachedSwapChain = 0;
+                }
                 Marshal.Release(_nativePanel);
                 _nativePanel = 0;
                 _videoPanel = null;
             }
+        }
+        else if (_attachedSwapChain != 0)
+        {
+            Marshal.Release(_attachedSwapChain);
+            _attachedSwapChain = 0;
         }
         VideoArea.Children.Clear();
         if (_videoWindow != 0)
