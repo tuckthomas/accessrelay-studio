@@ -67,6 +67,11 @@ internal static class AutopilotVerification
         Check(afterTap.Buttons == 0 && afterTap.LeftX == 16384,
             $"Tap did not clear cleanly after pulse duration: {afterTap}");
 
+        Feed(76, new("Sprint", Y: 1, Active: true, TapButton: ControlId.A) { Sprint = true });
+        Check(Poll(77) is { RightTrigger: 255, LeftY: 32767 } sprint && sprint.Buttons == (ushort)ControlId.A,
+            "Sprint must coexist with movement and a pass call.");
+        Feed(78, new("Wait"));
+        Check(Poll(79).RightTrigger == 0, "Sprint remained held after a neutral decision.");
         // 2. Virtual trigger handoff for vision action: suppresses movement while shot runs.
         Feed(80, new("Shooting", X: 0.75, Y: 0.5, Active: true, TriggerVisionAction: true));
         var triggerStart = Poll(85);

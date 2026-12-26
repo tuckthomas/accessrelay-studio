@@ -16,7 +16,7 @@ param(
 $ErrorActionPreference = 'Stop'
 
 . (Join-Path $PSScriptRoot 'StudioLocal.ps1')
-$enrollment = Get-StudioLocalEnrollment
+$enrollment = Get-StudioLocalEnrollment -AllowReceipt:($Local -or $VerifyLocal)
 if ($SkipVirtualDeviceTests -and (!$Local -or !$enrollment -or $VerifyLocal)) {
     throw 'Skipping virtual device tests is available only for an enrolled -Local build.'
 }

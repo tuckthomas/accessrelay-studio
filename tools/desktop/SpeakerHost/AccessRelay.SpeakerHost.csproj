@@ -17,4 +17,10 @@
     <PackageReference Include="org.k2fsa.sherpa.onnx" Version="2.0.4" />
     <Content Include="Notices/*.txt" TargetPath="Notices/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
+  <!-- Local builds run on the same .NET runtime as the linker. Avoid the separate
+       MSBuild task host, whose IPC can be unavailable to a restricted publisher. -->
+  <UsingTask TaskName="ComputeManagedAssemblies" AssemblyFile="$(ILLinkTasksAssembly)" Override="true"
+             Condition="'$(StudioLocalStage)' == 'true' and '$(ILLinkTasksAssembly)' != ''" />
+  <UsingTask TaskName="ILLink" AssemblyFile="$(ILLinkTasksAssembly)" Override="true"
+             Condition="'$(StudioLocalStage)' == 'true' and '$(ILLinkTasksAssembly)' != ''" />
 </Project>

@@ -17,7 +17,11 @@ public readonly record struct VisionAutopilotDecision(
     int TapDurationMs = 70,
     bool TriggerVisionAction = false,
     bool StopRequired = false,
-    bool OfflineEligible = true);
+    bool OfflineEligible = true)
+{
+    // Physical right trigger, independent of the virtual shot action.
+    public bool Sprint { get; init; }
+}
 
 public interface IVisionAutopilotSession
 {
@@ -272,6 +276,7 @@ internal sealed class VisionAutopilot
         {
             static short Axis(double n) => (short)Math.Round(Math.Clamp(n, -1, 1) * short.MaxValue);
             next = next with { LeftX = Axis(move.X), LeftY = Axis(move.Y) };
+            if (move.Sprint && move.Y > .25) next = next with { RightTrigger = byte.MaxValue };
         }
         if (_tapButton != 0)
             next = next with { Buttons = (ushort)(next.Buttons | _tapButton) };

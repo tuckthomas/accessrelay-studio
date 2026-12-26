@@ -176,7 +176,11 @@ internal sealed class InstalledGamePlugins(
         var runtime = pack.Manifest.Runtime!;
         var factory = Factory<IGamePluginFactory>(pack);
         var plugin = factory.Create(new(pack.DirectoryPath, dataDirectory(Path.Combine("Plugins", pack.Manifest.GameId, "Profiles")))
-            { Notifications = Channel(pack.Manifest.GameId, pack, hasPage: true) });
+            {
+                Notifications = Channel(pack.Manifest.GameId, pack, hasPage: true),
+                ResolveMovement = id => !pack.Manifest.Prerequisites.IsDefaultOrEmpty && pack.Manifest.Prerequisites.Contains(id)
+                    ? Plugins.FirstOrDefault(plugin => plugin.Id == id) as IVisionMovementPlugin : null
+            });
         if (plugin.Id != pack.Manifest.GameId || plugin.OutputContract != pack.Manifest.VisionAdapter
             || plugin.TrainingWorkflowFile != Path.GetFileName(runtime.TrainingEntry))
             throw new InvalidDataException("The loaded implementation does not match its package declaration.");

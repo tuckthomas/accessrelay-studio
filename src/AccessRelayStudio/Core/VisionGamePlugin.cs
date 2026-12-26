@@ -123,6 +123,8 @@ public interface IGamePluginFactory
 
 public sealed record GamePluginContext(string PackageDirectory, string? ProfileDirectory)
 {
+    // Contract 27. Resolve an active prerequisite when a session starts, after activation completes.
+    public Func<string, IVisionMovementPlugin?> ResolveMovement { get; init; } = static _ => null;
     // Contract 22.
     public IPluginNotifications Notifications { get; init; } = NoPluginNotifications.Instance;
     // Contract 24.

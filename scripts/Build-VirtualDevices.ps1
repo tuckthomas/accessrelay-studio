@@ -13,6 +13,9 @@ param(
     [Parameter(ParameterSetName = 'LocalStage')]
     [switch] $SkipVirtualDeviceTests,
 
+    [Parameter(ParameterSetName = 'LocalStage')]
+    [hashtable] $RetainedDrivers,
+
     [string] $SignToolPath,
     [string] $TargetDirectory
 )
@@ -62,28 +65,50 @@ foreach ($name in $hashes.Keys) {
     }
 }
 
-if (!$SignToolPath) {
-    $SignToolPath = (Get-Command signtool.exe -CommandType Application -ErrorAction SilentlyContinue).Source
-}
-if (!$SignToolPath) {
-    $kitBin = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits/10/bin'
-    $SignToolPath = Get-ChildItem -LiteralPath $kitBin -Directory -Filter '10.*' -ErrorAction SilentlyContinue |
-        Sort-Object { [version]$_.Name } -Descending |
-        ForEach-Object { Join-Path $_.FullName 'x64/signtool.exe' } |
-        Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
-}
-if (!$SignToolPath -or !(Test-Path -LiteralPath $SignToolPath -PathType Leaf)) {
-    throw 'Install Windows SDK Signing Tools or pass -SignToolPath with the SDK SignTool.exe path.'
+# A local app refresh need not redistribute an already installed driver.
+# The caller also rejects any change to these bytes in the final payload.
+function Test-InstalledDriver {
+    if (!$LocalStageDirectory -or $null -eq $RetainedDrivers) { return $false }
+    $receipt = Join-Path $repoRoot 'artifacts/LocalStudio/installed.json'
+    if (![IO.File]::Exists($receipt)) { return $false }
+    $last = Get-Content -LiteralPath $receipt -Raw | ConvertFrom-Json -AsHashtable
+    if ($last.Source -ne $repoRoot -or $last.Install -ne (Join-Path $repoRoot 'AccessRelayStudio-Beta')) { return $false }
+    foreach ($name in $hashes.Keys) {
+        $relative = "VirtualMicrophone\$name"
+        $file = Get-StudioAppPath $last.Install $relative
+        if ($last.Files[$relative] -cne $hashes[$name] -or ![IO.File]::Exists($file) -or
+            (Get-StudioFileHash $file) -cne $hashes[$name]) { return $false }
+    }
+    return $true
 }
 
-foreach ($name in 'devnode.exe', 'usbip.exe') {
-    & $SignToolPath verify /pa (Join-Path $package $name)
-    if ($LASTEXITCODE -ne 0) { throw "USB/IP Authenticode verification failed for $name." }
-}
-$catalog = Join-Path $package 'usbip2_ude.cat'
-foreach ($name in 'usbip2_ude.inf', 'usbip2_ude.sys') {
-    & $SignToolPath verify /kp /c $catalog (Join-Path $package $name)
-    if ($LASTEXITCODE -ne 0) { throw "USB/IP driver catalog verification failed for $name." }
+if (Test-InstalledDriver) {
+    foreach ($name in $hashes.Keys) { $RetainedDrivers["VirtualMicrophone\$name"] = $hashes[$name] }
+    Write-Host 'Keeping the installed USB/IP driver package verified against its pins and last local receipt.'
+} else {
+    if (!$SignToolPath) {
+        $SignToolPath = (Get-Command signtool.exe -CommandType Application -ErrorAction SilentlyContinue).Source
+    }
+    if (!$SignToolPath) {
+        $kitBin = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits/10/bin'
+        $SignToolPath = Get-ChildItem -LiteralPath $kitBin -Directory -Filter '10.*' -ErrorAction SilentlyContinue |
+            Sort-Object { [version]$_.Name } -Descending |
+            ForEach-Object { Join-Path $_.FullName 'x64/signtool.exe' } |
+            Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
+    }
+    if (!$SignToolPath -or !(Test-Path -LiteralPath $SignToolPath -PathType Leaf)) {
+        throw 'Install Windows SDK Signing Tools or pass -SignToolPath with the SDK SignTool.exe path.'
+    }
+
+    foreach ($name in 'devnode.exe', 'usbip.exe') {
+        & $SignToolPath verify /pa (Join-Path $package $name)
+        if ($LASTEXITCODE -ne 0) { throw "USB/IP Authenticode verification failed for $name." }
+    }
+    $catalog = Join-Path $package 'usbip2_ude.cat'
+    foreach ($name in 'usbip2_ude.inf', 'usbip2_ude.sys') {
+        & $SignToolPath verify /kp /c $catalog (Join-Path $package $name)
+        if ($LASTEXITCODE -ne 0) { throw "USB/IP driver catalog verification failed for $name." }
+    }
 }
 
 $target = 'x86_64-pc-windows-msvc'

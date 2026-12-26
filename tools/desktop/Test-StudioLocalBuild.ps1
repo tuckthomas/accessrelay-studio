@@ -26,6 +26,34 @@ try {
     & git -C $source add App.cs
     & git -C $source -c user.name=Test -c user.email=test@example.invalid -c commit.gpgSign=false commit --quiet -m fixture
     if ($LASTEXITCODE) { throw 'Could not create isolated source fixture.' }
+    # A denied registry read can only target the verified beta under this checkout.
+    $beta = Join-Path $source 'AccessRelayStudio-Beta'
+    $cache = Join-Path $source 'artifacts/LocalStudio'
+    [void][IO.Directory]::CreateDirectory($beta)
+    [void][IO.Directory]::CreateDirectory($cache)
+    Assert-Rejected { Get-StudioReceiptTarget $source } 'no trusted local build receipt'
+    $record = @{
+        Source = $source; Install = $beta; Hash = 'A' * 64; Commit = 'a' * 40
+        Machine = [Environment]::MachineName; User = [Environment]::UserName; Files = @{}
+    }
+    foreach ($name in 'AccessRelayStudio.exe','AccessRelayStudio.dll','AccessRelayUpdater.exe') {
+        $binary = Join-Path $beta $name
+        Set-Content -LiteralPath $binary $name
+        $record.Files[$name] = Get-StudioFileHash $binary
+    }
+    $receipt = Join-Path $cache 'installed.json'
+    $record | ConvertTo-Json | Set-Content -LiteralPath $receipt
+    if ((Get-StudioReceiptTarget $source).Install -ne $beta) { throw 'Did not recover the local target.' }
+    Set-Content -LiteralPath $binary 'replacement'
+    Assert-Rejected { Get-StudioReceiptTarget $source } 'verification failed'
+    $next = $record.Files.Clone()
+    $next[$name] = Get-StudioFileHash $binary
+    [void](Get-StudioReceiptTarget $source $next)
+    $record.Install = $install
+    $record | ConvertTo-Json | Set-Content -LiteralPath $receipt
+    Assert-Rejected { Get-StudioReceiptTarget $source $next } 'does not match'
+    Write-Host 'Verified receipt recovery, binary replacement and target rejection.'
+
     $initial = Get-StudioSourceState $source
     Set-Content -LiteralPath $file 'staged'
     & git -C $source add App.cs

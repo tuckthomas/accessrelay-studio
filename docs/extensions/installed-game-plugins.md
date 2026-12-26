@@ -90,3 +90,14 @@ An add-on's page has the same service as `host.notifications` in `createPlugin(h
 Legacy controller format names, input timing fields and phase decoding in `Core/LegacyInputFormat.cs` exist to replay and convert pre-Lua saves offline. Omitted fields retain their old wire values. New profiles start empty. Saved clip keys, controller training messages and historical public SDK member names remain stable. They do not register a game or supply new presets.
 
 Run `python tools/architecture/check_game_ownership.py` before submitting changes. The Windows build runs the boundary tests and checks source, projects, documentation and published files. Game implementations, scripts, package resources, named game fixtures and gameplay instructions belong with their package. Use invented profiles in host contract tests. Historical engineering records are separate from the product documentation.
+
+## Coordinated movement (contract 27)
+
+A game add-on can request an active movement provider by calling
+`GamePluginContext.ResolveMovement(id)` at session start. Only declared prerequisites
+are eligible. An absent provider returns null. Resolve after activation, outside the
+capture loop. Create a dedicated tracker with the provider's supported settings.
+An `ICoordinatedMovementTracker` accepts a distance scale and reports current
+screen and world observations separately from its movement decision. Reset the
+tracker on ownership transitions. Forward only tracked, non-release movement
+through the host's existing input safety checks. Manual holds own separate trackers.

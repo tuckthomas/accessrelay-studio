@@ -15,7 +15,22 @@ public interface IVisionMovementTracker
     VisionMovementDecision Analyze(in VisionSceneInput scene, ReadOnlySpan<byte> frame, int stride);
 }
 
-public readonly record struct VisionMovementDecision(string Status, double X = 0, double Y = 0, bool Tracked = false, bool ReleaseRequired = false);
+// Contract 27. A coordinator owns a dedicated tracker and forwards its output through
+// the existing safety gates. Coordinates are current observations, never cached movement.
+public interface ICoordinatedMovementTracker : IVisionMovementTracker
+{
+    VisionPoint? ScreenMarker { get; }
+    VisionPoint? WorldPosition { get; }
+    // Observe the same subject between movement turns. Reset clears motion, not learned appearance.
+    VisionPersonPose? ObserveSubject(in VisionSceneInput scene, VisionPoint? marker, bool paused);
+    void Reset();
+    double DistanceScale { set; }
+}
+
+public readonly record struct VisionMovementDecision(string Status, double X = 0, double Y = 0, bool Tracked = false, bool ReleaseRequired = false)
+{
+    public bool Sprint { get; init; }
+}
 
 // The poll owns holds. The worker can only publish to the hold it captured.
 // Releasing, overriding or disabling discards that mailbox, including late results.

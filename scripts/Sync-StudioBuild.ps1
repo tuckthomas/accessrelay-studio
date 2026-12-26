@@ -6,6 +6,7 @@ param(
     [switch]$Rebuild,
     [switch]$SkipVirtualDeviceTests,
     [switch]$GuardOnly,
+    [switch]$ProbeOnly,
     [string]$InstallDirectory,
     [string]$BuildOutput,
     [string]$PublishOutput
@@ -17,7 +18,17 @@ $ErrorActionPreference = 'Stop'
 $restartPipe = $env:STUDIO_LOCAL_RESTART_PIPE
 $env:STUDIO_LOCAL_RESTART_PIPE = $null
 . (Join-Path $PSScriptRoot 'StudioLocal.ps1')
-$enrollment = Get-StudioLocalEnrollment
+$allowReceipt = $InstallDirectory -or $GuardOnly -or $VerifyOnly
+if ($ProbeOnly) {
+    try {
+        if (Get-StudioLocalEnrollment) { 'Local' }
+    } catch [System.Security.SecurityException], [UnauthorizedAccessException] {
+        # Ordinary builds must not silently install anything without enrollment.
+        if ($GuardOnly -and $env:STUDIO_LOCAL_STAGE -eq '1' -and (Get-StudioLocalEnrollment -AllowReceipt)) { 'Local' }
+    }
+    return
+}
+$enrollment = Get-StudioLocalEnrollment -AllowReceipt:$allowReceipt
 if (!$enrollment) {
     if ($InstallDirectory -or $VerifyOnly -or $Rebuild) { throw 'No Local Studio installation is enrolled on this PC.' }
     return
@@ -64,7 +75,7 @@ function Remove-StudioScratch([string]$Parent, [string]$Path) {
     if ([IO.Directory]::Exists($Path)) { Remove-Item -LiteralPath $Path -Recurse -Force }
 }
 
-function Build-StudioPackage([string]$Stage, [string]$Build) {
+function Build-StudioPackage([string]$Stage, [string]$Build, [hashtable]$RetainedDrivers) {
     $viewer = Join-Path $project 'Viewer'
     $pnpmScript = Join-Path $PSScriptRoot 'Invoke-StudioPnpm.ps1'
     $previous = $env:STUDIO_LOCAL_STAGE
@@ -76,7 +87,7 @@ function Build-StudioPackage([string]$Stage, [string]$Build) {
         }
         & (Join-Path $PSScriptRoot 'Build-DesktopUi.ps1')
         # Vite must finish before MSBuild evaluates the bundle glob. Never reuse intermediate assemblies.
-        & dotnet publish (Join-Path $project 'AccessRelayStudio.csproj') -c Release --artifacts-path $Build -o $Stage -v:minimal -p:StudioLocalStage=true -p:RequireVirtualMicrophone=false
+        & dotnet publish (Join-Path $project 'AccessRelayStudio.csproj') -c Release --artifacts-path $Build -o $Stage -v:minimal -m:1 -p:UseSharedCompilation=false -p:StudioLocalStage=true -p:RequireVirtualMicrophone=false
         if ($LASTEXITCODE) { throw 'The local Studio publish failed.' }
         & $pnpmScript --dir $viewer run bundle "--outfile=$(Join-Path $Stage 'Scene/Viewer/viewer.bundle.js')"
         if ($LASTEXITCODE) { throw 'The controller viewer build failed.' }
@@ -84,7 +95,7 @@ function Build-StudioPackage([string]$Stage, [string]$Build) {
             [IO.File]::Exists((Join-Path $install 'VirtualMicrophone/AccessRelay.VirtualMicHost.exe')) -or
             [IO.File]::Exists((Join-Path $Stage 'VirtualController/AccessRelay.VirtualXboxHost.exe')) -or
             [IO.File]::Exists((Join-Path $Stage 'VirtualMicrophone/AccessRelay.VirtualMicHost.exe'))) {
-            & (Join-Path $PSScriptRoot 'Build-VirtualDevices.ps1') -LocalStageDirectory $Stage -TargetDirectory (Join-Path $cache 'devices') -SkipVirtualDeviceTests:$SkipVirtualDeviceTests
+            & (Join-Path $PSScriptRoot 'Build-VirtualDevices.ps1') -LocalStageDirectory $Stage -RetainedDrivers $RetainedDrivers -TargetDirectory (Join-Path $cache 'devices') -SkipVirtualDeviceTests:$SkipVirtualDeviceTests
         }
     } finally { $env:STUDIO_LOCAL_STAGE = $previous }
 }
@@ -98,7 +109,8 @@ function Publish-StudioWorkingTree($State, [int]$Attempt) {
     [void](New-Item -Path $scratch -ItemType Directory)
     try {
         Write-Host "Building Studio from $($state.Count) paths in $source ($($state.Hash.Substring(0,12)))."
-        Build-StudioPackage $stage (Join-Path $scratch 'obj') | Out-Host
+        $retainedDrivers = @{}
+        Build-StudioPackage $stage (Join-Path $scratch 'obj') $retainedDrivers | Out-Host
         # A parallel edit invalidates the entire staging area, even if HEAD did not move.
         $latest = Get-StudioSourceState $source
         if ($latest.Hash -cne $state.Hash) {
@@ -111,18 +123,24 @@ function Publish-StudioWorkingTree($State, [int]$Attempt) {
             if (!$version.EndsWith('+' + $state.Commit)) { throw "Unexpected source revision for $name." }
         }
         $payload = Get-StudioPayload $stage $install
+        foreach ($name in $retainedDrivers.Keys) {
+            if ($payload.Changes.Contains($name) -or $payload.Files[$name] -cne $retainedDrivers[$name]) {
+                throw "The retained USB/IP driver changed while building. Check $name."
+            }
+        }
         Assert-StudioFiles $stage $payload.Files $interface -Staged
         Assert-StudioCompilerInputs $source $stage
         Assert-StudioUnchanged $source $state
-        Assert-StudioTarget (Get-StudioLocalEnrollment) $source $install @()
+        Assert-StudioTarget (Get-StudioLocalEnrollment -AllowReceipt:$allowReceipt) $source $install @()
         [void](New-Item -Path $work -ItemType Directory)
         Install-StudioPayload $install $stage $work $payload {
             Assert-StudioFiles $install $payload.Files $interface
             Assert-StudioUnchanged $source $state
-            Assert-StudioTarget (Get-StudioLocalEnrollment) $source $install @()
+            Assert-StudioTarget (Get-StudioLocalEnrollment -AllowReceipt:$allowReceipt -StagedFiles $payload.Files) $source $install @()
         } -RestartPipe $restartPipe
         $record = [ordered]@{
             Source = $source; Install = $install; Commit = $state.Commit; Hash = $state.Hash
+            Machine = [Environment]::MachineName; User = [Environment]::UserName
             UpdatedUtc = [datetime]::UtcNow; Files = $payload.Files
         }
         $pending = Join-Path $scratch 'installed.json'
@@ -157,7 +175,7 @@ do {
     }
 } while ($true)
 try {
-    Assert-StudioTarget (Get-StudioLocalEnrollment) $source $install @()
+    Assert-StudioTarget (Get-StudioLocalEnrollment -AllowReceipt:$allowReceipt) $source $install @()
     $state = Get-StudioSourceState $source
     if (!$Rebuild -or $queued) {
         try {

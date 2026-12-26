@@ -168,13 +168,20 @@
   <!-- A local Windows build also delivers the working copy to the enrolled beta.
        Guard direct writes even for test/CI builds and the publisher's nested build. -->
   <PropertyGroup Condition="'$(OS)' == 'Windows_NT' And '$(DesignTimeBuild)' != 'true'">
-    <_StudioChannel>$(registry:HKEY_CURRENT_USER\Software\AccessRelay Studio\DevelopmentUpdates@Channel)</_StudioChannel>
     <_StudioGate>$(MSBuildProjectDirectory)\..\..\scripts\Sync-StudioBuild.ps1</_StudioGate>
     <_StudioVerifyAfter>Build</_StudioVerifyAfter>
     <_StudioVerifyAfter Condition="'$(_IsPublishing)' == 'true'">Publish</_StudioVerifyAfter>
     <_StudioGuardOnly Condition="'$(StudioLocalStage)' == 'true' Or '$(StudioPlaybackFixture)' == 'true' Or '$(ContinuousIntegrationBuild)' == 'true' Or '$(CI)' == 'true'">-GuardOnly</_StudioGuardOnly>
   </PropertyGroup>
-  <Target Name="SyncLocalStudio" BeforeTargets="PrepareForBuild;PrepareForPublish;ValidateDesktopInterface" Condition="'$(_StudioChannel)' == 'Local'">
+  <Target Name="ProbeLocalStudio" BeforeTargets="PrepareForBuild;PrepareForPublish;ValidateDesktopInterface" Condition="'$(_StudioGate)' != ''">
+    <Exec Command="pwsh -NoProfile -File &quot;$(_StudioGate)&quot; -ProbeOnly $(_StudioGuardOnly)" ConsoleToMSBuild="true">
+      <Output TaskParameter="ConsoleOutput" ItemName="_StudioProbeOutput" />
+    </Exec>
+    <PropertyGroup>
+      <_StudioChannel Condition="'%(_StudioProbeOutput.Identity)' == 'Local'">Local</_StudioChannel>
+    </PropertyGroup>
+  </Target>
+  <Target Name="SyncLocalStudio" AfterTargets="ProbeLocalStudio" Condition="'$(_StudioChannel)' == 'Local'">
     <Exec Command="pwsh -NoProfile -File &quot;$(_StudioGate)&quot; $(_StudioGuardOnly) -BuildOutput &quot;$([MSBuild]::EnsureTrailingSlash('$(OutDir)')).&quot; -PublishOutput &quot;$([MSBuild]::EnsureTrailingSlash('$(PublishDir)')).&quot;" />
     <!-- The nested publish may have changed every Vite chunk name since project evaluation. -->
     <ItemGroup Condition="'$(_StudioGuardOnly)' == ''">

@@ -1,7 +1,13 @@
 # Local builds use the working copy on disk. HEAD alone cannot identify uncommitted input.
-function Get-StudioLocalEnrollment {
+function Get-StudioLocalEnrollment([switch]$AllowReceipt, $StagedFiles) {
     if (!$IsWindows) { return }
-    $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Software\AccessRelay Studio\DevelopmentUpdates')
+    try {
+        $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Software\AccessRelay Studio\DevelopmentUpdates')
+    } catch [System.Security.SecurityException], [UnauthorizedAccessException] {
+        if (!$AllowReceipt) { throw }
+        $source = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
+        return Get-StudioReceiptTarget $source $StagedFiles
+    }
     if (!$key) { return }
     try {
         if ($key.GetValue('Channel') -cne 'Local' -or $key.GetValue('Machine') -ne [Environment]::MachineName) { return }
@@ -14,6 +20,34 @@ function Get-StudioLocalEnrollment {
         }
         [pscustomobject]@{ Install = $install; Source = $source }
     } finally { $key.Dispose() }
+}
+
+# Only a denied registry read can use the preceding verified local publish.
+# Never infer enrollment from a missing key or accept an arbitrary install path.
+function Get-StudioReceiptTarget([string]$Source, $StagedFiles) {
+    $receipt = Join-Path $Source 'artifacts/LocalStudio/installed.json'
+    $install = Join-Path $Source 'AccessRelayStudio-Beta'
+    if (![IO.File]::Exists($receipt) -or (Resolve-StudioPath $receipt) -ne $receipt -or
+        (Resolve-StudioPath $install) -ne $install) {
+        throw 'Registry access denied and no trusted local build receipt is available.'
+    }
+    $record = Get-Content -LiteralPath $receipt -Raw | ConvertFrom-Json -AsHashtable
+    if ($record.Source -ne $Source -or $record.Install -ne $install -or
+        ($record.Machine -and $record.Machine -ne [Environment]::MachineName) -or
+        ($record.User -and $record.User -ne [Environment]::UserName) -or
+        $record.Commit -cnotmatch '^[0-9a-f]{40}$' -or $record.Hash -cnotmatch '^[0-9A-F]{64}$') {
+        throw 'The local build receipt does not match this checkout and installation.'
+    }
+    # During the transactional check the new files are live but the receipt is
+    # still the old one until all post-install checks succeed.
+    $expected = $StagedFiles ?? $record.Files
+    foreach ($name in 'AccessRelayStudio.exe','AccessRelayStudio.dll','AccessRelayUpdater.exe') {
+        $path = Get-StudioAppPath $install $name
+        if (![IO.File]::Exists($path) -or (Get-StudioFileHash $path) -cne $expected[$name]) {
+            throw "Local build receipt verification failed for $name."
+        }
+    }
+    [pscustomobject]@{ Install = $install; Source = $Source }
 }
 
 function Resolve-StudioPath([string]$Path) {
