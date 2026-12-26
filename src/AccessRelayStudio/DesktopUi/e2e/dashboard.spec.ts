@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 test('nonvisual feedback stays opt-in and persists independently of controller profile selection', async ({ page }) => {
   await page.goto('/');
-  await page.getByRole('button', { name: 'Controller', exact: true }).click();
+  await page.getByRole('button', { name: 'Controls', exact: true }).click();
   await page.getByRole('tab', { name: 'Accessibility' }).click();
   await expect(page.getByRole('checkbox', { name: 'Audio cues', exact: true })).not.toBeChecked();
   await expect(page.getByRole('button', { name: 'Test feedback', exact: true })).toBeDisabled();
@@ -13,14 +13,14 @@ test('nonvisual feedback stays opt-in and persists independently of controller p
   await page.getByRole('button', { name: 'Test feedback', exact: true }).click();
   await expect(page.getByText('Design preview only. Run the installed app to hear or feel feedback.')).toBeVisible();
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
-  await page.getByRole('button', { name: 'Controller', exact: true }).click();
+  await page.getByRole('button', { name: 'Controls', exact: true }).click();
   await page.getByRole('tab', { name: 'Accessibility' }).click();
   await expect(page.getByRole('checkbox', { name: 'Audio cues', exact: true })).toBeChecked();
   await expect(page.getByLabel('Cue volume', { exact: true })).toHaveValue('30');
 });
 test('smoothing saves independently per stick and persists across workspace navigation', async ({ page }) => {
   await page.goto('/');
-  await page.getByRole('button', { name: 'Controller', exact: true }).click();
+  await page.getByRole('button', { name: 'Controls', exact: true }).click();
   await page.getByRole('tab', { name: 'Accessibility' }).click();
   const left = page.getByLabel('Left stick smoothing', { exact: true });
   await expect(left).toHaveValue('0');
@@ -28,21 +28,21 @@ test('smoothing saves independently per stick and persists across workspace navi
   await page.getByRole('button', { name: 'Save smoothing', exact: true }).click();
   await expect(page.getByText('Stick smoothing saved.', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
-  await page.getByRole('button', { name: 'Controller', exact: true }).click();
+  await page.getByRole('button', { name: 'Controls', exact: true }).click();
   await page.getByRole('tab', { name: 'Accessibility' }).click();
   await expect(left).toHaveValue('25');
   await expect(page.getByLabel('Right stick smoothing', { exact: true })).toHaveValue('0');
 });
 test('sticky controls save with the setup and remain editable after navigating away', async ({ page }) => {
   await page.goto('/');
-  await page.getByRole('button', { name: 'Controller', exact: true }).click();
+  await page.getByRole('button', { name: 'Controls', exact: true }).click();
   await page.getByRole('tab', { name: 'Accessibility' }).click();
   await page.getByLabel('A button', { exact: true }).check();
   await page.getByLabel('Left trigger', { exact: true }).check();
   await page.getByRole('button', { name: 'Save sticky controls' }).click();
   await expect(page.getByText('Sticky controls saved. Release the controls before pressing to latch.')).toBeVisible();
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
-  await page.getByRole('button', { name: 'Controller', exact: true }).click();
+  await page.getByRole('button', { name: 'Controls', exact: true }).click();
   await page.getByRole('tab', { name: 'Accessibility' }).click();
   await expect(page.getByLabel('A button', { exact: true })).toBeChecked();
   await expect(page.getByLabel('Left trigger', { exact: true })).toBeChecked();
@@ -55,7 +55,7 @@ test('task navigation remains usable at desktop widths without horizontal overfl
   await expect(page.getByText('Design preview — no hardware, capture or audio sessions are connected.')).toBeVisible();
   for (const width of [1100, 1440, 1700]) {
     await page.setViewportSize({ width, height: 930 });
-    for (const name of ['Dashboard', 'Controller', 'Capture', 'Voice', 'Add-ons', 'Marketplace', 'Settings']) {
+    for (const name of ['Dashboard', 'Controls', 'Capture', 'Voice', 'Add-ons', 'Marketplace', 'Settings']) {
       await page.getByRole('complementary', { name: 'Main navigation' }).getByRole('button', { name, exact: true }).click();
       await expect(page.locator('main h1')).toBeVisible();
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth);
@@ -66,7 +66,7 @@ test('task navigation remains usable at desktop widths without horizontal overfl
 });
 test('setup dialog works with keyboard and keeps the UI local in preview', async ({ page }) => {
   await page.goto('/');
-  await page.getByRole('button', { name: 'Controller', exact: true }).click();
+  await page.getByRole('button', { name: 'Controls', exact: true }).click();
   await page.getByRole('button', { name: 'Create controller profile' }).click();
   const dialog = page.getByRole('dialog', { name: 'Create controller profile' });
   await expect(dialog).toBeVisible();
@@ -80,7 +80,7 @@ test('setup dialog works with keyboard and keeps the UI local in preview', async
 test('mapping primary action stays visible on a desktop window', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 1536, height: 960 });
   await page.goto('/');
-  await page.getByRole('button', { name: 'Controller', exact: true }).click();
+  await page.getByRole('button', { name: 'Controls', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Save mapping' })).toBeInViewport();
   await expect(page.getByRole('combobox', { name: 'What should it do?' })).toHaveAccessibleDescription("Keep this control's usual behavior.");
   await page.screenshot({ path: testInfo.outputPath('controller-final.png'), fullPage: false });
@@ -103,7 +103,7 @@ test('sidebar nav suppresses duplicate title tooltips when expanded and keeps fo
   await page.setViewportSize({ width: 1200, height: 900 });
   await page.goto('/');
   const dashboard = page.getByRole('complementary', { name: 'Main navigation' }).getByRole('button', { name: 'Dashboard', exact: true });
-  const controller = page.getByRole('complementary', { name: 'Main navigation' }).getByRole('button', { name: 'Controller', exact: true });
+  const controller = page.getByRole('complementary', { name: 'Main navigation' }).getByRole('button', { name: 'Controls', exact: true });
   await expect(controller).not.toHaveAttribute('title');
   await dashboard.focus();
   await page.keyboard.press('Tab');
@@ -116,5 +116,5 @@ test('sidebar nav suppresses duplicate title tooltips when expanded and keeps fo
   expect(ctrlBox!.y - (dashBox!.y + dashBox!.height)).toBeGreaterThanOrEqual(10);
   expect((sidebarBox!.x + sidebarBox!.width) - (ctrlBox!.x + ctrlBox!.width)).toBeGreaterThanOrEqual(15);
   await page.setViewportSize({ width: 960, height: 760 });
-  await expect(controller).toHaveAttribute('title', 'Controller');
+  await expect(controller).toHaveAttribute('title', 'Controls');
 });

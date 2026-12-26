@@ -43,7 +43,7 @@ controller reconnects.
 
 ## Nonvisual feedback
 
-In **Controller → Accessibility → Nonvisual feedback**, enable audio cues,
+In **Controls → Accessibility → Nonvisual feedback**, enable audio cues,
 controller pulses, or both. Both are off by default. Save preferences before using
 **Test feedback**. These preferences apply to all setups and are stored separately
 from exported controller profiles.
@@ -96,7 +96,7 @@ switches; native physical-controller routing is tested separately on Windows.
 
 ## Sticky buttons
 
-In **Controller → Accessibility**, select the buttons or triggers you want to toggle,
+In **Controls → Accessibility**, select the buttons or triggers you want to toggle,
 then choose **Save sticky controls**. Choices belong to the current controller setup;
 all controls use their ordinary behavior by default. Saving does not connect output.
 
@@ -125,7 +125,7 @@ composition. Physical controller/trigger behavior and comfort still need device 
 
 ## Tremor smoothing
 
-Use **Controller → Accessibility → Tremor smoothing** to set each stick's time constant
+Use **Controls → Accessibility → Tremor smoothing** to set each stick's time constant
 from 0 (off) to 100 ms. Save the choices with the controller setup. Larger values reduce
 rapid changes but delay intentional movements: a sustained change reaches about 63% of
 its target after one time constant and 95% after three. These are mathematical filter
@@ -139,7 +139,7 @@ polling gap or clock rollback starts a fresh sample. Recording paths retain phys
 input. Smoothing uses the same profile format 4 compatibility rules as sticky buttons.
 # Co-pilot controllers
 
-Controller → Accessibility → Co-pilot controllers combines two selected, verified
+Controls → Accessibility → Co-pilot controllers combines two selected, verified
 physical gamepads. Standard gamepad controls from adaptive hubs are supported through
 the same Windows reader; arbitrary keyboard-only hubs are not controller inputs.
 Merging is off at every launch, even when device identities and ownership preferences

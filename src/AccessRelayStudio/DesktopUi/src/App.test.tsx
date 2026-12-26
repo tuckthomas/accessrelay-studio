@@ -25,10 +25,18 @@ async function openMappingDraft() {
   state.controller.activeProfile.luaScripts = [{ id: draftScriptId, name: 'Recorded action', source: 'wait(80)' }];
   render(<App />);
   await screen.findByRole('heading', { name: 'Dashboard' });
-  fireEvent.click(screen.getByRole('button', { name: 'Controller' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Controls' }));
   selectValue(await screen.findByLabelText('What should it do?'), 'lua:' + draftScriptId);
 }
 describe('opening workspaces on demand', () => {
+  it('opens soundboard bindings directly from Controls without a controller', async () => {
+    state.voice.soundboard = { sounds: [], bindings: [], enabled: false, destination: 'headphones' };
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Controls' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Soundboard shortcuts' }));
+    expect(await screen.findByRole('tab', { name: 'Soundboard', selected: true })).toBeTruthy();
+  });
+
   it('uses a new capture snapshot immediately even after receiving a live status', async () => {
     render(<App />);
     fireEvent.click(await screen.findByRole('button', { name: 'Capture' }));
@@ -74,14 +82,14 @@ describe('opening workspaces on demand', () => {
     render(<App />);
     await screen.findByText('Controller monitoring is unavailable.');
     expect(harness.command).toHaveBeenCalledWith('app.bootstrap', { home: true });
-    fireEvent.click(screen.getByRole('button', { name: 'Controller' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Controls' }));
     await screen.findByText('Failed to open the library');
     fireEvent.click(screen.getByRole('button', { name: 'Stop All' }));
     await screen.findByText('Processing stopped.');
     expect(harness.command).toHaveBeenCalledWith('app.stopAll', {});
     fail = false;
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
-    await screen.findByText('Opening Controller…');
+    await screen.findByText('Opening Controls…');
     emit({ type: 'snapshot', state: { ...state, preparedPage: 'voice' } });
     expect(screen.queryByLabelText('What should it do?')).toBeNull();
     emit({ type: 'snapshot', state: { ...state, preparedPage: 'controller' } });
@@ -253,7 +261,7 @@ describe('workspace draft and capture visibility', () => {
     expect(screen.getByText('12.5%')).toBeTruthy();
     expect(screen.queryByText('All quiet')).toBeNull();
     expect(document.querySelector('.local-indicator')).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Controller' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Controls' }));
     expect(screen.queryByText('Resource use')).toBeNull();
   });
 });
@@ -327,7 +335,7 @@ describe('semantic hardware and model announcements', () => {
   });
   it('delivers hardware errors inside the active profile dialog without duplicate visible alerts', async () => {
     render(<App />); await screen.findByRole('heading', { name: 'Dashboard' });
-    fireEvent.click(screen.getByRole('button', { name: 'Controller' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Controls' }));
     fireEvent.click(screen.getByRole('button', { name: 'Create controller profile' }));
     const dialog = screen.getByRole('dialog', { name: 'Create controller profile' });
     emit({ type: 'status', status: { voice: { error: 'Microphone disconnected.' } } });
@@ -464,14 +472,14 @@ describe('topbar plugin tabs', () => {
     expect(within(nav).getByRole('button', { name: 'Test Game' })).toBeTruthy();
     expect(within(nav).getByRole('button', { name: 'Close Test Game tab' })).toBeTruthy();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Controller' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Controls' }));
     await screen.findByLabelText('What should it do?');
-    expect(within(screen.getByRole('navigation', { name: 'Workspace tabs' })).getByRole('button', { name: 'Workspace: Controller' })).toBeTruthy();
+    expect(within(screen.getByRole('navigation', { name: 'Workspace tabs' })).getByRole('button', { name: 'Workspace: Controls' })).toBeTruthy();
 
     fireEvent.click(within(screen.getByRole('navigation', { name: 'Workspace tabs' })).getByRole('button', { name: 'Test Game' }));
     await screen.findByRole('heading', { name: 'Test Game' });
 
-    fireEvent.click(within(screen.getByRole('navigation', { name: 'Workspace tabs' })).getByRole('button', { name: 'Workspace: Controller' }));
+    fireEvent.click(within(screen.getByRole('navigation', { name: 'Workspace tabs' })).getByRole('button', { name: 'Workspace: Controls' }));
     await screen.findByLabelText('What should it do?');
 
     fireEvent.click(within(screen.getByRole('navigation', { name: 'Workspace tabs' })).getByRole('button', { name: 'Test Game' }));
@@ -510,7 +518,7 @@ describe('dynamic sidebar workspace plugins', () => {
     render(<App />);
     const devNav = await screen.findByRole('button', { name: 'Development' });
     expect(devNav).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Controller' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Controls' }));
     selectValue(await screen.findByLabelText('What should it do?'), 'lua:' + draftScriptId);
     fireEvent.click(devNav);
     expect(screen.getByRole('dialog', { name: 'Discard unsaved changes?' })).toBeTruthy();

@@ -73,6 +73,8 @@ internal sealed partial class DesktopVoiceService : IDesktopModule
         _changed = changed;
         _runtime = runtime;
         _owner = owner;
+        try { if (_board.ResumeShortcuts) EnableBoard(true); }
+        catch (Exception error) { _boardError = error.Message; }
     }
 
     private readonly XboxVoiceRoute _xbox;

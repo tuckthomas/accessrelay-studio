@@ -41,12 +41,17 @@ internal sealed partial class DesktopVoiceService
         switch (action)
         {
             case "soundStop": StopBoard(); break;
-            case "soundEnable": EnableBoard(args.Flag("enabled")); break;
+            case "soundEnable":
+                bool enabled = args.Flag("enabled");
+                _board.SetShortcuts(enabled);
+                EnableBoard(enabled);
+                break;
             case "soundRoute":
                 StopBoard(); _boardRoute = SpeechDestination(args); break;
             case "soundBind":
-                _board.Bind(args.Id(), args.Text("binding"));
-                if (_boardTimer?.IsRunning == true) EnableBoard(true);
+                string binding = args.Text("binding");
+                _board.Bind(args.Id(), binding);
+                EnableBoard(binding != "" || _boardTimer?.IsRunning == true);
                 break;
             case "soundRemove":
                 StopBoard(); _board.Remove(args.Id());
@@ -186,7 +191,11 @@ internal sealed partial class DesktopVoiceService
                     if (XInputGetState(i, out var pad) == 0)
                         buttons |= (pad.Buttons & 0xf3ff) | (pad.LeftTrigger > 30 ? 1024 : 0) | (pad.RightTrigger > 30 ? 2048 : 0);
             var sound = _board.Pressed(key => GetAsyncKeyState(key) < 0, buttons);
-            if (!prime && sound is not null && _boardWave is null && _operation is null) PlayBoard(sound);
+            if (!prime && sound is not null && _boardWave is null && _operation is null)
+            {
+                Prepare();
+                PlayBoard(sound);
+            }
         }
         catch (Exception e) { _boardError = e.Message; }
     }

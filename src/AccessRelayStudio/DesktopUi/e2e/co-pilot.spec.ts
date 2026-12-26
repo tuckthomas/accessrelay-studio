@@ -8,7 +8,7 @@ test('co-pilot requires different participants, preserves owners and stays off b
     previewState.controller.devices = [{ id: 'physical-a', name: 'Primary synthetic pad' }, { id: 'physical-b', name: 'Companion synthetic pad' }];
     await desktop.command('app.page', { page: 'dashboard' });
   });
-  await page.getByRole('button', { name: 'Controller', exact: true }).click();
+  await page.getByRole('button', { name: 'Controls', exact: true }).click();
   await page.getByRole('tab', { name: 'Accessibility', exact: true }).click();
   const enabled = page.getByRole('checkbox', { name: 'Enable co-pilot merging', exact: true });
   await expect(enabled).not.toBeChecked();
@@ -25,7 +25,7 @@ test('co-pilot requires different participants, preserves owners and stays off b
   await save.click();
   await expect(page.getByText('Co-pilot saved. Release controls before continuing.', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Voice', exact: true }).click();
-  await page.getByRole('button', { name: 'Controller', exact: true }).click();
+  await page.getByRole('button', { name: 'Controls', exact: true }).click();
   await page.getByRole('tab', { name: 'Accessibility', exact: true }).click();
   await expect(enabled).toBeChecked();
   await expect(page.getByLabel('Left stick owner', { exact: true })).toHaveAttribute('value', 'strongest');

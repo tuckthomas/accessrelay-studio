@@ -57,6 +57,19 @@ describe('voice workflows', () => {
     expect(trigger.getAttribute('aria-expanded')).toBe('false');
   });
 
+  it('binds a keyboard key and confirms deletion of a built-in sound', async () => {
+    const command = vi.fn().mockResolvedValue(null);
+    const soundboard = { sounds: [{ id: 'duck', name: 'Duck Quack', durationMs: 460, builtIn: true, binding: '' }],
+      bindings: ['Key Q'], enabled: false, destination: 'headphones' };
+    render(<VoicePage initialTab="soundboard" state={fixture({ soundboard })} status={null} command={command} />);
+    selectValue(screen.getByRole('combobox', { name: 'Keyboard key or controller button' }), 'Key Q');
+    await waitFor(() => expect(command).toHaveBeenCalledWith('soundBind', { id: 'duck', binding: 'Key Q' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Delete Duck Quack' }));
+    expect(command).not.toHaveBeenCalledWith('soundRemove', expect.anything());
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete' }));
+    await waitFor(() => expect(command).toHaveBeenCalledWith('soundRemove', { id: 'duck' }));
+  });
+
   it('plays the built-in quack and previews and saves a subsecond clip', () => {
     const command = vi.fn().mockResolvedValue(null);
     const soundboard = { sounds: [{ id: 'duck', name: 'Duck Quack', durationMs: 460, builtIn: true, binding: 'Controller X' }],
@@ -64,7 +77,7 @@ describe('voice workflows', () => {
       clip: { name: 'Chirp', durationMs: 480, waveform: [{ minimum: -.5, maximum: .5 }] } };
     render(<VoicePage state={fixture({ soundboard })} status={null} command={command} />);
     fireEvent.click(screen.getByRole('tab', { name: 'Soundboard' }));
-    expect(screen.queryByTitle('Delete sound')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Delete Duck Quack' })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Play Duck Quack' }));
     return waitFor(() => expect(command).toHaveBeenCalledWith('soundPlay', { id: 'duck' })).then(async () => {
       fireEvent.click(screen.getByRole('button', { name: 'Preview' }));

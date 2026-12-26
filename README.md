@@ -156,7 +156,7 @@ pnpm --dir src/AccessRelayStudio/DesktopUi test
 | --- | --- |
 | Stop active processing | Press **F9** for **Stop All**, or use the active controls on **Dashboard**. |
 | Navigate with a switch | Configure **Settings → Switch navigation**, then press **F8** to start or stop scanning. |
-| Adjust a held input | Open **Controller → Accessibility → Sticky buttons** and select the controls to toggle. |
+| Adjust a held input | Open **Controls → Accessibility → Sticky buttons** and select the controls to toggle. |
 | Talk through your Xbox | Choose **Xbox player** in **Voice**, then select **Send voice to Xbox**. |
 | Route processed speech to another app | Start virtual microphone output in **Voice**, then select **AccessRelay Virtual Microphone** in the receiving app. |
 | Manage the Xbox player | Open the upper-left grip and choose **…** for **Full screen** or **Show boundary boxes**. Closing the player disconnects Remote Play and leaves Studio open. |

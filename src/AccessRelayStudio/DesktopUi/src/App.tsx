@@ -16,7 +16,7 @@ import { workspaceModule } from './WorkspaceModule';
 import { NotificationCenter, NotificationToasts, recordError, useNotifications, type StandingNotice } from './NotificationCenter';
 import { ProfileMenu, useXboxAccount } from './ProfileMenu';
 
-const ControllerPage = workspaceModule(() => import('./pages/ControllerPage').then(module => module.ControllerPage), 'Controller');
+const ControllerPage = workspaceModule(() => import('./pages/ControllerPage').then(module => module.ControllerPage), 'Controls');
 const ScriptBuilderPage = workspaceModule(() => import('./pages/ScriptBuilderPage').then(module => module.ScriptBuilderPage), 'Script Builder');
 const SettingsPage = workspaceModule(() => import('./pages/SettingsPage').then(module => module.SettingsPage), 'Settings');
 const VoicePage = workspaceModule(() => import('./pages/VoicePage').then(module => module.VoicePage), 'Voice');
@@ -45,7 +45,7 @@ function preloadPage(next: Page) {
 }
 const navigation: { id: Page; label: string; icon: string }[] = [
   { id: 'dashboard', label: 'Dashboard', icon: 'dashboard' },
-  { id: 'controller', label: 'Controller', icon: 'gamepad' },
+  { id: 'controller', label: 'Controls', icon: 'gamepad' },
   { id: 'scripts', label: 'Script Builder', icon: 'code' },
   { id: 'vision', label: 'Capture', icon: 'camera' },
   { id: 'voice', label: 'Voice', icon: 'audio' },
@@ -132,8 +132,10 @@ export function App() {
   const [bootError, setBootError] = useState('');
   const [localUpdateRequested, setLocalUpdateRequested] = useState('');
   const [closeRequested, setCloseRequested] = useState(false), [closing, setClosing] = useState(false);
-  const navigate = useCallback((next: Page) => {
+  const [voiceTab, setVoiceTab] = useState<'live' | 'soundboard'>('live');
+  const navigate = useCallback((next: Page, initialVoiceTab: 'live' | 'soundboard' = 'live') => {
     if (next === page) return;
+    if (next === 'voice') setVoiceTab(initialVoiceTab);
     preloadPage(next);
     if (hasUnsavedChanges()) setPendingPage({ page: next }); else setPage(next);
   }, [page]);
@@ -502,11 +504,11 @@ export function App() {
         </Notice> : <p role="status">Opening {currentLabel}…</p> : <>
         {page === 'dashboard' && <DashboardPage state={state} status={{ controller: controllerStatus, voice: voiceStatus, vision: visionStatus, system: status.system || state.system }}
           command={invoke} navigate={navigate} onStopAll={() => void stopAll()} />}
-        {page === 'controller' && <ControllerPage state={{ ...state.controller, directXbox: (status.vision?.xbox ?? state.vision?.xbox)?.direct }} status={controllerStatus} command={controllerCommand} />}
+        {page === 'controller' && <ControllerPage openSoundboard={() => navigate('voice', 'soundboard')} state={{ ...state.controller, directXbox: (status.vision?.xbox ?? state.vision?.xbox)?.direct }} status={controllerStatus} command={controllerCommand} />}
         {page === 'scripts' && <ScriptBuilderPage sounds={state.voice?.soundboard?.sounds} state={state.controller || {}} status={controllerStatus} command={controllerCommand} onOpenController={() => navigate('controller')} />}
         {page === 'vision' && <VisionPage state={state.vision || {}} status={visionStatus} command={visionCommand} captureWindow={captureWindow}
           openRecordingSettings={() => { setSettingsTab('recording'); navigate('settings'); }} />}
-        {page === 'voice' && <VoicePage state={state.voice || {}} status={voiceStatus} command={voiceCommand} openModels={openModels} openSpeechModels={openSpeechModels} openTranscriptionModels={openTranscriptionModels} />}
+        {page === 'voice' && <VoicePage initialTab={voiceTab} state={state.voice || {}} status={voiceStatus} command={voiceCommand} openModels={openModels} openSpeechModels={openSpeechModels} openTranscriptionModels={openTranscriptionModels} />}
         {page === 'library' && <LibraryPage key={String(account?.signedIn)} command={visionCommand} pcCommand={pcLibraryCommand} openCapture={() => navigate('vision')} />}
         {page === 'plugins' && <PluginsPage
           uninstall={(id, version) => marketplaceCommand('uninstall', { id, version })}

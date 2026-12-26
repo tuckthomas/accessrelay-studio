@@ -14,7 +14,7 @@ const enabled: NarrationSettings = { ...defaultNarration, mode: 'onDemand' };
 function Fixture({ settings, connected = false, error = '', phase = '' }:
   { settings: NarrationSettings; connected?: boolean; error?: string; phase?: string }) {
   const announcement = useStatusAnnouncements(true, { connected }, { isRunning: true, message: phase }, {}, error);
-  useNarration({ settings }, 'Controller', announcement);
+  useNarration({ settings }, 'Controls', announcement);
   return <><button>Skip</button><button aria-label="Start scanning">Go</button>
     <label htmlFor="edit">Name</label><input id="edit" defaultValue="secret text" />
     <input type="password" aria-label="PIN" defaultValue="sensitive" />
@@ -48,7 +48,7 @@ describe('Studio narration', () => {
     screen.getByText('Skip').focus();
     screen.getByText('Go').focus();
     vi.advanceTimersByTime(80);
-    expect(spoken()).toEqual([{ kind: 'focus', text: 'Controller page.' }, { kind: 'focus', text: 'Start scanning' }]);
+    expect(spoken()).toEqual([{ kind: 'focus', text: 'Controls page.' }, { kind: 'focus', text: 'Start scanning' }]);
     const edit = screen.getByLabelText('Name');
     expect(focusPhrase(edit)).toBe('Name');
     expect(focusPhrase(screen.getByLabelText('PIN'))).toBe('');
@@ -103,7 +103,7 @@ describe('Studio narration', () => {
     await act(async () => { fireEvent.click(preview); });
     vi.advanceTimersByTime(100);
     expect(command).toHaveBeenCalledWith('narration.preview', undefined);
-    expect(spoken()).toEqual([{ kind: 'focus', text: 'Controller page.' }]);
+    expect(spoken()).toEqual([{ kind: 'focus', text: 'Controls page.' }]);
   });
 
   it('lists voices only on enable and keeps controls separate from microphone selection', async () => {

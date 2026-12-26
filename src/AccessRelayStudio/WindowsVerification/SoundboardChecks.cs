@@ -7,7 +7,8 @@ internal static class SoundboardChecks
 {
     internal static void Run()
     {
-        var board = new Soundboard(Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N")));
+        var directory = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+        var board = new Soundboard(directory);
         float[] samples = board.Read(board.Find(Soundboard.Duck));
         if (samples.Length == 0 || !samples.Any(s => Math.Abs(s) > .01f))
             throw new Exception("The built-in quack is silent.");
@@ -32,6 +33,31 @@ internal static class SoundboardChecks
             position += read;
         }
         if (source.Read(buffer, 0, 4096) != 0) throw new Exception("Playback did not finish.");
+        try
+        {
+            board.Bind(Soundboard.Duck, "Key Q");
+            board = new Soundboard(directory);
+            if (!board.ResumeShortcuts || board.Pressed(k => k == 'Q', 0)?.Id != Soundboard.Duck ||
+                board.Pressed(k => k == 'Q', 0) != null || board.Pressed(_ => false, 0) != null ||
+                board.Pressed(k => k == 'Q', 0)?.Id != Soundboard.Duck)
+                throw new Exception("A saved shortcut must fire once per press without a controller.");
+            board.SetShortcuts(false);
+            if (new Soundboard(directory).ResumeShortcuts) throw new Exception("Shortcut pause did not persist.");
+            board.SetShortcuts(true);
+            board.Remove(Soundboard.Duck);
+            board = new Soundboard(directory);
+            if (board.Sounds.Count != 0 || board.ResumeShortcuts || board.Pressed(_ => true, 0) != null)
+                throw new Exception("Deleted quack or shortcut returned after reload.");
+            board.Add("Custom clip", samples);
+            var clip = board.Sounds.Single();
+            board.Bind(clip.Id, "Controller X");
+            if (board.Pressed(_ => false, 0x4000)?.Id != clip.Id) throw new Exception("Controller binding failed.");
+            board.Bind(clip.Id, "");
+            if (board.ResumeShortcuts) throw new Exception("Unbinding the last shortcut left it active.");
+            board.Remove(clip.Id);
+            Console.WriteLine("PASS: Keyboard and controller bindings, pause, unbind, and permanent deletion.");
+        }
+        finally { if (Directory.Exists(directory)) Directory.Delete(directory, true); }
         Console.WriteLine($"PASS: Duck Quack played through the wave provider ({position} bytes).");
     }
 }

@@ -17,7 +17,7 @@ it('loads Marketplace on opening and requests only the chosen package for instal
   expect(command).toHaveBeenCalledWith('refresh', undefined);
   fireEvent.click(screen.getByRole('button', { name: 'Install' }));
   await waitFor(() => expect(command).toHaveBeenCalledWith('install', { id: 'pulse', version: '1.0.0' }));
-  await screen.findByText(/Package installed. Open Controller/);
+  await screen.findByText(/Package installed. Open Controls/);
   expect(command.mock.calls.some(([action]) => ['outputStart', 'scriptsSet', 'profileCreate'].includes(action))).toBe(false);
 });
 

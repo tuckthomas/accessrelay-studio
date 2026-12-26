@@ -1,6 +1,6 @@
 # Lua controller scripts
 
-Open **Controller → Scripts**. Choose **New** to write Lua, or **Record input** to capture buttons, triggers and/or individual stick axes. **Save as Lua script** opens the result in the same Lua editor. There is no separate sequence editor or built-in timing catalog. Under **Button mapping**, assign a saved script and use **Start controller** to enable output and scripts together.
+Open **Controls → Scripts**. Choose **New** to write Lua, or **Record input** to capture buttons, triggers and/or individual stick axes. **Save as Lua script** opens the result in the same Lua editor. There is no separate sequence editor or built-in timing catalog. Under **Button mapping**, assign a saved script and use **Start controller** to enable output and scripts together.
 
 Existing captures automatically become Lua scripts with their original names and exact captured values. Existing mappings keep their controls, enabled state and physical-button replacement settings. A previously mapped built-in action becomes an editable Lua script; unused built-in presets are removed. New profiles have no predefined actions. The original profile files are backed up before migration; active Lua-only profiles use format version 6, while older formats remain importable.
 
@@ -71,7 +71,7 @@ A resume may execute at most 4000 interpreter instructions before it must yield 
 
 ## Re-examine the last shot
 
-In **Controller → Button mapping**, choose a control, pick **Re-examine last shot**, then save. It needs **Run scripts** on.
+In **Controls → Button mapping**, choose a control, pick **Re-examine last shot**, then save. It needs **Run scripts** on.
 Press it after a shot to correct the timing by the gap Studio measured, however small. It works while assistance is on and
 does not turn it off. A press during a shot is ignored. Pressing again for the same shot changes nothing more. The player's
 add-on menu has a button that does the same.

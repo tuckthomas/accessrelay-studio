@@ -284,7 +284,7 @@ export function ScriptBuilderPage({ state, status, command, onOpenController, so
       setSelectedId(savedId || '');
       setIsExisting(true);
       setSavedSnapshot(JSON.stringify({ name: cleanName, source: generated.source, tuning: savedTuning }));
-      setMessage(`Saved “${cleanName}” to profile “${profile.name || 'active profile'}”. Assign it on the Controller page.`);
+      setMessage(`Saved “${cleanName}” to profile “${profile.name || 'active profile'}”. Assign it on the Controls page.`);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -315,7 +315,7 @@ export function ScriptBuilderPage({ state, status, command, onOpenController, so
           <Button onClick={() => guard(() => setRecordOpen(true))}><Icon name="radio" size={16} />Record input</Button>
           <Button variant="primary" onClick={() => guard(() => { setTab('chain'); createNew(); })}><Icon name="plus" size={16} />New macro</Button>
           {onOpenController && (
-            <Button variant="ghost" onClick={() => guard(onOpenController)}><Icon name="gamepad" size={16} />Controller mapping</Button>
+            <Button variant="ghost" onClick={() => guard(onOpenController)}><Icon name="gamepad" size={16} />Button mapping</Button>
           )}
         </div>
       }
@@ -381,7 +381,7 @@ export function ScriptBuilderPage({ state, status, command, onOpenController, so
 
         <Card
           title={draft ? (isExisting ? 'Edit chained macro' : 'New chained macro') : 'Chain Builder'}
-          description="Combine sounds, add-on actions, saved scripts and delays. Assign the saved macro to a button or paddle in Controller mapping."
+          description="Combine sounds, add-on actions, saved scripts and delays. Assign the saved macro to a button or paddle under Controls → Button mapping."
           actions={draft && isExisting ? (
             <Button variant="danger" disabled={busy === 'save' || !!status.training} onClick={() => setDeleting(true)}>
               <Icon name="trash" size={16} />Delete

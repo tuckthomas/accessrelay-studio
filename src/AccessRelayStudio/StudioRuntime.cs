@@ -1121,7 +1121,7 @@ internal sealed class StudioRuntime : IDisposable, IAsyncDisposable
         if (_configuringInput || _inputNeedsNeutral)
             return "Release controller controls before turning on assistance.";
         if (!string.IsNullOrEmpty(_baseVisionAction.ControllerActionPluginId) && _vision.Action.TriggerControlsMask == 0 && !_vision.Action.AllowVirtualTrigger)
-            return "Assign this add-on (or a chained Lua macro using it) to a button or paddle on the Controller page before turning on assistance.";
+            return "Assign this add-on (or a chained Lua macro using it) to a button or paddle on the Controls page before turning on assistance.";
         if (_engine.Status.IsActive || VisionMacroConflict(includePlayerMenu: false))
             return "Disable conflicting macro scripts or sticky controls before turning on assistance.";
         return null;

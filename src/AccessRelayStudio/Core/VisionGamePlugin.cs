@@ -83,7 +83,7 @@ public interface IVisionGamePlugin
     string Id { get; }
     string Name { get; }
     string OutputContract { get; }
-    /// <summary>Assignable controller actions exposed by this add-on on Studio's Controller page.</summary>
+    /// <summary>Assignable controller actions exposed by this add-on on Studio's Controls page.</summary>
     IReadOnlyList<PluginControllerAction> ControllerActions => [];
     // Older packages remain loadable. Optional services are created only by an installed implementation.
     IVisionFeedbackSession? CreateFeedbackSession(VisionSettings settings) => null;

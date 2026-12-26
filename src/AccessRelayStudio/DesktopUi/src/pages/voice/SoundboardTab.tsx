@@ -49,7 +49,7 @@ export function SoundboardTab({ board, status, blocked, run, command, sources, b
         </div>
         <AudioSourceForms sources={sources} busy={busy} blocked={blocked} run={run} action="soundFetch" />
       </section>}
-      <StatusText>For Elite paddles or other custom controls, add a sound in Script Builder and assign the macro in Controller mapping.</StatusText>
+      <StatusText>For Elite paddles or other custom controls, add a sound in Script Builder and assign the macro under Controls → Button mapping.</StatusText>
       <div className="form-grid">
         <Field label="Play sounds through">
           <Select value={board.destination} disabled={blocked} onValueChange={destination => void run('soundRoute', { destination })}>
@@ -59,9 +59,10 @@ export function SoundboardTab({ board, status, blocked, run, command, sources, b
           </Select>
         </Field>
         <Toggle label="Enable shortcuts" checked={board.enabled} disabled={blocked || !board.sounds.some(s => s.binding)}
-          description="Active across apps for this session, even while typing. Controller buttons still reach the game."
+          description="New assignments enable shortcuts across apps, including while typing. Studio remembers this setting. Controller buttons still reach the game."
           onChange={enabled => void run('soundEnable', { enabled })} />
       </div>
+      {!board.enabled && board.sounds.some(s => s.binding) && <StatusText>Shortcuts are off. Turn on Enable shortcuts to use saved bindings.</StatusText>}
       {board.clip && board.enabled && <StatusText>Shortcuts pause while trimming a sound.</StatusText>}
       {board.destination !== 'headphones' && <StatusText>Stop live voice on this destination before sending sounds.</StatusText>}
       {status?.playing && <div className="row" role="status">Playing {status.playing}
@@ -76,8 +77,8 @@ export function SoundboardTab({ board, status, blocked, run, command, sources, b
           <Button aria-label={'Play ' + sound.name} disabled={blocked} onClick={() => void run('soundPlay', { id: sound.id })}>
             <Icon name="play" size={17} />Play
           </Button>
-          {!sound.builtIn && <DeleteIcon tooltip="Delete sound" label={'Delete ' + sound.name}
-            disabled={blocked} onActivate={() => setRemove(sound)} />}
+          <DeleteIcon tooltip="Delete sound" label={'Delete ' + sound.name}
+            disabled={blocked} onActivate={() => setRemove(sound)} />
         </div>}>
         <Field label="Keyboard key or controller button">
           <Select value={sound.binding || 'none'} disabled={blocked}
@@ -88,7 +89,9 @@ export function SoundboardTab({ board, status, blocked, run, command, sources, b
         </Field>
       </Card>)}
     </div>
-    <ConfirmDialog open={!!remove} title="Delete sound?" description={`Remove “${remove?.name}” and its shortcut? The original file is kept.`}
+    <ConfirmDialog open={!!remove} title="Delete sound?" description={remove?.builtIn
+      ? `Remove "${remove.name}" and its shortcut from the soundboard?`
+      : `Remove "${remove?.name}" and its shortcut? The original file is kept.`}
       confirmLabel="Delete" onClose={() => setRemove(null)} onConfirm={async () => { if (remove) await command('soundRemove', { id: remove.id }); }} />
   </>;
 }

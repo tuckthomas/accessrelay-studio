@@ -78,7 +78,7 @@ describe('dashboard controls and resource use', () => {
   });
   it('opens each feature page from its Controls card action', () => {
     const props = fixture(); render(<DashboardPage {...props} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Open Controller' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Open Controls' }));
     fireEvent.click(screen.getByRole('button', { name: 'Open Capture' }));
     fireEvent.click(screen.getByRole('button', { name: 'Open Voice' }));
     expect(props.navigate.mock.calls).toEqual([['controller'], ['vision'], ['voice']]);
@@ -146,7 +146,7 @@ describe('dashboard controls and resource use', () => {
   it('offers enabled Setup navigation buttons instead of Unavailable when devices or sources are missing', () => {
     const props = fixture(); props.status.controller.connected = false; props.status.vision.selectedSourceId = ''; props.state.voice.devices.microphones = [];
     render(<DashboardPage {...props} />);
-    const connect = screen.getByRole('button', { name: 'Controller: Setup' }) as HTMLButtonElement;
+    const connect = screen.getByRole('button', { name: 'Controls: Setup' }) as HTMLButtonElement;
     const captureSetup = screen.getByRole('button', { name: 'Capture: Setup' }) as HTMLButtonElement;
     const voiceSetup = screen.getByRole('button', { name: 'Voice: Setup' }) as HTMLButtonElement;
     expect(connect.disabled).toBe(false);
@@ -158,7 +158,7 @@ describe('dashboard controls and resource use', () => {
     fireEvent.click(voiceSetup);
     expect(props.navigate.mock.calls).toEqual([['controller'], ['vision'], ['voice']]);
     expect(props.command).not.toHaveBeenCalled();
-    expect(screen.getByText('Connect a gamepad in Controller.')).toBeTruthy();
+    expect(screen.getByText('Connect a gamepad in Controls.')).toBeTruthy();
     expect(screen.getByText('Choose a gameplay window in Capture.')).toBeTruthy();
     expect(screen.getByText('Choose a microphone in Voice.')).toBeTruthy();
   });

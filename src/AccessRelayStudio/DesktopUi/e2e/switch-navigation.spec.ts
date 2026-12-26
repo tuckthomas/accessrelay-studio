@@ -23,8 +23,8 @@ test('two-switch navigation opens pages, scopes to a modal, and exits without ac
   await configure(page);
   await press(page, 'F8');
   await expect(page.locator('.scan-target')).toHaveCount(1);
-  await stepTo(page, 'Controller'); await press(page, 'Space');
-  await expect(page.getByRole('heading', { name: 'Controller' })).toBeVisible();
+  await stepTo(page, 'Controls'); await press(page, 'Space');
+  await expect(page.getByRole('heading', { name: 'Controls' })).toBeVisible();
   await stepTo(page, 'Create controller profile'); await press(page, 'Space');
   const dialog = page.getByRole('dialog', { name: 'Create controller profile' });
   await expect(dialog.locator('.scan-target')).toHaveCount(1);
@@ -45,7 +45,7 @@ test('switch scanning edits a slider and a choice without native popup or mouse 
     previewState.controller.profiles.push({ id: 'second-preview-setup', name: 'Second setup' });
     await desktop.command('app.page', { page: 'dashboard' });
   });
-  await page.getByRole('button', { name: 'Controller', exact: true }).click();
+  await page.getByRole('button', { name: 'Controls', exact: true }).click();
   await page.getByRole('tab', { name: 'Accessibility' }).click();
   await press(page, 'F8');
   const range = page.getByLabel('Left stick smoothing', { exact: true });
@@ -115,7 +115,7 @@ test('automatic scanning gives changed focus an entire interval', async ({ page 
   await page.clock.pauseAt(new Date(Date.now() + 3000));
   await press(page, 'F8');
   await page.clock.fastForward(240);
-  const controller = page.getByRole('button', { name: 'Controller', exact: true });
+  const controller = page.getByRole('button', { name: 'Controls', exact: true });
   await controller.focus();
   await page.clock.fastForward(260);
   await expect(controller).toBeFocused();
@@ -158,14 +158,14 @@ test('controller bridge preserves event order, ignores pre-activation snapshots 
   await expect(page.locator('.scan-target')).toHaveCount(1);
   const step = { sequence: 1, timestampMs: 105, action: 'step' };
   await page.evaluate(event => (window as any).navigationSend({ enabled: true, generation: 1, nowMs: 110, events: [event] }), step);
-  await expect(page.getByRole('button', { name: 'Controller', exact: true })).toHaveClass(/scan-target/);
+  await expect(page.getByRole('button', { name: 'Controls', exact: true })).toHaveClass(/scan-target/);
   await page.evaluate(event => (window as any).navigationSend({ enabled: true, generation: 1, nowMs: 115, events: [event] }), step);
-  await expect(page.getByRole('button', { name: 'Controller', exact: true })).toHaveClass(/scan-target/);
+  await expect(page.getByRole('button', { name: 'Controls', exact: true })).toHaveClass(/scan-target/);
   await page.evaluate(() => (window as any).navigationSend({ enabled: false, generation: 0, nowMs: 0, events: [] }));
   await expect(page.locator('.scan-target')).toHaveCount(1);
   await page.evaluate(event => (window as any).navigationSend({ enabled: true, generation: 1, nowMs: 140,
     events: [event, { sequence: 2, timestampMs: 135, action: 'activate' }] }), step);
-  await expect(page.getByRole('heading', { name: 'Controller' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Controls' })).toBeVisible();
   await page.evaluate(() => (window as any).navigationSend({ enabled: true, generation: 1, nowMs: 180,
     events: [{ sequence: 4, timestampMs: 175, action: 'activate' }] }));
   await expect(page.locator('.scan-target')).toHaveCount(0);

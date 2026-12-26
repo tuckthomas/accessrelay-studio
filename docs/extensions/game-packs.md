@@ -1,6 +1,6 @@
 # Game pack API 1
 
-Controller → Add-ons lists installed packs. Review the description,
+Controls → Add-ons lists installed packs. Review the description,
 license, resource list and integrity hash, set tuning, then **Create setup from pack**.
 This creates a new controller setup and pauses sequences; existing setups remain
 available. Enable sequences explicitly when ready. Tuning an existing linked setup

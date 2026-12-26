@@ -20,9 +20,9 @@ const presetLabels: Record<string, string> = { clean: 'Natural', warm: 'Warm', b
 const level = (peak: number = 0) => peak > 0 ? Math.min(100, Math.max(0, (20 * Math.log10(peak) + 60) / 60 * 100)) : 0;
 const clock = (ms: number = 0) => `${Math.floor(ms / 60_000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, '0')}`;
 
-export function VoicePage({ state = {}, status: liveStatus, command, openModels, openSpeechModels, openTranscriptionModels }: PageProps & { openModels?: () => void; openSpeechModels?: () => void; openTranscriptionModels?: () => void }) {
+export function VoicePage({ initialTab = 'live', state = {}, status: liveStatus, command, openModels, openSpeechModels, openTranscriptionModels }: PageProps & { initialTab?: 'live' | 'soundboard'; openModels?: () => void; openSpeechModels?: () => void; openTranscriptionModels?: () => void }) {
   const status = liveStatus || state.status || {};
-  const [tab, setTab] = useState('live');
+  const [tab, setTab] = useState<string>(initialTab);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState('');
   const [route, setRoute] = useState({ microphoneId: state.microphoneId || '', outputId: state.outputId || '', destination: state.destination || 'xbox' });

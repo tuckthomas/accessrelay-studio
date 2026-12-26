@@ -4,7 +4,7 @@ for (const width of [1720, 800]) {
   test(`sticky controls keep their labels, spacing and keyboard access at ${width}px`, async ({ page }, info) => {
     await page.setViewportSize({ width, height: 960 });
     await page.goto('/');
-    await page.getByRole('button', { name: 'Controller', exact: true }).click();
+    await page.getByRole('button', { name: 'Controls', exact: true }).click();
     await page.getByRole('tab', { name: 'Accessibility' }).click();
     const controls = page.locator('.sticky-controls');
     await expect(controls.getByRole('checkbox')).toHaveCount(16);

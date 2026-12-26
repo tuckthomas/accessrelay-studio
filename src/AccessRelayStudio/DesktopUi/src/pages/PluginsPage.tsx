@@ -232,7 +232,7 @@ export function PluginsPage({
                     ? <Button variant="primary" aria-label={`Open ${ws.sidebarPage.label}`} onClick={() => openWorkspace(ws.sidebarPage.id)}>
                       <Icon name={ws.sidebarPage.icon || 'code'} size={17} />Open</Button>
                     : entry.kind === 'controller-profile' && openControllerPacks
-                      ? <Button variant="primary" onClick={openControllerPacks}><Icon name="gamepad" size={17} />Open in Controller</Button>
+                      ? <Button variant="primary" onClick={openControllerPacks}><Icon name="gamepad" size={17} />Open in Controls</Button>
                       : entry.updateAvailable && <Button variant="primary" onClick={openMarketplace}><Icon name="download" size={17} />Update in Marketplace</Button>} />;
               })}
               {standalonePacks.map(pack => (
@@ -243,7 +243,7 @@ export function PluginsPage({
                   description={pack.manifest?.description || 'Installed controller pack'}
                   meta={pack.manifest?.version ? `v${pack.manifest.version}` : 'Installed'}
                   actions={openControllerPacks && <Button variant="primary" onClick={openControllerPacks}>
-                    <Icon name="gamepad" size={17} />Open in Controller</Button>} />
+                    <Icon name="gamepad" size={17} />Open in Controls</Button>} />
               ))}
             </div>
           </section>

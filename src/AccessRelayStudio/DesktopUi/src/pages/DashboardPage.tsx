@@ -77,7 +77,7 @@ export function DashboardPage({ state, status, command, navigate, onStopAll }: {
     || !!controller.training || !!recording || !!savingClip || !!vision.busy;
   const unavailable = {
     controller: controller.training ? 'Finish the training clip before connecting output.'
-      : !controller.connected ? 'Connect a gamepad in Controller.' : !xbox?.direct && !state.controller?.driverAvailable ? 'Install the output driver in Settings.' : '',
+      : !controller.connected ? 'Connect a gamepad in Controls.' : !xbox?.direct && !state.controller?.driverAvailable ? 'Install the output driver in Settings.' : '',
     vision: vision.stopping || savingClip || xbox?.closing ? 'Waiting for capture and player shutdown to finish.'
       : vision.busy ? 'Capture setup is busy.'
       : xbox?.direct
@@ -129,7 +129,7 @@ export function DashboardPage({ state, status, command, navigate, onStopAll }: {
   };
 
   const rows: { id: Feature; label: string; icon: string; detail: string }[] = [
-    { id: 'controller', label: 'Controller', icon: 'gamepad', detail: runningState.controller
+    { id: 'controller', label: 'Controls', icon: 'gamepad', detail: runningState.controller
       ? controller.deviceName || 'Virtual controller connected' : engaged.controller ? 'Connecting output…' : unavailable.controller || (profile?.name ? `${profile.name} · Output is off` : 'Output is off') },
     { id: 'vision', label: 'Capture', icon: 'camera', detail: recording ? 'Recording a training clip'
       : visionRunning ? 'Capture is running'
@@ -177,7 +177,7 @@ export function DashboardPage({ state, status, command, navigate, onStopAll }: {
           </div>
           <p className="session-item-detail" id={'dashboard-' + row.id + '-detail'}>{row.detail}</p>
           {needsGamepad ? (
-            <Button variant="secondary" className="session-power" aria-label="Controller: Setup"
+            <Button variant="secondary" className="session-power" aria-label="Controls: Setup"
               aria-describedby={'dashboard-' + row.id + '-detail'}
               onClick={() => navigate('controller')}>
               <Icon name="gamepad" size={16} />Setup

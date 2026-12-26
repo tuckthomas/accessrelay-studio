@@ -13,7 +13,7 @@ choices remain host settings.
 
 ## Installing and updating
 
-Open **Marketplace**, select a listing, review its resources and choose **Install** or **Update**. Open the game card for its controls. Use **Controller → Add-ons** for standalone controller packs. The [Marketplace source tree](https://github.com/tuckthomas/accessrelay-marketplace/tree/main/plugins) contains each implementation, including live feedback rules, preset timings and workflows.
+Open **Marketplace**, select a listing, review its resources and choose **Install** or **Update**. Open the game card for its controls. Use **Controls → Add-ons** for standalone controller packs. The [Marketplace source tree](https://github.com/tuckthomas/accessrelay-marketplace/tree/main/plugins) contains each implementation, including live feedback rules, preset timings and workflows.
 
 Studio checks for newer versions of installed packages in the background. The first check is scheduled about five seconds after the workspace opens. If playback, capture, training, voice or controller work is active, the check waits for an idle window. Failed checks retry with increasing delays, up to 16 minutes. A successful check repeats after six hours. **Refresh** also checks on demand.
 

@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 
 test('modal wraps focus, blocks background focus and restores its opener', async ({ page }) => {
   await page.goto('/');
-  await page.getByRole('button', { name: 'Controller', exact: true }).click();
+  await page.getByRole('button', { name: 'Controls', exact: true }).click();
   const opener = page.getByRole('button', { name: 'Create controller profile', exact: true });
   await opener.click();
   const dialog = page.getByRole('dialog', { name: 'Create controller profile' });
@@ -16,18 +16,18 @@ test('modal wraps focus, blocks background focus and restores its opener', async
   await page.keyboard.press('Tab');
   await expect(first).toBeFocused();
   // Programmatic focus cannot escape the native modal's inert background either.
-  await page.locator('.sidebar button[aria-label="Controller"]').evaluate(element => element.focus());
+  await page.locator('.sidebar button[aria-label="Controls"]').evaluate(element => element.focus());
   await expect(first).toBeFocused();
   await page.keyboard.press('Escape');
   await expect(dialog).not.toBeVisible();
   await expect(opener).toBeFocused();
-  await page.getByRole('button', { name: 'Controller', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'Controller', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Controls', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Controls', exact: true })).toBeVisible();
 });
 
 test('nested native request isolates the lower dialog and returns focus on dismissal', async ({ page }) => {
   await page.goto('/');
-  await page.getByRole('button', { name: 'Controller', exact: true }).click();
+  await page.getByRole('button', { name: 'Controls', exact: true }).click();
   const opener = page.getByRole('button', { name: 'Create controller profile', exact: true });
   await opener.click();
   const help = page.getByRole('dialog', { name: 'Create controller profile' });

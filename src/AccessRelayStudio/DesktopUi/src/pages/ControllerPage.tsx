@@ -10,7 +10,7 @@ import { LuaEditor } from './controller/LuaEditor';
 import { InputResponse } from './controller/InputResponse';
 import { AccessibilityTab } from './controller/AccessibilityTab';
 
-export function ControllerPage({ state, status, command }: PageProps) {
+export function ControllerPage({ state, status, command, openSoundboard }: PageProps & { openSoundboard?: () => void }) {
   const [tab, setTab] = useState('mapping');
   const [editScriptId, setEditScriptId] = useState<string | undefined>();
   const [profileAction, setProfileAction] = useState('');
@@ -51,8 +51,10 @@ export function ControllerPage({ state, status, command }: PageProps) {
 
   return <div className="page-stack">
     <SectionHeader
-      title="Controller"
-      actions={
+      title="Controls"
+      description="Map a controller for PC games or Xbox Remote Play."
+      actions={<>
+        {openSoundboard && <Button variant="ghost" onClick={openSoundboard}>Soundboard shortcuts</Button>}
         <ProfilePicker
           label="Controller profile"
           value={profile.id || ''}
@@ -70,7 +72,7 @@ export function ControllerPage({ state, status, command }: PageProps) {
             </ActionMenu>
           }
         />
-      }
+      </>}
     />
     {error && <Notice tone="danger">{error}</Notice>}
     {!error && live.autoConnectError && <Notice tone="warning">{live.autoConnectError}</Notice>}
@@ -127,7 +129,7 @@ export function ControllerPage({ state, status, command }: PageProps) {
     <Tabs
       value={tab}
       onChange={next => { if (next !== tab) transition(() => setTab(next)); }}
-      ariaLabel="Controller workspace"
+      ariaLabel="Controls workspace"
       items={[
         { id: 'mapping', label: 'Button mapping' },
         { id: 'lua', label: 'Scripts', count: profile.luaScripts?.length || 0 },

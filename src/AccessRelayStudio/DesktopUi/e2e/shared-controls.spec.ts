@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 
 test('shared profile control aligns its create button and dropdown flips within the viewport', async ({ page }) => {
   await page.goto('/');
-  await page.getByRole('button', { name: 'Controller', exact: true }).click();
+  await page.getByRole('button', { name: 'Controls', exact: true }).click();
   const picker = page.getByRole('combobox', { name: 'Controller profile', exact: true });
   const create = page.getByRole('button', { name: 'Create controller profile', exact: true });
   const [controlBox, createBox] = await Promise.all([picker.boundingBox(), create.boundingBox()]);

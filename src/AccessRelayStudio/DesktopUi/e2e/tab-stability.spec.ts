@@ -36,7 +36,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 1920, height: 100
 
     const shifts: string[] = [];
     let contentWidth: number | undefined;
-    for (const name of ['Dashboard', 'Controller', 'Capture', 'Voice', 'Library', 'Add-ons', 'Marketplace', 'Settings']) {
+    for (const name of ['Dashboard', 'Controls', 'Capture', 'Voice', 'Library', 'Add-ons', 'Marketplace', 'Settings']) {
       await page.getByRole('button', { name, exact: true }).click();
       await settle(page);
       const first = await layout(page);

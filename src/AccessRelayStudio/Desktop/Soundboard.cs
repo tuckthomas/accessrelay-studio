@@ -14,11 +14,24 @@ internal sealed class Soundboard(string directory)
 
     private List<Sound> Load()
     {
-        var sounds = File.Exists(Manifest)
-            ? JsonSerializer.Deserialize<List<Sound>>(File.ReadAllBytes(Manifest)) ?? throw new InvalidDataException("Invalid soundboard.")
-            : [];
-        if (!sounds.Any(s => s.Id == Duck)) sounds.Insert(0, new(Duck, "Duck Quack", 460));
-        return sounds;
+        // An empty saved list means the user removed the starter sound.
+        if (!File.Exists(Manifest)) return [new(Duck, "Duck Quack", 460)];
+        return JsonSerializer.Deserialize<List<Sound>>(File.ReadAllBytes(Manifest))
+            ?? throw new InvalidDataException("Invalid soundboard.");
+    }
+
+    // Only an assignment or explicit opt-in enables shortcuts on future launches.
+    private string ShortcutPreference => Path.Combine(directory, "shortcuts.enabled");
+    internal bool ResumeShortcuts => File.Exists(ShortcutPreference) && Sounds.Any(s => s.Binding != "");
+
+    internal void SetShortcuts(bool enabled)
+    {
+        if (enabled && Sounds.Any(s => s.Binding != ""))
+        {
+            Directory.CreateDirectory(directory);
+            File.WriteAllText(ShortcutPreference, "enabled");
+        }
+        else if (File.Exists(ShortcutPreference)) File.Delete(ShortcutPreference);
     }
 
     private void Save(List<Sound> sounds)
@@ -28,6 +41,7 @@ internal sealed class Soundboard(string directory)
         File.WriteAllBytes(temp, JsonSerializer.SerializeToUtf8Bytes(sounds));
         File.Move(temp, Manifest, true);
         _sounds = sounds;
+        if (!sounds.Any(s => s.Binding != "")) SetShortcuts(false);
     }
 
     internal Sound Find(Guid id) => Sounds.FirstOrDefault(s => s.Id == id)
@@ -50,9 +64,9 @@ internal sealed class Soundboard(string directory)
 
     internal void Remove(Guid id)
     {
-        if (id == Duck) throw new InvalidOperationException("Built-in sounds cannot be deleted.");
+        Find(id);
         Save(Sounds.Where(s => s.Id != id).ToList());
-        File.Delete(Samples(id));
+        if (id != Duck) File.Delete(Samples(id));
     }
 
     internal void Bind(Guid id, string binding)
@@ -62,6 +76,7 @@ internal sealed class Soundboard(string directory)
         if (binding != "" && Sounds.FirstOrDefault(s => s.Id != id && s.Binding == binding) is { } other)
             throw new InvalidOperationException($"Already assigned to {other.Name}. Clear its binding first.");
         Save(Sounds.Select(s => s.Id == id ? sound with { Binding = binding } : s).ToList());
+        if (binding != "") SetShortcuts(true);
     }
 
     internal float[] Read(Sound sound)

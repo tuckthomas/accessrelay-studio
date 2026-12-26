@@ -152,13 +152,13 @@ export function MarketplacePage({
           ? args.prerequisites.map((req: { id: string }) => result?.entries?.find((item: Entry) => item.id === req.id)?.name ?? req.id)
           : [];
         if (prereqNames.length) {
-          setMessage('Installed ' + [...prereqNames, entry?.name ?? args.id].join(', ') + '. Open Controller → Add-ons or the Add-ons page to use it.');
+          setMessage('Installed ' + [...prereqNames, entry?.name ?? args.id].join(', ') + '. Open Controls → Add-ons or the Add-ons page to use it.');
         } else {
           setMessage(updates.some(item => item.id === args.id) ? 'Updated ' + (entry?.name ?? args.id) + '.' : entry?.kind === 'training-plugin'
             ? 'Add-on installed. Open it from Add-ons or the game card below.'
             : entry?.suppliesAudio ? 'Installed. Create a voice on the Voice page to use it.'
             : entry?.kind === 'theme' ? 'Theme installed. Choose Use theme to switch to it.'
-            : 'Package installed. Open Controller → Add-ons or the Add-ons page to use it.');
+            : 'Package installed. Open Controls → Add-ons or the Add-ons page to use it.');
         }
       }
     } catch (reason) {
