@@ -149,8 +149,10 @@ export function PluginsPage({
 
   function uninstallButton(title: string, items: Removal[]) {
     if (!uninstall || !items.length) return null;
-    return <Button variant="danger" disabled={!!busy} aria-label={`Uninstall ${title}`}
-      onClick={() => items.length === 1 ? setRemoving(items[0]) : setChoices(items)}>Uninstall</Button>;
+    return <Button variant="danger" className="icon-button" title="Uninstall" aria-label={`Uninstall ${title}`}
+      disabled={!!busy} onClick={() => items.length === 1 ? setRemoving(items[0]) : setChoices(items)}>
+      <Icon name="trash" size={18} />
+    </Button>;
   }
   const removal = (entry: MarketplaceEntry): Removal => ({
     id: entry.id, name: entry.name, version: entry.installedVersion || (entry.localOnly ? undefined : entry.version),

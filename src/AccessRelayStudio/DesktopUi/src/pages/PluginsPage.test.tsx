@@ -11,6 +11,9 @@ it('requires confirmation and sends the installed version, keeping failed remova
   const uninstall = vi.fn().mockRejectedValueOnce(new Error('Stop playback first.'));
   render(<PluginsPage marketplace={{ entries: [pack] }} openMarketplace={vi.fn()} uninstall={uninstall} />);
   const button = screen.getByRole('button', { name: 'Uninstall Sample' });
+  expect(button.title).toBe('Uninstall');
+  expect(button.textContent).toBe('');
+  expect(button.querySelector('svg[aria-hidden="true"]')).toBeTruthy();
   fireEvent.click(button);
   fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
   expect(uninstall).not.toHaveBeenCalled();
