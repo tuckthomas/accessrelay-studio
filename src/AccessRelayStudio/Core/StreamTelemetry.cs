@@ -17,6 +17,10 @@ public sealed record StreamTelemetryAssessment(string State, string Message, boo
     double AdditionalUncertaintyMs, StreamTelemetryReading? Latest, int Samples)
 {
     public DirectStreamMetrics? Direct { get; init; }
+    public VideoFrameGap? VideoGap { get; init; }
+    // Feedback needs a clean history. A live forecast only needs a safe
+    // current attempt, plus the arbiter's own frame and prediction checks.
+    public string? ExecutionBlockReason { get; init; }
 }
 
 /// <summary>Label-bound parsing; unavailable values never become zero. Ping/latency is the displayed value; its label is not proof of end-to-end delay.</summary>
@@ -79,10 +83,13 @@ internal sealed class StreamTelemetryWindow(long frequency)
         if (recent.Length == 0) return new("unavailable", "Waiting for fresh stream statistics. Automatic tuning is paused.", false, 0, null, 0);
 
         var latest = recent[^1];
-        var samples = history.Where(r => r.Timestamp >= from - frequency * 2).ToArray();
+        long learningStart = from - frequency * 2;
+        var samples = history.Where(r => r.Timestamp >= learningStart).ToArray();
         if (samples.Length == 0) samples = recent;
-        StreamTelemetryAssessment Result(string state, string message, bool adapt, double uncertainty) =>
-            new(state, message, adapt, Math.Min(1000, uncertainty), latest.Overlay, samples.Length) { Direct = latest.Direct };
+        // The immediate recovery and the next periodic summary describe the
+        // same gap. Its end, never the poll time, determines shot overlap.
+        var videoGap = samples.LastOrDefault(r => r.Direct?.VideoGap != null)?.Direct?.VideoGap;
+        if (videoGap?.RecoveredTimestamp < learningStart) videoGap = null;
         static double? Median(IEnumerable<double?> values)
         {
             var a = values.OfType<double>().Order().ToArray();
@@ -92,27 +99,57 @@ internal sealed class StreamTelemetryWindow(long frequency)
         double? decode = Median(baseline.Select(r => r.Decode)), nominalFps = Median(baseline.Select(r => r.Fps));
         var rttBaseline = history.Where(r => r.Rtt.HasValue && r.RttSource is not null).TakeLast(20)
             .GroupBy(r => r.RttSource!).ToDictionary(g => g.Key, g => Median(g.Select(r => r.Rtt))!.Value);
-        double uncertainty = samples.Max(r => r.Jitter.GetValueOrDefault() + (r.Decode.HasValue && decode.HasValue ? Math.Abs(r.Decode.Value - decode.Value) : 0) +
-            (r.Rtt is double rtt && r.RttSource is string source && rttBaseline.TryGetValue(source, out double median) ? Math.Abs(rtt - median) : 0));
-        bool gap = false;
-        for (int i = 1; i < samples.Length; i++) gap |= samples[i].Timestamp - samples[i - 1].Timestamp > frequency * 3;
+        double Variation(Sample r) => r.Jitter.GetValueOrDefault() +
+            (r.Decode.HasValue && decode.HasValue ? Math.Abs(r.Decode.Value - decode.Value) : 0) +
+            (r.Rtt is double rtt && r.RttSource is string source && rttBaseline.TryGetValue(source, out double median) ? Math.Abs(rtt - median) : 0);
         // Native decoder timing includes buffered frames. Steady one-frame latency at 60 Hz
         // is about 17 ms even when the next frame arrives on time. Variation above still counts.
         double DecodeLimit(Sample r) => r.Direct is not null && nominalFps is > 0
             ? Math.Max(budgetMs, 2000 / nominalFps.Value) : Math.Max(12, budgetMs);
-        bool severeLoss = samples.Any(r => r.Loss >= 1.0);
-        bool minorLoss = !severeLoss && samples.Any(r => r.Loss > 0);
-        if (samples.Any(r => r.Direct?.MaxDecodeGapMs >= 100))
-            return Result("unstable", "Video decoding paused for at least 100 ms. Automatic tuning is paused.", false, uncertainty);
-        if (samples.Any(r => r.Direct is { } d && (d.RecoveryRequests > 0 || d.RecentLost > d.RecentRepaired.GetValueOrDefault())))
-            minorLoss = true;
-        bool unstable = gap || uncertainty > budgetMs || severeLoss || samples.Any(r => r.Decode > DecodeLimit(r)
-            || r.Fps < Math.Max(25, nominalFps.GetValueOrDefault() * .8));
-        if (unstable) return Result("unstable", "Stream statistics exceeded the timing budget. Automatic tuning is paused.", false, uncertainty);
+        bool unstable = false, unsafeNow = false, minorLoss = false;
+        bool unconfirmedGap = false;
+        double uncertainty = 0;
+        for (int i = 0; i < samples.Length; i++)
+        {
+            var r = samples[i];
+            // Until the first in-attempt measurement, use the most recent
+            // observation. Older spikes must not inflate a fresh forecast.
+            bool current = r.Timestamp >= from || i == samples.Length - 1;
+            double variation = Variation(r);
+            if (current) uncertainty = Math.Max(uncertainty, variation);
+            bool overBudget = variation > budgetMs || r.Loss >= 1 || r.Decode > DecodeLimit(r)
+                || r.Fps < Math.Max(25, nominalFps.GetValueOrDefault() * .8)
+                || i > 0 && r.Timestamp - samples[i - 1].Timestamp > frequency * 3;
+            unstable |= overBudget;
+            unsafeNow |= current && overBudget;
+            if (r.Direct is { MaxDecodeGapMs: >= VideoFrameGap.ThresholdMs, VideoGap: null })
+            {
+                unstable = true;
+                unconfirmedGap |= current;
+            }
+            minorLoss |= r.Loss > 0 || r.Direct is { } d && (d.RecoveryRequests > 0 || d.RecentLost > d.RecentRepaired.GetValueOrDefault());
+        }
+        // An incomplete sample cannot clear an observed timing failure.
+        if (unstable && (latest.Jitter is null || latest.Decode is null || latest.Fps is null)) unsafeNow = true;
+        string? block = unsafeNow ? "Stream conditions exceeded the timing budget for this attempt." : null;
+        if (videoGap is { RecoveredTimestamp: null })
+            block = $"No new video frame has arrived for at least {VideoFrameGap.ThresholdMs} ms.";
+        else if (videoGap?.RecoveredTimestamp > from)
+            block = $"Video paused for at least {VideoFrameGap.ThresholdMs} ms during this attempt.";
+        else if (unconfirmedGap)
+            block = "A video interruption was reported without a verified recovery time.";
+        StreamTelemetryAssessment Result(string state, string message, bool adapt) =>
+            new(state, message, adapt, Math.Min(1000, uncertainty), latest.Overlay, samples.Length)
+            { Direct = latest.Direct, VideoGap = videoGap, ExecutionBlockReason = block };
+
+        if (block != null) return Result("unstable", block + " Automatic tuning is paused.", false);
+        if (videoGap != null)
+            return Result("degraded", "Timing adjustment skipped. Video recovered before this attempt.", false);
+        if (unstable) return Result("degraded", "Timing adjustment skipped because of recent stream instability.", false);
         if (samples.Any(r => !r.Jitter.HasValue || !r.Decode.HasValue || !r.Fps.HasValue))
-            return Result("unavailable", "Waiting for jitter, decoder time and frame rate. Automatic tuning is paused.", false, uncertainty);
-        if (minorLoss) return Result("degraded", "Packet loss or video recovery detected. Automatic tuning is paused.", false, uncertainty);
-        return recent.Length < 2 ? Result("warmingUp", "Confirming stream statistics before automatic tuning.", false, uncertainty)
-            : Result("stable", "Stream statistics are stable.", true, uncertainty);
+            return Result("unavailable", "Waiting for jitter, decoder time and frame rate. Automatic tuning is paused.", false);
+        if (minorLoss) return Result("degraded", "Packet loss or video recovery detected. Automatic tuning is paused.", false);
+        return recent.Length < 2 ? Result("warmingUp", "Confirming stream statistics before automatic tuning.", false)
+            : Result("stable", "Stream statistics are stable.", true);
     }
 }

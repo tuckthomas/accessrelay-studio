@@ -110,7 +110,7 @@ internal sealed class RustMediaPeer : IXboxMediaPeer, IRustDecodedVideoTrack
         }
     }
     public ICompressedVideoSource Compressed => this;
-    public DirectStreamMetrics? LatestTelemetry => Volatile.Read(ref _latest);
+    public DirectStreamMetrics? LatestTelemetry => _stats.WithFreeze(Volatile.Read(ref _latest));
 
     internal RustMediaPeer(bool present, Action<string>? trace, nint playbackWindow, bool compose,
         XboxVideoPreferences? video = null, bool loopbackOnly = false)
@@ -496,7 +496,8 @@ internal sealed class RustMediaPeer : IXboxMediaPeer, IRustDecodedVideoTrack
             VideoMbps = videoMbps,
             RecentLate = (long)t.PacketsLate,
             MaxDecodeGapMs = gaps.Max,
-            GapsMs = gaps.Gaps,
+            Gaps = gaps.Gaps,
+            VideoGap = gaps.VideoGap,
             Path = _stats.Clock.TakeSample(),
             VideoDecoder = decoderName,
             ColorConversion = "D3D12 GPU",
@@ -507,7 +508,8 @@ internal sealed class RustMediaPeer : IXboxMediaPeer, IRustDecodedVideoTrack
                 : null,
             ControllerStateChanges = _writer?.StateChanges ?? 0
         };
-        Volatile.Write(ref _latest, _stats.WithFreeze(stats.Reading));
+        foreach (var gap in stats.Gaps) _trace?.Invoke(XboxStatsCollector.DescribeGap(gap));
+        Volatile.Write(ref _latest, stats.Reading);
         return stats;
     }
 

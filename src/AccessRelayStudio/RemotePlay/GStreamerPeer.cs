@@ -856,11 +856,11 @@ internal sealed partial class GStreamerPeer : IXboxMediaPeer
             VideoCodec = _headers.VideoCodec, VideoMemory = videoMemory, ColorConversion = conversion,
             ControllerStateChanges = _writer?.StateChanges ?? 0 };
         int? advised = _advisor.Observe(stats.JitterCounters, stats.JitterMs, stats.RttMs, stats.PacketLossPercent, (int)_video.StreamBuffer);
-        foreach (var gap in stats.GapsMs)
+        foreach (var gap in stats.Gaps)
         {
             string evidence = stats.RecentLost > 0 || stats.RecentLate > 0 ? "loss/late observed" :
                 stats.RecentLost == 0 && stats.RecentLate == 0 ? "no loss/late observed" : "unknown";
-            _trace?.Invoke($"Decode gap {gap:F2} ms, same-sample RTP: {evidence}, repaired={stats.RecentRepaired}, recovery requests={stats.RecoveryRequests}, suggested buffer ms={advised}.");
+            _trace?.Invoke($"{XboxStatsCollector.DescribeGap(gap)}, same-sample RTP: {evidence}, repaired={stats.RecentRepaired}, recovery requests={stats.RecoveryRequests}, suggested buffer ms={advised}.");
         }
         var (rendered, dropped) = Presentation();
         if (rendered.HasValue) stats = stats with { RenderedFrames = rendered, RenderDroppedFrames = dropped };

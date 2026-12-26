@@ -13,6 +13,7 @@ internal static class InputSchedulingVerification
         LateStrokeAndActualHandoff();
         CancelledPaddleHold();
         StreamStatistics();
+        VideoGapTiming();
         DecoderDelay();
         StreamDelay();
         CurvesAndVariation();
@@ -248,14 +249,14 @@ internal static class InputSchedulingVerification
             "Adaptive stream correction had the wrong sign or was applied more than once.");
     }
 
-    private static ControllerOutputArbiter Paddle(double maxDuration = 5000)
+    private static ControllerOutputArbiter Paddle(double maxDuration = 5000, int press = 100)
     {
         var arbiter = new ControllerOutputArbiter(1000);
         arbiter.Configure(VisionSettings.Default with { MinimumConfidence = .65, MaximumUncertaintyMs = 12, MaximumShotDurationMs = maxDuration },
             new() { Kind = VisionActionKind.RightStickStroke, TriggerPaddle = PaddleButtons.LargeRight, StrokeDurationMs = 56, AnchorFraction = .85, EndHoldMs = 48 });
         arbiter.BeginSession(); arbiter.Sample(default, default, true, true, false, 1);
         Check(arbiter.SetArmed(true), "Could not arm fixture.");
-        Poll(arbiter, 100);
+        Poll(arbiter, press);
         return arbiter;
     }
     private static void Poll(ControllerOutputArbiter a, long t, bool held = true)
@@ -566,6 +567,76 @@ internal static class InputSchedulingVerification
             "Observed jitter was not combined with model uncertainty.");
         var future = new StreamTelemetryWindow(1000); future.Add(parsed! with { CaptureTimestamp = 10000 });
         Check(future.Assess(1000, 2000, 12, true).Latest is null, "Future evidence contaminated a shot.");
+    }
+    private static void VideoGapTiming()
+    {
+        var reading = new DirectStreamMetrics(1, 3, "test", .1, 4, 60, 0, null, 0, 0, 2560, 1440);
+        // Reproduce the reported 137 ms and 110 ms stalls and a poll that
+        // crosses the trigger. Exercise real stick output, not just admission.
+        foreach (var (duration, lead, poll) in new[] { (137, 957, -239), (110, 1849, -1099), (110, 5, 10) })
+        {
+            const int press = 3000;
+            var a = Paddle(press: press);
+            var gap = new VideoFrameGap(press - lead - duration, press - lead);
+            var recovery = reading with { CaptureTimestamp = press - lead, MaxDecodeGapMs = duration, VideoGap = gap };
+            a.ObserveStreamTelemetry(recovery);
+            a.ObserveStreamTelemetry(recovery with { CaptureTimestamp = press + poll, Fps = 53, RecentLost = 1 });
+            if (poll < 0) a.ObserveStreamTelemetry(reading with { CaptureTimestamp = press - 1 });
+            Poll(a, press + 10);
+            Check(a.Submit(Prediction(a, 1, press + 10, 68), press + 10), "Recovered video cancelled a fresh forecast.");
+            bool up = false;
+            for (int t = press + 12; t <= press + 160; t += 2)
+            {
+                Poll(a, t);
+                up |= a.Output.RightY == short.MaxValue;
+            }
+            Check(up && a.Status.AutomatedReleases == 1 && a.LastAction?.StreamTelemetry is
+                { CanAdapt: false, ExecutionBlockReason: null, State: "degraded" } health && health.VideoGap == gap,
+                "Recovered video must allow exactly one upstroke without tuning.");
+        }
+
+        var window = new StreamTelemetryWindow(1000);
+        var stalled = reading with { CaptureTimestamp = 1100, MaxDecodeGapMs = 100, VideoGap = new(1000, null) };
+        window.Add(stalled);
+        Check(window.Assess(1100, 1100, 12, true).ExecutionBlockReason != null, "An open stall allowed execution.");
+        var resumed = stalled with { CaptureTimestamp = 1123, MaxDecodeGapMs = 123, VideoGap = new(1000, 1123) };
+        window.Add(resumed);
+        window.Add(resumed with { CaptureTimestamp = 1900 });
+        Check(window.Assess(1100, 1900, 12, true).ExecutionBlockReason != null, "A stall straddling the press was ignored.");
+        Check(window.Assess(1123, 1900, 12, true) is { ExecutionBlockReason: null, CanAdapt: false },
+            "The periodic summary reopened a recovered gap.");
+        window.Add(reading with { CaptureTimestamp = 3000 });
+        Check(window.Assess(3124, 3124, 12, true) is { CanAdapt: true, VideoGap: null },
+            "A duplicate poll extended the learning hold beyond two seconds from recovery.");
+        window.Reset();
+        window.Add(reading with { CaptureTimestamp = 1000, MaxDecodeGapMs = 110, JitterMs = 30 });
+        window.Add(reading with { CaptureTimestamp = 2000 });
+        Check(window.Assess(2100, 2120, 12, true) is
+            { CanAdapt: false, ExecutionBlockReason: null, AdditionalUncertaintyMs: < 1 },
+            "A historical sample inflated current prediction uncertainty after recovery.");
+        Check(window.Assess(900, 2120, 12, true).ExecutionBlockReason != null,
+            "An interruption with missing boundaries was cleared during the same attempt.");
+        Check(window.Assess(900, 2120, 12, false) is { CanAdapt: true, ExecutionBlockReason: null, VideoGap: null },
+            "Disabled monitoring still applied video gap checks.");
+
+        var interrupted = Paddle();
+        interrupted.ObserveStreamTelemetry(reading with { CaptureTimestamp = 496, MaxDecodeGapMs = 123, VideoGap = new(373, 496) });
+        interrupted.ObserveStreamTelemetry(reading with { CaptureTimestamp = 1000 });
+        Poll(interrupted, 1073);
+        Check(!interrupted.Submit(Prediction(interrupted, 1, 1073, 230), 1073)
+            && interrupted.LastAttempt?.CancellationReason?.Contains("during this attempt") == true,
+            "A good frame hid a stall during tracking.");
+
+        foreach (var failure in new[] { "stale", "uncertain", "lost", "low confidence", "severe loss" })
+        {
+            var a = Paddle(press: 2000);
+            a.ObserveStreamTelemetry(resumed);
+            a.ObserveStreamTelemetry(reading with { CaptureTimestamp = 2000, PacketLossPercent = failure == "severe loss" ? 2 : 0 });
+            var p = Prediction(a, 1, 2000, 230) with { Confidence = failure == "low confidence" ? .1 : .95,
+                PlayerTracked = failure != "lost", UncertaintyMs = failure == "uncertain" ? 15 : 2 };
+            Check(!a.Submit(p, failure == "stale" ? 2250 : 2000) && a.Status.CancelledAttempts == 1,
+                $"A recovered gap bypassed {failure} protection.");
+        }
     }
     private static void CurvesAndVariation()
     {

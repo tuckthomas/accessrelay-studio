@@ -5,6 +5,7 @@ public sealed record DirectStreamMetrics(long CaptureTimestamp, double? RttMs, s
     long? FramesDropped, int Width, int Height)
 {
     public double? MaxDecodeGapMs { get; init; }
+    public VideoFrameGap? VideoGap { get; init; }
     public long? RecentLost { get; init; }
     public long? RecentLate { get; init; }
     public long? RecentRepaired { get; init; }
@@ -13,6 +14,16 @@ public sealed record DirectStreamMetrics(long CaptureTimestamp, double? RttMs, s
     public double RecoveredVideoDelayMs { get; init; }
     public ControllerHandoffStats? ControllerWrites { get; init; }
     public StreamPathSample? Path { get; init; }
+}
+
+// Monotonic timestamps of the last frame before a stall and the first frame back.
+// A null recovery means the stall was still in progress at the sample time.
+public sealed record VideoFrameGap(long StartedTimestamp, long? RecoveredTimestamp)
+{
+    public const int ThresholdMs = 100;
+    public double? DecoderInputIntervalMs { get; init; }
+    public double? SourceIntervalMs { get; init; }
+    public double? DecodeMs { get; init; }
 }
 
 // The video interval starts at the incoming frame marker, ends at decoder

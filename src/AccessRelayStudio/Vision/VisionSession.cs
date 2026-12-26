@@ -390,7 +390,7 @@ internal sealed class VisionSession : IDisposable
                     // Continue logging the full sample during the baseline arm. Only
                     // the experiment feeds the additional gates to the live arbiter.
                     _runtime.ObserveVisionStreamTelemetry(experiments ? measurement : measurement with
-                    { MaxDecodeGapMs = null, RecentLost = null, RecoveryRequests = 0 });
+                    { MaxDecodeGapMs = null, VideoGap = null, RecentLost = null, RecoveryRequests = 0 });
                     lastTransportSample = measurement.CaptureTimestamp;
                 }
                 var source = capture.Status;

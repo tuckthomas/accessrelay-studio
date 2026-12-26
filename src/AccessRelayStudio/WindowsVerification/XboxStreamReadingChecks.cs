@@ -28,8 +28,30 @@ internal static class XboxStreamReadingChecks
         gaps.FrameAt(124, true, now);
         Check(gaps.WithFreeze(new(now - second, null, null, 0, 4, 60, 0, 0, 0, 0, 1920, 1080)) is
             { MaxDecodeGapMs: 125, CaptureTimestamp: var at } && at == now, "Freeze notification missed the first recovered frame.");
-        Check(gaps.ReadGaps(now) is { Max: 125, Gaps: [125] } && gaps.ReadGaps(now).Max == null &&
+        Check(gaps.ReadGaps(now) is { Max: 125, Gaps: [{ DecoderInputIntervalMs: null }], VideoGap: { } episode }
+            && episode.StartedTimestamp == now - second / 8 && episode.RecoveredTimestamp == now
+            && gaps.ReadGaps(now) is { Max: null, VideoGap: null } &&
             gaps.TakeVideoInterval().MaxGapMs >= 125, "Second and ten-second gap windows interfered.");
+        var paired = new XboxStatsCollector();
+        long ms = second / 1000;
+        paired.FrameAt(0, false, second);
+        paired.FrameAt(0, true, second + 4 * ms);
+        Check(paired.ReadGaps(second + 104 * ms).VideoGap is { RecoveredTimestamp: null } open
+            && open.StartedTimestamp == second + 4 * ms, "An in-progress gap looked recovered.");
+        paired.FrameAt(101_000_000, false, second + 108 * ms);
+        paired.FrameAt(101_000_000, true, second + 114 * ms);
+        var recovered = paired.WithFreeze(new(second, null, null, 0, 4, 60, 0, 0, 0, 0, 1920, 1080));
+        var report = paired.ReadGaps(second + 120 * ms);
+        Check(report.VideoGap is { DecoderInputIntervalMs: 108, SourceIntervalMs: 101, DecodeMs: 6 } gap
+            && recovered?.VideoGap == gap && gap.StartedTimestamp == second + 4 * ms && gap.RecoveredTimestamp == second + 114 * ms,
+            "The same gap must retain its actual times and pre-decoder evidence across polls.");
+        paired.FrameAt(118_000_000, false, second + 125 * ms);
+        paired.FrameAt(118_000_000, true, second + 260 * ms);
+        paired.FrameAt(135_000_000, false, second + 355 * ms);
+        paired.FrameAt(135_000_000, true, second + 360 * ms);
+        Check(paired.ReadGaps(second + 361 * ms) is { Max: 146, Gaps: [{ DecoderInputIntervalMs: 17, DecodeMs: 135 }, _],
+            VideoGap.RecoveredTimestamp: var end } && end == second + 360 * ms,
+            "An earlier large gap hid a later stall or a slow decode was misattributed to input.");
         string feedback = XboxFeedback.Describe("m=video 9 UDP/TLS/RTP/SAVPF 98 99\r\na=rtpmap:98 H264/90000\r\na=rtcp-fb:98 nack pli\r\na=rtpmap:99 rtx/90000\r\na=fmtp:99 apt=98\r\na=ssrc-group:FID 7 9\r\nm=audio 9 RTP/AVP 111\r\na=rtcp-fb:* nack");
         Check(feedback.Contains("nack=False pli=True") && feedback.Contains("rtx=True FID=True"), "PLI was mistaken for NACK or RTX binding lost.");
         var previous = new JitterCounters(1, 0, 1, 0, 0);

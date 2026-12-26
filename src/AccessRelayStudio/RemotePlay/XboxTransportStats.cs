@@ -11,7 +11,8 @@ internal sealed record XboxTransportStats(long Timestamp, double? RttMs, double?
     double? DecodedFps, int Width, int Height, double? JitterBufferMs, long? PacketsLost, long? FramesDropped, double? PacketLossPercent, string? RttSource)
 {
     public JitterCounters? JitterCounters { get; init; }
-    public double[] GapsMs { get; init; } = [];
+    public VideoFrameGap[] Gaps { get; init; } = [];
+    public VideoFrameGap? VideoGap { get; init; }
     public ulong? DecodedAudioBuffers { get; init; }
     public long? VoicePacketsSent { get; init; }
     public ulong? RenderedFrames { get; init; }
@@ -33,7 +34,7 @@ internal sealed record XboxTransportStats(long Timestamp, double? RttMs, double?
         PacketLossPercent, JitterBufferMs, PacketsLost, FramesDropped, Width, Height) {
             ControllerWrites = ControllerWrites, VideoDecoder = VideoDecoder, Path = Path,
             RecentLost = RecentLost, RecentLate = RecentLate, RecentRepaired = RecentRepaired,
-            MaxDecodeGapMs = MaxDecodeGapMs, RecoveryRequests = RecoveryRequests
+            MaxDecodeGapMs = MaxDecodeGapMs, VideoGap = VideoGap, RecoveryRequests = RecoveryRequests
         };
 }
 
@@ -104,30 +105,48 @@ internal sealed class XboxStatsCollector
     private long _last = Stopwatch.GetTimestamp(), _decoded, _paired;
     private double _decodeMs;
     private long _secondGap;
-    private readonly List<double> _gaps = [];
+    private readonly List<VideoFrameGap> _gaps = [];
+    private long _previousInputAt, _previousInputOrdinal, _previousPts;
     private int _recoveryRequests;
     internal void RequestedRecovery() => Interlocked.Increment(ref _recoveryRequests);
-    private sealed record Gap(long At, double Ms);
-    private Gap? _freeze;
+    private VideoFrameGap? _freeze;
+    private VideoFrameGap? _intervalFreeze;
+
+    internal static double GapMs(VideoFrameGap gap) =>
+        Stopwatch.GetElapsedTime(gap.StartedTimestamp, gap.RecoveredTimestamp!.Value).TotalMilliseconds;
+
+    internal static string DescribeGap(VideoFrameGap gap)
+    {
+        static string Ms(double? ms) => ms?.ToString("F2", System.Globalization.CultureInfo.InvariantCulture) ?? "unknown";
+        return $"Decode gap {Ms(GapMs(gap))} ms, ticks {gap.StartedTimestamp}-{gap.RecoveredTimestamp}, " +
+            $"decoder input interval {Ms(gap.DecoderInputIntervalMs)} ms, source interval {Ms(gap.SourceIntervalMs)} ms, " +
+            $"recovered frame decode {Ms(gap.DecodeMs)} ms";
+    }
 
     // Surface a freeze on the first decoded picture, before the 1 Hz stats poll.
     internal DirectStreamMetrics? WithFreeze(DirectStreamMetrics? reading)
     {
         var gap = Volatile.Read(ref _freeze);
-        return gap != null && reading != null && gap.At > reading.CaptureTimestamp
-            ? reading with { CaptureTimestamp = gap.At, MaxDecodeGapMs = gap.Ms } : reading;
+        return gap?.RecoveredTimestamp is long at && reading != null && at > reading.CaptureTimestamp
+            ? reading with { CaptureTimestamp = at, MaxDecodeGapMs = GapMs(gap), VideoGap = gap } : reading;
     }
 
-    internal (double? Max, double[] Gaps) ReadGaps(long now)
+    internal (double? Max, VideoFrameGap[] Gaps, VideoFrameGap? VideoGap) ReadGaps(long now)
     {
         lock (_gate)
         {
-            if (_lastDecodedAt > 0) _secondGap = Math.Max(_secondGap, now - _lastDecodedAt);
+            long pending = _lastDecodedAt > 0 ? now - _lastDecodedAt : 0;
+            _secondGap = Math.Max(_secondGap, pending);
+            // The peak is for diagnostics. Use the most recent interruption for
+            // overlap checks, even when an earlier gap in this poll was longer.
+            var latest = pending * 1000d / Stopwatch.Frequency >= VideoFrameGap.ThresholdMs
+                ? new VideoFrameGap(_lastDecodedAt, null) : _intervalFreeze;
+            _intervalFreeze = null;
             double? gap = _secondGap > 0 ? _secondGap * 1000d / Stopwatch.Frequency : null;
             _secondGap = 0;
             var gaps = _gaps.ToArray();
             _gaps.Clear();
-            return (gap, gaps);
+            return (gap, gaps, latest);
         }
     }
     private int _width, _height;
@@ -202,6 +221,9 @@ internal sealed class XboxStatsCollector
     {
         lock (_gate)
         {
+            (long At, long Ordinal) input = default;
+            bool paired = decoded && pts != -1 && _decoderInput.Remove(pts, out input)
+                && input.Ordinal > 0 && now >= input.At;
             if (decoded)
             {
                 if (!reserved) { _window = _immediate = 0; _recoveredMs = 0; }
@@ -214,9 +236,29 @@ internal sealed class XboxStatsCollector
                     _secondGap = Math.Max(_secondGap, gap);
                     _maxGap = Math.Max(_maxGap, gap);
                     double ms = gap * 1000d / Stopwatch.Frequency;
-                    if (ms > 50 && _gaps.Count < 128) _gaps.Add(ms);
-                    if (ms >= 100) Volatile.Write(ref _freeze, new Gap(now, ms));
+                    if (ms > 50)
+                    {
+                        // Only consecutive, uniquely matched inputs can establish a
+                        // pre-decoder interval. Missing or reordered PTS stay unknown.
+                        bool adjacent = paired && _previousInputOrdinal > 0 && input.Ordinal == _previousInputOrdinal + 1
+                            && input.At >= _previousInputAt;
+                        var interval = new VideoFrameGap(_lastDecodedAt, now)
+                        {
+                            DecoderInputIntervalMs = adjacent ? Stopwatch.GetElapsedTime(_previousInputAt, input.At).TotalMilliseconds : null,
+                            SourceIntervalMs = adjacent && pts > _previousPts ? (pts - _previousPts) / 1e6 : null,
+                            DecodeMs = paired ? Stopwatch.GetElapsedTime(input.At, now).TotalMilliseconds : null
+                        };
+                        if (_gaps.Count < 128) _gaps.Add(interval);
+                        if (ms >= VideoFrameGap.ThresholdMs)
+                        {
+                            _intervalFreeze = interval;
+                            Volatile.Write(ref _freeze, interval);
+                        }
+                    }
                 }
+                _previousInputAt = input.At;
+                _previousInputOrdinal = paired ? input.Ordinal : 0;
+                _previousPts = pts;
                 Volatile.Write(ref _lastDecodedAt, now);
             }
             else { _lastInputAt = now; _inputOrdinal++; }
@@ -226,7 +268,7 @@ internal sealed class XboxStatsCollector
                 if (_decoderOutput.Count >= 128) _decoderOutput.Clear();
                 _decoderOutput[pts] = now;
                 _recentDecoded[_recentDecodedIndex++ % _recentDecoded.Length] = (pts, now);
-                if (_decoderInput.Remove(pts, out var input) && input.Ordinal > 0 && now >= input.At)
+                if (paired)
                 {
                     _paired++;
                     double elapsedMs = Stopwatch.GetElapsedTime(input.At, now).TotalMilliseconds;
@@ -388,7 +430,8 @@ internal sealed class XboxStatsCollector
             var gaps = ReadGaps(now);
             return result with { Path = Clock.TakeSample(), VideoMbps = videoMbps, VoicePacketsSent = voicePackets,
                 RecentLost = recentLost, RecentLate = recentLate, RecentRepaired = recentRepaired,
-                MaxDecodeGapMs = gaps.Max, GapsMs = gaps.Gaps, RecoveryRequests = Interlocked.Exchange(ref _recoveryRequests, 0) };
+                MaxDecodeGapMs = gaps.Max, Gaps = gaps.Gaps, VideoGap = gaps.VideoGap,
+                RecoveryRequests = Interlocked.Exchange(ref _recoveryRequests, 0) };
         }
     }
 

@@ -935,7 +935,7 @@ internal sealed class ControllerOutputArbiter
             rejection = "The predicted release time was outside this attempt's timing window.";
         else if (!double.IsFinite(prediction.Confidence) || prediction.Confidence < _settings.MinimumConfidence || prediction.Confidence > 1)
             rejection = $"Prediction confidence was {prediction.Confidence:P1} (minimum {_settings.MinimumConfidence:P1}).";
-        else if (telemetry.State == "unstable") rejection = telemetry.Message;
+        else if (telemetry.ExecutionBlockReason is { } reason) rejection = reason;
         else if (!double.IsFinite(prediction.UncertaintyMs) || prediction.UncertaintyMs < 0 ||
             prediction.BackupAnchorTimestamp is null && prediction.UncertaintyMs > _settings.MaximumUncertaintyMs)
             rejection = $"Timing uncertainty was {prediction.UncertaintyMs:F1} ms (limit {_settings.MaximumUncertaintyMs} ms).";
