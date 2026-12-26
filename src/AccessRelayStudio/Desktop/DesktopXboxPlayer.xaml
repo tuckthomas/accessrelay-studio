@@ -272,9 +272,14 @@
                         <Border x:Name="PluginQuickDivider" Width="1" Height="22" Margin="0,11"
                                 Background="{ThemeResource OptionBrush}" Visibility="Collapsed"/>
                         <local:PlayerOverlayButton x:Name="PluginQuickButton" Width="42" Style="{StaticResource ControlButton}"
-                                CornerRadius="0,7,7,0" Visibility="Collapsed"
-                                AutomationProperties.Name="Quick option selector" ToolTipService.ToolTip="Click to switch or drag to undock">
+                                CornerRadius="0" Visibility="Collapsed"
+                                AutomationProperties.Name="Cycle quick option" ToolTipService.ToolTip="Click to switch or drag to undock">
                             <Viewbox x:Name="PluginQuickIconHost" Width="20" Height="20" Stretch="Uniform"/>
+                        </local:PlayerOverlayButton>
+                        <local:PlayerOverlayButton x:Name="PluginQuickDropdown" Width="30" MinWidth="30" Height="44"
+                                Style="{StaticResource ControlButton}" CornerRadius="0,7,7,0" Visibility="Collapsed"
+                                BorderThickness="1,0,0,0" BorderBrush="{ThemeResource OptionBrush}" AutomationProperties.Name="Show options">
+                            <FontIcon Glyph="&#xE70D;" FontSize="12"/>
                         </local:PlayerOverlayButton>
                     </StackPanel>
                 </Border>

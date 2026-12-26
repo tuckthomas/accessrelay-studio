@@ -1,3 +1,4 @@
+using AccessRelayStudio.Core;
 using System.Diagnostics;
 using AccessRelayStudio.Diagnostics;
 using AccessRelayStudio.RemotePlay;
@@ -132,7 +133,7 @@ public sealed partial class DesktopXboxPlayer
         _refresh.Tick += (_, _) => { if (!_closing) RefreshPlayerState(); };
         InitializePluginMenu();
         Guide.LostFocus += (_, _) => RestoreGuideCursor();
-        foreach (var button in new[] { Grip, PluginButton, PluginQuickButton, PluginMenuClose, More, Guide, Dismiss, Sound, Expand, Overlays, PoseOverlays, Settings, Feedback,
+        foreach (var button in new[] { Grip, PluginButton, PluginQuickButton, PluginQuickDropdown, PluginMenuClose, More, Guide, Dismiss, Sound, Expand, Overlays, PoseOverlays, Settings, Feedback,
             Disconnect, Return, Quieter, Louder, ResolutionPicker, RatePicker, DecoderPicker,
             Advanced, StreamBufferPicker, AudioBufferPicker,
             Choice0, Choice1, Choice2, Choice3, Controller, ConnectController, Minimize, Stop, Draft, Save,
@@ -177,15 +178,15 @@ public sealed partial class DesktopXboxPlayer
 
     private Button[] Buttons() => _disconnected ? [CloseDisconnected, ReconnectPlayer] : _panel switch
     {
-        Panel.Rail => [More, Guide, Grip, PluginButton, PluginQuickButton, ConnectController],
+        Panel.Rail => [More, Guide, Grip, PluginButton, PluginQuickButton, PluginQuickDropdown, ConnectController],
         Panel.Options => [Dismiss, Sound, Expand, Settings, Feedback, Disconnect],
-        Panel.PluginMenu => [PluginButton, PluginQuickButton, Grip, PluginMenuClose, Overlays, PoseOverlays, .. PluginMenuFocusTargets()],
+        Panel.PluginMenu => [PluginButton, PluginQuickButton, PluginQuickDropdown, Grip, PluginMenuClose, Overlays, PoseOverlays, .. PluginMenuFocusTargets()],
         Panel.Settings => [Return, Quieter, Louder, ResolutionPicker, RatePicker, DecoderPicker, Advanced, Controller, Minimize, Stop],
         Panel.Advanced => [Return, StreamBufferPicker, AudioBufferPicker],
         Panel.VideoChoices => [Return, .. ChoiceButtons],
         Panel.Feedback => [Return, Draft, Save],
         Panel.PosePrompt => [PoseModalCancel, PoseModalEnable],
-        _ => [Grip, PluginButton, PluginQuickButton]
+        _ => [Grip, PluginButton, PluginQuickButton, PluginQuickDropdown]
     };
 
     private Button? Selected() => Buttons().FirstOrDefault(b => b.FocusState != FocusState.Unfocused && b.IsEnabled);
@@ -240,7 +241,7 @@ public sealed partial class DesktopXboxPlayer
                     if ((focusedItem ?? enabledItems.FirstOrDefault()) is { } pick) InvokeButton(pick);
                     return;
                 case PlayerCommand.Back:
-                    Button? returnTrigger = _quickFlyoutButtons is not null ? PluginQuickButton : _pluginMenuRenderer?.ActiveFlyoutTrigger;
+                    Button? returnTrigger = _quickFlyoutButtons is not null ? PluginQuickDropdown : _pluginMenuRenderer?.ActiveFlyoutTrigger;
                     CloseQuickChoiceDropdown();
                     _pluginMenuRenderer?.CollapseDropdowns();
                     returnTrigger?.Focus(FocusState.Keyboard);
@@ -370,6 +371,11 @@ public sealed partial class DesktopXboxPlayer
             else if (button == PluginQuickButton)
             {
                 if (_suppressQuickClick) { _suppressQuickClick = false; return; }
+                if (PlayerQuickChoice.Next(_currentPluginMenu) is { } next)
+                    await ApplyPluginControlFromMenuAsync(next.ControlId, System.Text.Json.JsonSerializer.SerializeToElement(next.OptionId));
+            }
+            else if (button == PluginQuickDropdown)
+            {
                 OpenQuickChoiceDropdown();
             }
             else if (button == PluginMenuClose) ShowPanel(Panel.Grip, keyboard, PluginButton);

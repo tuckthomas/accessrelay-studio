@@ -102,6 +102,7 @@ var tests = new (string Name, Action Run)[]
     ("Version 2 recording masks keep both axes for legacy stick aliases", LegacyRecordingMasks),
     ("Live input retains quick presses and projects both sticks", LiveFeedback),
     ("Stick output returns to zero at center while preserving movement and buttons", CenteredStickOutput),
+    ("player quick choices", PlayerQuickChoices),
     ("Player recording switches lead every add-on menu and keep its own controls", PlayerRecordingSwitches),
     ("The player can ask to re-examine the last shot", PlayerShotReview),
     ("Profile round-trip, in-place save and import", Persistence),
@@ -112,6 +113,21 @@ foreach (var (name, run) in tests)
 {
     run();
     Console.WriteLine($"PASS {name}");
+}
+
+static void PlayerQuickChoices()
+{
+    VisionPlayerMenu Menu(string id, bool enabled = true) => new("Game", "",
+        [new("mode", "Mode", VisionPlayerControlKind.Choice, Enabled: enabled, SelectedOptionId: id,
+            Options: [new("a", "First"), new("b", "Second"), new("c", "Third")])], "mode");
+    Equal("b", PlayerQuickChoice.Next(Menu("a"))?.OptionId);
+    Equal("a", PlayerQuickChoice.Next(Menu("c"))?.OptionId);
+    Equal(true, PlayerQuickChoice.Next(Menu("a", false)) is null);
+    Equal(true, PlayerQuickChoice.Next(null) is null);
+    Equal("Third", PlayerQuickChoice.ChangedLabel(Menu("a"), Menu("c")));
+    Equal(true, PlayerQuickChoice.ChangedLabel(null, Menu("a")) is null);
+    Equal(true, PlayerQuickChoice.ChangedLabel(Menu("a"), Menu("a")) is null);
+    Equal(true, PlayerQuickChoice.ChangedLabel(Menu("a"), Menu("unknown")) is null);
 }
 
 static void PlayerRecordingSwitches()

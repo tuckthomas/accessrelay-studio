@@ -124,9 +124,14 @@
                 <Border x:Name="CollapsedQuickDivider" Width="1" Height="24" Margin="0,11"
                         Background="{ThemeResource OptionBrush}" Visibility="Collapsed"/>
                 <local:PlayerOverlayButton x:Name="CollapsedQuickButton" Width="44" Height="46" Style="{StaticResource ControlButton}"
-                        CornerRadius="0,9,9,0" Visibility="Collapsed"
-                        AutomationProperties.Name="Quick option selector" ToolTipService.ToolTip="Click to switch or drag to move/redock">
+                        CornerRadius="0" Visibility="Collapsed"
+                        AutomationProperties.Name="Cycle quick option" ToolTipService.ToolTip="Click to switch or drag to move/redock">
                     <Viewbox x:Name="CollapsedQuickIconHost" Width="20" Height="20" Stretch="Uniform"/>
+                </local:PlayerOverlayButton>
+                <local:PlayerOverlayButton x:Name="CollapsedQuickDropdown" Width="30" MinWidth="30" Height="46"
+                        Style="{StaticResource ControlButton}" CornerRadius="0,9,9,0" Visibility="Collapsed"
+                        BorderThickness="1,0,0,0" BorderBrush="{ThemeResource OptionBrush}" AutomationProperties.Name="Show options">
+                    <FontIcon Glyph="&#xE70D;" FontSize="12"/>
                 </local:PlayerOverlayButton>
             </StackPanel>
         </Border>

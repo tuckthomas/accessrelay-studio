@@ -61,19 +61,10 @@ public sealed partial class DesktopXboxPlayer
     private Button[] PluginMenuFocusTargets() =>
         _pluginMenuRenderer is { } r ? [.. r.FocusTargets] : [];
 
-    internal static (VisionPlayerControl? Control, VisionPlayerControlOption? Selected) ResolveQuickChoice(VisionPlayerMenu? menu)
-    {
-        if (menu is null || string.IsNullOrWhiteSpace(menu.QuickChoiceControlId)) return (null, null);
-        var control = menu.Controls.FirstOrDefault(c => c.Id == menu.QuickChoiceControlId);
-        if (control?.Options is not { Count: > 0 } options) return (control, null);
-        var selected = options.FirstOrDefault(o => o.Id == control.SelectedOptionId) ?? options[0];
-        return (control, selected);
-    }
-
     private void OpenQuickChoiceDropdown()
     {
         if (_closing) return;
-        var (control, _) = ResolveQuickChoice(_currentPluginMenu);
+        var (control, _) = PlayerQuickChoice.Resolve(_currentPluginMenu);
         if (control?.Options is not { Count: > 0 }) return;
         if (_quickFlyout is { } openFlyout)
         {
@@ -98,13 +89,14 @@ public sealed partial class DesktopXboxPlayer
             ShowNotice,
             buttons => _quickFlyoutButtons = buttons);
         _quickFlyout = flyout;
-        flyout.ShowAt(PluginQuickButton);
+        flyout.ShowAt(PluginQuickDropdown);
     }
 
     private void RefreshPluginMenuState(bool forceRender = false)
     {
         var menu = ReadPluginMenu?.Invoke();
         bool changed = forceRender || !MenusEqual(_currentPluginMenu, menu);
+        if (changed && PlayerQuickChoice.ChangedLabel(_currentPluginMenu, menu) is { } label) ShowPluginNotice(label);
         _currentPluginMenu = menu;
         if (menu is null)
         {
@@ -113,6 +105,7 @@ public sealed partial class DesktopXboxPlayer
             PluginDockUnit.Visibility = Visibility.Collapsed;
             PluginQuickDivider.Visibility = Visibility.Collapsed;
             PluginQuickButton.Visibility = Visibility.Collapsed;
+            PluginQuickDropdown.Visibility = Visibility.Collapsed;
             PluginDockQuickGhostIcon.Visibility = Visibility.Collapsed;
             PluginDockTarget.Visibility = Visibility.Collapsed;
             if (_panel == Panel.PluginMenu) ShowPanel(Panel.Grip);
@@ -134,7 +127,7 @@ public sealed partial class DesktopXboxPlayer
             PluginDockGhostIcon.Child = DesktopPluginMenuRenderer.CreateIcon(menu.IconGeometry, ink, 18);
         }
 
-        var (quickControl, quickSelected) = ResolveQuickChoice(menu);
+        var (quickControl, quickSelected) = PlayerQuickChoice.Resolve(menu);
         bool hasQuick = quickControl is not null && quickSelected is not null;
         string quickGeom = quickSelected?.IconGeometry ?? "";
         if (!string.Equals(_pluginQuickIconGeometry, quickGeom, StringComparison.Ordinal))
@@ -159,12 +152,16 @@ public sealed partial class DesktopXboxPlayer
         PluginButton.CornerRadius = hasQuick ? new CornerRadius(7, 0, 0, 7) : new CornerRadius(7);
         PluginQuickDivider.Visibility = VisibilityFor(hasQuick);
         PluginQuickButton.Visibility = VisibilityFor(hasQuick);
+        PluginQuickDropdown.Visibility = VisibilityFor(hasQuick);
         PluginDockQuickGhostIcon.Visibility = VisibilityFor(hasQuick);
         if (hasQuick)
         {
-            AutomationProperties.SetName(PluginQuickButton, $"{quickControl!.Label}: {quickSelected!.Label}");
-            ToolTipService.SetToolTip(PluginQuickButton, $"{quickControl.Label}: {quickSelected.Label} (click to switch, drag to undock)");
-            PluginQuickButton.IsEnabled = quickControl.Enabled;
+            AutomationProperties.SetName(PluginQuickButton, $"Cycle {quickControl!.Label}: {quickSelected!.Label}");
+            ToolTipService.SetToolTip(PluginQuickButton, $"{quickControl.Label}: {quickSelected.Label} (click to cycle, drag to undock)");
+            AutomationProperties.SetName(PluginQuickDropdown, $"Choose {quickControl.Label}");
+            ToolTipService.SetToolTip(PluginQuickDropdown, $"Choose {quickControl.Label}");
+            PluginQuickDropdown.IsEnabled = quickControl.Enabled;
+            PluginQuickButton.IsEnabled = quickControl.Enabled && quickControl.Options!.Count > 1;
         }
         PluginDockUnit.Visibility = VisibilityFor(!_pluginUndocked);
 
@@ -208,9 +205,7 @@ public sealed partial class DesktopXboxPlayer
 
         try
         {
-            var updated = await apply(controlId, value);
-            if (_closing) return;
-            if (updated is not null) _currentPluginMenu = updated;
+            await apply(controlId, value);
         }
         finally
         {
@@ -315,9 +310,9 @@ public sealed partial class DesktopXboxPlayer
 
         floating.UpdateMenu(_currentPluginMenu);
         double scale = PlayerRoot.XamlRoot?.RasterizationScale ?? 1d;
-        var (quickControl, quickSelected) = ResolveQuickChoice(_currentPluginMenu);
+        var (quickControl, quickSelected) = PlayerQuickChoice.Resolve(_currentPluginMenu);
         bool hasQuick = quickControl is not null && quickSelected is not null;
-        int halfWidth = (int)Math.Round((hasQuick ? 46 : 24) * scale);
+        int halfWidth = (int)Math.Round((hasQuick ? 61 : 24) * scale);
         int halfHeight = (int)Math.Round(24 * scale);
         floating.PresentAt(cursor.X - halfWidth, cursor.Y - halfHeight);
         floating.ContinueExternalDrag(cursor);

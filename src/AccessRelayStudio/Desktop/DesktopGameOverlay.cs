@@ -121,6 +121,7 @@ internal sealed class DesktopGameOverlay
             _menuReadAt = Stopwatch.GetTimestamp();
             var menu = ReadMenu();
             bool changed = force || !DesktopXboxPlayer.MenusEqual(_currentMenu, menu);
+            if (changed && PlayerQuickChoice.ChangedLabel(_currentMenu, menu) is { } label) ShowNotice(label);
             _currentMenu = menu;
             if (menu is not null && _menu is null) { _menu = CreateMenu(); changed = true; }
             if (changed) _menu?.UpdateMenu(menu);
