@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MarketplacePage } from './MarketplacePage';
 import { selectValue } from '../select-test-helper';
 
@@ -148,7 +148,7 @@ it('discovers updates without permission to install and applies only checked man
   await screen.findByText('Available updates');
   expect(command.mock.calls.map(call => call[0])).toEqual(['refresh']);
   expect(screen.getByRole('button', { name: 'Update selected (0)' })).toHaveProperty('disabled', true);
-  expect(screen.getAllByRole('checkbox')).toHaveLength(3);
+  expect(screen.getAllByRole('checkbox', { name: /Select all updates|Pulse script|Switch plugin/ })).toHaveLength(3);
   fireEvent.click(screen.getByRole('checkbox', { name: /Switch plugin/ }));
   fireEvent.click(screen.getByRole('button', { name: 'Update selected (1)' }));
   await screen.findByText('Updated Switch plugin.');
@@ -173,4 +173,90 @@ it('resets a selection when the listing changes, even with the same ID and versi
   page.rerender(<MarketplacePage state={{ loaded: true, entries: [{ ...offers[0], manifestSha256: 'e'.repeat(64) }, offers[1]] }} command={command} />);
   await waitFor(() => expect(screen.getByRole('button', { name: 'Update selected (0)' })).toHaveProperty('disabled', true));
   expect(command).not.toHaveBeenCalled();
+});
+
+it('hides installed entries, local games and update offers while retaining search results', () => {
+  const installed = { ...entries[1], updateAvailable: true, installedVersion: '0.9.0' };
+  render(<MarketplacePage state={{ loaded: true, entries: [entries[0], installed] }} command={vi.fn()}
+    installedPlugins={[{ id: 'local', name: 'Local game' }]}
+    gameDescriptors={[{ id: 'local', packageId: 'local', version: '1.0.0' }]} />);
+  const toggle = screen.getByRole('checkbox', { name: 'Show Installed Addons' });
+  expect(toggle).toHaveProperty('checked', true);
+  expect(screen.getByText('Switch plugin update')).toBeTruthy();
+  expect(screen.getByText('Installed on this PC')).toBeTruthy();
+  fireEvent.click(toggle);
+  expect(screen.queryByText('Switch plugin')).toBeNull();
+  expect(screen.queryByText('Switch plugin update')).toBeNull();
+  expect(screen.queryByText('Installed on this PC')).toBeNull();
+  expect(screen.getByText('Pulse script')).toBeTruthy();
+  fireEvent.click(toggle);
+  expect(screen.getByText('Switch plugin update')).toBeTruthy();
+});
+
+it('prompts to install missing prerequisites in dependency order and cancels cleanly', async () => {
+  const h = (ch: string) => ch.repeat(64);
+  const base = { author: 'Example author', version: '1.0.0', kind: 'plugin' as const, license: '0BSD', tags: ['sample'], gameName: 'Sample Game', nativeCode: true };
+  const catalog = {
+    loaded: true,
+    entries: [
+      { ...base, id: 'core-a', name: 'Core A', description: 'Base A', gameId: 'core-a', installed: true, manifestSha256: h('a') },
+      { ...base, id: 'core-b', name: 'Core B', description: 'Base B', gameId: 'core-b', installed: false, manifestSha256: h('b') },
+      { ...base, id: 'mid-c', name: 'Mid C', description: 'Depends on Core B', gameId: 'mid-c', installed: false, manifestSha256: h('c'), prerequisites: ['core-b'] },
+      { ...base, id: 'top-d', name: 'Top D', description: 'Top add-on', gameId: 'top-d', installed: false, manifestSha256: h('d'), prerequisites: ['core-a', 'mid-c'] },
+    ],
+  };
+  const command = vi.fn().mockImplementation(async () => ({
+    loaded: true,
+    entries: catalog.entries.map(item => ({ ...item, installed: true })),
+  }));
+  render(<MarketplacePage state={catalog} command={command} />);
+
+  const topCard = screen.getByRole('heading', { name: 'Top D' }).closest('.marketplace-card')!;
+  fireEvent.click(topCard.querySelector('button.button-primary')!);
+  await screen.findByText('Install Top D and required add-ons?');
+  const dialog = screen.getByRole('dialog');
+  expect(within(dialog).getByText(/Agreeing to install Top D/)).toBeTruthy();
+  expect(within(dialog).queryByText('Core A')).toBeNull();
+  expect(within(dialog).getByText('Core B')).toBeTruthy();
+  expect(within(dialog).getByText('Mid C')).toBeTruthy();
+
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+  expect(command).not.toHaveBeenCalled();
+
+  fireEvent.click(topCard.querySelector('button.button-primary')!);
+  await screen.findByText('Install Top D and required add-ons?');
+  fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Install all' }));
+  await waitFor(() => expect(command).toHaveBeenCalledWith('install', {
+    id: 'top-d',
+    version: '1.0.0',
+    manifestSha256: h('d'),
+    prerequisites: [
+      { id: 'core-b', version: '1.0.0', manifestSha256: h('b') },
+      { id: 'mid-c', version: '1.0.0', manifestSha256: h('c') },
+    ],
+  }));
+  await screen.findByText(/Installed Core B, Mid C, Top D/);
+});
+
+it('installs directly without modal when all prerequisites are already installed', async () => {
+  const h = (ch: string) => ch.repeat(64);
+  const catalog = {
+    loaded: true,
+    entries: [
+      { id: 'core-a', name: 'Core A', description: 'Base A', author: 'A', version: '1.0.0', kind: 'plugin', license: '0BSD', tags: [], installed: true, manifestSha256: h('a') },
+      { id: 'top-d', name: 'Top D', description: 'Top add-on', author: 'A', version: '1.0.0', kind: 'plugin', license: '0BSD', tags: [], installed: false, manifestSha256: h('d'), prerequisites: ['core-a'] },
+    ],
+  };
+  const command = vi.fn().mockResolvedValue({
+    loaded: true,
+    entries: catalog.entries.map(item => ({ ...item, installed: true })),
+  });
+  render(<MarketplacePage state={catalog} command={command} />);
+  fireEvent.click(screen.getByRole('button', { name: 'Install' }));
+  await waitFor(() => expect(command).toHaveBeenCalledWith('install', {
+    id: 'top-d',
+    version: '1.0.0',
+    manifestSha256: h('d'),
+  }));
+  expect(screen.queryByText('Install Top D and required add-ons?')).toBeNull();
 });

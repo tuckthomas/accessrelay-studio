@@ -1,3 +1,4 @@
+import { StreamStatistics } from '../components/StreamStatistics';
 import { CaptureSourceControls } from '../components/CaptureSourceControls';
 import { useState } from 'react';
 import { GameRecordingCard } from '../components/GameRecordingCard';
@@ -50,6 +51,9 @@ export function VisionPage({ state = {}, status, command, captureWindow, openRec
     <GameplayPreview status={live} window={captureWindow} onError={setError} actions={session.running || live.stopping
       ? <Button active={true} aria-pressed={undefined} disabled={!!live.stopping} onClick={() => void run('stop')}><Icon name="stop" size={17} />Stop capture</Button>
       : <Button active={false} aria-pressed={undefined} disabled={!sourceId || working} busy={busy === 'start'} onClick={() => void run('start', { loadModel: false })}><Icon name="play" size={17} />Start capture</Button>} />
+    <StreamStatistics key={state.settingsProfileId} profileId={state.settingsProfileId}
+      saved={state.settings?.streamTelemetry} live={live} direct={(live.xbox ?? state.xbox)?.direct === true}
+      locked={locked || working} command={command} />
     {live.gameRecording && <GameRecordingCard status={live.gameRecording} command={command} openSettings={openRecordingSettings} />}
 
     <DiscardDialog open={pending !== null} onKeep={() => setPending(null)} onDiscard={() => {

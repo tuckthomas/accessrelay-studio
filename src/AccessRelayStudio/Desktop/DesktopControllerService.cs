@@ -116,6 +116,26 @@ internal sealed class DesktopControllerService : IDesktopModule, IMarketplaceIns
         finally { _packOperation = null; }
     }
 
+    public async Task UninstallMarketplacePackAsync(GamePackDefinition pack, InstalledGamePlugins plugins, Action? requireIdle,
+        CancellationToken cancellation)
+    {
+        RequireEditable();
+        if (_disposed || _packOperation != null) throw new InvalidOperationException("An add-on operation is already running.");
+        using var operation = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+        _packOperation = operation;
+        int revision = _revision;
+        try
+        {
+            await _packLibrary.UninstallAsync(pack, _active.GamePack, inventory =>
+            {
+                CheckRevision(revision);
+                requireIdle?.Invoke();
+                ApplyInventory(plugins.Activate(inventory));
+            }, operation.Token);
+        }
+        finally { _packOperation = null; }
+    }
+
     // An explicit Marketplace refresh also reconciles removed or replaced versions.
     // The catalog can still be read during playback, but active implementations may
     // only be swapped while idle. Validate again at commit after the asynchronous scan.

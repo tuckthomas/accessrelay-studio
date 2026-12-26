@@ -7,7 +7,7 @@ namespace AccessRelayStudio.Core;
 
 internal sealed record MarketplaceEntry(string Id, string Name, string Description, string Author, string Version,
     string Kind, string License, string ManifestPath, string ManifestSha256, string[] Tags, string GameId = "", bool NativeCode = false,
-    string? CoverPath = null, string? CoverSha256 = null, string GameName = "");
+    string? CoverPath = null, string? CoverSha256 = null, string GameName = "", string[]? Prerequisites = null);
 internal sealed record MarketplaceCatalog(int SchemaVersion, MarketplaceEntry[] Entries)
 {
     internal void Validate()
@@ -27,6 +27,13 @@ internal sealed record MarketplaceCatalog(int SchemaVersion, MarketplaceEntry[] 
                 || entry.ManifestPath != $"packages/{entry.Id}/{entry.Version}/pack.json"
                 || entry.Tags is null || entry.Tags.Length > 10 || entry.Tags.Any(tag => !Text(tag, 40)))
                 throw new InvalidDataException("A marketplace listing has invalid metadata or a package path.");
+            if (entry.Prerequisites is { Length: > 0 } prereqs)
+            {
+                if (entry.Kind == "theme" || prereqs.Length > 16
+                    || prereqs.Any(req => !GamePackManifest.Identifier(req, 60) || string.Equals(req, entry.Id, StringComparison.Ordinal))
+                    || prereqs.Distinct(StringComparer.Ordinal).Count() != prereqs.Length)
+                    throw new InvalidDataException("A marketplace listing has invalid prerequisites.");
+            }
             if (!string.IsNullOrEmpty(entry.CoverPath))
             {
                 string expectedPrefix = $"packages/{entry.Id}/{entry.Version}/data/";
@@ -38,6 +45,31 @@ internal sealed record MarketplaceCatalog(int SchemaVersion, MarketplaceEntry[] 
         }
     }
     private static bool Text(string? value, int limit) => !string.IsNullOrWhiteSpace(value) && value.Length <= limit && !value.Any(char.IsControl);
+
+    internal static MarketplaceEntry[] ResolveInstallOrder(IReadOnlyList<MarketplaceEntry> catalog, MarketplaceEntry target)
+    {
+        var byId = catalog.ToDictionary(item => item.Id, StringComparer.Ordinal);
+        var order = new List<MarketplaceEntry>();
+        var visiting = new HashSet<string>(StringComparer.Ordinal);
+        var visited = new HashSet<string>(StringComparer.Ordinal);
+        void Visit(MarketplaceEntry current)
+        {
+            if (visited.Contains(current.Id)) return;
+            if (!visiting.Add(current.Id))
+                throw new InvalidDataException($"Circular prerequisite dependency involving {current.Id}.");
+            foreach (string reqId in current.Prerequisites ?? [])
+            {
+                if (!byId.TryGetValue(reqId, out var req))
+                    throw new InvalidDataException($"Missing required add-on '{reqId}' for {current.Name}.");
+                Visit(req);
+            }
+            visiting.Remove(current.Id);
+            visited.Add(current.Id);
+            order.Add(current);
+        }
+        Visit(target);
+        return order.ToArray();
+    }
 }
 
 internal sealed class MarketplaceClient(HttpClient http)
@@ -105,6 +137,10 @@ internal sealed class MarketplaceClient(HttpClient http)
             throw new InvalidDataException("The package capabilities or game do not match its listing.");
         if ((entry.Kind == "theme") != manifest.IsTheme) throw new InvalidDataException("The package type does not match its listing.");
         if (entry.NativeCode != (manifest.Runtime is not null)) throw new InvalidDataException("The package runtime does not match its listing.");
+        string[] entryPrereqs = entry.Prerequisites ?? [];
+        var manifestPrereqs = manifest.Prerequisites.IsDefault ? [] : manifest.Prerequisites.AsSpan();
+        if (!manifestPrereqs.SequenceEqual(entryPrereqs))
+            throw new InvalidDataException("The package prerequisites do not match its listing.");
         string prefix = entry.ManifestPath[..^"pack.json".Length];
         foreach (var asset in manifest.Assets)
         {

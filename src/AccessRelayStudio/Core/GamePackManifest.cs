@@ -78,6 +78,7 @@ public sealed record GamePackManifest
     public ImmutableArray<GamePackBinding> Bindings { get; init; } = [];
     public ImmutableArray<GamePackTuning> Tuning { get; init; } = [];
     public ImmutableArray<GamePackPreset> Presets { get; init; } = [];
+    public ImmutableArray<string> Prerequisites { get; init; } = [];
     internal bool IsTheme => !Assets.IsDefault && Assets.Any(asset => asset?.Kind == GamePackAssetKind.Theme);
     internal static bool Identifier(string? value, int maximum) => !string.IsNullOrWhiteSpace(value) && value.Length <= maximum
         && value[0] is >= 'a' and <= 'z' or >= '0' and <= '9'
@@ -138,8 +139,14 @@ public sealed record GamePackManifest
             || (VisionAdapter == "none" && Assets.Any(asset => asset.Kind is GamePackAssetKind.Model or GamePackAssetKind.VisionManifest or GamePackAssetKind.CaptureModel)))
             throw new InvalidDataException("Game pack exceeds resource limits or supplies models without a vision adapter.");
         if (IsTheme && (Assets.Length != 1 || Assets[0].Path != StudioTheme.AssetPath || GameId.Length != 0 || VisionAdapter != "none"
-            || !Bindings.IsDefaultOrEmpty || !Tuning.IsDefaultOrEmpty || !Presets.IsDefaultOrEmpty))
+            || !Bindings.IsDefaultOrEmpty || !Tuning.IsDefaultOrEmpty || !Presets.IsDefaultOrEmpty || !Prerequisites.IsDefaultOrEmpty))
             throw new InvalidDataException("A theme can only contain its colors, in " + StudioTheme.AssetPath + ".");
+        if (!Prerequisites.IsDefaultOrEmpty)
+        {
+            if (Prerequisites.Length > 16 || Prerequisites.Any(req => !Identifier(req, 60) || string.Equals(req, Id, StringComparison.Ordinal))
+                || Prerequisites.Distinct(StringComparer.Ordinal).Count() != Prerequisites.Length)
+                throw new InvalidDataException("Package prerequisites need up to 16 unique valid add-on IDs excluding this package.");
+        }
         if (Runtime is { } runtime && (runtime.ContractVersion < 1 || !Text(runtime.Factory, 240)
             || runtime.Factory.Split('.').Any(part => part.Length == 0 || !part.All(c => char.IsAsciiLetterOrDigit(c) || c == '_'))
             || !Assets.Any(a => a.Kind == GamePackAssetKind.Runtime && a.Path == runtime.Assembly)))

@@ -275,6 +275,74 @@ internal sealed class GamePackLibrary(string directory)
         return new([.. discovered.Where(m => result.ContainsKey(m.Path)).Select(m => result[m.Path])], [.. issues])
             { Deferred = [.. deferred] };
     }
+    // Move all releases out of discovery together. A deferred release must not
+    // become the winner on the next scan. Keep rollback possible until activation.
+    internal async Task UninstallAsync(GamePackDefinition selected, GamePackReference? pin,
+        Action<GamePackInventory> activate, CancellationToken cancellation)
+    {
+        var moved = new List<(string Original, string Staged)>();
+        try
+        {
+            var inventory = await Task.Run(() =>
+            {
+                GamePackDefinition.RejectLinks(directory, directory);
+                var targets = new List<string>();
+                bool found = false;
+                foreach (string folder in Directory.EnumerateDirectories(directory))
+                {
+                    cancellation.ThrowIfCancellationRequested();
+                    if (Path.GetFileName(folder).StartsWith('.')) continue;
+                    GamePackDefinition.Metadata data;
+                    try { data = GamePackDefinition.Discover(Path.Combine(folder, "pack.json"), null); }
+                    catch (Exception ex) when (Invalid(ex)) { continue; }
+                    if (data.Manifest.Id != selected.Manifest.Id) continue;
+                    if (data.Manifest.Version == selected.Manifest.Version && data.Sha256 == selected.ManifestSha256)
+                        found = true;
+                    if (GamePackVersions.Order.Compare(data.Manifest.Version, selected.Manifest.Version) > 0)
+                        throw new InvalidOperationException("A newer version was installed. Refresh Add-ons and try again.");
+                    targets.Add(folder);
+                }
+                if (!found) throw new InvalidOperationException("The installation changed. Refresh Add-ons and try again.");
+                foreach (string folder in targets)
+                {
+                    cancellation.ThrowIfCancellationRequested();
+                    GamePackDefinition.RejectLinks(directory, folder);
+                    string staged = Path.Combine(directory, ".uninstall-" + Guid.NewGuid().ToString("N"));
+                    Directory.Move(folder, staged);
+                    moved.Add((folder, staged));
+                }
+                var remaining = Refresh(pin, null, cancellation);
+                if (remaining.Packs.Any(p => p.Manifest.Id == selected.Manifest.Id) ||
+                    remaining.Deferred.Any(p => p.Id == selected.Manifest.Id))
+                    throw new InvalidOperationException("The installation changed during removal. Try again.");
+                return remaining;
+            }, cancellation);
+            cancellation.ThrowIfCancellationRequested();
+            activate(inventory);
+        }
+        catch
+        {
+            foreach (var item in moved.AsEnumerable().Reverse()) Directory.Move(item.Staged, item.Original);
+            throw;
+        }
+
+        await Task.Run(() =>
+        {
+            foreach (var item in moved)
+            {
+                try
+                {
+                    GamePackDefinition.RejectLinks(directory, item.Staged);
+                    Directory.Delete(item.Staged, recursive: true);
+                }
+                catch (Exception ex) when (Invalid(ex))
+                {
+                    System.Diagnostics.Trace.TraceWarning("Uninstalled package cleanup failed: {0}", ex.Message);
+                }
+            }
+        });
+    }
+
     internal GamePackDefinition Import(string manifestPath, CancellationToken cancellation)
     {
         cancellation.ThrowIfCancellationRequested();

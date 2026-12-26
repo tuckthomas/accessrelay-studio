@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { ThemePicture, UseThemeButton } from '../components/ThemePicture';
 import { getGameMeta } from '../games';
 import type { InstalledTheme } from '../theme';
-import { Badge, Button, EmptyState, Icon, MarketplaceCard, MarketplaceDetails, Notice, SectionHeader } from '../ui';
+import { Badge, Button, ConfirmDialog, EmptyState, Icon, Modal, MarketplaceCard, MarketplaceDetails, Notice, SectionHeader } from '../ui';
 
 type MarketplaceEntry = {
   id: string;
@@ -20,7 +20,10 @@ type MarketplaceEntry = {
   localOnly?: boolean;
 };
 
+type Removal = { id: string; name: string; version?: string };
+
 export function PluginsPage({
+  uninstall,
   marketplace,
   themes = [],
   installedPlugins = [],
@@ -33,6 +36,7 @@ export function PluginsPage({
   openControllerPacks,
   openMarketplace,
 }: {
+  uninstall?: (id: string, version?: string) => Promise<unknown>;
   themes?: InstalledTheme[];
   marketplace?: { entries?: MarketplaceEntry[] };
   installedPlugins?: { id: string; name?: string }[];
@@ -45,6 +49,8 @@ export function PluginsPage({
   openControllerPacks?: () => void;
   openMarketplace: () => void;
 }) {
+  const [choices, setChoices] = useState<Removal[]>([]);
+  const [removing, setRemoving] = useState<Removal | null>(null);
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
 
@@ -87,6 +93,20 @@ export function PluginsPage({
     });
   }
 
+  for (const ws of workspaceDescriptors) {
+    if (installedEntries.some(entry => entry.id === ws.packageId)) continue;
+    installedEntries.push({
+      id: ws.packageId,
+      name: ws.name,
+      kind: 'plugin',
+      version: ws.version,
+      installed: true,
+      installedVersion: ws.version,
+      localOnly: true,
+      description: 'Installed workspace add-on',
+      author: '',
+    });
+  }
   const gameGroups: { gameId: string; entries: MarketplaceEntry[] }[] = [];
   const groupIndex = new Map<string, number>();
   const generalEntries: MarketplaceEntry[] = [];
@@ -127,23 +147,28 @@ export function PluginsPage({
     finally { setBusy(''); }
   }
 
-  for (const ws of workspaceDescriptors) {
-    if (installedEntries.some(entry => entry.id === ws.packageId)) continue;
-    installedEntries.push({
-      id: ws.packageId,
-      name: ws.name,
-      kind: 'plugin',
-      version: ws.version,
-      installed: true,
-      installedVersion: ws.version,
-      localOnly: true,
-      description: 'Installed workspace add-on',
-      author: '',
-    });
+  function uninstallButton(title: string, items: Removal[]) {
+    if (!uninstall || !items.length) return null;
+    return <Button variant="danger" disabled={!!busy} aria-label={`Uninstall ${title}`}
+      onClick={() => items.length === 1 ? setRemoving(items[0]) : setChoices(items)}>Uninstall</Button>;
   }
+  const removal = (entry: MarketplaceEntry): Removal => ({
+    id: entry.id, name: entry.name, version: entry.installedVersion || (entry.localOnly ? undefined : entry.version),
+  });
+
   const hasAny = gameGroups.length > 0 || generalEntries.length > 0 || standalonePacks.length > 0 || themes.length > 0;
 
   return <div className="page-stack">
+    <Modal open={choices.length > 0} title="Choose an add-on to uninstall" onClose={() => setChoices([])}>
+      <div className="stack">{choices.map(item => <Button key={item.id} onClick={() => {
+        setChoices([]);
+        setRemoving(item);
+      }}>{item.name}</Button>)}</div>
+    </Modal>
+    <ConfirmDialog open={!!removing} title={`Uninstall ${removing?.name}?`} confirmLabel="Uninstall"
+      description="This removes all installed versions of this add-on. Saved profiles and macros stay on this PC, but features that use the add-on may stop working."
+      onClose={() => setRemoving(null)}
+      onConfirm={async () => { if (removing && uninstall) await uninstall(removing.id, removing.version); }} />
     <SectionHeader
       title="Add-ons"
       description="Installed game add-ons, scripts, controller packs, and themes."
@@ -176,6 +201,7 @@ export function PluginsPage({
                   <Icon name="play" size={17} />Open</Button>}
               </>;
               return <MarketplaceCard key={group.gameId} title={meta.title}
+                corner={uninstallButton(meta.title, group.entries.map(removal))}
                 badge={isRunning ? <Badge tone="mint">Running</Badge> : hasUpdate ? <Badge tone="warning">Update available</Badge> : undefined}
                 cover={coverUrl ? <img src={coverUrl} alt={`${meta.title} cover art`} /> : <div className="game-cover-fallback" />}
                 actions={canOpen ? actions : undefined}>
@@ -198,6 +224,7 @@ export function PluginsPage({
               {generalEntries.map(entry => {
                 const ws = workspaceDescriptors.find(w => w.packageId === entry.id || w.id === entry.id);
                 return <MarketplaceCard key={entry.id + entry.version} title={entry.name} description={entry.description}
+                  corner={uninstallButton(entry.name, [removal(entry)])}
                   icon={ws ? (ws.sidebarPage.icon || 'code') : entry.kind === 'script' ? 'code' : entry.kind === 'training-plugin' ? 'book' : 'gamepad'}
                   badge={entry.updateAvailable ? <Badge tone="warning">Update available</Badge> : undefined}
                   meta={[entry.author, `v${entry.installedVersion || entry.version}`].filter(Boolean).join(' · ')}
@@ -210,6 +237,9 @@ export function PluginsPage({
               })}
               {standalonePacks.map(pack => (
                 <MarketplaceCard key={pack.key} title={pack.manifest?.name || pack.manifest?.id || 'Controller pack'} icon="gamepad"
+                  corner={pack.manifest?.id && uninstallButton(pack.manifest.name || pack.manifest.id, [
+                    { id: pack.manifest.id, name: pack.manifest.name || pack.manifest.id, version: pack.manifest.version },
+                  ])}
                   description={pack.manifest?.description || 'Installed controller pack'}
                   meta={pack.manifest?.version ? `v${pack.manifest.version}` : 'Installed'}
                   actions={openControllerPacks && <Button variant="primary" onClick={openControllerPacks}>
@@ -226,6 +256,7 @@ export function PluginsPage({
               {themes.map(theme => {
                 const entry = catalogEntries.find(item => item.id === theme.id);
                 return <MarketplaceCard key={theme.id} title={theme.name} description={entry?.description || 'Installed on this PC'}
+                  corner={uninstallButton(theme.name, [theme])}
                   cover={<ThemePicture colors={theme.colors} base={theme.base} />}
                   badge={entry?.updateAvailable ? <Badge tone="warning">Update available</Badge> : undefined}
                   meta={[entry?.author, `v${theme.version}`].filter(Boolean).join(' · ')}

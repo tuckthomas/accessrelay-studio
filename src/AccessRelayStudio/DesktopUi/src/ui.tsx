@@ -10,7 +10,7 @@ import {
   Download, Eye, FileCode2, FilePlus2, FolderOpen, Gamepad2, Gauge, Headphones,
   Info, LayoutDashboard, LibraryBig, List, LoaderCircle, Mic, Monitor, MonitorPlay, Moon, MoreHorizontal, Palette, Pencil, Plus,
   Power, Puzzle, Radio, RefreshCw, Save, Search, Settings2, ShieldCheck, SlidersHorizontal, Square,
-  Sun, Trash2, Upload, Volume2, Waves, X, Zap, ShoppingBag
+  Sun, Trash2, Upload, Volume2, VolumeX, Waves, X, Zap, ShoppingBag
 } from 'lucide-react';
 
 export interface PageProps { state: any; status: any; command: (action: string, args?: any, files?: File[]) => Promise<any> }
@@ -64,7 +64,7 @@ const icons: Record<string, any> = {
   library: LibraryBig, list: List, loader: LoaderCircle, mic: Mic, monitor: Monitor, player: MonitorPlay, moon: Moon, palette: Palette, sun: Sun, pencil: Pencil, plus: Plus,
   power: Power, plugins: Puzzle, radio: Radio, refresh: RefreshCw, save: Save, search: Search, settings: Settings2,
   shield: ShieldCheck, sliders: SlidersHorizontal, stop: Square, trash: Trash2, user: CircleUserRound, upload: Upload,
-  volume: Volume2, waves: Waves, x: X, zap: Zap, store: ShoppingBag
+  volume: Volume2, muted: VolumeX, waves: Waves, x: X, zap: Zap, store: ShoppingBag
 };
 export function Icon({ name, size = 20, className = '' }: { name: string; size?: number; className?: string }) {
   const Component = icons[name] || Circle;
@@ -169,17 +169,21 @@ export function Card({ title, description, actions, children, className = '' }:
   </section>;
 }
 /** One thing in Marketplace or Add-ons: a game, add-on, script, controller pack or voice model. */
-export function MarketplaceCard({ title, icon, cover, badge, actions, children, ...details }: {
-  title: string; icon?: string; cover?: ReactNode; badge?: ReactNode; actions?: ReactNode; children?: ReactNode;
+export function MarketplaceCard({ title, icon, cover, corner, badge, actions, children, ...details }: {
+  title: string; icon?: string; cover?: ReactNode; corner?: ReactNode; badge?: ReactNode; actions?: ReactNode; children?: ReactNode;
 } & Omit<Parameters<typeof MarketplaceDetails>[0], 'title' | 'actions'>) {
   return <Card className="marketplace-card">
-    {cover && <div className="marketplace-card-cover">{cover}</div>}
+    {cover && <div className="marketplace-card-cover">{cover}
+      {corner && <div className="marketplace-card-corner">{corner}</div>}
+    </div>}
     <div className="marketplace-card-body">
       <div className="marketplace-card-head">
         {icon && <Icon name={icon} size={20} />}
         <h3>{title}</h3>
-        {badge}
+        {(!corner || cover) && badge}
+        {!cover && corner}
       </div>
+      {!cover && corner && badge && <div>{badge}</div>}
       {children ?? <MarketplaceDetails {...details} />}
       {actions && <div className="marketplace-card-actions">{actions}</div>}
     </div>

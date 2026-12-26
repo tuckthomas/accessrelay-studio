@@ -16,6 +16,12 @@ internal sealed class CatalogChecks(GamePackLibrary library) : IMarketplaceInsta
         _installed.Any(p => p.Manifest.Id == id && p.Manifest.Version == version && p.ManifestSha256 == hash);
     public Task RefreshInstalledPacksAsync(InstalledGamePlugins plugins, Action? requireIdle, CancellationToken cancellation,
         (string Id, string Version)? changed) => Task.CompletedTask;
+    public Task UninstallMarketplacePackAsync(GamePackDefinition pack, InstalledGamePlugins plugins, Action? requireIdle,
+        CancellationToken cancellation) => library.UninstallAsync(pack, null, inventory =>
+    {
+        requireIdle?.Invoke();
+        _installed.RemoveAll(p => p.Manifest.Id == pack.Manifest.Id);
+    }, cancellation);
     public Task ImportMarketplacePackAsync(string path, MarketplaceEntry entry, InstalledGamePlugins plugins, Action? requireIdle,
         CancellationToken cancellation)
     {
@@ -30,7 +36,8 @@ internal sealed class CatalogChecks(GamePackLibrary library) : IMarketplaceInsta
         var feed = new TestFeed();
         string fixture = Path.Combine(AppContext.BaseDirectory, "Fixture");
         var template = GamePackDefinition.Read(Path.Combine(fixture, "pack.json"));
-        var store = new CatalogChecks(new GamePackLibrary(Path.Combine(root, "InstalledPacks")));
+        var library = new GamePackLibrary(Path.Combine(root, "InstalledPacks"));
+        var store = new CatalogChecks(library);
         var plugins = new InstalledGamePlugins(root, _ => null);
         MarketplaceEntry Listing(string id, string version)
         {
@@ -50,7 +57,8 @@ internal sealed class CatalogChecks(GamePackLibrary library) : IMarketplaceInsta
         Task<object?> Command(string action, object data) =>
             service.InvokeAsync(action, JsonSerializer.SerializeToElement(data, DesktopJson.Options));
         JsonElement Snapshot() => JsonSerializer.SerializeToElement(service.GetState(), DesktopJson.Options);
-        store._installed.Add(template);
+        var prior = library.Import(template, default);
+        store._installed.Add(prior);
         store._installed.Add(template with { Manifest = template.Manifest with { Id = "second" } });
         store._installed.Add(template with { Manifest = template.Manifest with { Id = "ahead", Version = "2.4.0" } });
         var offer = Listing(template.Manifest.Id, "1.0.10");
@@ -85,6 +93,19 @@ internal sealed class CatalogChecks(GamePackLibrary library) : IMarketplaceInsta
             "The selected package was installed twice, changed a different package or discarded its prior version.");
         Require(JsonSerializer.SerializeToElement(service.UpdateSummary()).GetProperty("count").GetInt32() == 1,
             "Remaining update count is incorrect.");
+        await Throws<InvalidOperationException>(() => Command("uninstall", new { offer.Id, version = "stale" }));
+        busy = true;
+        await Throws<InvalidOperationException>(() => Command("uninstall", confirmed));
+        busy = false;
+        var selected = store.InstalledMarketplacePack(offer.Id)!;
+        await Throws<InvalidOperationException>(() => store.UninstallMarketplacePackAsync(selected, plugins,
+            () => throw new InvalidOperationException("Busy at commit"), default));
+        Require(store.HasMarketplacePack(template.Manifest.Id, template.Manifest.Version, template.ManifestSha256)
+            && Directory.Exists(prior.DirectoryPath) && Directory.Exists(selected.DirectoryPath), "Failed activation lost an installed release.");
+        await Command("uninstall", confirmed);
+        Require(store.InstalledMarketplacePack(offer.Id) == null && !Directory.Exists(selected.DirectoryPath) && !Directory.Exists(prior.DirectoryPath)
+            && store.InstalledMarketplacePack("second") != null, "Uninstall changed the wrong packages.");
+        Console.WriteLine("PASS uninstall, stale version, busy state and rollback.");
         Console.WriteLine("PASS update discovery, recovery, newest offers, manual approval, busy and stale rejection, exact selection and pin preservation.");
     }
 }

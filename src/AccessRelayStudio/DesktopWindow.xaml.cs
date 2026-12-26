@@ -949,7 +949,7 @@ public sealed partial class DesktopWindow : Window
     private void RequireMarketplaceIdle()
     {
         if (_closing || _runtime?.HasOutput == true || _vision?.Player.Connected == true)
-            throw new InvalidOperationException("Stop playback and controller output before updating add-ons.");
+            throw new InvalidOperationException("Stop playback and controller output before changing add-ons.");
         _vision?.RequirePluginIdle();
     }
 

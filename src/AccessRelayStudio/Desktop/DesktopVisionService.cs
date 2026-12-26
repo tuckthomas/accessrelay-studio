@@ -121,7 +121,7 @@ internal sealed partial class DesktopVisionService : IDesktopModule
             profiles = _plugin?.Profiles.Select(profile => profile.ExportProfile()) ?? [],
             selectedProfile = _profile?.ExportProfile(), selectedFingerprint = _profile?.ConfigurationFingerprint,
             xbox = XboxSnapshot(), sources = _sources.Select(s => new { id = SourceId(s), s.Title, s.ProcessId }), selectedSourceId = _selectedSourceId,
-            settings = _settings, cameraViews = _plugin?.CameraViews ?? [], supportsProfileControls = true,
+            settings = _settings, settingsProfileId = _settingsProfile, cameraViews = _plugin?.CameraViews ?? [], supportsProfileControls = true,
             supportsFeedbackTuning = true, supportsFeedbackPreferences = true, supportsFeedbackHistory = true,
             assistance = _profile?.DescribeLiveAssistance(_settings),
             luaCalibration = LuaCalibrationSnapshot(),
@@ -461,6 +461,21 @@ internal sealed partial class DesktopVisionService : IDesktopModule
                     if (selected) { LoadSettings(); ClearPreview(); _calibration = null; }
                     await RefreshModelsAsync();
                     _notice = "Game add-on profile deleted. Recorded clips are unchanged."; return null;
+                case "streamTelemetrySet":
+                {
+                    RequireStopped();
+                    if (args.Id("profileId") != _settingsProfile)
+                        throw new InvalidOperationException("The active profile changed. Review the stream settings again.");
+                    var telemetry = args.GetProperty("streamTelemetry").Read<StreamTelemetrySettings>();
+                    telemetry.Validate();
+                    var updated = _settings with { StreamTelemetry = telemetry };
+                    _settingsStore.Save(_settingsProfile, updated);
+                    _settings = updated;
+                    _version++;
+                    _runtime()?.ConfigureVision(updated);
+                    _notice = "Stream statistics settings saved.";
+                    return null;
+                }
                 case "settingsSave":
                     RequireStopped();
                     var edited = args.GetProperty("settings").Read<VisionSettings>();

@@ -81,10 +81,12 @@ internal static class Program
             return;
         }
         bool localAddOnsOnly = args is ["--local-add-ons"];
-        if (args.Length != 0 && !localAddOnsOnly) throw new ArgumentException("Unexpected verification arguments.");
+        bool catalogOnly = args is ["--catalog"];
+        if (args.Length != 0 && !localAddOnsOnly && !catalogOnly) throw new ArgumentException("Unexpected verification arguments.");
         string root = Directory.CreateTempSubdirectory("AccessRelay-Updates-").FullName;
         try
         {
+            if (catalogOnly) { await CatalogChecks.RunAsync(root); return; }
             if (localAddOnsOnly) { await LocalAddOnChecks.RunAsync(root); return; }
             CheckSchedule();
             await DevelopmentChecks.RunAsync(root);

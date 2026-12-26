@@ -20,6 +20,7 @@ Studio checks for newer versions of installed packages in the background. The fi
 - **Review updates** opens the available updates. Dismissing the message keeps it under the bell until you update or remove it.
 - For one update, review the version and choose **Update to**. For multiple updates, check the packages you want or choose **Select all updates**, then **Update selected**. New listings stay uninstalled.
 - A refresh can download descriptions and cover art. Installing code requires a selection. Each selection includes the exact listing ID, version and manifest hash. If the listing changes, review it again. During a batch, Studio processes packages one at a time and names successes and failures separately.
+- Packages can declare `prerequisites` (other Marketplace add-on IDs required to run). When installing a package with missing prerequisites, Studio shows the required add-ons in a confirmation dialog and installs them in dependency order first when you confirm. Already-installed prerequisites are kept as-is.
 
 When upgrading Studio, review installed packages for any new services. An older implementation can still open without supplying automated feedback or replay practice. A newer version is installed beside earlier versions. Keep the exact package version and manifest hash required by any linked controller profile. Replaying an already saved standalone script requires no package download.
 

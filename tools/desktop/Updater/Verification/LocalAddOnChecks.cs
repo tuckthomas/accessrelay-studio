@@ -36,6 +36,8 @@ internal sealed class LocalAddOnChecks(GamePackLibrary library) : IMarketplaceIn
     private GamePackInventory _inventory = new([], []);
     private bool _editing;
     public GamePackDefinition? InstalledMarketplacePack(string id) => throw new NotSupportedException();
+    public Task UninstallMarketplacePackAsync(GamePackDefinition pack, InstalledGamePlugins plugins, Action? requireIdle,
+        CancellationToken cancellation) => throw new NotSupportedException();
     public Task ImportMarketplacePackAsync(string path, MarketplaceEntry entry, InstalledGamePlugins plugins, Action? requireIdle,
         CancellationToken cancellation) => throw new NotSupportedException();
     public bool HasMarketplacePack(string id, string version, string hash) =>

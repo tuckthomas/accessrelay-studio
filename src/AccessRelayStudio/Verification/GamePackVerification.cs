@@ -83,6 +83,7 @@ internal static class GamePackVerification
                 new("models/manifest.json", GamePackAssetKind.VisionManifest, metadata.Length, Convert.ToHexStringLower(SHA256.HashData(metadata)))] };
             File.WriteAllText(Path.Combine(modeled, "pack.json"), JsonSerializer.Serialize(modeledManifest, GamePackDefinition.Json));
             Expect<InvalidDataException>(() => GamePackDefinition.Read(Path.Combine(modeled, "pack.json")));
+            VerifyPrerequisites(demo);
         }
         finally { Directory.Delete(directory, true); }
     }
@@ -158,6 +159,35 @@ internal static class GamePackVerification
         Equal(0, removed.Errors.Length); Equal("9.0.13", removed.Packs.Single().Manifest.Version);
         Equal(13, removed.Deferred.Length);
         Equal(1, removed.Resolve(default).Errors.Length);
+    }
+
+    private static void VerifyPrerequisites(GamePackDefinition demo)
+    {
+        Expect<InvalidDataException>(() => (demo.Manifest with { Prerequisites = [demo.Manifest.Id] }).Validate());
+        Expect<InvalidDataException>(() => (demo.Manifest with { Prerequisites = ["dep-a", "dep-a"] }).Validate());
+        Expect<InvalidDataException>(() => (demo.Manifest with { Prerequisites = ["../bad"] }).Validate());
+        (demo.Manifest with { Prerequisites = ["dep-a", "dep-b"] }).Validate();
+
+        MarketplaceEntry Entry(string id, string[]? prereqs = null) => new(
+            id, id, "Desc", "Author", "1.0.0", "plugin", "0BSD",
+            $"packages/{id}/1.0.0/pack.json", new string('a', 64), ["test"], Prerequisites: prereqs);
+        var a = Entry("core-a");
+        var b = Entry("core-b");
+        var c = Entry("mid-c", ["core-b"]);
+        var d = Entry("top-d", ["core-a", "mid-c"]);
+        var catalog = new MarketplaceCatalog(1, [a, b, c, d]);
+        catalog.Validate();
+        var order = MarketplaceCatalog.ResolveInstallOrder(catalog.Entries, d).Select(e => e.Id).ToArray();
+        Equal(true, order.SequenceEqual(["core-a", "core-b", "mid-c", "top-d"]));
+
+        var cycA = Entry("cyc-a", ["cyc-b"]);
+        var cycB = Entry("cyc-b", ["cyc-a"]);
+        Expect<InvalidDataException>(() => MarketplaceCatalog.ResolveInstallOrder([cycA, cycB], cycA));
+        Expect<InvalidDataException>(() => MarketplaceCatalog.ResolveInstallOrder([d], d));
+        Expect<InvalidDataException>(() => new MarketplaceCatalog(1, [Entry("self", ["self"])]).Validate());
+        Expect<InvalidDataException>(() => new MarketplaceCatalog(1, [Entry("dup", ["core-a", "core-a"])]).Validate());
+        Expect<InvalidDataException>(() => new MarketplaceCatalog(1, [new("theme-x", "Theme", "Desc", "Author", "1.0.0", "theme", "0BSD",
+            "packages/theme-x/1.0.0/pack.json", new string('b', 64), [], Prerequisites: ["core-a"])]).Validate());
     }
 
     private static void Equal<T>(T expected, T actual) { if (!EqualityComparer<T>.Default.Equals(expected, actual)) throw new Exception($"Expected {expected}; got {actual}."); }

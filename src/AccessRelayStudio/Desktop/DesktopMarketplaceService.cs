@@ -10,6 +10,8 @@ internal interface IMarketplaceInstallation
 {
     bool HasMarketplacePack(string id, string version, string hash);
     GamePackDefinition? InstalledMarketplacePack(string id);
+    Task UninstallMarketplacePackAsync(GamePackDefinition pack, InstalledGamePlugins plugins, Action? requireIdle,
+        CancellationToken cancellation);
     Task ImportMarketplacePackAsync(string path, MarketplaceEntry entry, InstalledGamePlugins plugins, Action? requireIdle,
         CancellationToken cancellation);
     Task RefreshInstalledPacksAsync(InstalledGamePlugins plugins, Action? requireIdle, CancellationToken cancellation,
@@ -65,6 +67,7 @@ internal sealed class DesktopMarketplaceService(IMarketplaceInstallation control
                     ? $"{entry.Id}/{installedPack?.Manifest.Version ?? entry.Version}" : null;
             return new { entry.Id, entry.Name, entry.Description, entry.Author, entry.Version,
                 entry.Kind, entry.GameId, entry.GameName, entry.License, entry.Tags, entry.NativeCode, entry.ManifestSha256,
+                prerequisites = entry.Prerequisites ?? [],
                 installed, installedVersion = installedPack?.Manifest.Version, updateAvailable,
                 coverUrl = coverKey is null ? null : "https://media.accessrelay.test/marketplace/cover/" + coverKey,
                 suppliesAudio = visionPlugins.AudioSources.Any(source => source.Id == entry.Id),
@@ -113,7 +116,7 @@ internal sealed class DesktopMarketplaceService(IMarketplaceInstallation control
             await RefreshAsync(checkInstalled: true);
             return GetState();
         }
-        if (action != "install") throw new InvalidDataException("Unknown marketplace action.");
+        if (action is not ("install" or "uninstall")) throw new InvalidDataException("Unknown marketplace action.");
 
         // A check can only discover updates. Installing always requires a separate, explicit selection.
         Task? pendingRefresh;
@@ -134,12 +137,42 @@ internal sealed class DesktopMarketplaceService(IMarketplaceInstallation control
         }
         try
         {
-            var client = new MarketplaceClient(_http);
             string id = args.Text("id"), version = args.Text("version");
+            if (action == "uninstall")
+            {
+                var pack = controller.InstalledMarketplacePack(id);
+                if (pack is null || (version.Length > 0 && pack.Manifest.Version != version))
+                    throw new InvalidOperationException("The installed add-on changed. Refresh Add-ons and try again.");
+                requirePluginIdle?.Invoke();
+                await controller.UninstallMarketplacePackAsync(pack, visionPlugins, requirePluginIdle, _stop.Token);
+                return GetState();
+            }
+            var client = new MarketplaceClient(_http);
             var entry = _catalog?.Entries.FirstOrDefault(item => item.Id == id && item.Version == version)
                 ?? throw new InvalidOperationException("Refresh the marketplace and choose a listed package.");
             if (!string.Equals(args.Text("manifestSha256"), entry.ManifestSha256, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidOperationException("The listing changed. Review the add-on and select it again.");
+            var plan = MarketplaceCatalog.ResolveInstallOrder(_catalog!.Entries, entry);
+            var missing = plan.Where(item => item.Id != entry.Id && controller.InstalledMarketplacePack(item.Id) is null).ToArray();
+            if (missing.Length > 0)
+            {
+                var approved = new List<(string Id, string Version, string Sha)>();
+                if (args.TryGetProperty("prerequisites", out var approvedProp) && approvedProp.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (var item in approvedProp.EnumerateArray())
+                        approved.Add((item.Text("id"), item.Text("version"), item.Text("manifestSha256")));
+                }
+                bool allApproved = missing.All(req => approved.Any(a =>
+                    a.Id == req.Id && a.Version == req.Version &&
+                    string.Equals(a.Sha, req.ManifestSha256, StringComparison.OrdinalIgnoreCase)));
+                if (!allApproved)
+                    throw new InvalidOperationException($"Review and confirm required add-ons before installing: {string.Join(", ", missing.Select(m => m.Name))}.");
+                foreach (var req in missing)
+                {
+                    if (controller.InstalledMarketplacePack(req.Id) is null)
+                        await InstallEntryAsync(client, req, _stop.Token);
+                }
+            }
             var installed = controller.InstalledMarketplacePack(entry.Id);
             if (installed is not null && !IsUpdate(entry, installed)
                 && !controller.HasMarketplacePack(entry.Id, entry.Version, entry.ManifestSha256))

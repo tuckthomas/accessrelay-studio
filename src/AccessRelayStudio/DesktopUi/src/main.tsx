@@ -3,6 +3,7 @@ import ReactDOM from 'react-dom/client';
 import { App } from './App';
 import { workspaceModule } from './WorkspaceModule';
 import { followOtherWindows, initializeTheme } from './theme';
+import { installButtonSounds } from './buttonSounds';
 import './styles.css';
 
 // A file dropped outside a drop area does nothing, instead of opening in place of Studio.
@@ -10,6 +11,7 @@ for (const type of ['dragover', 'drop'] as const) window.addEventListener(type, 
   if (event.defaultPrevented || !event.dataTransfer?.types.includes('Files')) return;
   event.preventDefault(); event.dataTransfer.dropEffect = 'none';
 });
+installButtonSounds();
 initializeTheme();
 followOtherWindows();
 const surfaceParam = new URLSearchParams(location.search).get('surface');

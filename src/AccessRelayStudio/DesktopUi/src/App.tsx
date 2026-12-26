@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { desktop, isDesignPreview } from './api';
 import type { StudioState, StudioStatus } from './api';
 import { Button, DiscardDialog, Icon, Modal, NavItem, Notice, hasUnsavedChanges, subscribeUnsavedChanges } from './ui';
+import { useAppSounds } from './buttonSounds';
 import { DashboardPage } from './pages/DashboardPage';
 import { VisionPage as GameplayPage } from './pages/VisionPage';
 import type { GameAddonDescriptor } from './pages/GameAddonPage';
@@ -59,6 +60,8 @@ function TraceCommit() {
 }
 
 export function App() {
+  const { muted, toggleSounds } = useAppSounds();
+  const soundLabel = muted ? 'Unmute app sounds' : 'Mute app sounds';
   const [navigationRequest, setNavigationRequest] = useState(0);
   const [settingsTab, setSettingsTab] = useState<import('./pages/SettingsPage').SettingsTab>('general');
   const [collapsedNav, setCollapsedNav] = useState(() =>
@@ -465,6 +468,10 @@ export function App() {
           >
             <Icon name={launchingPlayer ? 'loader' : 'player'} size={18} className={launchingPlayer ? 'spin' : ''} />
           </Button>
+          <Button variant="ghost" className="icon-button sound-toggle"
+            onClick={toggleSounds} aria-label={soundLabel} title={soundLabel}>
+            <Icon name={muted ? 'muted' : 'volume'} size={18} />
+          </Button>
           <NotificationCenter notifications={notifications} openSettings={() => { setSettingsTab('general'); navigate('settings'); }} />
           <Button variant="ghost" className="icon-button theme-toggle"
             onClick={() => saveTheme(theme === 'light' ? 'dark' : 'light')}
@@ -502,6 +509,7 @@ export function App() {
         {page === 'voice' && <VoicePage state={state.voice || {}} status={voiceStatus} command={voiceCommand} openModels={openModels} openSpeechModels={openSpeechModels} openTranscriptionModels={openTranscriptionModels} />}
         {page === 'library' && <LibraryPage key={String(account?.signedIn)} command={visionCommand} pcCommand={pcLibraryCommand} openCapture={() => navigate('vision')} />}
         {page === 'plugins' && <PluginsPage
+          uninstall={(id, version) => marketplaceCommand('uninstall', { id, version })}
           marketplace={state.marketplace || {}}
           themes={themes}
           installedPlugins={state.vision?.plugins || []}

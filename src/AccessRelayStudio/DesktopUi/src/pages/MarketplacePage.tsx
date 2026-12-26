@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { getGameMeta } from '../games';
 import {
-  Badge, Button, Card, Checkbox, EmptyState, Field, Icon, Input, MarketplaceCard, MarketplaceDetails, Notice, SectionHeader, Select, SelectOption,
+  Badge, Button, Card, Checkbox, EmptyState, Field, Icon, Input, MarketplaceCard, MarketplaceDetails, Modal, Notice, SectionHeader, Select, SelectOption,
 } from '../ui';
 import { ThemePicture, UseThemeButton } from '../components/ThemePicture';
 import type { InstalledTheme } from '../theme';
@@ -27,6 +27,7 @@ type Entry = {
   nativeCode?: boolean;
   localOnly?: boolean;
   suppliesAudio?: boolean;
+  prerequisites?: string[];
 };
 
 const filterKinds: Record<Entry['kind'], string> = {
@@ -41,6 +42,28 @@ const modelKinds: Record<ModelGroup, string> = { voice: 'voice-models', speech: 
 
 const offerKey = (entry: Entry) => [entry.id, entry.version, entry.manifestSha256].join('@');
 const selection = ({ id, version, manifestSha256 }: Entry) => ({ id, version, manifestSha256 });
+
+function resolveMissingPrerequisites(target: Entry, allEntries: Entry[]): Entry[] {
+  const byId = new Map(allEntries.map(item => [item.id, item]));
+  const result: Entry[] = [];
+  const visiting = new Set<string>();
+  const visited = new Set<string>();
+  function visit(current: Entry) {
+    if (visited.has(current.id) || visiting.has(current.id)) return;
+    visiting.add(current.id);
+    for (const reqId of current.prerequisites ?? []) {
+      const req = byId.get(reqId);
+      if (req && !req.installed) {
+        visit(req);
+        if (!result.some(item => item.id === req.id)) result.push(req);
+      }
+    }
+    visiting.delete(current.id);
+    visited.add(current.id);
+  }
+  visit(target);
+  return result;
+}
 
 export function MarketplacePage({
   state,
@@ -68,6 +91,7 @@ export function MarketplacePage({
   openWorkspace?: (sidebarPageId: string) => void;
 }) {
   const [catalog, setCatalog] = useState(state);
+  const [showInstalled, setShowInstalled] = useState(true);
   const [query, setQuery] = useState('');
   const [kind, setKind] = useState<string>(initialCategory);
   const [modelMatches, setModelMatches] = useState(0);
@@ -78,6 +102,7 @@ export function MarketplacePage({
   const requested = useRef(false);
   const [selected, setSelected] = useState<string[]>([]);
   const [progress, setProgress] = useState('');
+  const [pendingInstall, setPendingInstall] = useState<{ entry: Entry; missing: Entry[] } | null>(null);
   const updates = (catalog?.entries ?? []).filter((entry: Entry) => entry.installed && entry.updateAvailable) as Entry[];
   const singleUpdate = updates.length === 1 ? updates[0] : null;
   const chosen = updates.filter(entry => selected.includes(offerKey(entry)));
@@ -123,11 +148,18 @@ export function MarketplacePage({
       if (result?.entries) setCatalog(result);
       if (action === 'install') {
         const entry = result?.entries?.find((item: Entry) => item.id === args.id);
-        setMessage(updates.some(item => item.id === args.id) ? 'Updated ' + (entry?.name ?? args.id) + '.' : entry?.kind === 'training-plugin'
-          ? 'Add-on installed. Open it from Add-ons or the game card below.'
-          : entry?.suppliesAudio ? 'Installed. Create a voice on the Voice page to use it.'
-          : entry?.kind === 'theme' ? 'Theme installed. Choose Use theme to switch to it.'
-          : 'Package installed. Open Controller → Add-ons or the Add-ons page to use it.');
+        const prereqNames = Array.isArray(args.prerequisites) && args.prerequisites.length
+          ? args.prerequisites.map((req: { id: string }) => result?.entries?.find((item: Entry) => item.id === req.id)?.name ?? req.id)
+          : [];
+        if (prereqNames.length) {
+          setMessage('Installed ' + [...prereqNames, entry?.name ?? args.id].join(', ') + '. Open Controller → Add-ons or the Add-ons page to use it.');
+        } else {
+          setMessage(updates.some(item => item.id === args.id) ? 'Updated ' + (entry?.name ?? args.id) + '.' : entry?.kind === 'training-plugin'
+            ? 'Add-on installed. Open it from Add-ons or the game card below.'
+            : entry?.suppliesAudio ? 'Installed. Create a voice on the Voice page to use it.'
+            : entry?.kind === 'theme' ? 'Theme installed. Choose Use theme to switch to it.'
+            : 'Package installed. Open Controller → Add-ons or the Add-ons page to use it.');
+        }
       }
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : String(reason));
@@ -169,7 +201,8 @@ export function MarketplacePage({
 
   const entryGameKey = (entry: Entry) => entry.gameName || entry.gameId || '';
   const entries = allEntries.filter(entry =>
-    (kind === 'all' || entry.kind === kind)
+    (showInstalled || !entry.installed)
+    && (kind === 'all' || entry.kind === kind)
     && (game === 'all' || entryGameKey(entry) === game)
     && [entry.name, entry.description, entry.author, entry.gameId ?? '', entry.gameName ?? '', ...entry.tags]
       .join(' ')
@@ -206,7 +239,7 @@ export function MarketplacePage({
   const availableGames = (() => {
     const seen = new Map<string, string>();
     for (const entry of allEntries) {
-      if (!entry.gameId) continue;
+      if (!entry.gameId || (!showInstalled && entry.installed)) continue;
       const key = entryGameKey(entry);
       if (!seen.has(key)) {
         seen.set(key, entry.gameName || getGameMeta(entry.gameId, installedPlugins.find(plugin => plugin.id === entry.gameId)?.name).title);
@@ -236,7 +269,7 @@ export function MarketplacePage({
     />
 
     {catalog?.retryPending && <Notice tone="warning">Studio will check again when it’s idle. You can also choose Refresh.</Notice>}
-    {singleUpdate && <Card title={singleUpdate.name + ' update'} description={'Installed ' + singleUpdate.installedVersion + ' · Available ' + singleUpdate.version}>
+    {showInstalled && singleUpdate && <Card title={singleUpdate.name + ' update'} description={'Installed ' + singleUpdate.installedVersion + ' · Available ' + singleUpdate.version}>
       <div className="stack">
         <p>{singleUpdate.description}</p>
         {singleUpdate.nativeCode && <p className="subtle">This add-on runs with your Windows permissions.</p>}
@@ -249,7 +282,7 @@ export function MarketplacePage({
         </div>
       </div>
     </Card>}
-    {updates.length > 1 && <Card title="Available updates" description="Choose the add-ons to update. The others will stay on their current versions.">
+    {showInstalled && updates.length > 1 && <Card title="Available updates" description="Choose the add-ons to update. The others will stay on their current versions.">
       <div className="stack">
         <label className="check-row">
           <Checkbox checked={chosen.length === updates.length} disabled={!!busy}
@@ -273,6 +306,14 @@ export function MarketplacePage({
     </Card>}
     {progress && <Notice>{progress}</Notice>}
 
+    {!modelGroup && <label className="check-row">
+      <Checkbox checked={showInstalled} onChange={event => {
+        const checked = event.target.checked;
+        setShowInstalled(checked);
+        if (!checked && !allEntries.some(entry => !entry.installed && entryGameKey(entry) === game)) setGame('all');
+      }} />
+      Show Installed Addons
+    </label>}
     <div className={'marketplace-filters' + (modelGroup ? ' without-game' : '')}>
       <Field label="Search">
         <Input type="search" placeholder="Search Marketplace" value={query} onChange={event => setQuery(event.target.value)} />
@@ -316,13 +357,26 @@ export function MarketplacePage({
               const interactivePluginId = resolvePluginId(group.entries, group.gameId);
               const canOpen = Boolean(interactivePluginId && openGameAddon);
 
-              const item = (entry: Entry) => ({
-                description: entry.description,
-                meta: [!entry.localOnly && entry.author, version(entry)].filter(Boolean).join(' · '),
-                source: entry.localOnly ? undefined : { open: () => openSource(entry) },
-              });
+              const prerequisiteNote = (entry: Entry) => {
+                if (!entry.prerequisites?.length) return '';
+                const names = entry.prerequisites.map(reqId => allEntries.find(item => item.id === reqId)?.name ?? reqId);
+                return 'Requires: ' + names.join(', ');
+              };
+              const beginInstall = (entry: Entry) => {
+                const missing = resolveMissingPrerequisites(entry, allEntries);
+                if (missing.length) setPendingInstall({ entry, missing });
+                else void run('install', selection(entry));
+              };
+              const item = (entry: Entry) => {
+                const requires = prerequisiteNote(entry);
+                return {
+                  description: requires ? entry.description + ' ' + requires + '.' : entry.description,
+                  meta: [!entry.localOnly && entry.author, version(entry)].filter(Boolean).join(' · '),
+                  source: entry.localOnly ? undefined : { open: () => openSource(entry) },
+                };
+              };
               const install = (entry: Entry) => <Button variant="primary" disabled={!!busy} busy={busy === entry.id}
-                onClick={() => void run('install', selection(entry))}><Icon name="download" size={17} />Install</Button>;
+                onClick={() => beginInstall(entry)}><Icon name="download" size={17} />Install</Button>;
               const actions = <>
                 {canOpen && <Button variant="primary" disabled={!!busy && busy !== 'refresh'} busy={busy === `open:${group.gameId}`}
                   aria-label={`Open ${meta.title}`}
@@ -349,15 +403,22 @@ export function MarketplacePage({
             <div className="marketplace-grid">
               {generalEntries.map(entry => {
                 const workspace = entry.installed ? workspaceDescriptors.find(w => w.packageId === entry.id || w.id === entry.id) : undefined;
+                const reqText = entry.prerequisites?.length
+                  ? ' Requires: ' + entry.prerequisites.map(reqId => allEntries.find(item => item.id === reqId)?.name ?? reqId).join(', ') + '.'
+                  : '';
                 return <MarketplaceCard key={entry.id + entry.version} title={entry.name} badge={badge([entry])}
                   icon={entry.kind === 'script' ? 'code' : entry.kind === 'training-plugin' ? 'book' : entry.kind === 'plugin' && entry.nativeCode ? 'plugins' : 'gamepad'}
-                  description={entry.description} meta={[entry.author, version(entry)].filter(Boolean).join(' · ')}
+                  description={entry.description + reqText} meta={[entry.author, version(entry)].filter(Boolean).join(' · ')}
                   source={{ open: () => openSource(entry) }}
                   actions={workspace && openWorkspace
                     ? <Button variant="primary" aria-label={`Open ${workspace.sidebarPage.label}`} onClick={() => openWorkspace(workspace.sidebarPage.id)}>
                       <Icon name={workspace.sidebarPage.icon || 'code'} size={17} />Open</Button>
                     : !entry.installed && <Button variant="primary" disabled={!!busy} busy={busy === entry.id}
-                      onClick={() => void run('install', selection(entry))}><Icon name="download" size={17} />Install</Button>} />;
+                      onClick={() => {
+                        const missing = resolveMissingPrerequisites(entry, allEntries);
+                        if (missing.length) setPendingInstall({ entry, missing });
+                        else void run('install', selection(entry));
+                      }}><Icon name="download" size={17} />Install</Button>} />;
               })}
             </div>
           </section>
@@ -385,12 +446,33 @@ export function MarketplacePage({
       <EmptyState
         headingLevel={2}
         icon="store"
-        title={query || kind !== 'all' || game !== 'all' ? 'No matching add-ons' : 'No add-ons available'}
-        description={query || kind !== 'all' || game !== 'all' ? 'Change the search or filters.' : 'Use the community repository to contribute a package.'}
+        title={!showInstalled || query || kind !== 'all' || game !== 'all' ? 'No matching add-ons' : 'No add-ons available'}
+        description={!showInstalled || query || kind !== 'all' || game !== 'all' ? 'Change the search or filters.' : 'Use the community repository to contribute a package.'}
       />
     )}
 
     {showModels && <ModelsPanel command={modelCommand} openVoice={openVoice} query={query} group={modelGroup}
       onMatches={setModelMatches} openAll={group => { setKind(modelKinds[group]); setQuery(''); }} />}
+
+    <Modal open={pendingInstall !== null} onClose={() => setPendingInstall(null)}
+      title={pendingInstall ? 'Install ' + pendingInstall.entry.name + ' and required add-ons?' : ''}
+      description={pendingInstall ? 'Agreeing to install ' + pendingInstall.entry.name + ' will also install these required add-ons first:' : ''}
+      footer={<>
+        <Button onClick={() => setPendingInstall(null)}>Cancel</Button>
+        <Button variant="primary" onClick={() => {
+          if (!pendingInstall) return;
+          const { entry, missing } = pendingInstall;
+          setPendingInstall(null);
+          void run('install', { ...selection(entry), prerequisites: missing.map(selection) });
+        }}><Icon name="download" size={16} />Install all</Button>
+      </>}>
+      {pendingInstall && <div className="stack">
+        <ul>
+          {pendingInstall.missing.map(req => <li key={req.id}>{req.name} <span className="subtle">v{req.version}</span></li>)}
+        </ul>
+        {[...pendingInstall.missing, pendingInstall.entry].some(item => item.nativeCode) &&
+          <p className="subtle">Native add-ons run with your Windows permissions. Review their source before installing.</p>}
+      </div>}
+    </Modal>
   </div>;
 }
