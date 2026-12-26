@@ -258,7 +258,7 @@ internal sealed class VisionAutopilot
                 }
             }
         }
-        else if (!_virtualTriggerActive && !shotInFlight && now - run.Started > frequency * 5)
+        else if (!_virtualTriggerActive && !shotInFlight && now - run.Started > frequency * 20)
         {
             Stop("Autopilot timed out waiting for player poses.");
         }

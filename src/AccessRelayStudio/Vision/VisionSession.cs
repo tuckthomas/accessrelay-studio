@@ -538,7 +538,9 @@ internal sealed class VisionSession : IDisposable
                         if (poses?.Failed == true && _runtime.Movement.Current != null)
                             _runtime.ConfigureMovement(null);
                         if (poses?.Failed == true && autopilot != null)
-                            _runtime.StopAutopilot("Pose model failed. Autopilot stopped.");
+                            _runtime.StopAutopilot(string.IsNullOrWhiteSpace(poses.FailureReason)
+                                ? "Pose model failed. Autopilot stopped."
+                                : $"Pose model failed: {poses.FailureReason} Autopilot stopped.");
                         bool wideScan = poses?.WideScan == true;
                         var overlayPose = poses?.TakeOverlay();
                         VisionSceneView? newScene = null;

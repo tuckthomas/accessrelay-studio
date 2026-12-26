@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using AccessRelayStudio.Core;
 using Microsoft.ML.OnnxRuntime;
@@ -8,7 +9,7 @@ namespace AccessRelayStudio.Vision;
 /// <summary>Explicit CPU/CUDA session with reusable host tensors or experimental
 /// device-bound RGB history. Producer allocations outlive the native session.</summary>
 /// <remarks>Load, PushFrame and Dispose run on the vision worker. RequestStop may be called from another thread.</remarks>
-internal sealed class VisionModel : IDisposable
+internal sealed partial class VisionModel : IDisposable
 {
     private readonly InferenceSession _session;
     private readonly RunOptions _runOptions;
@@ -159,22 +160,32 @@ internal sealed class VisionModel : IDisposable
 
     private static readonly object CudaPathGate = new();
     private static bool _localCudaPrepared;
+    [LibraryImport("kernel32.dll", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
+    private static partial nint AddDllDirectory(string newDirectory);
+
+    internal static void RegisterCudaDllDirectories(string root)
+    {
+        if (!Directory.Exists(root)) return;
+        // App-local optional NVIDIA redistributables. Register via AddDllDirectory so Windows
+        // still finds cuBLAS/cuDNN after GStreamerNative calls SetDefaultDllDirectories
+        // (LOAD_LIBRARY_SEARCH_DEFAULT_DIRS), and prepend PATH for child processes / legacy lookups.
+        string[] directories = Directory.EnumerateFiles(root, "*.dll", SearchOption.AllDirectories)
+            .Select(Path.GetDirectoryName).OfType<string>().Select(Path.GetFullPath)
+            .Distinct(StringComparer.OrdinalIgnoreCase).Take(64).ToArray();
+        if (directories.Length == 0) return;
+        if (OperatingSystem.IsWindows())
+            foreach (string dir in directories)
+                _ = AddDllDirectory(dir);
+        Environment.SetEnvironmentVariable("PATH", string.Join(Path.PathSeparator, directories) +
+            Path.PathSeparator + Environment.GetEnvironmentVariable("PATH"), EnvironmentVariableTarget.Process);
+    }
+
     internal static void PrepareLocalCudaRuntime()
     {
         lock (CudaPathGate)
         {
             if (_localCudaPrepared) return;
-            string root = Path.Combine(AppContext.BaseDirectory, "CudaRuntime");
-            if (Directory.Exists(root))
-            {
-                // App-local optional NVIDIA redistributables. Only this process and its children
-                // receive the path; no system PATH, driver or Python environment is changed.
-                string[] directories = Directory.EnumerateFiles(root, "*.dll", SearchOption.AllDirectories)
-                    .Select(Path.GetDirectoryName).OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase).Take(64).ToArray();
-                if (directories.Length != 0)
-                    Environment.SetEnvironmentVariable("PATH", string.Join(Path.PathSeparator, directories) +
-                        Path.PathSeparator + Environment.GetEnvironmentVariable("PATH"), EnvironmentVariableTarget.Process);
-            }
+            RegisterCudaDllDirectories(Path.Combine(AppContext.BaseDirectory, "CudaRuntime"));
             _localCudaPrepared = true;
         }
     }

@@ -4,7 +4,9 @@ import { Button, Field, RangeHandle, Slider, StatusText } from '../../ui';
 
 const seconds = (ms: number) => (ms / 1000).toFixed(3);
 
-export function VoiceWaveform({ bins, durationMs, startMs, endMs, positionMs, disabled, onChange }: {
+export function VoiceWaveform({ bins, durationMs, startMs, endMs, positionMs, disabled, onChange, minimumMs = 1000, label = 'Reference' }: {
+  minimumMs?: number;
+  label?: string;
   bins: { minimum: number; maximum: number }[];
   durationMs: number;
   startMs: number;
@@ -39,7 +41,7 @@ export function VoiceWaveform({ bins, durationMs, startMs, endMs, positionMs, di
 
   function move(which: 'start' | 'end', value: number) {
     value = Math.round(Math.max(0, Math.min(durationMs, value)));
-    onChange(which === 'start' ? { startMs: Math.min(value, endMs - 1000), endMs } : { startMs, endMs: Math.max(startMs + 1000, value) });
+    onChange(which === 'start' ? { startMs: Math.min(value, endMs - minimumMs), endMs } : { startMs, endMs: Math.max(startMs + minimumMs, value) });
   }
   function key(event: KeyboardEvent<HTMLButtonElement>, which: 'start' | 'end') {
     if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
@@ -62,7 +64,7 @@ export function VoiceWaveform({ bins, durationMs, startMs, endMs, positionMs, di
       </Button>
     </div>
     <div className="voice-wave-surface" ref={surface}>
-      <svg viewBox="0 0 1000 140" preserveAspectRatio="none" role="img" aria-label="Reference audio waveform">
+      <svg viewBox="0 0 1000 140" preserveAspectRatio="none" role="img" aria-label={label + ' audio waveform'}>
         <line x1="0" x2="1000" y1="70" y2="70" stroke="var(--line)" />
         {bars.map((bar, index) => <line key={index} x1={bar.x} x2={bar.x} y1={bar.top} y2={Math.max(bar.top + 1, bar.bottom)} stroke="var(--accent)" strokeWidth="1.5" />)}
       </svg>
@@ -95,7 +97,7 @@ export function VoiceWaveform({ bins, durationMs, startMs, endMs, positionMs, di
         <RangeHandle
           key={which}
           className={'voice-wave-handle voice-wave-' + which}
-          label={'Reference selection ' + which}
+          label={label + ' selection ' + which}
           min={0}
           max={durationMs / 1000}
           value={(which === 'start' ? startMs : endMs) / 1000}

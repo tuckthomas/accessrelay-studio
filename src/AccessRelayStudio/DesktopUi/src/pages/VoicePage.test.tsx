@@ -22,6 +22,22 @@ function fixture(overrides: any = {}) {
 }
 
 describe('voice workflows', () => {
+  it('plays the built-in quack and previews and saves a subsecond clip', () => {
+    const command = vi.fn().mockResolvedValue(null);
+    const soundboard = { sounds: [{ id: 'duck', name: 'Duck Quack', durationMs: 460, builtIn: true, binding: 'Controller X' }],
+      bindings: ['Controller X'], enabled: false, destination: 'headphones',
+      clip: { name: 'Chirp', durationMs: 480, waveform: [{ minimum: -.5, maximum: .5 }] } };
+    render(<VoicePage state={fixture({ soundboard })} status={null} command={command} />);
+    fireEvent.click(screen.getByRole('tab', { name: 'Soundboard' }));
+    expect(screen.queryByTitle('Delete sound')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Play Duck Quack' }));
+    return waitFor(() => expect(command).toHaveBeenCalledWith('soundPlay', { id: 'duck' })).then(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Preview' }));
+      await waitFor(() => expect(command).toHaveBeenCalledWith('soundPreview', { startMs: 0, endMs: 480 }));
+      fireEvent.click(screen.getByRole('button', { name: 'Save sound' }));
+      await waitFor(() => expect(command).toHaveBeenCalledWith('soundSave', { startMs: 0, endMs: 480, name: 'Chirp' }));
+    });
+  });
   it('does not start microphone capture or output merely by opening the page', () => {
     const command = vi.fn().mockResolvedValue(null);
     render(<VoicePage state={fixture()} status={null} command={command} />);

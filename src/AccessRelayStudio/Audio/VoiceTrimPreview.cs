@@ -226,11 +226,11 @@ public sealed partial class VoiceProfiles
     internal static Task<float[]> ReadPreviewAsync(string path, TimeSpan start, TimeSpan end, CancellationToken cancellation) =>
         Task.Run(() => ReadSelection(path, start, end, ReferenceSampleRate, cancellation), cancellation);
 
-    internal static float[] ReadSelection(string path, TimeSpan start, TimeSpan end, int sampleRate, CancellationToken cancellation) =>
+    internal static float[] ReadSelection(string path, TimeSpan start, TimeSpan end, int sampleRate, CancellationToken cancellation, bool soundboard = false) =>
         ReadClip(ResolveSource(path), input =>
         {
             var duration = end - start;
-            if (start < TimeSpan.Zero || duration < TimeSpan.FromSeconds(1) || duration > TimeSpan.FromSeconds(MaxAuditionSeconds))
+            if (start < TimeSpan.Zero || duration < TimeSpan.FromMilliseconds(soundboard ? 100 : 1000) || duration > TimeSpan.FromSeconds(MaxAuditionSeconds))
                 throw new InvalidDataException("Select between one second and five minutes of audio.");
 
             if (start > TimeSpan.Zero)

@@ -167,6 +167,7 @@ internal sealed partial class DesktopVoiceService
 
     private async void RunSpeech(Func<CancellationToken, Task> work)
     {
+        StopBoard();
         if (SpeechActive) throw new InvalidOperationException("Wait for the current message to finish, or stop it.");
         using var stop = new CancellationTokenSource();
         _speechStop = stop; _speechError = null; _speechStage = "loading";

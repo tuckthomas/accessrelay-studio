@@ -9,6 +9,7 @@ import {
 } from '../ui';
 import { VoiceLibraryTab } from './voice/VoiceLibraryTab';
 import { SpeechTab, emptySpeech } from './voice/SpeechTab';
+import { SoundboardTab } from './voice/SoundboardTab';
 import { VoiceWordsModal } from './voice/VoiceWordsModal';
 import { VoiceClipModal } from './voice/VoiceClipModal';
 import { clipAdvice } from './voice/clipLength';
@@ -137,6 +138,7 @@ export function VoicePage({ state = {}, status: liveStatus, command, openModels,
       items={[
         { id: 'live', label: 'Live voice' },
         { id: 'speech', label: 'Text to speech' },
+        { id: 'soundboard', label: 'Soundboard' },
         { id: 'library', label: 'Your voices', count: profiles.length },
         { id: 'commands', label: 'Voice commands' },
       ]}
@@ -152,6 +154,8 @@ export function VoicePage({ state = {}, status: liveStatus, command, openModels,
     {tab !== 'commands' && <TrainingNotice job={training} onCancel={() => void run('trainCancel')} onDismiss={() => void run('trainDismiss')} />}
 
     {tab === 'commands' && <VoiceCommands state={state} status={status} command={command} />}
+    {tab === 'soundboard' && <SoundboardTab board={state.soundboard} status={status.soundboard}
+      run={run} command={command} blocked={blocked} />}
 
     {tab === 'live' && <>
       <div className="voice-workbench">

@@ -122,7 +122,7 @@ internal sealed partial class DesktopVoiceService : IDesktopModule
             waveform = _waveform?.Bins.Select(bin => new { bin.Minimum, bin.Maximum })
         },
         dataset = DatasetState(), training = TrainingState(), speech = SpeechState(),
-        audioSources = SourceState(),
+        audioSources = SourceState(), soundboard = BoardState(),
         status = GetStatus()
     };
     }
@@ -149,6 +149,7 @@ internal sealed partial class DesktopVoiceService : IDesktopModule
             clipPositionMs = (_clipPreview?.Position.TotalMilliseconds ?? 0) + _previewOffsetMs,
             clipError = _clipPreview?.ErrorMessage,
             training = TrainingStatus(), speech = SpeechStatus(),
+            soundboard = new { playing = _boardPlaying, error = _boardError },
             playingSpeaker = _datasetPreview?.IsPlaying == true ? _playingSpeaker : null,
             datasetPiece = _datasetPreview?.IsPlaying == true ? _datasetPiece : null, datasetError = _datasetPreview?.ErrorMessage
         };
@@ -160,6 +161,7 @@ internal sealed partial class DesktopVoiceService : IDesktopModule
         try
         {
             if (action != "stop") Prepare();
+            if (action.StartsWith("sound", StringComparison.Ordinal)) return await BoardAsync(action, args);
             switch (action)
             {
                 case "prepare": Prepare(); return null;
@@ -255,7 +257,7 @@ internal sealed partial class DesktopVoiceService : IDesktopModule
                     finally { _commandLearning = null; _commandSession = null; }
                 }
                 case "stop":
-                    StopCommands(); StopSpeech();
+                    StopCommands(); StopSpeech(); EnableBoard(false); StopBoard();
                     _operation?.Cancel(); _clipPreview?.Pause(); _datasetPreview?.Pause(); _session.Stop();
                     _message = "Voice processing stopped."; return null;
                 case "cancel":
@@ -423,7 +425,7 @@ internal sealed partial class DesktopVoiceService : IDesktopModule
             throw new InvalidDataException("Choose headphones or speakers first.");
         _clipPreview?.Pause();
         // Typed speech uses the same Xbox chat, virtual microphone and graphics card.
-        StopSpeech();
+        StopSpeech(); StopBoard();
         if (model.UsesReference && !SpeechActive) UnloadSpeech();
         await RunAsync("start", model.UsesReference ? "Loading the reference model and voice profile…" : "Starting the voice route…", async token =>
         {
@@ -558,7 +560,7 @@ internal sealed partial class DesktopVoiceService : IDesktopModule
         ObjectDisposedException.ThrowIf(_disposed, this);
         if (_operation is not null) throw new InvalidOperationException("Finish or cancel the current voice operation first.");
     }
-    internal bool BusyForUpdates => _operation is not null || _session.Status.IsRunning;
+    internal bool BusyForUpdates => _operation is not null || _session.Status.IsRunning || _boardStop is not null;
     private void RequireStopped()
     {
         RequireIdle();
@@ -654,6 +656,7 @@ internal sealed partial class DesktopVoiceService : IDesktopModule
     {
         if (_disposed) return;
         _disposed = true;
+        EnableBoard(false); StopBoard();
         _trainingStop?.Cancel();
         _speechIdleStop?.Cancel();
         StopSpeech();

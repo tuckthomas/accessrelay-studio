@@ -172,6 +172,7 @@ internal static class CudaPreprocessingProbe
         if (!File.Exists(runtime)) throw new FileNotFoundException("Choose the complete published app containing onnxruntime.dll.", runtime);
         var paths = new List<string> { directory };
         string cuda = Path.Combine(directory, "CudaRuntime");
+        VisionModel.RegisterCudaDllDirectories(cuda);
         if (Directory.Exists(cuda)) paths.AddRange(Directory.EnumerateFiles(cuda, "*.dll", SearchOption.AllDirectories).Select(Path.GetDirectoryName).OfType<string>().Distinct());
         Environment.SetEnvironmentVariable("PATH", string.Join(Path.PathSeparator, paths) + Path.PathSeparator + Environment.GetEnvironmentVariable("PATH"));
         OrtEnv.DisableDllImportResolver = true;

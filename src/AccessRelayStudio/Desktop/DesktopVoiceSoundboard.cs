@@ -1,0 +1,168 @@
+using System.Runtime.InteropServices;
+using System.Text.Json;
+using AccessRelayStudio.Audio;
+using AccessRelayStudio.Core;
+using Microsoft.UI.Dispatching;
+using Microsoft.Windows.Storage.Pickers;
+
+namespace AccessRelayStudio.Desktop;
+
+internal sealed partial class DesktopVoiceService
+{
+    private readonly Soundboard _board = new(DesktopEnvironment.DataDirectory("Soundboard") ??
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PlaySignalStudio", "Soundboard"));
+    private DispatcherQueueTimer? _boardTimer;
+    private CancellationTokenSource? _boardStop;
+    private Task _boardPlayback = Task.CompletedTask;
+    private string _boardRoute = "headphones", _boardError = "";
+    private string? _boardPlaying, _boardSource;
+    private VoiceWaveform? _boardWave;
+    private bool _hasPadBinding;
+
+    private object BoardState()
+    {
+        try
+        {
+            return new
+            {
+                sounds = _board.Sounds.Select(s => new { s.Id, s.Name, s.DurationMs, s.Binding, builtIn = s.Id == Soundboard.Duck }),
+                bindings = Soundboard.Bindings.Keys, destination = _boardRoute, enabled = _boardTimer?.IsRunning == true,
+                clip = _boardWave is null ? null : new { name = Path.GetFileNameWithoutExtension(_boardSource),
+                    durationMs = (int)_boardWave.Duration.TotalMilliseconds, waveform = _boardWave.Bins }
+            };
+        }
+        catch (Exception e) { return new { error = e.Message }; }
+    }
+
+    private async Task<object?> BoardAsync(string action, JsonElement args)
+    {
+        _boardError = "";
+        switch (action)
+        {
+            case "soundStop": StopBoard(); break;
+            case "soundEnable": EnableBoard(args.Flag("enabled")); break;
+            case "soundRoute":
+                StopBoard(); _boardRoute = SpeechDestination(args); break;
+            case "soundBind":
+                _board.Bind(args.Id(), args.Text("binding"));
+                if (_boardTimer?.IsRunning == true) EnableBoard(true);
+                break;
+            case "soundRemove":
+                StopBoard(); _board.Remove(args.Id());
+                if (_boardTimer?.IsRunning == true) EnableBoard(true);
+                break;
+            case "soundPlay": PlayBoard(_board.Find(args.Id())); break;
+            case "soundBrowse":
+                RequireIdle();
+                var picker = new FileOpenPicker(_owner) { SuggestedStartLocation = PickerLocationId.MusicLibrary };
+                foreach (string extension in VoiceProfiles.ClipExtensions) picker.FileTypeFilter.Add(extension);
+                if (await picker.PickSingleFileAsync() is not { } file) break;
+                var wave = await RunAsync("analysis", "Reading audio.", token => VoiceProfiles.ReadWaveformAsync(file.Path, token));
+                if (wave.Duration.TotalMilliseconds is < 100 or > int.MaxValue)
+                    throw new InvalidDataException("Choose at least 0.1 seconds of audio.");
+                _boardSource = file.Path; _boardWave = wave;
+                break;
+            case "soundPreview":
+            case "soundSave":
+                RequireIdle();
+                int start = args.Number("startMs"), end = args.Number("endMs");
+                if (_boardSource is not { } path || _boardWave is null || start < 0 ||
+                    end > _boardWave.Duration.TotalMilliseconds || end - start is < 100 or > 30000)
+                    throw new InvalidDataException("Select 0.1 to 30 seconds.");
+                var samples = await RunAsync("sound", "Preparing clip.", token => Task.Run(() =>
+                    VoiceProfiles.ReadSelection(path, TimeSpan.FromMilliseconds(start), TimeSpan.FromMilliseconds(end),
+                        VoiceSignal.SampleRate, token, soundboard: true), token));
+                if (action == "soundPreview") { PlayBoard(null, samples); break; }
+                _board.Add(ValidName(args.Text("name")), samples);
+                goto case "soundClear";
+            case "soundClear":
+                StopBoard(); _boardSource = null; _boardWave = null; break;
+            default: throw new InvalidDataException("Unknown soundboard action.");
+        }
+        return null;
+    }
+
+    private void StopBoard()
+    {
+        _boardStop?.Cancel();
+        _boardPlaying = null;
+    }
+
+    private void PlayBoard(Soundboard.Sound? sound, float[]? preview = null)
+    {
+        string destination = preview is null ? _boardRoute : "headphones";
+        if (SpeechActive) throw new InvalidOperationException("Stop text to speech before playing a sound.");
+        RequireSpeechRoute(destination);
+        var audio = preview ?? _board.Read(sound!);
+        StopBoard();
+        var stop = _boardStop = new CancellationTokenSource();
+        _boardPlaying = sound?.Name ?? "Preview";
+        _boardError = "";
+        _boardPlayback = SendBoardAsync(_boardPlayback, stop, audio, destination, _outputId);
+    }
+
+    private async Task SendBoardAsync(Task previous, CancellationTokenSource stop, float[] audio, string destination, string? output)
+    {
+        try
+        {
+            await previous;
+            stop.Token.ThrowIfCancellationRequested();
+            await (destination switch
+            {
+                "xbox" => SpeechPlayback.SendToXboxAsync(audio, _xbox, stop.Token),
+                "virtual" => SpeechPlayback.SendToVirtualMicAsync(audio, stop.Token),
+                _ => SpeechPlayback.PlayAsync(audio, output!, stop.Token)
+            });
+        }
+        catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+        catch (Exception e) { if (!stop.IsCancellationRequested) _boardError = e.Message; }
+        finally
+        {
+            if (_boardStop == stop) { _boardStop = null; _boardPlaying = null; }
+            stop.Dispose();
+        }
+    }
+
+    [DllImport("user32.dll")] private static extern short GetAsyncKeyState(int key);
+    [DllImport("xinput1_4.dll")] private static extern uint XInputGetState(uint index, out PadState state);
+    [StructLayout(LayoutKind.Sequential)]
+    private struct PadState
+    {
+        public uint Packet;
+        public ushort Buttons;
+        public byte LeftTrigger, RightTrigger;
+        public short LX, LY, RX, RY;
+    }
+
+    private void EnableBoard(bool enabled)
+    {
+        _boardTimer?.Stop();
+        _board.Reset();
+        if (!enabled || !_board.Sounds.Any(s => s.Binding != "")) return;
+        _hasPadBinding = _board.Sounds.Any(s => Soundboard.Bindings.GetValueOrDefault(s.Binding) < 0);
+        if (_boardTimer is null)
+        {
+            _boardTimer = DispatcherQueue.GetForCurrentThread().CreateTimer();
+            _boardTimer.Interval = TimeSpan.FromMilliseconds(20);
+            _boardTimer.Tick += (_, _) => PollBoard(false);
+        }
+        PollBoard(true);
+        _boardTimer.Start();
+    }
+
+    private void PollBoard(bool prime)
+    {
+        if (_disposed) return;
+        try
+        {
+            int buttons = 0;
+            if (_hasPadBinding)
+                for (uint i = 0; i < 4; i++)
+                    if (XInputGetState(i, out var pad) == 0)
+                        buttons |= (pad.Buttons & 0xf3ff) | (pad.LeftTrigger > 30 ? 1024 : 0) | (pad.RightTrigger > 30 ? 2048 : 0);
+            var sound = _board.Pressed(key => GetAsyncKeyState(key) < 0, buttons);
+            if (!prime && sound is not null && _boardWave is null && _operation is null) PlayBoard(sound);
+        }
+        catch (Exception e) { _boardError = e.Message; }
+    }
+}

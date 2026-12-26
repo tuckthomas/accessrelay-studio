@@ -24,6 +24,7 @@ internal sealed class VisionPoseWorker : IDisposable
     private bool _overlayJob, _allowPostAnchor;
     private (double X, double Y, double Height)? _lastShooter;
     private volatile bool _disabled, _handDisabled;
+    private volatile string? _failureReason;
     // Display and diagnostics only. Take never returns or waits for a scene.
     private readonly object _sceneGate = new();
     private readonly IVisionSceneAnalyzer? _analyzer;
@@ -58,13 +59,17 @@ internal sealed class VisionPoseWorker : IDisposable
             {
                 model?.Dispose();
                 if (!_lifetime.IsCancellationRequested)
-                    Trace.TraceWarning("Optional pose inference unavailable ({0}). Continuing acquisition.", e.GetType().Name);
+                {
+                    _failureReason = e.GetBaseException().Message;
+                    Trace.TraceWarning("Optional pose inference unavailable ({0}: {1}). Continuing acquisition.", e.GetType().Name, _failureReason);
+                }
                 return null;
             }
         });
     }
 
     internal VisionSceneView? Scene => Volatile.Read(ref _scene);
+    internal string? FailureReason => _failureReason;
     internal bool Failed => _disabled || (_loaded.IsCompletedSuccessfully && _loaded.Result is null);
     internal bool Ready => _loaded.IsCompletedSuccessfully && _loaded.Result is not null && !_disabled;
 
@@ -168,6 +173,7 @@ internal sealed class VisionPoseWorker : IDisposable
         }
         catch (Exception e) when (D3D11ClassifiedSurface.Unavailable(e))
         {
+            _failureReason ??= e.GetBaseException().Message;
             _disabled = true;
             Trace.TraceWarning("Pose thumbnail unavailable ({0}). Continuing acquisition.", e.GetType().Name);
         }
@@ -236,6 +242,7 @@ internal sealed class VisionPoseWorker : IDisposable
         }
         catch (Exception e) when (D3D11ClassifiedSurface.Unavailable(e))
         {
+            _failureReason ??= e.GetBaseException().Message;
             _disabled = true;
             Trace.TraceWarning("Pose thumbnail unavailable ({0}). Continuing acquisition.", e.GetType().Name);
         }
@@ -304,8 +311,9 @@ internal sealed class VisionPoseWorker : IDisposable
         catch (Exception) when (stop.IsCancellationRequested) { return null; }
         catch (Exception e)
         {
+            _failureReason ??= e.GetBaseException().Message;
             _disabled = true;
-            Trace.TraceWarning("Pose sample unavailable ({0}). Continuing acquisition.", e.GetType().Name);
+            Trace.TraceWarning("Pose sample unavailable ({0}: {1}). Continuing acquisition.", e.GetType().Name, _failureReason);
             return null;
         }
     }
