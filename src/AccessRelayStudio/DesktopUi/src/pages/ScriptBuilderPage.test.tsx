@@ -33,6 +33,24 @@ function makeState(luaScripts: any[] = []) {
 }
 
 describe('ScriptBuilderPage', () => {
+  it('saves a Soundboard action by ID and restores the editable step', async () => {
+    const state = makeState();
+    const sound = { id: '894cfe10-363b-4cde-b13e-f7c1a8fc220a', name: 'Duck Quack' };
+    const command = vi.fn(async (action: string, args: any) => {
+      if (action === 'luaValidate') return { valid: true };
+      if (action === 'luaSave') return { script: args.script, id: 'saved' };
+    });
+    render(<ScriptBuilderPage sounds={[sound]} state={state} status={state.status} command={command} />);
+    fireEvent.click(screen.getAllByRole('button', { name: 'New macro' })[0]);
+    fireEvent.change(screen.getByLabelText('Macro name'), { target: { value: 'Paddle sound' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Add sound Duck Quack' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save macro' }));
+    await waitFor(() => expect(command).toHaveBeenCalledWith('luaSave', expect.anything()));
+    const source = command.mock.calls.find(([key]) => key === 'luaSave')![1].script.source;
+    expect(source).toContain(`action.sound("${sound.id}")`);
+    expect(parseChainedLua(source, [], [])).toEqual([{ kind: 'sound', soundId: sound.id, label: sound.name, waitAfterMs: 0 }]);
+  });
+
   it('chains a plugin Lua script and a plugin vision trigger, saves via luaSave, and reopens as editable steps', async () => {
     const savedId = '8b5f2d01-27aa-4c0b-8b1d-000000000001';
     let savedScript: any = null;

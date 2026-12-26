@@ -22,6 +22,41 @@ function fixture(overrides: any = {}) {
 }
 
 describe('voice workflows', () => {
+  it('opens the local picker directly when Soundboard has no audio source add-on', async () => {
+    const command = vi.fn().mockResolvedValue(null);
+    const soundboard = { sounds: [], bindings: [], enabled: false, destination: 'headphones' };
+    render(<VoicePage state={fixture({ soundboard, audioSources: [] })} status={null} command={command} />);
+    fireEvent.click(screen.getByRole('tab', { name: 'Soundboard' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Import audio or video' }));
+    await waitFor(() => expect(command).toHaveBeenCalledWith('soundBrowse', undefined));
+    expect(screen.queryByRole('region', { name: 'Import source' })).toBeNull();
+  });
+
+  it('offers local files and YouTube links through Soundboard import and closes the chooser when trimming', async () => {
+    const command = vi.fn().mockResolvedValue({ added: true });
+    const soundboard = { sounds: [], bindings: [], enabled: false, destination: 'headphones' };
+    const source = { id: 'youtube-audio', form: { label: 'Or paste a YouTube link', placeholder: 'Paste link', hint: '' } };
+    const page = (clip?: object) => <VoicePage state={fixture({ soundboard: { ...soundboard, clip }, audioSources: [source] })} status={null} command={command} />;
+    const { rerender } = render(page());
+    fireEvent.click(screen.getByRole('tab', { name: 'Soundboard' }));
+    const trigger = screen.getByRole('button', { name: 'Import audio or video' });
+    expect(screen.queryByPlaceholderText('Paste link')).toBeNull();
+    fireEvent.click(trigger);
+    expect(trigger.getAttribute('aria-expanded')).toBe('true');
+    expect(command).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Choose a local file' }));
+    await waitFor(() => expect(command).toHaveBeenCalledWith('soundBrowse', undefined));
+    const input = screen.getByRole('textbox', { name: /YouTube link/ });
+    fireEvent.change(input, { target: { value: 'clip-url' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Get audio' }));
+    await waitFor(() => expect(command).toHaveBeenCalledWith('soundFetch', { source: 'youtube-audio', input: 'clip-url' }));
+    rerender(page({ name: 'Clip', durationMs: 2400, waveform: [{ minimum: -.5, maximum: .5 }] }));
+    expect(screen.getByText('Trim sound')).toBeTruthy();
+    expect(screen.queryByPlaceholderText('Paste link')).toBeNull();
+    rerender(page());
+    expect(trigger.getAttribute('aria-expanded')).toBe('false');
+  });
+
   it('plays the built-in quack and previews and saves a subsecond clip', () => {
     const command = vi.fn().mockResolvedValue(null);
     const soundboard = { sounds: [{ id: 'duck', name: 'Duck Quack', durationMs: 460, builtIn: true, binding: 'Controller X' }],

@@ -39,6 +39,7 @@ public sealed class MacroEngine
     private bool? _enabledOverride;
     private bool _nextAlternate;
     private bool _externalRun;
+    internal event Action<Guid>? SoundRequested;
     private long _shotReviewRequests;
 
     /// <summary>How many times a script has asked to re-examine the last shot. The feedback reader watches for a change.</summary>
@@ -95,7 +96,7 @@ public sealed class MacroEngine
                 Trajectory.Alternates(kind) ? Decode(kind, true) : null));
         var recordingPlans = profile.Recordings.ToDictionary(
             entry => entry.Key, entry => new Plan([], entry.Value.DurationMs, entry.Value));
-        var luaPrograms = profile.LuaScripts.ToDictionary(entry => entry.Key, entry => new LuaControllerProgram(entry.Value));
+        var luaPrograms = profile.LuaScripts.ToDictionary(entry => entry.Key, entry => new LuaControllerProgram(entry.Value, id => SoundRequested?.Invoke(id)));
         var luaSourceHashes = profile.LuaScripts.ToDictionary(entry => entry.Key, entry => ReplayIdentity.SourceSha256(entry.Value));
         uint consume = 0;
         foreach (var (control, binding) in profile.Bindings)

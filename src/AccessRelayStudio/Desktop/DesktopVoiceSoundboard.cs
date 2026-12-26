@@ -16,6 +16,7 @@ internal sealed partial class DesktopVoiceService
     private Task _boardPlayback = Task.CompletedTask;
     private string _boardRoute = "headphones", _boardError = "";
     private string? _boardPlaying, _boardSource;
+    private string? _boardDownloadTitle;
     private VoiceWaveform? _boardWave;
     private bool _hasPadBinding;
 
@@ -27,7 +28,7 @@ internal sealed partial class DesktopVoiceService
             {
                 sounds = _board.Sounds.Select(s => new { s.Id, s.Name, s.DurationMs, s.Binding, builtIn = s.Id == Soundboard.Duck }),
                 bindings = Soundboard.Bindings.Keys, destination = _boardRoute, enabled = _boardTimer?.IsRunning == true,
-                clip = _boardWave is null ? null : new { name = Path.GetFileNameWithoutExtension(_boardSource),
+                clip = _boardWave is null ? null : new { name = _boardDownloadTitle ?? Path.GetFileNameWithoutExtension(_boardSource),
                     durationMs = (int)_boardWave.Duration.TotalMilliseconds, waveform = _boardWave.Bins }
             };
         }
@@ -52,15 +53,14 @@ internal sealed partial class DesktopVoiceService
                 if (_boardTimer?.IsRunning == true) EnableBoard(true);
                 break;
             case "soundPlay": PlayBoard(_board.Find(args.Id())); break;
+            case "soundFetch":
+                return await SourceAsync(action, args);
             case "soundBrowse":
                 RequireIdle();
                 var picker = new FileOpenPicker(_owner) { SuggestedStartLocation = PickerLocationId.MusicLibrary };
                 foreach (string extension in VoiceProfiles.ClipExtensions) picker.FileTypeFilter.Add(extension);
                 if (await picker.PickSingleFileAsync() is not { } file) break;
-                var wave = await RunAsync("analysis", "Reading audio.", token => VoiceProfiles.ReadWaveformAsync(file.Path, token));
-                if (wave.Duration.TotalMilliseconds is < 100 or > int.MaxValue)
-                    throw new InvalidDataException("Choose at least 0.1 seconds of audio.");
-                _boardSource = file.Path; _boardWave = wave;
+                await LoadBoardClipAsync(file.Path);
                 break;
             case "soundPreview":
             case "soundSave":
@@ -76,10 +76,35 @@ internal sealed partial class DesktopVoiceService
                 _board.Add(ValidName(args.Text("name")), samples);
                 goto case "soundClear";
             case "soundClear":
-                StopBoard(); _boardSource = null; _boardWave = null; break;
+                StopBoard(); ClearBoardClip(); break;
             default: throw new InvalidDataException("Unknown soundboard action.");
         }
         return null;
+    }
+
+    private async Task LoadBoardClipAsync(string path, string? downloadTitle = null)
+    {
+        var wave = await RunAsync("analysis", "Reading audio.", token => VoiceProfiles.ReadWaveformAsync(path, token));
+        if (wave.Duration.TotalMilliseconds is < 100 or > int.MaxValue)
+            throw new InvalidDataException("Choose at least 0.1 seconds of audio.");
+        ClearBoardClip();
+        _boardSource = path;
+        _boardDownloadTitle = downloadTitle;
+        _boardWave = wave;
+    }
+
+    private void ClearBoardClip()
+    {
+        if (_boardDownloadTitle != null) _sourceFiles.Discard(_boardSource);
+        _boardDownloadTitle = _boardSource = null;
+        _boardWave = null;
+    }
+
+    internal void PlayScriptSound(Guid id)
+    {
+        if (_disposed) return;
+        try { Prepare(); PlayBoard(_board.Find(id)); }
+        catch (Exception error) { _boardError = error.Message; }
     }
 
     private void StopBoard()

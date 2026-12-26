@@ -1,5 +1,6 @@
-import { useState } from 'react';
-import { Button, Card, ConfirmDialog, Field, Icon, Input, Notice, Select, SelectOption, StatusText, Toggle, type PageProps } from '../../ui';
+import { useEffect, useState } from 'react';
+import { Button, Card, ConfirmDialog, DeleteIcon, Field, Icon, Input, Notice, Select, SelectOption, StatusText, Toggle, type PageProps } from '../../ui';
+import { AudioSourceForms, type AudioSource } from './AudioSourceForm';
 import { VoiceWaveform } from './VoiceWaveform';
 
 type Sound = { id: string; name: string; durationMs: number; binding: string; builtIn: boolean };
@@ -27,14 +28,28 @@ function ClipEditor({ clip, blocked, run }: Actions & { clip: Clip }) {
   </Card>;
 }
 
-export function SoundboardTab({ board, status, blocked, run, command }: Actions & {
+export function SoundboardTab({ board, status, blocked, run, command, sources, busy }: Actions & {
+  sources?: AudioSource[]; busy: string;
   board?: Board; status?: { error?: string; playing?: string }; command: PageProps['command'];
 }) {
   const [remove, setRemove] = useState<Sound | null>(null);
+  const [importOpen, setImportOpen] = useState(false);
+  const hasSources = !!sources?.length;
+  useEffect(() => {
+    if (board?.clip || !hasSources) setImportOpen(false);
+  }, [board?.clip, hasSources]);
   if (!board || board.error) return <Notice tone="danger">{board?.error || 'Soundboard unavailable.'}</Notice>;
   return <>
     <Card title="Soundboard" className="voice-route-card"
-      actions={<Button variant="primary" disabled={blocked || !!board.clip} onClick={() => void run('soundBrowse')}>Import audio or video</Button>}>
+      actions={<Button variant="primary" disabled={blocked || !!board.clip} aria-expanded={hasSources ? importOpen : undefined}
+        onClick={() => hasSources ? setImportOpen(open => !open) : void run('soundBrowse')}>Import audio or video</Button>}>
+      {hasSources && importOpen && !board.clip && <section className="page-stack" aria-label="Import source">
+        <div className="row">
+          <Button disabled={blocked} onClick={() => void run('soundBrowse')}>Choose a local file</Button>
+        </div>
+        <AudioSourceForms sources={sources} busy={busy} blocked={blocked} run={run} action="soundFetch" />
+      </section>}
+      <StatusText>For Elite paddles or other custom controls, add a sound in Script Builder and assign the macro in Controller mapping.</StatusText>
       <div className="form-grid">
         <Field label="Play sounds through">
           <Select value={board.destination} disabled={blocked} onValueChange={destination => void run('soundRoute', { destination })}>
@@ -61,8 +76,8 @@ export function SoundboardTab({ board, status, blocked, run, command }: Actions 
           <Button aria-label={'Play ' + sound.name} disabled={blocked} onClick={() => void run('soundPlay', { id: sound.id })}>
             <Icon name="play" size={17} />Play
           </Button>
-          {!sound.builtIn && <Button className="icon-button" variant="danger" title="Delete sound" aria-label={'Delete ' + sound.name}
-            disabled={blocked} onClick={() => setRemove(sound)}><Icon name="trash" size={18} /></Button>}
+          {!sound.builtIn && <DeleteIcon tooltip="Delete sound" label={'Delete ' + sound.name}
+            disabled={blocked} onActivate={() => setRemove(sound)} />}
         </div>}>
         <Field label="Keyboard key or controller button">
           <Select value={sound.binding || 'none'} disabled={blocked}

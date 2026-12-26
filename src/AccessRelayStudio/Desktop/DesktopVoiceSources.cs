@@ -26,6 +26,22 @@ internal sealed partial class DesktopVoiceService
         }
 
         string key = source.Key(args.Text("input")), origin = source.Id + ":" + key;
+        if (action == "soundFetch")
+        {
+            AudioSourceClip? download = null;
+            try
+            {
+                await RunAsync("fetch", "Getting the audio.", async token =>
+                {
+                    download = await _sourceFiles.FetchAsync(source, key, TimeSpan.FromMinutes(SpeakerDetection.MaxMinutes),
+                        message => _message = message, token);
+                    token.ThrowIfCancellationRequested();
+                });
+                await LoadBoardClipAsync(download!.Path, download.Title);
+                return new { added = true };
+            }
+            catch { _sourceFiles.Discard(download?.Path); throw; }
+        }
         if (_recordings.Any(item => item.Origin == origin)) throw new InvalidDataException("That recording is already in the list.");
         if (_recordings.Count >= MaxRecordings) throw new InvalidDataException($"Use up to {MaxRecordings} recordings at a time.");
         var room = TimeSpan.FromMinutes(SpeakerDetection.MaxMinutes);

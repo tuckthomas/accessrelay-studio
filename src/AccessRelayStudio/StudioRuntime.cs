@@ -459,6 +459,12 @@ internal sealed class StudioRuntime : IDisposable, IAsyncDisposable
     public VisionActionReceipt? LastVisionAction { get { lock (_sync) return _vision.LastAction; } }
     internal bool StageVisionFeedbackTiming(VisionActionReceipt receipt, double timing, bool review = false, double? tempo = null)
     { lock (_sync) return _vision.StageFeedbackTiming(receipt, timing, review, tempo); }
+    internal event Action<Guid> SoundRequested
+    {
+        add => _engine.SoundRequested += value;
+        remove => _engine.SoundRequested -= value;
+    }
+
     internal long ShotReviewRequests => _engine.ShotReviewRequests;
     public StreamTelemetryAssessment VisionStreamTelemetry { get { lock (_sync) return _vision.StreamTelemetry(Stopwatch.GetTimestamp()); } }
     internal void ObserveVisionStreamTelemetry(DirectStreamMetrics reading) { lock (_sync) _vision.ObserveStreamTelemetry(reading); }

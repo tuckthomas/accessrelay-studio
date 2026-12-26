@@ -87,7 +87,7 @@ internal sealed class LuaControllerProgram
     private MacroRecording? _replay;
     private long _replayStarted;
 
-    internal LuaControllerProgram(LuaControllerScript source)
+    internal LuaControllerProgram(LuaControllerScript source, Action<Guid>? requestSound = null)
     {
         source.Validate();
         Name = source.Name;
@@ -182,6 +182,13 @@ internal sealed class LuaControllerProgram
         output["clear"] = Callback(_ => { _buttonOverrides = 0; _axisOverrides = 0; ActivePluginTrigger = null; return DynValue.Nil; });
         _vm.Globals["output"] = output;
         var action = new Table(_vm);
+        action["sound"] = Callback(args =>
+        {
+            if (!Guid.TryParseExact(Text(args, 0), "D", out var id) || id == Guid.Empty)
+                throw new ScriptRuntimeException("action.sound expects a saved sound ID.");
+            requestSound?.Invoke(id);
+            return DynValue.Nil;
+        });
         action["trigger"] = Callback(args =>
         {
             string pluginId = Text(args, 0);

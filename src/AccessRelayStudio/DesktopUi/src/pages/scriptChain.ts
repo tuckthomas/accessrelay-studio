@@ -1,4 +1,5 @@
 export type ChainStep =
+  | { kind: 'sound'; soundId: string; label: string; waitAfterMs: number }
   | {
       kind: 'pluginLua';
       pluginId: string;
@@ -38,6 +39,7 @@ type SerializedChainStep = {
   pluginName?: string;
   actionId?: string;
   label?: string;
+  soundId?: string;
   scriptId?: string;
   holdMode?: 'whileHeld' | 'pulse';
   minHoldMs?: number;
@@ -64,6 +66,9 @@ function clampMs(value: number | undefined, fallback: number, min = 0, max = 100
 
 function serializeHeader(steps: ChainStep[]): SerializedChainStep[] {
   return steps.map(step => {
+    if (step.kind === 'sound') {
+      return { kind: 'sound', soundId: step.soundId, label: step.label.replace(/[\r\n]/g, ' '), waitAfterMs: clampMs(step.waitAfterMs, 0, 0, 5000) };
+    }
     if (step.kind === 'delay') {
       return { kind: 'delay', durationMs: clampMs(step.durationMs, 50, 1, 10000) };
     }
@@ -142,6 +147,14 @@ export function buildChainedLua(steps: ChainStep[]): { source: string; tuning: R
       return;
     }
 
+    if (step.kind === 'sound') {
+      lines.push(`-- Step ${number}: Play sound`);
+      lines.push(`action.sound(${JSON.stringify(step.soundId)})`);
+      if (step.waitAfterMs > 0) lines.push(`wait(${clampMs(step.waitAfterMs, 0, 0, 5000)})`);
+      lines.push('');
+      return;
+    }
+
     if (step.tuning) {
       for (const [key, value] of Object.entries(step.tuning)) {
         if (typeof value === 'number' && Number.isFinite(value)) tuning[key] = value;
@@ -186,6 +199,10 @@ export function parseChainedLua(
   const steps: ChainStep[] = [];
   for (const item of parsed as SerializedChainStep[]) {
     if (!item || typeof item !== 'object') return null;
+    if (item.kind === 'sound' && typeof item.soundId === 'string') {
+      steps.push({ kind: 'sound', soundId: item.soundId, label: String(item.label || 'Sound'), waitAfterMs: clampMs(item.waitAfterMs, 0, 0, 5000) });
+      continue;
+    }
     if (item.kind === 'delay') {
       steps.push({ kind: 'delay', durationMs: clampMs(item.durationMs, 50, 1, 10000) });
       continue;

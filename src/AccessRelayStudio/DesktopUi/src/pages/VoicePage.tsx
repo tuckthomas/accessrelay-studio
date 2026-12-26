@@ -154,7 +154,7 @@ export function VoicePage({ state = {}, status: liveStatus, command, openModels,
     {tab !== 'commands' && <TrainingNotice job={training} onCancel={() => void run('trainCancel')} onDismiss={() => void run('trainDismiss')} />}
 
     {tab === 'commands' && <VoiceCommands state={state} status={status} command={command} />}
-    {tab === 'soundboard' && <SoundboardTab board={state.soundboard} status={status.soundboard}
+    {tab === 'soundboard' && <SoundboardTab sources={state.audioSources} busy={busy} board={state.soundboard} status={status.soundboard}
       run={run} command={command} blocked={blocked} />}
 
     {tab === 'live' && <>

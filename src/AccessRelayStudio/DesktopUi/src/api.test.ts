@@ -28,7 +28,7 @@ describe('native desktop bridge', () => {
     receive({ type: 'response', id: sent[0].id, ok: true, result: { saved: true } });
     await expect(first).resolves.toEqual({ saved: true }); await expect(second).resolves.toBe('stopped');
   });
-  it.each(['datasetAnalyze', 'datasetAdd', 'datasetDrop', 'datasetFetch', 'datasetIsolation', 'datasetRemove'])('allows cancellation during long %s jobs', async action => {
+  it.each(['datasetAnalyze', 'datasetAdd', 'datasetDrop', 'datasetFetch', 'soundFetch', 'datasetIsolation', 'datasetRemove'])('allows cancellation during long %s jobs', async action => {
     vi.useFakeTimers();
     const job = bridge.command('voice.' + action, { isolateDialogue: true });
     vi.advanceTimersByTime(181_000);

@@ -64,7 +64,7 @@ export class DesktopBridge {
     const id = crypto.randomUUID();
     return new Promise((resolve, reject) => {
       // CPU separation of up to an hour of recordings can outlast the normal command timeout.
-      const timeout = method.startsWith('voice.dataset') ? 2 * 60 * 60_000
+      const timeout = (method.startsWith('voice.dataset') || method === 'voice.soundFetch') ? 2 * 60 * 60_000
         : method === 'voice.clipPlay' && params?.isolateDialogue ? 15 * 60_000 : 180_000;
       const timer = window.setTimeout(() => { this.pending.delete(id); reject(new Error('This action is taking too long. Check its status before trying again.')); }, timeout);
       this.pending.set(id, { resolve, reject, timer });

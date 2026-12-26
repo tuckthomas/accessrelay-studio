@@ -503,7 +503,7 @@ export function App() {
         {page === 'dashboard' && <DashboardPage state={state} status={{ controller: controllerStatus, voice: voiceStatus, vision: visionStatus, system: status.system || state.system }}
           command={invoke} navigate={navigate} onStopAll={() => void stopAll()} />}
         {page === 'controller' && <ControllerPage state={{ ...state.controller, directXbox: (status.vision?.xbox ?? state.vision?.xbox)?.direct }} status={controllerStatus} command={controllerCommand} />}
-        {page === 'scripts' && <ScriptBuilderPage state={state.controller || {}} status={controllerStatus} command={controllerCommand} onOpenController={() => navigate('controller')} />}
+        {page === 'scripts' && <ScriptBuilderPage sounds={state.voice?.soundboard?.sounds} state={state.controller || {}} status={controllerStatus} command={controllerCommand} onOpenController={() => navigate('controller')} />}
         {page === 'vision' && <VisionPage state={state.vision || {}} status={visionStatus} command={visionCommand} captureWindow={captureWindow}
           openRecordingSettings={() => { setSettingsTab('recording'); navigate('settings'); }} />}
         {page === 'voice' && <VoicePage state={state.voice || {}} status={voiceStatus} command={voiceCommand} openModels={openModels} openSpeechModels={openSpeechModels} openTranscriptionModels={openTranscriptionModels} />}

@@ -244,6 +244,7 @@ public sealed partial class DesktopWindow : Window
                 if (PlaybackFixture.TestPad is { } pad)
                 {
                     _runtime = new StudioRuntime(pad, StudioProfile.CreateDefault() with { ScriptsEnabled = false }, new(0, 0));
+                    ConnectSoundboard(_runtime);
                     return;
                 }
 #endif
@@ -258,10 +259,27 @@ public sealed partial class DesktopWindow : Window
                         _runtime = new StudioRuntime(input, _controller!.RuntimeProfile, _controller.Deadzone, feedback);
                 }
                 catch { feedback.Dispose(); input.Dispose(); throw; }
+                ConnectSoundboard(_runtime);
                 _runtime.SetScriptsEnabled(false);
             }
         }
         catch (Exception error) { _startupError = "Controller monitoring is unavailable: " + error.Message; }
+    }
+
+    private void ConnectSoundboard(StudioRuntime runtime)
+    {
+        var queue = DispatcherQueue;
+        // Keep file access and audio off the input thread. Bound queued work even for looping Lua.
+        int pending = 0;
+        runtime.SoundRequested += id =>
+        {
+            if (Interlocked.Exchange(ref pending, 1) != 0) return;
+            if (!queue.TryEnqueue(() =>
+            {
+                Interlocked.Exchange(ref pending, 0);
+                if (_runtime == runtime && runtime.ScriptsEnabled) _voice?.PlayScriptSound(id);
+            })) Interlocked.Exchange(ref pending, 0);
+        };
     }
 
     private void PrepareVision()
@@ -914,7 +932,7 @@ public sealed partial class DesktopWindow : Window
         {
             addOnUpdates = _marketplace?.UpdateSummary(), studioUpdate = _studioUpdates?.State(),
             version = BuildInfo.Version, preparedPage = _preparedPage, themes = _controller!.Themes,
-            controller = _controller!.GetState(), vision = _vision!.GetState(), voice = _voice!.GetState(), marketplace = _marketplace!.GetState(),
+            controller = _controller!.GetState(), vision = _vision!.GetState(), voice = _voice!.GetState(_preparedPage == "scripts"), marketplace = _marketplace!.GetState(),
             gamePlugins = _gamePlugins!.Presentations,
             workspacePlugins = _gamePlugins!.WorkspacePresentations,
             settings = new { xboxCpuConversion = _vision!.XboxCpuConversion, driverAvailable = VirtualMicDriver.IsAvailable, buildFolder = AppContext.BaseDirectory, appDirectory = AppContext.BaseDirectory,

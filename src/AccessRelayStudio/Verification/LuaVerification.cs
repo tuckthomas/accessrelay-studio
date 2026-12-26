@@ -14,6 +14,7 @@ internal static class LuaVerification
         InvalidPrograms();
         Persistence();
         PluginActions();
+        SoundOnPaddle();
         Benchmark();
     }
 
@@ -221,6 +222,25 @@ internal static class LuaVerification
                 Directory.Delete(directory);
             }
         }
+    }
+
+    private static void SoundOnPaddle()
+    {
+        var id = Guid.NewGuid();
+        var script = new LuaControllerScript(Guid.NewGuid(), "Sound", $"action.sound(\"{id}\")");
+        var profile = (StudioProfile.CreateDefault() with { ScriptsEnabled = true })
+            .WithLuaScript(script).WithBinding(ControlId.LargeRight, new(ScriptKind.Lua, LuaScriptId: script.Id));
+        var engine = new MacroEngine();
+        var played = new List<Guid>();
+        engine.SoundRequested += played.Add;
+        engine.Apply(profile);
+        engine.Tick(default, PaddleButtons.None, true, 0);
+        engine.Tick(default, PaddleButtons.LargeRight, true, 1);
+        engine.Tick(default, PaddleButtons.LargeRight, true, 2);
+        Equal(id, played.Single());
+        engine.Tick(default, PaddleButtons.None, true, 3);
+        engine.Tick(default, PaddleButtons.LargeRight, true, 4);
+        Equal(2, played.Count);
     }
 
     private static void PluginActions()

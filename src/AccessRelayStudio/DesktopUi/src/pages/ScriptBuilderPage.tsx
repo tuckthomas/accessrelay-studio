@@ -17,6 +17,7 @@ type ChainDraft = {
 
 const stepBadge = (kind: ChainStep['kind']): { label: string; tone: 'neutral' | 'success' | 'mint' | 'warning' } => {
   switch (kind) {
+    case 'sound': return { label: 'Soundboard', tone: 'mint' };
     case 'pluginLua': return { label: 'Add-on script', tone: 'mint' };
     case 'pluginTrigger': return { label: 'Add-on trigger', tone: 'success' };
     case 'luaSnippet': return { label: 'Saved script', tone: 'neutral' };
@@ -24,7 +25,7 @@ const stepBadge = (kind: ChainStep['kind']): { label: string; tone: 'neutral' | 
   }
 };
 
-export function ScriptBuilderPage({ state, status, command, onOpenController }: PageProps & { onOpenController?: () => void }) {
+export function ScriptBuilderPage({ state, status, command, onOpenController, sounds = [] }: PageProps & { sounds?: { id: string; name: string }[]; onOpenController?: () => void }) {
   const profile = state.activeProfile || {};
   const scripts: any[] = profile.luaScripts || [];
   const bindings: any[] = profile.bindings || [];
@@ -380,7 +381,7 @@ export function ScriptBuilderPage({ state, status, command, onOpenController }: 
 
         <Card
           title={draft ? (isExisting ? 'Edit chained macro' : 'New chained macro') : 'Chain Builder'}
-          description="Combine exposed add-on scripts, add-on triggers, saved Lua scripts, and delays into one Lua script you can assign on the Controller page."
+          description="Combine sounds, add-on actions, saved scripts and delays. Assign the saved macro to a button or paddle in Controller mapping."
           actions={draft && isExisting ? (
             <Button variant="danger" disabled={busy === 'save' || !!status.training} onClick={() => setDeleting(true)}>
               <Icon name="trash" size={16} />Delete
@@ -429,6 +430,23 @@ export function ScriptBuilderPage({ state, status, command, onOpenController }: 
                   ))
                 )}
 
+                {sounds.length > 0 && (
+                  <div className="script-builder-palette-group">
+                    <span className="script-builder-palette-label">Soundboard</span>
+                    <div className="script-builder-palette-actions">
+                      {sounds.map(sound => (
+                        <Button key={sound.id} variant="secondary" aria-label={`Add sound ${sound.name}`}
+                          onClick={() => {
+                            setDraft({ ...draft, steps: [...draft.steps, { kind: 'sound', soundId: sound.id, label: sound.name, waitAfterMs: 0 }] });
+                            setMessage('');
+                          }}>
+                          <Icon name="plus" size={15} />{sound.name}
+                        </Button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
                 {reusableScripts.length > 0 && (
                   <div className="script-builder-palette-group">
                     <span className="script-builder-palette-label">Saved &amp; recorded scripts</span>
@@ -462,7 +480,9 @@ export function ScriptBuilderPage({ state, status, command, onOpenController }: 
                 <ol className="script-builder-steps" aria-label="Macro chain steps">
                   {draft.steps.map((step, index) => {
                     const badge = stepBadge(step.kind);
-                    const label = step.kind === 'delay' ? `Wait ${step.durationMs} ms` : step.label;
+                    const label = step.kind === 'delay' ? `Wait ${step.durationMs} ms`
+                      : step.kind === 'sound' ? sounds.find(sound => sound.id === step.soundId)?.name ?? `${step.label} (unavailable)`
+                      : step.label;
                     return (
                       <li key={index} className="script-builder-step">
                         <div className="script-builder-step-head">
@@ -526,7 +546,7 @@ export function ScriptBuilderPage({ state, status, command, onOpenController }: 
                               </Field>
                             </>
                           )}
-                          {(step.kind === 'pluginLua' || step.kind === 'luaSnippet') && (
+                          {(step.kind === 'sound' || step.kind === 'pluginLua' || step.kind === 'luaSnippet') && (
                             <Field label={`Step ${index + 1} wait after (ms)`}>
                               <Input
                                 type="number"

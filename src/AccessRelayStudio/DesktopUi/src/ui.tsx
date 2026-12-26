@@ -70,6 +70,21 @@ export function Icon({ name, size = 20, className = '' }: { name: string; size?:
   const Component = icons[name] || Circle;
   return <Component size={size} strokeWidth={1.75} aria-hidden="true" className={className} />;
 }
+export function DeleteIcon({ label, tooltip, disabled, onActivate }: {
+  label: string; tooltip: string; disabled?: boolean; onActivate: () => void;
+}) {
+  return <Trash2 className="delete-icon" size={20} role="button" tabIndex={disabled ? -1 : 0}
+    aria-label={label} aria-disabled={!!disabled}
+    onClick={() => { if (!disabled) onActivate(); }}
+    onKeyDown={event => {
+      if (event.key !== 'Enter' && event.key !== ' ') return;
+      event.preventDefault();
+      if (!disabled && !event.repeat) onActivate();
+    }}>
+    <title>{tooltip}</title>
+  </Trash2>;
+}
+
 export function Button({ variant = 'secondary', busy = false, active, children, className = '', disabled, ...props }:
   ButtonHTMLAttributes<HTMLButtonElement> & { variant?: 'primary' | 'secondary' | 'ghost' | 'dismiss' | 'danger'; busy?: boolean; active?: boolean }) {
   const pressed = 'aria-pressed' in props ? props['aria-pressed'] : active;

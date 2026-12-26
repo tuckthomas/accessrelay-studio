@@ -98,9 +98,11 @@ internal sealed partial class DesktopVoiceService : IDesktopModule
         _prepared = true;
     }
 
-    public object GetState()
+    public object GetState() => GetState(includeSounds: false);
+
+    internal object GetState(bool includeSounds)
     {
-        if (!_prepared) return new { prepared = false, status = GetStatus() };
+        if (!_prepared) return new { prepared = false, status = GetStatus(), soundboard = includeSounds ? BoardState() : null };
         RefreshCommandProfile();
         return new
     {
@@ -665,7 +667,7 @@ internal sealed partial class DesktopVoiceService : IDesktopModule
         try { _operation?.Cancel(); }
         finally
         {
-            try { ClearRecordings(); ClearClip(); }
+            try { ClearBoardClip(); ClearRecordings(); ClearClip(); }
             finally { _session.Dispose(); }
         }
     }

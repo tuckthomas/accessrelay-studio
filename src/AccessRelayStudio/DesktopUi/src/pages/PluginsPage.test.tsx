@@ -10,14 +10,15 @@ const pack = { id: 'sample', name: 'Sample', kind: 'script' as const, version: '
 it('requires confirmation and sends the installed version, keeping failed removals visible', async () => {
   const uninstall = vi.fn().mockRejectedValueOnce(new Error('Stop playback first.'));
   render(<PluginsPage marketplace={{ entries: [pack] }} openMarketplace={vi.fn()} uninstall={uninstall} />);
-  const button = screen.getByRole('button', { name: 'Uninstall Sample' });
-  expect(button.title).toBe('Uninstall');
-  expect(button.textContent).toBe('');
-  expect(button.querySelector('svg[aria-hidden="true"]')).toBeTruthy();
-  fireEvent.click(button);
+  const icon = screen.getByRole('button', { name: 'Uninstall Sample' });
+  expect(icon.tagName).toBe('svg');
+  expect(icon.closest('button')).toBeNull();
+  expect(icon.querySelector('title')?.textContent).toBe('Uninstall');
+  expect(icon.tabIndex).toBe(0);
+  fireEvent.keyDown(icon, { key: 'Enter' });
   fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
   expect(uninstall).not.toHaveBeenCalled();
-  fireEvent.click(button);
+  fireEvent.click(icon);
   fireEvent.click(screen.getByRole('button', { name: 'Uninstall' }));
   expect(await screen.findByText('Stop playback first.')).toBeTruthy();
   expect(uninstall).toHaveBeenCalledWith('sample', '1.0.0');

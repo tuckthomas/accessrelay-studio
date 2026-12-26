@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { ThemePicture, UseThemeButton } from '../components/ThemePicture';
 import { getGameMeta } from '../games';
 import type { InstalledTheme } from '../theme';
-import { Badge, Button, ConfirmDialog, EmptyState, Icon, Modal, MarketplaceCard, MarketplaceDetails, Notice, SectionHeader } from '../ui';
+import { Badge, Button, ConfirmDialog, DeleteIcon, EmptyState, Icon, Modal, MarketplaceCard, MarketplaceDetails, Notice, SectionHeader } from '../ui';
 
 type MarketplaceEntry = {
   id: string;
@@ -147,12 +147,10 @@ export function PluginsPage({
     finally { setBusy(''); }
   }
 
-  function uninstallButton(title: string, items: Removal[]) {
+  function uninstallIcon(title: string, items: Removal[]) {
     if (!uninstall || !items.length) return null;
-    return <Button variant="danger" className="icon-button" title="Uninstall" aria-label={`Uninstall ${title}`}
-      disabled={!!busy} onClick={() => items.length === 1 ? setRemoving(items[0]) : setChoices(items)}>
-      <Icon name="trash" size={18} />
-    </Button>;
+    return <DeleteIcon tooltip="Uninstall" label={`Uninstall ${title}`} disabled={!!busy}
+      onActivate={() => items.length === 1 ? setRemoving(items[0]) : setChoices(items)} />;
   }
   const removal = (entry: MarketplaceEntry): Removal => ({
     id: entry.id, name: entry.name, version: entry.installedVersion || (entry.localOnly ? undefined : entry.version),
@@ -203,7 +201,7 @@ export function PluginsPage({
                   <Icon name="play" size={17} />Open</Button>}
               </>;
               return <MarketplaceCard key={group.gameId} title={meta.title}
-                corner={uninstallButton(meta.title, group.entries.map(removal))}
+                corner={uninstallIcon(meta.title, group.entries.map(removal))}
                 badge={isRunning ? <Badge tone="mint">Running</Badge> : hasUpdate ? <Badge tone="warning">Update available</Badge> : undefined}
                 cover={coverUrl ? <img src={coverUrl} alt={`${meta.title} cover art`} /> : <div className="game-cover-fallback" />}
                 actions={canOpen ? actions : undefined}>
@@ -226,7 +224,7 @@ export function PluginsPage({
               {generalEntries.map(entry => {
                 const ws = workspaceDescriptors.find(w => w.packageId === entry.id || w.id === entry.id);
                 return <MarketplaceCard key={entry.id + entry.version} title={entry.name} description={entry.description}
-                  corner={uninstallButton(entry.name, [removal(entry)])}
+                  corner={uninstallIcon(entry.name, [removal(entry)])}
                   icon={ws ? (ws.sidebarPage.icon || 'code') : entry.kind === 'script' ? 'code' : entry.kind === 'training-plugin' ? 'book' : 'gamepad'}
                   badge={entry.updateAvailable ? <Badge tone="warning">Update available</Badge> : undefined}
                   meta={[entry.author, `v${entry.installedVersion || entry.version}`].filter(Boolean).join(' · ')}
@@ -239,7 +237,7 @@ export function PluginsPage({
               })}
               {standalonePacks.map(pack => (
                 <MarketplaceCard key={pack.key} title={pack.manifest?.name || pack.manifest?.id || 'Controller pack'} icon="gamepad"
-                  corner={pack.manifest?.id && uninstallButton(pack.manifest.name || pack.manifest.id, [
+                  corner={pack.manifest?.id && uninstallIcon(pack.manifest.name || pack.manifest.id, [
                     { id: pack.manifest.id, name: pack.manifest.name || pack.manifest.id, version: pack.manifest.version },
                   ])}
                   description={pack.manifest?.description || 'Installed controller pack'}
@@ -258,7 +256,7 @@ export function PluginsPage({
               {themes.map(theme => {
                 const entry = catalogEntries.find(item => item.id === theme.id);
                 return <MarketplaceCard key={theme.id} title={theme.name} description={entry?.description || 'Installed on this PC'}
-                  corner={uninstallButton(theme.name, [theme])}
+                  corner={uninstallIcon(theme.name, [theme])}
                   cover={<ThemePicture colors={theme.colors} base={theme.base} />}
                   badge={entry?.updateAvailable ? <Badge tone="warning">Update available</Badge> : undefined}
                   meta={[entry?.author, `v${theme.version}`].filter(Boolean).join(' · ')}
