@@ -117,7 +117,7 @@ internal sealed partial class DesktopVisionService : IDesktopModule
         var selectedModel = _models.FirstOrDefault(m => m.ManifestPath == _settings.ModelManifestPath);
         return new
         {
-            plugins = _plugins().Select(plugin => new { plugin.Id, plugin.Name, plugin.OutputContract, movement = plugin is IVisionMovementPlugin }), pluginErrors = _installedPlugins?.Errors ?? [], selectedPluginId = _plugin?.Id ?? "",
+            plugins = _plugins().Select(plugin => new { plugin.Id, plugin.Name, plugin.OutputContract, movement = plugin is IVisionMovementPlugin, autopilot = plugin is IVisionAutopilotPlugin }), pluginErrors = _installedPlugins?.Errors ?? [], selectedPluginId = _plugin?.Id ?? "",
             profiles = _plugin?.Profiles.Select(profile => profile.ExportProfile()) ?? [],
             selectedProfile = _profile?.ExportProfile(), selectedFingerprint = _profile?.ConfigurationFingerprint,
             xbox = XboxSnapshot(), sources = _sources.Select(s => new { id = SourceId(s), s.Title, s.ProcessId }), selectedSourceId = _selectedSourceId,
@@ -157,6 +157,7 @@ internal sealed partial class DesktopVisionService : IDesktopModule
             selectedSourceId = _selectedSourceId, captureLayoutConfirmed = _settings.TrainingCapture.Configured,
             stopping = _session?.IsStopping == true, output = _runtime()?.VisionStatus,
             movement = _runtime()?.Movement.Snapshot,
+            autopilot = _runtime()?.Autopilot.Snapshot,
             controllerConnection = new { connected = ControllerReady,
                 inputConnected = _runtime()?.Latest?.Input.IsConnected == true,
                 message = _runtime()?.Latest?.OutputStatus ?? "Controller output is off." },
@@ -218,6 +219,56 @@ internal sealed partial class DesktopVisionService : IDesktopModule
             _ = provider.CreateMovementTracker(settings);
             rt.ConfigureMovement(new(id, control, provider, settings, root));
             return rt.Movement.Snapshot;
+        }
+        if (action == "autopilotState")
+        {
+            var id = args.Text("id");
+            if (_plugins().FirstOrDefault(p => p.Id == id) is not IVisionAutopilotPlugin provider)
+                throw new InvalidOperationException("Choose an installed autopilot add-on.");
+            return new { state = provider.ExportAutopilotState(), live = _runtime()?.Autopilot.Snapshot };
+        }
+        if (action == "autopilotConfigure")
+        {
+            var id = args.Text("id");
+            if (_plugins().FirstOrDefault(p => p.Id == id) is not IVisionAutopilotPlugin provider)
+                throw new InvalidOperationException("Choose an installed autopilot add-on.");
+            var settings = args.GetProperty("settings").Clone();
+            var updated = provider.UpdateAutopilotSettings(settings);
+            return new { state = updated, live = _runtime()?.Autopilot.Snapshot };
+        }
+        if (action == "autopilotResetProgress")
+        {
+            var id = args.Text("id");
+            if (_plugins().FirstOrDefault(p => p.Id == id) is not IVisionAutopilotPlugin provider)
+                throw new InvalidOperationException("Choose an installed autopilot add-on.");
+            if (_runtime()?.Autopilot.Active != null)
+                throw new InvalidOperationException("Stop Autopilot before resetting goal progress.");
+            var updated = provider.ResetAutopilotProgress(args);
+            return new { state = updated, live = _runtime()?.Autopilot.Snapshot };
+        }
+        if (action == "autopilotSet")
+        {
+            var rt = _runtime();
+            if (!args.Flag("enabled")) { rt?.StopAutopilot("Autopilot stopped by player."); return rt?.Autopilot.Snapshot; }
+            if (!args.Flag("offlineConfirmed"))
+                throw new InvalidOperationException("Confirm that you are in an offline mode before starting Autopilot.");
+            if (rt is null || _session?.Status is not { Running: true, SourceStale: false, Frames: > 0 } || _session.IsStopping)
+                throw new InvalidOperationException("Start live capture and wait for fresh frames.");
+            var id = args.Text("id");
+            if (_plugins().FirstOrDefault(p => p.Id == id) is not IVisionAutopilotPlugin provider)
+                throw new InvalidOperationException("Choose an installed autopilot add-on.");
+            var models = provider.AutopilotModels;
+            var root = _installedPlugins?.CaptureModelsDirectory(models) ?? Path.Combine(AppContext.BaseDirectory, "CaptureModels", models.Id);
+            if (!File.Exists(Path.Combine(root, "pose.onnx"))
+                || !File.Exists(Path.Combine(root, "text-det.onnx"))
+                || !File.Exists(Path.Combine(root, "text-rec.onnx")))
+                throw new InvalidOperationException("Install the required capture models before enabling Autopilot.");
+            var settings = args.TryGetProperty("settings", out var s)
+                ? provider.UpdateAutopilotSettings(s.Clone())
+                : provider.ExportAutopilotState();
+            var session = provider.CreateAutopilotSession(settings);
+            rt.StartAutopilot(new(id, provider, settings, root, models, OfflineConfirmed: true), session);
+            return rt.Autopilot.Snapshot;
         }
         if (action == "xboxCancel")
         {
@@ -289,6 +340,7 @@ internal sealed partial class DesktopVisionService : IDesktopModule
             if (action == "recordStop") { _session?.StopTraining(); _notice = "Saving your clip. Keep the window open until it is saved."; }
             else
             {
+                _runtime()?.StopAutopilot("Live view stopped.");
                 _runtime()?.StopStrokeCapture();
                 StopStrokeCaptureHudTimer(clearHud: true);
                 _feedbackOcr?.Stop(); _session?.StopTraining(); _session?.Stop(); _runtime()?.SetVisionArmed(false); _runtime()?.PauseLuaCalibrationTrial(); _notice = "Live view stopped. Saved clip status is shown below.";
@@ -1104,6 +1156,7 @@ internal sealed partial class DesktopVisionService : IDesktopModule
         var poseRoot = _installedPlugins is not null && _plugin is { } activePlugin ? _installedPlugins.ModelDirectory(activePlugin.Id) : null;
         bool poseEnabled = poseProfile?.IsPoseDetectionEnabled(_settings) ?? false;
         _session ??= new VisionSession(runtime); _session.SetPreviewEnabled(PresentPreview);
+        _session.IsPriorityOcrBusy = () => _feedbackOcr?.IsGradingShot == true;
         _session.SetPoseOverlayActive(_poseOverlayDesired);
         var captureProvider = _settings.ExecutionProvider;
         try

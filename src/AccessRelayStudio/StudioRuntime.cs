@@ -57,9 +57,34 @@ internal sealed class StudioRuntime : IDisposable, IAsyncDisposable
             .Distinct().ToArray();
 
     internal VisionMovement Movement => _vision.Movement;
+    internal VisionAutopilot Autopilot => _vision.Autopilot;
     internal void CancelMovementHold()
     {
         lock (_sync) Movement.Cancel("Video paused. Release and hold again.");
+    }
+    internal void StartAutopilot(VisionAutopilot.Binding binding, IVisionAutopilotSession session)
+    {
+        lock (_sync)
+        {
+            if (_latest?.Input is not { IsConnected: true } input)
+                throw new InvalidOperationException("Connect your physical controller before starting autopilot.");
+            if (_output?.IsAvailable != true)
+                throw new InvalidOperationException("Connect controller output before starting autopilot.");
+            if (_visionTrainingRecording || _recorder is not null)
+                throw new InvalidOperationException("Stop recording before starting autopilot.");
+            if (_navigation.Enabled || _navigationNeedsNeutral || _voiceCommands.Enabled || _configuringInput || _inputNeedsNeutral || _luaCalibrationControl.HasValue || _luaCalibrationPickupAt != 0)
+                throw new InvalidOperationException("Exit navigation, voice commands, and calibration trials before starting autopilot.");
+            if (_engine.Status.IsActive)
+                throw new InvalidOperationException("Stop active macro scripts before starting autopilot.");
+            if (VisionAutopilot.HasPhysicalInput(input.State, input.HeldPaddles, input.PressedPaddles))
+                throw new InvalidOperationException("Release all controller inputs before starting autopilot.");
+            Movement.Configure(null);
+            Autopilot.Start(binding, session, Stopwatch.GetTimestamp());
+        }
+    }
+    internal void StopAutopilot(string reason = "Autopilot stopped.")
+    {
+        lock (_sync) Autopilot.Stop(reason);
     }
     internal void ConfigureMovement(VisionMovement.Binding? binding)
     {
@@ -78,6 +103,7 @@ internal sealed class StudioRuntime : IDisposable, IAsyncDisposable
                     ((uint)binding.Control & _vision.Action.TriggerControlsMask) != 0 ||
                     ((uint)binding.Control & ((uint)_vision.Action.ReservedPaddles << 18)) != 0)
                     throw new InvalidOperationException("Choose a control that is not assigned to the shot trigger.");
+                Autopilot.Stop("Movement assistance enabled. Autopilot stopped.");
             }
             Movement.Configure(binding);
         }
@@ -456,7 +482,7 @@ internal sealed class StudioRuntime : IDisposable, IAsyncDisposable
                 MinimumStrokeLeadMs = _vision.MinimumStrokeLeadMs,
                 HeldPaddles = _latest?.Input is { IsConnected: true } connectedInput ? connectedInput.HeldPaddles : PaddleButtons.None,
                 AssignedTriggerMask = _vision.Action.TriggerControlsMask | (IsLuaPluginTriggerActiveLocked() && _engine.ActiveLuaControl is { } luaControl ? (uint)luaControl : 0u),
-                VirtualTriggerHeld = IsLuaPluginTriggerActiveLocked()
+                VirtualTriggerHeld = IsLuaPluginTriggerActiveLocked() || _vision.Autopilot.VirtualTriggerHeld
             };
         }
     }
@@ -973,6 +999,7 @@ internal sealed class StudioRuntime : IDisposable, IAsyncDisposable
                     if (input.IsConnected && _strokeCapture.Active)
                         _strokeCapture.Observe(input.State, now);
                     if (_engine.Status.IsActive && Movement.Current != null) Movement.Cancel("Script running. Release and hold again.");
+                    if (_engine.Status.IsActive && Autopilot.Active != null) Autopilot.Stop("Macro script started. Autopilot stopped.");
                     bool virtualTriggerHeld = IsLuaPluginTriggerActiveLocked();
                     state = _vision.Sample(input.State, state, input.IsConnected, _output?.IsAvailable == true,
                         _recorder is not null || VisionMacroConflict(), Stopwatch.GetTimestamp(), sampleTicks, input.HeldPaddles, input.PressedPaddles,
@@ -989,7 +1016,7 @@ internal sealed class StudioRuntime : IDisposable, IAsyncDisposable
                         && !input.NavigationConnected && !_input.CoPilotSettings.Enabled && !_configuringInput
                         && _output is null && _recorder is null && !_visionTrainingRecording && !_vision.Status.Armed
                         && !_engine.Status.IsActive && !_voiceCommands.Enabled && !_navigation.Enabled
-                        && !_luaCalibrationRunning && _luaCalibrationPickupAt == 0;
+                        && !_luaCalibrationRunning && _luaCalibrationPickupAt == 0 && Autopilot.Active == null;
                 }
             }
             catch (Exception error)
@@ -1118,6 +1145,7 @@ internal sealed class StudioRuntime : IDisposable, IAsyncDisposable
     private void InvalidateVisionLocked(string reason)
     {
         Movement.Configure(null);
+        Autopilot.Stop(reason);
         CancelLuaCalibrationLocked(reason);
         _voiceCommands.Reset(reason); _engine.CancelExternal();
         _feedback?.Stop();

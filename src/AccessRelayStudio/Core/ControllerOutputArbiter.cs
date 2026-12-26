@@ -556,14 +556,17 @@ internal sealed class ControllerOutputArbiter
     }
     internal bool StrokeStartDue(long now) => _action.Kind == VisionActionKind.RightStickStroke && !_strokeStarted && !_returnActive && _deadline is { } due && due <= now;
     internal VisionMovement Movement { get; } = new();
+    internal VisionAutopilot Autopilot { get; } = new();
     public ControllerState Output
     {
         get
         {
-            int buttons = _composed.Buttons;
+            bool shotActive = _shot != 0 || _strokeStarted || _ownsRightStick || _returnActive;
+            var baseState = Autopilot.Apply(Movement.Apply(_composed), shotActive);
+            int buttons = baseState.Buttons;
             if (_shot != 0 && _action.ContinueAfterTriggerRelease && _action.Kind == VisionActionKind.ButtonRelease)
                 buttons |= (ushort)_settings.ShootButton;
-            var output = Movement.Apply(_composed) with { Buttons = (ushort)(buttons & ~_latched) };
+            var output = baseState with { Buttons = (ushort)(buttons & ~_latched) };
             if (_returnActive)
                 return output with { RightX = _rightX, RightY = _rightY };
             return _ownsRightStick || _axisLatched ? output with { RightX = _axisLatched ? (short)0 : _rightX, RightY = _axisLatched ? (short)0 : _rightY } : output;
@@ -729,7 +732,11 @@ internal sealed class ControllerOutputArbiter
 
     public void SetTrainingRecording(bool recording)
     {
-        if (recording) Movement.Configure(null);
+        if (recording)
+        {
+            Movement.Configure(null);
+            Autopilot.Stop("Training recording started. Autopilot stopped.");
+        }
         _trainingRecording = recording;
         Invalidate(recording ? "Training recording is active. Automatic release is inhibited."
             : "Training recording ended. Release the trigger, then turn assistance back on.", disarm: true);
@@ -756,7 +763,12 @@ internal sealed class ControllerOutputArbiter
         _lastFrame = -1;
         _needsPhysicalRelease = true;
         _message = reason;
-        if (sourceLost) { _sourceReady = false; Movement.Configure(null); }
+        if (sourceLost)
+        {
+            _sourceReady = false;
+            Movement.Configure(null);
+            Autopilot.Stop(reason);
+        }
         if (disarm) _armed = false;
         // A release latch survives reconfiguration/disarming while its physical button is still held.
     }
@@ -780,17 +792,21 @@ internal sealed class ControllerOutputArbiter
         _composed = connected ? composed : default;
         _lastSampleAt = now;
         _latched &= physical.Buttons;
-        bool usingAssignedTrigger = _action.Kind == VisionActionKind.RightStickStroke && (_action.HasAssignedTrigger || _action.AllowVirtualTrigger);
-        bool held = connected && (virtualTriggerHeld || TriggerDown(physical, heldPaddles));
+        bool hardwareReady = connected && outputAvailable && !_trainingRecording;
+        _hardwareReady = hardwareReady;
+        bool eligible = hardwareReady && !conflictingAutomation;
+        Autopilot.Poll(physical, _composed, heldPaddles, pressedPaddles, eligible, _armed && _sourceReady,
+            _shot != 0 || _strokeStarted || _ownsRightStick || _returnActive, _lastAttempt?.Id ?? 0,
+            _cancelledTriggerHold, _settings.MaximumShotDurationMs, now, _frequency);
+        bool autopilotTrigger = Autopilot.VirtualTriggerHeld;
+        bool usingAssignedTrigger = _action.Kind == VisionActionKind.RightStickStroke && (_action.HasAssignedTrigger || _action.AllowVirtualTrigger || autopilotTrigger);
+        bool held = connected && (virtualTriggerHeld || autopilotTrigger || TriggerDown(physical, heldPaddles));
         _physicalNeutral = Math.Abs((int)physical.RightY) < 4000 && Math.Abs((int)physical.RightX) < 4000;
         if ((_physicalNeutral && !(usingAssignedTrigger && held)) || !connected) _axisLatched = false;
         bool tap = _action.ContinueAfterTriggerRelease;
         bool paddlePulse = tap && connected && (_action.ReservedPaddles & pressedPaddles) != 0;
         bool rising = !_held && (held || paddlePulse);
-        bool hardwareReady = connected && outputAvailable && !_trainingRecording;
-        _hardwareReady = hardwareReady;
-        bool eligible = hardwareReady && !conflictingAutomation;
-        Movement.Poll(physical, _composed, heldPaddles, eligible && _shot == 0 && !(_armed && (held || paddlePulse)), now, _frequency);
+        Movement.Poll(physical, _composed, heldPaddles, eligible && Autopilot.Active == null && _shot == 0 && !(_armed && (held || paddlePulse)), now, _frequency);
         long tick = inputTimestamp is > 0 && inputTimestamp <= now ? inputTimestamp.Value : now;
         if (eligible && (_sourceReady || _capturePaused)) RecordMovement(tick);
         else _movementCount = 0;

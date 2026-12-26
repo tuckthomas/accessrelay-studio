@@ -192,8 +192,9 @@ internal sealed class VisionPoseWorker : IDisposable
     // Only the current job owns this buffer. Keep full resolution for small HUD markers.
     private byte[] _movementFrame = [];
     internal void OfferOverlay(CapturedVisionFrame frame, VisionPoseRequest? focus = null, bool wide = false,
-        VisionMovement.Hold? movement = null)
+        VisionMovement.Hold? movement = null, VisionAutopilot.Run? autopilot = null)
     {
+        bool needsFullFrame = movement != null || autopilot != null;
         long ticks = frame.CaptureTicks;
         if (!Ready || _pending is not null) return;
         if (!wide && _lastOverlayTicks > 0 && ticks > _lastOverlayTicks &&
@@ -206,7 +207,7 @@ internal sealed class VisionPoseWorker : IDisposable
             else if (_focusTicks > 0 && ticks > _focusTicks && Stopwatch.GetElapsedTime(_focusTicks, ticks).TotalMilliseconds < 1500)
                 focus = new(_focus, 0);
             // Nearby players get more pixels from a closer look. Whole frames still find the floor.
-            if (movement is null && _analyzer is not null && !_sceneDisabled && focus is { } near && _lastWholeTicks > 0 && ticks > _lastWholeTicks &&
+            if (!needsFullFrame && _analyzer is not null && !_sceneDisabled && focus is { } near && _lastWholeTicks > 0 && ticks > _lastWholeTicks &&
                 Stopwatch.GetElapsedTime(_lastWholeTicks, ticks).TotalMilliseconds < 450)
             {
                 near.Region.Validate();
@@ -214,13 +215,13 @@ internal sealed class VisionPoseWorker : IDisposable
             }
             else _lastWholeTicks = ticks;
             var (w, h) = Prepare(frame, crop, _image);
-            if (movement != null)
+            if (needsFullFrame)
             {
                 var full = frame.Pixels.Span;
                 if (_movementFrame.Length < full.Length) _movementFrame = new byte[full.Length];
                 full.CopyTo(_movementFrame);
             }
-            if (wide || movement != null) _patchW = _patchH = 0;
+            if (wide || needsFullFrame) _patchW = _patchH = 0;
             else PrepareHandPatch(frame, crop);
             _lastOverlayTicks = ticks;
             _allowPostAnchor = false;
@@ -231,7 +232,7 @@ internal sealed class VisionPoseWorker : IDisposable
             var stop = _stop.Token;
             int width = frame.Width, height = frame.Height;
             long source = frame.SourceGeneration;
-            _pending = Task.Run(() => Infer(crop, w, h, width, height, 0, 0, source, ticks, true, stop, focus?.Subject, movement));
+            _pending = Task.Run(() => Infer(crop, w, h, width, height, 0, 0, source, ticks, true, stop, focus?.Subject, movement, autopilot));
         }
         catch (Exception e) when (D3D11ClassifiedSurface.Unavailable(e))
         {
@@ -241,7 +242,8 @@ internal sealed class VisionPoseWorker : IDisposable
     }
 
     private VisionPoseSample? Infer(VisionCrop crop, int w, int h, int frameWidth, int frameHeight,
-        long session, long token, long source, long sampleTicks, bool overlay, CancellationToken stop, VisionPoint? subjectMark = null, VisionMovement.Hold? movement = null)
+        long session, long token, long source, long sampleTicks, bool overlay, CancellationToken stop, VisionPoint? subjectMark = null,
+        VisionMovement.Hold? movement = null, VisionAutopilot.Run? autopilot = null)
     {
         try
         {
@@ -250,12 +252,14 @@ internal sealed class VisionPoseWorker : IDisposable
             var model = _loaded.Result!;
             var people = Analyze(model, _image, w, h, crop, stop);
             if (stop.IsCancellationRequested || Stopwatch.GetTimestamp() >= _until) return null;
-            if (movement != null)
+            if (movement != null || autopilot != null)
             {
                 var sceneInput = new VisionSceneInput(new(session, token, sampleTicks, people, 0, model.ExecutionProvider),
                     crop, frameWidth, frameHeight)
                 { Pixels = _image.AsSpan(0, w * h * 4), Width = w, Height = h, Stride = w * 4 };
-                movement.Observe(sceneInput, _movementFrame.AsSpan(0, frameWidth * frameHeight * 4), frameWidth * 4);
+                var fullSpan = _movementFrame.AsSpan(0, frameWidth * frameHeight * 4);
+                movement?.Observe(sceneInput, fullSpan, frameWidth * 4);
+                autopilot?.Observe(sceneInput, fullSpan, frameWidth * 4);
             }
             var handPeople = people;
             if (overlay && AnalyzeScene(new(new(session, token, sampleTicks, people, 0, model.ExecutionProvider), crop, frameWidth, frameHeight)

@@ -16,6 +16,8 @@ internal sealed class LiveFeedbackOcr(IVisionFeedbackSession? policy,
     private Task? _worker;
     private FeedbackHeadingProbe? _probe;
     private long _clearedAt;
+    private volatile bool _gradingShot;
+    internal bool IsGradingShot => _gradingShot;
     private string _status = "Loading the feedback reader.";
     private string? _environmentProblem;
     internal string Status => Volatile.Read(ref _environmentProblem) is { } problem ? Volatile.Read(ref _status) + " " + problem : Volatile.Read(ref _status);
@@ -103,6 +105,7 @@ internal sealed class LiveFeedbackOcr(IVisionFeedbackSession? policy,
                 if (pending is not null && Stopwatch.GetElapsedTime(after) > policy.ReadWindow)
                     Finish("No fresh recognition result was confirmed before the feedback window closed.");
                 var pendingCapture = pending is null ? runtime.PendingCapturedStroke : null;
+                _gradingShot = pending is not null || pendingCapture is not null;
                 if (pendingCapture is { } cap && Stopwatch.GetElapsedTime(cap.CompletedAt) > policy.ReadWindow)
                 {
                     if (runtime.ResolveCapturedStroke(cap.Id, false, "No feedback banner read") is { } expired)
@@ -164,6 +167,7 @@ internal sealed class LiveFeedbackOcr(IVisionFeedbackSession? policy,
         }
         finally
         {
+            _gradingShot = false;
             lock (_gate) _searchRegion = null;
             probeStop.Cancel();
             if (probeWorker is not null)

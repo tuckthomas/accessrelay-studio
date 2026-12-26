@@ -105,6 +105,8 @@ internal sealed class VisionSession : IDisposable
     private static int _attemptWritePending;
     private static long _attemptReportNumber;
     private readonly List<(VisionCrop Crop, TaskCompletionSource<CapturedCropFrame?> Completion)> _cropRequests = [];
+    private readonly List<(IReadOnlyList<VisionAutopilotHudCrop> Crops, TaskCompletionSource<Dictionary<string, CapturedCropFrame>?> Completion)> _multiCropRequests = [];
+    internal Func<bool>? IsPriorityOcrBusy { get; set; }
     private XboxStreamTelemetryReader? _telemetryReader;
     private volatile bool _directTelemetry;
     internal string StreamTelemetryReaderStatus => _directTelemetry ? "Reading Xbox WebRTC statistics." : _telemetryReader?.Status ?? "Stream statistics reader has not started.";
@@ -225,6 +227,23 @@ internal sealed class VisionSession : IDisposable
         return await tcs.Task.ConfigureAwait(false);
     }
 
+    internal async Task<Dictionary<string, CapturedCropFrame>?> CaptureRegionsOnceAsync(
+        IReadOnlyList<VisionAutopilotHudCrop> crops, CancellationToken cancellation)
+    {
+        if (crops.Count == 0) return null;
+        foreach (var item in crops) item.Crop.Validate();
+        TaskCompletionSource<Dictionary<string, CapturedCropFrame>?> tcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        lock (_gate)
+        {
+            if (_disposed || _stopping || _worker?.IsAlive != true) return null;
+            _multiCropRequests.RemoveAll(r => r.Completion.Task.IsCompleted);
+            if (_multiCropRequests.Count >= 2) return null;
+            _multiCropRequests.Add((crops, tcs));
+        }
+        using var registration = cancellation.Register(() => tcs.TrySetCanceled(cancellation));
+        return await tcs.Task.ConfigureAwait(false);
+    }
+
     internal void Start(nint hwnd, VisionSettings settings, bool loadModel = true, IVisionRegionTracker? regionTracker = null,
         IVisionLivePredictor? predictor = null, string? poseRoot = null, VisionCaptureModelSet? poseModels = null, bool poseEnabled = false,
         IVisionSceneAnalyzer? sceneAnalyzer = null)
@@ -297,6 +316,7 @@ internal sealed class VisionSession : IDisposable
         bool modelLoadFailed = false;
         Task telemetryWorker = Task.CompletedTask, previewTask = Task.CompletedTask;
         VisionPoseWorker? poses = null;
+        VisionHudOcrWorker? hudOcr = null;
         VisionSceneView? lastScene = null;
         using var telemetryStop = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
         try
@@ -312,6 +332,12 @@ internal sealed class VisionSession : IDisposable
             // preference change can enable it without restarting capture.
             void PreparePose()
             {
+                if (_runtime.Autopilot.Active is { } autopilotRun && poses is null)
+                {
+                    poses = new VisionPoseWorker(resolvedPoseModels ?? autopilotRun.Owner.Models,
+                        settings.ExecutionProvider, autopilotRun.Owner.ModelRoot, sceneAnalyzer);
+                    return;
+                }
                 if (_runtime.Movement.Current is { } binding && poses is null)
                 {
                     poses = new VisionPoseWorker(resolvedPoseModels ?? binding.Plugin.MovementModels,
@@ -502,12 +528,17 @@ internal sealed class VisionSession : IDisposable
                         bool diagnosticActive = diagnostic is { AcceptingFrames: true };
                         var sampled = _runtime.ReadVisionSignalContext();
                         var movement = _runtime.Movement.Active;
-                        bool poseAllowed = (posePredictor?.PoseDetectionEnabled ?? _poseEnabled) || movement != null;
+                        var autopilot = _runtime.Autopilot.Active;
+                        if (autopilot != null && autopilot.HudCrops.Count > 0 && hudOcr is null)
+                            hudOcr = new VisionHudOcrWorker(this, _runtime, () => IsPriorityOcrBusy?.Invoke() == true, cancellation);
+                        bool poseAllowed = (posePredictor?.PoseDetectionEnabled ?? _poseEnabled) || movement != null || autopilot != null;
                         if (poses is null) PreparePose();
                         var observers = _runtime.PoseSignals;
                         if (poses != null) poses.Observers = observers;
                         if (poses?.Failed == true && _runtime.Movement.Current != null)
                             _runtime.ConfigureMovement(null);
+                        if (poses?.Failed == true && autopilot != null)
+                            _runtime.StopAutopilot("Pose model failed. Autopilot stopped.");
                         bool wideScan = poses?.WideScan == true;
                         var overlayPose = poses?.TakeOverlay();
                         VisionSceneView? newScene = null;
@@ -551,8 +582,8 @@ internal sealed class VisionSession : IDisposable
                                         poses.Offer(frame, context, request, allowPostAnchor: diagnosticActive);
                                     else if (diagnosticActive && context.Armed && context.ShotToken != 0 && (!signal.HasDecision || context.StrokeAnchorTimestamp != 0))
                                         poses.Offer(frame, context, posePredictor?.PoseRequest ?? poses.DiagnosticRequest(frame.CaptureTicks), allowPostAnchor: true);
-                                    else if (!signal.HasDecision && (_poseOverlayActive || observers.Length > 0 || movement != null))
-                                        poses.OfferOverlay(frame, posePredictor?.SceneFocus, movement: movement);
+                                    else if (!signal.HasDecision && (_poseOverlayActive || observers.Length > 0 || movement != null || autopilot != null))
+                                        poses.OfferOverlay(frame, posePredictor?.SceneFocus, movement: movement, autopilot: autopilot);
                                     else if (!diagnosticActive)
                                         poses.Cancel();
                                 }
@@ -581,8 +612,8 @@ internal sealed class VisionSession : IDisposable
                         else if (gapTiming is not null) Volatile.Write(ref _signal, null);
                         if (predictor is null && poses is not null)
                         {
-                            if (fresh && (_poseOverlayActive || observers.Length > 0 || movement != null) && poseAllowed && !blockOverlayPose)
-                                poses.OfferOverlay(frame, movement: movement);
+                            if (fresh && (_poseOverlayActive || observers.Length > 0 || movement != null || autopilot != null) && poseAllowed && !blockOverlayPose)
+                                poses.OfferOverlay(frame, movement: movement, autopilot: autopilot);
                             else poses.Cancel();
                         }
                         if (model is not null && (regions is null || regions.Valid))
@@ -619,16 +650,31 @@ internal sealed class VisionSession : IDisposable
                         frames++;
                         bool buildPreview;
                         (VisionCrop Crop, TaskCompletionSource<CapturedCropFrame?> Completion)[] cropRequests;
+                        (IReadOnlyList<VisionAutopilotHudCrop> Crops, TaskCompletionSource<Dictionary<string, CapturedCropFrame>?> Completion)[] multiCropRequests;
                         lock (_gate)
                         {
                             buildPreview = acquisition is null && _previewEnabled && !cancellation.IsCancellationRequested &&
                                 Stopwatch.GetElapsedTime(previewAt, completed).TotalMilliseconds >= 200;
                             cropRequests = _cropRequests.ToArray();
                             _cropRequests.Clear();
+                            if (!hasDecision && _multiCropRequests.Count > 0)
+                            {
+                                multiCropRequests = _multiCropRequests.ToArray();
+                                _multiCropRequests.Clear();
+                            }
+                            else multiCropRequests = [];
                         }
                         foreach (var pendingCrop in cropRequests)
                             if (!pendingCrop.Completion.Task.IsCompleted)
                                 pendingCrop.Completion.TrySetResult(SliceCrop(frame, pendingCrop.Crop));
+                        foreach (var pendingMulti in multiCropRequests)
+                        {
+                            if (pendingMulti.Completion.Task.IsCompleted) continue;
+                            var batch = new Dictionary<string, CapturedCropFrame>(pendingMulti.Crops.Count, StringComparer.Ordinal);
+                            foreach (var item in pendingMulti.Crops)
+                                if (SliceCrop(frame, item.Crop) is { } sliced) batch[item.Key] = sliced;
+                            pendingMulti.Completion.TrySetResult(batch);
+                        }
                         lock (_gate)
                         {
                             _metrics[_metricIndex] = new(frame.Sequence, frame.CaptureTicks, completed, processingMs,
@@ -708,11 +754,15 @@ internal sealed class VisionSession : IDisposable
             {
                 foreach (var pendingCrop in _cropRequests) pendingCrop.Completion.TrySetResult(null);
                 _cropRequests.Clear();
+                foreach (var pendingMulti in _multiCropRequests) pendingMulti.Completion.TrySetResult(null);
+                _multiCropRequests.Clear();
                 if (model is not null) _lastModelEvents = model.Diagnostics.ExportEvents();
                 _model = null;
                 _status = _status with { Running = false, CanArm = false, CaptureFailed = !cancellation.IsCancellationRequested && _status.CaptureFailed,
                     Message = cancellation.IsCancellationRequested ? "Observation stopped." : _status.Message };
             }
+            try { hudOcr?.Dispose(); }
+            catch (Exception error) { lock (_gate) _status = _status with { Message = "HUD OCR shutdown failed. " + error.Message }; }
             try { poses?.Dispose(); }
             catch (Exception error) { lock (_gate) _status = _status with { Message = "Pose shutdown failed. " + error.Message }; }
             try { model?.Dispose(); predictor?.Dispose(); _livePredictor = null; }

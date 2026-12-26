@@ -1,0 +1,138 @@
+using System.Text.Json;
+using AccessRelayStudio.Core;
+
+internal static class AutopilotVerification
+{
+    private sealed class FakePlugin : IVisionAutopilotPlugin
+    {
+        public VisionCaptureModelSet AutopilotModels => new("test", "", "", "");
+        public IVisionAutopilotSession CreateAutopilotSession(JsonElement settings) => new FakeSession();
+        public JsonElement ExportAutopilotState() => JsonSerializer.SerializeToElement(new { });
+        public JsonElement UpdateAutopilotSettings(JsonElement settings) => settings;
+        public JsonElement ResetAutopilotProgress(JsonElement request) => JsonSerializer.SerializeToElement(new { });
+    }
+
+    private sealed class FakeSession : IVisionAutopilotSession
+    {
+        public IReadOnlyList<VisionAutopilotHudCrop> HudCrops => [];
+        public void ObserveHud(in VisionAutopilotHudSample hud) { }
+        public VisionAutopilotDecision Analyze(in VisionSceneInput scene, ReadOnlySpan<byte> frame, int stride) => new("ok");
+        public JsonElement ExportStatus() => JsonSerializer.SerializeToElement(new { phase = "test" });
+    }
+
+    internal static void Run()
+    {
+        var arbiter = new ControllerOutputArbiter(1000);
+        arbiter.Configure(VisionSettings.Default, new VisionControllerAction
+        {
+            Kind = VisionActionKind.RightStickStroke,
+            AllowVirtualTrigger = true,
+            StrokeDurationMs = 80,
+            AnchorFraction = 0.65,
+        });
+        arbiter.BeginSession();
+        arbiter.Sample(default, default, connected: true, outputAvailable: true, conflictingAutomation: false, now: 0);
+        Check(arbiter.SetArmed(true), "Failed to arm arbiter for autopilot trigger test.");
+        // Clear _needsPhysicalRelease after arming.
+        arbiter.Sample(default, default, connected: true, outputAvailable: true, conflictingAutomation: false, now: 1);
+        var autopilot = arbiter.Autopilot;
+        var binding = new VisionAutopilot.Binding("test", new FakePlugin(), default, "", new("test", "", "", ""), OfflineConfirmed: true);
+
+        static void Check(bool ok, string reason) { if (!ok) throw new Exception(reason); }
+
+        // Requires explicit offline confirmation.
+        bool rejectedOnline = false;
+        try { autopilot.Start(binding with { OfflineConfirmed = false }, new FakeSession(), 0); }
+        catch (InvalidOperationException) { rejectedOnline = true; }
+        Check(rejectedOnline, "Autopilot allowed starting without offline confirmation.");
+
+        ControllerState Poll(long t, ControllerState? physical = null, PaddleButtons held = 0, PaddleButtons pressed = 0,
+            bool connected = true, bool output = true, bool conflict = false)
+        {
+            var p = physical ?? default;
+            return arbiter.Sample(p, p, connected, output, conflict, t, heldPaddles: held, pressedPaddles: pressed);
+        }
+
+        void Feed(long t, VisionAutopilotDecision decision) =>
+            autopilot.Active!.Latest = new(t, decision);
+
+        // 1. Hands-free steering and discrete button tap pulse.
+        autopilot.Start(binding, new FakeSession(), 1);
+        Feed(2, new("Moving", X: 0.5, Y: -1.0, Active: true, TapButton: ControlId.A, TapDurationMs: 60));
+        var steered = Poll(10);
+        Check(steered.LeftX == 16384 && steered.LeftY == -32767 && steered.Buttons == (ushort)ControlId.A,
+            $"Hands-free steer/tap mismatch: {steered}");
+        // Tap clears after 60 ms without repeating on the same observation tick.
+        var afterTap = Poll(75);
+        Check(afterTap.Buttons == 0 && afterTap.LeftX == 16384,
+            $"Tap did not clear cleanly after pulse duration: {afterTap}");
+
+        // 2. Virtual trigger handoff for vision action: suppresses movement while shot runs.
+        Feed(80, new("Shooting", X: 0.75, Y: 0.5, Active: true, TriggerVisionAction: true));
+        var triggerStart = Poll(85);
+        Check(autopilot.VirtualTriggerHeld, "Expected VirtualTriggerHeld to engage.");
+        Check(triggerStart.LeftX == 0 && triggerStart.LeftY == 0,
+            $"Movement was not suppressed during virtual shot trigger: {triggerStart}");
+        Check(arbiter.Status.State is VisionRunState.TrackingShot or VisionRunState.Ready,
+            $"Expected armed arbiter to observe virtual shot trigger, got {arbiter.Status.State}.");
+        // Verify held trigger releases when max duration expires (clamped to 3000 ms) and enforces cooldown.
+        var afterShot = Poll(3200);
+        Check(!autopilot.VirtualTriggerHeld, "VirtualTriggerHeld did not release after timeout.");
+        Check(afterShot.LeftX == 0 && afterShot.LeftY == 0, "Stale sample moved stick after shot ended.");
+
+        // 3. Physical-input kill-switch on every input channel.
+        void CheckKillSwitch(string label, ControllerState physical, PaddleButtons held = 0, PaddleButtons pressed = 0)
+        {
+            autopilot.Start(binding, new FakeSession(), 3000);
+            Feed(3005, new("Moving", X: 1, Y: 0, Active: true));
+            var before = Poll(3010);
+            Check(before.LeftX == short.MaxValue, $"{label}: autopilot did not engage before kill test.");
+            var after = Poll(3015, physical, held, pressed);
+            Check(autopilot.Active == null && after.LeftX == physical.LeftX && after.Buttons == physical.Buttons,
+                $"{label}: physical input did not immediately stop autopilot and pass through.");
+        }
+        CheckKillSwitch("LeftStick", default(ControllerState) with { LeftX = -20000 });
+        CheckKillSwitch("RightStick", default(ControllerState) with { RightY = -20000 });
+        CheckKillSwitch("Button", default(ControllerState) with { Buttons = (ushort)ControlId.B });
+        CheckKillSwitch("LeftTrigger", default(ControllerState) with { LeftTrigger = 128 });
+        CheckKillSwitch("RightTrigger", default(ControllerState) with { RightTrigger = 128 });
+        CheckKillSwitch("PaddleHeld", default, held: PaddleButtons.SmallLeft);
+        CheckKillSwitch("PaddlePressed", default, pressed: PaddleButtons.LargeRight);
+
+        // 4. Staleness guard (> 200 ms neutralizes, > 2000 ms stops).
+        autopilot.Start(binding, new FakeSession(), 4000);
+        Feed(4005, new("Moving", X: 1, Y: 0, Active: true));
+        Check(Poll(4010).LeftX == short.MaxValue, "Expected active steering.");
+        Check(Poll(4210).LeftX == 0 && autopilot.Active != null, "Expected neutral output past 200 ms stale threshold.");
+        Check(Poll(6010).LeftX == 0 && autopilot.Active == null, "Expected stop past 2000 ms timeout.");
+
+        // 5. Offline-mode rejection and StopRequired.
+        autopilot.Start(binding, new FakeSession(), 7000);
+        Feed(7005, new("Online detected", X: 1, Y: 0, Active: true, OfflineEligible: false));
+        Check(Poll(7010).LeftX == 0 && autopilot.Active == null, "OfflineEligible=false did not stop autopilot.");
+
+        autopilot.Start(binding, new FakeSession(), 7100);
+        Feed(7105, new("Goals done", X: 1, Y: 0, Active: true, StopRequired: true));
+        Check(Poll(7110).LeftX == 0 && autopilot.Active == null, "StopRequired=true did not stop autopilot.");
+
+        // 6. Disconnect, conflict, training recording, and source loss stop autopilot.
+        autopilot.Start(binding, new FakeSession(), 7200);
+        Feed(7205, new("Moving", X: 1, Y: 0, Active: true));
+        Check(Poll(7210, connected: false) == default && autopilot.Active == null, "Disconnect did not stop autopilot.");
+
+        autopilot.Start(binding, new FakeSession(), 7300);
+        Feed(7305, new("Moving", X: 1, Y: 0, Active: true));
+        Check(Poll(7310, conflict: true).LeftX == 0 && autopilot.Active == null, "Conflict did not stop autopilot.");
+
+        autopilot.Start(binding, new FakeSession(), 7400);
+        arbiter.SetTrainingRecording(true);
+        Check(autopilot.Active == null, "Training recording did not stop autopilot.");
+        arbiter.SetTrainingRecording(false);
+
+        autopilot.Start(binding, new FakeSession(), 7500);
+        arbiter.Invalidate("source lost", sourceLost: true, disarm: true);
+        Check(autopilot.Active == null, "Source loss did not stop autopilot.");
+
+        Console.WriteLine("SUCCESS autopilot hands-free steering, tap pulse, virtual trigger handoff, kill-switch, staleness, offline guard, and lifecycle stops.");
+    }
+}

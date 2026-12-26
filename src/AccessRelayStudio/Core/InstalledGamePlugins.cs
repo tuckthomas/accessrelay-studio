@@ -295,6 +295,21 @@ internal sealed class InstalledGamePlugins(
             string.Equals(a.Sha256, hash, StringComparison.OrdinalIgnoreCase)));
         return match is null ? null : ModelDirectory(match.Vision.Id);
     }
+    internal string? CaptureModelsDirectory(VisionCaptureModelSet models)
+    {
+        static bool HasAsset(Loaded item, string name, string hash) =>
+            string.IsNullOrEmpty(hash) || item.Pack.Manifest.Assets.Any(a =>
+                a.Kind == GamePackAssetKind.CaptureModel && a.Path == "capture-models/" + name &&
+                string.Equals(a.Sha256, hash, StringComparison.OrdinalIgnoreCase));
+        var match = _active.FirstOrDefault(item =>
+            HasAsset(item, "pose.onnx", models.PoseSha256)
+            && HasAsset(item, "text-det.onnx", models.TextDetectorSha256)
+            && HasAsset(item, "text-rec.onnx", models.TextRecognizerSha256));
+        return match is not null ? ModelDirectory(match.Vision.Id)
+            : string.IsNullOrEmpty(models.TextDetectorSha256) && string.IsNullOrEmpty(models.TextRecognizerSha256)
+                ? PoseDirectory(models.PoseSha256)
+                : null;
+    }
     internal string ModelDirectory(string gameId) => Path.Combine(Require(gameId).Pack.DirectoryPath, "capture-models");
     private Loaded Require(string gameId) => _active.FirstOrDefault(item => item.Vision.Id == gameId)
         ?? throw new InvalidOperationException("The game implementation is not installed.");

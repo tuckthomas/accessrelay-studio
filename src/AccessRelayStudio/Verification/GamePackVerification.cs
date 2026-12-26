@@ -59,6 +59,18 @@ internal static class GamePackVerification
                 demo.Manifest with { Presets = [new("Invalid", ImmutableDictionary<string, double>.Empty.Add("press-ms", 42))] }
             };
             foreach (var candidate in candidates) Expect<InvalidDataException>(candidate.Validate);
+            // Multi-module add-ons can ship up to 128 uniquely named checked resources.
+            var runtimeAsset = new GamePackAsset("runtime/test.dll", GamePackAssetKind.Runtime, 16, new string('a', 64));
+            var baseService = new GamePackManifest
+            {
+                SchemaVersion = 2, ApiVersion = 2, Id = "asset-limit-check", Version = "1.0.0",
+                Name = "Asset limit check", Description = "Verifies the 128-resource cap.", License = "0BSD",
+                Runtime = new("runtime/test.dll", "Test.Factory", "", "", "", ContractVersion: 26),
+            };
+            var fifty = baseService with { Assets = [runtimeAsset, .. Enumerable.Range(0, 49).Select(i => new GamePackAsset($"data/item-{i}.json", GamePackAssetKind.Data, 4, new string('b', 64)))] };
+            fifty.Validate();
+            var tooMany = baseService with { Assets = [runtimeAsset, .. Enumerable.Range(0, 128).Select(i => new GamePackAsset($"data/item-{i}.json", GamePackAssetKind.Data, 4, new string('b', 64)))] };
+            Expect<InvalidDataException>(tooMany.Validate);
             using var canceled = new CancellationTokenSource(); canceled.Cancel();
             Expect<OperationCanceledException>(() => library.Import(Path.Combine(demo.DirectoryPath, "pack.json"), canceled.Token));
             Equal(false, Directory.EnumerateDirectories(Path.Combine(directory, "library"), ".import-*").Any());

@@ -50,7 +50,7 @@ public sealed record GamePackReference(string Id, string Version, string Manifes
 }
 public sealed record GamePackManifest
 {
-    internal const int MaximumRuntimeContract = 25;
+    internal const int MaximumRuntimeContract = 26;
     // The first contract with packages that supply audio and belong to no game.
     private const int AudioSourceContract = 21;
     // The first contract with non-game plugins that contribute a sidebar workspace page.
@@ -108,8 +108,8 @@ public sealed record GamePackManifest
             throw new InvalidDataException($"This add-on needs runtime contract {newer.ContractVersion}. This version of Studio supports up to {MaximumRuntimeContract}. Update Studio in Settings, then try again.");
         if ((SchemaVersion == 1 && Runtime is not null) || (SchemaVersion == 2 && (Runtime is null || (GameId.Length == 0 && Runtime.ContractVersion < AudioSourceContract))))
             throw new InvalidDataException("An implementation add-on requires schema/API 2, a game identity and a runtime declaration.");
-        if (Assets.IsDefault || Assets.Length > 40 || Assets.Any(asset => asset is null) || Assets.Select(asset => asset.Path).Distinct(StringComparer.OrdinalIgnoreCase).Count() != Assets.Length)
-            throw new InvalidDataException("A game pack needs at most 40 uniquely named resources.");
+        if (Assets.IsDefault || Assets.Length > 128 || Assets.Any(asset => asset is null) || Assets.Select(asset => asset.Path).Distinct(StringComparer.OrdinalIgnoreCase).Count() != Assets.Length)
+            throw new InvalidDataException("A game pack needs at most 128 uniquely named resources.");
         long total = 0;
         foreach (var asset in Assets)
         {

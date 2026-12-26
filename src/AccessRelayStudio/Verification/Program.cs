@@ -15,8 +15,9 @@ if (args is ["--goals"]) { GoalEngineVerification.Run(); return; }
 if (args is ["--input-scheduling"]) { InputSchedulingVerification.Run(); return; }
 
 if (args is ["--movement-pack", var movementManifest, var modelManifest]) { MovementVerification.VerifyPackages(movementManifest, modelManifest); return; }
+if (args is ["--autopilot"]) { AutopilotVerification.Run(); return; }
 if (args is ["--movement"]) { MovementVerification.Run(); return; }
-if (args is ["--vision-only"]) { MovementVerification.Run(); VisionVerification.Run(); InputSchedulingVerification.Run(); Console.WriteLine("SUCCESS Vision output verification."); return; }
+if (args is ["--vision-only"]) { MovementVerification.Run(); AutopilotVerification.Run(); VisionVerification.Run(); InputSchedulingVerification.Run(); Console.WriteLine("SUCCESS Vision output verification."); return; }
 if (args is ["--committed-stroke-replay", var attempts, var replayOutput]) { CommittedStrokeReplayVerification.Run(attempts, replayOutput); return; }
 if (args is ["--p4-delivery-replay", var gain, var deliveryReport, _, ..]) { PaddleDeliveryReplay.Run(gain, deliveryReport, args[3..]); return; }
 
@@ -80,6 +81,7 @@ var tests = new (string Name, Action Run)[]
     ("Switch navigation ordering, debounce, bounded history and fresh physical edges", SwitchNavigationVerification.Run),
     ("Elapsed-time stick smoothing, independent axes, neutralization and persistence", StickSmoothingVerification.Run),
     ("Sticky button edges, resets, manual composition and legacy profile compatibility", StickyButtonVerification.Run),
+    ("Autopilot hands-free steering, tap pulse, virtual trigger handoff, physical kill-switch, staleness and offline guard", AutopilotVerification.Run),
     ("Vision deadlines, manual cancellation, release latch, generations, freshness and ownership", VisionVerification.Run),
     ("Input timing, cancellation and stream-health evidence", InputSchedulingVerification.Run),
     ("Lua timing, live input, state, cancellation, budgets and profile compatibility", LuaVerification.Run),
