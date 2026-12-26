@@ -8,6 +8,7 @@ namespace AccessRelayStudio.Vision;
 // There is no backlog, frame lease, controller reference or wait on inference.
 internal sealed class VisionPoseWorker : IDisposable
 {
+    internal volatile IControllerPoseSignal[] Observers = [];
     internal const int Size = 416;
     internal const int MaxPatchSide = 1024;
     private readonly byte[] _image = new byte[Size * Size * 4];
@@ -263,6 +264,19 @@ internal sealed class VisionPoseWorker : IDisposable
                 // Never follow a spectator's hand. Prefer the known player over other people.
                 var visible = scene.People.Where(p => p.Relevant && Array.IndexOf(people, p.Pose) >= 0).ToArray();
                 var subject = visible.Where(p => p.Role == VisionSceneRole.Subject).ToArray();
+                if (subject.Length == 1 && !stop.IsCancellationRequested)
+                {
+                    foreach (var observer in Observers)
+                    {
+                        try
+                        {
+                            observer.Observe(new VisionSceneInput(new(session, token, sampleTicks, people, 0, model.ExecutionProvider),
+                                crop, frameWidth, frameHeight) { Pixels = _image.AsSpan(0, w * h * 4), Width = w, Height = h, Stride = w * 4 },
+                                subject[0], source);
+                        }
+                        catch (Exception e) { Trace.TraceWarning("Controller pose signal failed: {0}", e.GetType().Name); }
+                    }
+                }
                 handPeople = (subject.Length > 0 ? subject : visible).Select(p => p.Pose).ToArray();
             }
             VisionHandPose[]? hands = null;

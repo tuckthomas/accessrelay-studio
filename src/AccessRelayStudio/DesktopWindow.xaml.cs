@@ -255,7 +255,7 @@ public sealed partial class DesktopWindow : Window
                 {
                     feedback.Configure(_controller!.FeedbackSettings);
                     using (BenchmarkTrace.Measure("service.runtime"))
-                        _runtime = new StudioRuntime(input, _controller!.ActiveProfile, _controller.Deadzone, feedback);
+                        _runtime = new StudioRuntime(input, _controller!.RuntimeProfile, _controller.Deadzone, feedback);
                 }
                 catch { feedback.Dispose(); input.Dispose(); throw; }
                 _runtime.SetScriptsEnabled(false);

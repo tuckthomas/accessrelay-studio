@@ -50,6 +50,12 @@ internal sealed class StudioRuntime : IDisposable, IAsyncDisposable
     private readonly Stopwatch _clock = Stopwatch.StartNew();
     private readonly ControllerOutputArbiter _vision = new(Stopwatch.Frequency);
     private readonly VisionStrokeCapture _strokeCapture = new(Stopwatch.Frequency);
+    internal volatile IControllerPoseSignal[] PoseSignals = [];
+    private static IControllerPoseSignal[] SignalsFor(StudioProfile profile) =>
+        profile.Bindings.Values.Where(b => b.Enabled && b.Script == ScriptKind.Lua && b.LuaScriptId.HasValue)
+            .SelectMany(b => profile.LuaScripts[b.LuaScriptId!.Value].PoseSignals?.Values ?? [])
+            .Distinct().ToArray();
+
     internal VisionMovement Movement => _vision.Movement;
     internal void CancelMovementHold()
     {
@@ -592,6 +598,7 @@ internal sealed class StudioRuntime : IDisposable, IAsyncDisposable
         _stickDeadzone = stickDeadzone;
         _visionProfile = initial;
         _engine.Apply(initial);
+        PoseSignals = SignalsFor(initial);
         _sticky.Configure(initial.StickyControls);
         _smoother.Configure(initial.Smoothing);
         _releaseScheduler = new ReleaseScheduler(GetReleaseDeadline, AdvanceReleaseDeadline, HighResolutionReleaseTimer.TryCreate());
@@ -606,6 +613,7 @@ internal sealed class StudioRuntime : IDisposable, IAsyncDisposable
             RequireTrainingStoppedLocked("applying or changing a macro profile");
             bool changed = _visionProfile.Id != profile.Id;
             _engine.Apply(profile);
+            PoseSignals = SignalsFor(profile);
             _sticky.Configure(profile.StickyControls);
             _smoother.Configure(profile.Smoothing);
             _visionProfile = profile;

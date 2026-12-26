@@ -303,7 +303,8 @@ export function ScriptBuilderPage({ state, status, command, onOpenController }: 
   };
 
   const recordingBusy = status.recording?.isRecording || !!status.recording?.pending;
-  const reusableScripts = scripts.filter(item => !pluginLuaIds.has(item.id) && item.id !== draft?.id);
+  const savedScripts = scripts.filter(item => !pluginLuaIds.has(item.id));
+  const reusableScripts = savedScripts.filter(item => item.id !== draft?.id);
 
   return <div className="page-stack script-builder-page">
     <SectionHeader
@@ -325,17 +326,17 @@ export function ScriptBuilderPage({ state, status, command, onOpenController }: 
       ariaLabel="Script Builder views"
       items={[
         { id: 'chain', label: 'Chain Builder' },
-        { id: 'lua', label: 'Lua Editor', count: scripts.length },
+        { id: 'lua', label: 'Lua Editor', count: savedScripts.length },
       ]}
     />
 
     {tab === 'lua' ? (
-      <LuaEditor state={state} status={status} command={command} initialId={codeScriptId} />
+      <LuaEditor state={{ ...state, activeProfile: { ...profile, luaScripts: savedScripts } }} status={status} command={command} initialId={codeScriptId} />
     ) : (
       <div className="script-builder-layout">
         <Card title="Saved scripts & macros" description={`Profile · ${profile.name || 'No active profile'}`}>
           <div className="stack">
-            {scripts.length === 0 ? (
+            {savedScripts.length === 0 ? (
               <EmptyState
                 icon="code"
                 title="No scripts yet"
@@ -344,7 +345,7 @@ export function ScriptBuilderPage({ state, status, command, onOpenController }: 
               />
             ) : (
               <div className="sequence-list">
-                {scripts.map(script => {
+                {savedScripts.map(script => {
                   const boundTo = boundLabelsFor(script.id);
                   const refs = Array.isArray(script.referencedPluginActions) && script.referencedPluginActions.length > 0;
                   return (
@@ -405,7 +406,7 @@ export function ScriptBuilderPage({ state, status, command, onOpenController }: 
               </Field>
 
               <div className="script-builder-palette">
-                <p className="script-builder-section-title">Add step</p>
+                <p className="script-builder-section-title">Installed add-ons</p>
                 {pluginGroups.length === 0 ? (
                   <p className="subtle">No add-on actions are currently exposed.</p>
                 ) : (

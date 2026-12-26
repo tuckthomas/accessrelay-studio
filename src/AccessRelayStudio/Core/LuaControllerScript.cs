@@ -18,6 +18,8 @@ public sealed record LuaScriptOrigin(string PackId, string Version, string Manif
 public sealed record LuaControllerScript(Guid Id, string Name, string Source)
 {
     public ImmutableDictionary<string, double> Tuning { get; init; } = ImmutableDictionary<string, double>.Empty;
+    [System.Text.Json.Serialization.JsonIgnore]
+    internal IReadOnlyDictionary<string, IControllerPoseSignal>? PoseSignals { get; init; }
     public RecordedInputTraining? Training { get; init; }
     public LuaScriptOrigin? Origin { get; init; }
     public const int MaxScripts = 32;
@@ -101,6 +103,8 @@ internal sealed class LuaControllerProgram
         var input = new Table(_vm);
         input["down"] = Callback(args => DynValue.NewBoolean(ControlMap.IsPressed(Control(args, 0), _input, _paddles)));
         input["axis"] = Callback(args => DynValue.NewNumber(ReadAxis(Text(args, 0))));
+        input["signal"] = Callback(args => DynValue.NewNumber(
+            source.PoseSignals?.TryGetValue(Text(args, 0), out var signal) == true ? signal.Read(System.Diagnostics.Stopwatch.GetTimestamp()) : 0));
         input["trigger"] = Callback(_ => DynValue.NewString(_trigger.ToString()));
         _vm.Globals["input"] = input;
         var output = new Table(_vm);
@@ -190,6 +194,7 @@ internal sealed class LuaControllerProgram
             ActivePluginTrigger = active ? (pluginId, actionId) : null;
             return DynValue.Nil;
         });
+        action["unavailable"] = Callback(_ => throw new ScriptRuntimeException("Install the missing add-on action before running this macro."));
         _vm.Globals["action"] = action;
         _vm.Globals["wait"] = Callback(args =>
         {

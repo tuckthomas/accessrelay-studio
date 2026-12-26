@@ -46,9 +46,10 @@ describe('ScriptBuilderPage', () => {
       return null;
     });
 
-    const state = makeState();
+    const state = makeState([{ id: '7a4e1c01-27aa-4c0b-8b1d-000000000001', name: 'Installed standalone script' }]);
     const { rerender } = render(<ScriptBuilderPage state={state} status={state.status} command={command} />);
 
+    expect(screen.queryByText('Installed standalone script')).toBeNull();
     fireEvent.click(screen.getAllByRole('button', { name: 'New macro' })[0]);
     fireEvent.change(screen.getByLabelText('Macro name'), { target: { value: 'Step + Assist' } });
     fireEvent.click(screen.getByRole('button', { name: 'Add Micro Step' }));

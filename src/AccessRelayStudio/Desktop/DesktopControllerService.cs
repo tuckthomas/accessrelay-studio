@@ -45,6 +45,7 @@ internal sealed class DesktopControllerService : IDesktopModule, IMarketplaceIns
     private sealed record TrainerRecording(string Key, Guid ProfileId, string ShotId, string ShotInput);
     private TrainerRecording? _trainerRecording;
 
+    internal StudioProfile RuntimeProfile => ControllerActionResolver.Resolve(_active, _installedPlugins);
     internal StudioProfile ActiveProfile => _active;
     internal void SaveCalibratedLua(Guid profileId, ControlId control, string expectedKey, LuaControllerScript script)
     {
@@ -140,8 +141,15 @@ internal sealed class DesktopControllerService : IDesktopModule, IMarketplaceIns
         finally { _packOperation = null; }
     }
 
+    private IVisionGamePlugin[] _installedPlugins = [];
     internal void ApplyInventory(GamePackInventory inventory)
     {
+        var plugins = _visionPlugins();
+        if (!_installedPlugins.SequenceEqual(plugins))
+        {
+            _installedPlugins = plugins.ToArray();
+            _runtime()?.Apply(ControllerActionResolver.Resolve(_active, _installedPlugins));
+        }
         _packs = inventory.Packs;
         _packErrors = inventory.Errors;
         _history = inventory.Deferred;
@@ -253,6 +261,7 @@ internal sealed class DesktopControllerService : IDesktopModule, IMarketplaceIns
             }),
             luaScripts = _active.LuaScripts.Values.OrderBy(script => script.Name).Select(script => new { script.Id, script.Name,
                 training = script.Training?.Summary(script.Source),
+                addOnSteps = ControllerActionResolver.Steps(script.Source).Select(item => new { pluginId = item.PluginId, actionId = item.ActionId }),
                 referencedPluginActions = LuaControllerScript.ReferencedPluginActions(script.Source).Select(item => new { pluginId = item.PluginId, actionId = item.ActionId }) })
         },
         devices = _runtime()?.Latest?.Input.Devices ?? [], selectedDeviceId = _runtime()?.Latest?.Input.DeviceId,
@@ -275,7 +284,7 @@ internal sealed class DesktopControllerService : IDesktopModule, IMarketplaceIns
             kind = EnumName(action.Kind),
             luaScriptId = action.Script?.Id,
             source = action.Script?.Source,
-            tuning = action.Script?.Tuning,
+            tuning = action.Script is { } installed ? installed.Tuning.SetItems(_active.LuaScripts.GetValueOrDefault(installed.Id)?.Tuning ?? installed.Tuning) : null,
             description = action.Description ?? ""
         })),
         recordingChannels = Enum.GetValues<RecordingChannels>().Where(value => value != RecordingChannels.None)
@@ -837,7 +846,7 @@ internal sealed class DesktopControllerService : IDesktopModule, IMarketplaceIns
         RequireEditable(allowPending); profile = LuaProfileMigration.Convert(profile) with { ScriptsEnabled = _runtime()?.ScriptsEnabled == true };
         profile.Validate(); foreach (var script in profile.LuaScripts.Values) _ = new LuaControllerProgram(script);
         _store.SaveRecordingEdit(_persisted, profile);
-        _runtime()?.Apply(profile); _active = _persisted = profile; _revision++;
+        _runtime()?.Apply(ControllerActionResolver.Resolve(profile, _installedPlugins)); _active = _persisted = profile; _revision++;
         RefreshProfiles(); _notice = "Saved " + profile.Name + ".";
     }
 
@@ -847,7 +856,7 @@ internal sealed class DesktopControllerService : IDesktopModule, IMarketplaceIns
         _persisted = profile;
         _active = profile with { ScriptsEnabled = _runtime()?.ScriptsEnabled == true };
         _packOperation?.Cancel();
-        _runtime()?.Apply(_active); _store.SaveSelectedId(profile.Id); _revision++;
+        _runtime()?.Apply(ControllerActionResolver.Resolve(_active, _installedPlugins)); _store.SaveSelectedId(profile.Id); _revision++;
         RefreshProfiles(); _notice = "Using " + profile.Name + ".";
     }
 
