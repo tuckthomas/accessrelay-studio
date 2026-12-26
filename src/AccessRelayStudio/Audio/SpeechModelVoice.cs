@@ -140,7 +140,9 @@ internal sealed class SpeechModelVoice : IDisposable
         public int Read(float[] buffer, int offset, int count)
         {
             int read = Math.Min(count, samples.Length - _position);
-            Array.Copy(samples, _position, buffer, offset, read);
+            // NAudio's SampleToWaveProvider can expose a byte[] as a float[].
+            // Copy the PCM bytes so both that buffer and normal float arrays work.
+            Buffer.BlockCopy(samples, _position * sizeof(float), buffer, offset * sizeof(float), read * sizeof(float));
             _position += read;
             return read;
         }

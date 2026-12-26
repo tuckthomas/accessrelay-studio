@@ -21,6 +21,8 @@ for (int i = 0; i < args.Length; i++)
 }
 args = filteredArgs.ToArray();
 
+if (args is ["--soundboard"]) { SoundboardChecks.Run(); return; }
+
 if (args is ["--xbox-rust-abi"]) { await XboxRustEngineChecks.RunAsync(); return; }
 if (args is ["--xbox-ab-benchmark", var abOutput]) { XboxAbBenchmark.Run(abOutput); return; }
 if (args is ["--xbox-recording-overhead", "--exact-gpu"]) { XboxDecoderBenchmark.RecordingOverhead(true); return; }
