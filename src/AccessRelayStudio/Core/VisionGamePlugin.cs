@@ -93,6 +93,7 @@ public sealed record VisionPlayerMenu(
 
     internal string? AutopilotId { get; init; }
     internal bool Running { get; init; }
+    internal string? AutopilotCommand => AutopilotId is null ? null : Running ? Stop : StartAutopilot;
     internal VisionPlayerControl? Assistance => Controls.FirstOrDefault(c =>
         c.Id == (MovementId is null ? "assistance" : MovementToggle) && c.Kind == VisionPlayerControlKind.Toggle);
     internal bool? Indicator => AutopilotId is null ? Assistance?.BoolValue : Running;
@@ -104,13 +105,13 @@ public sealed record VisionPlayerMenu(
         {
             AutopilotId = id,
             Running = running,
-            Controls = [new(running ? Stop : ConfirmStart, running ? "Stop Autopilot" : "Confirm offline and start",
+            Controls = [new(running ? Stop : StartAutopilot, running ? "Stop Autopilot" : "Start Autopilot",
                 VisionPlayerControlKind.Action)]
         };
         return primary is null ? pilot : primary with { Companion = pilot };
     }
 
-    internal const string ConfirmStart = "studio.autopilot.confirmOfflineStart", Stop = "studio.autopilot.stop";
+    internal const string StartAutopilot = "studio.autopilot.start", Stop = "studio.autopilot.stop";
 }
 
 public sealed record VisionEvidenceRegion(string Name, string File, int Width, int Height, VisionCrop Crop);

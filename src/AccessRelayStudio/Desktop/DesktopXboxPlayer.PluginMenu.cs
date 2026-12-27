@@ -221,6 +221,9 @@ public sealed partial class DesktopXboxPlayer
 
         try
         {
+            // Release overlay navigation before waiting for the controller to return to neutral.
+            if (controlId == VisionPlayerMenu.StartAutopilot && _panel != Panel.Grip)
+                ShowPanel(Panel.Grip);
             await apply(controlId, value);
         }
         finally

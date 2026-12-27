@@ -62,25 +62,53 @@ internal sealed class StudioRuntime : IDisposable, IAsyncDisposable
     {
         lock (_sync) Movement.Cancel("Video paused. Release and hold again.");
     }
-    internal void StartAutopilot(VisionAutopilot.Binding binding, IVisionAutopilotSession session)
+    // The session owns its coordinated tracker. Keep any standalone hold binding for manual play.
+    internal string? EnabledMovementId => Autopilot.Active?.Owner.MovementId ?? Movement.Current?.Id;
+    internal object MovementStatus => Autopilot.Active?.Owner.MovementId is { } id
+        ? new { id, enabled = true, held = false, control = (string?)null, message = "Autopilot is controlling movement." }
+        : Movement.Snapshot;
+
+    internal async Task StartAutopilotAsync(VisionAutopilot.Binding binding, IVisionAutopilotSession session,
+        CancellationToken cancellation)
     {
-        lock (_sync)
+        // The menu command can arrive on the same poll as the press that selected it.
+        // Require a fresh neutral sample after the overlay gives control back to gameplay.
+        long began = Stopwatch.GetTimestamp();
+        while (true)
         {
-            if (_latest?.Input is not { IsConnected: true } input)
-                throw new InvalidOperationException("Connect your physical controller before starting autopilot.");
-            if (_output?.IsAvailable != true)
-                throw new InvalidOperationException("Connect controller output before starting autopilot.");
-            if (_visionTrainingRecording || _recorder is not null)
-                throw new InvalidOperationException("Stop recording before starting autopilot.");
-            if (_navigation.Enabled || _navigationNeedsNeutral || _voiceCommands.Enabled || _configuringInput || _inputNeedsNeutral || _luaCalibrationControl.HasValue || _luaCalibrationPickupAt != 0)
-                throw new InvalidOperationException("Exit navigation, voice commands, and calibration trials before starting autopilot.");
-            if (_engine.Status.IsActive)
-                throw new InvalidOperationException("Stop active macro scripts before starting autopilot.");
-            if (VisionAutopilot.HasPhysicalInput(input.State, input.HeldPaddles, input.PressedPaddles))
-                throw new InvalidOperationException("Release all controller inputs before starting autopilot.");
-            Movement.Configure(null);
-            Autopilot.Start(binding, session, Stopwatch.GetTimestamp());
+            await Task.Delay(16, cancellation);
+            lock (_sync)
+            {
+                cancellation.ThrowIfCancellationRequested();
+                if (_latest?.Input is not { IsConnected: true } input)
+                    throw new InvalidOperationException("Connect your physical controller before starting autopilot.");
+                if (_output?.IsAvailable != true)
+                    throw new InvalidOperationException("Connect controller output before starting autopilot.");
+                if (_visionTrainingRecording || _recorder is not null)
+                    throw new InvalidOperationException("Stop recording before starting autopilot.");
+                if (_navigation.Enabled || _navigationNeedsNeutral || _voiceCommands.Enabled || _configuringInput || _inputNeedsNeutral || _luaCalibrationControl.HasValue || _luaCalibrationPickupAt != 0)
+                    throw new InvalidOperationException("Exit navigation, voice commands, and calibration trials before starting autopilot.");
+                if (_engine.Status.IsActive)
+                    throw new InvalidOperationException("Stop active macro scripts before starting autopilot.");
+                var control = VisionAutopilot.ActiveControl(input.State, input.HeldPaddles | input.PressedPaddles, _stickDeadzone);
+                if (!_inPlayerMenu && control is null && _latestInputSampleTicks > began)
+                {
+                    if (VisionArmBlockerLocked(autopilot: true) is { } blocker)
+                        throw new InvalidOperationException(blocker);
+                    if (!_vision.Status.Armed && !SetVisionArmedLocked(true))
+                        throw new InvalidOperationException(_vision.Status.Message);
+                    if (Movement.Active is not null) Movement.Cancel("Autopilot is controlling movement.");
+                    Autopilot.Start(binding with { Deadzone = _stickDeadzone }, session, Stopwatch.GetTimestamp());
+                    break;
+                }
+                if (Stopwatch.GetElapsedTime(began).TotalSeconds >= 1.5)
+                    throw new InvalidOperationException(control is not null
+                        ? $"Controller input detected ({control}). Release it before starting Autopilot."
+                        : _inPlayerMenu ? "Close player controls before starting Autopilot."
+                        : "Waiting for a fresh controller sample. Check the controller connection.");
+            }
         }
+        _releaseScheduler.Signal();
     }
     internal void StopAutopilot(string reason = "Autopilot stopped.")
     {
@@ -103,8 +131,9 @@ internal sealed class StudioRuntime : IDisposable, IAsyncDisposable
                     ((uint)binding.Control & _vision.Action.TriggerControlsMask) != 0 ||
                     ((uint)binding.Control & ((uint)_vision.Action.ReservedPaddles << 18)) != 0)
                     throw new InvalidOperationException("Choose a control that is not assigned to the shot trigger.");
-                Autopilot.Stop("Movement assistance enabled. Autopilot stopped.");
             }
+            if (Autopilot.Active is not null)
+                Autopilot.Stop("Movement assistance changed. Autopilot stopped.");
             Movement.Configure(binding);
         }
     }
@@ -540,21 +569,28 @@ internal sealed class StudioRuntime : IDisposable, IAsyncDisposable
         bool accepted;
         lock (_sync)
         {
-            if (armed)
-            {
-                _strokeCapture.Stop();
-                CancelLuaCalibrationLocked("Physical-stick assistance selected.");
-            }
             if (armed && VisionArmBlockerLocked() is { } blocker)
             {
                 InvalidateVisionLocked(blocker);
                 return false;
             }
-            _feedback?.Stop();
-            accepted = _vision.SetArmed(armed, suspendedByOverlay: armed && _inPlayerMenu);
+            accepted = SetVisionArmedLocked(armed);
         }
         _releaseScheduler.Signal();
         return accepted;
+    }
+
+    private bool SetVisionArmedLocked(bool armed)
+    {
+        if (armed)
+        {
+            _strokeCapture.Stop();
+            CancelLuaCalibrationLocked("Physical-stick assistance selected.");
+        }
+        _feedback?.Stop();
+        if (!armed && Autopilot.Active is not null)
+            Autopilot.Stop("Shot assistance disabled. Autopilot stopped.");
+        return _vision.SetArmed(armed, suspendedByOverlay: armed && _inPlayerMenu);
     }
 
     public bool SubmitVisionPrediction(VisionPrediction prediction)
@@ -1106,7 +1142,7 @@ internal sealed class StudioRuntime : IDisposable, IAsyncDisposable
         }
     }
 
-    private string? VisionArmBlockerLocked()
+    private string? VisionArmBlockerLocked(bool autopilot = false)
     {
         if (_latest?.Input.IsConnected != true)
             return "Connect your physical controller before turning on assistance.";
@@ -1120,7 +1156,8 @@ internal sealed class StudioRuntime : IDisposable, IAsyncDisposable
             return "Stop voice commands before turning on assistance.";
         if (_configuringInput || _inputNeedsNeutral)
             return "Release controller controls before turning on assistance.";
-        if (!string.IsNullOrEmpty(_baseVisionAction.ControllerActionPluginId) && _vision.Action.TriggerControlsMask == 0 && !_vision.Action.AllowVirtualTrigger)
+        // Autopilot supplies its own virtual shot trigger without a manual button assignment.
+        if (!autopilot && !string.IsNullOrEmpty(_baseVisionAction.ControllerActionPluginId) && _vision.Action.TriggerControlsMask == 0 && !_vision.Action.AllowVirtualTrigger)
             return "Assign this add-on (or a chained Lua macro using it) to a button or paddle on the Controls page before turning on assistance.";
         if (_engine.Status.IsActive || VisionMacroConflict(includePlayerMenu: false))
             return "Disable conflicting macro scripts or sticky controls before turning on assistance.";

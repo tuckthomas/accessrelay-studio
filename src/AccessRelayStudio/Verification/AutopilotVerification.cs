@@ -59,15 +59,9 @@ internal static class AutopilotVerification
         // Clear _needsPhysicalRelease after arming.
         arbiter.Sample(default, default, connected: true, outputAvailable: true, conflictingAutomation: false, now: 1);
         var autopilot = arbiter.Autopilot;
-        var binding = new VisionAutopilot.Binding("test", new FakePlugin(), default, "", new("test", "", "", ""), OfflineConfirmed: true);
+        var binding = new VisionAutopilot.Binding("test", new FakePlugin(), default, "", new("test", "", "", ""));
 
         static void Check(bool ok, string reason) { if (!ok) throw new Exception(reason); }
-
-        // Requires explicit offline confirmation.
-        bool rejectedOnline = false;
-        try { autopilot.Start(binding with { OfflineConfirmed = false }, new FakeSession(), 0); }
-        catch (InvalidOperationException) { rejectedOnline = true; }
-        Check(rejectedOnline, "Autopilot allowed starting without offline confirmation.");
 
         ControllerState Poll(long t, ControllerState? physical = null, PaddleButtons held = 0, PaddleButtons pressed = 0,
             bool connected = true, bool output = true, bool conflict = false)

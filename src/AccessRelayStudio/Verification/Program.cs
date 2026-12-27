@@ -126,7 +126,7 @@ static void PlayerQuickChoices()
     var pilot = new VisionPlayerMenu("Autopilot", "jet", []);
     var combined = VisionPlayerMenu.WithAutopilot(Menu("a"), pilot, "test", false);
     Equal("b", PlayerQuickChoice.Next(combined)?.OptionId);
-    Equal(VisionPlayerMenu.ConfirmStart, combined.Companion!.Controls.Single().Id);
+    Equal(VisionPlayerMenu.StartAutopilot, combined.Companion!.Controls.Single().Id);
     Equal(false, combined.Companion.Running);
     Equal(true, combined.Indicator is null);
     var assisted = combined with { Controls = [new("assistance", "Auto-assistance", VisionPlayerControlKind.Toggle)] };

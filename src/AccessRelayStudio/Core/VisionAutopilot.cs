@@ -22,6 +22,9 @@ public readonly record struct VisionAutopilotDecision(
     public AutopilotActionRequest? ActionRequest { get; init; }
     // Physical right trigger, independent of the virtual shot action.
     public bool Sprint { get; init; }
+    // Queue a second tap on a new button request. Keep true on subsequent
+    // observations while that second press remains appropriate.
+    public bool RepeatTap { get; init; }
 }
 
 public interface IVisionAutopilotSession
@@ -51,7 +54,7 @@ internal sealed class VisionAutopilot
         JsonElement Settings,
         string ModelRoot,
         VisionCaptureModelSet Models,
-        bool OfflineConfirmed, AutopilotActions? Actions = null);
+        AutopilotActions? Actions = null, string? MovementId = null, StickDeadzone Deadzone = default);
 
     internal sealed record Result(long Ticks, VisionAutopilotDecision Decision);
 
@@ -124,6 +127,7 @@ internal sealed class VisionAutopilot
     private Result? _approved;
     private long _lastTapResultTicks, _tapUntil;
     private ushort _tapButton;
+    private (ushort Button, long Duration) _repeatTap;
     private bool _virtualTriggerActive;
     private long _triggerStartedAt, _triggerAttemptBaseline, _triggerCooldownUntil;
     private volatile string _message = "Off";
@@ -147,22 +151,29 @@ internal sealed class VisionAutopilot
         }
     }
 
-    internal static bool HasPhysicalInput(ControllerState physical, PaddleButtons heldPaddles, PaddleButtons pressedPaddles) =>
-        physical.Buttons != 0
-        || heldPaddles != PaddleButtons.None
-        || pressedPaddles != PaddleButtons.None
-        || physical.LeftTrigger > 25
-        || physical.RightTrigger > 25
-        || (long)physical.LeftX * physical.LeftX + (long)physical.LeftY * physical.LeftY > 5000L * 5000
-        || (long)physical.RightX * physical.RightX + (long)physical.RightY * physical.RightY > 5000L * 5000;
+    internal static string? ActiveControl(ControllerState physical, PaddleButtons paddles, StickDeadzone deadzone)
+    {
+        if (physical.Buttons != 0 || paddles != PaddleButtons.None)
+        {
+            foreach (var control in ControlMap.TriggerOrder)
+                if (ControlMap.IsPressed(control, physical, paddles)) return ControlMap.Label(control);
+            return "Guide button";
+        }
+        if (physical.LeftTrigger > 25) return "left trigger";
+        if (physical.RightTrigger > 25) return "right trigger";
+        var sticks = deadzone.Apply(physical);
+        static bool Moved(short x, short y) => (long)x * x + (long)y * y > 5000L * 5000;
+        if (Moved(sticks.LeftX, sticks.LeftY)) return "left stick";
+        if (Moved(sticks.RightX, sticks.RightY)) return "right stick";
+        return null;
+    }
 
     // Called under the same controller lock as Sample.
     internal void Start(Binding binding, IVisionAutopilotSession session, long now)
     {
-        if (!binding.OfflineConfirmed)
-            throw new InvalidOperationException("Confirm offline mode before starting autopilot.");
         _approved = null;
         _lastTapResultTicks = 0;
+        _repeatTap = default;
         _tapButton = 0;
         _tapUntil = 0;
         _virtualTriggerActive = false;
@@ -178,6 +189,7 @@ internal sealed class VisionAutopilot
     {
         _run?.Owner.Actions?.Cancel(System.Diagnostics.Stopwatch.GetTimestamp());
         _run = null;
+        _repeatTap = default;
         _approved = null;
         _tapButton = 0;
         _tapUntil = 0;
@@ -220,7 +232,7 @@ internal sealed class VisionAutopilot
             Stop("Autopilot stopped: controller input, output, or capture became unavailable.");
             return;
         }
-        if (HasPhysicalInput(physical, heldPaddles, pressedPaddles))
+        if (ActiveControl(physical, heldPaddles | pressedPaddles, run.Owner.Deadzone) != null)
         {
             Stop("Manual input detected. Autopilot stopped.");
             return;
@@ -234,7 +246,12 @@ internal sealed class VisionAutopilot
                 _triggerCooldownUntil = now + (long)Math.Round(0.45 * frequency);
             }
         }
-        if (_tapButton != 0 && now >= _tapUntil)
+        // Emit one button-up report between taps. Process the repeat on the
+        // controller poll so it does not wait for another pose or HUD read.
+        var repeat = _repeatTap;
+        _repeatTap = default;
+        bool releasedThisPoll = _tapButton != 0 && now >= _tapUntil;
+        if (releasedThisPoll)
         {
             _tapButton = 0;
             _tapUntil = 0;
@@ -297,6 +314,17 @@ internal sealed class VisionAutopilot
                         _tapButton = (ushort)raw;
                         int durationMs = Math.Clamp(sample.Decision.TapDurationMs, 30, 180);
                         _tapUntil = now + (long)Math.Ceiling(durationMs * frequency / 1000.0);
+                        if (sample.Decision.RepeatTap) _repeatTap = (_tapButton, _tapUntil - now);
+                    }
+                }
+                else if (repeat.Button != 0 && sample.Decision.RepeatTap)
+                {
+                    if (_tapButton != 0 || releasedThisPoll)
+                        _repeatTap = repeat;
+                    else
+                    {
+                        _tapButton = repeat.Button;
+                        _tapUntil = now + repeat.Duration;
                     }
                 }
             }

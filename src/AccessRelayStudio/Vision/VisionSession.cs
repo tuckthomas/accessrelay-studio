@@ -150,6 +150,7 @@ internal sealed class VisionSession : IDisposable
         return new() { Label = string.IsNullOrWhiteSpace(label) ? snapshot.ExecutionProvider + " observation" : label.Trim(), Snapshot = snapshot };
     }
     internal string TrainingStatus { get { lock (_gate) return _recorder?.Message ?? "No training take is recording."; } }
+    internal bool AnalysisEnabled { get; private set; }
     internal bool IsRecordingTraining { get { lock (_gate) return _recorder?.IsRecording == true; } }
     internal VisionDiagnosticStatus? DiagnosticSnapshot { get { lock (_gate) return _diagnosticRecorder?.Snapshot; } }
     // A configured action may use the host's selected button or the physical stick instead
@@ -274,6 +275,7 @@ internal sealed class VisionSession : IDisposable
             _stop?.Dispose();
             _stop = new CancellationTokenSource();
             var cancellation = _stop.Token;
+            AnalysisEnabled = loadModel;
             _runtime.ConfigureVision(settings, predictor?.Action);
             _livePredictor = predictor; Volatile.Write(ref _signal, null); Volatile.Write(ref _pose, null); Volatile.Write(ref _scene, null);
             _poseEnabled = (predictor as IVisionPosePredictor)?.PoseDetectionEnabled ?? poseEnabled;

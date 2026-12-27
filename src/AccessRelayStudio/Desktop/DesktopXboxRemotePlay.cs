@@ -274,7 +274,7 @@ internal sealed partial class DesktopVisionService
         if (provider?.DescribePlayerMenu(_settings) is { } pilot)
             menu = VisionPlayerMenu.WithAutopilot(menu, pilot, provider.Id, active == provider.Id);
 
-        var enabled = runtime?.Movement.Current?.Id;
+        var enabled = runtime?.EnabledMovementId;
         var movement = plugins.FirstOrDefault(p => p is IVisionMovementPlugin && (enabled is null || p.Id == enabled));
         return movement?.DescribePlayerMenu(_settings) is { } controls
             ? VisionPlayerMenu.WithMovement(menu, controls, movement.Id, enabled == movement.Id)
@@ -301,15 +301,15 @@ internal sealed partial class DesktopVisionService
                     id, enabled, control = settings?.Text("control"), settings
                 }));
             }
-            else if (controlId is VisionPlayerMenu.ConfirmStart or VisionPlayerMenu.Stop)
+            else if (controlId is VisionPlayerMenu.StartAutopilot or VisionPlayerMenu.Stop)
             {
                 var menu = GetPlayerMenu();
                 var pilot = menu?.Companion ?? menu;
-                bool start = controlId == VisionPlayerMenu.ConfirmStart;
+                bool start = controlId == VisionPlayerMenu.StartAutopilot;
                 if (pilot?.AutopilotId is not { } id || pilot.Running == start ||
                     value.ValueKind != System.Text.Json.JsonValueKind.True) return menu;
                 await InvokeAsync("autopilotSet", System.Text.Json.JsonSerializer.SerializeToElement(
-                    new { id, enabled = start, offlineConfirmed = start }));
+                    new { id, enabled = start }));
             }
             else if (controlId is PlayerRecordingControls.Game or PlayerRecordingControls.Diagnostics)
                 await SetPlayerRecordingAsync(controlId, value.ValueKind == System.Text.Json.JsonValueKind.True);

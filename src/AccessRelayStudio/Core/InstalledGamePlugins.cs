@@ -41,6 +41,13 @@ internal sealed class InstalledGamePlugins(
     private Loaded[] _active = [];
     internal IReadOnlyList<IVisionGamePlugin> Plugins => _active.Select(item => item.Vision).ToArray();
     internal IReadOnlyList<IGameControllerPlugin> ControllerAdapters => _active.Select(item => item.Vision).OfType<IGameControllerPlugin>().ToArray();
+    internal IReadOnlyList<IVisionGamePlugin> PrerequisitesFor(string id)
+    {
+        var owner = _active.FirstOrDefault(item => item.Vision.Id == id);
+        if (owner is null || owner.Pack.Manifest.Prerequisites.IsDefaultOrEmpty) return [];
+        return Plugins.Where(plugin => owner.Pack.Manifest.Prerequisites.Contains(plugin.Id)).ToArray();
+    }
+
     internal string[] Errors { get; private set; } = [];
     internal IVisionGamePlugin? MatchXboxTitle(uint id)
     {

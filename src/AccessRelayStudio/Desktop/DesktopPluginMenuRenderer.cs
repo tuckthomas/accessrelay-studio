@@ -111,6 +111,11 @@ internal sealed class DesktopPluginMenuRenderer
             if (assistance.Enabled) hint += menu.MovementId is null ? ", right-click to toggle assistance" : ", right-click to toggle movement";
         }
         string label = (expanded ? "Collapse " + menu.Title + " overlay" : menu.Title + " controls") + state;
+        if (!expanded && menu.AutopilotCommand != null)
+        {
+            label = menu.Controls[0].Label + state;
+            hint = "click to toggle, drag to move";
+        }
         AutomationProperties.SetName(button, label);
         ToolTipService.SetToolTip(button, $"{label} ({hint})");
         var icon = CreateIcon(menu.IconGeometry, (Brush)resources["PlayerInk"], size);

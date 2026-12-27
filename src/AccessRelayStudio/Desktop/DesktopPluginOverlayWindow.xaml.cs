@@ -99,19 +99,19 @@ public sealed partial class DesktopPluginOverlayWindow : Window
         _renderer.AttachAssistanceShortcut(ExpandedIconButton, () => _closing ? null : _currentMenu?.ForSlot(_menuSlot),
             message => { if (!_closing) ShowStatus(message); });
 
-        CollapsedToggle.Click += (_, _) =>
+        CollapsedToggle.Click += async (_, _) => await OpenSlotAsync(PlayerMenuSlot.Primary);
+        CompanionButton.Click += async (_, _) => await OpenSlotAsync(PlayerMenuSlot.Companion);
+        MovementButton.Click += async (_, _) => await OpenSlotAsync(PlayerMenuSlot.Movement);
+        async Task OpenSlotAsync(PlayerMenuSlot slot)
         {
             if (_suppressNextClick) { _suppressNextClick = false; return; }
             _quickFlyout?.Hide();
             _quickFlyout = null;
-            SetExpanded(true);
-        };
-        CompanionButton.Click += (_, _) => OpenSlot(PlayerMenuSlot.Companion);
-        MovementButton.Click += (_, _) => OpenSlot(PlayerMenuSlot.Movement);
-        void OpenSlot(PlayerMenuSlot slot)
-        {
-            if (_suppressNextClick) { _suppressNextClick = false; return; }
-            _quickFlyout?.Hide();
+            if (_currentMenu?.ForSlot(slot)?.AutopilotCommand is { } command)
+            {
+                await ApplyLauncherActionAsync(command, JsonSerializer.SerializeToElement(true));
+                return;
+            }
             _menuSlot = slot;
             UpdateMenu(_currentMenu);
             SetExpanded(true);
@@ -120,7 +120,7 @@ public sealed partial class DesktopPluginOverlayWindow : Window
         {
             if (_suppressNextClick) { _suppressNextClick = false; return; }
             if (PlayerQuickChoice.Next(_currentMenu) is { } next)
-                await ApplyQuickChoiceAsync(next.ControlId, JsonSerializer.SerializeToElement(next.OptionId));
+                await ApplyLauncherActionAsync(next.ControlId, JsonSerializer.SerializeToElement(next.OptionId));
         };
         CollapsedQuickDropdown.Click += (_, _) =>
         {
@@ -233,11 +233,16 @@ public sealed partial class DesktopPluginOverlayWindow : Window
         if (!_expanded) UpdateWindowSize();
     }
 
-    private async Task ApplyQuickChoiceAsync(string id, JsonElement value)
+    private async Task ApplyLauncherActionAsync(string id, JsonElement value)
     {
         _renderer.ShowStatus(null);
         try { await _applyControl(id, value); if (!_closing && !_expanded) Finished?.Invoke(); }
-        catch (Exception ex) { _renderer.ShowStatus(ex.Message); }
+        catch (Exception ex)
+        {
+            if (_closing) return;
+            SetExpanded(true);
+            _renderer.ShowStatus(ex.Message);
+        }
     }
 
     private void OpenQuickChoiceDropdown()
@@ -263,7 +268,7 @@ public sealed partial class DesktopPluginOverlayWindow : Window
             optionBrush,
             actionBrush,
             ink,
-            ApplyQuickChoiceAsync,
+            ApplyLauncherActionAsync,
             f => _quickFlyout = f,
             msg => _renderer.ShowStatus(msg));
         _quickFlyout = flyout;

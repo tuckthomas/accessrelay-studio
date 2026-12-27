@@ -36,6 +36,7 @@ internal sealed partial class DesktopVisionService : IDesktopModule
     private VisionModelLibraryEntry[] _models = [];
     private string[] _modelErrors = [];
     private bool _modelScanComplete, _visible, _disposed, _waitingToArm, _resumeAssistance, _tryRestoreWindowSource = true;
+    private bool _startingAutopilot;
     private VisionSession? _session;
     private PreviewImage? _preview;
     private FrozenImage? _frozen;
@@ -156,7 +157,7 @@ internal sealed partial class DesktopVisionService : IDesktopModule
             xbox = XboxSnapshot(), sources = _sources.Select(source => new { id = SourceId(source), source.Title, source.ProcessId }),
             selectedSourceId = _selectedSourceId, captureLayoutConfirmed = _settings.TrainingCapture.Configured,
             stopping = _session?.IsStopping == true, output = _runtime()?.VisionStatus,
-            movement = _runtime()?.Movement.Snapshot,
+            movement = _runtime()?.MovementStatus,
             autopilot = _runtime()?.Autopilot.Snapshot,
             controllerConnection = new { connected = ControllerReady,
                 inputConnected = _runtime()?.Latest?.Input.IsConnected == true,
@@ -225,7 +226,13 @@ internal sealed partial class DesktopVisionService : IDesktopModule
         if (action == "movementSet")
         {
             var rt = _runtime();
-            if (!args.Flag("enabled")) { rt?.ConfigureMovement(null); return null; }
+            if (!args.Flag("enabled"))
+            {
+                if (_startingAutopilot) CancelOperation();
+                rt?.ConfigureMovement(null);
+                return null;
+            }
+            if (_startingAutopilot) throw new InvalidOperationException("Autopilot is starting.");
             if (rt is null || _session?.Status is not { Running: true, SourceStale: false, Frames: > 0 } || _session.IsStopping)
                 throw new InvalidOperationException("Start live capture and wait for fresh frames.");
             var id = args.Text("id");
@@ -274,30 +281,12 @@ internal sealed partial class DesktopVisionService : IDesktopModule
             var updated = provider.ResetAutopilotProgress(args);
             return new { state = updated, live = _runtime()?.Autopilot.Snapshot };
         }
-        if (action == "autopilotSet")
+        if (action == "autopilotSet" && !args.Flag("enabled"))
         {
+            if (_startingAutopilot) CancelOperation();
             var rt = _runtime();
-            if (!args.Flag("enabled")) { rt?.StopAutopilot("Autopilot stopped by player."); return rt?.Autopilot.Snapshot; }
-            if (!args.Flag("offlineConfirmed"))
-                throw new InvalidOperationException("Confirm that you are in an offline mode before starting Autopilot.");
-            if (rt is null || _session?.Status is not { Running: true, SourceStale: false, Frames: > 0 } || _session.IsStopping)
-                throw new InvalidOperationException("Start live capture and wait for fresh frames.");
-            var id = args.Text("id");
-            if (_plugins().FirstOrDefault(p => p.Id == id) is not IVisionAutopilotPlugin provider)
-                throw new InvalidOperationException("Choose an installed autopilot add-on.");
-            var models = provider.AutopilotModels;
-            var root = _installedPlugins?.CaptureModelsDirectory(models) ?? Path.Combine(AppContext.BaseDirectory, "CaptureModels", models.Id);
-            if (!File.Exists(Path.Combine(root, "pose.onnx"))
-                || !File.Exists(Path.Combine(root, "text-det.onnx"))
-                || !File.Exists(Path.Combine(root, "text-rec.onnx")))
-                throw new InvalidOperationException("Install the required capture models before enabling Autopilot.");
-            var settings = args.TryGetProperty("settings", out var s)
-                ? provider.UpdateAutopilotSettings(s.Clone())
-                : provider.ExportAutopilotState();
-            var session = provider.CreateAutopilotSession(settings);
-            var actions = AutopilotActions.Prepare(session, _activeProfile(), _plugins());
-            rt.StartAutopilot(new(id, provider, settings, root, models, OfflineConfirmed: true, Actions: actions), session);
-            return rt.Autopilot.Snapshot;
+            rt?.StopAutopilot("Autopilot stopped by player.");
+            return rt?.Autopilot.Snapshot;
         }
         if (action == "xboxCancel")
         {
@@ -358,7 +347,7 @@ internal sealed partial class DesktopVisionService : IDesktopModule
             (action == "playerControlSet" && args.Text("controlId") == "assistance" && !args.Flag("value")))
         {
             _resumeAssistance = false;
-            if (_waitingToArm) CancelOperation();
+            if (_waitingToArm || _startingAutopilot) CancelOperation();
             _runtime()?.SetVisionArmed(false);
             _notice = "Live assistance is off.";
             return null;
@@ -426,15 +415,11 @@ internal sealed partial class DesktopVisionService : IDesktopModule
                 }
                 case "pluginSelect":
                 {
-                    RequireStopped(); string pluginId = args.Text("id");
+                    string pluginId = args.Text("id");
                     var plugin = pluginId.Length == 0 ? null : _plugins().FirstOrDefault(item => item.Id == pluginId)
                         ?? throw new InvalidOperationException("Choose an installed game add-on.");
-                    if (plugin == _plugin) return null;
-                    _runtime()?.SetVisionArmed(false);
-                    _session?.Dispose(); _session = null; _review?.Dispose(); _review = null;
-                    _plugin = plugin; _version++; ClearPreview(); _calibration = null; _baseline = null; _performance = null;
-                    LoadSettings(); await RefreshModelsAsync();
-                    _notice = ""; return null;
+                    await SelectPluginAsync(plugin);
+                    return null;
                 }
                 case "sourceRefresh": RefreshSources(); return null;
                 case "sourceSelect":
@@ -710,6 +695,10 @@ internal sealed partial class DesktopVisionService : IDesktopModule
                     if (_runtime()?.HasOutput != true || (_xbox?.Peer is not null && !ControllerReady)) throw new InvalidOperationException("Controller output did not connect. Check the controller page for the device error.");
                     _notice = "Controller output is connected.";
                     return new { connected = true, message = _notice };
+                case "autopilotSet":
+                    _startingAutopilot = true;
+                    try { return await StartAutopilotAsync(args, cancellation); }
+                    finally { _startingAutopilot = false; }
                 case "armedSet":
                     await ArmWhenReadyAsync(cancellation);
                     return null;
@@ -787,6 +776,79 @@ internal sealed partial class DesktopVisionService : IDesktopModule
         _notice = (session.DiagnosticSnapshot?.Message ?? "Recording diagnostics.") + gameProblem;
     }
 
+    private async Task SelectPluginAsync(IVisionGamePlugin? plugin)
+    {
+        RequireStopped();
+        if (plugin == _plugin) return;
+        _runtime()?.SetVisionArmed(false);
+        _session?.Dispose(); _session = null; _review?.Dispose(); _review = null;
+        _plugin = plugin; _version++; ClearPreview(); _calibration = null; _baseline = null; _performance = null;
+        LoadSettings(); await RefreshModelsAsync();
+        _notice = "";
+    }
+
+    private async Task<object> StartAutopilotAsync(JsonElement args, CancellationToken cancellation)
+    {
+        var rt = _runtime();
+        if (rt is null || !ControllerReady)
+            throw new InvalidOperationException("Connect controller output before starting Autopilot.");
+        var id = args.Text("id");
+        if (_plugins().FirstOrDefault(p => p.Id == id) is not IVisionAutopilotPlugin provider)
+            throw new InvalidOperationException("Choose an installed autopilot add-on.");
+        var models = provider.AutopilotModels;
+        var root = _installedPlugins?.CaptureModelsDirectory(models) ?? Path.Combine(AppContext.BaseDirectory, "CaptureModels", models.Id);
+        if (!File.Exists(Path.Combine(root, "pose.onnx"))
+            || !File.Exists(Path.Combine(root, "text-det.onnx"))
+            || !File.Exists(Path.Combine(root, "text-rec.onnx")))
+            throw new InvalidOperationException("Install the required capture models before enabling Autopilot.");
+        var settings = args.TryGetProperty("settings", out var s)
+            ? provider.UpdateAutopilotSettings(s.Clone())
+            : provider.ExportAutopilotState();
+        var session = provider.CreateAutopilotSession(settings);
+        var actions = AutopilotActions.Prepare(session, _activeProfile(), _plugins());
+
+        // Use the add-ons declared by this package, regardless of which workspace is open.
+        var dependencies = _installedPlugins?.PrerequisitesFor(id) ?? [];
+        var movement = dependencies.FirstOrDefault(p => p is IVisionMovementPlugin);
+        var assistance = dependencies.FirstOrDefault(p => p.OutputContract != "none");
+        if (assistance is not null && assistance != _plugin)
+        {
+            await StopSessionForSaveAsync(_version, "Finish recording before starting Autopilot.", cancellation);
+            await SelectPluginAsync(assistance);
+            cancellation.ThrowIfCancellationRequested();
+        }
+        if (!rt.VisionStatus.Armed)
+            await PreparePlayerAssistanceAsync(cancellation);
+
+        var capture = _session ?? throw new InvalidOperationException("Start gameplay capture before starting Autopilot.");
+        await capture.WaitForArmReadinessAsync(cancellation);
+        cancellation.ThrowIfCancellationRequested();
+        if (rt != _runtime() || capture != _session || capture.IsStopping || !ControllerReady)
+            throw new InvalidOperationException("Capture or controller output changed during Autopilot startup.");
+        await rt.StartAutopilotAsync(new(id, provider, settings, root, models, actions, movement?.Id), session, cancellation);
+        _notice = "Live assistance is on.";
+        return rt.Autopilot.Snapshot;
+    }
+
+    private async Task PreparePlayerAssistanceAsync(CancellationToken cancellation)
+    {
+        var plugin = RequirePlugin();
+        var target = _profile ?? throw new InvalidOperationException("Choose a saved profile first.");
+        using var predictor = target.CreateLivePredictor(_settings);
+        var assisted = predictor is null ? plugin.EnablePlayerAssistance(_settings) : null;
+        // A preview may have a predictor for observations without running release analysis.
+        if (assisted is null && _session is { AnalysisEnabled: true, Status.Running: true, Status.ModelReady: true })
+            return;
+
+        await StopSessionForSaveAsync(_version, "Finish recording before enabling assistance.", cancellation);
+        if (assisted is { } enabled)
+        {
+            _settings = _settings with { PluginAssistance = enabled };
+            _version++;
+        }
+        Start(loadModel: true);
+    }
+
     private async Task ApplyPlayerControlAsync(string controlId, JsonElement value, int version, CancellationToken cancellation)
     {
         switch (controlId)
@@ -813,25 +875,7 @@ internal sealed partial class DesktopVisionService : IDesktopModule
                     _notice = "Live assistance is off.";
                     return;
                 }
-                var plugin = RequirePlugin();
-                var target = _profile ?? throw new InvalidOperationException("Choose a saved profile first.");
-                if (target.CreateLivePredictor(_settings) is null &&
-                    plugin.EnablePlayerAssistance(_settings) is { } assisted)
-                {
-                    _settings = _settings with { PluginAssistance = assisted };
-                    SaveSettings();
-                    _version++;
-                }
-                if (_session?.Status.Running != true || _session?.Status.ModelReady == false)
-                {
-                    if (_session?.Status.Running == true)
-                    {
-                        _session.Stop();
-                        await WaitStoppedAsync(cancellation);
-                        CheckOperation(version, cancellation);
-                    }
-                    Start(loadModel: true);
-                }
+                await PreparePlayerAssistanceAsync(cancellation);
                 await ArmWhenReadyAsync(cancellation);
                 return;
             }

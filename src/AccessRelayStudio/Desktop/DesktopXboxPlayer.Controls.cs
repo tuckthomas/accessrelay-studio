@@ -367,6 +367,14 @@ public sealed partial class DesktopXboxPlayer
             else if (button == PluginButton || button == CompanionButton || button == MovementButton)
             {
                 if (_suppressPluginClick) { _suppressPluginClick = false; return; }
+                var launcher = button == CompanionButton ? _currentPluginMenu?.Companion :
+                    button == MovementButton ? _currentPluginMenu?.Movement : _currentPluginMenu;
+                if (launcher?.AutopilotCommand is { } command)
+                {
+                    try { await ApplyPluginControlFromMenuAsync(command, System.Text.Json.JsonSerializer.SerializeToElement(true)); }
+                    catch (Exception error) { if (!_closing) ShowNotice(error.Message); }
+                    return;
+                }
                 var slot = button == CompanionButton ? PlayerMenuSlot.Companion :
                     button == MovementButton ? PlayerMenuSlot.Movement : PlayerMenuSlot.Primary;
                 bool close = _panel == Panel.PluginMenu && _menuSlot == slot;
