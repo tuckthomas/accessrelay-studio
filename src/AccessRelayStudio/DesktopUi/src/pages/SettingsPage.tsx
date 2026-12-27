@@ -10,9 +10,10 @@ import { AppearanceSettings } from './settings/AppearanceSettings';
 import { NotificationSettings } from './settings/NotificationSettings';
 import { ChangeLog } from './settings/ChangeLog';
 
-export type SettingsTab = 'general' | 'devices' | 'recording' | 'diagnostics' | 'assistant' | 'ai' | 'updates';
+export type SettingsTab = 'general' | 'notifications' | 'devices' | 'recording' | 'diagnostics' | 'assistant' | 'ai' | 'updates';
 const settingsTabs: { id: SettingsTab; label: string }[] = [
-  { id: 'general', label: 'General' }, { id: 'devices', label: 'Devices' }, { id: 'recording', label: 'Recording' },
+  { id: 'general', label: 'General' }, { id: 'notifications', label: 'Notifications' },
+  { id: 'devices', label: 'Devices' }, { id: 'recording', label: 'Recording' },
   { id: 'diagnostics', label: 'Diagnostics' }, { id: 'assistant', label: 'Assistant' }, { id: 'ai', label: 'AI providers' }, { id: 'updates', label: 'Updates and about' },
 ];
 
@@ -33,9 +34,9 @@ export function SettingsPage({ state, command, llmCommand, tab, onTab, openSwitc
   return <div className="page-stack">
     <SectionHeader title="Settings" />
     <Tabs ariaLabel="Settings" value={tab} onChange={value => onTab(value as SettingsTab)} items={settingsTabs} />
+    {tab === 'notifications' && state.notifications && <NotificationSettings notifications={state.notifications} command={command} />}
     {tab === 'general' && <>
       <AppearanceSettings themes={state.themes} openThemes={openThemes} />
-      {state.notifications && <NotificationSettings notifications={state.notifications} command={command} />}
       <NarrationPanel initial={state.narration} live={state.narrationStatus} command={command} />
       <div className="split-grid">
         <Card title="Switch and controller navigation" description="Navigate Studio with one or two switches. F8 starts or stops scanning; Escape stops it.">

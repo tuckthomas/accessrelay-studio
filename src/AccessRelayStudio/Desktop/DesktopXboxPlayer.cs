@@ -114,6 +114,7 @@ public sealed partial class DesktopXboxPlayer : Window
         bool scaleChanged = dpi != _windowDpi && !FullScreen && _windowed.State != OverlappedPresenterState.Minimized;
         if (scaleChanged) UpdateWindowLimits(dpi);
         if (args.DidPresenterChange || args.DidSizeChange || scaleChanged) LayoutPlayer();
+        else if (args.DidPositionChange) FollowSurfaceNotice();
     }
 
     private void ToggleFullScreen()
@@ -244,6 +245,7 @@ public sealed partial class DesktopXboxPlayer : Window
     {
         if (_closing) return;
         _closing = true;
+        _surfaceNotice?.Destroy();
         CancelDrag();
         Unbind();
         Activated -= PlayerActivated;

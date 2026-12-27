@@ -172,6 +172,7 @@ if (args is ["--xbox-color-benchmark"]) { XboxColorConversionBenchmark.Run(); re
 if (args is ["--xbox-decoder-benchmark"]) { XboxDecoderBenchmark.Run(); return; }
 if (args is ["--xbox-decoder-buffering"]) { XboxDecoderBenchmark.Run(buffering: true); return; }
 if (args is ["--decoder-checks"]) { DirectStreamChecks.CheckDecoderBuffering(); return; }
+if (args is ["--xbox-controller-checks"]) { DirectStreamChecks.CheckController(); return; }
 if (args is ["--xbox-gpu-regions"]) { XboxTextureChecks.Run(); return; }
 if (args is ["--xbox-d3d12-nv12"]) { XboxD3D12Nv12Checks.Run(benchmarkOnly: false); return; }
 if (args is ["--xbox-d3d12-nv12", "--bench"]) { XboxD3D12Nv12Checks.Run(benchmarkOnly: true); return; }

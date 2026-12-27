@@ -183,7 +183,24 @@ internal static class AutopilotVerification
         Feed(7305, new("Moving", X: 1, Y: 0, Active: true));
         Check(Poll(7310, conflict: true).LeftX == 0 && autopilot.Active == null, "Conflict did not stop autopilot.");
 
-        autopilot.Start(binding, new FakeSession(), 7400);
+        autopilot.Start(binding, new FakeSession(), 7311);
+        Feed(7312, new("Pulse", X: .2, Active: true)
+            { LeftTrigger = 255, RightY = 32767, TriggerPressMs = 3, TriggerRestMs = 2 });
+        Check(Poll(7313).LeftTrigger == 255 && Poll(7316) is { LeftTrigger: 0, RightY: 32767 }
+            && Poll(7318).LeftTrigger == 255, "Timed trigger pulse interrupted the independent right stick.");
+        autopilot.Start(binding, new FakeSession(), 7320);
+        Feed(7321, new("Axes", X: .2, Active: true) { LeftTrigger = 255, RightX = -9000, RightY = 32767 });
+        Check(Poll(7322) is { LeftTrigger: 255, RightX: -9000, RightY: 32767 } && !autopilot.VirtualTriggerHeld,
+            "Secondary axes were lost or triggered a shot.");
+        Feed(7323, new("Run", Y: 1, Active: true, TapButton: ControlId.A) { Sprint = true, RepeatTap = true });
+        for (int i = 0; i < 170; i++)
+        {
+            var report = Poll(7323 + i);
+            Check(report is { LeftTrigger: 0, RightTrigger: 255, LeftY: 32767, RightX: 0, RightY: 0 } &&
+                report.Buttons == (i < 70 || i is >= 90 and < 160 ? (ushort)ControlId.A : 0),
+                $"Unexpected simultaneous controller output at {i} ms.");
+        }
+        autopilot.Start(binding, new FakeSession(), 7495);
         arbiter.SetTrainingRecording(true);
         Check(autopilot.Active == null, "Training recording did not stop autopilot.");
         arbiter.SetTrainingRecording(false);

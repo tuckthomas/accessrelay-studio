@@ -13,9 +13,12 @@ internal interface IXboxInputChannel : IDisposable
     bool TrySend(ReadOnlySpan<byte> report);
 }
 
+// Only a live Remote Play channel can carry hands-free input while a wireless pad sleeps.
+internal interface IXboxStreamOutput : IControllerOutput { }
+
 /// <summary>One owner per negotiated input channel. The runtime calls TryWrite directly
 /// from physical sampling and scheduled output. Packet layout follows xbox-xcloud-player.</summary>
-internal sealed class XboxStreamControllerOutput : IControllerOutput
+internal sealed class XboxStreamControllerOutput : IXboxStreamOutput
 {
     private readonly object _gate = new();
     private readonly IXboxInputChannel _channel;

@@ -107,6 +107,8 @@ public sealed partial class DesktopXboxPlayer
         var width = size.Width / root.RasterizationScale;
         if (_panel == Panel.Options) FitOptions(width);
         ControllerPrompt.Fit(width - Notifications.Margin.Left - Notifications.Margin.Right);
+        LayoutNotice();
+        FollowSurfaceNotice();
         var height = size.Height / root.RasterizationScale;
         PluginMenu.Width = Math.Clamp(width - 28, 220, 328);
         PluginMenu.MaxHeight = Math.Max(160, height - 84);

@@ -562,7 +562,7 @@ internal sealed class ControllerOutputArbiter
         get
         {
             bool shotActive = _shot != 0 || _strokeStarted || _ownsRightStick || _returnActive;
-            var baseState = Autopilot.Apply(Movement.Apply(_composed), shotActive);
+            var baseState = Autopilot.Apply(shotActive ? _composed : Movement.Apply(_composed), shotActive);
             int buttons = baseState.Buttons;
             if (_shot != 0 && _action.ContinueAfterTriggerRelease && _action.Kind == VisionActionKind.ButtonRelease)
                 buttons |= (ushort)_settings.ShootButton;
@@ -792,21 +792,27 @@ internal sealed class ControllerOutputArbiter
         _composed = connected ? composed : default;
         _lastSampleAt = now;
         _latched &= physical.Buttons;
-        bool hardwareReady = connected && outputAvailable && !_trainingRecording;
+        // Only the active run may supply input during wireless sleep. Physical input
+        // stays disconnected for manual triggers, macros, recording and movement.
+        var run = Autopilot.Active;
+        if (run is not null) run.ControllerDisconnected = !connected;
+        bool handsFree = !connected && run?.Owner.WirelessRemotePlay == true && _sourceReady && _armed;
+        bool hardwareReady = (connected || handsFree) && outputAvailable && !_trainingRecording;
         _hardwareReady = hardwareReady;
         bool eligible = hardwareReady && !conflictingAutomation;
         Autopilot.Poll(physical, _composed, heldPaddles, pressedPaddles, eligible, _armed && _sourceReady,
             _shot != 0 || _strokeStarted || _ownsRightStick || _returnActive, _lastAttempt?.Id ?? 0,
             _cancelledTriggerHold, _settings.MaximumShotDurationMs, now, _frequency);
+        if (handsFree && Autopilot.Active is null) _hardwareReady = eligible = false;
         bool autopilotTrigger = Autopilot.VirtualTriggerHeld;
         bool usingAssignedTrigger = _action.Kind == VisionActionKind.RightStickStroke && (_action.HasAssignedTrigger || _action.AllowVirtualTrigger || autopilotTrigger);
-        bool held = connected && (virtualTriggerHeld || autopilotTrigger || TriggerDown(physical, heldPaddles));
+        bool held = autopilotTrigger || (connected && (virtualTriggerHeld || TriggerDown(physical, heldPaddles)));
         _physicalNeutral = Math.Abs((int)physical.RightY) < 4000 && Math.Abs((int)physical.RightX) < 4000;
-        if ((_physicalNeutral && !(usingAssignedTrigger && held)) || !connected) _axisLatched = false;
+        if ((_physicalNeutral && !(usingAssignedTrigger && held)) || (!connected && !handsFree)) _axisLatched = false;
         bool tap = _action.ContinueAfterTriggerRelease;
         bool paddlePulse = tap && connected && (_action.ReservedPaddles & pressedPaddles) != 0;
         bool rising = !_held && (held || paddlePulse);
-        Movement.Poll(physical, _composed, heldPaddles, eligible && Autopilot.Active == null && _shot == 0 && !(_armed && (held || paddlePulse)), now, _frequency);
+        Movement.Poll(physical, _composed, heldPaddles, connected && eligible && Autopilot.Active == null && _shot == 0 && !(_armed && (held || paddlePulse)), now, _frequency);
         long tick = inputTimestamp is > 0 && inputTimestamp <= now ? inputTimestamp.Value : now;
         if (eligible && (_sourceReady || _capturePaused)) RecordMovement(tick);
         else _movementCount = 0;

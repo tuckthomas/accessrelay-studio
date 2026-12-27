@@ -13,6 +13,13 @@ JavaScript module, Python file, model and notice has a checked path, size and SH
 Unknown versions, path escapes, links, undeclared entry points and changed resources
 are rejected. Changed packages require a new version.
 
+For Library artwork, declare the same positive numeric `xboxTitleId` in the catalog
+entry and package manifest. Several plugins can share one title ID while keeping
+distinct `gameId` values for activation and profiles. Studio matches either Xbox
+title ID reported by the signed-in player's Library and displays a placeholder
+when art is unavailable. Only `data/xbox-title-ids.json` opts a package into
+automatic selection on game launch. Keep game covers out of the package.
+
 Implementation plugins are **trusted installed code with the user's permissions**.
 The .NET loader and React host API are not a sandbox. Marketplace identifies these
 packages with `nativeCode: true` and explains the runtime in package details.

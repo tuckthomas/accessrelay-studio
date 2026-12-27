@@ -39,21 +39,24 @@ internal sealed class CatalogChecks(GamePackLibrary library) : IMarketplaceInsta
         var library = new GamePackLibrary(Path.Combine(root, "InstalledPacks"));
         var store = new CatalogChecks(library);
         var plugins = new InstalledGamePlugins(root, _ => null);
-        MarketplaceEntry Listing(string id, string version)
+        MarketplaceEntry Listing(string id, string version, uint? xboxTitleId = null)
         {
-            var manifest = template.Manifest with { Id = id, Version = version };
+            var manifest = template.Manifest with { Id = id, Version = version, GameId = xboxTitleId.HasValue ? id : "",
+                XboxTitleId = xboxTitleId };
             var raw = JsonSerializer.SerializeToUtf8Bytes(manifest, GamePackDefinition.Json);
             string path = $"packages/{id}/{version}/";
             feed.Data[MarketplaceClient.ContentUrl + path + "pack.json"] = raw;
             foreach (var item in manifest.Assets)
                 feed.Data[MarketplaceClient.ContentUrl + path + item.Path] = File.ReadAllBytes(Path.Combine(fixture, item.Path));
             return new(id, manifest.Name, manifest.Description, "Example", version, "script", manifest.License,
-                path + "pack.json", Convert.ToHexStringLower(SHA256.HashData(raw)), []);
+                path + "pack.json", Convert.ToHexStringLower(SHA256.HashData(raw)), [], GameId: manifest.GameId, XboxTitleId: xboxTitleId);
         }
 
         bool busy = false;
         void CheckIdle() { if (busy) throw new InvalidOperationException("Busy"); }
-        using var service = new DesktopMarketplaceService(store, plugins, CheckIdle, http: new HttpClient(feed));
+        var covers = new Dictionary<uint, string>();
+        using var service = new DesktopMarketplaceService(store, plugins, CheckIdle, http: new HttpClient(feed),
+            libraryCover: id => covers.GetValueOrDefault(id));
         Task<object?> Command(string action, object data) =>
             service.InvokeAsync(action, JsonSerializer.SerializeToElement(data, DesktopJson.Options));
         JsonElement Snapshot() => JsonSerializer.SerializeToElement(service.GetState(), DesktopJson.Options);
@@ -105,6 +108,30 @@ internal sealed class CatalogChecks(GamePackLibrary library) : IMarketplaceInsta
         await Command("uninstall", confirmed);
         Require(store.InstalledMarketplacePack(offer.Id) == null && !Directory.Exists(selected.DirectoryPath) && !Directory.Exists(prior.DirectoryPath)
             && store.InstalledMarketplacePack("second") != null, "Uninstall changed the wrong packages.");
+
+        var first = Listing("racer-assist", "1.0.0", 11) with {
+            CoverPath = "packages/racer-assist/1.0.0/data/cover.jpg", CoverSha256 = new string('a', 64) };
+        var second = Listing("racer-timing", "1.0.0", 11);
+        var other = Listing("other", "1.0.0", 12);
+        feed.Requests.Clear();
+        feed.Data[catalog] = JsonSerializer.SerializeToUtf8Bytes(new MarketplaceCatalog(1, [first, second, other]), GamePackDefinition.Json);
+        await Command("refresh", new { });
+        string?[] Art() => Snapshot().GetProperty("entries").EnumerateArray().Select(e => e.GetProperty("coverUrl").GetString()).ToArray();
+        Require(Art().All(url => url is null) && feed.Requests.All(OnlyLists), "A game requested a bundled cover without library art.");
+        const string poster = "https://store-images.s-microsoft.com/image/poster?w=400&q=80";
+        covers[11] = poster;
+        var local = template.Manifest with { GameId = "local", XboxTitleId = 11 };
+        Require(Art().SequenceEqual([poster, poster, null]) && service.InstalledGameCover(local) == poster,
+            "Independent add-ons for one title did not share the signed-in library's cover.");
+        covers.Clear();
+        Require(Art().All(url => url is null) && service.InstalledGameCover(local) is null, "An account change retained a game cover.");
+        await Throws<InvalidDataException>(() => { (local with { XboxTitleId = 0 }).Validate(); return Task.CompletedTask; });
+        await Throws<InvalidDataException>(() => { new MarketplaceCatalog(1, [second with { GameId = "" }]).Validate(); return Task.CompletedTask; });
+        using var http = new HttpClient(feed);
+        var client = new MarketplaceClient(http);
+        await Throws<InvalidDataException>(() => client.DownloadPackAsync(second with { XboxTitleId = 12 }, Path.Combine(root, "mismatch"), default));
+        await client.DownloadPackAsync(second, Path.Combine(root, "matched"), default);
+        Console.WriteLine("PASS library covers for installed and listed games, account change and unrelated titles.");
         Console.WriteLine("PASS uninstall, stale version, busy state and rollback.");
         Console.WriteLine("PASS update discovery, recovery, newest offers, manual approval, busy and stale rejection, exact selection and pin preservation.");
     }

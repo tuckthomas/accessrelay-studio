@@ -19,7 +19,7 @@ internal interface IMarketplaceInstallation
 }
 
 internal sealed class DesktopMarketplaceService(IMarketplaceInstallation controller, InstalledGamePlugins visionPlugins,
-    Action? requirePluginIdle = null, bool offline = false, HttpClient? http = null) : IDisposable
+    Action? requirePluginIdle = null, bool offline = false, HttpClient? http = null, Func<uint, string?>? libraryCover = null) : IDisposable
 {
     private readonly HttpClient _http = http ?? new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(30) };
     private readonly CancellationTokenSource _stop = new();
@@ -54,6 +54,27 @@ internal sealed class DesktopMarketplaceService(IMarketplaceInstallation control
         return new { count = offers.Length, key, name = offers.Length == 1 ? offers[0].Name : null };
     }
 
+    internal string? InstalledGameCover(GamePackManifest manifest)
+    {
+        var titleId = manifest.XboxTitleId ?? _catalog?.Entries.FirstOrDefault(entry =>
+            entry.Id == manifest.Id && entry.GameId == manifest.GameId)?.XboxTitleId;
+        return titleId is uint id ? libraryCover?.Invoke(id) : null;
+    }
+
+    private string? CoverUrl(MarketplaceEntry entry, GamePackDefinition? installed)
+    {
+        if (entry.GameId.Length != 0)
+        {
+            var titleId = entry.XboxTitleId ?? installed?.Manifest.XboxTitleId;
+            return titleId is uint id ? libraryCover?.Invoke(id) : null;
+        }
+        const string prefix = "https://media.accessrelay.test/marketplace/cover/";
+        if (!string.IsNullOrEmpty(entry.CoverSha256) && _covers.ContainsKey(entry.CoverSha256))
+            return prefix + entry.CoverSha256;
+        return installed is not null && visionPlugins.HasCover(entry.Id, installed.Manifest.Version)
+            ? prefix + entry.Id + "/" + installed.Manifest.Version : null;
+    }
+
     internal object GetState() => new { repositoryUrl = MarketplaceClient.RepositoryUrl, loaded = _catalog is not null,
         retryPending = _retryPending,
         entries = (_catalog?.Entries ?? []).Select(entry =>
@@ -61,15 +82,11 @@ internal sealed class DesktopMarketplaceService(IMarketplaceInstallation control
             var installedPack = controller.InstalledMarketplacePack(entry.Id);
             bool installed = installedPack is not null;
             bool updateAvailable = IsUpdate(entry, installedPack);
-            string? coverKey = !string.IsNullOrEmpty(entry.CoverSha256) && _covers.ContainsKey(entry.CoverSha256)
-                ? entry.CoverSha256
-                : installed && visionPlugins.HasCover(entry.Id, installedPack?.Manifest.Version ?? entry.Version)
-                    ? $"{entry.Id}/{installedPack?.Manifest.Version ?? entry.Version}" : null;
             return new { entry.Id, entry.Name, entry.Description, entry.Author, entry.Version,
                 entry.Kind, entry.GameId, entry.GameName, entry.License, entry.Tags, entry.NativeCode, entry.ManifestSha256,
                 prerequisites = entry.Prerequisites ?? [],
                 installed, installedVersion = installedPack?.Manifest.Version, updateAvailable,
-                coverUrl = coverKey is null ? null : "https://media.accessrelay.test/marketplace/cover/" + coverKey,
+                coverUrl = CoverUrl(entry, installedPack),
                 suppliesAudio = visionPlugins.AudioSources.Any(source => source.Id == entry.Id),
                 trainingPluginId = entry.Kind == "training-plugin" && installed
                     ? visionPlugins.Plugins.FirstOrDefault(plugin => plugin.Id == entry.GameId)?.Id : null };
@@ -257,7 +274,7 @@ internal sealed class DesktopMarketplaceService(IMarketplaceInstallation control
         foreach (var entry in catalog.Entries)
         {
             cancellation.ThrowIfCancellationRequested();
-            if (string.IsNullOrEmpty(entry.CoverPath) || string.IsNullOrEmpty(entry.CoverSha256)) continue;
+            if (entry.GameId.Length != 0 || string.IsNullOrEmpty(entry.CoverPath) || string.IsNullOrEmpty(entry.CoverSha256)) continue;
             if (_covers.ContainsKey(entry.CoverSha256)) continue;
             try
             {

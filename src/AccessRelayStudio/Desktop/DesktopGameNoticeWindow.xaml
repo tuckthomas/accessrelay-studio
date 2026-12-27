@@ -58,11 +58,9 @@
                 </Style>
             </ResourceDictionary>
         </Grid.Resources>
-        <Grid Background="{ThemeResource RailBrush}">
-            <local:PlayerNotification x:Name="Notice" Style="{StaticResource NotificationPanel}" VerticalAlignment="Center"
-                    IsHitTestVisible="False" Visibility="Collapsed">
-                <TextBlock Style="{StaticResource NotificationText}"/>
-            </local:PlayerNotification>
-        </Grid>
+        <local:PlayerNotification x:Name="Notice" Style="{StaticResource NotificationPanel}" VerticalAlignment="Center"
+                IsHitTestVisible="False" Visibility="Collapsed">
+            <TextBlock Style="{StaticResource NotificationText}"/>
+        </local:PlayerNotification>
     </Grid>
 </Window>

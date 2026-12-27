@@ -1,4 +1,5 @@
 import { CaptureSourceControls } from '../components/CaptureSourceControls';
+import { GameCover } from '../components/GameCover';
 import { useState } from 'react';
 import { getGameMeta } from '../games';
 import { useGamePluginRetry, useGamePluginError, useGameVisionWorkspace } from '../game-plugins/registry';
@@ -10,7 +11,6 @@ export interface GameAddonDescriptor {
   gameId: string;
   pluginId: string;
   title?: string;
-  coverUrl?: string | null;
 }
 
 export function GameAddonPage({
@@ -52,7 +52,6 @@ export function GameAddonPage({
   const meta = getGameMeta(addon.gameId || pluginId, addon.title);
   const title = meta.title;
   const descriptor = gameDescriptors.find(d => d.id === pluginId);
-  const coverUrl = addon.coverUrl || descriptor?.coverUrl || null;
   const saving = (!!live.training?.hasTake && !live.training?.isFinalized)
     || (!!live.diagnosticRecording && !live.diagnosticRecording.isFinalized);
   const locked = !!session.running || !!live.stopping || saving;
@@ -75,9 +74,7 @@ export function GameAddonPage({
 
     <section className="game-addon-hero">
       <div className="game-addon-cover">
-        {coverUrl
-          ? <img src={coverUrl} alt={`${title} cover art`} />
-          : <div className="game-cover-fallback" style={{ ['--game-accent' as any]: meta.accent }} />}
+        <GameCover title={title} imageUrl={descriptor?.coverUrl} />
       </div>
       <div className="game-addon-hero-body">
         <h1>{title}</h1>

@@ -13,13 +13,22 @@ export interface StudioUpdateStatus {
   paused?: boolean;
   commit?: string;
 }
-export interface StudioState { addOnUpdates?: { count: number; key: string; name?: string | null } | null; studioUpdate?: StudioUpdateStatus; preparedPage?: string; version: string; themes?: import('./theme').InstalledTheme[]; controller: any; vision: any; voice: any; settings: any; marketplace?: any; gamePlugins?: import('./game-plugins/api').GameUiDescriptor[]; workspacePlugins?: import('./game-plugins/api').WorkspacePluginDescriptor[]; system?: SystemStatus; gameplayWindow?: { detached: boolean } }
+export interface StudioState { addOnUpdates?: { count: number; key: string; name?: string | null } | null; studioUpdate?: StudioUpdateStatus; preparedPage?: string; version: string; themes?: import('./theme').InstalledTheme[]; controller: any; vision: any; voice: any; settings: any; marketplace?: any; gamePlugins?: import('./game-plugins/api').GameUiDescriptor[]; workspacePlugins?: import('./game-plugins/api').WorkspacePluginDescriptor[]; system?: SystemStatus; gameplayWindow?: { detached: boolean };
+  library?: import('./pages/LibraryPage').LibrarySnapshot | null;
+}
 export interface StudioStatus { controller?: any; vision?: any; voice?: any; narration?: import('./narration').NarrationStatus; system?: SystemStatus; gameplayWindow?: { detached: boolean }; theme?: 'light' | 'dark' }
 export type NotificationTone = 'info' | 'success' | 'warning' | 'danger';
 export interface StudioNotification { id: string; source: string; sourceName: string; tone: NotificationTone; title?: string | null; message: string;
   atUtc: string; read: boolean; quiet: boolean; offersPage: boolean }
 export type NotificationDelivery = 'player' | 'windows' | 'studioOnly';
-export interface NotificationState { items: StudioNotification[]; sources: { id: string; name: string; muted: boolean }[]; delivery: NotificationDelivery }
+export type NotificationPosition = 'topLeft' | 'topCenter' | 'topRight' | 'middleLeft' | 'center' | 'middleRight' | 'bottomLeft' | 'bottomCenter' | 'bottomRight';
+export interface NotificationOverlay {
+  fontSize: number; transparency: number; textColor: string | null; backgroundColor: string | null; position: NotificationPosition;
+}
+export interface NotificationState {
+  items: StudioNotification[]; sources: { id: string; name: string; muted: boolean }[];
+  delivery: NotificationDelivery; overlay?: NotificationOverlay;
+}
 type HostMessage = { type: 'snapshot'; state: StudioState } | { type: 'status'; status: StudioStatus }
   | { type: 'notifications'; notifications: NotificationState } | { type: 'closeRequested' } | { type: 'diagnosticsChanged' } | { type: 'recordingsChanged' }
   | { type: 'workspaceEvent'; pluginId: string; eventType: string; payload?: unknown }
@@ -182,6 +191,7 @@ function previewNotification(action: string, args: any) {
   if (action === 'dismiss') state.items = state.items.filter(item => item.id !== args.id);
   if (action === 'clear') state.items = [];
   if (action === 'delivery') state.delivery = args.delivery;
+  if (action === 'overlay') state.overlay = structuredClone(args);
   if (action === 'mute') state.sources.forEach(source => { if (source.id === args.source) source.muted = args.muted; });
   if (action === 'post') state.items.unshift({ id: crypto.randomUUID(), source: args.source ?? 'studio', sourceName: args.source ?? 'Studio', tone: args.tone, title: args.title,
     message: args.message, atUtc: new Date().toISOString(), read: !!args.quiet, quiet: !!args.quiet, offersPage: !!args.offersPage });

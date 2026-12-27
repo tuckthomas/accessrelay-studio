@@ -33,9 +33,12 @@ internal sealed class DesktopGameOverlay
     private long _capturedAt = Stopwatch.GetTimestamp(), _menuReadAt;
     private bool _showBoxes, _showPose, _askedToEnablePose, _visible, _closed;
 
-    internal DesktopGameOverlay(nint target)
+    internal void SetNoticeAppearance(NotificationOverlay appearance) => _notice.SetAppearance(appearance);
+
+    internal DesktopGameOverlay(nint target, NotificationOverlay appearance)
     {
         Target = target;
+        _notice.SetAppearance(appearance);
         _placement = new(target);
         _outlines = new(tone => _notice.Color(tone));
         _timer = _notice.DispatcherQueue.CreateTimer();
@@ -245,6 +248,13 @@ internal sealed partial class DesktopVisionService
     private bool? _windowOverlaysChoice;
     private bool _windowOverlays => _windowOverlaysChoice ??= _selection.WindowOverlays;
 
+    internal void UpdateNotificationOverlay(NotificationOverlay appearance)
+    {
+        if (_disposed) return;
+        _gameOverlay?.SetNoticeAppearance(appearance);
+        _xboxPlayer?.SetNoticeAppearance(appearance);
+    }
+
     /// <summary>Shows a message on whichever player is on screen: Studio's own, or an overlay over the captured
     /// window. Call it on the UI thread. Returns false when there is nowhere to show it.</summary>
     internal bool ShowPlayerNotice(string message)
@@ -271,7 +281,7 @@ internal sealed partial class DesktopVisionService
         DesktopGameOverlay? overlay = null;
         try
         {
-            overlay = new DesktopGameOverlay(_capturedWindow)
+            overlay = new DesktopGameOverlay(_capturedWindow, Notifications?.Overlay ?? NotificationOverlay.Default)
             {
                 IsCapturing = () => _session?.Status.Running == true,
                 ReadRegions = GetDetectionRegions,

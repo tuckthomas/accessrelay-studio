@@ -69,6 +69,7 @@ public sealed partial class DesktopXboxPlayer
         if (_closing) return;
         _reconnecting = false;
         _disconnected = true;
+        HidePluginNotice();
         Unbind();
         DetachVideo();
         _videoWidth = _videoHeight = 0;
@@ -315,7 +316,7 @@ public sealed partial class DesktopXboxPlayer
         _navigation?.SetView(_focused, next != Panel.Grip && !automatic);
         _notice++;
         StatusPanel.Visibility = Visibility.Collapsed;
-        if (!ShowsNotifications) PluginNotice.Hide();
+        if (!ShowsNotifications) HidePluginNotice();
         Rail.Visibility = VisibilityFor(next is Panel.Grip or Panel.Rail or Panel.PluginMenu);
         More.Visibility = Guide.Visibility = VisibilityFor(next == Panel.Rail);
         AutomationProperties.SetName(Grip, next == Panel.Grip ? "Show streaming controls" : "Hide streaming controls");
@@ -675,6 +676,71 @@ public sealed partial class DesktopXboxPlayer
     // Menus with their own content keep the space at the bottom.
     private bool ShowsNotifications => _panel is Panel.Grip or Panel.Rail or Panel.PluginMenu;
 
+    internal NotificationOverlay NotificationAppearance { get; set; } = NotificationOverlay.Default;
+    private DesktopGameNoticeWindow? _surfaceNotice;
+
+    internal void SetNoticeAppearance(NotificationOverlay appearance)
+    {
+        if (_closing) return;
+        NotificationAppearance = appearance;
+        if (PluginNotice.IsShown)
+        {
+            if (_videoWindow != 0 && appearance.Transparency > 0)
+            {
+                ShowPluginNotice(PluginNotice.Text);
+                return;
+            }
+            PluginNotice.Apply(appearance);
+            LayoutNotice();
+            QueueClip();
+        }
+        _surfaceNotice?.SetAppearance(appearance);
+        FollowSurfaceNotice();
+    }
+
+    private void LayoutNotice()
+    {
+        if (!PluginNotice.IsShown) return;
+        var style = NotificationAppearance;
+        PluginNotice.HorizontalAlignment = style.Column switch
+        {
+            0 => HorizontalAlignment.Left, 2 => HorizontalAlignment.Right, _ => HorizontalAlignment.Center
+        };
+        PluginNotice.VerticalAlignment = style.Row switch
+        {
+            0 => VerticalAlignment.Top, 2 => VerticalAlignment.Bottom, _ => VerticalAlignment.Center
+        };
+        var (top, bottom) = NoticeInsets();
+        PluginNotice.Margin = new Thickness(14, 16 + top, 14, 16 + bottom);
+    }
+
+    // Leave room for player controls and the controller connection prompt.
+    private (double Top, double Bottom) NoticeInsets() =>
+        (NotificationAppearance.Row == 0 && Rail.Visibility == Visibility.Visible ? Math.Max(48, Rail.ActualHeight) + 8 : 0,
+         NotificationAppearance.Row == 2 && ControllerPrompt.IsShown ? Math.Max(40, ControllerPrompt.ActualHeight) + 8 : 0);
+
+    private Windows.Graphics.RectInt32 SurfaceNoticeBounds()
+    {
+        var origin = new Windows.Graphics.PointInt32();
+        if (!ClientToScreen(_frame, ref origin)) return default;
+        var (top, bottom) = NoticeInsets();
+        double scale = PlayerRoot.XamlRoot?.RasterizationScale ?? 1;
+        var size = AppWindow.ClientSize;
+        return new(origin.X, origin.Y + (int)Math.Round(top * scale), size.Width,
+            Math.Max(1, size.Height - (int)Math.Round((top + bottom) * scale)));
+    }
+
+    private void FollowSurfaceNotice()
+    {
+        if (_surfaceNotice?.IsShown == true) _surfaceNotice.Follow(SurfaceNoticeBounds());
+    }
+
+    private void HidePluginNotice()
+    {
+        PluginNotice.Hide();
+        if (_surfaceNotice?.IsShown == true) _surfaceNotice.Hide();
+    }
+
     // A passive message from the add-on. It never opens a menu or captures game input.
     // Returns false when nobody could see it here.
     internal bool ShowPluginNotice(string text)
@@ -683,7 +749,21 @@ public sealed partial class DesktopXboxPlayer
             AppWindow.Presenter is Microsoft.UI.Windowing.OverlappedPresenter { State: Microsoft.UI.Windowing.OverlappedPresenterState.Minimized })
             return false;
         var id = ++_pluginNotice;
+        // The fallback renderer owns an opaque HWND above XAML. Cutting a
+        // hole for translucent XAML would show black instead of the video.
+        if (_videoWindow != 0 && NotificationAppearance.Transparency > 0)
+        {
+            PluginNotice.Hide();
+            QueueClip();
+            _surfaceNotice ??= new DesktopGameNoticeWindow(_frame);
+            _surfaceNotice.SetAppearance(NotificationAppearance);
+            _surfaceNotice.Show(text, SurfaceNoticeBounds());
+            return true;
+        }
+        if (_surfaceNotice?.IsShown == true) _surfaceNotice.Hide();
+        PluginNotice.Apply(NotificationAppearance);
         PluginNotice.Show(text);
+        LayoutNotice();
         QueueClip();
         _ = HideLaterAsync();
         return true;

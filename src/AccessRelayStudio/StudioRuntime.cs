@@ -98,7 +98,12 @@ internal sealed class StudioRuntime : IDisposable, IAsyncDisposable
                     if (!_vision.Status.Armed && !SetVisionArmedLocked(true))
                         throw new InvalidOperationException(_vision.Status.Message);
                     if (Movement.Active is not null) Movement.Cancel("Autopilot is controlling movement.");
-                    Autopilot.Start(binding with { Deadzone = _stickDeadzone }, session, Stopwatch.GetTimestamp());
+                    Autopilot.Start(binding with
+                    {
+                        Deadzone = _stickDeadzone,
+                        WirelessRemotePlay = _output is IXboxStreamOutput && !_input.CoPilotSettings.Enabled
+                            && input.Device is { Transport: "Wireless adapter" }
+                    }, session, Stopwatch.GetTimestamp());
                     break;
                 }
                 if (Stopwatch.GetElapsedTime(began).TotalSeconds >= 1.5)
@@ -120,12 +125,13 @@ internal sealed class StudioRuntime : IDisposable, IAsyncDisposable
         {
             if (binding is not null)
             {
+                // The overlay suspends output during polling, but may configure assistance.
+                // Use the same conflict check as shot arming, which excludes the menu itself.
                 if (VisionArmBlockerLocked() is { } blocker) throw new InvalidOperationException(blocker);
+                RequireTrainingStoppedLocked("enabling movement");
                 if (_visionProfile.StickyControls.Contains(binding.Control) ||
                     _engine.ScriptsEnabled && _visionProfile.GetBinding(binding.Control) is { Enabled: true, Script: not ScriptKind.Passthrough })
                     throw new InvalidOperationException("Choose a control without a script or sticky binding.");
-                if (_visionTrainingRecording || _recorder is not null || VisionMacroConflict())
-                    throw new InvalidOperationException("Stop recording or conflicting automation before enabling movement.");
                 if ((_vision.Action.Kind == VisionActionKind.ButtonRelease && binding.Control == _vision.Settings.ShootButton) ||
                     binding.Control == _vision.Action.TriggerControl ||
                     ((uint)binding.Control & _vision.Action.TriggerControlsMask) != 0 ||
@@ -971,7 +977,13 @@ internal sealed class StudioRuntime : IDisposable, IAsyncDisposable
                         _sticky.Reset();
                         _smoother.Reset();
                         _engine.Tick(default, PaddleButtons.None, false, now);
-                        InvalidateVisionLocked("Physical controller connection changed. Automatic release is off.");
+                        // A wireless pad can sleep while the stream and its input channel stay live.
+                        // Keep the run through a neutral wake. The arbiter still checks every manual input.
+                        if (Autopilot.Active?.Owner.WirelessRemotePlay == true && _output is IXboxStreamOutput { IsAvailable: true }
+                            && (!input.IsConnected || input.Device is { Transport: "Wireless adapter" }))
+                            _feedback?.Stop();
+                        else
+                            InvalidateVisionLocked("Physical controller connection changed. Automatic release is off.");
                     }
                     bool inPlayerMenu = _playerNavigation?.Sample(ref input, now) == true;
                     if (inPlayerMenu && !_inPlayerMenu)

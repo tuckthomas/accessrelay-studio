@@ -227,7 +227,8 @@ internal static class LuaVerification
     private static void SoundOnPaddle()
     {
         var id = Guid.NewGuid();
-        var script = new LuaControllerScript(Guid.NewGuid(), "Sound", $"action.sound(\"{id}\")");
+        var second = Guid.NewGuid();
+        var script = new LuaControllerScript(Guid.NewGuid(), "Sound", $"action.sound(\"{id}\")\naction.sound(\"{second}\")");
         var profile = (StudioProfile.CreateDefault() with { ScriptsEnabled = true })
             .WithLuaScript(script).WithBinding(ControlId.LargeRight, new(ScriptKind.Lua, LuaScriptId: script.Id));
         var engine = new MacroEngine();
@@ -237,10 +238,10 @@ internal static class LuaVerification
         engine.Tick(default, PaddleButtons.None, true, 0);
         engine.Tick(default, PaddleButtons.LargeRight, true, 1);
         engine.Tick(default, PaddleButtons.LargeRight, true, 2);
-        Equal(id, played.Single());
+        Equal(true, played.SequenceEqual([id, second]));
         engine.Tick(default, PaddleButtons.None, true, 3);
         engine.Tick(default, PaddleButtons.LargeRight, true, 4);
-        Equal(2, played.Count);
+        Equal(true, played.SequenceEqual([id, second, id, second]));
     }
 
     private static void PluginActions()

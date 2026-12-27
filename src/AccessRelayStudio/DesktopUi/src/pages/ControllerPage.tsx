@@ -10,7 +10,7 @@ import { LuaEditor } from './controller/LuaEditor';
 import { InputResponse } from './controller/InputResponse';
 import { AccessibilityTab } from './controller/AccessibilityTab';
 
-export function ControllerPage({ state, status, command, openSoundboard }: PageProps & { openSoundboard?: () => void }) {
+export function ControllerPage({ state, status, command }: PageProps) {
   const [tab, setTab] = useState('mapping');
   const [editScriptId, setEditScriptId] = useState<string | undefined>();
   const [profileAction, setProfileAction] = useState('');
@@ -53,8 +53,7 @@ export function ControllerPage({ state, status, command, openSoundboard }: PageP
     <SectionHeader
       title="Controls"
       description="Map a controller for PC games or Xbox Remote Play."
-      actions={<>
-        {openSoundboard && <Button variant="ghost" onClick={openSoundboard}>Soundboard shortcuts</Button>}
+      actions={
         <ProfilePicker
           label="Controller profile"
           value={profile.id || ''}
@@ -72,7 +71,7 @@ export function ControllerPage({ state, status, command, openSoundboard }: PageP
             </ActionMenu>
           }
         />
-      </>}
+      }
     />
     {error && <Notice tone="danger">{error}</Notice>}
     {!error && live.autoConnectError && <Notice tone="warning">{live.autoConnectError}</Notice>}

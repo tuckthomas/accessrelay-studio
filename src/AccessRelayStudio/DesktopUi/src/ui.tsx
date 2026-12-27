@@ -267,15 +267,20 @@ export function Field({ label, valueText, hint, info, children, className = '' }
       : <div aria-labelledby={id + '-label'}>{children}</div>}
     {hint && <p id={id + '-hint'} className="field-hint">{hint}</p>}</div>;
 }
-export function Toggle({ label, description, checked, onChange, disabled = false }: {
-  label: ReactNode; description?: ReactNode; checked: boolean; onChange: (value: boolean) => void; disabled?: boolean;
+export function Toggle({ label, description, info, checked, onChange, disabled = false }: {
+  label: ReactNode; description?: ReactNode; info?: ReactNode; checked: boolean; onChange: (value: boolean) => void; disabled?: boolean;
 }) {
   const id = useId();
-  return <label className={'toggle-row' + (disabled ? ' is-disabled' : '')}><span><span id={id + '-label'} className="toggle-label">{label}</span>
+  const row = 'toggle-row' + (disabled ? ' is-disabled' : '');
+  const content = <><span>{info
+    ? <span className="field-label-main"><label htmlFor={id} id={id + '-label'} className="toggle-label">{label}</label>
+        <InfoTip info={info} title={typeof label === 'string' ? label : undefined} /></span>
+    : <span id={id + '-label'} className="toggle-label">{label}</span>}
     {description && <span id={id + '-description'} className="field-hint">{description}</span>}</span>
-    <span className="switch"><input type="checkbox" aria-labelledby={id + '-label'} aria-describedby={description ? id + '-description' : undefined}
+    <span className="switch"><input id={id} type="checkbox" aria-labelledby={id + '-label'} aria-describedby={description ? id + '-description' : undefined}
       checked={checked} onChange={event => onChange(event.target.checked)} disabled={disabled} />
-      <span className="switch-track" aria-hidden="true" /></span></label>;
+      <span className="switch-track" aria-hidden="true" /></span></>;
+  return info ? <div className={row}>{content}</div> : <label className={row}>{content}</label>;
 }
 /** A labelled On/Off button. The label names it and aria-pressed carries the state. */
 export function OnOffButton({ label, checked, onChange, disabled = false }: {

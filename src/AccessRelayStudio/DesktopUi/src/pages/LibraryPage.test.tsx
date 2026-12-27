@@ -14,6 +14,41 @@ const host = (result: any, library: any = { signedIn: true, installedKnown: true
 const racing = { id: 'pc-1', name: 'Space Trip', store: null, program: 'SpaceTrip.exe' };
 const pc = (library: any = { folders: [], games: [] }) => vi.fn(async (action: string, _args?: any): Promise<any> => action === 'load' ? library : null);
 
+it('renders both preloaded lists immediately, keeps them across snapshots and refreshes on demand', async () => {
+  const command = host(null, { signedIn: true, installedKnown: true, games: [games[1]] });
+  const pcCommand = pc();
+  const props = { command, pcCommand, openCapture: vi.fn() };
+  const initial = { xbox: { signedIn: true, installedKnown: true, games: [games[0]] }, pc: { folders: [], games: [racing] } };
+  const view = render(<LibraryPage {...props} initial={initial} />);
+  screen.getByRole('heading', { name: 'Example Racer' });
+  screen.getByRole('heading', { name: 'Space Trip' });
+  expect(screen.queryByText(/Loading your Xbox games|Looking for PC games/)).toBeNull();
+  view.rerender(<LibraryPage {...props} initial={null} />);
+  expect(command).not.toHaveBeenCalled();
+  expect(pcCommand).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+  await screen.findByRole('heading', { name: 'Old Disc' });
+  expect(command).toHaveBeenCalledWith('libraryLoad', { refresh: true });
+  expect(pcCommand).toHaveBeenCalledWith('load', { refresh: true });
+  expect(screen.queryByRole('heading', { name: 'Space Trip' })).toBeNull();
+  expect(screen.queryByRole('heading', { name: 'Example Racer' })).toBeNull();
+});
+
+it('keeps PC games available while waiting for the Xbox startup request', async () => {
+  let finish!: (result: unknown) => void;
+  const command = vi.fn(() => new Promise(resolve => { finish = resolve; }));
+  const pcCommand = pc();
+  render(<LibraryPage command={command} pcCommand={pcCommand} openCapture={vi.fn()}
+    initial={{ xbox: null, pc: { folders: [], games: [racing] } }} />);
+  screen.getByRole('heading', { name: 'Space Trip' });
+  expect(screen.getByRole('status').textContent).toContain('Loading your Xbox games');
+  expect(pcCommand).not.toHaveBeenCalled();
+  expect(command).toHaveBeenCalledWith('libraryLoad', { refresh: false });
+  finish({ signedIn: true, installedKnown: true, games });
+  await screen.findByRole('heading', { name: 'Example Racer' });
+  expect(command).toHaveBeenCalledTimes(1);
+});
+
 it('shows installed games first and lists the rest without a start button', async () => {
   const command = host(null);
   render(<LibraryPage pcCommand={pc()} command={command} openCapture={vi.fn()} />);

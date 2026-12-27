@@ -111,6 +111,36 @@ it('saves where notifications go and which add-ons may pop up', async () => {
   expect(screen.getByRole('combobox', { name: 'Show notifications' }).textContent).toContain('Over the game');
 });
 
+it('previews overlay settings, keeps edits through new messages and saves only on request', async () => {
+  await open();
+  fireEvent.click(bell());
+  fireEvent.click(screen.getByRole('button', { name: 'Notification settings' }));
+  const size = await screen.findByRole('slider', { name: 'Text size' }) as HTMLInputElement;
+  const position = (name: string) => screen.getByRole('button', { name });
+  expect(position('Bottom center').getAttribute('aria-pressed')).toBe('true');
+  expect(size.value).toBe('14');
+  fireEvent.change(size, { target: { value: '26' } });
+  fireEvent.change(screen.getByLabelText('Text color'), { target: { value: '#dedede' } });
+  fireEvent.change(screen.getByLabelText('Background color'), { target: { value: '#132435' } });
+  fireEvent.change(screen.getByRole('slider', { name: 'Background transparency' }), { target: { value: '100' } });
+  fireEvent.click(position('Top right'));
+  emit({ type: 'notifications', notifications: { ...center, items: [item('another')] } });
+  expect(screen.getByText('Recording saved').style.fontSize).toBe('26px');
+  expect(position('Top right').getAttribute('aria-pressed')).toBe('true');
+  expect(sent('overlay')).toHaveLength(0);
+  fireEvent.click(position('Save overlay'));
+  await waitFor(() => expect(sent('overlay')).toEqual([{
+    fontSize: 26, textColor: '#dedede', backgroundColor: '#132435', transparency: 100, position: 'topRight',
+  }]));
+  emit({ type: 'notifications', notifications: { ...center, overlay: sent('overlay')[0] } });
+  fireEvent.click(position('Restore defaults'));
+  expect(size.value).toBe('14');
+  expect(position('Bottom center').getAttribute('aria-pressed')).toBe('true');
+  fireEvent.click(position('Discard edits'));
+  expect(size.value).toBe('26');
+  expect(sent('overlay')).toHaveLength(1);
+});
+
 it('sends an add-on page’s notification under that add-on’s id only', () => {
   pluginNotifications('example').post({ message: 'Saved', source: 'studio' } as any);
   expect(sent('post')).toEqual([{ tone: 'info', message: 'Saved', source: 'example' }]);

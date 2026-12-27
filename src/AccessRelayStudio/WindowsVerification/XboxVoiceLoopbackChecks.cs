@@ -56,7 +56,9 @@ internal static class XboxVoiceLoopbackChecks
 
             // Voice starts while the game is already playing.
             gst_util_set_object_arg(transceiver, "direction", SendReceive.ToString());
-            Check(XboxVoiceRoute.Accepts(XboxVoiceRoute.AudioDirection(Negotiate(client, remote, client.CreateVoiceOffer(ct), ct))), "The voice offer was refused.");
+            string offer = XboxRemoteConnection.CreateChatOffer(client, answersBothWaysFirst, ct)
+                ?? throw new InvalidOperationException("The initial audio direction must not bypass Xbox chat activation.");
+            Check(XboxVoiceRoute.Accepts(XboxVoiceRoute.AudioDirection(Negotiate(client, remote, offer, ct))), "The voice offer was refused.");
             client.AllowVoice(true);
             Console.WriteLine("PASS renegotiated chat audio on a running session.");
 

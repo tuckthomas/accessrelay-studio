@@ -71,6 +71,8 @@ public sealed record GamePackManifest
     public string VisionAdapter { get; init; } = "none";
     public string GameId { get; init; } = "";
     public string GameName { get; init; } = "";
+    // Library identity can be shared by multiple independently activated add-ons.
+    public uint? XboxTitleId { get; init; }
     public string TrainingAdapter { get; init; } = "none";
     public GamePackRuntime? Runtime { get; init; }
     public ControllerTrainerDefinition? ControllerTrainer { get; init; }
@@ -99,6 +101,7 @@ public sealed record GamePackManifest
             || !Text(Description, 1000) || !Text(License, 300) || VisionAdapter is not ("none" or "temporal-release-v1"))
             throw new InvalidDataException("Unsupported game-pack schema/API, identity, metadata or typed vision adapter.");
         if (GameId is null || (GameId.Length != 0 && !Identifier(GameId, 60))
+            || XboxTitleId == 0 || (XboxTitleId.HasValue && GameId.Length == 0)
             || GameName is null || (GameName.Length != 0 && !Text(GameName, 80))
             || !Identifier(TrainingAdapter, 80)
             || (TrainingAdapter != "none" && (GameId.Length == 0 || VisionAdapter == "none" || Bindings.IsDefaultOrEmpty == false)))

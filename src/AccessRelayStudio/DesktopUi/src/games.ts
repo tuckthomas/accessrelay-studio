@@ -1,7 +1,6 @@
 export type GameMeta = {
   id: string;
   title: string;
-  accent: string;
 };
 
 export function getGameMeta(gameId: string, preferredTitle?: string): GameMeta {
@@ -18,6 +17,5 @@ export function getGameMeta(gameId: string, preferredTitle?: string): GameMeta {
   return {
     id: gameId,
     title: label || 'Game add-on',
-    accent: '#3b82f6',
   };
 }

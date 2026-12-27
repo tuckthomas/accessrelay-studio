@@ -65,11 +65,33 @@ internal static class NotificationVerification
                 Check(Items(center).All(item => item.Read), "Messages stayed unread.");
                 for (int index = 0; index < 90; index++) game.Post(new("Message " + index));
                 Check(Items(center).Count(item => item.Source == "example") == 40 && Items(center).Any(item => item.Source == "example-audio"), "A busy add-on pushed out another add-on's message.");
+                Check(center.Overlay == NotificationOverlay.Default, "A new overlay did not start at the default appearance.");
+                foreach (var invalid in new NotificationOverlay[] { new(FontSize: 13), new(FontSize: 37),
+                    new(Transparency: -1), new(Transparency: 101), new(TextColor: "#fffffg"),
+                    new(BackgroundColor: "red"), new(Position: (NotificationPosition)9) })
+                {
+                    try { center.SetOverlay(invalid); throw new Exception("An invalid overlay was accepted."); }
+                    catch (InvalidDataException) { }
+                }
+                foreach (var position in Enum.GetValues<NotificationPosition>())
+                {
+                    var appearance = new NotificationOverlay(Position: position, Transparency: 100);
+                    int x = NotificationOverlay.Offset(800, 160, 14, appearance.Column);
+                    int y = NotificationOverlay.Offset(450, 50, 16, appearance.Row);
+                    Check(x == new[] { 14, 320, 626 }[(int)position % 3] &&
+                        y == new[] { 16, 200, 384 }[(int)position / 3] && appearance.Opacity == 0,
+                        "An overlay position or opacity was wrong.");
+                }
+                Check(NotificationOverlay.Offset(80, 80, 16, 2) == 0 && NotificationOverlay.Offset(80, 74, 16, 0) == 3,
+                    "The overlay could spill outside a narrow window.");
+                center.SetOverlay(new(26, 65, "#FAEFAC", "#223345", NotificationPosition.TopRight));
                 center.SetDelivery(NotificationDelivery.Windows);
             }
             using (var center = new StudioNotifications(path, clock))
             {
                 Check(Items(center).Length == 41 && center.Delivery == NotificationDelivery.Windows, "Notifications were not kept after a restart.");
+                Check(center.Overlay == new NotificationOverlay(26, 65, "#FAEFAC", "#223345", NotificationPosition.TopRight)
+                    && center.Overlay.Opacity == .35, "Overlay preferences were not kept after restart.");
                 center.Delivering += delivered.Add; delivered.Clear();
                 center.For("example", "Example game", true).Post(new("Still muted"));
                 Check(delivered.Count == 0, "The pop-up choice was not kept.");
@@ -78,6 +100,10 @@ internal static class NotificationVerification
                 center.Clear();
                 Check(Items(center).Length == 0, "Messages were not cleared.");
             }
+            File.WriteAllText(path, """{"delivery":"studioOnly","overlay":{"position":"invalid"}}""");
+            using (var damagedStyle = new StudioNotifications(path, clock))
+                Check(damagedStyle.Delivery == NotificationDelivery.StudioOnly && damagedStyle.Overlay == NotificationOverlay.Default,
+                    "Damaged overlay preferences affected delivery.");
             foreach (string damaged in new[] { "{", "null", "[]", """{"items":[null,{}],"sources":[null],"delivery":"windows"}""" })
             {
                 File.WriteAllText(path, damaged);

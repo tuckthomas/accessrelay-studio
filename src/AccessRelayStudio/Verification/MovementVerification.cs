@@ -38,6 +38,14 @@ internal static class MovementVerification
 
     internal static void Run()
     {
+        var assist = new VisionAxisAssist(.8, 105, 45, short.MaxValue, .12, true);
+        Check(assist.Apply(default, true) is { LeftTrigger: 255, RightY: 32767 }, "Missing neutral support.");
+        Check(assist.Apply(default, false) is { LeftTrigger: 0, RightY: 32767 }, "Hands dropped during pulse.");
+        Check(assist.Apply(default(ControllerState) with { LeftX = 27000 }, true) is { LeftTrigger: 0, RightY: 0 }, "Fast stick clamped.");
+        Check(assist.Apply(default(ControllerState) with { RightTrigger = 1 }, true) is { LeftTrigger: 0, RightY: 0 }, "Sprint clamped.");
+        Check(assist.Apply(default(ControllerState) with { RightY = -29000 }, true).RightY == -29000, "Right stick overridden.");
+        Check(VisionAxisAssist.Pressed(104, 1000, 105, 45) && !VisionAxisAssist.Pressed(105, 1000, 105, 45)
+            && VisionAxisAssist.Pressed(150, 1000, 105, 45), "Pulse timing changed.");
         var arbiter = new ControllerOutputArbiter(1000);
         var movement = arbiter.Movement;
         var binding = new VisionMovement.Binding("test", ControlId.SmallLeft, new Provider(), default, "");

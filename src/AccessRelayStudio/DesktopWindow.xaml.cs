@@ -50,6 +50,8 @@ public sealed partial class DesktopWindow : Window
     private readonly SystemPerformanceMonitor _performance;
     private readonly DesktopPreferenceStore _preferences;
     private DesktopPcLibrary? _pcLibrary;
+    private DesktopPcLibrary PcLibrary => _pcLibrary ??= new(AppWindow.Id, DesktopEnvironment.DataDirectory("Preferences"));
+    private bool _libraryPreloadQueued;
     private DesktopRecordingFolders? _recordingFolders;
     private bool _resourceMonitoringEnabled, _resourcePanelVisible;
     private readonly DispatcherQueueTimer _statusTimer;
@@ -273,12 +275,16 @@ public sealed partial class DesktopWindow : Window
         int pending = 0;
         runtime.SoundRequested += id =>
         {
-            if (Interlocked.Exchange(ref pending, 1) != 0) return;
+            if (Interlocked.Increment(ref pending) > Soundboard.ScriptQueueLimit)
+            {
+                Interlocked.Decrement(ref pending);
+                return;
+            }
             if (!queue.TryEnqueue(() =>
             {
-                Interlocked.Exchange(ref pending, 0);
+                Interlocked.Decrement(ref pending);
                 if (_runtime == runtime && runtime.ScriptsEnabled) _voice?.PlayScriptSound(id);
-            })) Interlocked.Exchange(ref pending, 0);
+            })) Interlocked.Decrement(ref pending);
         };
     }
 
@@ -295,12 +301,29 @@ public sealed partial class DesktopWindow : Window
                 HasPendingEdits = () => _hasUnsavedChanges,
                 ShowPluginWorkspace = () => _nativeHome?.Visible == true ? OpenStudioAsync() : Task.CompletedTask,
                 PlayerNarration = _narration,
+                LibraryChanged = RefreshGameCovers,
                 PreparePlayerInput = PrepareInput,
                 PlayerFeedback = new(async () => DiagnosticPreview.Create(
                     await _session.CollectAsync("manual", _lifetime.Token), ReportContact()), OpenDraft, SaveReportAsync),
                 PlaybackInterrupted = RecordPlaybackInterruption
             };
         _recordingFolders ??= new(AppWindow.Id, _vision, IsPlaying, () => { if (_ready && !_closing) Post(new { type = "recordingsChanged" }); });
+    }
+
+    private void QueueLibraryPreload()
+    {
+        if (_libraryPreloadQueued || _closing) return;
+        _libraryPreloadQueued = DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () =>
+        {
+            if (_closing) return;
+            _ = PcLibrary.PreloadAsync();
+            _ = _vision!.PreloadLibraryAsync();
+        });
+    }
+
+    private void RefreshGameCovers()
+    {
+        if (_preparedPage is "marketplace" or "plugins" or "gameAddon") PublishSnapshot();
     }
 
     private void RestoreHomeFocus()
@@ -332,6 +355,7 @@ public sealed partial class DesktopWindow : Window
             await _nativeHome.ShowAsync();
             UpdatePresentation();
             BenchmarkTrace.Record("native.ready");
+            QueueLibraryPreload();
             if (_browser != null) _ = ReleaseHiddenEditorAsync(visit);
         }
         catch (Exception error) { if (!_closing) ShowError(error.Message); }
@@ -517,7 +541,8 @@ public sealed partial class DesktopWindow : Window
                     _voice ??= new DesktopVoiceService(AppWindow.Id, () => _runtime, PublishSnapshot, () => gamePlugins.AudioSources, () => _vision?.VoiceConnection);
                 using (BenchmarkTrace.Measure("service.marketplace"))
                     _marketplace ??= new DesktopMarketplaceService(_controller, gamePlugins, RequireMarketplaceIdle,
-                        offline: DesktopEnvironment.IsVerification && Environment.GetCommandLineArgs().Contains("--ui-offline", StringComparer.Ordinal));
+                        offline: DesktopEnvironment.IsVerification && Environment.GetCommandLineArgs().Contains("--ui-offline", StringComparer.Ordinal),
+                        libraryCover: id => _vision?.LibraryCover(id));
                 PrepareVision();
                 using (BenchmarkTrace.Measure("service.assistant"))
                     _assistant ??= new DesktopAssistantService(AppWindow.Id, DispatcherQueue, _controller, _vision!, _voice,
@@ -678,7 +703,7 @@ public sealed partial class DesktopWindow : Window
         if (method.StartsWith("app.diagnostics.", StringComparison.Ordinal))
             return await DiagnosticsCommandAsync(method, args);
         if (method.StartsWith("app.library.", StringComparison.Ordinal))
-            return await (_pcLibrary ??= new(AppWindow.Id, DesktopEnvironment.DataDirectory("Preferences"))).InvokeAsync(method[12..], args);
+            return await PcLibrary.InvokeAsync(method[12..], args);
         if (method.StartsWith("app.models.", StringComparison.Ordinal))
             return await (_audioModels ??= new(() => _voice?.HoldsModels() == true, () => { _voice?.ModelsChanged(); PublishSnapshot(); },
                 _voice?.ModelPackages() ?? [], onBeforeRemoveLlm: id => _llm?.UnloadIfLoadedAsync(id) ?? Task.CompletedTask))
@@ -724,6 +749,7 @@ public sealed partial class DesktopWindow : Window
                 if (_ready && !_existingProfile && _newProfileFrame == 0)
                     _newProfileFrame = Stopwatch.GetTimestamp();
                 InterfaceReady();
+                if (_ready) QueueLibraryPreload();
                 if (_ready && _web != null && _browserCache != null)
                     _preferenceMigration ??= DesktopOrigin.MigrateAsync(_web, DesktopContent, _browserCache, _existingProfile, _lifetime.Token);
                 return null;
@@ -767,6 +793,8 @@ public sealed partial class DesktopWindow : Window
                 if (!_clientVisible) return null;
                 if (resuming && page is ("marketplace" or "plugins") && _marketplace?.RefreshOnReturn == true)
                     _addOnCheck?.CheckSoon();
+                if (resuming && page is ("marketplace" or "plugins" or "gameAddon"))
+                    _ = _vision!.PreloadLibraryAsync();
                 if (resuming && page is ("vision" or "training" or "gameAddon") && !_vision!.AssistantBusy)
                     _vision.DiscoverXboxIfNeeded();
                 if (page == _preparedPage)
@@ -780,7 +808,7 @@ public sealed partial class DesktopWindow : Window
                 if (!_closing && request == _pageRequest)
                 {
                     _preparedPage = page;
-                    PublishSnapshot();
+                    PublishSnapshot(openingLibrary: page == "library");
                 }
                 return null;
             case "app.openXboxProfile":
@@ -836,6 +864,10 @@ public sealed partial class DesktopWindow : Window
             case "clear": _notifications.Clear(); return null;
             case "mute": _notifications.SetMuted(args.Text("source"), args.Flag("muted")); return null;
             case "delivery": _notifications.SetDelivery(args.EnumValue<NotificationDelivery>("delivery")); return null;
+            case "overlay":
+                _notifications.SetOverlay(args.Read<NotificationOverlay>());
+                _vision?.UpdateNotificationOverlay(_notifications.Overlay);
+                return null;
             case "withdraw": _notifications.Withdraw(NotificationSource(args).Id, args.Text("key")); return null;
             case "post":
                 var (id, name) = NotificationSource(args);
@@ -915,7 +947,7 @@ public sealed partial class DesktopWindow : Window
         title.ButtonInactiveForegroundColor = title.InactiveForegroundColor = DesktopThemes.Color(theme, colors, "muted");
     }
 
-    private object Snapshot(bool full = false)
+    private object Snapshot(bool full = false, bool openingLibrary = false)
     {
         if (!full && _preparedPage == "dashboard") return new
         {
@@ -933,7 +965,9 @@ public sealed partial class DesktopWindow : Window
             addOnUpdates = _marketplace?.UpdateSummary(), studioUpdate = _studioUpdates?.State(),
             version = BuildInfo.Version, preparedPage = _preparedPage, themes = _controller!.Themes,
             controller = _controller!.GetState(), vision = _vision!.GetState(), voice = _voice!.GetState(_preparedPage == "scripts"), marketplace = _marketplace!.GetState(),
-            gamePlugins = _gamePlugins!.Presentations,
+            gamePlugins = _gamePlugins!.Presentations(_marketplace!.InstalledGameCover),
+            // Hand off ready lists once on entry. Periodic snapshots must stay small.
+            library = openingLibrary ? new { xbox = _vision.CachedXboxLibrary, pc = _pcLibrary?.CachedLibrary } : null,
             workspacePlugins = _gamePlugins!.WorkspacePresentations,
             settings = new { xboxCpuConversion = _vision!.XboxCpuConversion, driverAvailable = VirtualMicDriver.IsAvailable, buildFolder = AppContext.BaseDirectory, appDirectory = AppContext.BaseDirectory,
                 narration = _narration.Snapshot(),
@@ -946,12 +980,14 @@ public sealed partial class DesktopWindow : Window
         };
     }
 
-    private void PublishSnapshot()
+    private void PublishSnapshot() => PublishSnapshot(openingLibrary: false);
+
+    private void PublishSnapshot(bool openingLibrary)
     {
         if (!_ready || _closing) return;
         try
         {
-            if (Post(new { type = "snapshot", state = Snapshot() }, "bridge.snapshot"))
+            if (Post(new { type = "snapshot", state = Snapshot(openingLibrary: openingLibrary) }, "bridge.snapshot"))
                 _snapshotAt = Stopwatch.GetTimestamp();
         }
         catch (Exception error) { Trace.TraceError("Desktop snapshot: {0}", error.Message); }

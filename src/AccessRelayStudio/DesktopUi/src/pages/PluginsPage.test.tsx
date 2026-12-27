@@ -2,10 +2,30 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { PluginsPage } from './PluginsPage';
+import { GameAddonPage } from './GameAddonPage';
 
 afterEach(cleanup);
 const pack = { id: 'sample', name: 'Sample', kind: 'script' as const, version: '2.0.0',
   installedVersion: '1.0.0', installed: true, description: 'A script', author: 'Publisher' };
+
+it('shows shared library art on independent local add-ons and refreshes an open page on account changes', () => {
+  const coverUrl = 'https://store-images.s-microsoft.com/image/poster?w=400&q=80';
+  const plugins = [{ id: 'assist', name: 'Assist' }, { id: 'timing', name: 'Timing' }];
+  const descriptors = plugins.map(({ id }) => ({ id, packageId: id, version: '1.0.0', coverUrl }));
+  const { rerender } = render(<PluginsPage installedPlugins={plugins} gameDescriptors={descriptors} openMarketplace={vi.fn()} />);
+  expect(screen.getAllByRole('img', { name: /cover art/ }).map(image => image.getAttribute('src'))).toEqual([coverUrl, coverUrl]);
+  const page = (url: string | null) => <GameAddonPage state={{ plugins }} command={vi.fn()} onBack={vi.fn()}
+    addon={{ pluginId: 'assist', gameId: 'assist', title: 'Assist' }} gameDescriptors={[{ id: 'assist', coverUrl: url }]} />;
+  rerender(page(null));
+  expect(screen.queryByRole('img', { name: 'Assist cover art' })).toBeNull();
+  rerender(page(coverUrl));
+  fireEvent.error(screen.getByRole('img', { name: 'Assist cover art' }));
+  expect(screen.queryByRole('img', { name: 'Assist cover art' })).toBeNull();
+  rerender(page(coverUrl + '&v=2'));
+  expect(screen.getByRole('img', { name: 'Assist cover art' }).getAttribute('src')).toBe(coverUrl + '&v=2');
+  rerender(page(null));
+  expect(screen.queryByRole('img', { name: 'Assist cover art' })).toBeNull();
+});
 
 it('requires confirmation and sends the installed version, keeping failed removals visible', async () => {
   const uninstall = vi.fn().mockRejectedValueOnce(new Error('Stop playback first.'));

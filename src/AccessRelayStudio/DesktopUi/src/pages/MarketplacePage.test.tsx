@@ -21,9 +21,9 @@ it('loads Marketplace on opening and requests only the chosen package for instal
   expect(command.mock.calls.some(([action]) => ['outputStart', 'scriptsSet', 'profileCreate'].includes(action))).toBe(false);
 });
 
-it('groups game add-ons onto a game card with cover art provided by the add-on and opens the bespoke Demo Adventure page when installed', async () => {
+it('shows library art and opens the add-on without retaining an account-specific URL in the tab', async () => {
   const command = vi.fn(), openGameAddon = vi.fn().mockResolvedValue(null);
-  const coverUrl = 'https://media.accessrelay.test/marketplace/cover/example-hash';
+  const coverUrl = 'https://store-images.s-microsoft.com/image/example?w=400&q=80';
   render(<MarketplacePage state={{
     loaded: true,
     entries: [{ ...entries[1], id: 'sample-key', name: 'Demo Adventure', kind: 'training-plugin', gameId: 'sample-key', installed: true, trainingPluginId: 'sample-key', coverUrl }]
@@ -34,7 +34,7 @@ it('groups game add-ons onto a game card with cover art provided by the add-on a
   const openButton = screen.getByRole('button', { name: 'Open Demo Adventure' });
   expect(openButton.textContent).toBe('Open');
   fireEvent.click(openButton);
-  await waitFor(() => expect(openGameAddon).toHaveBeenCalledWith({ gameId: 'sample-key', pluginId: 'sample-key', title: 'Demo Adventure', coverUrl }));
+  await waitFor(() => expect(openGameAddon).toHaveBeenCalledWith({ gameId: 'sample-key', pluginId: 'sample-key', title: 'Demo Adventure' }));
 
   expect(screen.queryByRole('button', { name: 'Open training' })).toBeNull();
   expect(screen.getByRole('button', { name: /Source/ })).toBeTruthy();

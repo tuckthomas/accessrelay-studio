@@ -17,8 +17,7 @@ internal static class DirectStreamChecks
         CheckCapture();
         CheckVisionSession();
         CheckFailedEnvironmentCheck();
-        CheckWriter();
-        CheckOverlay();
+        CheckController();
         CheckRuntimeOutput(tap: false);
         CheckRuntimeOutput(tap: true);
         Console.WriteLine("PASS direct Xbox capture leases, vision preview, upstream gamepad reports and runtime output routing");
@@ -397,6 +396,71 @@ internal static class DirectStreamChecks
         public void Dispose() { }
     }
 
+    internal static void CheckController()
+    {
+        CheckWriter();
+        CheckOverlay();
+        CheckWirelessAutopilot();
+    }
+
+    private sealed class HandsFreeSession : IVisionAutopilotSession, IVisionAutopilotPlugin
+    {
+        public VisionCaptureModelSet AutopilotModels => new("test", "", "", "");
+        public IVisionAutopilotSession CreateAutopilotSession(JsonElement settings) => this;
+        public JsonElement ExportAutopilotState() => ExportStatus();
+        public JsonElement UpdateAutopilotSettings(JsonElement settings) => settings;
+        public JsonElement ResetAutopilotProgress(JsonElement request) => request;
+        public IReadOnlyList<VisionAutopilotHudCrop> HudCrops => [];
+        public void ObserveHud(in VisionAutopilotHudSample hud) { }
+        public VisionAutopilotDecision Analyze(in VisionSceneInput scene, ReadOnlySpan<byte> frame, int stride) => new("test");
+        public JsonElement ExportStatus() => JsonSerializer.SerializeToElement(new { });
+    }
+
+    private static void CheckWirelessAutopilot()
+    {
+        foreach (var test in new[] { "USB", "local", "wake", "stop", "capture", "output" })
+        {
+            using var input = new FakeControllerInput
+            {
+                Device = new("test", "test", 0x045e, 0x0b00, test == "USB" ? "USB" : "Wireless adapter", true, false)
+            };
+            using var runtime = new StudioRuntime(input, StudioProfile.CreateDefault() with { ScriptsEnabled = false }, new(0, 0));
+            var channel = new TestChannel();
+            runtime.Attach(test == "local" ? new FakeControllerOutput() : new XboxStreamControllerOutput(channel));
+            Wait(() => runtime.Latest?.Input.IsConnected == true, "Missing simulated controller.");
+            runtime.ConfigureVision(VisionSettings.Default);
+            runtime.BeginVisionSession();
+            var session = new HandsFreeSession();
+            runtime.StartAutopilotAsync(new("test", session, session.ExportStatus(), "", session.AutopilotModels),
+                session, CancellationToken.None).GetAwaiter().GetResult();
+            var run = runtime.Autopilot.Active!;
+            input.SetConnection(false, 2);
+            Wait(() => runtime.Latest?.Input.ConnectionVersion == 2, "Disconnect missed.");
+            if (test is "USB" or "local")
+            {
+                Check(runtime.Autopilot.Active == null, "Non-wireless or local run survived input loss.");
+                continue;
+            }
+            Check(run == runtime.Autopilot.Active && run.ControllerDisconnected && runtime.VisionStatus.Armed,
+                "Wireless input loss cancelled Remote Play Autopilot.");
+            run.Latest = new(Stopwatch.GetTimestamp(), new("moving", X: .5, Active: true));
+            Wait(() => runtime.Latest is { Input.IsConnected: false, Output.LeftX: > 0 }, "Fresh offline decision did not reach output.");
+            if (test == "wake")
+            {
+                input.SetConnection(true, 3);
+                Wait(() => runtime.Latest?.Input.ConnectionVersion == 3, "Wake missed.");
+                Check(run == runtime.Autopilot.Active && !run.ControllerDisconnected, "Neutral wake cancelled Autopilot.");
+                input.SetState(default, PaddleButtons.SmallRight);
+            }
+            else if (test == "stop") runtime.StopAutopilot();
+            else if (test == "capture") runtime.InvalidateVisionSession("Capture lost");
+            else channel.Reject = true;
+            Wait(() => runtime.Autopilot.Active == null, "Autopilot did not stop on " + test);
+            Wait(() => runtime.Latest?.Output.LeftX == 0, "Autopilot left steering applied after " + test);
+        }
+        Console.WriteLine("PASS wireless sleep, neutral wake, manual takeover, capture/output loss, explicit stop and wired/local disconnects.");
+    }
+
     private static void CheckWriter()
     {
         var channel = new TestChannel();
@@ -444,6 +508,12 @@ internal static class DirectStreamChecks
         var unavailable = new TestChannel { Reject = true };
         using var failed = new XboxStreamControllerOutput(unavailable);
         Check(!failed.IsAvailable && !failed.TryWrite(default), "A rejected handshake enabled controller output.");
+    }
+
+    private sealed class OverlayMovement : IVisionMovementPlugin
+    {
+        public VisionCaptureModelSet MovementModels => new("test", "", "", "");
+        public IVisionMovementTracker CreateMovementTracker(JsonElement settings) => throw new NotSupportedException();
     }
 
     private static void CheckOverlay()
@@ -526,9 +596,22 @@ internal static class DirectStreamChecks
         Hold(0);
         Check(runtime.SetVisionArmed(true) && runtime.VisionStatus.Armed,
             "Arming assistance from the open player add-on menu failed: " + runtime.VisionStatus.Message);
+        Hold(ControlId.A);
+        runtime.ConfigureMovement(new("guard", ControlId.A, new OverlayMovement(), default, ""));
+        Hold(ControlId.A);
+        Check(runtime.EnabledMovementId == "guard" && runtime.VisionStatus.Armed && runtime.Movement.Active is null,
+            "The overlay should enable movement alongside shot assistance without starting a hold.");
         menu.SetView(false, false);
+        Hold(ControlId.A);
+        Check(runtime.Movement.Active is null && channel.Snapshot().Skip(first).All(IsNeutral),
+            "The overlay selection escaped into gameplay before release.");
         Hold(0);
-        Check(runtime.VisionStatus.Armed, "Closing player controls disarmed assistance.");
+        Hold(ControlId.A);
+        Check(runtime.Movement.Active is not null && runtime.VisionStatus.Armed,
+            "A fresh hold should activate movement and keep shot assistance armed.");
+        Hold(0);
+        runtime.ConfigureMovement(null);
+        Check(runtime.VisionStatus.Armed, "Disabling movement disarmed shot assistance.");
         runtime.SetVisionArmed(false);
         runtime.SetPlayerNavigation(null);
         Console.WriteLine("PASS isolated player chord, tap/hold, menu actions, neutral gate and resumed gameplay");

@@ -1,5 +1,7 @@
+using AccessRelayStudio.Core;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
 using Windows.Foundation;
 
 namespace AccessRelayStudio.Desktop;
@@ -20,6 +22,27 @@ public sealed partial class PlayerNotification : Grid
     private Button? Action => Children.OfType<Button>().FirstOrDefault();
     internal bool IsShown => Visibility == Visibility.Visible;
     internal string Text => Message.Text;
+
+    internal void Apply(NotificationOverlay overlay)
+    {
+        Message.FontSize = overlay.FontSize;
+        double pad = overlay.FontSize * 4d / 7;
+        Padding = new Thickness(overlay.FontSize, pad, overlay.FontSize, pad);
+        // Clear local overrides first, including when restoring the theme defaults.
+        Message.ClearValue(TextBlock.ForegroundProperty);
+        ClearValue(BackgroundProperty);
+        if (new Windows.UI.ViewManagement.AccessibilitySettings().HighContrast) return;
+        if (overlay.TextColor is { } ink) Message.Foreground = new SolidColorBrush(Parse(ink));
+        if (overlay.BackgroundColor is not null || overlay.Transparency != 0)
+        {
+            var color = overlay.BackgroundColor is { } fill ? Parse(fill) :
+                Background is SolidColorBrush current ? current.Color : Microsoft.UI.Colors.Black;
+            Background = new SolidColorBrush(color) { Opacity = overlay.Opacity };
+        }
+
+        static Windows.UI.Color Parse(string hex) => Windows.UI.Color.FromArgb(255,
+            Convert.ToByte(hex[1..3], 16), Convert.ToByte(hex[3..5], 16), Convert.ToByte(hex[5..], 16));
+    }
 
     internal void Show(string message)
     {

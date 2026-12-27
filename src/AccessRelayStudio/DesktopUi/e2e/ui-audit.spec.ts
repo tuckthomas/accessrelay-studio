@@ -56,10 +56,11 @@ async function auditCurrentView(page: Page, label: string) {
       problems.push('Missing .topbar-actions');
     } else {
       const topButtons = [...topbarActions.querySelectorAll('button')].filter(isVisible);
-      // The component gallery has no media player button, notifications or account menu.
-      const expected = new URLSearchParams(location.search).get('surface') === 'gallery' ? 1 : 4;
-      if (topButtons.length !== expected || !topbarActions.querySelector('.theme-toggle')) {
-        problems.push(`Expected ${expected === 1 ? 'only the theme toggle' : 'the media player button, notifications, theme toggle and Xbox account menu'} in the topbar, found ${topButtons.length} buttons`);
+      const gallery = new URLSearchParams(location.search).get('surface') === 'gallery';
+      const expected = gallery ? 1 : 5;
+      if (topButtons.length !== expected || !topbarActions.querySelector('.theme-toggle') ||
+          (!gallery && !topbarActions.querySelector('.sound-toggle'))) {
+        problems.push(`Expected ${gallery ? 'only the theme toggle' : 'the media player, sound, notifications, theme and Xbox account controls'} in the topbar, found ${topButtons.length} buttons`);
       }
       if (topbarActions.querySelector('.badge')) {
         problems.push('Found .badge inside .topbar-actions');
@@ -180,6 +181,38 @@ async function auditCurrentView(page: Page, label: string) {
 
   expect(issues, `[${label}] UI audit failed:\n${issues.join('\n')}`).toEqual([]);
 }
+
+test('notification settings preview all nine positions and preserve the saved choice', async ({ page }) => {
+  await page.goto('/');
+  await waitPageReady(page);
+  await page.getByRole('button', { name: /^Notifications/ }).click();
+  await page.getByRole('button', { name: 'Notification settings' }).click();
+  const anchors = page.getByRole('group', { name: 'Notification position' }).getByRole('button');
+  await expect(anchors).toHaveCount(9);
+  await auditCurrentView(page, 'notification settings');
+  const viewport = page.locator('.overlay-viewport');
+  const sample = viewport.getByText('Recording saved');
+  for (let i = 0; i < 9; i++) {
+    await anchors.nth(i).click();
+    await expect(anchors.nth(i)).toHaveAttribute('aria-pressed', 'true');
+    const area = (await viewport.boundingBox())!;
+    const box = (await sample.boundingBox())!;
+    const x = box.x - area.x, y = box.y - area.y;
+    expect(x).toBeCloseTo([14, (area.width - box.width) / 2, area.width - box.width - 14][i % 3], 0);
+    expect(y).toBeCloseTo([16, (area.height - box.height) / 2, area.height - box.height - 16][Math.floor(i / 3)], 0);
+  }
+  await page.getByRole('slider', { name: 'Text size' }).fill('26');
+  await page.getByRole('slider', { name: 'Background transparency' }).fill('100');
+  await page.getByRole('button', { name: 'Save overlay' }).click();
+  await expect(page.getByText('All changes saved')).toBeVisible();
+  await page.getByRole('tab', { name: 'General', exact: true }).click();
+  await page.getByRole('tab', { name: 'Notifications', exact: true }).click();
+  await expect(sample).toHaveCSS('font-size', '26px');
+  await expect(page.getByRole('slider', { name: 'Background transparency' })).toHaveValue('100');
+  await expect(anchors.last()).toHaveAttribute('aria-pressed', 'true');
+  await page.setViewportSize({ width: 1000, height: 800 });
+  await auditCurrentView(page, 'narrow notification settings');
+});
 
 test('audits all Studio pages and tabs in light mode (1440x900)', async ({ page }) => {
   const errors: string[] = [];

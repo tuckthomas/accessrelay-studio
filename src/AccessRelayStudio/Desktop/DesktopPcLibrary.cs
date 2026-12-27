@@ -20,7 +20,19 @@ internal sealed class DesktopPcLibrary(WindowId owner, string? directory = null)
     private readonly Dictionary<string, string?> _icons = new(StringComparer.OrdinalIgnoreCase);
     private List<string>? _folders;
     private (string Path, bool Available, IReadOnlyList<PcGame> Games)[]? _scan;
+    internal object? CachedLibrary { get; private set; }
     private string PathName => Path.Combine(_directory, "library-folders.json");
+
+    internal async Task PreloadAsync()
+    {
+        try { await UseAsync(_ => false); }
+        catch (OperationCanceledException) when (_stop.IsCancellationRequested) { }
+        catch (Exception error)
+        {
+            // Leave the cache empty so opening Library can retry and report the error there.
+            Trace.TraceWarning("PC library preload failed: {0}", error.GetType().Name);
+        }
+    }
 
     internal async Task<object?> InvokeAsync(string action, JsonElement args)
     {
@@ -62,19 +74,22 @@ internal sealed class DesktopPcLibrary(WindowId owner, string? directory = null)
         await _gate.WaitAsync(_stop.Token);
         try
         {
-            if (change(_folders ??= Load()) || _scan is null)
-            {
-                string[] folders = [.. _folders];
-                string? epic = DesktopEnvironment.IsVerification ? null : Path.Combine(
-                    Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "Epic", "EpicGamesLauncher", "Data", "Manifests");
-                _scan = await Task.Run(() => folders.Select(path => (path, Directory.Exists(path)))
-                    .Select(item => (item.path, item.Item2, item.Item2 ? PcGameScanner.Scan(item.path, epic, _stop.Token) : [])).ToArray(), _stop.Token);
-            }
+            _folders ??= await Task.Run(Load, _stop.Token);
+            if (!change(_folders) && CachedLibrary is { } cached) return cached;
+            CachedLibrary = null;
+            string[] folders = [.. _folders];
+            string? epic = DesktopEnvironment.IsVerification ? null : Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "Epic", "EpicGamesLauncher", "Data", "Manifests");
+            _scan = await Task.Run(() => folders.Select(path => (path, Directory.Exists(path)))
+                .Select(item => (item.path, item.Item2, item.Item2 ? PcGameScanner.Scan(item.path, epic, _stop.Token) : [])).ToArray(), _stop.Token);
             var games = _scan.SelectMany(item => item.Games).DistinctBy(game => game.Id)
                 .OrderBy(game => game.Name, StringComparer.CurrentCultureIgnoreCase).ToArray();
             foreach (string program in games.Where(game => game.ImageUrl is null).Select(game => game.Program).OfType<string>().Take(MaximumIcons))
+            {
+                _stop.Token.ThrowIfCancellationRequested();
                 if (!_icons.ContainsKey(program)) _icons[program] = await IconAsync(program);
-            return new
+            }
+            return CachedLibrary = new
             {
                 folders = _scan.Select(item => new { path = item.Path, available = item.Available, games = item.Games.Count }).ToArray(),
                 games = games.Select(game => new

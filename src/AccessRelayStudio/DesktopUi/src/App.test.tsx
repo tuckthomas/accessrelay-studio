@@ -29,12 +29,31 @@ async function openMappingDraft() {
   selectValue(await screen.findByLabelText('What should it do?'), 'lua:' + draftScriptId);
 }
 describe('opening workspaces on demand', () => {
-  it('opens soundboard bindings directly from Controls without a controller', async () => {
-    state.voice.soundboard = { sounds: [], bindings: [], enabled: false, destination: 'headphones' };
+  it('opens Library with the first-frame preload and requests only the unfinished PC list', async () => {
+    state.preparedPage = 'dashboard';
+    render(<App />);
+    await screen.findByRole('heading', { name: 'Dashboard' });
+    await waitFor(() => expect(harness.command).toHaveBeenCalledWith('app.firstFrame'));
+    fireEvent.click(screen.getByRole('button', { name: 'Library' }));
+    emit({ type: 'snapshot', state: { ...state, preparedPage: 'library', library: {
+      xbox: { signedIn: true, installedKnown: true, games: [{ id: '7', name: 'Example Racer', installed: true, canStart: true }] },
+      pc: null
+    } } });
+    await screen.findByRole('heading', { name: 'Example Racer' });
+    expect(harness.command).toHaveBeenCalledWith('app.library.load', { refresh: false });
+    expect(harness.command.mock.calls.some(([method]) => method === 'vision.libraryLoad')).toBe(false);
+  });
+
+  it('offers clips in Script Builder and keeps Controls focused on assignments', async () => {
+    state.voice.soundboard = { sounds: [{ id: 'clip', name: 'Bell', profileId: 'board' }], profiles: [{ id: 'board', name: 'Favorites' }], bindings: [], enabled: false, destination: 'headphones' };
     render(<App />);
     fireEvent.click(await screen.findByRole('button', { name: 'Controls' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Soundboard shortcuts' }));
-    expect(await screen.findByRole('tab', { name: 'Soundboard', selected: true })).toBeTruthy();
+    await screen.findByLabelText('What should it do?');
+    expect(screen.queryByRole('button', { name: 'Soundboard shortcuts' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Script Builder' }));
+    fireEvent.click((await screen.findAllByRole('button', { name: 'New macro' }))[0]);
+    const board = await screen.findByRole('group', { name: 'Favorites' });
+    expect(within(board).getByRole('button', { name: 'Add sound Bell' })).toBeTruthy();
   });
 
   it('uses a new capture snapshot immediately even after receiving a live status', async () => {

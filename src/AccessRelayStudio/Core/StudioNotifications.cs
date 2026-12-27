@@ -10,6 +10,36 @@ internal sealed record StudioNotification(string Id, string Source, string Sourc
 /// <summary>Where a message goes when the user is not looking at Studio.</summary>
 internal enum NotificationDelivery { Player, Windows, StudioOnly }
 
+internal enum NotificationPosition
+{
+    TopLeft, TopCenter, TopRight,
+    MiddleLeft, Center, MiddleRight,
+    BottomLeft, BottomCenter, BottomRight
+}
+
+// Size and margins are in logical pixels. Only the backing plate fades.
+internal sealed record NotificationOverlay(int FontSize = 14, int Transparency = 0,
+    string? TextColor = null, string? BackgroundColor = null,
+    NotificationPosition Position = NotificationPosition.BottomCenter)
+{
+    internal static readonly NotificationOverlay Default = new();
+    internal int Column => (int)Position % 3;
+    internal int Row => (int)Position / 3;
+    internal double Opacity => (100 - Transparency) / 100d;
+    internal bool Valid => FontSize is >= 14 and <= 36 && Transparency is >= 0 and <= 100 &&
+        Enum.IsDefined(Position) && ValidColor(TextColor) && ValidColor(BackgroundColor);
+
+    private static bool ValidColor(string? color) => color is null ||
+        color.Length == 7 && color[0] == '#' && color.Skip(1).All(char.IsAsciiHexDigit);
+
+    internal static int Offset(int span, int length, int margin, int anchor)
+    {
+        int space = Math.Max(0, span - length);
+        int inset = Math.Min(space / 2, margin);
+        return anchor switch { 0 => inset, 2 => space - inset, _ => space / 2 };
+    }
+}
+
 internal sealed record NotificationSource(string Id, string Name, bool Muted);
 
 /// <summary>The one list behind the bell. Studio, its pages and add-ons all post here. Safe from any thread.</summary>
@@ -23,7 +53,8 @@ internal sealed class StudioNotifications : IDisposable
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
     { Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase, allowIntegerValues: false) } };
 
-    private sealed record Saved(List<StudioNotification>? Items, List<NotificationSource>? Sources, NotificationDelivery Delivery = NotificationDelivery.Player);
+    private sealed record Saved(List<StudioNotification>? Items, List<NotificationSource>? Sources,
+        NotificationDelivery Delivery = NotificationDelivery.Player, JsonElement? Overlay = null);
 
     private readonly Lock _gate = new(), _file = new();
     private readonly string? _path;
@@ -32,6 +63,7 @@ internal sealed class StudioNotifications : IDisposable
     private readonly List<StudioNotification> _items = [];
     private readonly List<NotificationSource> _sources = [];
     private NotificationDelivery _delivery;
+    private NotificationOverlay _overlay = NotificationOverlay.Default;
     private bool _savePending, _disposed;
 
     /// <summary>The list or a pop-up choice changed. Raised on the caller's thread.</summary>
@@ -39,6 +71,7 @@ internal sealed class StudioNotifications : IDisposable
     /// <summary>A message to show outside Studio's own window. Raised on the caller's thread.</summary>
     internal event Action<StudioNotification>? Delivering;
     internal NotificationDelivery Delivery { get { lock (_gate) return _delivery; } }
+    internal NotificationOverlay Overlay { get { lock (_gate) return _overlay; } }
 
     internal StudioNotifications(string? path, TimeProvider? time = null)
     {
@@ -51,13 +84,17 @@ internal sealed class StudioNotifications : IDisposable
             _items.AddRange((saved.Items ?? []).Where(item => item is { Id: not null, Source: not null, SourceName: not null, Message: not null }).TakeLast(MaximumItems));
             _sources.AddRange((saved.Sources ?? []).Where(source => source is { Id: not null, Name: not null }).DistinctBy(source => source.Id).Take(MaximumSources));
             if (Enum.IsDefined(saved.Delivery)) _delivery = saved.Delivery;
+            // A damaged style must not discard history or mute preferences.
+            if (saved.Overlay?.Deserialize<NotificationOverlay>(Json) is { Valid: true } style) _overlay = style;
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException) { }
     }
 
     internal object State()
     {
-        lock (_gate) return new { items = _items.AsEnumerable().Reverse().ToArray(), sources = _sources.OrderBy(source => source.Name, StringComparer.CurrentCultureIgnoreCase).ToArray(), delivery = _delivery };
+        lock (_gate) return new { items = _items.AsEnumerable().Reverse().ToArray(),
+            sources = _sources.OrderBy(source => source.Name, StringComparer.CurrentCultureIgnoreCase).ToArray(),
+            delivery = _delivery, overlay = _overlay };
     }
 
     /// <summary>What one add-on receives. It cannot post as another add-on or as Studio.</summary>
@@ -130,6 +167,14 @@ internal sealed class StudioNotifications : IDisposable
         return true;
     });
 
+    internal void SetOverlay(NotificationOverlay overlay) => Change(() =>
+    {
+        if (!overlay.Valid) throw new InvalidDataException("Choose a valid notification size, color, transparency and position.");
+        if (_overlay == overlay) return false;
+        _overlay = overlay;
+        return true;
+    });
+
     /// <summary>Returns whether the user turned this source's pop-ups off.</summary>
     private bool Register(string source, string name)
     {
@@ -170,7 +215,8 @@ internal sealed class StudioNotifications : IDisposable
         lock (_file)
         {
             string json;
-            lock (_gate) json = JsonSerializer.Serialize(new Saved([.. _items], [.. _sources], _delivery), Json);
+            lock (_gate) json = JsonSerializer.Serialize(new Saved([.. _items], [.. _sources], _delivery,
+                JsonSerializer.SerializeToElement(_overlay, Json)), Json);
             string temporary = _path + ".tmp";
             try
             {

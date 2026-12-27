@@ -804,12 +804,18 @@ internal sealed partial class DesktopVisionService : IDesktopModule
         var settings = args.TryGetProperty("settings", out var s)
             ? provider.UpdateAutopilotSettings(s.Clone())
             : provider.ExportAutopilotState();
-        var session = provider.CreateAutopilotSession(settings);
-        var actions = AutopilotActions.Prepare(session, _activeProfile(), _plugins());
-
         // Use the add-ons declared by this package, regardless of which workspace is open.
         var dependencies = _installedPlugins?.PrerequisitesFor(id) ?? [];
         var movement = dependencies.FirstOrDefault(p => p is IVisionMovementPlugin);
+        if (movement != null)
+        {
+            var values = settings.Deserialize<Dictionary<string, JsonElement>>() ?? [];
+            if (MovementPreferences(movement.Id) is { } preferences)
+                values["movementSettings"] = preferences;
+            settings = JsonSerializer.SerializeToElement(values);
+        }
+        var session = provider.CreateAutopilotSession(settings);
+        var actions = AutopilotActions.Prepare(session, _activeProfile(), _plugins());
         var assistance = dependencies.FirstOrDefault(p => p.OutputContract != "none");
         if (assistance is not null && assistance != _plugin)
         {
@@ -2009,6 +2015,8 @@ internal sealed partial class DesktopVisionService : IDesktopModule
         // Closing Studio is not a disconnect. The next start restores this player.
         if (!DesktopEnvironment.IsVerification && _direct && _xbox is { Stopping: false, Peer: not null }) _selection.RememberPlayer();
         _disposed = true; CancelOperation();
+        _libraryAccount.Cancel();
+        _libraryAccount.Dispose();
         _strokeCaptureHudTimer?.Stop();
         CloseGameOverlay();
         StopGameRecording();

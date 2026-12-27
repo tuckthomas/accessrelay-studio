@@ -190,10 +190,10 @@
                     HorizontalAlignment="Left" VerticalAlignment="Top"/>
             <Canvas x:Name="PoseCanvas" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" Visibility="Collapsed"/>
         </Grid>
+        <local:PlayerNotification x:Name="PluginNotice" Style="{StaticResource NotificationPanel}" IsHitTestVisible="False" Visibility="Collapsed">
+            <TextBlock Style="{StaticResource NotificationText}"/>
+        </local:PlayerNotification>
         <StackPanel x:Name="Notifications" Margin="14,0,14,16" Spacing="8" HorizontalAlignment="Center" VerticalAlignment="Bottom">
-            <local:PlayerNotification x:Name="PluginNotice" Style="{StaticResource NotificationPanel}" IsHitTestVisible="False" Visibility="Collapsed">
-                <TextBlock Style="{StaticResource NotificationText}"/>
-            </local:PlayerNotification>
             <local:PlayerNotification x:Name="ControllerPrompt" Style="{StaticResource NotificationPanel}" Visibility="Collapsed">
                 <TextBlock Style="{StaticResource NotificationText}"/>
                 <local:PlayerOverlayButton x:Name="ConnectController" Grid.Column="1" Style="{StaticResource OptionButton}"

@@ -11,7 +11,17 @@ namespace AccessRelayStudio.RemotePlay;
 internal sealed record XboxGame(uint TitleId, uint[] TitleIds, string Name, string? ImageUrl, DateTimeOffset? LastPlayed,
     bool? Installed, string? ProductId);
 
-internal sealed record XboxLibraryResult(IReadOnlyList<XboxGame> Games, bool InstalledKnown);
+internal sealed record XboxLibraryResult(IReadOnlyList<XboxGame> Games, bool InstalledKnown)
+{
+    internal Dictionary<uint, string> IndexCovers()
+    {
+        var covers = new Dictionary<uint, string>();
+        foreach (var game in Games)
+            if (game.ImageUrl is { Length: > 0 } url)
+                foreach (uint id in game.TitleIds) covers.TryAdd(id, url);
+        return covers;
+    }
+}
 
 /// <summary>The signed-in player's own public card. Fields are null when Xbox does not report them.</summary>
 internal sealed record XboxProfile(string? Name, string? Gamerscore, string? ImageUrl);

@@ -754,7 +754,7 @@ internal sealed partial class GStreamerPeer : IXboxMediaPeer
         }
     }
     public bool HasControllerOutput { get { lock (_gate) return _output is not null && _writer?.IsAvailable == true; } }
-    private sealed class OutputLease(GStreamerPeer owner) : IControllerOutput, ISampledStreamOutput
+    private sealed class OutputLease(GStreamerPeer owner) : IXboxStreamOutput, ISampledStreamOutput
     {
         public bool TryWriteSampled(ControllerState state, long sample)
         {

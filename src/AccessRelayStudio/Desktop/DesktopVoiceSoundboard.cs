@@ -13,6 +13,7 @@ internal sealed partial class DesktopVoiceService
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PlaySignalStudio", "Soundboard"));
     private DispatcherQueueTimer? _boardTimer;
     private CancellationTokenSource? _boardStop;
+    private Queue<Guid>? _scriptSounds;
     private Task _boardPlayback = Task.CompletedTask;
     private string _boardRoute = "headphones", _boardError = "";
     private string? _boardPlaying, _boardSource;
@@ -126,17 +127,28 @@ internal sealed partial class DesktopVoiceService
     internal void PlayScriptSound(Guid id)
     {
         if (_disposed) return;
-        try { Prepare(); PlayBoard(_board.Find(id)); }
+        try
+        {
+            if (_scriptSounds is { } pending)
+            {
+                if (pending.Count < Soundboard.ScriptQueueLimit) pending.Enqueue(id);
+                else _boardError = "The sound queue is full.";
+                return;
+            }
+            Prepare();
+            PlayBoard(_board.Find(id), scripted: true);
+        }
         catch (Exception error) { _boardError = error.Message; }
     }
 
     private void StopBoard()
     {
+        _scriptSounds = null;
         _boardStop?.Cancel();
         _boardPlaying = null;
     }
 
-    private void PlayBoard(Soundboard.Sound? sound, float[]? preview = null)
+    private void PlayBoard(Soundboard.Sound? sound, float[]? preview = null, bool scripted = false)
     {
         string destination = preview is null ? _boardRoute : "headphones";
         if (SpeechActive) throw new InvalidOperationException("Stop text to speech before playing a sound.");
@@ -144,6 +156,7 @@ internal sealed partial class DesktopVoiceService
         var audio = preview ?? _board.Read(sound!);
         StopBoard();
         var stop = _boardStop = new CancellationTokenSource();
+        if (scripted) _scriptSounds = new();
         _boardPlaying = sound?.Name ?? "Preview";
         _boardError = "";
         _boardPlayback = SendBoardAsync(_boardPlayback, stop, audio, destination, _outputId);
@@ -154,19 +167,28 @@ internal sealed partial class DesktopVoiceService
         try
         {
             await previous;
-            stop.Token.ThrowIfCancellationRequested();
-            await (destination switch
+            while (true)
             {
-                "xbox" => SpeechPlayback.SendToXboxAsync(audio, _xbox, stop.Token),
-                "virtual" => SpeechPlayback.SendToVirtualMicAsync(audio, stop.Token),
-                _ => SpeechPlayback.PlayAsync(audio, output!, stop.Token)
-            });
+                stop.Token.ThrowIfCancellationRequested();
+                await (destination switch
+                {
+                    "xbox" => SpeechPlayback.SendToXboxAsync(audio, _xbox, stop.Token),
+                    "virtual" => SpeechPlayback.SendToVirtualMicAsync(audio, stop.Token),
+                    _ => SpeechPlayback.PlayAsync(audio, output!, stop.Token)
+                });
+                // Only the current playback owns the queue. Load one clip at a time.
+                if (_boardStop != stop || stop.IsCancellationRequested ||
+                    _scriptSounds is null || !_scriptSounds.TryDequeue(out var id)) break;
+                var next = _board.Find(id);
+                audio = _board.Read(next);
+                _boardPlaying = next.Name;
+            }
         }
         catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
         catch (Exception e) { if (!stop.IsCancellationRequested) _boardError = e.Message; }
         finally
         {
-            if (_boardStop == stop) { _boardStop = null; _boardPlaying = null; }
+            if (_boardStop == stop) { _scriptSounds = null; _boardStop = null; _boardPlaying = null; }
             stop.Dispose();
         }
     }

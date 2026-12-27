@@ -569,7 +569,7 @@ internal sealed class RustMediaPeer : IXboxMediaPeer, IRustDecodedVideoTrack
         }
     }
 
-    private sealed class OutputLease(RustMediaPeer owner) : IControllerOutput
+    private sealed class OutputLease(RustMediaPeer owner) : IXboxStreamOutput
     {
         public bool UsesVirtualDevice => false;
         public string Status => IsAvailable ? "Direct Xbox controller connected." : "Direct Xbox controller disconnected.";

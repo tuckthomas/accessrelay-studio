@@ -91,6 +91,12 @@ internal static class XboxLibraryChecks
             "An uninstalled game could start, lost its catalog art, or used art from another host.");
         Check(library.Games[2] is { Installed: true, LastPlayed: null, ImageUrl: "https://store-images.s-microsoft.com/image/new?w=400&q=80" },
             "An installed, unplayed game lost its details or cover art.");
+        var covers = library.IndexCovers();
+        Check(covers.Count == 4 && covers[10] == library.Games[0].ImageUrl && covers[11] == covers[10]
+            && covers[20] == library.Games[1].ImageUrl && covers[50] == library.Games[2].ImageUrl && !covers.ContainsKey(30),
+            "Game add-ons must share library artwork by primary or modern title ID and exclude unrelated titles.");
+        Check(new XboxLibraryResult([library.Games[0] with { ImageUrl = null }], false).IndexCovers().Count == 0,
+            "A library without artwork retained an old cover.");
 
         Check(await client.ProfileAsync(default) == new XboxProfile("Example", "1200", "https://images-eds-ssl.xboxlive.com/image?url=abc&format=png"),
             "The signed-in player's name, score or picture is wrong.");

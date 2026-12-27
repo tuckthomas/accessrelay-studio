@@ -22,6 +22,13 @@ public readonly record struct VisionAutopilotDecision(
     public AutopilotActionRequest? ActionRequest { get; init; }
     // Physical right trigger, independent of the virtual shot action.
     public bool Sprint { get; init; }
+    // Optional controller axes belong to this observation only. They never
+    // synthesize a physical trigger or take priority over an active shot.
+    public byte LeftTrigger { get; init; }
+    public int TriggerPressMs { get; init; }
+    public int TriggerRestMs { get; init; }
+    public short RightX { get; init; }
+    public short RightY { get; init; }
     // Queue a second tap on a new button request. Keep true on subsequent
     // observations while that second press remains appropriate.
     public bool RepeatTap { get; init; }
@@ -54,7 +61,7 @@ internal sealed class VisionAutopilot
         JsonElement Settings,
         string ModelRoot,
         VisionCaptureModelSet Models,
-        AutopilotActions? Actions = null, string? MovementId = null, StickDeadzone Deadzone = default);
+        AutopilotActions? Actions = null, string? MovementId = null, StickDeadzone Deadzone = default, bool WirelessRemotePlay = false);
 
     internal sealed record Result(long Ticks, VisionAutopilotDecision Decision);
 
@@ -64,6 +71,7 @@ internal sealed class VisionAutopilot
         internal readonly long Started = started;
         internal readonly IVisionAutopilotSession Session = session;
         internal volatile Result? Latest;
+        internal volatile bool ControllerDisconnected;
         internal volatile string? AbortReason;
         internal volatile bool CancelPendingAction;
         private long _delivered;
@@ -125,7 +133,9 @@ internal sealed class VisionAutopilot
 
     private volatile Run? _run;
     private Result? _approved;
-    private long _lastTapResultTicks, _tapUntil;
+    private long? _pulseStart;
+    private bool _pulse;
+    private long _lastTapResultTicks, _tapUntil, _repeatAfter;
     private ushort _tapButton;
     private (ushort Button, long Duration) _repeatTap;
     private bool _virtualTriggerActive;
@@ -145,7 +155,9 @@ internal sealed class VisionAutopilot
                 id = run?.Owner.Id,
                 active = run != null,
                 virtualTriggerHeld = _virtualTriggerActive,
-                message = run?.Latest?.Decision.Status ?? _message,
+                message = run?.ControllerDisconnected == true
+                    ? "Controller disconnected. Autopilot is still running. Press F9 or use Stop All to stop."
+                    : run?.Latest?.Decision.Status ?? _message,
                 details = run?.ExportStatus(),
             };
         }
@@ -173,6 +185,7 @@ internal sealed class VisionAutopilot
     {
         _approved = null;
         _lastTapResultTicks = 0;
+        _repeatAfter = 0;
         _repeatTap = default;
         _tapButton = 0;
         _tapUntil = 0;
@@ -181,6 +194,7 @@ internal sealed class VisionAutopilot
         _triggerAttemptBaseline = 0;
         _triggerCooldownUntil = 0;
         _run?.Owner.Actions?.Cancel(now);
+        _pulseStart = null;
         _run = new(binding, now, session);
         _message = "Autopilot active. Move any physical control or press F9 to stop.";
     }
@@ -189,6 +203,7 @@ internal sealed class VisionAutopilot
     {
         _run?.Owner.Actions?.Cancel(System.Diagnostics.Stopwatch.GetTimestamp());
         _run = null;
+        _pulseStart = null;
         _repeatTap = default;
         _approved = null;
         _tapButton = 0;
@@ -246,13 +261,14 @@ internal sealed class VisionAutopilot
                 _triggerCooldownUntil = now + (long)Math.Round(0.45 * frequency);
             }
         }
-        // Emit one button-up report between taps. Process the repeat on the
-        // controller poll so it does not wait for another pose or HUD read.
+        // A single controller poll can be shorter than a game frame. Keep
+        // steering active through a visible button-up interval between taps.
         var repeat = _repeatTap;
         _repeatTap = default;
         bool releasedThisPoll = _tapButton != 0 && now >= _tapUntil;
         if (releasedThisPoll)
         {
+            if (repeat.Button != 0) _repeatAfter = now + (long)Math.Ceiling(.020 * frequency);
             _tapButton = 0;
             _tapUntil = 0;
         }
@@ -295,6 +311,11 @@ internal sealed class VisionAutopilot
             // Require a newly captured pose after relinquishing script output.
             if (actions?.Result is { } finished && sample.Ticks <= finished.Ticks) return;
             _approved = sample;
+            if (sample.Decision.LeftTrigger == 0 || sample.Decision.Sprint || shotInFlight || _virtualTriggerActive)
+                _pulseStart = null;
+            else
+                _pulse = VisionAxisAssist.Pressed(now - (_pulseStart ??= now), frequency,
+                    sample.Decision.TriggerPressMs, sample.Decision.TriggerRestMs);
             if (!_virtualTriggerActive && !shotInFlight)
             {
                 if (sample.Decision.TriggerVisionAction && visionArmed && now >= _triggerCooldownUntil)
@@ -319,7 +340,7 @@ internal sealed class VisionAutopilot
                 }
                 else if (repeat.Button != 0 && sample.Decision.RepeatTap)
                 {
-                    if (_tapButton != 0 || releasedThisPoll)
+                    if (_tapButton != 0 || now < _repeatAfter)
                         _repeatTap = repeat;
                     else
                     {
@@ -344,6 +365,9 @@ internal sealed class VisionAutopilot
         {
             static short Axis(double n) => (short)Math.Round(Math.Clamp(n, -1, 1) * short.MaxValue);
             next = next with { LeftX = Axis(move.X), LeftY = Axis(move.Y) };
+            if (move.LeftTrigger != 0 && _pulse && !move.Sprint && state.RightTrigger == 0) next = next with { LeftTrigger = move.LeftTrigger };
+            if (move.RightX != 0 || move.RightY != 0)
+                next = next with { RightX = move.RightX, RightY = move.RightY };
             if (move.Sprint && move.Y > .25) next = next with { RightTrigger = byte.MaxValue };
         }
         if (_tapButton != 0)

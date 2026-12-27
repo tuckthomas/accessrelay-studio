@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { GameCover } from '../components/GameCover';
 import { Button, Card, Checkbox, ConfirmDialog, EmptyState, Field, Icon, Input, Modal, Notice, SectionHeader, StatusText, Tabs } from '../ui';
 
 type Game = {
@@ -12,6 +13,7 @@ type PcGame = { id: string; name: string; store?: string | null; program?: strin
 type PcLibrary = { folders: { path: string; available: boolean; games: number }[]; games: PcGame[] };
 const errorText = (reason: unknown) => reason instanceof Error ? reason.message : String(reason);
 type Library = { signedIn: boolean; installedKnown?: boolean; games?: Game[] };
+export type LibrarySnapshot = { xbox?: Library | null; pc?: PcLibrary | null };
 
 function outcome(game: Game, result?: string): { tone: 'success' | 'warning' | 'info'; text: string } | null {
   const manual = `The player is open. Start ${game.name} on your Xbox.`;
@@ -26,21 +28,13 @@ function outcome(game: Game, result?: string): { tone: 'success' | 'warning' | '
   }
 }
 
-function Cover({ imageUrl, iconUrl }: { imageUrl?: string | null; iconUrl?: string | null }) {
-  const [failed, setFailed] = useState(false);
-  return imageUrl && !failed
-    ? <img src={imageUrl} alt="" loading="lazy" onError={() => setFailed(true)} />
-    : iconUrl ? <img className="library-card-icon" src={iconUrl} alt="" />
-    : <div className="game-cover-fallback"><Icon name="gamepad" size={32} /></div>;
-}
-
 function GameCard({ name, platform, imageUrl, iconUrl, children }: {
   name: string; platform: 'xbox' | 'pc'; imageUrl?: string | null; iconUrl?: string | null; children: ReactNode;
 }) {
   const label = platform === 'xbox' ? 'Xbox' : 'PC';
   return <Card className="library-card">
     <div className="library-card-cover">
-      <Cover imageUrl={imageUrl} iconUrl={iconUrl} />
+      <GameCover imageUrl={imageUrl} iconUrl={iconUrl} />
       <span className="library-platform" role="img" aria-label={label} title={label}><Icon name={platform === 'xbox' ? 'xbox' : 'windows'} size={22} /></span>
     </div>
     <div className="library-card-body">
@@ -50,13 +44,17 @@ function GameCard({ name, platform, imageUrl, iconUrl, children }: {
   </Card>;
 }
 
-export function LibraryPage({ command, pcCommand, openCapture }: {
+export function LibraryPage({ command, pcCommand, openCapture, initial }: {
+  initial?: LibrarySnapshot | null;
   command: (action: string, args?: any) => Promise<any>;
   pcCommand: (action: string, args?: any) => Promise<any>;
   openCapture: () => void;
 }) {
-  const [library, setLibrary] = useState<Library | null>(null);
-  const [loading, setLoading] = useState(true);
+  // Only the page-entry snapshot carries the lists. Later status updates must
+  // neither trigger another request nor replace a manual refresh.
+  const [ready] = useState(() => ({ xbox: !!initial?.xbox, pc: !!initial?.pc }));
+  const [library, setLibrary] = useState<Library | null>(initial?.xbox ?? null);
+  const [loading, setLoading] = useState(!ready.xbox);
   const [error, setError] = useState('');
   const [platform, setPlatform] = useState('all');
   const [installedOnly, setInstalledOnly] = useState(true);
@@ -65,7 +63,7 @@ export function LibraryPage({ command, pcCommand, openCapture }: {
   const [message, setMessage] = useState<ReturnType<typeof outcome>>(null);
   const [replacing, setReplacing] = useState<{ game: Game; running: string } | null>(null);
   const request = useRef(0);
-  const [pc, setPc] = useState<PcLibrary | null>(null);
+  const [pc, setPc] = useState<PcLibrary | null>(initial?.pc ?? null);
   const [pcBusy, setPcBusy] = useState('');
   const [pcError, setPcError] = useState('');
   const [foldersOpen, setFoldersOpen] = useState(false);
@@ -82,9 +80,9 @@ export function LibraryPage({ command, pcCommand, openCapture }: {
     } finally { if (current === request.current) setLoading(false); }
   }, [command]);
   useEffect(() => {
-    void load(false);
+    if (!ready.xbox) void load(false);
     return () => { request.current++; };
-  }, [load]);
+  }, [load, ready.xbox]);
 
   const changePc = useCallback(async (action: string, args?: any) => {
     setPcBusy(action);
@@ -95,7 +93,9 @@ export function LibraryPage({ command, pcCommand, openCapture }: {
     } catch (reason) { setPcError(errorText(reason)); }
     finally { setPcBusy(''); }
   }, [pcCommand]);
-  useEffect(() => { void changePc('load', { refresh: false }); }, [changePc]);
+  useEffect(() => {
+    if (!ready.pc) void changePc('load', { refresh: false });
+  }, [changePc, ready.pc]);
 
   async function playPc(game: PcGame) {
     setStarting(game.id);

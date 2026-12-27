@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { getGameMeta } from '../games';
+import { GameCover } from '../components/GameCover';
 import {
   Badge, Button, Card, Checkbox, EmptyState, Field, Icon, Input, MarketplaceCard, MarketplaceDetails, Modal, Notice, SectionHeader, Select, SelectOption,
 } from '../ui';
@@ -82,7 +83,7 @@ export function MarketplacePage({
   installedPlugins?: { id: string; name?: string }[];
   gameDescriptors?: { id: string; packageId?: string; version?: string; coverUrl?: string | null }[];
   command: (action: string, args?: any) => Promise<any>;
-  openGameAddon?: (addon: { gameId: string; pluginId: string; title: string; coverUrl?: string | null }) => Promise<any>;
+  openGameAddon?: (addon: { gameId: string; pluginId: string; title: string }) => Promise<any>;
   themes?: InstalledTheme[];
   initialCategory?: 'all' | 'theme' | 'voice-models' | 'speech-models' | 'transcription-models' | 'llm-models';
   modelCommand?: (action: string, args?: any) => Promise<any>;
@@ -168,12 +169,12 @@ export function MarketplacePage({
     }
   }
 
-  async function launchGame(gameId: string, pluginId: string, title: string, coverUrl?: string | null) {
+  async function launchGame(gameId: string, pluginId: string, title: string) {
     if (!openGameAddon) return;
     setBusy(`open:${gameId}`);
     setError('');
     setMessage('');
-    try { await openGameAddon({ gameId, pluginId, title, coverUrl }); }
+    try { await openGameAddon({ gameId, pluginId, title }); }
     catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); }
     finally { setBusy(''); }
   }
@@ -380,13 +381,12 @@ export function MarketplacePage({
               const actions = <>
                 {canOpen && <Button variant="primary" disabled={!!busy && busy !== 'refresh'} busy={busy === `open:${group.gameId}`}
                   aria-label={`Open ${meta.title}`}
-                  onClick={() => void launchGame(group.gameId, interactivePluginId!, meta.title, coverUrl)}>
+                  onClick={() => void launchGame(group.gameId, interactivePluginId!, meta.title)}>
                   <Icon name="play" size={17} />Open</Button>}
                 {single && !primaryEntry.installed && install(primaryEntry)}
               </>;
               return <MarketplaceCard key={group.gameId} title={meta.title} badge={badge(group.entries)}
-                cover={coverUrl ? <img src={coverUrl} alt={`${meta.title} cover art`} />
-                  : <div className="game-cover-fallback" style={{ ['--game-accent' as any]: meta.accent }} />}
+                cover={<GameCover title={meta.title} imageUrl={coverUrl} />}
                 actions={canOpen || (single && !primaryEntry.installed) ? actions : undefined}>
                 {group.entries.map(entry => <MarketplaceDetails key={entry.id + entry.version} {...item(entry)}
                   title={!single || entry.name !== meta.title ? entry.name : undefined}

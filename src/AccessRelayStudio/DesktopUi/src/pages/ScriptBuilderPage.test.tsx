@@ -33,22 +33,26 @@ function makeState(luaScripts: any[] = []) {
 }
 
 describe('ScriptBuilderPage', () => {
-  it('saves a Soundboard action by ID and restores the editable step', async () => {
+  it('saves ordered Soundboard clips by ID and restores repeated steps', async () => {
     const state = makeState();
     const sound = { id: '894cfe10-363b-4cde-b13e-f7c1a8fc220a', name: 'Duck Quack' };
     const command = vi.fn(async (action: string, args: any) => {
       if (action === 'luaValidate') return { valid: true };
       if (action === 'luaSave') return { script: args.script, id: 'saved' };
     });
-    render(<ScriptBuilderPage sounds={[sound]} state={state} status={state.status} command={command} />);
+    const bell = { id: '7af28174-f04b-4aab-9166-f16db26bff73', name: 'Bell' };
+    render(<ScriptBuilderPage sounds={[sound, bell]} state={state} status={state.status} command={command} />);
     fireEvent.click(screen.getAllByRole('button', { name: 'New macro' })[0]);
     fireEvent.change(screen.getByLabelText('Macro name'), { target: { value: 'Paddle sound' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Add sound Duck Quack' }));
+    for (const clip of [sound, bell, sound])
+      fireEvent.click(screen.getByRole('button', { name: 'Add sound ' + clip.name }));
     fireEvent.click(screen.getByRole('button', { name: 'Save macro' }));
     await waitFor(() => expect(command).toHaveBeenCalledWith('luaSave', expect.anything()));
     const source = command.mock.calls.find(([key]) => key === 'luaSave')![1].script.source;
     expect(source).toContain(`action.sound("${sound.id}")`);
-    expect(parseChainedLua(source, [], [])).toEqual([{ kind: 'sound', soundId: sound.id, label: sound.name, waitAfterMs: 0 }]);
+    expect(parseChainedLua(source, [], [])).toEqual([sound, bell, sound].map(clip => ({
+      kind: 'sound', soundId: clip.id, label: clip.name, waitAfterMs: 0,
+    })));
   });
 
   it('chains a plugin Lua script and a plugin vision trigger, saves via luaSave, and reopens as editable steps', async () => {

@@ -229,7 +229,13 @@ internal sealed partial class DesktopVisionService
             {
                 var inventory = await Task.Run(() => new GamePackLibrary(DesktopEnvironment.GamePackDirectory).ScanPreferred());
                 if (_disposed || connection != _xbox || connection.Stopping || connection.Peer?.Title != title) return;
-                if (!plugins.HasInventory) plugins.Activate(inventory);
+                if (!plugins.HasInventory)
+                {
+                    // The player can create input before add-ons load. Resolve saved Lua steps
+                    // against the same inventory as the overlay before arming assistance.
+                    var activated = plugins.Activate(inventory);
+                    _luaController?.ApplyInventory(activated);
+                }
             }
             var match = _installedPlugins?.MatchXboxTitle(title.Id);
             if (match is null)
@@ -342,6 +348,7 @@ internal sealed partial class DesktopVisionService
             {
                 window = new DesktopXboxPlayer(_owner)
                 {
+                    NotificationAppearance = Notifications?.Overlay ?? NotificationOverlay.Default,
                     Narration = PlayerNarration,
                     ReadRegions = GetDetectionRegions,
                     ReadPoseStatus = GetPoseOverlayStatus,
@@ -576,6 +583,7 @@ internal sealed partial class DesktopVisionService
         if (!_direct || !_signedIn || _xbox is not null)
             throw new InvalidOperationException("Disconnect before changing consoles.");
         _selection.Select(id);
+        _ = PreloadLibraryAsync();
         _consoleMessage = _notice = "";
     }
 
@@ -655,6 +663,7 @@ internal sealed partial class DesktopVisionService
             case "xboxRefresh":
                 if (_xbox is not null) throw new InvalidOperationException("Disconnect before refreshing consoles.");
                 await RefreshConsolesAsync(ct);
+                if (action == "xboxSignIn") _ = PreloadLibraryAsync();
                 break;
             case "xboxConsole":
                 SelectXboxConsole(args.Text("id"));

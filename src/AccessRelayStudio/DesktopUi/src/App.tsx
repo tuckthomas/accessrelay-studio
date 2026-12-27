@@ -101,7 +101,10 @@ export function App() {
   useEffect(() => {
     if (!loaded) return;
     let id = requestAnimationFrame(() => {
-      id = requestAnimationFrame(() => { void desktop.command('app.firstFrame').catch(() => {}); });
+      id = requestAnimationFrame(() => {
+        void desktop.command('app.firstFrame').catch(() => {});
+        LibraryPage.preload();
+      });
     });
     return () => cancelAnimationFrame(id);
   }, [loaded]);
@@ -132,10 +135,8 @@ export function App() {
   const [bootError, setBootError] = useState('');
   const [localUpdateRequested, setLocalUpdateRequested] = useState('');
   const [closeRequested, setCloseRequested] = useState(false), [closing, setClosing] = useState(false);
-  const [voiceTab, setVoiceTab] = useState<'live' | 'soundboard'>('live');
-  const navigate = useCallback((next: Page, initialVoiceTab: 'live' | 'soundboard' = 'live') => {
+  const navigate = useCallback((next: Page) => {
     if (next === page) return;
-    if (next === 'voice') setVoiceTab(initialVoiceTab);
     preloadPage(next);
     if (hasUnsavedChanges()) setPendingPage({ page: next }); else setPage(next);
   }, [page]);
@@ -235,17 +236,15 @@ export function App() {
     if (dismissedRunningPluginId === runningPluginId) return;
     setOpenPluginTabs(prev => {
       if (prev.some(item => item.pluginId === runningPluginId)) return prev;
-      const descriptor = (state?.gamePlugins || []).find((d: any) => d.id === runningPluginId);
       const pluginInfo = (state?.vision?.plugins || []).find((p: any) => p.id === runningPluginId);
       const entry = (state?.marketplace?.entries || []).find((e: any) => e.id === runningPluginId || e.trainingPluginId === runningPluginId);
       return [...prev, {
         gameId: entry?.gameId || runningPluginId,
         pluginId: runningPluginId,
-        title: pluginInfo?.name || entry?.name || runningPluginId,
-        coverUrl: descriptor?.coverUrl || entry?.coverUrl || null
+        title: pluginInfo?.name || entry?.name || runningPluginId
       }];
     });
-  }, [runningPluginId, dismissedRunningPluginId, state?.gamePlugins, state?.vision?.plugins, state?.marketplace?.entries]);
+  }, [runningPluginId, dismissedRunningPluginId, state?.vision?.plugins, state?.marketplace?.entries]);
   const upsertPluginTab = useCallback((addon: GameAddonDescriptor) => {
     setDismissedRunningPluginId(current => (current === addon.pluginId ? '' : current));
     setOpenPluginTabs(prev => {
@@ -306,19 +305,17 @@ export function App() {
     if (!automatic?.activation || automatic.activation === lastActivation.current) return;
     lastActivation.current = automatic.activation;
     if (hasUnsavedChanges()) return;
-    const descriptor = state?.gamePlugins?.find((plugin: any) => plugin.id === automatic.id);
-    const addon = { pluginId: automatic.id, gameId: automatic.id, title: automatic.name, coverUrl: descriptor?.coverUrl };
+    const addon = { pluginId: automatic.id, gameId: automatic.id, title: automatic.name };
     preloadPage('gameAddon');
     applyPendingNavigation({ page: 'gameAddon', addon });
-  }, [automatic, applyPendingNavigation, state?.gamePlugins]);
+  }, [automatic, applyPendingNavigation]);
   // An add-on's notification can open its page.
   const openAddOn = useCallback((id: string) => {
     const plugin = state?.vision?.plugins?.find((item: any) => item.id === id);
     if (!plugin) { reportError('This add-on is no longer installed.'); return; }
-    const descriptor = state?.gamePlugins?.find(item => item.id === id);
-    void openPluginTab({ pluginId: id, gameId: id, title: plugin.name, coverUrl: descriptor?.coverUrl })
+    void openPluginTab({ pluginId: id, gameId: id, title: plugin.name })
       .catch(e => reportError(e instanceof Error ? e.message : String(e)));
-  }, [openPluginTab, reportError, state?.gamePlugins, state?.vision?.plugins]);
+  }, [openPluginTab, reportError, state?.vision?.plugins]);
   const studioUpdate = state?.studioUpdate, addOnUpdates = state?.addOnUpdates;
   const standing = useMemo(() => {
     const notices: StandingNotice[] = [];
@@ -474,7 +471,7 @@ export function App() {
             onClick={toggleSounds} aria-label={soundLabel} title={soundLabel}>
             <Icon name={muted ? 'muted' : 'volume'} size={18} />
           </Button>
-          <NotificationCenter notifications={notifications} openSettings={() => { setSettingsTab('general'); navigate('settings'); }} />
+          <NotificationCenter notifications={notifications} openSettings={() => openSettingsTab('notifications')} />
           <Button variant="ghost" className="icon-button theme-toggle"
             onClick={() => saveTheme(theme === 'light' ? 'dark' : 'light')}
             aria-label={theme === 'light' ? 'Switch to dark mode' : 'Switch to light mode'}
@@ -504,12 +501,13 @@ export function App() {
         </Notice> : <p role="status">Opening {currentLabel}…</p> : <>
         {page === 'dashboard' && <DashboardPage state={state} status={{ controller: controllerStatus, voice: voiceStatus, vision: visionStatus, system: status.system || state.system }}
           command={invoke} navigate={navigate} onStopAll={() => void stopAll()} />}
-        {page === 'controller' && <ControllerPage openSoundboard={() => navigate('voice', 'soundboard')} state={{ ...state.controller, directXbox: (status.vision?.xbox ?? state.vision?.xbox)?.direct }} status={controllerStatus} command={controllerCommand} />}
-        {page === 'scripts' && <ScriptBuilderPage sounds={state.voice?.soundboard?.sounds} state={state.controller || {}} status={controllerStatus} command={controllerCommand} onOpenController={() => navigate('controller')} />}
+        {page === 'controller' && <ControllerPage state={{ ...state.controller, directXbox: (status.vision?.xbox ?? state.vision?.xbox)?.direct }} status={controllerStatus} command={controllerCommand} />}
+        {page === 'scripts' && <ScriptBuilderPage sounds={state.voice?.soundboard?.sounds} soundProfiles={state.voice?.soundboard?.profiles} state={state.controller || {}} status={controllerStatus} command={controllerCommand} onOpenController={() => navigate('controller')} />}
         {page === 'vision' && <VisionPage state={state.vision || {}} status={visionStatus} command={visionCommand} captureWindow={captureWindow}
           openRecordingSettings={() => { setSettingsTab('recording'); navigate('settings'); }} />}
-        {page === 'voice' && <VoicePage initialTab={voiceTab} state={state.voice || {}} status={voiceStatus} command={voiceCommand} openModels={openModels} openSpeechModels={openSpeechModels} openTranscriptionModels={openTranscriptionModels} />}
-        {page === 'library' && <LibraryPage key={String(account?.signedIn)} command={visionCommand} pcCommand={pcLibraryCommand} openCapture={() => navigate('vision')} />}
+        {page === 'voice' && <VoicePage state={state.voice || {}} status={voiceStatus} command={voiceCommand} openModels={openModels} openSpeechModels={openSpeechModels} openTranscriptionModels={openTranscriptionModels} />}
+        {page === 'library' && <LibraryPage key={String(account?.signedIn)} initial={state.library}
+          command={visionCommand} pcCommand={pcLibraryCommand} openCapture={() => navigate('vision')} />}
         {page === 'plugins' && <PluginsPage
           uninstall={(id, version) => marketplaceCommand('uninstall', { id, version })}
           marketplace={state.marketplace || {}}

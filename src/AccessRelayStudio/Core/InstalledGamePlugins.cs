@@ -78,11 +78,11 @@ internal sealed class InstalledGamePlugins(
         return [];
     }
 
-    internal object Presentations => _active.Select(item => new {
+    internal object Presentations(Func<GamePackManifest, string?> libraryCover) => _active.Select(item => new {
         id = item.Vision.Id, packageId = item.Pack.Manifest.Id, version = item.Pack.Manifest.Version,
         uiModule = BaseUrl(item.Pack) + item.Pack.Manifest.Runtime!.UiEntry,
         replayPracticeAvailable = item.Pack.Manifest.ControllerTrainer is null ? (bool?)null : item.Vision.ReplayPractice is not null,
-        coverUrl = FindCover(item.Pack) is { } cover ? BaseUrl(item.Pack) + cover.Path : null
+        coverUrl = libraryCover(item.Pack.Manifest)
     }).ToArray();
     internal object WorkspacePresentations => _activeWorkspaces
         .OrderBy(item => item.Pack.Manifest.Runtime!.SidebarPage!.Order)
@@ -103,7 +103,7 @@ internal sealed class InstalledGamePlugins(
     internal static bool Supports(GamePackManifest manifest) => manifest is
         { SchemaVersion: 2, ApiVersion: 2, Runtime.ContractVersion: >= 1 and <= GamePackManifest.MaximumRuntimeContract };
     private static string BaseUrl(GamePackDefinition pack) => "https://plugins.accessrelay.test/plugins/" + pack.Manifest.Id + "/" + pack.ManifestSha256 + "/";
-    private static GamePackAsset? FindCover(GamePackDefinition pack) => pack.Manifest.Assets.FirstOrDefault(a =>
+    private static GamePackAsset? FindCover(GamePackDefinition pack) => pack.Manifest.GameId.Length != 0 ? null : pack.Manifest.Assets.FirstOrDefault(a =>
         a.Kind == GamePackAssetKind.Data && a.Path is "data/cover.jpg" or "data/cover.jpeg" or "data/cover.png" or "data/cover.webp");
     private IEnumerable<GamePackDefinition> UiPacks => _active.Select(item => item.Pack).Concat(_activeWorkspaces.Select(item => item.Pack));
     internal (byte[] Bytes, string ContentType)? ReadCover(Uri uri)

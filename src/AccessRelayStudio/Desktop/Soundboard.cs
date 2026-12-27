@@ -5,6 +5,7 @@ namespace AccessRelayStudio.Desktop;
 
 internal sealed class Soundboard(string directory)
 {
+    internal const int ScriptQueueLimit = 64;
     internal record Sound(Guid Id, string Name, int DurationMs, string Binding = "", Guid? ProfileId = null);
     internal record Profile(Guid Id, string Name);
     private record Selection(List<Profile> Profiles, Guid? Active);

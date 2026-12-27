@@ -25,7 +25,7 @@ const stepBadge = (kind: ChainStep['kind']): { label: string; tone: 'neutral' | 
   }
 };
 
-export function ScriptBuilderPage({ state, status, command, onOpenController, sounds = [] }: PageProps & { sounds?: { id: string; name: string }[]; onOpenController?: () => void }) {
+export function ScriptBuilderPage({ state, status, command, onOpenController, sounds = [], soundProfiles = [] }: PageProps & { sounds?: { id: string; name: string; profileId?: string }[]; soundProfiles?: { id: string; name: string }[]; onOpenController?: () => void }) {
   const profile = state.activeProfile || {};
   const scripts: any[] = profile.luaScripts || [];
   const bindings: any[] = profile.bindings || [];
@@ -304,6 +304,9 @@ export function ScriptBuilderPage({ state, status, command, onOpenController, so
   };
 
   const recordingBusy = status.recording?.isRecording || !!status.recording?.pending;
+  const soundGroups = [{ id: '', name: 'No profile' }, ...soundProfiles].map(({ id, name }) => ({
+    id, name, clips: sounds.filter(sound => (sound.profileId || '') === id),
+  })).filter(group => group.clips.length > 0);
   const savedScripts = scripts.filter(item => !pluginLuaIds.has(item.id));
   const reusableScripts = savedScripts.filter(item => item.id !== draft?.id);
 
@@ -430,11 +433,15 @@ export function ScriptBuilderPage({ state, status, command, onOpenController, so
                   ))
                 )}
 
-                {sounds.length > 0 && (
-                  <div className="script-builder-palette-group">
-                    <span className="script-builder-palette-label">Soundboard</span>
+                <p className="script-builder-section-title">Soundboard</p>
+                <p className="subtle">{sounds.length
+                  ? 'Clips play in order through the output selected in Voice → Soundboard. No shortcut is required.'
+                  : 'Save a clip in Voice → Soundboard to use it here.'}</p>
+                {soundGroups.map(group => (
+                  <div key={group.id} className="script-builder-palette-group" role="group" aria-label={group.name}>
+                    {(group.id || soundGroups.length > 1) && <span className="script-builder-palette-label">{group.name}</span>}
                     <div className="script-builder-palette-actions">
-                      {sounds.map(sound => (
+                      {group.clips.map(sound => (
                         <Button key={sound.id} variant="secondary" aria-label={`Add sound ${sound.name}`}
                           onClick={() => {
                             setDraft({ ...draft, steps: [...draft.steps, { kind: 'sound', soundId: sound.id, label: sound.name, waitAfterMs: 0 }] });
@@ -445,7 +452,7 @@ export function ScriptBuilderPage({ state, status, command, onOpenController, so
                       ))}
                     </div>
                   </div>
-                )}
+                ))}
 
                 {reusableScripts.length > 0 && (
                   <div className="script-builder-palette-group">

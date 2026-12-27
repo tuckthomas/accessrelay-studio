@@ -83,20 +83,25 @@ internal sealed class XboxRemoteConnection : IXboxPlayback
         if (VoiceState == XboxVoiceState.Sending) Peer?.SendVoice(samples, leadMilliseconds);
     }
 
+    // Xbox reserves a track even when the initial answer says sendrecv. GStreamer still needs
+    // the explicit chat exchange. Rust cannot apply a second answer without a pending SDP change.
+    internal static string? CreateChatOffer(IXboxMediaPeer peer, bool firstAnswerAcceptsVoice, CancellationToken ct) =>
+        peer.Backend == XboxMediaBackend.Rust && firstAnswerAcceptsVoice ? null : peer.CreateVoiceOffer(ct);
+
     // Runs on the session worker, which owns every native call on this peer.
     private Task<string>? OfferVoice(IXboxMediaPeer peer, XboxHomeSession session, CancellationToken ct)
     {
         if (Volatile.Read(ref _voiceRequested) == 0 || Volatile.Read(ref _voice) != (int)XboxVoiceState.Connecting) return null;
-        if (_firstAnswerAcceptsVoice)
-        {
-            peer.AllowVoice(true);
-            Volatile.Write(ref _voice, (int)XboxVoiceState.Sending);
-            Trace("Voice: Xbox chat audio already open from initial negotiation.");
-            return null;
-        }
         try
         {
-            string voiceOffer = peer.CreateVoiceOffer(ct);
+            string? voiceOffer = CreateChatOffer(peer, _firstAnswerAcceptsVoice, ct);
+            if (voiceOffer is null)
+            {
+                peer.AllowVoice(true);
+                Volatile.Write(ref _voice, (int)XboxVoiceState.Sending);
+                Trace("Voice: using the initial Rust audio negotiation.");
+                return null;
+            }
             Trace($"Voice: asking the Xbox to open chat audio ({VoiceOfferSummary(_initialOffer, voiceOffer)}).");
             return NegotiateVoiceAsync(session, voiceOffer, _localIce, ct);
         }

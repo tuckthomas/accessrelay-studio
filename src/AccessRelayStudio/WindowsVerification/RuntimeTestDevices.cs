@@ -14,6 +14,7 @@ namespace AccessRelayStudio.Input
         private readonly AutoResetEvent _changed = new(false);
         public WaitHandle DeviceChanged => _changed;
         private int _polls;
+        internal ControllerDevice? Device { get; init; }
         internal int Polls => Volatile.Read(ref _polls);
         private long _connectionVersion = 1;
         private CoPilotSettings _coPilot = new();
@@ -38,7 +39,7 @@ namespace AccessRelayStudio.Input
                 CoPilotInput.Merge(_state, _connected, _companion, _companionConnected, _coPilot), "Simulated device", "verification", false, "",
                 _connected ? _paddles : PaddleButtons.None,
                 pressed, _connectionVersion) { SupportsBackgroundInput = true, PrimaryConnected = _connected, CompanionConnected = _coPilot.Enabled && _companionConnected,
-                    NavigationState = _state, NavigationConnected = _connected };
+                    Device = _connected ? Device : null, NavigationState = _state, NavigationConnected = _connected };
             }
         }
         public void SelectDevice(string? id) { }
