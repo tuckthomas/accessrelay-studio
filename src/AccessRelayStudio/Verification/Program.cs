@@ -12,6 +12,7 @@ if (args is ["--controller-trainer-profile", var trainerProfile]) { ControllerTr
 if (args is ["--controller-trainer-fixture", var trainerRoot, var trainerManifest]) { ControllerTrainerVerification.WriteFixture(trainerRoot, trainerManifest); return; }
 
 if (args is ["--goals"]) { GoalEngineVerification.Run(); return; }
+if (args is ["--colab"]) { ColabVerification.Run(); return; }
 if (args is ["--input-scheduling"]) { InputSchedulingVerification.Run(); return; }
 
 if (args is ["--movement-pack", var movementManifest, var modelManifest]) { MovementVerification.VerifyPackages(movementManifest, modelManifest); return; }
@@ -75,6 +76,7 @@ var tests = new (string Name, Action Run)[]
     ("Live voice windows, seams, silence and sample rates", LiveWindowVerification.Run),
     ("AI model listings, hardware advice, resumable checked downloads, redirects and installs", AudioModelVerification.Run),
     ("Sidebar workspace plugin contracts, LLM catalog/GGUF headers, provider config and DPAPI secret storage", WorkspaceAndLlmVerification.Run),
+    ("Colab job contracts, session ownership and local-only fallback", ColabVerification.Run),
     ("Co-pilot ownership, disconnects, conflicts, whole-vector axes, persistence and trace provenance", CoPilotVerification.Run),
     ("Automatic controller start: new connections, manual stops and persistence", AutoConnectVerification.Run),
     ("Hiding the physical controller: driver lists, other tools, failures, crashes and lost input", ControllerIsolationVerification.Run),

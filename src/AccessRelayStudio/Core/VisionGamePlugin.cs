@@ -180,5 +180,9 @@ public sealed record GamePluginContext(string PackageDirectory, string? ProfileD
     public string AppDirectory { get; init; } = AppContext.BaseDirectory;
     public Action<WorkspacePluginEvent> PublishEvent { get; init; } = static _ => { };
     public IStudioLlmService Llm { get; init; } = NullStudioLlmService.Instance;
+    // Only a trusted workspace receives a scoped job service. Runtime ownership stays in Studio.
+    public IColabJobs Colab { get; private init; } = DisabledColabJobs.Instance;
+    internal GamePluginContext WithColab(IStudioColabService service, params ColabWorkload[] workloads) =>
+        this with { Colab = new ColabWorkspaceJobs(service, [.. workloads]) };
     public Func<StudioWorkspaceInfo> GetStudioInfo { get; init; } = static () => new("", "", "", []);
 }

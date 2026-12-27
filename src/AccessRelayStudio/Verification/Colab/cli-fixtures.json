@@ -1,0 +1,54 @@
+{
+  "cliVersion": "0.8.1",
+  "synthetic": true,
+  "cases": [
+    {
+      "scenario": "available",
+      "command": "usage",
+      "exitCode": 0,
+      "stdout": "Current balance: 24.5 compute units\nUsage rate: 2.0/hr\nActive assignments: 1\n",
+      "stderr": "",
+      "expected": "ValidAccountUsage"
+    },
+    {
+      "scenario": "idle",
+      "command": "usage",
+      "exitCode": 0,
+      "stdout": "Current balance: 12 compute units\r\nUsage rate: 0/hr\r\nActive assignments: 0\r\n",
+      "stderr": "",
+      "expected": "ValidAccountUsage"
+    },
+    {
+      "scenario": "empty",
+      "command": "usage",
+      "exitCode": 0,
+      "stdout": "Current balance: 0 compute units\nUsage rate: 0/hr\nActive assignments: 0\n",
+      "stderr": "",
+      "expected": "InsufficientUnits"
+    },
+    {
+      "scenario": "malformed",
+      "command": "usage",
+      "exitCode": 0,
+      "stdout": "Current balance: unknown compute units\nUsage rate: NaN/hr\n",
+      "stderr": "",
+      "expected": "UsageUnknown"
+    },
+    {
+      "scenario": "expired",
+      "command": "sessions",
+      "exitCode": 1,
+      "stdout": "",
+      "stderr": "Authentication expired. Sign in again.\n",
+      "expected": "SignInRequired"
+    },
+    {
+      "scenario": "no-gpu",
+      "command": "new",
+      "exitCode": 1,
+      "stdout": "",
+      "stderr": "Requested accelerator unavailable.\n",
+      "expected": "AcceleratorUnavailable"
+    }
+  ]
+}

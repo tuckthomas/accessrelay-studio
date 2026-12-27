@@ -1,0 +1,118 @@
+[
+  {
+    "schemaVersion": 1,
+    "jobId": "00000000-0000-4000-8000-000000000001",
+    "sessionId": "00000000-0000-4000-8000-000000000010",
+    "workload": "TextGeneration",
+    "recipeId": "sample-conversation",
+    "inputs": [
+      {
+        "id": "00000000-0000-4000-8000-000000000021",
+        "kind": "Conversation",
+        "bytes": 3,
+        "sha256": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+      }
+    ],
+    "limits": {
+      "maxComputeUnits": 1,
+      "maxDuration": "00:02:00"
+    },
+    "outputs": [
+      "Response"
+    ],
+    "fallback": "OfferLocal"
+  },
+  {
+    "schemaVersion": 1,
+    "jobId": "00000000-0000-4000-8000-000000000002",
+    "sessionId": "00000000-0000-4000-8000-000000000010",
+    "workload": "ClipTranscription",
+    "recipeId": "sample-audioclip",
+    "inputs": [
+      {
+        "id": "00000000-0000-4000-8000-000000000022",
+        "kind": "AudioClip",
+        "bytes": 3,
+        "sha256": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+      }
+    ],
+    "limits": {
+      "maxComputeUnits": 1,
+      "maxDuration": "00:02:00"
+    },
+    "outputs": [
+      "Transcript"
+    ],
+    "fallback": "OfferLocal"
+  },
+  {
+    "schemaVersion": 1,
+    "jobId": "00000000-0000-4000-8000-000000000003",
+    "sessionId": "00000000-0000-4000-8000-000000000010",
+    "workload": "StandardSpeech",
+    "recipeId": "sample-typedtext",
+    "inputs": [
+      {
+        "id": "00000000-0000-4000-8000-000000000023",
+        "kind": "TypedText",
+        "bytes": 3,
+        "sha256": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+      }
+    ],
+    "limits": {
+      "maxComputeUnits": 1,
+      "maxDuration": "00:02:00"
+    },
+    "outputs": [
+      "Speech"
+    ],
+    "fallback": "OfferLocal"
+  },
+  {
+    "schemaVersion": 1,
+    "jobId": "00000000-0000-4000-8000-000000000004",
+    "sessionId": "00000000-0000-4000-8000-000000000010",
+    "workload": "VisionTraining",
+    "recipeId": "sample-revieweddataset",
+    "inputs": [
+      {
+        "id": "00000000-0000-4000-8000-000000000024",
+        "kind": "ReviewedDataset",
+        "bytes": 3,
+        "sha256": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+      }
+    ],
+    "limits": {
+      "maxComputeUnits": 1,
+      "maxDuration": "00:02:00"
+    },
+    "outputs": [
+      "ModelBundle",
+      "Metrics"
+    ],
+    "fallback": "OfferLocal"
+  },
+  {
+    "schemaVersion": 1,
+    "jobId": "00000000-0000-4000-8000-000000000005",
+    "sessionId": "00000000-0000-4000-8000-000000000010",
+    "workload": "VisionExperiment",
+    "recipeId": "sample-revieweddataset-experiment",
+    "inputs": [
+      {
+        "id": "00000000-0000-4000-8000-000000000025",
+        "kind": "ReviewedDataset",
+        "bytes": 3,
+        "sha256": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+      }
+    ],
+    "limits": {
+      "maxComputeUnits": 1,
+      "maxDuration": "00:02:00"
+    },
+    "outputs": [
+      "Metrics"
+    ],
+    "fallback": "OfferLocal"
+  }
+]
