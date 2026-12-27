@@ -118,9 +118,7 @@
             <StackPanel Orientation="Horizontal" Spacing="0">
                 <local:PlayerOverlayButton x:Name="CollapsedToggle" Width="46" Height="46" Style="{StaticResource ControlButton}"
                         CornerRadius="9,0,0,9"
-                        AutomationProperties.Name="Add-on controls" ToolTipService.ToolTip="Click to expand or drag to move/redock">
-                    <Viewbox x:Name="CollapsedIconHost" Width="22" Height="22" Stretch="Uniform"/>
-                </local:PlayerOverlayButton>
+                        AutomationProperties.Name="Add-on controls" ToolTipService.ToolTip="Click to expand or drag to move/redock"/>
                 <Border x:Name="CollapsedQuickDivider" Width="1" Height="24" Margin="0,11"
                         Background="{ThemeResource OptionBrush}" Visibility="Collapsed"/>
                 <local:PlayerOverlayButton x:Name="CollapsedQuickButton" Width="44" Height="46" Style="{StaticResource ControlButton}"
@@ -133,6 +131,8 @@
                         BorderThickness="1,0,0,0" BorderBrush="{ThemeResource OptionBrush}" AutomationProperties.Name="Show options">
                     <FontIcon Glyph="&#xE70D;" FontSize="12"/>
                 </local:PlayerOverlayButton>
+                <local:PlayerOverlayButton x:Name="CompanionButton" Width="46" Height="46" Style="{StaticResource ControlButton}"
+                        Visibility="Collapsed" BorderThickness="1,0,0,0" BorderBrush="{ThemeResource OptionBrush}"/>
             </StackPanel>
         </Border>
         <Border x:Name="ExpandedCard" CornerRadius="12" Padding="14" Width="328"
@@ -141,9 +141,7 @@
             <Grid RowDefinitions="Auto,*" RowSpacing="10">
                 <Grid x:Name="DragHeader" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8" Background="Transparent">
                     <local:PlayerOverlayButton x:Name="ExpandedIconButton" Width="34" Height="34" Style="{StaticResource OptionButton}" Padding="0"
-                            AutomationProperties.Name="Collapse overlay" ToolTipService.ToolTip="Collapse overlay or drag to move">
-                        <Viewbox x:Name="ExpandedIconHost" Width="18" Height="18" Stretch="Uniform"/>
-                    </local:PlayerOverlayButton>
+                            AutomationProperties.Name="Collapse overlay" ToolTipService.ToolTip="Collapse overlay or drag to move"/>
                     <TextBlock x:Name="MenuTitle" Grid.Column="1" Text="Controls" Style="{StaticResource PanelHeading}"
                                Foreground="{ThemeResource PlayerInk}"/>
                     <local:PlayerOverlayButton x:Name="RedockButton" Grid.Column="2" Height="34" Style="{StaticResource OptionButton}"

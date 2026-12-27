@@ -12,12 +12,35 @@ internal static class AutopilotVerification
         public JsonElement ResetAutopilotProgress(JsonElement request) => JsonSerializer.SerializeToElement(new { });
     }
 
-    private sealed class FakeSession : IVisionAutopilotSession
+    private sealed class FakeSession : IVisionAutopilotSession, IAutopilotActionSession
     {
+        public IEnumerable<AutopilotActionSpec> RequestedActions =>
+            [new("move", "test", "move", new Dictionary<string, double> { ["side"] = -1 })];
+        public void SetAvailableActions(IReadOnlySet<string> keys) { }
+        public void ActionFinished(AutopilotActionResult result) => Finished = result;
+        public AutopilotActionResult? Finished;
+        public string? AbortReason { get; set; }
+        public bool CancelPendingAction { get; set; }
         public IReadOnlyList<VisionAutopilotHudCrop> HudCrops => [];
         public void ObserveHud(in VisionAutopilotHudSample hud) { }
         public VisionAutopilotDecision Analyze(in VisionSceneInput scene, ReadOnlySpan<byte> frame, int stride) => new("ok");
         public JsonElement ExportStatus() => JsonSerializer.SerializeToElement(new { phase = "test" });
+    }
+
+    private sealed class Installed(LuaControllerScript script) : IVisionGamePlugin
+    {
+        public string Id => "test";
+        public string Name => Id;
+        public string OutputContract => "none";
+        public IReadOnlyList<PluginControllerAction> ControllerActions =>
+            [new("move", "Move", PluginControllerActionKind.LuaScript, script)];
+        public IReadOnlyList<string> CameraViews => [];
+        public IReadOnlyList<IVisionCaptureProfile> Profiles => [];
+        public IVisionCaptureProfile? SelectedProfile => null;
+        public void SelectProfile(Guid id) => throw new NotSupportedException();
+        public IVisionCaptureProfile SaveProfile(JsonElement profile, string expectedFingerprint) => throw new NotSupportedException();
+        public IVisionCaptureProfile DuplicateProfile(Guid id, string name) => throw new NotSupportedException();
+        public void DeleteProfile(Guid id) => throw new NotSupportedException();
     }
 
     internal static void Run()
@@ -55,6 +78,43 @@ internal static class AutopilotVerification
 
         void Feed(long t, VisionAutopilotDecision decision) =>
             autopilot.Active!.Latest = new(t, decision);
+
+        var script = new LuaControllerScript(Guid.NewGuid(), "Test", """
+            output.axis("RightX", input.axis("LeftX") * tuning.get("side"))
+            output.axis("RightTrigger", 100)
+            wait(tuning.get("length"))
+            """) { Tuning = System.Collections.Immutable.ImmutableDictionary<string, double>.Empty.Add("side", 1).Add("length", 10) };
+        var profile = new StudioProfile().WithLuaScript(script with { Source = "wait(1)", Tuning = script.Tuning.SetItem("length", 70) });
+        var request = new VisionAutopilotDecision("move", TriggerVisionAction: true) { ActionRequest = new(1, "move", 1) };
+        foreach (var mode in new[] { "finish", "manual", "F9", "stale", "online", "loss", "hud", "possession", "missing" })
+        {
+            var session = new FakeSession();
+            var bank = AutopilotActions.Prepare(session, profile, mode == "missing" ? [] : [new Installed(script)])!;
+            autopilot.Start(binding with { Actions = bank }, session, 1);
+            Feed(2, request);
+            var start = Poll(3);
+            if (mode == "missing")
+            {
+                Check(start == default && bank.Result?.Outcome == AutopilotActionOutcome.Unavailable, "Missing action.");
+                continue;
+            }
+            Check(start is { RightX: -32767, RightTrigger: 255, LeftX: 0 } && !autopilot.VirtualTriggerHeld &&
+                Poll(72).RightTrigger == 255, "Installed action, direction, tuning or shot exclusion failed.");
+            if (mode == "finish")
+            {
+                Check(Poll(73) == default && Poll(74) == default && bank.Result?.Outcome == AutopilotActionOutcome.Completed,
+                    "Script repeated or held output after completion.");
+                continue;
+            }
+            if (mode == "F9") autopilot.Stop("F9");
+            if (mode == "online") Feed(73, request with { OfflineEligible = false });
+            if (mode == "loss") Feed(73, new("Possession lost"));
+            if (mode == "possession") { session.CancelPendingAction = true; autopilot.Active!.ObserveHud(new(73, new Dictionary<string, VisionTextRegion[]>())); }
+            if (mode == "hud") { session.AbortReason = "Online"; autopilot.Active!.ObserveHud(new(73, new Dictionary<string, VisionTextRegion[]>())); }
+            var after = Poll(mode == "stale" ? 205 : 73, mode == "manual" ? default(ControllerState) with { LeftX = 9000 } : null);
+            Check(after.RightX == 0 && after.RightTrigger == 0 && !autopilot.VirtualTriggerHeld &&
+                bank.Result?.Outcome == AutopilotActionOutcome.Cancelled, $"Action cancellation failed: {mode}");
+        }
 
         // 1. Hands-free steering and discrete button tap pulse.
         autopilot.Start(binding, new FakeSession(), 1);

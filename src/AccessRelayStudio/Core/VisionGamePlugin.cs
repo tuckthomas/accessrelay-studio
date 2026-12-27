@@ -64,7 +64,31 @@ public sealed record VisionPlayerMenu(
     string Title,
     string IconGeometry,
     IReadOnlyList<VisionPlayerControl> Controls,
-    string? QuickChoiceControlId = null);
+    string? QuickChoiceControlId = null)
+{
+    // Studio composes independently installed providers without changing the plugin constructor.
+    internal VisionPlayerMenu? Companion { get; init; }
+    internal string? AutopilotId { get; init; }
+    internal bool Running { get; init; }
+    internal VisionPlayerControl? Assistance => Controls.FirstOrDefault(c =>
+        c.Id == "assistance" && c.Kind == VisionPlayerControlKind.Toggle);
+    internal bool? Indicator => AutopilotId is null ? Assistance?.BoolValue : Running;
+    internal bool? AssistanceTarget => Assistance is { Enabled: true } toggle ? !toggle.BoolValue : null;
+
+    internal static VisionPlayerMenu WithAutopilot(VisionPlayerMenu? primary, VisionPlayerMenu provider, string id, bool running)
+    {
+        var pilot = provider with
+        {
+            AutopilotId = id,
+            Running = running,
+            Controls = [new(running ? Stop : ConfirmStart, running ? "Stop Autopilot" : "Confirm offline and start",
+                VisionPlayerControlKind.Action)]
+        };
+        return primary is null ? pilot : primary with { Companion = pilot };
+    }
+
+    internal const string ConfirmStart = "studio.autopilot.confirmOfflineStart", Stop = "studio.autopilot.stop";
+}
 
 public sealed record VisionEvidenceRegion(string Name, string File, int Width, int Height, VisionCrop Crop);
 

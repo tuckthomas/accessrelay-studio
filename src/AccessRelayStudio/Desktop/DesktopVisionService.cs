@@ -220,6 +220,10 @@ internal sealed partial class DesktopVisionService : IDesktopModule
             rt.ConfigureMovement(new(id, control, provider, settings, root));
             return rt.Movement.Snapshot;
         }
+        if ((action is "autopilotState" or "autopilotConfigure" or "autopilotResetProgress" ||
+            action == "autopilotSet" && args.Flag("enabled")) &&
+            _plugins().FirstOrDefault(p => p.Id == args.Text("id")) is IProfiledAutopilot profiled)
+            profiled.SelectControllerProfile(_activeProfile().Id);
         if (action == "autopilotState")
         {
             var id = args.Text("id");
@@ -267,7 +271,8 @@ internal sealed partial class DesktopVisionService : IDesktopModule
                 ? provider.UpdateAutopilotSettings(s.Clone())
                 : provider.ExportAutopilotState();
             var session = provider.CreateAutopilotSession(settings);
-            rt.StartAutopilot(new(id, provider, settings, root, models, OfflineConfirmed: true), session);
+            var actions = AutopilotActions.Prepare(session, _activeProfile(), _plugins());
+            rt.StartAutopilot(new(id, provider, settings, root, models, OfflineConfirmed: true, Actions: actions), session);
             return rt.Autopilot.Snapshot;
         }
         if (action == "xboxCancel")

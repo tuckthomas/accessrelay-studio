@@ -1012,6 +1012,13 @@ public sealed partial class DesktopWindow : Window
             DesktopEnvironment.IsVerification, PublishSnapshot);
         if (DesktopEnvironment.IsVerification) return;
 
+        var dispatcher = DispatcherQueue;
+        _studioUpdates.WatchLocalPublisher(() => dispatcher.TryEnqueue(async () =>
+        {
+            if (!_hasUnsavedChanges && IdleForUpdates() && StudioUpdateService.CloseRequested(AppContext.BaseDirectory))
+                await CloseAsync();
+        }));
+
         _addOnCheck = new IdleUpdateCheck(IdleForUpdates, async token =>
         {
             await _marketplace.CheckInstalledAsync(token);

@@ -80,12 +80,14 @@ internal static class Program
             finally { Directory.Delete(install, recursive: true); }
             return;
         }
+        bool publisherOnly = args is ["--local-publisher"];
         bool localAddOnsOnly = args is ["--local-add-ons"];
         bool catalogOnly = args is ["--catalog"];
-        if (args.Length != 0 && !localAddOnsOnly && !catalogOnly) throw new ArgumentException("Unexpected verification arguments.");
+        if (args.Length != 0 && !publisherOnly && !localAddOnsOnly && !catalogOnly) throw new ArgumentException("Unexpected verification arguments.");
         string root = Directory.CreateTempSubdirectory("AccessRelay-Updates-").FullName;
         try
         {
+            if (publisherOnly) { await CheckBackgroundCloseAsync(root); return; }
             if (catalogOnly) { await CatalogChecks.RunAsync(root); return; }
             if (localAddOnsOnly) { await LocalAddOnChecks.RunAsync(root); return; }
             CheckSchedule();
@@ -94,6 +96,7 @@ internal static class Program
             await LocalAddOnChecks.RunAsync(root);
             await CheckFeedAsync(root);
             await CheckLocalAsync(root);
+            await CheckBackgroundCloseAsync(root);
             await CheckLocalChangesAsync(root);
             CheckArchivePaths(root);
             TransactionChecks.Run(root);
@@ -231,6 +234,42 @@ internal static class Program
         File.WriteAllText(Path.Combine(install, "current"), "");
         Require((await Run(true)).Contains("matches") && checks == 2, "A current installation requested a restart.");
         Console.WriteLine("PASS local publisher paths, busy session protection, idle restart approval and unchanged builds.");
+    }
+
+    private static async Task CheckBackgroundCloseAsync(string root)
+    {
+        string source = Directory.CreateDirectory(Path.Combine(root, "background publisher")).FullName;
+        string install = Directory.CreateDirectory(Path.Combine(root, "background installation")).FullName;
+        string scripts = Directory.CreateDirectory(Path.Combine(source, "scripts")).FullName;
+        File.Copy(Path.Combine(AppContext.BaseDirectory, "StudioLocal.ps1"), Path.Combine(scripts, "StudioLocal.ps1"));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        // Simulate a desktop process outside the publisher's process list.
+        string folder = Directory.CreateDirectory(Path.Combine(install, ".studio-update")).FullName;
+        string host = Path.Combine(install, "AccessRelayStudio.exe");
+        using var held = File.Open(host, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None);
+        using var lease = File.Open(Path.Combine(folder, "update.lock"), FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None);
+        var request = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var watcher = StudioUpdateService.WatchCloseRequests(install, () =>
+        {
+            if (StudioUpdateService.CloseRequested(install)) request.TrySetResult();
+        });
+        File.WriteAllText(Path.Combine(scripts, "Publish-Beta.ps1"), """
+            param([switch]$Local, [switch]$SkipVirtualDeviceTests, [string]$InstallDirectory)
+            $ErrorActionPreference = 'Stop'
+            . (Join-Path $PSScriptRoot 'StudioLocal.ps1')
+            (Lock-StudioHost (Join-Path $InstallDirectory 'AccessRelayStudio.exe') 8000 -RequestClose).Dispose()
+            exit 0
+            """);
+        var start = StudioUpdateService.LocalPublisher(source, install);
+        start.RedirectStandardError = true;
+        using var worker = System.Diagnostics.Process.Start(start)!;
+        var errors = worker.StandardError.ReadToEndAsync();
+        await request.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        held.Dispose();
+        await worker.WaitForExitAsync(timeout.Token);
+        Require(worker.ExitCode == 0 && !StudioUpdateService.CloseRequested(install) &&
+            !File.Exists(Path.Combine(folder, "close.request")), $"Publisher exit {worker.ExitCode}, signal present {File.Exists(Path.Combine(folder, "close.request"))}. " + await errors);
+        Console.WriteLine("PASS background shutdown request, host lock handoff and cleanup.");
     }
 
     private static async Task CheckLocalChangesAsync(string root)

@@ -295,6 +295,7 @@ export function VoicePage({ initialTab = 'live', state = {}, status: liveStatus,
 
     {tab === 'speech' && <SpeechTab
       speech={state.speech}
+      boardProfiles={state.soundboard?.profiles}
       status={status.speech}
       profiles={profiles}
       outputName={outputs.find(device => device.id === state.outputId)?.name}

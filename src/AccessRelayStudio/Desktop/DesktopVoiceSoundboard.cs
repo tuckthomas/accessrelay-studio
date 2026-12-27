@@ -26,7 +26,8 @@ internal sealed partial class DesktopVoiceService
         {
             return new
             {
-                sounds = _board.Sounds.Select(s => new { s.Id, s.Name, s.DurationMs, s.Binding, builtIn = s.Id == Soundboard.Duck }),
+                profiles = _board.Profiles, activeProfileId = _board.Active,
+                sounds = _board.Sounds.Select(s => new { s.Id, s.Name, s.DurationMs, s.Binding, s.ProfileId, builtIn = s.Id == Soundboard.Duck }),
                 bindings = Soundboard.Bindings.Keys, destination = _boardRoute, enabled = _boardTimer?.IsRunning == true,
                 clip = _boardWave is null ? null : new { name = _boardDownloadTitle ?? Path.GetFileNameWithoutExtension(_boardSource),
                     durationMs = (int)_boardWave.Duration.TotalMilliseconds, waveform = _boardWave.Bins }
@@ -35,11 +36,28 @@ internal sealed partial class DesktopVoiceService
         catch (Exception e) { return new { error = e.Message }; }
     }
 
+    private static Guid? BoardProfile(JsonElement args) => args.Text("boardProfileId") switch
+    {
+        "" => null,
+        var value when Guid.TryParse(value, out var id) => id,
+        _ => throw new InvalidDataException("Choose a soundboard profile.")
+    };
+
     private async Task<object?> BoardAsync(string action, JsonElement args)
     {
         _boardError = "";
         switch (action)
         {
+            case "soundProfileCreate":
+            case "soundProfileSelect":
+            case "soundProfileDelete":
+            case "soundMove":
+                if (action == "soundProfileCreate") _board.CreateProfile(args.Text("name"));
+                else if (action == "soundProfileSelect") _board.SelectProfile(BoardProfile(args));
+                else if (action == "soundProfileDelete") _board.DeleteProfile(args.Id());
+                else _board.Move(args.Id(), BoardProfile(args));
+                EnableBoard(_board.ResumeShortcuts);
+                return new { activeProfileId = _board.Active };
             case "soundStop": StopBoard(); break;
             case "soundEnable":
                 bool enabled = args.Flag("enabled");
@@ -78,7 +96,7 @@ internal sealed partial class DesktopVoiceService
                     VoiceProfiles.ReadSelection(path, TimeSpan.FromMilliseconds(start), TimeSpan.FromMilliseconds(end),
                         VoiceSignal.SampleRate, token, soundboard: true), token));
                 if (action == "soundPreview") { PlayBoard(null, samples); break; }
-                _board.Add(ValidName(args.Text("name")), samples);
+                _board.Add(ValidName(args.Text("name")), samples, _board.Active);
                 goto case "soundClear";
             case "soundClear":
                 StopBoard(); ClearBoardClip(); break;
@@ -169,7 +187,7 @@ internal sealed partial class DesktopVoiceService
         _boardTimer?.Stop();
         _board.Reset();
         if (!enabled || !_board.Sounds.Any(s => s.Binding != "")) return;
-        _hasPadBinding = _board.Sounds.Any(s => Soundboard.Bindings.GetValueOrDefault(s.Binding) < 0);
+        _hasPadBinding = _board.ActiveSounds.Any(s => Soundboard.Bindings.GetValueOrDefault(s.Binding) < 0);
         if (_boardTimer is null)
         {
             _boardTimer = DispatcherQueue.GetForCurrentThread().CreateTimer();

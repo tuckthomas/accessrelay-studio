@@ -260,10 +260,18 @@ internal sealed partial class DesktopVisionService
 
     private VisionPlayerMenu? GetPlayerMenu()
     {
-        if (_disposed || _plugin is not { } plugin) return null;
-        if (plugin.DescribePlayerMenu(_settings, _runtime()?.VisionStatus.Armed == true) is not { } menu) return null;
-        return PlayerRecordingControls.Add(PlayerReviewControl.Add(menu, CanReviewLastShot), CanRecordGame && !_gameRecordingStarting && _gameRecorder?.Status is not { IsRecording: false, IsFinished: false },
-            _gameRecorder?.Status.IsRecording == true, _session?.DiagnosticSnapshot?.IsRecording == true);
+        if (_disposed) return null;
+        var runtime = _runtime();
+        var active = runtime?.Autopilot.Active?.Owner.Id;
+        var menu = _plugin is IVisionAutopilotPlugin ? null : _plugin?.DescribePlayerMenu(_settings, runtime?.VisionStatus.Armed == true);
+        if (menu is not null)
+            menu = PlayerRecordingControls.Add(PlayerReviewControl.Add(menu, CanReviewLastShot), CanRecordGame && !_gameRecordingStarting && _gameRecorder?.Status is not { IsRecording: false, IsFinished: false },
+                _gameRecorder?.Status.IsRecording == true, _session?.DiagnosticSnapshot?.IsRecording == true);
+
+        var provider = _plugins().FirstOrDefault(p => p is IVisionAutopilotPlugin && (active is null || p.Id == active));
+        return provider?.DescribePlayerMenu(_settings) is { } pilot
+            ? VisionPlayerMenu.WithAutopilot(menu, pilot, provider.Id, active == provider.Id)
+            : menu;
     }
 
     private Task<VisionPlayerMenu?> ApplyPlayerControlFromPlayerAsync(string controlId, System.Text.Json.JsonElement value)
@@ -273,7 +281,17 @@ internal sealed partial class DesktopVisionService
 
         async Task<VisionPlayerMenu?> ApplyAsync()
         {
-            if (controlId is PlayerRecordingControls.Game or PlayerRecordingControls.Diagnostics)
+            if (controlId is VisionPlayerMenu.ConfirmStart or VisionPlayerMenu.Stop)
+            {
+                var menu = GetPlayerMenu();
+                var pilot = menu?.Companion ?? menu;
+                bool start = controlId == VisionPlayerMenu.ConfirmStart;
+                if (pilot?.AutopilotId is not { } id || pilot.Running == start ||
+                    value.ValueKind != System.Text.Json.JsonValueKind.True) return menu;
+                await InvokeAsync("autopilotSet", System.Text.Json.JsonSerializer.SerializeToElement(
+                    new { id, enabled = start, offlineConfirmed = start }));
+            }
+            else if (controlId is PlayerRecordingControls.Game or PlayerRecordingControls.Diagnostics)
                 await SetPlayerRecordingAsync(controlId, value.ValueKind == System.Text.Json.JsonValueKind.True);
             else if (controlId == PlayerReviewControl.Id) RequestShotReview();
             else await InvokeAsync("playerControlSet", System.Text.Json.JsonSerializer.SerializeToElement(new { controlId, value }));

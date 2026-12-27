@@ -15,6 +15,7 @@ if (args is ["--goals"]) { GoalEngineVerification.Run(); return; }
 if (args is ["--input-scheduling"]) { InputSchedulingVerification.Run(); return; }
 
 if (args is ["--movement-pack", var movementManifest, var modelManifest]) { MovementVerification.VerifyPackages(movementManifest, modelManifest); return; }
+if (args is ["--player-menu"]) { PlayerQuickChoices(); PlayerRecordingSwitches(); PlayerShotReview(); Console.WriteLine("PASS player menus."); return; }
 if (args is ["--autopilot"]) { AutopilotVerification.Run(); return; }
 if (args is ["--movement"]) { MovementVerification.Run(); return; }
 if (args is ["--vision-only"]) { MovementVerification.Run(); AutopilotVerification.Run(); VisionVerification.Run(); InputSchedulingVerification.Run(); Console.WriteLine("SUCCESS Vision output verification."); return; }
@@ -122,6 +123,24 @@ static void PlayerQuickChoices()
     VisionPlayerMenu Menu(string id, bool enabled = true) => new("Game", "",
         [new("mode", "Mode", VisionPlayerControlKind.Choice, Enabled: enabled, SelectedOptionId: id,
             Options: [new("a", "First"), new("b", "Second"), new("c", "Third")])], "mode");
+    var pilot = new VisionPlayerMenu("Autopilot", "jet", []);
+    var combined = VisionPlayerMenu.WithAutopilot(Menu("a"), pilot, "test", false);
+    Equal("b", PlayerQuickChoice.Next(combined)?.OptionId);
+    Equal(VisionPlayerMenu.ConfirmStart, combined.Companion!.Controls.Single().Id);
+    Equal(false, combined.Companion.Running);
+    Equal(true, combined.Indicator is null);
+    var assisted = combined with { Controls = [new("assistance", "Auto-assistance", VisionPlayerControlKind.Toggle)] };
+    Equal(false, assisted.Indicator);
+    Equal(true, assisted.AssistanceTarget);
+    var armed = assisted with { Controls = [assisted.Controls[0] with { BoolValue = true }] };
+    Equal(true, armed.Indicator);
+    Equal(false, armed.AssistanceTarget);
+    Equal(false, armed.Companion!.Indicator);
+    var unavailable = assisted with { Controls = [assisted.Controls[0] with { Enabled = false }] };
+    Equal(true, unavailable.AssistanceTarget is null);
+    var standalone = VisionPlayerMenu.WithAutopilot(null, pilot, "test", true);
+    Equal(true, standalone.Running);
+    Equal(VisionPlayerMenu.Stop, standalone.Controls.Single().Id);
     Equal("b", PlayerQuickChoice.Next(Menu("a"))?.OptionId);
     Equal("a", PlayerQuickChoice.Next(Menu("c"))?.OptionId);
     Equal(true, PlayerQuickChoice.Next(Menu("a", false)) is null);

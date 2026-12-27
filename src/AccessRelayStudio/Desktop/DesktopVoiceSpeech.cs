@@ -45,7 +45,7 @@ internal sealed partial class DesktopVoiceService
     }
 
     private object SpeechStatus() => new { stage = _speechStage, error = _speechError, hasAudio = _speechAudio is not null,
-        durationMs = (_speechAudio?.Length ?? 0) * 1000L / VoiceSignal.SampleRate };
+        durationMs = ((_speechAudio?.Length ?? 0) * 1000L + VoiceSignal.SampleRate - 1) / VoiceSignal.SampleRate };
 
     private async Task<object?> SpeechAsync(string action, JsonElement args)
     {
@@ -101,6 +101,20 @@ internal sealed partial class DesktopVoiceService
                 return null;
             }
             case "speechStop": StopSpeech(); return null;
+            case "speechSaveSound":
+            {
+                if (SpeechActive) throw new InvalidOperationException("Wait for speech to finish or stop it first.");
+                float[] audio = _speechAudio ?? throw new InvalidOperationException("Speak a message first.");
+                if (audio.Length > 30 * VoiceSignal.SampleRate)
+                {
+                    int start = args.Number("startMs"), end = args.Number("endMs");
+                    if (start < 0 || end > (audio.Length + 47) / 48 || end - start is < 100 or > 30000)
+                        throw new InvalidDataException("Select 0.1 to 30 seconds of speech.");
+                    audio = audio[(start * 48)..Math.Min(end * 48, audio.Length)];
+                }
+                _board.Add(ValidName(args.Text("name")), audio, BoardProfile(args));
+                return new { message = "Speech saved to Soundboard." };
+            }
             case "speechSave":
             {
                 float[] audio = _speechAudio ?? throw new InvalidOperationException("Speak a message first.");

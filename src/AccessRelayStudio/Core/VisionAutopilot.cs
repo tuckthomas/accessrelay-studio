@@ -19,6 +19,7 @@ public readonly record struct VisionAutopilotDecision(
     bool StopRequired = false,
     bool OfflineEligible = true)
 {
+    public AutopilotActionRequest? ActionRequest { get; init; }
     // Physical right trigger, independent of the virtual shot action.
     public bool Sprint { get; init; }
 }
@@ -50,7 +51,7 @@ internal sealed class VisionAutopilot
         JsonElement Settings,
         string ModelRoot,
         VisionCaptureModelSet Models,
-        bool OfflineConfirmed);
+        bool OfflineConfirmed, AutopilotActions? Actions = null);
 
     internal sealed record Result(long Ticks, VisionAutopilotDecision Decision);
 
@@ -60,6 +61,9 @@ internal sealed class VisionAutopilot
         internal readonly long Started = started;
         internal readonly IVisionAutopilotSession Session = session;
         internal volatile Result? Latest;
+        internal volatile string? AbortReason;
+        internal volatile bool CancelPendingAction;
+        private long _delivered;
 
         internal IReadOnlyList<VisionAutopilotHudCrop> HudCrops => Session.HudCrops;
 
@@ -68,6 +72,11 @@ internal sealed class VisionAutopilot
             try
             {
                 Session.ObserveHud(hud);
+                if (Session is IAutopilotActionSession actions)
+                {
+                    if (actions.AbortReason is { } reason) AbortReason = reason;
+                    CancelPendingAction = actions.CancelPendingAction;
+                }
             }
             catch (Exception)
             {
@@ -81,6 +90,12 @@ internal sealed class VisionAutopilot
             if (ticks < Started || (Latest is { } prior && ticks <= prior.Ticks)) return;
             try
             {
+                if (Owner.Actions?.Result is { } completed && completed.Sequence > _delivered &&
+                    ticks > completed.Ticks && Session is IAutopilotActionSession actions)
+                {
+                    actions.ActionFinished(completed);
+                    _delivered = completed.Sequence;
+                }
                 var result = Session.Analyze(scene, frame, stride);
                 if (!double.IsFinite(result.X) || !double.IsFinite(result.Y))
                     result = new("Invalid autopilot sample. Autopilot stopped.", StopRequired: true);
@@ -154,12 +169,14 @@ internal sealed class VisionAutopilot
         _triggerStartedAt = 0;
         _triggerAttemptBaseline = 0;
         _triggerCooldownUntil = 0;
+        _run?.Owner.Actions?.Cancel(now);
         _run = new(binding, now, session);
         _message = "Autopilot active. Move any physical control or press F9 to stop.";
     }
 
     internal void Stop(string message)
     {
+        _run?.Owner.Actions?.Cancel(System.Diagnostics.Stopwatch.GetTimestamp());
         _run = null;
         _approved = null;
         _tapButton = 0;
@@ -192,6 +209,12 @@ internal sealed class VisionAutopilot
             _tapUntil = 0;
             return;
         }
+        if (run.AbortReason is { } reason)
+        {
+            Stop(reason);
+            return;
+        }
+        var actions = run.Owner.Actions;
         if (!eligible)
         {
             Stop("Autopilot stopped: controller input, output, or capture became unavailable.");
@@ -231,6 +254,7 @@ internal sealed class VisionAutopilot
             long ageTicks = now - sample.Ticks;
             if (now < sample.Ticks || ageTicks > frequency / 5)
             {
+                actions?.Cancel(now);
                 _approved = null;
                 _tapButton = 0;
                 _tapUntil = 0;
@@ -238,6 +262,21 @@ internal sealed class VisionAutopilot
                     Stop("Autopilot timed out waiting for fresh video.");
                 return;
             }
+            if (sample.Decision.ActionRequest is { } request)
+            {
+                _tapButton = 0;
+                _tapUntil = 0;
+                if (_virtualTriggerActive || shotInFlight || run.CancelPendingAction) actions?.Cancel(now);
+                else actions?.Poll(request, now, frequency);
+                return;
+            }
+            if (actions is { Running: true })
+            {
+                actions.Cancel(now);
+                return;
+            }
+            // Require a newly captured pose after relinquishing script output.
+            if (actions?.Result is { } finished && sample.Ticks <= finished.Ticks) return;
             _approved = sample;
             if (!_virtualTriggerActive && !shotInFlight)
             {
@@ -271,6 +310,7 @@ internal sealed class VisionAutopilot
     internal ControllerState Apply(ControllerState state, bool shotActive)
     {
         if (_run is null || shotActive || _virtualTriggerActive) return state;
+        if (_run.Owner.Actions is { Running: true } actions) return actions.Output;
         var next = state;
         if (_approved?.Decision is { Active: true } move)
         {

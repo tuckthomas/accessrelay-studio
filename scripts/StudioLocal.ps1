@@ -335,7 +335,27 @@ function Close-StudioApp($App, [int]$TimeoutMs = 30000) {
     $App.WaitForExit(500)
 }
 
-function Lock-StudioHost([string]$Path, [int]$TimeoutMs = 15000) {
+function Lock-StudioHost([string]$Path, [int]$TimeoutMs = 15000, [switch]$RequestClose) {
+    # A restricted publisher may see the file lock but not the desktop process.
+    # Signal only the enrolled app and only while actually waiting for replacement.
+    $request = $null
+    try {
+        try { return [IO.File]::Open($Path, 'Open', 'ReadWrite', 'None') }
+        catch [IO.IOException] {
+            if (($_.Exception.HResult -band 0xffff) -ne 32) { throw }
+        }
+        if ($RequestClose -and $env:STUDIO_LOCAL_REQUIRE_CLOSED -ne '1') {
+            $signal = Join-Path ([IO.Path]::GetDirectoryName($Path)) '.studio-update/close.request'
+            $request = [IO.FileStream]::new($signal, 'CreateNew', 'Write', 'None', 1, [IO.FileOptions]::DeleteOnClose)
+            Write-Host 'Requested a background shutdown of idle Studio for local replacement.'
+        }
+        return Wait-StudioHostLock $Path $TimeoutMs
+    } finally {
+        if ($request) { $request.Dispose() }
+    }
+}
+
+function Wait-StudioHostLock([string]$Path, [int]$TimeoutMs) {
     # Windows or a virus scanner can hold the program briefly after Studio exits.
     $timer = [Diagnostics.Stopwatch]::StartNew()
     while ($true) {
@@ -409,7 +429,8 @@ function Install-StudioPayload([string]$Install, [string]$Stage, [string]$Work, 
                 }
                 $restart = $true
             }
-            $lease = Lock-StudioHost (Join-Path $Install 'AccessRelayStudio.exe')
+            $lease = Lock-StudioHost (Join-Path $Install 'AccessRelayStudio.exe') -TimeoutMs 45000 `
+                -RequestClose:(!$apps.Count -and !$RestartPipe)
             foreach ($name in $names) {
                 $dest = Get-StudioAppPath $Install $name
                 $pending = Join-Path $Work "new\$name"

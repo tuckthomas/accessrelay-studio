@@ -83,6 +83,60 @@ internal sealed class DesktopPluginMenuRenderer
 
     private const string PngPrefix = "data:image/png;base64,";
 
+    internal void AttachAssistanceShortcut(Button launcher, Func<VisionPlayerMenu?> read, Action<string> error, Action? finished = null)
+    {
+        launcher.RightTapped += async (_, e) =>
+        {
+            var menu = read();
+            if (menu?.Assistance is null) return;
+            e.Handled = true;
+            if (_busy || menu.AssistanceTarget is not bool target) return;
+            ShowStatus(null);
+            try
+            {
+                await _applyControl("assistance", JsonSerializer.SerializeToElement(target));
+                finished?.Invoke();
+            }
+            catch (Exception ex) { error(ex.Message); }
+        };
+    }
+
+    internal static void SetLauncher(Button button, VisionPlayerMenu menu, ResourceDictionary resources, double size, string hint, bool expanded = false)
+    {
+        bool? indicator = menu.Indicator;
+        string state = indicator switch { true => ", on", false => ", off", null => "" };
+        if (menu.Assistance is { } assistance)
+        {
+            state = $", {assistance.Label}{state}";
+            if (assistance.Enabled) hint += ", right-click to toggle assistance";
+        }
+        string label = (expanded ? "Collapse " + menu.Title + " overlay" : menu.Title + " controls") + state;
+        AutomationProperties.SetName(button, label);
+        ToolTipService.SetToolTip(button, $"{label} ({hint})");
+        var icon = CreateIcon(menu.IconGeometry, (Brush)resources["PlayerInk"], size);
+        if (indicator is not bool lit) { button.Content = icon; return; }
+
+        var grid = new Grid { Width = 36, Height = 32, IsHitTestVisible = false };
+        icon.Margin = new Thickness(7, 0, 0, 0);
+        grid.Children.Add(icon);
+        var led = new Border
+        {
+            Width = 7, Height = 7, CornerRadius = new CornerRadius(4),
+            VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Left,
+            Background = (Brush)resources[lit ? "SubjectOutline" : "PlayerInk"],
+            Opacity = lit ? 1 : 0.28
+        };
+        if (lit)
+            grid.Children.Add(new Border
+            {
+                Width = 13, Height = 13, CornerRadius = new CornerRadius(7), Margin = new Thickness(-3, 0, 0, 0),
+                VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Left,
+                Background = led.Background, Opacity = 0.24
+            });
+        grid.Children.Add(led);
+        button.Content = grid;
+    }
+
     internal static FrameworkElement CreateIcon(string geometryData, Brush stroke, double size = 24)
     {
         if (string.IsNullOrWhiteSpace(geometryData))

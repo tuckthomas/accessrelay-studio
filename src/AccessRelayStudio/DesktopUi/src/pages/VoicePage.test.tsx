@@ -22,6 +22,32 @@ function fixture(overrides: any = {}) {
 }
 
 describe('voice workflows', () => {
+  it('creates a soundboard profile and shows only the selected sounds', async () => {
+    const command = vi.fn().mockResolvedValue({ activeProfileId: 'party' });
+    const soundboard = { profiles: [{ id: 'party', name: 'Party' }], activeProfileId: 'party',
+      sounds: [{ id: 'one', name: 'Hello', profileId: 'party' }, { id: 'two', name: 'Bye' }], bindings: [] };
+    render(<VoicePage initialTab="soundboard" state={fixture({ soundboard })} status={null} command={command} />);
+    expect(screen.getByRole('button', { name: 'Play Hello' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Play Bye' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'New profile' }));
+    fireEvent.change(screen.getByLabelText('Profile name'), { target: { value: 'Game' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Create profile' }));
+    await waitFor(() => expect(command).toHaveBeenCalledWith('soundProfileCreate', { name: 'Game' }));
+  });
+
+  it.each(['', 'party'])('saves generated speech to soundboard destination "%s"', async boardProfileId => {
+    const command = vi.fn().mockResolvedValue({ message: 'Saved' });
+    const state = fixture({ soundboard: { profiles: [{ id: 'party', name: 'Party' }] },
+      speech: { models: [{ id: 'model', name: 'Voice', ownVoice: true }] } });
+    render(<VoicePage state={state} status={{ speech: { hasAudio: true, durationMs: 2200 } }} command={command} />);
+    fireEvent.click(screen.getByRole('tab', { name: 'Text to speech' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save to soundboard' }));
+    fireEvent.change(screen.getByLabelText('Sound name'), { target: { value: 'Hello' } });
+    if (boardProfileId) selectValue(screen.getByRole('combobox', { name: 'Soundboard profile' }), boardProfileId);
+    fireEvent.click(screen.getByRole('button', { name: 'Save sound' }));
+    await waitFor(() => expect(command).toHaveBeenCalledWith('speechSaveSound', { name: 'Hello', boardProfileId }));
+  });
+
   it('opens the local picker directly when Soundboard has no audio source add-on', async () => {
     const command = vi.fn().mockResolvedValue(null);
     const soundboard = { sounds: [], bindings: [], enabled: false, destination: 'headphones' };

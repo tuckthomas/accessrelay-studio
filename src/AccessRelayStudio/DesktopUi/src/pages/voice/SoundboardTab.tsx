@@ -3,9 +3,22 @@ import { Button, Card, ConfirmDialog, DeleteIcon, Field, Icon, Input, Notice, Se
 import { AudioSourceForms, type AudioSource } from './AudioSourceForm';
 import { VoiceWaveform } from './VoiceWaveform';
 
-type Sound = { id: string; name: string; durationMs: number; binding: string; builtIn: boolean };
+export type BoardProfile = { id: string; name: string };
+
+export function BoardProfileField({ profiles, value, disabled, onChange, label = 'Soundboard profile' }: {
+  profiles: BoardProfile[]; value: string; disabled: boolean; onChange: (id: string) => void; label?: string;
+}) {
+  return <Field label={label}>
+    <Select value={value} disabled={disabled} onValueChange={onChange}>
+      <SelectOption value="">No profile</SelectOption>
+      {profiles.map(p => <SelectOption key={p.id} value={p.id}>{p.name}</SelectOption>)}
+    </Select>
+  </Field>;
+}
+
+type Sound = { profileId?: string; id: string; name: string; durationMs: number; binding: string; builtIn: boolean };
 type Clip = { name: string; durationMs: number; waveform: { minimum: number; maximum: number }[] };
-type Board = { sounds: Sound[]; bindings: string[]; destination: string; enabled: boolean; clip?: Clip; error?: string };
+type Board = { profiles?: BoardProfile[]; activeProfileId?: string; sounds: Sound[]; bindings: string[]; destination: string; enabled: boolean; clip?: Clip; error?: string };
 type Actions = { blocked: boolean; run: PageProps['command'] };
 const seconds = (ms: number) => (ms / 1000).toFixed(2) + ' s';
 
@@ -34,6 +47,12 @@ export function SoundboardTab({ board, status, blocked, run, command, sources, b
 }) {
   const [remove, setRemove] = useState<Sound | null>(null);
   const [importOpen, setImportOpen] = useState(false);
+  const [profileName, setProfileName] = useState<string | null>(null);
+  const [deleteProfile, setDeleteProfile] = useState<BoardProfile | null>(null);
+  const profiles = board?.profiles ?? [];
+  const active = board?.activeProfileId ?? '';
+  const selected = profiles.find(p => p.id === active);
+  const sounds = board?.sounds?.filter(s => (s.profileId ?? '') === active) ?? [];
   const hasSources = !!sources?.length;
   useEffect(() => {
     if (board?.clip || !hasSources) setImportOpen(false);
@@ -43,6 +62,25 @@ export function SoundboardTab({ board, status, blocked, run, command, sources, b
     <Card title="Soundboard" className="voice-route-card"
       actions={<Button variant="primary" disabled={blocked || !!board.clip} aria-expanded={hasSources ? importOpen : undefined}
         onClick={() => hasSources ? setImportOpen(open => !open) : void run('soundBrowse')}>Import audio or video</Button>}>
+      <div className="form-grid">
+        <BoardProfileField profiles={profiles} value={active} disabled={blocked || !!board.clip}
+          onChange={boardProfileId => void run('soundProfileSelect', { boardProfileId })} />
+        <div className="row">
+          <Button disabled={blocked || !!board.clip} aria-expanded={profileName !== null}
+            onClick={() => setProfileName(profileName === null ? '' : null)}>New profile</Button>
+          {selected && <DeleteIcon tooltip="Delete profile" label="Delete profile" disabled={blocked || !!board.clip}
+            onActivate={() => setDeleteProfile(selected)} />}
+        </div>
+      </div>
+      {profileName !== null && <div className="row">
+        <Field label="Profile name"><Input maxLength={80} value={profileName} disabled={blocked}
+          onChange={e => setProfileName(e.target.value)} /></Field>
+        <Button variant="primary" disabled={blocked || !!board.clip || !profileName.trim()} onClick={async () => {
+          if (await run('soundProfileCreate', { name: profileName.trim() })) setProfileName(null);
+        }}>Create profile</Button>
+        <Button variant="ghost" disabled={blocked} onClick={() => setProfileName(null)}>Cancel</Button>
+      </div>}
+      <StatusText>Imports go to the selected soundboard. Only its shortcuts are active.</StatusText>
       {hasSources && importOpen && !board.clip && <section className="page-stack" aria-label="Import source">
         <div className="row">
           <Button disabled={blocked} onClick={() => void run('soundBrowse')}>Choose a local file</Button>
@@ -71,7 +109,8 @@ export function SoundboardTab({ board, status, blocked, run, command, sources, b
     </Card>
     {board.clip && <ClipEditor clip={board.clip} blocked={blocked} run={run} />}
     <div className="form-grid">
-      {board.sounds.map(sound => <Card key={sound.id} title={sound.name} className="voice-route-card"
+      {!sounds.length && !board.clip && <StatusText>No sounds here yet. Import a clip or save one from Text to speech.</StatusText>}
+      {sounds.map(sound => <Card key={sound.id} title={sound.name} className="voice-route-card"
         description={(sound.builtIn ? 'Built-in · ' : '') + seconds(sound.durationMs)}
         actions={<div className="row">
           <Button aria-label={'Play ' + sound.name} disabled={blocked} onClick={() => void run('soundPlay', { id: sound.id })}>
@@ -80,6 +119,8 @@ export function SoundboardTab({ board, status, blocked, run, command, sources, b
           <DeleteIcon tooltip="Delete sound" label={'Delete ' + sound.name}
             disabled={blocked} onActivate={() => setRemove(sound)} />
         </div>}>
+        {profiles.length > 0 && <BoardProfileField label={'Move ' + sound.name + ' to'} profiles={profiles} value={active}
+          disabled={blocked} onChange={boardProfileId => void run('soundMove', { id: sound.id, boardProfileId })} />}
         <Field label="Keyboard key or controller button">
           <Select value={sound.binding || 'none'} disabled={blocked}
             onValueChange={value => void run('soundBind', { id: sound.id, binding: value === 'none' ? '' : value })}>
@@ -89,6 +130,10 @@ export function SoundboardTab({ board, status, blocked, run, command, sources, b
         </Field>
       </Card>)}
     </div>
+    <ConfirmDialog open={!!deleteProfile} title="Delete soundboard profile?"
+      description={`Sounds in "${deleteProfile?.name}" will move to No profile and lose their shortcuts.`}
+      confirmLabel="Delete profile" onClose={() => setDeleteProfile(null)}
+      onConfirm={async () => { if (deleteProfile) await command('soundProfileDelete', { id: deleteProfile.id }); }} />
     <ConfirmDialog open={!!remove} title="Delete sound?" description={remove?.builtIn
       ? `Remove "${remove.name}" and its shortcut from the soundboard?`
       : `Remove "${remove?.name}" and its shortcut? The original file is kept.`}

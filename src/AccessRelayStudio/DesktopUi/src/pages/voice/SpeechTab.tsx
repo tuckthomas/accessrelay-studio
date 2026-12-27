@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import {
-  Button, Card, EmptyState, Field, Icon, Notice, Select, SelectOption, SelectableCard, StatusText, Textarea,
+  Button, Card, EmptyState, Field, Icon, Input, Notice, Select, SelectOption, SelectableCard, StatusText, Textarea,
 } from '../../ui';
+import { BoardProfileField, type BoardProfile } from './SoundboardTab';
 import { clipAdvice } from './clipLength';
 
 export interface SpeechDraft { text: string; modelId?: string; profileId?: string; destination?: string }
@@ -14,11 +15,46 @@ const destinations = [
 ];
 const stages: Record<string, string> = { listening: 'Writing down the words in the voice’s clip…', loading: 'Loading the model. A large one can take a minute.', generating: 'Making the speech…', speaking: 'Speaking…' };
 
-export function SpeechTab({ speech = {}, status = {}, profiles, outputName, xboxConnected, draft, setDraft, blocked, run, openModels, openTranscriptionModels, openLibrary }: {
-  speech?: any; status?: any; profiles: any[]; outputName?: string; xboxConnected: boolean;
+function SaveSpeech({ profiles, duration, disabled, run }: {
+  profiles: BoardProfile[]; duration: number; disabled: boolean; run: (action: string, args: any) => Promise<any>;
+}) {
+  const [name, setName] = useState('');
+  const [boardProfileId, setProfile] = useState('');
+  const [start, setStart] = useState('0');
+  const [end, setEnd] = useState('30');
+  const [saved, setSaved] = useState('');
+  const startMs = Math.round(Number(start) * 1000), endMs = Math.round(Number(end) * 1000);
+  const trim = duration > 30000;
+  const valid = !trim || (start !== '' && end !== '' && startMs >= 0 && endMs <= duration &&
+    endMs - startMs >= 100 && endMs - startMs <= 30000);
+  return <div className="stack-sm">
+    <Field label="Sound name"><Input value={name} maxLength={80} disabled={disabled} onChange={e => setName(e.target.value)} /></Field>
+    <BoardProfileField profiles={profiles} value={boardProfileId} disabled={disabled} onChange={setProfile} />
+    {trim && <>
+      <StatusText>Select 0.1 to 30 seconds from the last recording ({duration / 1000} s).</StatusText>
+      <div className="form-grid">
+        <Field label="Start (seconds)"><Input type="number" min={0} step="0.001" value={start} disabled={disabled} onChange={e => setStart(e.target.value)} /></Field>
+        <Field label="End (seconds)"><Input type="number" max={duration / 1000} step="0.001" value={end} disabled={disabled} onChange={e => setEnd(e.target.value)} /></Field>
+      </div>
+    </>}
+    <Button variant="primary" disabled={disabled || !name.trim() || !valid} onClick={async () => {
+      setSaved('');
+      const result = await run('speechSaveSound', { name: name.trim(), boardProfileId, ...(trim ? { startMs, endMs } : {}) });
+      if (result) {
+        setSaved(`Saved “${name.trim()}” to ${profiles.find(p => p.id === boardProfileId)?.name ?? 'No profile'}.`);
+        setName('');
+      }
+    }}>Save sound</Button>
+    {saved && <StatusText live>{saved}</StatusText>}
+  </div>;
+}
+
+export function SpeechTab({ boardProfiles = [], speech = {}, status = {}, profiles, outputName, xboxConnected, draft, setDraft, blocked, run, openModels, openTranscriptionModels, openLibrary }: {
+  boardProfiles?: BoardProfile[]; speech?: any; status?: any; profiles: any[]; outputName?: string; xboxConnected: boolean;
   draft: SpeechDraft; setDraft: (draft: SpeechDraft) => void;
   blocked: boolean; run: (action: string, args?: any) => Promise<any>; openModels?: () => void; openTranscriptionModels?: () => void; openLibrary: () => void;
 }) {
+  const [saveOpen, setSaveOpen] = useState(false);
   const [sending, setSending] = useState(false);
   const models: any[] = speech.models || [];
   const wantedModel = draft.modelId ?? speech.modelId;
@@ -45,6 +81,7 @@ export function SpeechTab({ speech = {}, status = {}, profiles, outputName, xbox
   const needsVoice = !model.ownVoice && !voice;
   const canSpeak = !disabled && !needsVoice && !!draft.text.trim() && (!wordsMissing || speech.canTranscribe);
   const speak = () => {
+    if (canSpeak) setSaveOpen(false);
     if (canSpeak) void send('speechSay', { text: draft.text, modelId: model.id, destination, ...(voice ? { profileId: voice.id } : {}) });
   };
 
@@ -106,8 +143,10 @@ export function SpeechTab({ speech = {}, status = {}, profiles, outputName, xbox
         {status.hasAudio && <>
           <Button disabled={disabled} onClick={() => void send('speechReplay', { destination })}><Icon name="refresh" size={18} />Say it again</Button>
           <Button disabled={disabled} onClick={() => void send('speechSave', {})}><Icon name="save" size={18} />Save as WAV</Button>
+          <Button disabled={disabled} aria-expanded={saveOpen} onClick={() => setSaveOpen(open => !open)}>Save to soundboard</Button>
         </>}
       </div>
+      {status.hasAudio && saveOpen && <SaveSpeech profiles={boardProfiles} duration={status.durationMs} disabled={disabled} run={run} />}
       {status.error && !active && <Notice tone="danger">{status.error}</Notice>}
       {active && <StatusText live>{stages[status.stage] || ''}</StatusText>}
     </Card>

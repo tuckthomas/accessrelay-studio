@@ -407,5 +407,52 @@ internal sealed class StudioUpdateService : IDisposable
         finally { File.Delete(temp); }
     }
 
-    public void Dispose() => _http.Dispose();
+    private FileSystemWatcher? _closeRequests;
+
+    internal void WatchLocalPublisher(Action dispatch)
+    {
+        if (!Local) return;
+        try
+        {
+            _closeRequests = WatchCloseRequests(_root, dispatch);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            Trace.TraceWarning("Local publisher listener unavailable: {0}", error.Message);
+        }
+    }
+
+    internal static FileSystemWatcher WatchCloseRequests(string root, Action dispatch)
+    {
+        string folder = Path.Combine(root, ".studio-update");
+        var watcher = new FileSystemWatcher(folder, "close.request") { NotifyFilter = NotifyFilters.FileName };
+        watcher.Created += (_, _) => dispatch();
+        watcher.EnableRaisingEvents = true;
+        if (File.Exists(Path.Combine(folder, "close.request"))) dispatch();
+        return watcher;
+    }
+
+    // Recheck on the UI thread. An abandoned file or a delayed notification must never close Studio.
+    internal static bool CloseRequested(string root)
+    {
+        static bool Held(string path)
+        {
+            try
+            {
+                using var file = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                return false;
+            }
+            catch (IOException error) { return (error.HResult & 0xffff) == 32; }
+            catch (UnauthorizedAccessException) { return false; }
+        }
+
+        string folder = Path.Combine(root, ".studio-update");
+        return Held(Path.Combine(folder, "update.lock")) && Held(Path.Combine(folder, "close.request"));
+    }
+
+    public void Dispose()
+    {
+        _closeRequests?.Dispose();
+        _http.Dispose();
+    }
 }

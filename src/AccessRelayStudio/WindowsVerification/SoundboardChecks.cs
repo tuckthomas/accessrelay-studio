@@ -54,6 +54,27 @@ internal static class SoundboardChecks
             if (board.Pressed(_ => false, 0x4000)?.Id != clip.Id) throw new Exception("Controller binding failed.");
             board.Bind(clip.Id, "");
             if (board.ResumeShortcuts) throw new Exception("Unbinding the last shortcut left it active.");
+            board.CreateProfile("Party");
+            var party = board.Active!.Value;
+            board.Add("Speech", samples[..^1], party);
+            var speech = board.ActiveSounds.Single();
+            board.Bind(speech.Id, "Key Q");
+            board.CreateProfile("Game");
+            board = new Soundboard(directory);
+            if (board.Profiles.Count != 2 || board.ActiveSounds.Any() || board.Pressed(_ => true, 0) != null)
+                throw new Exception("Empty profile or shortcut isolation failed.");
+            board.Move(clip.Id, board.Active);
+            board.Bind(clip.Id, "Key Q");
+            if (board.Pressed(_ => true, 0)?.Id != clip.Id) throw new Exception("Profile shortcut failed.");
+            board.SelectProfile(party);
+            if (board.Pressed(_ => true, 0)?.Id != speech.Id ||
+                !board.Read(speech).AsSpan(0, samples.Length - 1).SequenceEqual(samples.AsSpan(0, samples.Length - 1)))
+                throw new Exception("Speech or profile shortcut failed after reload.");
+            board.DeleteProfile(party);
+            board = new Soundboard(directory);
+            if (board.Active != null || board.ActiveSounds.Single().Id != speech.Id || board.Find(speech.Id).Binding != "")
+                throw new Exception("Profile removal did not preserve speech.");
+            board.Remove(speech.Id);
             board.Remove(clip.Id);
             Console.WriteLine("PASS: Keyboard and controller bindings, pause, unbind, and permanent deletion.");
         }

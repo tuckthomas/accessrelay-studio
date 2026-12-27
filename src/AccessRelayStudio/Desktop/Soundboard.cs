@@ -5,7 +5,66 @@ namespace AccessRelayStudio.Desktop;
 
 internal sealed class Soundboard(string directory)
 {
-    internal record Sound(Guid Id, string Name, int DurationMs, string Binding = "");
+    internal record Sound(Guid Id, string Name, int DurationMs, string Binding = "", Guid? ProfileId = null);
+    internal record Profile(Guid Id, string Name);
+    private record Selection(List<Profile> Profiles, Guid? Active);
+    private string ProfileFile => Path.Combine(directory, "profiles.json");
+    private Selection? _selection;
+    private Selection Current => _selection ??= File.Exists(ProfileFile)
+        ? JsonSerializer.Deserialize<Selection>(File.ReadAllBytes(ProfileFile)) ?? throw new InvalidDataException("Invalid soundboard profiles.")
+        : new([], null);
+    internal IReadOnlyList<Profile> Profiles => Current.Profiles;
+    internal Guid? Active => Current.Active;
+    internal IEnumerable<Sound> ActiveSounds => Sounds.Where(s => s.ProfileId == Active);
+
+    private void SaveSelection(Selection next)
+    {
+        Directory.CreateDirectory(directory);
+        File.WriteAllBytes(ProfileFile + ".tmp", JsonSerializer.SerializeToUtf8Bytes(next));
+        File.Move(ProfileFile + ".tmp", ProfileFile, true);
+        _selection = next;
+        Reset();
+    }
+
+    private void ValidateProfile(Guid? id)
+    {
+        if (id != null && !Profiles.Any(p => p.Id == id))
+            throw new InvalidDataException("Choose an existing soundboard profile.");
+    }
+
+    internal void SelectProfile(Guid? id)
+    {
+        ValidateProfile(id);
+        SaveSelection(Current with { Active = id });
+    }
+
+    internal void CreateProfile(string name)
+    {
+        name = name.Trim();
+        if (name.Length is < 1 or > 80 || name.Any(char.IsControl))
+            throw new InvalidDataException("Enter a profile name of 1–80 characters.");
+        if (name.Equals("No profile", StringComparison.OrdinalIgnoreCase) ||
+            Profiles.Any(p => p.Name.Equals(name, StringComparison.OrdinalIgnoreCase)))
+            throw new InvalidDataException("Choose a different soundboard profile name.");
+        var profile = new Profile(Guid.NewGuid(), name);
+        SaveSelection(new([.. Profiles, profile], profile.Id));
+    }
+
+    internal void DeleteProfile(Guid id)
+    {
+        ValidateProfile(id);
+        // Keep the audio and script IDs. Retire shortcuts so none become active unexpectedly.
+        Save(Sounds.Select(s => s.ProfileId == id ? s with { ProfileId = null, Binding = "" } : s).ToList());
+        SaveSelection(new(Profiles.Where(p => p.Id != id).ToList(), Active == id ? null : Active));
+    }
+
+    internal void Move(Guid id, Guid? profileId)
+    {
+        ValidateProfile(profileId);
+        var sound = Find(id);
+        CheckBinding(sound with { ProfileId = profileId }, sound.Binding);
+        Save(Sounds.Select(s => s.Id == id ? s with { ProfileId = profileId } : s).ToList());
+    }
     internal static readonly Guid Duck = new("fbe47365-cdbc-4499-b757-b600b9ba8423");
     private string Manifest => Path.Combine(directory, "sounds.json");
     private string Samples(Guid id) => Path.Combine(directory, $"{id:N}.pcm");
@@ -47,10 +106,13 @@ internal sealed class Soundboard(string directory)
     internal Sound Find(Guid id) => Sounds.FirstOrDefault(s => s.Id == id)
         ?? throw new InvalidDataException("Sound no longer available.");
 
-    internal void Add(string name, float[] samples)
+    internal void Add(string name, float[] samples, Guid? profileId = null)
     {
+        ValidateProfile(profileId);
         if (samples.Length is < 4800 or > 1440000) throw new InvalidDataException("Select 0.1 to 30 seconds.");
-        var sound = new Sound(Guid.NewGuid(), name, samples.Length / 48);
+        // Speech can end partway through a millisecond. Pad the last frame for PCM length validation.
+        if (samples.Length % 48 != 0) Array.Resize(ref samples, (samples.Length + 47) / 48 * 48);
+        var sound = new Sound(Guid.NewGuid(), name, samples.Length / 48, ProfileId: profileId);
         var next = new List<Sound>(Sounds) { sound };
         Directory.CreateDirectory(directory);
         string path = Samples(sound.Id);
@@ -73,10 +135,15 @@ internal sealed class Soundboard(string directory)
     {
         var sound = Find(id);
         if (binding != "" && !Bindings.ContainsKey(binding)) throw new InvalidDataException("Choose a key or controller button.");
-        if (binding != "" && Sounds.FirstOrDefault(s => s.Id != id && s.Binding == binding) is { } other)
-            throw new InvalidOperationException($"Already assigned to {other.Name}. Clear its binding first.");
+        CheckBinding(sound, binding);
         Save(Sounds.Select(s => s.Id == id ? sound with { Binding = binding } : s).ToList());
         if (binding != "") SetShortcuts(true);
+    }
+
+    private void CheckBinding(Sound sound, string binding)
+    {
+        if (binding != "" && Sounds.FirstOrDefault(s => s.Id != sound.Id && s.ProfileId == sound.ProfileId && s.Binding == binding) is { } other)
+            throw new InvalidOperationException($"Already assigned to {other.Name}. Clear the shortcut before continuing.");
     }
 
     internal float[] Read(Sound sound)
@@ -132,7 +199,7 @@ internal sealed class Soundboard(string directory)
     internal Sound? Pressed(Func<int, bool> keyDown, int buttons)
     {
         Sound? selected = null;
-        foreach (var sound in Sounds)
+        foreach (var sound in ActiveSounds)
         {
             if (!Bindings.TryGetValue(sound.Binding, out int code)) continue;
             bool down = code > 0 ? keyDown(code) : (buttons & -code) != 0;

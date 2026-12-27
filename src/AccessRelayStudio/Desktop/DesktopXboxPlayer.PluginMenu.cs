@@ -24,7 +24,9 @@ public sealed partial class DesktopXboxPlayer
     private IReadOnlyList<Button>? _quickFlyoutButtons;
     private int _pluginDragButton;
     private bool _pluginUndocked, _suppressPluginClick, _suppressQuickClick, _dockPreviewActive;
-    private string _pluginIconGeometry = "";
+    private bool _companionOpen;
+    private VisionPlayerMenu? DisplayMenu => _companionOpen ? _currentPluginMenu?.Companion : _currentPluginMenu;
+    private Button MenuTrigger => _companionOpen ? CompanionButton : PluginButton;
     private string _pluginQuickIconGeometry = "";
 
     private void InitializePluginMenu()
@@ -45,10 +47,18 @@ public sealed partial class DesktopXboxPlayer
             ApplyPluginControlFromMenuAsync,
             () => { if (_panel == Panel.PluginMenu) LayoutPlayer(); QueueClip(); });
 
+        _pluginMenuRenderer.AttachAssistanceShortcut(PluginButton, () => _closing ? null : _currentPluginMenu,
+            message => { if (!_closing) ShowNotice(message); });
+
         PluginButton.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler((_, e) =>
         {
             if (!_closing && e.GetCurrentPoint(PluginButton).Properties.IsLeftButtonPressed)
                 BeginPluginButtonDrag(PluginButton);
+        }), true);
+        CompanionButton.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler((_, e) =>
+        {
+            if (!_closing && e.GetCurrentPoint(CompanionButton).Properties.IsLeftButtonPressed)
+                BeginPluginButtonDrag(CompanionButton);
         }), true);
         PluginQuickButton.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler((_, e) =>
         {
@@ -98,6 +108,8 @@ public sealed partial class DesktopXboxPlayer
         bool changed = forceRender || !MenusEqual(_currentPluginMenu, menu);
         if (changed && PlayerQuickChoice.ChangedLabel(_currentPluginMenu, menu) is { } label) ShowPluginNotice(label);
         _currentPluginMenu = menu;
+        if (menu?.Companion is null) _companionOpen = false;
+        CompanionButton.Visibility = VisibilityFor(menu?.Companion is not null);
         if (menu is null)
         {
             _quickFlyout?.Hide();
@@ -119,11 +131,13 @@ public sealed partial class DesktopXboxPlayer
             return;
         }
 
-        if (!string.Equals(_pluginIconGeometry, menu.IconGeometry, StringComparison.Ordinal))
+        if (changed)
         {
-            _pluginIconGeometry = menu.IconGeometry;
+            const string hint = "click for controls, drag to undock";
+            DesktopPluginMenuRenderer.SetLauncher(PluginButton, menu, PlayerRoot.Resources, 20, hint);
+            if (menu.Companion is { } companion)
+                DesktopPluginMenuRenderer.SetLauncher(CompanionButton, companion, PlayerRoot.Resources, 20, hint);
             var ink = (Brush)PlayerRoot.Resources["PlayerInk"];
-            PluginIconHost.Child = DesktopPluginMenuRenderer.CreateIcon(menu.IconGeometry, ink, 20);
             PluginDockGhostIcon.Child = DesktopPluginMenuRenderer.CreateIcon(menu.IconGeometry, ink, 18);
         }
 
@@ -146,9 +160,7 @@ public sealed partial class DesktopXboxPlayer
             }
         }
 
-        PluginMenuTitle.Text = menu.Title;
-        AutomationProperties.SetName(PluginButton, $"{menu.Title} controls");
-        ToolTipService.SetToolTip(PluginButton, $"{menu.Title} controls (click to toggle, drag to undock)");
+        PluginMenuTitle.Text = DisplayMenu!.Title;
         PluginButton.CornerRadius = hasQuick ? new CornerRadius(7, 0, 0, 7) : new CornerRadius(7);
         PluginQuickDivider.Visibility = VisibilityFor(hasQuick);
         PluginQuickButton.Visibility = VisibilityFor(hasQuick);
@@ -169,13 +181,14 @@ public sealed partial class DesktopXboxPlayer
         if (_pluginUndocked && _floatingPlugin is not null)
             _floatingPlugin.UpdateMenu(menu);
         else if (_panel == Panel.PluginMenu)
-            _pluginMenuRenderer?.RenderMenu(menu);
+            _pluginMenuRenderer?.RenderMenu(DisplayMenu);
     }
 
     internal static bool MenusEqual(VisionPlayerMenu? a, VisionPlayerMenu? b)
     {
         if (ReferenceEquals(a, b)) return true;
         if (a is null || b is null) return false;
+        if (a.AutopilotId != b.AutopilotId || a.Running != b.Running || !MenusEqual(a.Companion, b.Companion)) return false;
         if (a.Title != b.Title || a.IconGeometry != b.IconGeometry || a.QuickChoiceControlId != b.QuickChoiceControlId || a.Controls.Count != b.Controls.Count) return false;
         for (int i = 0; i < a.Controls.Count; i++)
         {
@@ -200,7 +213,7 @@ public sealed partial class DesktopXboxPlayer
         if (ApplyPluginControl is not { } apply) return;
         _pluginMenuRenderer?.SetBusy(true);
         _floatingPlugin?.SetBusy(true);
-        if (_panel == Panel.PluginMenu) _pluginMenuRenderer?.RenderMenu(_currentPluginMenu);
+        if (_panel == Panel.PluginMenu) _pluginMenuRenderer?.RenderMenu(DisplayMenu);
         if (_pluginUndocked) _floatingPlugin?.UpdateMenu(_currentPluginMenu);
 
         try
@@ -312,7 +325,7 @@ public sealed partial class DesktopXboxPlayer
         double scale = PlayerRoot.XamlRoot?.RasterizationScale ?? 1d;
         var (quickControl, quickSelected) = PlayerQuickChoice.Resolve(_currentPluginMenu);
         bool hasQuick = quickControl is not null && quickSelected is not null;
-        int halfWidth = (int)Math.Round((hasQuick ? 61 : 24) * scale);
+        int halfWidth = (int)Math.Round(((hasQuick ? 61 : 24) + (_currentPluginMenu.Companion is null ? 0 : 23)) * scale);
         int halfHeight = (int)Math.Round(24 * scale);
         floating.PresentAt(cursor.X - halfWidth, cursor.Y - halfHeight);
         floating.ContinueExternalDrag(cursor);

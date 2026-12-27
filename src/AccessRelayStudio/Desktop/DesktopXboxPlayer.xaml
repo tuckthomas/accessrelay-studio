@@ -266,9 +266,7 @@
                     <StackPanel Orientation="Horizontal" Spacing="0">
                         <local:PlayerOverlayButton x:Name="PluginButton" Width="42" Style="{StaticResource ControlButton}"
                                 CornerRadius="7,0,0,7"
-                                AutomationProperties.Name="Add-on controls" ToolTipService.ToolTip="Click for controls or drag to undock">
-                            <Viewbox x:Name="PluginIconHost" Width="20" Height="20" Stretch="Uniform"/>
-                        </local:PlayerOverlayButton>
+                                AutomationProperties.Name="Add-on controls" ToolTipService.ToolTip="Click for controls or drag to undock"/>
                         <Border x:Name="PluginQuickDivider" Width="1" Height="22" Margin="0,11"
                                 Background="{ThemeResource OptionBrush}" Visibility="Collapsed"/>
                         <local:PlayerOverlayButton x:Name="PluginQuickButton" Width="42" Style="{StaticResource ControlButton}"
@@ -281,6 +279,8 @@
                                 BorderThickness="1,0,0,0" BorderBrush="{ThemeResource OptionBrush}" AutomationProperties.Name="Show options">
                             <FontIcon Glyph="&#xE70D;" FontSize="12"/>
                         </local:PlayerOverlayButton>
+                        <local:PlayerOverlayButton x:Name="CompanionButton" Width="46" Style="{StaticResource ControlButton}"
+                                Visibility="Collapsed" BorderThickness="1,0,0,0" BorderBrush="{ThemeResource OptionBrush}"/>
                     </StackPanel>
                 </Border>
                 <Border x:Name="PluginDockTarget" MinWidth="42" Height="40" Margin="2,0,2,0" Padding="8,0" CornerRadius="7"
