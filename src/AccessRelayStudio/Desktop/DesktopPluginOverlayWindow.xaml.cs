@@ -30,7 +30,7 @@ public sealed partial class DesktopPluginOverlayWindow : Window
     private (PointInt32 Cursor, PointInt32 Offset, bool Moved)? _drag;
     private int _primaryButton;
     private bool _expanded, _suppressNextClick, _closing, _hasQuickChoice;
-    private bool _companionOpen;
+    private PlayerMenuSlot _menuSlot;
     private string _quickIconGeometry = "";
     private VisionPlayerMenu? _currentMenu;
     private Flyout? _quickFlyout;
@@ -87,7 +87,16 @@ public sealed partial class DesktopPluginOverlayWindow : Window
                 SetExpanded(true);
                 ShowStatus(message);
             }, () => { if (!_closing && !_expanded) Finished?.Invoke(); });
-        _renderer.AttachAssistanceShortcut(ExpandedIconButton, () => _closing || _companionOpen ? null : _currentMenu,
+        _renderer.AttachAssistanceShortcut(MovementButton, () => _closing ? null : _currentMenu?.Movement,
+            message =>
+            {
+                if (_closing) return;
+                _menuSlot = PlayerMenuSlot.Movement;
+                UpdateMenu(_currentMenu);
+                SetExpanded(true);
+                ShowStatus(message);
+            }, () => { if (!_closing && !_expanded) Finished?.Invoke(); });
+        _renderer.AttachAssistanceShortcut(ExpandedIconButton, () => _closing ? null : _currentMenu?.ForSlot(_menuSlot),
             message => { if (!_closing) ShowStatus(message); });
 
         CollapsedToggle.Click += (_, _) =>
@@ -97,14 +106,16 @@ public sealed partial class DesktopPluginOverlayWindow : Window
             _quickFlyout = null;
             SetExpanded(true);
         };
-        CompanionButton.Click += (_, _) =>
+        CompanionButton.Click += (_, _) => OpenSlot(PlayerMenuSlot.Companion);
+        MovementButton.Click += (_, _) => OpenSlot(PlayerMenuSlot.Movement);
+        void OpenSlot(PlayerMenuSlot slot)
         {
             if (_suppressNextClick) { _suppressNextClick = false; return; }
             _quickFlyout?.Hide();
-            _companionOpen = true;
+            _menuSlot = slot;
             UpdateMenu(_currentMenu);
             SetExpanded(true);
-        };
+        }
         CollapsedQuickButton.Click += async (_, _) =>
         {
             if (_suppressNextClick) { _suppressNextClick = false; return; }
@@ -136,6 +147,7 @@ public sealed partial class DesktopPluginOverlayWindow : Window
         AttachDrag(CollapsedToggle);
         AttachDrag(CollapsedQuickButton);
         AttachDrag(CompanionButton);
+        AttachDrag(MovementButton);
         AttachDrag(ExpandedIconButton);
         AttachDrag(DragHeader);
 
@@ -163,7 +175,8 @@ public sealed partial class DesktopPluginOverlayWindow : Window
     {
         if (_closing) return;
         _currentMenu = menu;
-        if (menu?.Companion is null) _companionOpen = false;
+        if (menu?.ForSlot(_menuSlot) is null) _menuSlot = PlayerMenuSlot.Primary;
+        MovementButton.Visibility = menu?.Movement is null ? Visibility.Collapsed : Visibility.Visible;
         CompanionButton.Visibility = menu?.Companion is null ? Visibility.Collapsed : Visibility.Visible;
         if (menu is null)
         {
@@ -180,11 +193,13 @@ public sealed partial class DesktopPluginOverlayWindow : Window
             if (!_expanded) UpdateWindowSize();
             return;
         }
-        var display = _companionOpen ? menu.Companion! : menu;
+        var display = menu.ForSlot(_menuSlot)!;
         Title = $"{display.Title} Overlay";
         MenuTitle.Text = display.Title;
         const string hint = "click to expand, drag to move";
         DesktopPluginMenuRenderer.SetLauncher(CollapsedToggle, menu, OverlayRoot.Resources, 22, hint);
+        if (menu.Movement is { } movement)
+            DesktopPluginMenuRenderer.SetLauncher(MovementButton, movement, OverlayRoot.Resources, 22, hint);
         if (menu.Companion is { } companion)
             DesktopPluginMenuRenderer.SetLauncher(CompanionButton, companion, OverlayRoot.Resources, 22, hint);
         DesktopPluginMenuRenderer.SetLauncher(ExpandedIconButton, display, OverlayRoot.Resources, 18,
@@ -274,7 +289,7 @@ public sealed partial class DesktopPluginOverlayWindow : Window
         if (!expanded)
         {
             _renderer.CollapseDropdowns();
-            if (_companionOpen) { _companionOpen = false; UpdateMenu(_currentMenu); }
+            if (_menuSlot != PlayerMenuSlot.Primary) { _menuSlot = PlayerMenuSlot.Primary; UpdateMenu(_currentMenu); }
         }
         CollapsedPill.Visibility = expanded ? Visibility.Collapsed : Visibility.Visible;
         ExpandedCard.Visibility = expanded ? Visibility.Visible : Visibility.Collapsed;
@@ -369,6 +384,7 @@ public sealed partial class DesktopPluginOverlayWindow : Window
             CollapsedToggle.ReleasePointerCaptures();
             CollapsedQuickButton.ReleasePointerCaptures();
             CompanionButton.ReleasePointerCaptures();
+            MovementButton.ReleasePointerCaptures();
             ExpandedIconButton.ReleasePointerCaptures();
         }
         int x = cursor.X - state.Offset.X, y = cursor.Y - state.Offset.Y;
@@ -391,7 +407,7 @@ public sealed partial class DesktopPluginOverlayWindow : Window
         double scale = dpi / 96d;
         if (!_expanded)
         {
-            int pw = Math.Max(36, (int)Math.Ceiling(((_hasQuickChoice ? 123d : 48d) + (_currentMenu?.Companion is null ? 0 : 46)) * scale));
+            int pw = Math.Max(36, (int)Math.Ceiling(((_hasQuickChoice ? 123d : 48d) + (_currentMenu?.ExtraLauncherWidth ?? 0)) * scale));
             int ph = Math.Max(36, (int)Math.Ceiling(48d * scale));
             AppWindow.Resize(new SizeInt32(pw, ph));
             return;

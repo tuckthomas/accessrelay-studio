@@ -60,6 +60,8 @@ public sealed record VisionPlayerControl(
     string? SelectedOptionId = null,
     IReadOnlyList<VisionPlayerControlOption>? Options = null);
 
+internal enum PlayerMenuSlot { Primary, Companion, Movement }
+
 public sealed record VisionPlayerMenu(
     string Title,
     string IconGeometry,
@@ -68,10 +70,31 @@ public sealed record VisionPlayerMenu(
 {
     // Studio composes independently installed providers without changing the plugin constructor.
     internal VisionPlayerMenu? Companion { get; init; }
+    internal VisionPlayerMenu? Movement { get; init; }
+    internal string? MovementId { get; init; }
+    internal const string MovementToggle = "studio.movement";
+    internal int ExtraLauncherWidth => (Companion is null ? 0 : 46) + (Movement is null ? 0 : 46);
+    internal VisionPlayerMenu? ForSlot(PlayerMenuSlot slot) => slot switch
+    {
+        PlayerMenuSlot.Companion => Companion,
+        PlayerMenuSlot.Movement => Movement,
+        _ => this
+    };
+
+    internal static VisionPlayerMenu WithMovement(VisionPlayerMenu? primary, VisionPlayerMenu provider, string id, bool enabled)
+    {
+        var movement = provider with
+        {
+            MovementId = id,
+            Controls = [new(MovementToggle, "Enabled", VisionPlayerControlKind.Toggle, BoolValue: enabled)]
+        };
+        return primary is null ? movement : primary with { Movement = movement };
+    }
+
     internal string? AutopilotId { get; init; }
     internal bool Running { get; init; }
     internal VisionPlayerControl? Assistance => Controls.FirstOrDefault(c =>
-        c.Id == "assistance" && c.Kind == VisionPlayerControlKind.Toggle);
+        c.Id == (MovementId is null ? "assistance" : MovementToggle) && c.Kind == VisionPlayerControlKind.Toggle);
     internal bool? Indicator => AutopilotId is null ? Assistance?.BoolValue : Running;
     internal bool? AssistanceTarget => Assistance is { Enabled: true } toggle ? !toggle.BoolValue : null;
 

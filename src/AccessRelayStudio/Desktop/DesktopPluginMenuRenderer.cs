@@ -88,13 +88,13 @@ internal sealed class DesktopPluginMenuRenderer
         launcher.RightTapped += async (_, e) =>
         {
             var menu = read();
-            if (menu?.Assistance is null) return;
+            if (menu?.Assistance is not { } toggle) return;
             e.Handled = true;
             if (_busy || menu.AssistanceTarget is not bool target) return;
             ShowStatus(null);
             try
             {
-                await _applyControl("assistance", JsonSerializer.SerializeToElement(target));
+                await _applyControl(toggle.Id, JsonSerializer.SerializeToElement(target));
                 finished?.Invoke();
             }
             catch (Exception ex) { error(ex.Message); }
@@ -108,7 +108,7 @@ internal sealed class DesktopPluginMenuRenderer
         if (menu.Assistance is { } assistance)
         {
             state = $", {assistance.Label}{state}";
-            if (assistance.Enabled) hint += ", right-click to toggle assistance";
+            if (assistance.Enabled) hint += menu.MovementId is null ? ", right-click to toggle assistance" : ", right-click to toggle movement";
         }
         string label = (expanded ? "Collapse " + menu.Title + " overlay" : menu.Title + " controls") + state;
         AutomationProperties.SetName(button, label);

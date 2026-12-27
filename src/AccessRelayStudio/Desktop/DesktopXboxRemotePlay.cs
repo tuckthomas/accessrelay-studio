@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using AccessRelayStudio.Core;
 using AccessRelayStudio.RemotePlay;
 using Windows.Security.Credentials;
@@ -263,14 +264,20 @@ internal sealed partial class DesktopVisionService
         if (_disposed) return null;
         var runtime = _runtime();
         var active = runtime?.Autopilot.Active?.Owner.Id;
-        var menu = _plugin is IVisionAutopilotPlugin ? null : _plugin?.DescribePlayerMenu(_settings, runtime?.VisionStatus.Armed == true);
+        var menu = _plugin is IVisionAutopilotPlugin or IVisionMovementPlugin ? null : _plugin?.DescribePlayerMenu(_settings, runtime?.VisionStatus.Armed == true);
         if (menu is not null)
             menu = PlayerRecordingControls.Add(PlayerReviewControl.Add(menu, CanReviewLastShot), CanRecordGame && !_gameRecordingStarting && _gameRecorder?.Status is not { IsRecording: false, IsFinished: false },
                 _gameRecorder?.Status.IsRecording == true, _session?.DiagnosticSnapshot?.IsRecording == true);
 
-        var provider = _plugins().FirstOrDefault(p => p is IVisionAutopilotPlugin && (active is null || p.Id == active));
-        return provider?.DescribePlayerMenu(_settings) is { } pilot
-            ? VisionPlayerMenu.WithAutopilot(menu, pilot, provider.Id, active == provider.Id)
+        var plugins = _plugins();
+        var provider = plugins.FirstOrDefault(p => p is IVisionAutopilotPlugin && (active is null || p.Id == active));
+        if (provider?.DescribePlayerMenu(_settings) is { } pilot)
+            menu = VisionPlayerMenu.WithAutopilot(menu, pilot, provider.Id, active == provider.Id);
+
+        var enabled = runtime?.Movement.Current?.Id;
+        var movement = plugins.FirstOrDefault(p => p is IVisionMovementPlugin && (enabled is null || p.Id == enabled));
+        return movement?.DescribePlayerMenu(_settings) is { } controls
+            ? VisionPlayerMenu.WithMovement(menu, controls, movement.Id, enabled == movement.Id)
             : menu;
     }
 
@@ -281,7 +288,20 @@ internal sealed partial class DesktopVisionService
 
         async Task<VisionPlayerMenu?> ApplyAsync()
         {
-            if (controlId is VisionPlayerMenu.ConfirmStart or VisionPlayerMenu.Stop)
+            if (controlId == VisionPlayerMenu.MovementToggle)
+            {
+                var menu = GetPlayerMenu();
+                var movement = menu?.Movement ?? menu;
+                if (movement?.MovementId is not { } id || movement.AssistanceTarget is not bool enabled ||
+                    value.ValueKind is not (JsonValueKind.True or JsonValueKind.False) || value.GetBoolean() != enabled)
+                    return menu;
+                var settings = enabled ? MovementPreferences(id) : default;
+                await InvokeAsync("movementSet", JsonSerializer.SerializeToElement(new
+                {
+                    id, enabled, control = settings?.Text("control"), settings
+                }));
+            }
+            else if (controlId is VisionPlayerMenu.ConfirmStart or VisionPlayerMenu.Stop)
             {
                 var menu = GetPlayerMenu();
                 var pilot = menu?.Companion ?? menu;

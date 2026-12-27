@@ -133,7 +133,7 @@ public sealed partial class DesktopXboxPlayer
         _refresh.Tick += (_, _) => { if (!_closing) RefreshPlayerState(); };
         InitializePluginMenu();
         Guide.LostFocus += (_, _) => RestoreGuideCursor();
-        foreach (var button in new[] { Grip, PluginButton, PluginQuickButton, PluginQuickDropdown, CompanionButton, PluginMenuClose, More, Guide, Dismiss, Sound, Expand, Overlays, PoseOverlays, Settings, Feedback,
+        foreach (var button in new[] { Grip, PluginButton, PluginQuickButton, PluginQuickDropdown, CompanionButton, MovementButton, PluginMenuClose, More, Guide, Dismiss, Sound, Expand, Overlays, PoseOverlays, Settings, Feedback,
             Disconnect, Return, Quieter, Louder, ResolutionPicker, RatePicker, DecoderPicker,
             Advanced, StreamBufferPicker, AudioBufferPicker,
             Choice0, Choice1, Choice2, Choice3, Controller, ConnectController, Minimize, Stop, Draft, Save,
@@ -178,15 +178,15 @@ public sealed partial class DesktopXboxPlayer
 
     private Button[] Buttons() => _disconnected ? [CloseDisconnected, ReconnectPlayer] : _panel switch
     {
-        Panel.Rail => [More, Guide, Grip, PluginButton, PluginQuickButton, PluginQuickDropdown, CompanionButton, ConnectController],
+        Panel.Rail => [More, Guide, Grip, PluginButton, PluginQuickButton, PluginQuickDropdown, CompanionButton, MovementButton, ConnectController],
         Panel.Options => [Dismiss, Sound, Expand, Settings, Feedback, Disconnect],
-        Panel.PluginMenu => [PluginButton, PluginQuickButton, PluginQuickDropdown, CompanionButton, Grip, PluginMenuClose, Overlays, PoseOverlays, .. PluginMenuFocusTargets()],
+        Panel.PluginMenu => [PluginButton, PluginQuickButton, PluginQuickDropdown, CompanionButton, MovementButton, Grip, PluginMenuClose, Overlays, PoseOverlays, .. PluginMenuFocusTargets()],
         Panel.Settings => [Return, Quieter, Louder, ResolutionPicker, RatePicker, DecoderPicker, Advanced, Controller, Minimize, Stop],
         Panel.Advanced => [Return, StreamBufferPicker, AudioBufferPicker],
         Panel.VideoChoices => [Return, .. ChoiceButtons],
         Panel.Feedback => [Return, Draft, Save],
         Panel.PosePrompt => [PoseModalCancel, PoseModalEnable],
-        _ => [Grip, PluginButton, PluginQuickButton, PluginQuickDropdown, CompanionButton]
+        _ => [Grip, PluginButton, PluginQuickButton, PluginQuickDropdown, CompanionButton, MovementButton]
     };
 
     private Button? Selected() => Buttons().FirstOrDefault(b => b.FocusState != FocusState.Unfocused && b.IsEnabled);
@@ -309,7 +309,7 @@ public sealed partial class DesktopXboxPlayer
     {
         if (_closing || _disconnected) return;
         RestoreGuideCursor();
-        if (next == Panel.Grip || automatic) _companionOpen = false;
+        if (next == Panel.Grip || automatic) _menuSlot = PlayerMenuSlot.Primary;
         _panel = next;
         _automaticMenu = automatic;
         _navigation?.SetView(_focused, next != Panel.Grip && !automatic);
@@ -364,12 +364,13 @@ public sealed partial class DesktopXboxPlayer
         try
         {
             if (button == Grip) ShowPanel(_panel == Panel.Grip ? Panel.Rail : Panel.Grip, keyboard);
-            else if (button == PluginButton || button == CompanionButton)
+            else if (button == PluginButton || button == CompanionButton || button == MovementButton)
             {
                 if (_suppressPluginClick) { _suppressPluginClick = false; return; }
-                bool companion = button == CompanionButton;
-                bool close = _panel == Panel.PluginMenu && _companionOpen == companion;
-                _companionOpen = companion;
+                var slot = button == CompanionButton ? PlayerMenuSlot.Companion :
+                    button == MovementButton ? PlayerMenuSlot.Movement : PlayerMenuSlot.Primary;
+                bool close = _panel == Panel.PluginMenu && _menuSlot == slot;
+                _menuSlot = slot;
                 ShowPanel(close ? Panel.Grip : Panel.PluginMenu, keyboard, button);
             }
             else if (button == PluginQuickButton)

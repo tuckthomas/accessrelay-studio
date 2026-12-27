@@ -281,6 +281,8 @@
                         </local:PlayerOverlayButton>
                         <local:PlayerOverlayButton x:Name="CompanionButton" Width="46" Style="{StaticResource ControlButton}"
                                 Visibility="Collapsed" BorderThickness="1,0,0,0" BorderBrush="{ThemeResource OptionBrush}"/>
+                        <local:PlayerOverlayButton x:Name="MovementButton" Width="46" Style="{StaticResource ControlButton}"
+                                Visibility="Collapsed" BorderThickness="1,0,0,0" BorderBrush="{ThemeResource OptionBrush}"/>
                     </StackPanel>
                 </Border>
                 <Border x:Name="PluginDockTarget" MinWidth="42" Height="40" Margin="2,0,2,0" Padding="8,0" CornerRadius="7"

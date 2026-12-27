@@ -195,9 +195,33 @@ internal sealed partial class DesktopVisionService : IDesktopModule
         _session?.SetPreviewEnabled(PresentPreview);
     }
 
+    // Only configuration survives a restart. Enabling movement always requires an explicit command.
+    private JsonElement? MovementPreferences(string id)
+    {
+        var path = PreferenceFile($"movement-{id}.json");
+        if (File.Exists(path)) return JsonSerializer.Deserialize<JsonElement>(File.ReadAllText(path));
+        return _plugins().FirstOrDefault(p => p.Id == id && p is IVisionMovementPlugin)?.EnablePlayerAssistance(_settings)
+            ?? throw new InvalidOperationException("Set up the activation control in the movement add-on first.");
+    }
+
     public async Task<object?> InvokeAsync(string action, JsonElement args)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
+        if (action == "movementConfigure")
+        {
+            var id = args.Text("id");
+            if (_plugins().FirstOrDefault(p => p.Id == id) is not IVisionMovementPlugin provider)
+                throw new InvalidOperationException("Choose an installed movement add-on.");
+            var settings = args.GetProperty("settings");
+            if (!Enum.TryParse<ControlId>(settings.Text("control"), out var control) || !Enum.IsDefined(control))
+                throw new InvalidOperationException("Choose an activation control.");
+            _ = provider.CreateMovementTracker(settings);
+            var path = PreferenceFile($"movement-{id}.json");
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllText(path + ".tmp", settings.GetRawText());
+            File.Move(path + ".tmp", path, overwrite: true);
+            return null;
+        }
         if (action == "movementSet")
         {
             var rt = _runtime();
