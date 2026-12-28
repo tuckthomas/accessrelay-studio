@@ -317,6 +317,8 @@ public sealed record VisionActionReceipt(long Id, long SessionGeneration, long S
     public long? ForecastTargetTimestamp { get; init; }
     public double StreamDelayAdjustmentMs { get; init; }
     public bool StreamDelayChanging { get; init; }
+    // The round trip this action's saved timing belongs to. The adjustment above already includes any lasting change from it.
+    public StreamPing? TimingPing { get; init; }
     public double CorrectionMs { get; init; }
     public double TempoCorrectionMs { get; init; }
     public double AppliedTimingJitterMs { get; init; }

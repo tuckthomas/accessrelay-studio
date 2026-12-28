@@ -104,6 +104,24 @@ public sealed record VisionSettings
         saved[key] = value;
         return this with { FeedbackTimingCorrections = saved };
     }
+    // The stream's round trip when each action's timing was first used. A later lasting change
+    // shifts the action from this level, so it must never be replaced by a newer ping.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Dictionary<string, StreamPing>? FeedbackTimingPings { get; init; }
+    public StreamPing? TimingPing(string? key) =>
+        !string.IsNullOrEmpty(key) && FeedbackTimingPings is { } saved && saved.TryGetValue(key, out var ping) ? ping : null;
+    // Only a verified action on a settled connection can fix the level its timing belongs to.
+    internal VisionSettings RememberTimingPing(string? key, VisionActionReceipt receipt) =>
+        receipt is { Outcome: VisionActionOutcome.Completed, EligibleForFeedback: true, StreamDelayChanging: false,
+            StreamTelemetry.CanAdapt: true, TimingPing: { } ping } && key == receipt.ConfigurationKey ? WithTimingPing(key, ping) : this;
+    public VisionSettings WithTimingPing(string? key, StreamPing ping)
+    {
+        ping.Validate();
+        if (string.IsNullOrEmpty(key) || TimingPing(key)?.Source == ping.Source) return this;
+        var saved = FeedbackTimingPings is { } prior ? new Dictionary<string, StreamPing>(prior) : [];
+        saved[key] = ping;
+        return this with { FeedbackTimingPings = saved };
+    }
     public double MaximumLatenessMs { get; init; } = 5;
     public double MaximumShotDurationMs { get; init; } = 5000;
 
@@ -143,6 +161,9 @@ public sealed record VisionSettings
         if (FeedbackTimingCorrections?.Any(p => p.Key.Length is 0 or > 128 || p.Key.Any(char.IsControl)
             || !ValidFeedbackCorrection(p.Value)) == true)
             throw new InvalidDataException("The saved feedback timing corrections are invalid.");
+        if (FeedbackTimingPings?.Any(p => p.Key.Length is 0 or > 128 || p.Key.Any(char.IsControl) || p.Value is null) == true)
+            throw new InvalidDataException("The saved stream pings are invalid.");
+        foreach (var ping in FeedbackTimingPings?.Values ?? Enumerable.Empty<StreamPing>()) ping.Validate();
         // Opaque legacy plugin history is retained for profile round trips.
         if (PracticeTimingCorrections?.Any(p => p.Key.Length is 0 or > 128 || p.Key.Any(char.IsControl)
             || !double.IsFinite(p.Value) || Math.Abs(p.Value) > 1000) == true)

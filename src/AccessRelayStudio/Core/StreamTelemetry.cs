@@ -51,7 +51,7 @@ internal static class StreamTelemetryParser
 }
 
 /// <summary>Bounded per-session history. Runtime owns serialization. Telemetry gates learning;
-/// RTT is never silently substituted for video/input delay or added to a calibrated offset.</summary>
+/// RTT is never substituted for video/input delay. PingTracker applies only a lasting change from the usual level.</summary>
 internal sealed class StreamTelemetryWindow(long frequency)
 {
     private sealed record Sample(long Timestamp, double? Rtt, string? RttSource, double? Jitter, double? Decode, double? Fps,
@@ -75,7 +75,7 @@ internal sealed class StreamTelemetryWindow(long frequency)
         if (_readings.Count > 64) _readings.RemoveAt(0);
     }
 
-    internal StreamTelemetryAssessment Assess(long from, long now, double budgetMs, bool enabled)
+    internal StreamTelemetryAssessment Assess(long from, long now, double budgetMs, bool enabled, StreamPing? settledPing = null)
     {
         if (!enabled) return new("disabled", "Stream statistics monitoring is off.", true, 0, null, 0);
         var history = _readings.Where(r => r.Timestamp <= now).ToArray();
@@ -99,9 +99,15 @@ internal sealed class StreamTelemetryWindow(long frequency)
         double? decode = Median(baseline.Select(r => r.Decode)), nominalFps = Median(baseline.Select(r => r.Fps));
         var rttBaseline = history.Where(r => r.Rtt.HasValue && r.RttSource is not null).TakeLast(20)
             .GroupBy(r => r.RttSource!).ToDictionary(g => g.Key, g => Median(g.Select(r => r.Rtt))!.Value);
+        // A settled new ping is compensated, so it stops counting as variation before the median catches up.
+        double RttVariation(Sample r)
+        {
+            if (r.Rtt is not double rtt || r.RttSource is not string source || !rttBaseline.TryGetValue(source, out double median)) return 0;
+            double variation = Math.Abs(rtt - median);
+            return settledPing?.Source == source ? Math.Min(variation, Math.Abs(rtt - settledPing.Ms)) : variation;
+        }
         double Variation(Sample r) => r.Jitter.GetValueOrDefault() +
-            (r.Decode.HasValue && decode.HasValue ? Math.Abs(r.Decode.Value - decode.Value) : 0) +
-            (r.Rtt is double rtt && r.RttSource is string source && rttBaseline.TryGetValue(source, out double median) ? Math.Abs(rtt - median) : 0);
+            (r.Decode.HasValue && decode.HasValue ? Math.Abs(r.Decode.Value - decode.Value) : 0) + RttVariation(r);
         // Native decoder timing includes buffered frames. Steady one-frame latency at 60 Hz
         // is about 17 ms even when the next frame arrives on time. Variation above still counts.
         double DecodeLimit(Sample r) => r.Direct is not null && nominalFps is > 0

@@ -17,6 +17,7 @@ internal static class InputSchedulingVerification
         VideoGapTiming();
         DecoderDelay();
         StreamDelay();
+        LastingPing();
         CurvesAndVariation();
         Console.WriteLine("SUCCESS input scheduling, actual handoffs, cancellations and stream health.");
     }
@@ -248,6 +249,122 @@ internal static class InputSchedulingVerification
         long baseline = Scheduled(false, 3);
         Check(Scheduled(true, 3) == baseline - 3 && Scheduled(true, -3) == baseline + 3,
             "Adaptive stream correction had the wrong sign or was applied more than once.");
+    }
+
+    // One round trip covers the video coming in and the input going out, so a lasting change
+    // moves the release by the same amount. The usual level belongs to each saved timing.
+    private static void LastingPing()
+    {
+        static DirectStreamMetrics Reading(int second, double? ping, string source = "ICE") =>
+            new(second * 1000L, ping, source, .1, 3, 60, 0, 5, 0, null, 2560, 1440) { Path = new(60, 10, 5, 2, 3, 100, 1) };
+
+        var tracker = new PingTracker(1000);
+        int now = 0;
+        void Feed(double? ping, int count = 1, string source = "ICE") { while (count-- > 0) tracker.Observe(Reading(++now, ping, source)); }
+        Feed(8, 4);
+        Check(tracker.Settled is null, "Four samples settled the usual ping.");
+        Feed(9);
+        Check(tracker.Settled == new StreamPing("ICE", 8) && !tracker.Changing(null), "A steady ping did not settle.");
+        foreach (double ping in new[] { 10d, 7, 9, 8, 10, 7, 6, 9 }) Feed(ping);
+        Check(tracker.Settled!.Ms == 8 && !tracker.Changing(null), "Ordinary ping variation moved the settled level.");
+        Feed(70);
+        Check(tracker.Settled!.Ms == 8 && tracker.Changing(null), "One ping spike moved the level or still allowed learning.");
+        Feed(8);
+        Check(tracker.Settled!.Ms == 8 && !tracker.Changing(null), "Learning did not resume after one ping spike.");
+        Feed(38, 4);
+        Check(tracker.Settled!.Ms == 8 && tracker.Changing(null), "A new ping was accepted before it settled.");
+        Feed(38);
+        Check(tracker.Settled!.Ms == 38 && !tracker.Changing(null), "A lasting ping change did not settle after five matching samples.");
+        Feed(8, 5);
+        Check(tracker.Settled!.Ms == 8, "The usual ping was not recognized again.");
+        Feed(null, 3);
+        Check(tracker.Settled!.Ms == 8 && !tracker.Changing(null), "Missing ping samples cleared the settled level.");
+        Feed(4, 1, "ICMP");
+        Check(tracker.Settled is null, "Two kinds of ping measurement were compared.");
+        // A connection that never repeats itself still has a middle.
+        double[] noise = [0, 9, -7, 4, -9, 7, -3, 8, -8, 2];
+        for (int i = 0; i < 30; i++) Feed(60 + noise[i % 10], 1, "Wi-Fi");
+        Check(tracker.Settled is { Ms: > 55 and < 65 }, $"A noisy connection never settled: {tracker.Settled}.");
+        now += 60;
+        Feed(200, 1, "Wi-Fi");
+        Check(tracker.Settled is null, "A reconnection kept the old ping.");
+
+        var action = new VisionControllerAction { Kind = VisionActionKind.RightStickStroke, TriggerPaddle = PaddleButtons.LargeRight,
+            StrokeDurationMs = 56, AnchorFraction = .85, AdaptStreamDelay = true, ConfigurationKey = "mode" };
+        var settings = VisionSettings.Default with { EstimatedVideoDelayMs = 60, EstimatedInputDelayMs = 15, MaximumUncertaintyMs = 12 };
+
+        // Takes one shot after the given pings and returns its deadline relative to the press.
+        static (long Due, VisionActionReceipt? Receipt, double Lead) Shot(ControllerOutputArbiter a, ref int second, params double[] pings)
+        {
+            foreach (double ping in pings) a.ObserveStreamTelemetry(Reading(++second, ping));
+            long press = second * 1000L + 50;
+            Poll(a, press);
+            double lead = a.MinimumStrokeLeadMs;
+            if (!a.Submit(Prediction(a, (int)press, press + 2, 240), press + 2)) return (0, null, lead);
+            long due = a.DeadlineTimestamp!.Value - press;
+            for (long t = press + 4; t < press + 600; t += 2)
+            {
+                Poll(a, t);
+                if ((t - press) % 16 == 0 && t < press + 242 && a.LastAttempt?.ShotToken != a.Status.ShotToken)
+                    a.Submit(Prediction(a, (int)t, t, press + 242 - t), t);
+            }
+            for (long t = press + 600; t < press + 700; t += 10) Poll(a, t, false);
+            return (due, a.LastAttempt, lead);
+        }
+        static ControllerOutputArbiter Start(VisionSettings settings, VisionControllerAction action)
+        {
+            var a = new ControllerOutputArbiter(1000);
+            a.Configure(settings, action);
+            a.BeginSession(); Poll(a, 10, false); Check(a.SetArmed(true), "Arming failed.");
+            return a;
+        }
+
+        int time = 0;
+        var arbiter = Start(settings, action);
+        var usual = Shot(arbiter, ref time, 8, 8, 9, 8, 8, 8);
+        Check(usual.Receipt is { Outcome: VisionActionOutcome.Completed, StreamDelayAdjustmentMs: 0, StreamDelayChanging: false } &&
+            usual.Receipt.TimingPing == new StreamPing("ICE", 8), $"The first settled ping was not taken as usual: {usual.Receipt}.");
+        var moving = Shot(arbiter, ref time, 16, 16);
+        Check(moving.Receipt is { StreamDelayAdjustmentMs: 0, StreamDelayChanging: true }, $"Timing could be tuned while the ping was changing: {moving.Receipt?.StreamDelayChanging}, {moving.Receipt?.StreamTelemetry?.Message}.");
+        var raised = Shot(arbiter, ref time, 38, 38, 38, 38, 38, 38);
+        Check(raised.Due == usual.Due - 30 && raised.Lead == usual.Lead + 30, $"30 ms more ping moved the release by {raised.Due - usual.Due} ms.");
+        Check(raised.Receipt is { StreamDelayAdjustmentMs: 30, StreamDelayChanging: false, StreamTelemetry.CanAdapt: true } &&
+            raised.Receipt.TimingPing!.Ms == 8, $"Learning did not resume at the new ping: {raised.Receipt?.StreamTelemetry}.");
+        var back = Shot(arbiter, ref time, 8, 8, 8, 8, 8, 8);
+        Check(back.Due == usual.Due && back.Receipt?.StreamDelayAdjustmentMs == 0, "The usual ping did not restore the usual release.");
+
+        // The saved level still applies after a restart, only to its own action and measurement.
+        Check(ReferenceEquals(settings.RememberTimingPing("mode", moving.Receipt!), settings) &&
+            ReferenceEquals(settings.RememberTimingPing("other mode", usual.Receipt!), settings) &&
+            ReferenceEquals(settings.RememberTimingPing("mode", usual.Receipt! with { EligibleForFeedback = false }), settings),
+            "An unsettled, unverified or unrelated shot fixed the usual ping.");
+        var saved = System.Text.Json.JsonSerializer.Deserialize<VisionSettings>(
+            System.Text.Json.JsonSerializer.Serialize(settings.RememberTimingPing("mode", usual.Receipt!)))!;
+        saved.Validate();
+        Check(saved.TimingPing("mode") == new StreamPing("ICE", 8) && ReferenceEquals(saved.RememberTimingPing("mode", raised.Receipt!), saved),
+            "The usual ping was not saved once with its timing.");
+        time = 0;
+        var restarted = Shot(Start(saved, action), ref time, 38, 38, 38, 38, 38, 38);
+        Check(restarted.Due == usual.Due - 30, "The saved usual ping was not used after a restart.");
+        time = 0;
+        Check(Shot(Start(saved, action), ref time, 16, 16, 16).Receipt is { StreamDelayChanging: true }, "A new session could tune before its ping settled.");
+        time = 0;
+        Check(Shot(Start(saved, action with { ConfigurationKey = "other mode" }), ref time, 38, 38, 38, 38, 38, 38) is var other &&
+            other.Due == usual.Due && other.Receipt?.TimingPing?.Ms == 38, "Another mode used this mode's usual ping.");
+        time = 0;
+        Check(Shot(Start(saved, action with { AdaptStreamDelay = false }), ref time, 38, 38, 38, 38, 38, 38).Due == usual.Due,
+            "Ping moved an action that does not follow stream delay.");
+        time = 0;
+        Check(Shot(Start(saved.WithTimingPing("mode", new("ICMP", 2)), action), ref time, 38, 38, 38, 38, 38, 38).Due == usual.Due,
+            "Two kinds of ping measurement were compared.");
+        Check(ReferenceEquals(saved.WithTimingPing("mode", new("ICE", 40)), saved), "A later ping replaced the level this timing was learned at.");
+        foreach (var bad in new[] { new StreamPing("ICE", double.NaN), new StreamPing("ICE", -1), new StreamPing("", 5) })
+            Check(Throws(() => settings.WithTimingPing("mode", bad)), $"An invalid ping was saved: {bad}.");
+    }
+    private static bool Throws(Action action)
+    {
+        try { action(); return false; }
+        catch (InvalidDataException) { return true; }
     }
 
     private static ControllerOutputArbiter Paddle(double maxDuration = 5000, int press = 100)

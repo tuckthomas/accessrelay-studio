@@ -139,6 +139,7 @@ internal sealed class ControllerOutputArbiter
         _unitRandom = unitRandom;
         _telemetry = new(timestampFrequency);
         _delay = new(timestampFrequency);
+        _ping = new(timestampFrequency);
     }
 
     private bool UseHumanTransitions => _action.Kind == VisionActionKind.RightStickStroke
@@ -503,6 +504,9 @@ internal sealed class ControllerOutputArbiter
     };
 
     private StreamDelayTracker _delay;
+    private readonly PingTracker _ping;
+    // This action's usual round trip, taken from the first settled level until one is saved with its timing.
+    private StreamPing? _usualPing, _shotUsualPing;
     private double _recoveredVideoMs, _shotRecoveryMs, _shotDelayMs, _streamFps;
     private bool _shotDelayChanging;
     private long? _forecastTarget;
@@ -519,7 +523,11 @@ internal sealed class ControllerOutputArbiter
         if (_settings.StreamTelemetry.Enabled)
         {
             _telemetry.Add(reading);
-            if (_action.AdaptStreamDelay) _delay.Observe(reading, _recoveredVideoMs);
+            if (_action.AdaptStreamDelay)
+            {
+                _delay.Observe(reading, _recoveredVideoMs);
+                _ping.Observe(reading);
+            }
         }
     }
     public void ObserveStreamTelemetry(StreamTelemetryReading reading)
@@ -528,7 +536,7 @@ internal sealed class ControllerOutputArbiter
         _telemetry.Add(reading);
     }
     public StreamTelemetryAssessment StreamTelemetry(long now) => _telemetry.Assess(_shotStarted > 0 ? _shotStarted : now, now,
-        _settings.MaximumUncertaintyMs, _settings.StreamTelemetry.Enabled);
+        _settings.MaximumUncertaintyMs, _settings.StreamTelemetry.Enabled, _action.AdaptStreamDelay ? _ping.Settled : null);
     public VisionSettings Settings => _settings;
     private double EffectiveStrokeDurationMs => Math.Clamp((_shotBaseStrokeMs ?? _action.StrokeDurationMs) + _settings.TempoCorrectionMs + _shotTempoJitterMs, 8, 500);
     private bool TriggerAllowsOutput => _held || _action.ContinueAfterTriggerRelease;
@@ -600,7 +608,25 @@ internal sealed class ControllerOutputArbiter
         _sessionDrift = 0;
         ResetShotVariation();
         _delay = new(_frequency);
+        _usualPing = null;
         _telemetry.Reset();
+    }
+
+    // The local stages measured above and the network round trip never overlap, so their changes add up.
+    private void FollowPing()
+    {
+        _shotUsualPing = null;
+        if (!_action.AdaptStreamDelay || !_settings.StreamTelemetry.Enabled) return;
+        var settled = _ping.Settled;
+        var usual = _settings.TimingPing(_action.ConfigurationKey);
+        if (settled is not null && usual?.Source != settled.Source)
+        {
+            if (_usualPing?.Source != settled.Source) _usualPing = settled;
+            usual = _usualPing;
+        }
+        _shotUsualPing = usual;
+        _shotDelayMs += _ping.ShiftFrom(usual);
+        _shotDelayChanging |= _ping.Changing(usual);
     }
 
     public bool TryAdjustTiming(Func<VisionSettings, VisionSettings> update, VisionControllerAction? action = null)
@@ -880,6 +906,7 @@ internal sealed class ControllerOutputArbiter
             _shot = ++_nextShot;
             _shotRecoveryMs = _recoveredVideoMs;
             (_shotDelayMs, _shotDelayChanging) = _action.AdaptStreamDelay && _settings.StreamTelemetry.Enabled ? _delay.At(now) : default;
+            FollowPing();
             _forecastTarget = null;
             _gapStroke = _usingBackup = false;
             _forecastLimit = null;
@@ -1089,7 +1116,7 @@ internal sealed class ControllerOutputArbiter
         _releases++;
         LastAction = LastAttempt = WithVariation(new(++_receiptId, _generation, _shot, now, deadline, now, 0, 0, _action.ConfigurationKey, _runId));
         LastAction = LastAttempt = LastAction with { TriggerSample = _press.Timestamp == _shotStarted ? _press : null, CorrectionMs = _settings.CorrectionMs, TempoCorrectionMs = _settings.TempoCorrectionMs, StreamTelemetry = StreamTelemetry(now),
-            DecoderRecoveryMs = _shotRecoveryMs, StreamDelayAdjustmentMs = _shotDelayMs, StreamDelayChanging = _shotDelayChanging };
+            DecoderRecoveryMs = _shotRecoveryMs, StreamDelayAdjustmentMs = _shotDelayMs, StreamDelayChanging = _shotDelayChanging, TimingPing = _shotUsualPing };
         _shot = _shotStarted = 0;
         ResetShotVariation();
         _message = _needsPhysicalRelease ? "Released. Let go of the button before the next attempt." : ArmedMessage;
@@ -1126,7 +1153,7 @@ internal sealed class ControllerOutputArbiter
             _action.AnchorFraction, _action.ConfigurationKey, _runId)
         { TriggerSample = _press.Timestamp == _shotStarted ? _press : null, CorrectionMs = _settings.CorrectionMs, TempoCorrectionMs = _settings.TempoCorrectionMs, Outcome = VisionActionOutcome.Cancelled, CancellationReason = message,
             ActualStartedTimestamp = _actualStrokeStart, ActualAnchorTimestamp = _actualAnchor, StreamTelemetry = StreamTelemetry(now),
-            DecoderRecoveryMs = _shotRecoveryMs, StreamDelayAdjustmentMs = _shotDelayMs, StreamDelayChanging = _shotDelayChanging });
+            DecoderRecoveryMs = _shotRecoveryMs, StreamDelayAdjustmentMs = _shotDelayMs, StreamDelayChanging = _shotDelayChanging, TimingPing = _shotUsualPing });
     }
 
     private void CancelAttempt(string message, long now)
@@ -1184,7 +1211,7 @@ internal sealed class ControllerOutputArbiter
             LastAction = LastAttempt = WithVariation(new(++_receiptId, _generation, _shot, _strokeStart, _strokeAnchor, now,
                 strokeDurationMs, _action.AnchorFraction, _action.ConfigurationKey, _runId)
             { TriggerSample = _press.Timestamp == _shotStarted ? _press : null, CorrectionMs = _settings.CorrectionMs, TempoCorrectionMs = _settings.TempoCorrectionMs, StreamTelemetry = StreamTelemetry(now), ActualStartedTimestamp = _actualStrokeStart, ActualAnchorTimestamp = _actualAnchor,
-                DecoderRecoveryMs = _shotRecoveryMs, StreamDelayAdjustmentMs = _shotDelayMs, StreamDelayChanging = _shotDelayChanging,
+                DecoderRecoveryMs = _shotRecoveryMs, StreamDelayAdjustmentMs = _shotDelayMs, StreamDelayChanging = _shotDelayChanging, TimingPing = _shotUsualPing,
                 ForecastTargetTimestamp = _usingBackup ? null : _forecastTarget,
                 AnchorLatenessMs = _actualAnchor > 0 ? Milliseconds((double)_actualAnchor - _strokeAnchor) : null,
                 UsedCaptureGapTiming = _gapStroke, UsedTimingBackup = _usingBackup,

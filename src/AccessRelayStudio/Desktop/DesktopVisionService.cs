@@ -1816,6 +1816,7 @@ internal sealed partial class DesktopVisionService : IDesktopModule
             var beforeTempo = EffectiveTempoCorrection();
             // This shot may already have moved the timing. A review starts from the value now in use.
             if (review) receipt = receipt with { CorrectionMs = before, TempoCorrectionMs = beforeTempo };
+            else if (current && result is not null && disposition is null) SaveTimingPing(receipt);
             var context = new FeedbackContext(receipt, result, captured, processingMs, disposition,
                 _settings with { TempoCorrectionMs = beforeTempo },
                 before, current, runtime?.VisionAction.HasAssignedTrigger == true, _profile?.Id, _profile?.Name);
@@ -1896,6 +1897,20 @@ internal sealed partial class DesktopVisionService : IDesktopModule
             if (review) ShowReview(message);
             else if (plan.Notify?.Invoke(applied, message) is { Length: > 0 } notice) ShowResult(notice);
         }
+    }
+
+    // Without a saved copy the arbiter keeps this level for the session, and the next result tries again.
+    private void SaveTimingPing(VisionActionReceipt receipt)
+    {
+        var updated = _settings.RememberTimingPing(_feedbackActionKey, receipt);
+        if (ReferenceEquals(updated, _settings)) return;
+        try
+        {
+            _settingsStore.Save(_settingsProfile, updated);
+            _settings = updated;
+            _version++;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
     }
 
     // Called by the feedback reader after any result still being read, so the
