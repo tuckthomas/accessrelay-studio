@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { ThemePicture, UseThemeButton } from '../components/ThemePicture';
-import { getGameMeta } from '../games';
+import { gameCardTitle, gameGroupTitle, getGameMeta, type GameCardDescriptor } from '../games';
 import { GameCover } from '../components/GameCover';
 import type { InstalledTheme } from '../theme';
 import { Badge, Button, ConfirmDialog, DeleteIcon, EmptyState, Icon, Modal, MarketplaceCard, MarketplaceDetails, Notice, SectionHeader } from '../ui';
@@ -13,6 +13,7 @@ type MarketplaceEntry = {
   version: string;
   kind: 'script' | 'plugin' | 'controller-profile' | 'training-plugin' | 'theme';
   gameId?: string;
+  gameName?: string;
   installed: boolean;
   installedVersion?: string | null;
   updateAvailable?: boolean;
@@ -41,9 +42,9 @@ export function PluginsPage({
   themes?: InstalledTheme[];
   marketplace?: { entries?: MarketplaceEntry[] };
   installedPlugins?: { id: string; name?: string }[];
-  gameDescriptors?: { id: string; packageId?: string; version?: string; coverUrl?: string | null }[];
+  gameDescriptors?: GameCardDescriptor[];
   workspaceDescriptors?: { id: string; packageId: string; name: string; version: string; sidebarPage: { id: string; label: string; icon: string } }[];
-  controllerPacks?: { key: string; manifest?: { id?: string; name?: string; version?: string; description?: string; gameId?: string; controllerTrainer?: unknown } }[];
+  controllerPacks?: { key: string; manifest?: { id?: string; name?: string; version?: string; description?: string; gameId?: string; gameName?: string; controllerTrainer?: unknown } }[];
   runningPluginId?: string;
   openGameAddon?: (addon: { gameId: string; pluginId: string; title: string }) => Promise<any>;
   openWorkspace?: (sidebarPageId: string) => void;
@@ -63,6 +64,7 @@ export function PluginsPage({
     installedEntries.push({
       id: descriptor.packageId,
       gameId: plugin.id,
+      gameName: descriptor.gameName,
       trainingPluginId: plugin.id,
       name: plugin.name || getGameMeta(plugin.id).title,
       kind: 'training-plugin',
@@ -81,6 +83,7 @@ export function PluginsPage({
     installedEntries.push({
       id: descriptor?.packageId || plugin.id,
       gameId: plugin.id,
+      gameName: descriptor?.gameName,
       trainingPluginId: plugin.id,
       name: plugin.name || getGameMeta(plugin.id).title,
       kind: 'training-plugin',
@@ -189,6 +192,7 @@ export function PluginsPage({
               const meta = getGameMeta(group.gameId, installedPlugins.find(plugin => plugin.id === group.gameId)?.name
                 || group.entries.find(entry => entry.id === group.gameId)?.name);
               const descriptor = gameDescriptors.find(d => d.id === group.gameId || d.packageId === primaryEntry?.id);
+              const title = gameGroupTitle(group.entries, meta.title, descriptor?.gameName);
               const coverUrl = group.entries.find(e => e.coverUrl)?.coverUrl || descriptor?.coverUrl || null;
               const interactivePluginId = resolvePluginId(group.entries, group.gameId);
               const hasUpdate = group.entries.some(e => e.updateAvailable);
@@ -197,19 +201,19 @@ export function PluginsPage({
               const canOpen = !!interactivePluginId && !!openGameAddon;
               const actions = <>
                 {canOpen && <Button variant="primary" disabled={!!busy} busy={busy === `open:${group.gameId}`}
-                  aria-label={`Open ${meta.title}`}
+                  aria-label={`Open ${title}`}
                   onClick={() => void launchGame(group.gameId, interactivePluginId!, meta.title)}>
                   <Icon name="play" size={17} />Open</Button>}
               </>;
-              return <MarketplaceCard key={group.gameId} title={meta.title}
-                corner={uninstallIcon(meta.title, group.entries.map(removal))}
+              return <MarketplaceCard key={group.gameId} title={title}
+                corner={uninstallIcon(title, group.entries.map(removal))}
                 badge={isRunning ? <Badge tone="mint">Running</Badge> : hasUpdate ? <Badge tone="warning">Update available</Badge> : undefined}
-                cover={<GameCover title={meta.title} imageUrl={coverUrl} />}
+                cover={<GameCover title={title} imageUrl={coverUrl} />}
                 actions={canOpen ? actions : undefined}>
                 {group.entries.map(entry => {
                   const versionText = entry.installedVersion || entry.version;
                   return <MarketplaceDetails key={entry.id + entry.version} description={entry.description}
-                    title={!single || entry.name !== meta.title ? entry.name : undefined}
+                    title={!single || !title.includes(entry.name) ? entry.name : undefined}
                     meta={[!entry.localOnly && entry.author, versionText && `v${versionText}`].filter(Boolean).join(' · ')} />;
                 })}
               </MarketplaceCard>;
@@ -237,7 +241,7 @@ export function PluginsPage({
                       : entry.updateAvailable && <Button variant="primary" onClick={openMarketplace}><Icon name="download" size={17} />Update in Marketplace</Button>} />;
               })}
               {standalonePacks.map(pack => (
-                <MarketplaceCard key={pack.key} title={pack.manifest?.name || pack.manifest?.id || 'Controller pack'} icon="gamepad"
+                <MarketplaceCard key={pack.key} title={gameCardTitle(pack.manifest?.name || pack.manifest?.id || 'Controller pack', pack.manifest?.gameName)} icon="gamepad"
                   corner={pack.manifest?.id && uninstallIcon(pack.manifest.name || pack.manifest.id, [
                     { id: pack.manifest.id, name: pack.manifest.name || pack.manifest.id, version: pack.manifest.version },
                   ])}

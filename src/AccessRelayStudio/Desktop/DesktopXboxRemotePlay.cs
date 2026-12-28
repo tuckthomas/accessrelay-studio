@@ -295,7 +295,17 @@ internal sealed partial class DesktopVisionService
 
         async Task<VisionPlayerMenu?> ApplyAsync()
         {
-            if (controlId == VisionPlayerMenu.MovementToggle)
+            if (controlId.StartsWith(VisionPlayerMenu.GuidePrefix, StringComparison.Ordinal))
+            {
+                var menu = GetPlayerMenu();
+                var pilot = menu?.Companion ?? menu;
+                if (pilot?.AutopilotId is not { } id || value.ValueKind is not (JsonValueKind.True or JsonValueKind.False) ||
+                    !pilot.Controls.Any(c => c.Enabled && c.Id == controlId && c.Kind == VisionPlayerControlKind.Toggle))
+                    return menu;
+                var settings = new Dictionary<string, bool> { [controlId[VisionPlayerMenu.GuidePrefix.Length..]] = value.GetBoolean() };
+                await InvokeAsync("autopilotConfigure", JsonSerializer.SerializeToElement(new { id, settings }));
+            }
+            else if (controlId == VisionPlayerMenu.MovementToggle)
             {
                 var menu = GetPlayerMenu();
                 var movement = menu?.Movement ?? menu;
@@ -352,6 +362,7 @@ internal sealed partial class DesktopVisionService
                     NotificationAppearance = Notifications?.Overlay ?? NotificationOverlay.Default,
                     Narration = PlayerNarration,
                     ReadRegions = GetDetectionRegions,
+                    ReadGuides = () => _session?.Guides,
                     ReadPoseStatus = GetPoseOverlayStatus,
                     EnablePluginPose = EnablePluginPoseAsync,
                     ReadPoseData = GetPoseOverlayData,

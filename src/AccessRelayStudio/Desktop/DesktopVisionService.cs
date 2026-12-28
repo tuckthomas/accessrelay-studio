@@ -159,6 +159,8 @@ internal sealed partial class DesktopVisionService : IDesktopModule
             stopping = _session?.IsStopping == true, output = _runtime()?.VisionStatus,
             movement = _runtime()?.MovementStatus,
             autopilot = _runtime()?.Autopilot.Snapshot,
+            guideControls = _session?.GuideProvider?.GuideControls,
+            guides = _session?.Guides,
             controllerConnection = new { connected = ControllerReady,
                 inputConnected = _runtime()?.Latest?.Input.IsConnected == true,
                 message = _runtime()?.Latest?.OutputStatus ?? "Controller output is off." },
@@ -269,6 +271,7 @@ internal sealed partial class DesktopVisionService : IDesktopModule
                 throw new InvalidOperationException("Choose an installed autopilot add-on.");
             var settings = args.GetProperty("settings").Clone();
             var updated = provider.UpdateAutopilotSettings(settings);
+            if (_session != null && provider is IVisionGuideProvider guides) _session.GuideProvider = guides;
             return new { state = updated, live = _runtime()?.Autopilot.Snapshot };
         }
         if (action == "autopilotResetProgress")
@@ -1235,6 +1238,7 @@ internal sealed partial class DesktopVisionService : IDesktopModule
         var poseRoot = _installedPlugins is not null && _plugin is { } activePlugin ? _installedPlugins.ModelDirectory(activePlugin.Id) : null;
         bool poseEnabled = poseProfile?.IsPoseDetectionEnabled(_settings) ?? false;
         _session ??= new VisionSession(runtime); _session.SetPreviewEnabled(PresentPreview);
+        _session.GuideProvider = _plugins().OfType<IVisionGuideProvider>().FirstOrDefault();
         _session.IsPriorityOcrBusy = () => _feedbackOcr?.IsGradingShot == true;
         _session.SetPoseOverlayActive(_poseOverlayDesired);
         var captureProvider = _settings.ExecutionProvider;

@@ -14,6 +14,7 @@ internal sealed class DesktopGameOverlay
     private static readonly TimeSpan Following = TimeSpan.FromMilliseconds(33), Waiting = TimeSpan.FromMilliseconds(250);
     internal required Func<bool> IsCapturing { private get; init; }
     internal required Func<DesktopXboxPlayer.DetectionRegions> ReadRegions { private get; init; }
+    internal Func<VisionGuideFrame?>? ReadGuides { private get; init; }
     internal required Func<DesktopXboxPlayer.PoseOverlayStatus> ReadPoseStatus { private get; init; }
     internal required Func<DesktopXboxPlayer.PoseOverlayData> ReadPoseData { private get; init; }
     internal required Func<Task<bool>> EnablePluginPose { private get; init; }
@@ -114,6 +115,8 @@ internal sealed class DesktopGameOverlay
         if (_showPose && ReadPoseData() is { CaptureRunning: true, PoseAllowed: true, Width: > 0, Height: > 0 } pose)
             OverlayGeometry.AddPose(PictureFit.Center(game.Width, game.Height, pose.Width, pose.Height),
                 pose.People, pose.TrackedKeypoints, pose.Hands, pose.Scene, bones, joints);
+        if (ReadGuides?.Invoke() is { } guides)
+            OverlayGeometry.AddGuides(PictureFit.Center(game.Width, game.Height, guides.Width, guides.Height), guides, bones);
         _outlines.Update(game, scale, [.. boxes], [.. bones], [.. joints]);
     }
 
@@ -285,6 +288,7 @@ internal sealed partial class DesktopVisionService
             {
                 IsCapturing = () => _session?.Status.Running == true,
                 ReadRegions = GetDetectionRegions,
+                ReadGuides = () => _session?.Guides,
                 ReadPoseStatus = GetPoseOverlayStatus,
                 ReadPoseData = GetPoseOverlayData,
                 EnablePluginPose = EnablePluginPoseAsync,

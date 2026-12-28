@@ -73,7 +73,7 @@ public sealed partial class DesktopXboxPlayer
         Unbind();
         DetachVideo();
         _videoWidth = _videoHeight = 0;
-        _showRegions = _showPose = false;
+        _showRegions = _showPose = _showGuides = false;
         SubjectBox.Visibility = FeedbackBox.Visibility = SignalBox.Visibility = PoseCanvas.Visibility = Visibility.Collapsed;
         OverlayOn.Visibility = PoseOverlayOn.Visibility = Visibility.Collapsed;
         OverlayText.Text = "Show boundary boxes";
@@ -620,6 +620,7 @@ public sealed partial class DesktopXboxPlayer
 
     private void RefreshPlayerState()
     {
+        SyncGuides();
         RefreshPluginMenuState();
         var input = _runtime?.Latest?.Input;
         var state = new XboxPlayerControllerState(_connection is { Stopping: false, Peer: not null },

@@ -130,6 +130,15 @@ static void PlayerQuickChoices()
     Equal("b", PlayerQuickChoice.Next(combined)?.OptionId);
     Equal(VisionPlayerMenu.StartAutopilot, combined.Companion!.Controls.Single().Id);
     Equal(false, combined.Companion.Running);
+    Equal(VisionPlayerMenu.StartAutopilot, combined.Companion.AutopilotCommand);
+    var guided = VisionPlayerMenu.WithAutopilot(null, pilot with
+    {
+        Controls = [new("lines", "Lines", VisionPlayerControlKind.Toggle, BoolValue: true)]
+    }, "test", true);
+    Equal(true, guided.AutopilotCommand is null);
+    Equal(VisionPlayerMenu.Stop, guided.Controls[0].Id);
+    Equal(VisionPlayerMenu.GuidePrefix + "lines", guided.Controls[1].Id);
+    Equal(true, guided.Controls[1].BoolValue);
     Equal(true, combined.Indicator is null);
     var assisted = combined with { Controls = [new("assistance", "Auto-assistance", VisionPlayerControlKind.Toggle)] };
     Equal(false, assisted.Indicator);

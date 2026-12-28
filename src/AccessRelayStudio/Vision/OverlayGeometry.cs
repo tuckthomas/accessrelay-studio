@@ -26,6 +26,75 @@ internal readonly record struct PictureFit(double X, double Y, double Width, dou
 /// draw the same shapes.</summary>
 internal static class OverlayGeometry
 {
+    // A sparse fill leaves the video visible on both color-keyed and XAML surfaces.
+    // Limit all coordinates to the fitted picture, including in letterboxed players.
+    internal static void AddGuides(PictureFit fit, VisionGuideFrame guides, List<BoneSegment> output)
+    {
+        if (fit.Width <= 0 || fit.Height <= 0 || guides.Paths is not { Length: <= 32 }) return;
+        Span<double> intersections = stackalloc double[128];
+        int limit = output.Count + 320;
+        foreach (var path in guides.Paths)
+        {
+            if (path.Points is not { Length: >= 2 and <= 128 } points ||
+                points.Any(p => !double.IsFinite(p.X) || !double.IsFinite(p.Y))) continue;
+            var tone = path.Ink switch
+            {
+                VisionGuideInk.Secondary => PoseTone.Defender,
+                VisionGuideInk.Accent => PoseTone.Teammate,
+                _ => PoseTone.Player
+            };
+            void Draw(double x, double y, double endX, double endY)
+            {
+                if (output.Count >= limit) return;
+                output.Add(new(fit.X + fit.Width * x, fit.Y + fit.Height * y,
+                    fit.X + fit.Width * endX, fit.Y + fit.Height * endY, tone));
+            }
+            if (path.Fill)
+            {
+                for (int row = 1; row < 48 && output.Count < limit; row += path.Estimated ? 2 : 1)
+                {
+                    double y = row / 48d;
+                    int count = 0;
+                    for (int i = 0; i < points.Length; i++)
+                    {
+                        var p = points[i];
+                        var q = points[(i + 1) % points.Length];
+                        if ((p.Y > y) == (q.Y > y)) continue;
+                        intersections[count++] = p.X + (q.X - p.X) * ((y - p.Y) / (q.Y - p.Y));
+                    }
+                    intersections[..count].Sort();
+                    for (int j = 1; j < count; j += 2)
+                    {
+                        double a = Math.Max(0, intersections[j - 1]), b = Math.Min(1, intersections[j]);
+                        if (a < b) Draw(a, y, b, y);
+                    }
+                }
+                continue;
+            }
+            for (int i = 1; i < points.Length && output.Count < limit; i++)
+            {
+                var p = points[i - 1]; var q = points[i];
+                double dx = q.X - p.X, dy = q.Y - p.Y, low = 0, high = 1;
+                if (!Clip(p.X, dx, ref low, ref high) || !Clip(p.Y, dy, ref low, ref high)) continue;
+                double length = Math.Sqrt(dx * dx * fit.Width * fit.Width + dy * dy * fit.Height * fit.Height);
+                if (length < 1 || !double.IsFinite(length)) continue;
+                double step = path.Estimated ? 19 / length : 1;
+                for (double a = low; a < high && output.Count < limit; a += step)
+                {
+                    double b = Math.Min(high, a + step * (path.Estimated ? .55 : 1));
+                    Draw(p.X + a * dx, p.Y + a * dy, p.X + b * dx, p.Y + b * dy);
+                }
+            }
+        }
+        static bool Clip(double start, double delta, ref double low, ref double high)
+        {
+            if (Math.Abs(delta) < 1e-9) return start is >= 0 and <= 1;
+            double a = -start / delta, b = (1 - start) / delta;
+            low = Math.Max(low, Math.Min(a, b)); high = Math.Min(high, Math.Max(a, b));
+            return high > low;
+        }
+    }
+
     private static readonly (int A, int B)[] PoseBones =
     [
         (0, 1), (0, 2), (1, 3), (2, 4),

@@ -46,4 +46,4 @@ export type GameUiModule = {
   ControllerTuning?: React.ComponentType<ControllerTuningProps>;
   SidebarPage?: React.ComponentType<SidebarPageProps>;
 };
-export type GameUiDescriptor = { id: string; packageId: string; version: string; uiModule: string; coverUrl?: string | null; replayPracticeAvailable?: boolean | null };
+export type GameUiDescriptor = { id: string; packageId: string; version: string; uiModule: string; gameName?: string; coverUrl?: string | null; replayPracticeAvailable?: boolean | null };

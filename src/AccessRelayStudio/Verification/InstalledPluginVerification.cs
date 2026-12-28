@@ -83,6 +83,9 @@ internal static class InstalledPluginVerification
             Check(loader.Plugins.Count == 1, "An installed implementation did not load.");
             var plugin = loader.Plugins.Single();
             Check(plugin.Id == imported.Manifest.GameId, "Game identity changed.");
+            var presentation = JsonSerializer.SerializeToElement(loader.Presentations(_ => null))[0];
+            Check(presentation.GetProperty("gameName").GetString() == imported.Manifest.GameName,
+                "The installed game name was not passed to the UI.");
             Check(plugin.GetType().Assembly != typeof(IGamePluginFactory).Assembly, "Game code was compiled into the shared contract assembly.");
             Check(plugin.GetType().GetInterfaces().Contains(typeof(IVisionGamePlugin)), "The extension loaded a second copy of the shared contract.");
             Check(loader.ControllerAdapters.Count == (plugin is IGameControllerPlugin ? 1 : 0), "Controller extension registration changed.");

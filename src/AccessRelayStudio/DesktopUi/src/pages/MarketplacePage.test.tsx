@@ -124,15 +124,15 @@ it('indexes and filters plugins by gameName even when the game name is omitted f
   }} command={command} />);
 
   fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'Sample Title' } });
-  expect(screen.getByRole('heading', { name: 'Feature A' })).toBeTruthy();
-  expect(screen.getByRole('heading', { name: 'Feature B' })).toBeTruthy();
-  expect(screen.queryByRole('heading', { name: 'Feature C' })).toBeNull();
+  expect(screen.getByRole('heading', { name: 'Sample Title — Feature A', level: 3 })).toBeTruthy();
+  expect(screen.getByRole('heading', { name: 'Sample Title — Feature B', level: 3 })).toBeTruthy();
+  expect(screen.queryByRole('heading', { name: 'Other Title — Feature C' })).toBeNull();
 
   fireEvent.change(screen.getByRole('searchbox'), { target: { value: '' } });
   selectValue(screen.getByRole('combobox', { name: 'Game' }), 'Sample Title');
-  expect(screen.getByRole('heading', { name: 'Feature A' })).toBeTruthy();
-  expect(screen.getByRole('heading', { name: 'Feature B' })).toBeTruthy();
-  expect(screen.queryByRole('heading', { name: 'Feature C' })).toBeNull();
+  expect(screen.getByRole('heading', { name: 'Sample Title — Feature A', level: 3 })).toBeTruthy();
+  expect(screen.getByRole('heading', { name: 'Sample Title — Feature B', level: 3 })).toBeTruthy();
+  expect(screen.queryByRole('heading', { name: 'Other Title — Feature C' })).toBeNull();
 });
 
 const offers = [
@@ -211,7 +211,7 @@ it('prompts to install missing prerequisites in dependency order and cancels cle
   }));
   render(<MarketplacePage state={catalog} command={command} />);
 
-  const topCard = screen.getByRole('heading', { name: 'Top D' }).closest('.marketplace-card')!;
+  const topCard = screen.getByRole('heading', { name: 'Sample Game — Top D' }).closest('.marketplace-card')!;
   fireEvent.click(topCard.querySelector('button.button-primary')!);
   await screen.findByText('Install Top D and required add-ons?');
   const dialog = screen.getByRole('dialog');
@@ -259,4 +259,17 @@ it('installs directly without modal when all prerequisites are already installed
     manifestSha256: h('d'),
   }));
   expect(screen.queryByText('Install Top D and required add-ons?')).toBeNull();
+});
+
+it('keeps separate titles and one game filter for offline add-ons sharing a game', () => {
+  const plugins = [{ id: 'one', name: 'Assist' }, { id: 'two', name: 'Timing' }];
+  const gameDescriptors = plugins.map(({ id }) => ({ id, packageId: id, version: '1', gameName: 'Sample Game' }));
+  render(<MarketplacePage state={{ loaded: true, entries: [] }} installedPlugins={plugins}
+    gameDescriptors={gameDescriptors} command={vi.fn()} openGameAddon={vi.fn()} />);
+  fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'Sample Game' } });
+  selectValue(screen.getByRole('combobox', { name: 'Game' }), 'Sample Game');
+  for (const plugin of plugins) {
+    expect(screen.getByRole('heading', { name: 'Sample Game — ' + plugin.name, level: 3 })).toBeTruthy();
+    expect(screen.queryByRole('heading', { name: plugin.name })).toBeNull();
+  }
 });

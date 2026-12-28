@@ -19,6 +19,19 @@ public sealed partial class DesktopXboxPlayer
         VisionKeypoint[]? TrackedKeypoints, bool CaptureRunning, bool PoseAllowed,
         VisionHandPose[]? Hands = null, VisionScenePerson[]? Scene = null);
     internal Func<DetectionRegions>? ReadRegions { private get; init; }
+    internal Func<VisionGuideFrame?>? ReadGuides { private get; init; }
+    private bool _showGuides;
+
+    private void SyncGuides()
+    {
+        bool enabled = !_disconnected && ReadGuides?.Invoke() != null;
+        if (enabled == _showGuides) return;
+        _showGuides = enabled;
+        PoseCanvas.Visibility = VisibilityFor(_showPose || enabled);
+        if (enabled) { EnsureOverlayTimer(); _overlayTimer!.Start(); }
+        else if (!_showRegions && !_showPose) _overlayTimer?.Stop();
+        RefreshDetectionBoxes();
+    }
     internal Func<PoseOverlayStatus>? ReadPoseStatus { private get; init; }
     internal Func<Task<bool>>? EnablePluginPose { private get; init; }
     internal Func<PoseOverlayData>? ReadPoseData { private get; init; }
@@ -57,7 +70,7 @@ public sealed partial class DesktopXboxPlayer
         }
         else
         {
-            if (!_showPose) _overlayTimer?.Stop();
+            if (!_showPose && !_showGuides) _overlayTimer?.Stop();
             RefreshDetectionBoxes();
         }
         SyncOverlayControlsState();
@@ -69,7 +82,7 @@ public sealed partial class DesktopXboxPlayer
         if (_showPose)
         {
             SetPoseOverlayVisualState(false);
-            if (!_showRegions) _overlayTimer?.Stop();
+            if (!_showRegions && !_showGuides) _overlayTimer?.Stop();
             RefreshDetectionBoxes();
             SyncOverlayControlsState();
             LayoutPlayer();
@@ -111,7 +124,7 @@ public sealed partial class DesktopXboxPlayer
         PoseOverlayText.Text = enabled ? "Hide pose overlay" : "Show pose overlay";
         AutomationProperties.SetName(PoseOverlays, PoseOverlayText.Text);
         ToolTipService.SetToolTip(PoseOverlays, PoseOverlayText.Text);
-        PoseCanvas.Visibility = VisibilityFor(enabled);
+        PoseCanvas.Visibility = VisibilityFor(enabled || _showGuides);
         PoseOverlayToggled?.Invoke(enabled);
     }
 
@@ -157,6 +170,9 @@ public sealed partial class DesktopXboxPlayer
         (_poseJoints, _previousPoseJoints) = (_previousPoseJoints, _poseJoints);
         _poseBones.Clear();
         _poseJoints.Clear();
+        if (_showGuides && ReadGuides?.Invoke() is { } guides)
+            OverlayGeometry.AddGuides(PictureFit.Center(_videoWidth, _videoHeight, guides.Width, guides.Height).Over(dpi),
+                guides, _poseBones);
         if (_showPose && ReadPoseData?.Invoke() is { CaptureRunning: true, PoseAllowed: true, Width: > 0, Height: > 0 } data)
         {
             var fit = PictureFit.Center(_videoWidth, _videoHeight, data.Width, data.Height).Over(dpi);

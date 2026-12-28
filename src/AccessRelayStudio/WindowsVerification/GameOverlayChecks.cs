@@ -30,6 +30,23 @@ internal static class GameOverlayChecks
         VisionScenePerson Person(int id, VisionSceneRole role, bool relevant) => new(id, role, relevant, new(new(0, 0, 1, 1), 1, body));
         List<BoneSegment> bones = [];
         List<JointDot> joints = [];
+        var letterbox = PictureFit.Center(1000, 1000, 1600, 900);
+        OverlayGeometry.AddGuides(letterbox, new(1600, 900, 1,
+        [
+            new(VisionGuideInk.Primary, [new(-.5, .5), new(1.5, .5)]),
+            new(VisionGuideInk.Secondary, [new(0, 0), new(1, 0)], Estimated: true),
+            new(VisionGuideInk.Accent, [new(0, 0), new(0, 1), new(1, 1), new(1, 0),
+                new(.7, 0), new(.7, .75), new(.3, .75), new(.3, 0)], Fill: true),
+            new(VisionGuideInk.Primary, [new(double.NaN, 0), new(0, 1)])
+        ]), bones);
+        Require(bones.Single(b => b.Tone == PoseTone.Player) == new BoneSegment(0, 500, 1000, 500),
+            "Guide clipping ignored the fitted picture.");
+        Require(bones.Count(b => b.Tone == PoseTone.Defender) > 1 &&
+            bones.All(b => b.X1 >= 0 && b.X2 <= 1000 && b.Y1 >= 218.75 && b.Y2 <= 781.25),
+            "Estimated lines must be dashed and clipped.");
+        Require(bones.Count(b => b.Tone == PoseTone.Teammate && b.Y1 == 500 && (b.X2 <= 300 || b.X1 >= 700)) == 2,
+            "A concave fill crossed the excluded area.");
+        bones.Clear();
         OverlayGeometry.AddPose(fit, null, null, null,
             [Person(1, VisionSceneRole.Subject, true), Person(2, VisionSceneRole.Unknown, true), Person(3, VisionSceneRole.Teammate, false)], bones, joints);
         Require(joints.Count == 32 && bones.Count == 28 && joints.Count(j => j.Tone == PoseTone.Defender) == 16 &&

@@ -107,6 +107,33 @@ internal sealed class VisionSession : IDisposable
     private readonly List<(VisionCrop Crop, TaskCompletionSource<CapturedCropFrame?> Completion)> _cropRequests = [];
     private readonly List<(IReadOnlyList<VisionAutopilotHudCrop> Crops, TaskCompletionSource<Dictionary<string, CapturedCropFrame>?> Completion)> _multiCropRequests = [];
     internal Func<bool>? IsPriorityOcrBusy { get; set; }
+    internal IVisionGuideProvider? GuideProvider { get; set; }
+    private volatile VisionGuideFrame? _manualGuides;
+    internal VisionGuideFrame? Guides
+    {
+        get
+        {
+            if (Status is not { Running: true, SourceStale: false, CaptureFailed: false } status ||
+                GuideProvider?.GuideControls.Any(c => c.BoolValue) != true) return null;
+            var frame = _runtime.Autopilot.Active is { } active
+                ? (active.Session as IVisionGuideSession)?.Guides : _manualGuides;
+            return frame != null && frame.Width == status.CaptureWidth && frame.Height == status.CaptureHeight &&
+                Stopwatch.GetElapsedTime(frame.CaptureTicks).TotalMilliseconds is >= 0 and <= 300 ? frame : null;
+        }
+    }
+
+    private void MeasureGuides(CapturedVisionFrame frame, IVisionGuideProvider provider, CancellationToken cancellation)
+    {
+        using (frame)
+        {
+            if (cancellation.IsCancellationRequested) return;
+            try
+            {
+                _manualGuides = provider.MeasureGuides(frame.Pixels.Span, frame.Width, frame.Height, frame.Stride, frame.CaptureTicks);
+            }
+            catch (Exception) { _manualGuides = null; } // An optional display cannot stop capture.
+        }
+    }
     private XboxStreamTelemetryReader? _telemetryReader;
     private volatile bool _directTelemetry;
     internal string StreamTelemetryReaderStatus => _directTelemetry ? "Reading Xbox WebRTC statistics." : _telemetryReader?.Status ?? "Stream statistics reader has not started.";
@@ -328,6 +355,10 @@ internal sealed class VisionSession : IDisposable
                 Environment.GetEnvironmentVariable("ACCESSRELAY_STREAM_EXPERIMENTS") != "0";
             lock (_gate) _compressedSource = experiments ? ((DecodedStreamCapture)capture).Compressed : null;
             using var previewDrain = new PreviewDrain(() => previewTask);
+            Task guides = Task.CompletedTask;
+            long guideAt = 0;
+            _manualGuides = null;
+            using var guideDrain = new PreviewDrain(() => guides);
             var posePredictor = predictor as IVisionPosePredictor;
             var resolvedPoseModels = posePredictor?.PoseModels ?? poseModels;
             // Leave the model unloaded when detection starts off. A live
@@ -725,6 +756,16 @@ internal sealed class VisionSession : IDisposable
                                 previewTask = Task.Run(() => MaterializePreview(lease, regions, signalForPreview, cancellation));
                             else
                                 MaterializePreview(lease, regions, signalForPreview, cancellation);
+                        }
+                        // Manual play needs no controller output or pose model.
+                        // Use one idle frame at a time after the timing and preview work.
+                        else if (fresh && autopilot is null && guides.IsCompleted &&
+                            Stopwatch.GetElapsedTime(guideAt, completed).TotalMilliseconds >= 80 &&
+                            GuideProvider is { } provider && provider.GuideControls.Any(c => c.BoolValue))
+                        {
+                            guideAt = completed;
+                            var lease = frame.Transfer();
+                            guides = Task.Run(() => MeasureGuides(lease, provider, cancellation));
                         }
                     }
                 }

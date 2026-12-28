@@ -80,6 +80,7 @@ internal sealed class InstalledGamePlugins(
 
     internal object Presentations(Func<GamePackManifest, string?> libraryCover) => _active.Select(item => new {
         id = item.Vision.Id, packageId = item.Pack.Manifest.Id, version = item.Pack.Manifest.Version,
+        gameName = item.Pack.Manifest.GameName,
         uiModule = BaseUrl(item.Pack) + item.Pack.Manifest.Runtime!.UiEntry,
         replayPracticeAvailable = item.Pack.Manifest.ControllerTrainer is null ? (bool?)null : item.Vision.ReplayPractice is not null,
         coverUrl = libraryCover(item.Pack.Manifest)

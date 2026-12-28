@@ -125,7 +125,7 @@ public sealed partial class DesktopXboxPlayer
             if (_videoWindow != 0)
                 SetWindowPos(_videoWindow, 0, 0, 0, size.Width, size.Height, 0x10 /* SWP_NOACTIVATE */);
         }
-        if (_showRegions || _showPose) RefreshDetectionBoxes();
+            if (_showRegions || _showPose || _showGuides) RefreshDetectionBoxes();
         QueueClip();
     }
 
@@ -224,7 +224,7 @@ public sealed partial class DesktopXboxPlayer
                 CutOutline(surface, _feedbackBox);
                 CutOutline(surface, _signalBox);
             }
-            if (_showPose) CutPose(surface, scale);
+            if (_showPose || _showGuides) CutPose(surface, scale);
             // On success Windows takes ownership of the entire region.
             if (SetWindowRgn(_videoWindow, surface, true) != 0) surface = 0;
         }

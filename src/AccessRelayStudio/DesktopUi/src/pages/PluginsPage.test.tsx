@@ -58,3 +58,21 @@ it('selects one package on a shared game card and exposes offline workspaces', a
   await waitFor(() => expect(uninstall).toHaveBeenCalledWith('second', '1.0.0'));
   expect(uninstall).toHaveBeenCalledTimes(1);
 });
+
+it('labels local and listed add-ons by game and opens each by its own ID', async () => {
+  const open = vi.fn().mockResolvedValue(null);
+  const installedPlugins = [{ id: 'one', name: 'Assist' }, { id: 'two', name: 'Timing' }];
+  const listed = { ...pack, id: 'one', name: 'Assist', gameId: 'one', gameName: 'Sample Game' };
+  const named = { ...pack, id: 'combo', name: 'Another Game Assist', gameId: 'combo', gameName: 'Another Game' };
+  render(<PluginsPage marketplace={{ entries: [listed, named] }} installedPlugins={installedPlugins}
+    gameDescriptors={[{ id: 'two', packageId: 'two', version: '1', gameName: 'Sample Game' }]}
+    openMarketplace={vi.fn()} openGameAddon={open} />);
+  expect(screen.getByRole('heading', { name: 'Another Game Assist', level: 3 })).toBeTruthy();
+  for (const { id, name } of installedPlugins) {
+    const title = 'Sample Game — ' + name;
+    expect(screen.getByRole('heading', { name: title, level: 3 })).toBeTruthy();
+    expect(screen.queryByRole('heading', { name })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Open ' + title }));
+    await waitFor(() => expect(open).toHaveBeenCalledWith({ gameId: id, pluginId: id, title: name }));
+  }
+});

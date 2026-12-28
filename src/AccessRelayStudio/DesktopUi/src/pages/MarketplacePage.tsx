@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { getGameMeta } from '../games';
+import { gameGroupTitle, getGameMeta, type GameCardDescriptor } from '../games';
 import { GameCover } from '../components/GameCover';
 import {
   Badge, Button, Card, Checkbox, EmptyState, Field, Icon, Input, MarketplaceCard, MarketplaceDetails, Modal, Notice, SectionHeader, Select, SelectOption,
@@ -81,7 +81,7 @@ export function MarketplacePage({
 }: {
   state: any;
   installedPlugins?: { id: string; name?: string }[];
-  gameDescriptors?: { id: string; packageId?: string; version?: string; coverUrl?: string | null }[];
+  gameDescriptors?: GameCardDescriptor[];
   command: (action: string, args?: any) => Promise<any>;
   openGameAddon?: (addon: { gameId: string; pluginId: string; title: string }) => Promise<any>;
   themes?: InstalledTheme[];
@@ -193,7 +193,7 @@ export function MarketplacePage({
     const plugin = installedPlugins.find(item => item.id === descriptor.id);
     if (!plugin || !descriptor.packageId || !descriptor.version || allEntries.some(entry => entry.id === descriptor.packageId)) continue;
     allEntries.push({
-      id: descriptor.packageId, gameId: plugin.id, trainingPluginId: plugin.id,
+      id: descriptor.packageId, gameId: plugin.id, gameName: descriptor.gameName, trainingPluginId: plugin.id,
       name: plugin.name || getGameMeta(plugin.id).title, kind: 'training-plugin', version: descriptor.version,
       installed: true, installedVersion: descriptor.version, localOnly: true, coverUrl: descriptor.coverUrl,
       description: 'Installed on this PC', tags: [], author: '', license: '',
@@ -354,6 +354,7 @@ export function MarketplacePage({
               const meta = getGameMeta(group.gameId, installedPlugins.find(plugin => plugin.id === group.gameId)?.name
                 || group.entries.find(entry => entry.id === group.gameId)?.name);
               const descriptor = gameDescriptors.find(d => d.id === group.gameId || d.packageId === primaryEntry?.id);
+              const title = gameGroupTitle(group.entries, meta.title, descriptor?.gameName);
               const coverUrl = group.entries.find(e => e.coverUrl)?.coverUrl || descriptor?.coverUrl || null;
               const interactivePluginId = resolvePluginId(group.entries, group.gameId);
               const canOpen = Boolean(interactivePluginId && openGameAddon);
@@ -380,16 +381,16 @@ export function MarketplacePage({
                 onClick={() => beginInstall(entry)}><Icon name="download" size={17} />Install</Button>;
               const actions = <>
                 {canOpen && <Button variant="primary" disabled={!!busy && busy !== 'refresh'} busy={busy === `open:${group.gameId}`}
-                  aria-label={`Open ${meta.title}`}
+                  aria-label={`Open ${title}`}
                   onClick={() => void launchGame(group.gameId, interactivePluginId!, meta.title)}>
                   <Icon name="play" size={17} />Open</Button>}
                 {single && !primaryEntry.installed && install(primaryEntry)}
               </>;
-              return <MarketplaceCard key={group.gameId} title={meta.title} badge={badge(group.entries)}
-                cover={<GameCover title={meta.title} imageUrl={coverUrl} />}
+              return <MarketplaceCard key={group.gameId} title={title} badge={badge(group.entries)}
+                cover={<GameCover title={title} imageUrl={coverUrl} />}
                 actions={canOpen || (single && !primaryEntry.installed) ? actions : undefined}>
                 {group.entries.map(entry => <MarketplaceDetails key={entry.id + entry.version} {...item(entry)}
-                  title={!single || entry.name !== meta.title ? entry.name : undefined}
+                  title={!single || !title.includes(entry.name) ? entry.name : undefined}
                   actions={!single && !entry.installed ? install(entry) : undefined} />)}
               </MarketplaceCard>;
             })}

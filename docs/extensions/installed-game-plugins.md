@@ -126,3 +126,17 @@ Studio limits taps to 50 ms with at least 200 ms between starts. It requires
 physical and composed LT, neutral RT, no manual steering or flick, and a tracked
 observation at most 125 ms old. Loss of eligibility cancels the tap. Releasing
 LT discards the tracker and all requests for that hold.
+
+## Player guides (contract 31)
+
+An autopilot plugin can implement `IVisionGuideProvider` to expose independent
+display toggles in its player menu. Return the same switches in `GuideControls`
+and `DescribePlayerMenu`. Studio forwards changes to `UpdateAutopilotSettings`
+without starting controller output. During manual play Studio samples the
+capture through `MeasureGuides`. During automation implement `IVisionGuideSession`
+to share the current analysis with the player.
+
+Publish immutable paths in normalized capture coordinates with the original
+frame dimensions and timestamp. Use `Estimated` for dashed lines and `Fill` for
+hatched polygons. Return null when the scene is invalid. Studio clips paths to
+the fitted video and drops frames older than 300 ms.

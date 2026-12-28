@@ -93,7 +93,8 @@ public sealed record VisionPlayerMenu(
 
     internal string? AutopilotId { get; init; }
     internal bool Running { get; init; }
-    internal string? AutopilotCommand => AutopilotId is null ? null : Running ? Stop : StartAutopilot;
+    internal string? AutopilotCommand => AutopilotId is null || Controls.Count != 1 ? null : Running ? Stop : StartAutopilot;
+    internal const string GuidePrefix = "studio.autopilot.guide.";
     internal VisionPlayerControl? Assistance => Controls.FirstOrDefault(c =>
         c.Id == (MovementId is null ? "assistance" : MovementToggle) && c.Kind == VisionPlayerControlKind.Toggle);
     internal bool? Indicator => AutopilotId is null ? Assistance?.BoolValue : Running;
@@ -106,7 +107,9 @@ public sealed record VisionPlayerMenu(
             AutopilotId = id,
             Running = running,
             Controls = [new(running ? Stop : StartAutopilot, running ? "Stop Autopilot" : "Start Autopilot",
-                VisionPlayerControlKind.Action)]
+                VisionPlayerControlKind.Action), ..provider.Controls
+                    .Where(c => c.Kind == VisionPlayerControlKind.Toggle)
+                    .Select(c => c with { Id = GuidePrefix + c.Id })]
         };
         return primary is null ? pilot : primary with { Companion = pilot };
     }
