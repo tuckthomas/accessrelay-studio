@@ -37,6 +37,21 @@ it('chooses Xbox or an open window with the same capture source picker', async (
   await waitFor(() => expect(command).toHaveBeenCalledWith('sourceSelect', { id: 'game-window' }));
 });
 
+it('shows small packet loss and the interval count without rounding a loss to zero', () => {
+  const command = vi.fn().mockResolvedValue(null);
+  const page = (packetLossPercent: number, recentLost: number) =>
+    <VisionPage state={state} command={command} status={{ xbox: { direct: true, connected: true,
+      statistics: { packetLossPercent, recentLost } } }} />;
+  const view = render(page(100 / 2993, 1));
+  expect(screen.getByText('0.03%')).toBeTruthy();
+  expect(screen.getByText('1 lost in last interval')).toBeTruthy();
+  view.rerender(page(.003, 1));
+  expect(screen.getByText('<0.01%')).toBeTruthy();
+  view.rerender(page(0, 0));
+  expect(screen.getByText('0.00%')).toBeTruthy();
+  expect(screen.getByText('0 lost in last interval')).toBeTruthy();
+});
+
 it('offers the player overlays for a captured window and not for the built-in player', async () => {
   const command = vi.fn().mockResolvedValue(null);
   const view = render(<VisionPage state={state} status={{ xbox: { windowOverlays: true } }} command={command} />);

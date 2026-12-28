@@ -24,6 +24,10 @@ public readonly ref struct VisionSceneInput(VisionPoseSample sample, VisionCrop 
     public int SourceWidth { get; } = sourceWidth;
     public int SourceHeight { get; } = sourceHeight;
     public VisionPoint? Subject { get; init; }
+    // Net left (-1) / right (+1) gestures since the preceding movement sample.
+    public int HorizontalFlicks { get; init; }
+    // Last pulse started by the controller poll during this physical hold.
+    public int LastRightTriggerPulse { get; init; }
     public ReadOnlySpan<byte> Pixels { get; init; }
     public int Width { get; init; }
     public int Height { get; init; }

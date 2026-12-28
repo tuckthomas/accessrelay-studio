@@ -3,6 +3,23 @@ using System.Text.Json;
 
 internal static class MovementVerification
 {
+    private sealed class RightProvider : IVisionMovementPlugin, IVisionMovementTracker
+    {
+        public bool UsesRightStick => true;
+        public bool UsesRightTriggerPulses { get; set; }
+        public int Request, Acknowledged;
+        public int Flicks;
+        public bool Found = true;
+        public VisionCaptureModelSet MovementModels => new("test", "", "", "");
+        public IVisionMovementTracker CreateMovementTracker(JsonElement settings) => this;
+        public VisionMovementDecision Analyze(in VisionSceneInput scene, ReadOnlySpan<byte> frame, int stride)
+        {
+            Flicks = scene.HorizontalFlicks;
+            Acknowledged = scene.LastRightTriggerPulse;
+            return new("test", .5, -1.5, Found) { RightTriggerPulse = Request };
+        }
+    }
+
     private sealed class Provider : IVisionMovementPlugin, IVisionMovementTracker
     {
         public VisionCaptureModelSet MovementModels => new("test", "", "", "");
@@ -87,6 +104,79 @@ internal static class MovementVerification
         Poll(233, false); Poll(234); Observe(movement.Active!, 235);
         arbiter.Invalidate("stop", sourceLost: true, disarm: true);
         Check(Poll(236) == idle && movement.Current == null, "Capture stop left movement enabled.");
+        var right = new RightProvider();
+        movement.Configure(new("right", ControlId.LeftTrigger, right, default, ""));
+        var walk = new ControllerState(0x1000, 200, 155, -21000, 17000, 0, 0);
+        var aimed = walk with { RightX = 16384, RightY = -32767 };
+        ControllerState Move(long t, short x = 0, short y = 0, byte lt = 200)
+        {
+            var input = walk with { RightX = x, RightY = y, LeftTrigger = lt };
+            return arbiter.Sample(input, input, true, true, false, t);
+        }
+        Move(240, lt: 0);
+        Check(Move(241) == walk, "Moved without a sample.");
+        var hold = movement.Active!;
+        Observe(hold, 242);
+        Check(Move(243) == aimed, "Right-stick tracking changed left stick, triggers or buttons.");
+        Move(244, 27000); Move(245, 29000); Move(246);
+        Observe(hold, 247);
+        Check(right.Flicks == 1, "Missed a short flick between pose samples.");
+        Move(248, -31000);
+        Observe(hold, 249);
+        Check(right.Flicks == -1, "Left flick not delivered.");
+        Move(250, -31000); Observe(hold, 251);
+        Check(right.Flicks == 0, "Repeated a held flick.");
+        Move(252);
+        Check(Move(253, y: 26000).RightY == 26000 && Move(254) == walk, "Manual steering reused a stale decision.");
+        Observe(hold, 255);
+        Check(Move(256) == aimed, "Did not resume after recentering.");
+        right.Found = false; Observe(hold, 257);
+        Check(Move(258) == walk && Move(259, 30000).RightX == 30000, "A missing target consumed input.");
+        right.Found = true; Observe(hold, 260);
+        Check(Move(261, lt: 0) == (walk with { LeftTrigger = 0 }), "Release left output behind.");
+        Observe(hold, 262);
+        Check(Move(263) == walk, "Old hold leaked a correction.");
+        Observe(movement.Active!, 264);
+        Check(Move(465) == walk && movement.Active == null, "Expired right-stick movement survived.");
+        walk = walk with { RightTrigger = 0 };
+        right.Request = 1;
+        Move(500, lt: 0); Move(501);
+        hold = movement.Active!;
+        Observe(hold, 502);
+        Check(Move(503).RightTrigger == 0, "A stick-only provider triggered RT.");
+        right.UsesRightTriggerPulses = true;
+        Check(Move(504) == (aimed with { RightTrigger = 255 }), "Pulse altered unrelated controls.");
+        Observe(hold, 514);
+        Check(right.Acknowledged == 1 && Move(553).RightTrigger == 255 && Move(554).RightTrigger == 0,
+            "RT acknowledgement or 50 ms width changed.");
+        Observe(hold, 700);
+        Check(Move(710).RightTrigger == 0, "Repeated a previously serviced request.");
+        right.Request++;
+        Observe(hold, 711);
+        Check(Move(712).RightTrigger == 255 && Move(713, lt: 0).RightTrigger == 0, "RT survived LT release.");
+        Move(714); hold = movement.Active!; Observe(hold, 715);
+        Check(right.Acknowledged == 0 && Move(716).RightTrigger == 255, "New hold retained the old acknowledgement.");
+        right.Found = false; Observe(hold, 717);
+        Check(Move(718) == walk, "Lost tracking retained RT.");
+        right.Found = true; right.Request++; Observe(hold, 720);
+        Check(Move(721).RightTrigger == 0, "RT rate limit failed.");
+        Observe(hold, 910);
+        Check(Move(918, x: 29000).RightTrigger == 0 && Move(919).RightTrigger == 0, "Flick fired a pending pulse.");
+        Observe(hold, 920);
+        var manual = walk with { RightTrigger = 77 };
+        Check(arbiter.Sample(manual,manual,true,true,false,921).RightTrigger == 77 && Move(922).RightTrigger == 0,
+            "Manual RT did not take priority.");
+        Observe(hold, 923);
+        Check(Move(924).RightTrigger == 255 && Move(925, y: 26500) == (walk with { RightY = 26500 }),
+            "Manual steering retained RT.");
+        right.Request++; Observe(hold, 1100);
+        Check(Move(1130).RightTrigger == 255 && arbiter.Sample(walk,walk,true,true,true,1131) == walk,
+            "Conflicting automation retained RT.");
+        Move(1132, lt: 0); Move(1133); Observe(movement.Active!, 1134);
+        Check(Move(1260).RightTrigger == 0, "Stale observation triggered RT.");
+        Observe(movement.Active!, 1261);
+        Check(Move(1262).RightTrigger == 255 && arbiter.Sample(walk,walk,false,true,false,1263) == default,
+            "Disconnected output retained RT.");
         Console.WriteLine("SUCCESS movement activation, manual override, release, expiry, late result, conflict, disconnect and master off.");
     }
 }

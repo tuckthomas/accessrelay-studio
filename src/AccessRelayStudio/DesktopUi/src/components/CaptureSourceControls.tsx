@@ -11,6 +11,8 @@ export function CaptureSourceControls({ xbox = {}, sources, sourceId, locked, wo
   const cancel = canCancel ? <Button variant="ghost" className="console-cancel"
     onClick={() => void run('xboxCancel')}>Cancel</Button> : null;
   const value = (n: number | undefined | null, unit: string) => typeof n === 'number' ? n.toFixed(1) + unit : '—';
+  const loss = stats?.packetLossPercent;
+  const lossText = typeof loss !== 'number' ? '-' : loss > 0 && loss < 0.01 ? '<0.01%' : loss.toFixed(2) + '%';
   return <div className="stack-sm">
     <div className="row remote-play-source">
       <Field label="Capture source">
@@ -76,7 +78,8 @@ export function CaptureSourceControls({ xbox = {}, sources, sourceId, locked, wo
         <MetricTile label="Resolution" value={`${stats.width} × ${stats.height}`} detail={stats.colorConversion ? `${stats.colorConversion} conversion` : undefined} />
         <MetricTile label="Stream FPS" value={value(stats.decodedFps, ' FPS')} detail={`Decode ${value(stats.decodeMs, ' ms')}`} />
         <MetricTile label={stats.rttSource === 'ICMP to selected LAN peer' ? 'LAN ping' : 'ICE RTT'} value={value(stats.rttMs, ' ms')} detail={`Jitter ${value(stats.jitterMs, ' ms')}`} />
-        <MetricTile label="Packet loss" value={value(stats.packetLossPercent, '%')} />
+        <MetricTile label="Packet loss" value={lossText}
+          detail={typeof stats.recentLost === 'number' ? `${stats.recentLost} lost in last interval` : undefined} />
       </MetricGrid>
     )}
   </div>;

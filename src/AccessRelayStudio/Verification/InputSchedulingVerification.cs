@@ -13,6 +13,7 @@ internal static class InputSchedulingVerification
         LateStrokeAndActualHandoff();
         CancelledPaddleHold();
         StreamStatistics();
+        PacketLossIntervals();
         VideoGapTiming();
         DecoderDelay();
         StreamDelay();
@@ -568,6 +569,49 @@ internal static class InputSchedulingVerification
         var future = new StreamTelemetryWindow(1000); future.Add(parsed! with { CaptureTimestamp = 10000 });
         Check(future.Assess(1000, 2000, 12, true).Latest is null, "Future evidence contaminated a shot.");
     }
+    private static void PacketLossIntervals()
+    {
+        const int press = 3000;
+        var clean = new DirectStreamMetrics(2146, 4, "LAN", .12, 4.1, 59.94, 0, null, 326, null, 2560, 1440)
+            { MaxDecodeGapMs = 27.51, RecentLost = 0, RecentLate = 0, RecentRepaired = 0 };
+        var one = clean with { CaptureTimestamp = 3558, PacketLossPercent = 100d / 2993, PacketsLost = 327,
+            RecentLost = 1, RecentLate = 1, Fps = 60.062, MaxDecodeGapMs = 36.6231 };
+
+        // The history for shot 138 included an old warning and two clean polls.
+        foreach (var old in new[] { one with { RecentLost = 3, PacketLossPercent = .2 },
+            clean with { RecoveryRequests = 1 } })
+        {
+            var window = new StreamTelemetryWindow(1000);
+            window.Add(old with { CaptureTimestamp = 1146 });
+            window.Add(clean);
+            window.Add(clean with { CaptureTimestamp = 3147 });
+            Check(window.Assess(press, 3856, 12, true) is { State: "stable", CanAdapt: true, Direct.PacketLossPercent: 0 },
+                "A pre-press packet warning persisted after clean telemetry.");
+        }
+
+        StreamTelemetryAssessment Assess(params DirectStreamMetrics[] intervals)
+        {
+            var window = new StreamTelemetryWindow(1000);
+            window.Add(clean);
+            foreach (var interval in intervals) window.Add(interval);
+            return window.Assess(press, intervals[^1].CaptureTimestamp + 50, 12, true);
+        }
+        Check(Assess(one) is { State: "stable", CanAdapt: true, Direct.RecentLost: 1 },
+            "Shot 140 lost tuning despite a single packet and steady decoder cadence.");
+        Check(Assess(one, one with { CaptureTimestamp = 4558 }) is { CanAdapt: false, State: "degraded" },
+            "Repeated loss was treated as an isolated packet.");
+        Check(!Assess(one with { MaxDecodeGapMs = null }).CanAdapt &&
+            !Assess(one with { MaxDecodeGapMs = 65 }).CanAdapt &&
+            !Assess(one with { RecentLost = 2, PacketLossPercent = .067 }).CanAdapt,
+            "Unverified cadence, a decode delay or multiple packets bypassed the loss check.");
+        var loss = Assess(one with { PacketLossPercent = .2, RecentLost = 6 }, clean with { CaptureTimestamp = 4558 });
+        Check(!loss.CanAdapt && loss.Message.Contains("0.20%") && loss.Direct?.PacketLossPercent == 0,
+            "A later clean poll hid loss during the stroke or misreported the latest rate.");
+        var recovery = Assess(clean with { CaptureTimestamp = 3558, RecoveryRequests = 1 });
+        Check(!recovery.CanAdapt && !recovery.Message.Contains("packet", StringComparison.OrdinalIgnoreCase),
+            "A recovery request was reported as packet loss.");
+    }
+
     private static void VideoGapTiming()
     {
         var reading = new DirectStreamMetrics(1, 3, "test", .1, 4, 60, 0, null, 0, 0, 2560, 1440);

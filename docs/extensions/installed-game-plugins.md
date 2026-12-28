@@ -108,3 +108,21 @@ An `ICoordinatedMovementTracker` accepts a distance scale and reports current
 screen and world observations separately from its movement decision. Reset the
 tracker on ownership transitions. Forward only tracked, non-release movement
 through the host's existing input safety checks. Manual holds own separate trackers.
+
+## Right-stick movement and trigger taps (contracts 29 and 30)
+
+Set `IVisionMovementPlugin.UsesRightStick` to direct X and Y to the right stick.
+`MovementRegion` sets an optional pose crop. `VisionSceneInput.HorizontalFlicks`
+reports the signed number of gestures since the previous observation.
+
+Contract 30 adds an explicit `UsesRightTriggerPulses` opt-in for right-stick
+trackers bound to LT. Set `VisionMovementDecision.RightTriggerPulse` to a
+positive, increasing request number during a tracked hold. Send the same number
+while the request remains valid. The next observation reports the last accepted
+number in `LastRightTriggerPulse`. This indicates a controller tap started.
+Use independent game feedback to determine its effect.
+
+Studio limits taps to 50 ms with at least 200 ms between starts. It requires
+physical and composed LT, neutral RT, no manual steering or flick, and a tracked
+observation at most 125 ms old. Loss of eligibility cancels the tap. Releasing
+LT discards the tracker and all requests for that hold.

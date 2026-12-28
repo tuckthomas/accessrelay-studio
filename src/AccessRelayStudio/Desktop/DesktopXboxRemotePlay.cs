@@ -281,7 +281,8 @@ internal sealed partial class DesktopVisionService
             menu = VisionPlayerMenu.WithAutopilot(menu, pilot, provider.Id, active == provider.Id);
 
         var enabled = runtime?.EnabledMovementId;
-        var movement = plugins.FirstOrDefault(p => p is IVisionMovementPlugin && (enabled is null || p.Id == enabled));
+        var movement = enabled is null && _plugin is IVisionMovementPlugin ? _plugin :
+            plugins.FirstOrDefault(p => p is IVisionMovementPlugin && (enabled is null || p.Id == enabled));
         return movement?.DescribePlayerMenu(_settings) is { } controls
             ? VisionPlayerMenu.WithMovement(menu, controls, movement.Id, enabled == movement.Id)
             : menu;

@@ -106,7 +106,9 @@ internal sealed class StreamTelemetryWindow(long frequency)
         // is about 17 ms even when the next frame arrives on time. Variation above still counts.
         double DecodeLimit(Sample r) => r.Direct is not null && nominalFps is > 0
             ? Math.Max(budgetMs, 2000 / nominalFps.Value) : Math.Max(12, budgetMs);
-        bool unstable = false, unsafeNow = false, minorLoss = false;
+        bool unstable = false, unsafeNow = false, recoveryRequested = false;
+        Sample? lossSample = null;
+        int lossIntervals = 0;
         bool unconfirmedGap = false;
         double uncertainty = 0;
         for (int i = 0; i < samples.Length; i++)
@@ -127,7 +129,16 @@ internal sealed class StreamTelemetryWindow(long frequency)
                 unstable = true;
                 unconfirmedGap |= current;
             }
-            minorLoss |= r.Loss > 0 || r.Direct is { } d && (d.RecoveryRequests > 0 || d.RecentLost > d.RecentRepaired.GetValueOrDefault());
+            // A clean poll supersedes pre-press packet counters. Keep every poll
+            // during the attempt, even if the most recent interval is clean.
+            if (!current) continue;
+            recoveryRequested |= r.Direct?.RecoveryRequests > 0;
+            if (r.Loss > 0 || r.Direct is { } d && d.RecentLost > d.RecentRepaired.GetValueOrDefault())
+            {
+                lossIntervals++;
+                if (lossSample is null || r.Loss.GetValueOrDefault() > lossSample.Loss.GetValueOrDefault())
+                    lossSample = r;
+            }
         }
         // An incomplete sample cannot clear an observed timing failure.
         if (unstable && (latest.Jitter is null || latest.Decode is null || latest.Fps is null)) unsafeNow = true;
@@ -148,7 +159,27 @@ internal sealed class StreamTelemetryWindow(long frequency)
         if (unstable) return Result("degraded", "Timing adjustment skipped because of recent stream instability.", false);
         if (samples.Any(r => !r.Jitter.HasValue || !r.Decode.HasValue || !r.Fps.HasValue))
             return Result("unavailable", "Waiting for jitter, decoder time and frame rate. Automatic tuning is paused.", false);
-        if (minorLoss) return Result("degraded", "Packet loss or video recovery detected. Automatic tuning is paused.", false);
+        if (recoveryRequested)
+            return Result("degraded", "Timing adjustment skipped. Studio requested a new keyframe after a video gap.", false);
+        if (lossSample is { } loss)
+        {
+            // A single lost packet on an otherwise steady direct stream can
+            // leave the video cadence intact. Require measured decoder gaps
+            // within three frame periods. Never infer that from a rounded rate.
+            bool isolated = lossIntervals == 1 && loss.Loss is > 0 and < .1 &&
+                loss.Direct is { RecentLost: 1, Fps: >= 50, MaxDecodeGapMs: > 0 } stream &&
+                stream.MaxDecodeGapMs <= 3000 / stream.Fps;
+            if (!isolated)
+            {
+                string detail = loss.Loss switch
+                {
+                    > 0 and < .01 => "Packet loss was below 0.01%",
+                    > 0 => FormattableString.Invariant($"Packet loss reached {loss.Loss:F2}%"),
+                    _ => "The stream reported unrepaired packets"
+                };
+                return Result("degraded", $"Timing adjustment skipped. {detail} in the sampled interval.", false);
+            }
+        }
         return recent.Length < 2 ? Result("warmingUp", "Confirming stream statistics before automatic tuning.", false)
             : Result("stable", "Stream statistics are stable.", true);
     }

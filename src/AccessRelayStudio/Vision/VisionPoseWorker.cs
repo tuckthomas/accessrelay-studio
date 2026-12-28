@@ -204,7 +204,8 @@ internal sealed class VisionPoseWorker : IDisposable
         long ticks = frame.CaptureTicks;
         if (!Ready || _pending is not null) return;
         if (!wide && _lastOverlayTicks > 0 && ticks > _lastOverlayTicks &&
-            Stopwatch.GetElapsedTime(_lastOverlayTicks, ticks).TotalMilliseconds < 80) return;
+            Stopwatch.GetElapsedTime(_lastOverlayTicks, ticks).TotalMilliseconds <
+                (movement?.Owner.Plugin.UsesRightStick == true ? 30 : 80)) return;
         try
         {
             var crop = new VisionCrop(0, 0, 1, 1);
@@ -218,6 +219,11 @@ internal sealed class VisionPoseWorker : IDisposable
             {
                 near.Region.Validate();
                 crop = near.Region;
+            }
+            else if (movement?.Owner.Plugin.MovementRegion is { } region)
+            {
+                region.Validate();
+                crop = region;
             }
             else _lastWholeTicks = ticks;
             var (w, h) = Prepare(frame, crop, _image);

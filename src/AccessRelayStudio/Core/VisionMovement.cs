@@ -8,6 +8,12 @@ public interface IVisionMovementPlugin
 {
     VisionCaptureModelSet MovementModels { get; }
     bool AllowManualSteering => false;
+    // Contract 29. X and Y drive only the selected stick. Right-stick trackers
+    // receive horizontal flicks and never own walking or buttons.
+    bool UsesRightStick => false;
+    // Contract 30. Opt in to bounded RT taps during a physical LT hold.
+    bool UsesRightTriggerPulses => false;
+    VisionCrop? MovementRegion => null;
     IVisionMovementTracker CreateMovementTracker(JsonElement settings);
 }
 
@@ -35,6 +41,9 @@ public readonly record struct VisionMovementDecision(string Status, double X = 0
     // Reuse this observation's spatial filter for coordinated actions.
     public VisionPersonPose[]? Subjects { get; init; }
     public VisionPoint? Target { get; init; }
+    // Positive, increasing request number within a hold. Repeated samples
+    // with the same number cannot start another tap.
+    public int RightTriggerPulse { get; init; }
 }
 
 // Optional axes for a tracked movement. Timing runs at controller frequency,
@@ -74,6 +83,63 @@ internal sealed class VisionMovement
         internal readonly long Started = started;
         internal volatile Result? Latest;
         private IVisionMovementTracker? _tracker;
+        private int _flicks;
+        private bool _centered;
+        private long? _gesture;
+        internal bool ConsumingFlick { get; private set; }
+        internal long ResumeAfter { get; private set; }
+        private int _lastTriggerPulse;
+        private long _triggerStart;
+        internal bool TriggerDown { get; private set; }
+
+        internal void PollTrigger(Result? approved, ControllerState physical, ControllerState composed, long now, long frequency)
+        {
+            if (!Owner.Plugin.UsesRightTriggerPulses) return;
+            if (Owner.Control != ControlId.LeftTrigger || physical.LeftTrigger <= 30 || composed.LeftTrigger <= 30 ||
+                physical.RightTrigger != 0 || composed.RightTrigger != 0 || ConsumingFlick ||
+                approved is not { Decision.Tracked: true } || now - approved.Ticks > frequency / 8)
+            {
+                TriggerDown = false;
+                if (physical.RightTrigger != 0 || composed.RightTrigger != 0 || ConsumingFlick) ResumeAfter = now;
+                return;
+            }
+            int request = approved.Decision.RightTriggerPulse;
+            if (TriggerDown && now - _triggerStart >= frequency / 20) TriggerDown = false;
+            if (request <= _lastTriggerPulse || (_lastTriggerPulse != 0 && now - _triggerStart < frequency / 5)) return;
+            _triggerStart = now;
+            TriggerDown = true;
+            Volatile.Write(ref _lastTriggerPulse, request);
+        }
+
+        // Only the poll thread mutates gesture state. Holding a direction is
+        // one edge, even if many inference frames arrive before recentering.
+        internal bool ReadRightStick(ControllerState input, ControllerState composed, long now, long frequency)
+        {
+            int x = input.RightX, y = input.RightY;
+            int ax = Math.Abs(x), ay = Math.Abs(y);
+            bool moving = ax > 8500 || ay > 8500 ||
+                Math.Abs((int)composed.RightX) > 8500 || Math.Abs((int)composed.RightY) > 8500;
+            if (!moving)
+            {
+                _centered = true;
+                ConsumingFlick = false;
+                _gesture = null;
+                return false;
+            }
+            if (_centered && ax >= 22000 && ax > ay * 1.5)
+            {
+                _centered = false;
+                if (Latest is { Decision.Tracked: true } sample && now >= sample.Ticks && now - sample.Ticks <= frequency / 5)
+                {
+                    Interlocked.Add(ref _flicks, Math.Sign(x));
+                    _gesture = now;
+                }
+            }
+            if (ay >= 19000 && ay > ax) { _centered = false; _gesture = null; }
+            ConsumingFlick = _gesture is { } start && now - start < frequency / 5;
+            if (!ConsumingFlick) ResumeAfter = now;
+            return !ConsumingFlick;
+        }
 
         internal void Observe(in VisionSceneInput scene, ReadOnlySpan<byte> frame, int stride)
         {
@@ -82,7 +148,12 @@ internal sealed class VisionMovement
             try
             {
                 _tracker ??= Owner.Plugin.CreateMovementTracker(Owner.Settings);
-                var result = _tracker.Analyze(scene, frame, stride);
+                var observation = scene with
+                {
+                    HorizontalFlicks = Interlocked.Exchange(ref _flicks, 0),
+                    LastRightTriggerPulse = Volatile.Read(ref _lastTriggerPulse)
+                };
+                var result = _tracker.Analyze(observation, frame, stride);
                 if (!double.IsFinite(result.X) || !double.IsFinite(result.Y)) result = new("Invalid movement sample.", ReleaseRequired: true);
                 Latest = new(ticks, result);
             }
@@ -139,7 +210,7 @@ internal sealed class VisionMovement
         _manual = Moving(physical) || Moving(composed);
         _overrideAxes = physical.RightTrigger > 25 || physical.RightX is < -5000 or > 5000 ||
             physical.RightY is < -5000 or > 5000;
-        if (_manual && !binding.Plugin.AllowManualSteering)
+        if (_manual && !binding.Plugin.UsesRightStick && !binding.Plugin.AllowManualSteering)
         {
             Cancel("Manual control. Release and hold again.");
             return;
@@ -150,11 +221,18 @@ internal sealed class VisionMovement
             _message = "Waiting for fresh player poses.";
             _hold = new(binding, now);
         }
+        if (_hold is { } current && binding.Plugin.UsesRightStick)
+            _overrideAxes = current.ReadRightStick(physical, composed, now, frequency);
         if (_hold?.Latest is { } sample)
         {
             if (now < sample.Ticks || now - sample.Ticks > frequency / 5)
                 Cancel("Tracking expired. Release and hold again.");
             else if (sample.Decision.ReleaseRequired) Cancel(sample.Decision.Status);
+            else if (binding.Plugin.UsesRightStick)
+            {
+                if (!_overrideAxes && sample.Ticks > _hold.ResumeAfter) _approved = sample;
+                _hold.PollTrigger(_approved, physical, composed, now, frequency);
+            }
             else
             {
                 _approved = sample;
@@ -174,6 +252,9 @@ internal sealed class VisionMovement
     {
         if (_hold is null || _approved?.Decision is not { Tracked: true } move) return state;
         static short Axis(double n) => (short)Math.Round(Math.Clamp(n, -1, 1) * short.MaxValue);
+        if (_hold.Owner.Plugin.UsesRightStick)
+            return state with { RightX = Axis(move.X), RightY = Axis(move.Y),
+                RightTrigger = _hold.TriggerDown && state.RightTrigger == 0 ? byte.MaxValue : state.RightTrigger };
         if (!_manual) state = state with { LeftX = Axis(move.X), LeftY = Axis(move.Y) };
         return _overrideAxes || !move.Assist.Enabled ? state : move.Assist.Apply(state, _pulse);
     }
