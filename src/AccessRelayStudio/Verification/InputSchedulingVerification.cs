@@ -299,7 +299,7 @@ internal static class InputSchedulingVerification
             foreach (double ping in pings) a.ObserveStreamTelemetry(Reading(++second, ping));
             long press = second * 1000L + 50;
             Poll(a, press);
-            double lead = a.MinimumStrokeLeadMs;
+            double lead = a.MinimumStrokeLeadMs, shift = a.StreamDelayAdjustmentMs;
             if (!a.Submit(Prediction(a, (int)press, press + 2, 240), press + 2)) return (0, null, lead);
             long due = a.DeadlineTimestamp!.Value - press;
             for (long t = press + 4; t < press + 600; t += 2)
@@ -309,6 +309,8 @@ internal static class InputSchedulingVerification
                     a.Submit(Prediction(a, (int)t, t, press + 242 - t), t);
             }
             for (long t = press + 600; t < press + 700; t += 10) Poll(a, t, false);
+            Check(a.LastAttempt?.StreamDelayAdjustmentMs == shift && a.StreamDelayAdjustmentMs == 0,
+                $"A predictor was given a different delay change than its release used: {shift}.");
             return (due, a.LastAttempt, lead);
         }
         static ControllerOutputArbiter Start(VisionSettings settings, VisionControllerAction action)

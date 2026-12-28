@@ -549,6 +549,7 @@ internal sealed class ControllerOutputArbiter
     private double MinimumLeadFor(double strokeDurationMs) => VideoDelayMs + _settings.EstimatedInputDelayMs
         - _settings.CorrectionMs + _action.AnchorTimeFraction * strokeDurationMs - _settings.MaximumLatenessMs;
     public double MinimumStrokeLeadMs => MinimumLeadFor(EffectiveStrokeDurationMs);
+    public double StreamDelayAdjustmentMs => _shot == 0 ? 0 : _shotDelayMs;
     public long? DeadlineTimestamp => _deadline;
     internal ReleaseDeadline? ScheduledRelease
     {

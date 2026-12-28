@@ -345,6 +345,9 @@ public readonly record struct VisionSignalContext(ControllerState? Physical, lon
     public long StrokeAnchorTimestamp { get; init; }
     // Current scheduler budget in capture time, including its active per-profile corrections.
     public double? MinimumStrokeLeadMs { get; init; }
+    // Contract 32. The press's measured stream delay above its usual level, already part of the
+    // lead above. A deadline the plugin measures from the picture has to subtract it as well.
+    public double StreamDelayAdjustmentMs { get; init; }
     public PaddleButtons HeldPaddles { get; init; }
     public uint AssignedTriggerMask { get; init; }
     public bool VirtualTriggerHeld { get; init; }

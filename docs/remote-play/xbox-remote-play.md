@@ -231,7 +231,11 @@ dotnet run --project src/AccessRelayStudio/Verification -c Release -- --p4-deliv
 | Packet loss | Change in lost packets divided by the sum of received and lost packet changes for the same video stream. The first interval has no baseline. |
 | Controller writes | Local channel acceptance and rejection counts, plus median and p95 handoff time over the latest 256 accepted writes. These describe the C# call into the transport. |
 
-Per-attempt diagnostics store the native sample, its local clock timestamp and its RTT source. Jitter, decoder variation, FPS and packet loss can pause learning even when RTT is unavailable. A missing decode/jitter/FPS sample pauses learning until recent evidence is available. The window source can read the Xbox app’s visible stats overlay with Windows OCR.
+Per-attempt diagnostics store the native sample, its local clock timestamp and its RTT source. Jitter, decoder variation, FPS and packet loss can pause learning even when RTT is unavailable. A missing decode/jitter/FPS sample pauses learning until recent evidence is available.
+
+For actions with stream delay adaptation, a lasting ping change also moves the release. Studio saves the usual ping with each action's timing, taken from the first settled reading that timing was used at. Once five of the last six samples agree on another level, a release moves by the difference and learning resumes. Changes under 3 ms and single spikes move nothing. Learning waits while the ping is changing. The reading covers the network between the PC and the console only. Delay between the console and a game's servers is not visible to Studio.
+
+The window source can read the Xbox app’s visible stats overlay with Windows OCR.
 
 The `Diagnostics/Vision/attempt-*.json` files in the app folder carry the attempt evidence. The add-on also displays the location of its separate `ShotFeedbackHistory.jsonl`. When comparing the two capture sources, use the same console, PC, controller, shot, resolution and network, calibrate each source and keep separate sets of logs. Compare frame age, handoff timing, drops and shot outcomes over repeated trials.
 

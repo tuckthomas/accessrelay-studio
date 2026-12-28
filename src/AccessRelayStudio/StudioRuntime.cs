@@ -520,7 +520,7 @@ internal sealed class StudioRuntime : IDisposable, IAsyncDisposable
             {
                 HoldStartedTimestamp = _vision.HoldStartedTimestamp, TriggerSample = _vision.TriggerSample,
                 StrokeAnchorTimestamp = _vision.StrokeAnchorTimestamp,
-                MinimumStrokeLeadMs = _vision.MinimumStrokeLeadMs,
+                MinimumStrokeLeadMs = _vision.MinimumStrokeLeadMs, StreamDelayAdjustmentMs = _vision.StreamDelayAdjustmentMs,
                 HeldPaddles = _latest?.Input is { IsConnected: true } connectedInput ? connectedInput.HeldPaddles : PaddleButtons.None,
                 AssignedTriggerMask = _vision.Action.TriggerControlsMask | (IsLuaPluginTriggerActiveLocked() && _engine.ActiveLuaControl is { } luaControl ? (uint)luaControl : 0u),
                 VirtualTriggerHeld = IsLuaPluginTriggerActiveLocked() || _vision.Autopilot.VirtualTriggerHeld

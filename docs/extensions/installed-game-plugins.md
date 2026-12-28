@@ -140,3 +140,12 @@ Publish immutable paths in normalized capture coordinates with the original
 frame dimensions and timestamp. Use `Estimated` for dashed lines and `Fill` for
 hatched polygons. Return null when the scene is invalid. Studio clips paths to
 the fitted video and drops frames older than 300 ms.
+
+## Stream delay in the signal context (contract 32)
+
+`VisionSignalContext.StreamDelayAdjustmentMs` is the current press's stream delay
+above its usual level. `MinimumStrokeLeadMs` and forecasts returned as
+`TimeToTargetMs` already account for it. A predictor that returns its own
+`BackupAnchorTimestamp` should subtract any change since its reference when that
+reference was measured from a frame. An interval measured from the button press
+needs no change. The receipt reports the same value.
