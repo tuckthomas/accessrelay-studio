@@ -12,7 +12,7 @@ internal sealed partial class GStreamerPeer
     // clocksync spaces the packets evenly when an AI voice returns its audio in bursts.
     private const string VoicePipeline =
         " appsrc name=voice is-live=true format=time block=false caps=\"audio/x-raw,format=S16LE,rate=48000,channels=1,layout=interleaved\" ! " +
-        "clocksync ! opusenc audio-type=voice bitrate=32000 frame-size=20 ! rtpopuspay pt=111 ! " + OpusFormat + " ! peer.sink_0";
+        "clocksync ! opusenc audio-type=voice bitrate=32000 frame-size=20 ! rtpopuspay name=voicePay pt=111 ! " + OpusFormat + " ! peer.sink_0";
     private nint _voice;
     private bool _voiceAccepted;
     private ulong _voiceNext;
@@ -27,8 +27,18 @@ internal sealed partial class GStreamerPeer
         {
             GetPointer(pad, "transceiver", out var transceiver, 0);
             if (transceiver == 0) throw new InvalidOperationException("Could not negotiate an Xbox media track.");
-            // Without this, the offer would depend on what the idle encoder has produced.
-            try { gst_util_set_object_arg(transceiver, "codec-preferences", OpusFormat); }
+            // Advertise the sender before the first microphone or clip buffer exists.
+            // The payloader must use the same SSRC that the receiver learns from SDP.
+            try
+            {
+                string ssrc = Random.Shared.Next(1, int.MaxValue).ToString(System.Globalization.CultureInfo.InvariantCulture);
+                var pay = gst_bin_get_by_name(_pipeline, "voicePay");
+                if (pay == 0) throw new InvalidOperationException("Could not prepare the Xbox audio sender.");
+                try { gst_util_set_object_arg(pay, "ssrc", ssrc); }
+                finally { gst_object_unref(pay); }
+                gst_util_set_object_arg(pad, "msid", Guid.NewGuid().ToString("D"));
+                gst_util_set_object_arg(transceiver, "codec-preferences", OpusFormat + ",ssrc=(uint)" + ssrc);
+            }
             finally { gst_object_unref(transceiver); }
         }
         finally { gst_object_unref(pad); }
@@ -45,6 +55,7 @@ internal sealed partial class GStreamerPeer
     /// </remarks>
     public string CreateVoiceOffer(CancellationToken ct)
     {
+        _trace?.Invoke($"Voice: chat data channel {(ChatChannelOpen ? "open" : "not open")}.");
         uint audio = gst_pad_add_probe(_audioPad, DownstreamQueries, SkipCapsQuery, 0, 0);
         uint video = gst_pad_add_probe(_videoPad, DownstreamQueries, SkipCapsQuery, 0, 0);
         try { return CreateOffer(ct); }
@@ -68,7 +79,7 @@ internal sealed partial class GStreamerPeer
             ulong lead = (ulong)leadMilliseconds * Millisecond;
             // Start again after silence. Drop speech that would only add delay.
             if (_voiceNext < now) _voiceNext = now + lead;
-            else if (_voiceNext > now + lead + 500 * Millisecond) return true;
+            else if (_voiceNext > now + lead + 500 * Millisecond) return false;
 
             if (_voiceSamples.Length < samples.Length) _voiceSamples = new short[samples.Length];
             for (int i = 0; i < samples.Length; i++)

@@ -20,7 +20,7 @@ internal sealed partial class GStreamerPeer : IXboxMediaPeer
     private readonly object _voiceGate = new();
     private readonly ManualResetEventSlim _observing = new(false);
     private readonly MessageHandler _messageHandler;
-    private nint _pipeline, _peer, _sink, _bus, _control, _input, _message;
+    private nint _pipeline, _peer, _sink, _bus, _control, _input, _message, _chat;
     private nuint _handler, _beforeHandler, _afterHandler, _padHandler;
     private nint _videoPad, _audioPad;
     private readonly MessageHandler _padAdded;
@@ -334,6 +334,8 @@ internal sealed partial class GStreamerPeer : IXboxMediaPeer
             _input = AddChannel("input", "1.0");
             _drainHandler = ConnectQueue(_input, "on-buffered-amount-low", _inputDrained, 0, 0, 0);
             _message = AddChannel("message", "messageV1");
+            try { _chat = AddChannel("chat", "chatV1"); }
+            catch (InvalidOperationException) { _trace?.Invoke("Voice: chat data channel unavailable. Continuing Remote Play."); }
             _handler = g_signal_connect_data(_message, "on-message-string", _messageHandler, 0, 0, 0);
             if (gst_element_set_state(_pipeline, 4) == 0) throw new InvalidOperationException("The WebRTC pipeline could not start.");
         }
@@ -692,8 +694,9 @@ internal sealed partial class GStreamerPeer : IXboxMediaPeer
 
     public bool IsConnected { get { Get(_peer, "connection-state", out int state, 0); return state == 2; } }
 
+    internal bool ChatChannelOpen => Open(_chat);
     public string ChannelStatesDescription() =>
-        $"channels control={(Open(_control) ? "open" : "closed")}, input={(Open(_input) ? "open" : "closed")}, message={(Open(_message) ? "open" : "closed")}";
+        $"channels control={(Open(_control) ? "open" : "closed")}, input={(Open(_input) ? "open" : "closed")}, message={(Open(_message) ? "open" : "closed")}, chat={(ChatChannelOpen ? "open" : "closed")}";
 
     public bool SetPlaybackVolume(int percent, bool muted)
     {
@@ -1140,7 +1143,7 @@ internal sealed partial class GStreamerPeer : IXboxMediaPeer
         if (_presentProbe != 0 && _rendererSinkPad != 0) gst_pad_remove_probe(_rendererSinkPad, _presentProbe);
         if (_overrunHandler != 0) g_signal_handler_disconnect(_displayQueue, _overrunHandler);
         if (_handler != 0) g_signal_handler_disconnect(_message, _handler);
-        foreach (var obj in new[] { _rendererSinkPad, _renderer, _displayQueue, _colorRoutes, _videoPad, _audioPad, _before, _after, _decodedPad, _observationValve, _decodedAudio, _volume, _voice, _bus, _control, _input, _message, _sink, _peer, _pipeline })
+        foreach (var obj in new[] { _rendererSinkPad, _renderer, _displayQueue, _colorRoutes, _videoPad, _audioPad, _before, _after, _decodedPad, _observationValve, _decodedAudio, _volume, _voice, _bus, _control, _input, _message, _chat, _sink, _peer, _pipeline })
             if (obj != 0) gst_object_unref(obj);
         _nv12FallbackBgra = null;
         _observing.Dispose();

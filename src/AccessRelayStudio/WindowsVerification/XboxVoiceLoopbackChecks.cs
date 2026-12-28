@@ -45,7 +45,8 @@ internal static class XboxVoiceLoopbackChecks
             gst_util_set_object_arg(transceiver, "direction", (answersBothWaysFirst ? SendReceive : SendOnly).ToString());
             gst_element_set_state(server, 4);
 
-            string first = Negotiate(client, remote, client.CreateOffer(ct), ct);
+            string initialOffer = client.CreateOffer(ct);
+            string first = Negotiate(client, remote, initialOffer, ct);
             Check(XboxVoiceRoute.Accepts(XboxVoiceRoute.AudioDirection(first)) == answersBothWaysFirst, "The first answer has the wrong audio direction.");
             foreach (var candidate in LocalPlaybackMedia.RequireLoopback(await client.LocalIceAsync(ct)))
                 Candidate(remote, "add-ice-candidate", (uint)candidate.SdpMLineIndex, candidate.Candidate);
@@ -59,6 +60,9 @@ internal static class XboxVoiceLoopbackChecks
             string offer = XboxRemoteConnection.CreateChatOffer(client, answersBothWaysFirst, ct)
                 ?? throw new InvalidOperationException("The initial audio direction must not bypass Xbox chat activation.");
             Check(XboxVoiceRoute.Accepts(XboxVoiceRoute.AudioDirection(Negotiate(client, remote, offer, ct))), "The voice offer was refused.");
+            var sender = AudioSender(offer);
+            Check(sender == AudioSender(initialOffer), "Chat renegotiation changed the audio sender.");
+            Check(client.ChatChannelOpen, "The chat data channel did not open.");
             client.AllowVoice(true);
             Console.WriteLine("PASS renegotiated chat audio on a running session.");
 
@@ -66,7 +70,15 @@ internal static class XboxVoiceLoopbackChecks
             await Task.Delay(1500, ct); // A muted or stopped voice leaves a gap in the stream.
             Drain(heard);
             await SpeakAsync(client, heard, 1000, ct);
-            Console.WriteLine("PASS the other peer decoded the voice, including after a pause.");
+            var caps = gst_pad_get_current_caps(voicePad);
+            Check(caps != 0, "Missing received voice caps.");
+            try
+            {
+                Check(gst_structure_get_uint(gst_caps_get_structure(caps, 0), "ssrc", out var received) != 0
+                    && received == sender.Ssrc, "Received audio did not match the advertised sender.");
+            }
+            finally { gst_mini_object_unref(caps); }
+            Console.WriteLine("PASS the other peer decoded the advertised voice track, including after a pause.");
 
             var after = await PlayAsync(client, before, ct);
             Check(after.VoicePacketsSent > 50, "The sent voice packets were not counted: " + after);
@@ -79,6 +91,16 @@ internal static class XboxVoiceLoopbackChecks
             foreach (var item in new[] { transceiver, audioPad, voicePad, input, heard, remote, server }) gst_object_unref(item);
             GC.KeepAlive(linkVoice);
         }
+    }
+
+    private static (uint Ssrc, string Stream) AudioSender(string offer)
+    {
+        var audio = offer.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries)
+            .SkipWhile(line => !line.StartsWith("m=audio ")).Skip(1).TakeWhile(line => !line.StartsWith("m="));
+        var line = audio.FirstOrDefault(line => line.StartsWith("a=ssrc:") && line.Contains(" msid:"));
+        if (line is null || !uint.TryParse(line[7..line.IndexOf(' ')], out uint ssrc) || ssrc == 0)
+            throw new InvalidOperationException("No voice sender was advertised before audio started.");
+        return (ssrc, line.Split(" msid:")[1].Split(' ')[0]);
     }
 
     private static string Negotiate(GStreamerPeer client, nint remote, string offer, CancellationToken ct)

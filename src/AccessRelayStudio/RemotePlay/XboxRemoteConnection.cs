@@ -68,6 +68,7 @@ internal sealed class XboxRemoteConnection : IXboxPlayback
     private int _voiceRequested, _voice = (int)XboxVoiceState.Connecting;
     private XboxIce[] _localIce = [];
     private bool _firstAnswerAcceptsVoice;
+    private long _voiceSamplesQueued, _voiceBlocksRejected;
     internal XboxVoiceState VoiceState => Stopping || Peer is null ? XboxVoiceState.NoPlayer : (XboxVoiceState)Volatile.Read(ref _voice);
 
     internal void RetryVoice()
@@ -80,7 +81,11 @@ internal sealed class XboxRemoteConnection : IXboxPlayback
     internal void SendVoice(ReadOnlySpan<float> samples, int leadMilliseconds)
     {
         Volatile.Write(ref _voiceRequested, 1);
-        if (VoiceState == XboxVoiceState.Sending) Peer?.SendVoice(samples, leadMilliseconds);
+        if (VoiceState != XboxVoiceState.Sending) return;
+        if (Peer?.SendVoice(samples, leadMilliseconds) == true)
+            Interlocked.Add(ref _voiceSamplesQueued, samples.Length);
+        else
+            Interlocked.Increment(ref _voiceBlocksRejected);
     }
 
     // Xbox reserves a track even when the initial answer says sendrecv. GStreamer still needs
@@ -547,6 +552,9 @@ internal sealed class XboxRemoteConnection : IXboxPlayback
                     if (Stopwatch.GetElapsedTime(lastReport, sample).TotalSeconds >= 10)
                     {
                         static string Value(double? n) => n?.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture) ?? "unavailable";
+                        if (VoiceState == XboxVoiceState.Sending)
+                            Trace($"Voice: {Interlocked.Exchange(ref _voiceSamplesQueued, 0) / 48} ms queued, " +
+                                $"{Interlocked.Exchange(ref _voiceBlocksRejected, 0)} blocks rejected this interval.");
                         var video = peer.TakeVideoInterval();
                         if (stats.Path?.Stages is { } stageSample) Trace($"Local stage sample (ms, empty = unavailable): {stageSample}");
                         Trace($"Decoder buffering: {peer.DecoderSequence}, {video.Buffering}.");
@@ -570,7 +578,7 @@ internal sealed class XboxRemoteConnection : IXboxPlayback
                             $"{stats.JitterCounters?.ToString() ?? "rtpjitterbuffer unavailable"}, " +
                             $"renderer {Value(renderFps)} FPS, {overruns} display queue overruns, " +
                             $"{XboxPresentationStats.Read(peer.SwapChain)}, {stats.RenderedFrames?.ToString() ?? "unknown"} frames rendered, " +
-                            $"{stats.VoicePacketsSent?.ToString() ?? "no"} voice packets sent, " +
+                            $"{stats.VoicePacketsSent?.ToString() ?? "unreported"} voice packets sent, " +
                             $"{stats.RenderDroppedFrames?.ToString() ?? "unknown"} dropped by player, capture conversion {stats.ColorConversion ?? "pending"}, {input}.");
                         lastReport = sample;
                     }
