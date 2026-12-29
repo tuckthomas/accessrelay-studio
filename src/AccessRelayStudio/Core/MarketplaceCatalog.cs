@@ -145,11 +145,21 @@ internal sealed class MarketplaceClient(HttpClient http)
         if (!manifestPrereqs.SequenceEqual(entryPrereqs))
             throw new InvalidDataException("The package prerequisites do not match its listing.");
         string prefix = entry.ManifestPath[..^"pack.json".Length];
+        string library = SharedPoseStore.Library(staging, manifest);
         foreach (var asset in manifest.Assets)
         {
-            byte[] content = await DownloadAsync(prefix + asset.Path, checked((int)asset.Bytes), cancellation).ConfigureAwait(false);
+            cancellation.ThrowIfCancellationRequested();
+            if (asset.Shared && SharedPoseStore.Verified(library, asset)) continue;
+            string resource = asset.Shared ? "packages/" + SharedPoseStore.RelativePath(asset) : prefix + asset.Path;
+            byte[] content = await DownloadAsync(resource, checked((int)asset.Bytes), cancellation).ConfigureAwait(false);
             if (content.LongLength != asset.Bytes || !Convert.ToHexStringLower(SHA256.HashData(content)).Equals(asset.Sha256, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException("A downloaded package resource does not match its size or SHA-256.");
+            if (asset.Shared)
+            {
+                using var stream = new MemoryStream(content, writable: false);
+                SharedPoseStore.Install(library, asset, stream, cancellation);
+                continue;
+            }
             string destination = Path.Combine(staging, asset.Path.Replace('/', Path.DirectorySeparatorChar));
             Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
             GamePackDefinition.RejectLinks(staging, Path.GetDirectoryName(destination)!);

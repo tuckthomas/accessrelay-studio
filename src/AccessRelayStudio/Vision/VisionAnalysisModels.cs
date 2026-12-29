@@ -16,16 +16,17 @@ internal sealed class VisionAnalysisModels : IVisionAnalysisModels
     private bool[] _visited = [];
     private int[] _queue = [];
     public string ExecutionProvider { get; }
+    internal int PoseSize { get; } = RtmoModel.Tiny.Size;
     internal bool HasHandModel => _hand is not null;
     internal VisionAnalysisModels(VisionCaptureModelSet models, VisionExecutionProvider provider, string? assetRoot = null,
-        bool loadPose = true, bool poseOnly = false)
+        bool loadPose = true, bool poseOnly = false, RtmoSelection? rtmo = null)
     {
         ExecutionProvider = provider == VisionExecutionProvider.Cuda ? "CUDAExecutionProvider+CPU-operators" : "CPUExecutionProvider";
         if (models.Id.Any(c => !char.IsAsciiLetterOrDigit(c) && c != '-')) throw new InvalidDataException("Invalid capture model set.");
         string root = assetRoot is null ? Path.Combine(AppContext.BaseDirectory, "CaptureModels", models.Id) : Path.GetFullPath(assetRoot);
         string Verified(string name, string expected)
         {
-            string path = Path.Combine(root, name);
+            string path = name == "pose.onnx" ? SharedPoseStore.ForInference(root, expected) : Path.Combine(root, name);
             if (!File.Exists(path) || new FileInfo(path).Length is <= 0 or > 128 * 1024 * 1024)
                 throw new InvalidDataException($"The installed capture model {name} is missing or has an invalid size.");
             using var stream = File.OpenRead(path);
@@ -34,7 +35,18 @@ internal sealed class VisionAnalysisModels : IVisionAnalysisModels
             return path;
         }
         if (provider == VisionExecutionProvider.Cuda) VisionModel.PrepareLocalCudaRuntime();
-        _pose = loadPose ? new(Verified("pose.onnx", models.PoseSha256), provider) : null;
+        if (loadPose)
+        {
+            if (rtmo is not null && models.PoseSha256 == RtmoModel.Tiny.Hash)
+            {
+                var selected = RtmoModel.Require(rtmo.Model.Id);
+                if (!SharedPoseStore.Verified(rtmo.Library.Root, selected.Asset))
+                    throw new InvalidDataException($"The installed {selected.Id} model is missing or damaged.");
+                PoseSize = selected.Size;
+                _pose = new(rtmo.Library.PathFor(selected), provider);
+            }
+            else _pose = new(Verified("pose.onnx", models.PoseSha256), provider);
+        }
         if (loadPose && !string.IsNullOrWhiteSpace(models.HandSha256) && File.Exists(Path.Combine(root, "hand.onnx")))
         {
             try { _hand = new(Verified("hand.onnx", models.HandSha256), provider); }
@@ -62,14 +74,15 @@ internal sealed class VisionAnalysisModels : IVisionAnalysisModels
     {
         if (_pose is null) throw new InvalidOperationException("Pose detection is unavailable because the pose model was not loaded.");
         var region = searchRegion ?? new(0, 0, 1, 1); region.Validate();
-        const int size = 416; double ratio = Math.Min(size / (width * region.Width), size / (height * region.Height));
+        int size = PoseSize; double ratio = Math.Min(size / (width * region.Width), size / (height * region.Height));
         int rw = Math.Clamp((int)(width * region.Width * ratio), 1, size), rh = Math.Clamp((int)(height * region.Height * ratio), 1, size);
         var input = _pose.Input(size, size); input.Fill(114);
         Resize(bgra, width, height, stride, region, rw, rh, input, size, size, 1, 0);
         using var result = _pose.Run();
         var outputs = result.ToArray();
+        if (outputs.Length != 2) throw new InvalidDataException("Expected RTMO boxes and keypoints.");
         var det = outputs[0].GetTensorDataAsSpan<float>(); var joints = outputs[1].GetTensorDataAsSpan<float>();
-        if (det.Length % 5 != 0 || joints.Length != det.Length / 5 * 17 * 3)
+        if (det.Length % 5 != 0 || joints.Length != det.Length / 5 * VisionSharedModels.BodyPoseKeypoints * 3)
             throw new InvalidDataException("The person/pose outputs do not match the reviewed 17-keypoint contract.");
         var people = new List<VisionPersonPose>();
         for (int i = 0; i < det.Length / 5; i++)
@@ -78,10 +91,10 @@ internal sealed class VisionAnalysisModels : IVisionAnalysisModels
             double left = Math.Clamp(region.Left + det[i * 5] / (ratio * width), 0, 1), top = Math.Clamp(region.Top + det[i * 5 + 1] / (ratio * height), 0, 1);
             double right = Math.Clamp(region.Left + det[i * 5 + 2] / (ratio * width), 0, 1), bottom = Math.Clamp(region.Top + det[i * 5 + 3] / (ratio * height), 0, 1);
             if (right - left < .01 || bottom - top < .025) continue;
-            var pose = new VisionKeypoint[17];
+            var pose = new VisionKeypoint[VisionSharedModels.BodyPoseKeypoints];
             for (int k = 0; k < pose.Length; k++)
             {
-                int p = (i * 17 + k) * 3;
+                int p = (i * pose.Length + k) * 3;
                 pose[k] = new(region.Left + joints[p] / (ratio * width), region.Top + joints[p + 1] / (ratio * height), joints[p + 2]);
             }
             if (pose.Any(p => !double.IsFinite(p.X) || !double.IsFinite(p.Y) || !double.IsFinite(p.Confidence))) continue;

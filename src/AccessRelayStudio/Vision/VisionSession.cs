@@ -46,6 +46,9 @@ internal sealed class VisionSession : IDisposable
     private VisionPoseSample? _pose;
     private VisionSceneView? _scene;
     private volatile bool _poseOverlayActive, _poseEnabled;
+    internal RtmoPolicy? PosePolicy { get; set; }
+    internal string? PosePluginId { get; set; }
+    internal volatile string? ActivePoseModel;
     internal VisionSignalObservation? Signal => Volatile.Read(ref _signal);
     internal VisionRegionObservation? Tracking => Volatile.Read(ref _tracking);
     internal VisionPoseSample? Pose => Volatile.Read(ref _pose);
@@ -361,6 +364,11 @@ internal sealed class VisionSession : IDisposable
             using var guideDrain = new PreviewDrain(() => guides);
             var posePredictor = predictor as IVisionPosePredictor;
             var resolvedPoseModels = posePredictor?.PoseModels ?? poseModels;
+            var policy = PosePolicy;
+            string? primary = PosePluginId;
+            RtmoPlan? Plan() => policy?.Active(primary,
+                _runtime.Autopilot.Active?.Owner.Id ?? _runtime.Movement.Current?.Id,
+                posePredictor?.PoseDetectionEnabled ?? _poseEnabled);
             // Leave the model unloaded when detection starts off. A live
             // preference change can enable it without restarting capture.
             void PreparePose()
@@ -368,18 +376,21 @@ internal sealed class VisionSession : IDisposable
                 if (_runtime.Autopilot.Active is { } autopilotRun && poses is null)
                 {
                     poses = new VisionPoseWorker(resolvedPoseModels ?? autopilotRun.Owner.Models,
-                        settings.ExecutionProvider, autopilotRun.Owner.ModelRoot, sceneAnalyzer);
+                        settings.ExecutionProvider, autopilotRun.Owner.ModelRoot, sceneAnalyzer, Plan());
                     return;
                 }
                 if (_runtime.Movement.Current is { } binding && poses is null)
                 {
+                    // Keep optional hand landmarks with the active profile. A movement-only
+                    // binding can point directly to the shared body model.
+                    var root = resolvedPoseModels is not null && poseRoot is not null ? poseRoot : binding.Root;
                     poses = new VisionPoseWorker(resolvedPoseModels ?? binding.Plugin.MovementModels,
-                        settings.ExecutionProvider, binding.Root, sceneAnalyzer);
+                        settings.ExecutionProvider, root, sceneAnalyzer, Plan());
                     return;
                 }
                 bool allowed = posePredictor?.PoseDetectionEnabled ?? _poseEnabled;
                 if (poses is null && (loadModel || _poseOverlayActive || _runtime.PoseSignals.Length > 0) && poseRoot is not null && resolvedPoseModels is not null && allowed)
-                    poses = new VisionPoseWorker(resolvedPoseModels, settings.ExecutionProvider, poseRoot, sceneAnalyzer);
+                    poses = new VisionPoseWorker(resolvedPoseModels, settings.ExecutionProvider, poseRoot, sceneAnalyzer, Plan());
             }
             PreparePose();
             var window = capture as RemotePlayCapture;
@@ -593,6 +604,11 @@ internal sealed class VisionSession : IDisposable
                         {
                             if (diagnosticActive) sampled = sampled with { Pose = overlayPose };
                             Volatile.Write(ref _pose, overlayPose);
+                        }
+                        if (poses is not null)
+                        {
+                            poses.Select(Plan());
+                            ActivePoseModel = poses.ModelId;
                         }
                         VisionSignalContext? signalContext = sampled with { MinimumStrokeLeadMs = sampled.MinimumStrokeLeadMs
                             + Math.Max(0, Stopwatch.GetElapsedTime(frame.CaptureTicks, Stopwatch.GetTimestamp()).TotalMilliseconds),
@@ -808,6 +824,7 @@ internal sealed class VisionSession : IDisposable
             }
             try { hudOcr?.Dispose(); }
             catch (Exception error) { lock (_gate) _status = _status with { Message = "HUD OCR shutdown failed. " + error.Message }; }
+            ActivePoseModel = null;
             try { poses?.Dispose(); }
             catch (Exception error) { lock (_gate) _status = _status with { Message = "Pose shutdown failed. " + error.Message }; }
             try { model?.Dispose(); predictor?.Dispose(); _livePredictor = null; }

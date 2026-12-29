@@ -15,6 +15,7 @@ if (args is ["--goals"]) { GoalEngineVerification.Run(); return; }
 if (args is ["--colab"]) { ColabVerification.Run(); return; }
 if (args is ["--input-scheduling"]) { InputSchedulingVerification.Run(); return; }
 
+if (args is ["--shared-pose", .. var posePacks]) { await SharedPoseVerification.Run(posePacks); return; }
 if (args is ["--movement-pack", var movementManifest, var modelManifest]) { MovementVerification.VerifyPackages(movementManifest, modelManifest); return; }
 if (args is ["--player-menu"]) { PlayerQuickChoices(); PlayerRecordingSwitches(); PlayerShotReview(); Console.WriteLine("PASS player menus."); return; }
 if (args is ["--autopilot"]) { AutopilotVerification.Run(); return; }
@@ -68,6 +69,7 @@ var tests = new (string Name, Action Run)[]
     ("Bounded allocation-free runtime lock measurements, epochs, freeze and percentiles", RuntimeLockVerification.Run),
     ("Goal priority, forbidden options, steady choices and progress", GoalEngineVerification.Run),
     ("Versioned game packs, resource integrity, bounded import, tuning, Lua output and legacy profile compatibility", GamePackVerification.Run),
+    ("Shared pose dependency download, storage, uninstall and repair", () => SharedPoseVerification.Run().GetAwaiter().GetResult()),
     ("Themes: allowed colors, readable text, package rules and the Marketplace theme list", ThemeVerification.Run),
     ("Add-ons that supply audio: package rules, loading, file ownership and cleanup", AudioSourceVerification.Run),
     ("Notifications: add-on identity, repeats, limits, pop-up choices and storage", NotificationVerification.Run),
@@ -108,6 +110,7 @@ var tests = new (string Name, Action Run)[]
     ("Live input retains quick presses and projects both sticks", LiveFeedback),
     ("Stick output returns to zero at center while preserving movement and buttons", CenteredStickOutput),
     ("player quick choices", PlayerQuickChoices),
+    ("Player launchers follow the focused title and ignore stale add-on selections", PluginBoundaryVerification.PlayerTitles),
     ("Player recording switches lead every add-on menu and keep its own controls", PlayerRecordingSwitches),
     ("The player can ask to re-examine the last shot", PlayerShotReview),
     ("Profile round-trip, in-place save and import", Persistence),
@@ -154,7 +157,7 @@ static void PlayerQuickChoices()
     Equal(false, all.ForSlot(PlayerMenuSlot.Companion)!.Indicator);
     Equal(false, all.ForSlot(PlayerMenuSlot.Movement)!.Indicator);
     Equal(true, all.Movement!.AssistanceTarget);
-    Equal(VisionPlayerMenu.MovementToggle, all.Movement.Assistance!.Id);
+    Equal(VisionPlayerMenu.MovementPrefix + "guard", all.Movement.Assistance!.Id);
     var enabled = VisionPlayerMenu.WithMovement(all, movement, "guard", true);
     Equal(true, enabled.Movement!.Indicator);
     Equal(false, enabled.Movement.AssistanceTarget);

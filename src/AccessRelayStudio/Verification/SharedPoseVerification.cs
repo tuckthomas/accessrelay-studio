@@ -1,0 +1,126 @@
+using AccessRelayStudio.Core;
+using System.Net;
+using System.Security.Cryptography;
+using System.Text.Json;
+
+internal static class SharedPoseVerification
+{
+    private static void Check(bool ok, string message)
+    {
+        if (!ok) throw new Exception(message);
+    }
+
+    private static string Hash(byte[] bytes) => Convert.ToHexStringLower(SHA256.HashData(bytes));
+
+    private sealed class Catalog : HttpMessageHandler
+    {
+        internal readonly Dictionary<string, byte[]> Files = [];
+        internal int ModelRequests;
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            string path = request.RequestUri!.AbsoluteUri;
+            if (path.EndsWith("/pose.onnx")) ModelRequests++;
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(Files[path]) });
+        }
+    }
+
+    internal static async Task Run(params string[] manifests)
+    {
+        string temp = Directory.CreateTempSubdirectory("AccessRelay.SharedPose.").FullName;
+        try
+        {
+            var catalog = new Catalog();
+            using var http = new HttpClient(catalog);
+            var client = new MarketplaceClient(http);
+            string root = Path.Combine(temp, "library");
+            var library = new GamePackLibrary(root);
+            byte[] model = [1, 2, 3, 4];
+            var pose = new GamePackAsset(SharedPoseStore.AssetPath, GamePackAssetKind.CaptureModel, model.Length, Hash(model)) { Shared = true };
+            string url = MarketplaceClient.ContentUrl + "packages/.shared/vision/" + pose.Sha256 + "/pose.onnx";
+            catalog.Files[new Uri(url).AbsoluteUri] = model;
+            async Task<GamePackDefinition> Install(string id)
+            {
+                string prefix = $"packages/{id}/1.0.0/";
+                GamePackAsset Add(string path, GamePackAssetKind kind)
+                {
+                    byte[] content = [9, 8, 7];
+                    catalog.Files[new Uri(MarketplaceClient.ContentUrl + prefix + path).AbsoluteUri] = content;
+                    return new(path, kind, content.Length, Hash(content));
+                }
+                var manifest = new GamePackManifest
+                {
+                    Id = id, Name = id, Version = "1.0.0", GameId = id, Description = "Test", License = "test",
+                    SchemaVersion = 2, ApiVersion = 2,
+                    Runtime = new("runtime/fixture.dll", "Fixture.Factory", "ui/index.js", "training/check.py", "capture-models", 32),
+                    Assets = [Add("runtime/fixture.dll", GamePackAssetKind.Runtime), Add("ui/index.js", GamePackAssetKind.Ui),
+                              Add("training/check.py", GamePackAssetKind.Workflow), pose]
+                };
+                byte[] json = JsonSerializer.SerializeToUtf8Bytes(manifest, GamePackDefinition.Json);
+                string path = prefix + "pack.json";
+                catalog.Files[new Uri(MarketplaceClient.ContentUrl + path).AbsoluteUri] = json;
+                var entry = new MarketplaceEntry(id, id, "Test", "Test", "1.0.0", "plugin", "test", path, Hash(json), [], id, true);
+                string staging = Path.Combine(root, ".download-" + Guid.NewGuid().ToString("N"));
+                return library.Import(await client.DownloadPackAsync(entry, staging, default), default);
+            }
+
+            var first = await Install("alpha");
+            var second = await Install("beta");
+            string shared = first.ResourcePath(pose);
+            Check(catalog.ModelRequests == 1 && shared == second.ResourcePath(pose) &&
+                Directory.GetFiles(root, "pose.onnx", SearchOption.AllDirectories).Length == 1,
+                "Two games fetched or stored more than one model.");
+            Check(SharedPoseStore.ForInference(Path.Combine(second.DirectoryPath, "capture-models"), pose.Sha256) == shared,
+                "Model resolution used a private path.");
+            void Reject(GamePackAsset asset)
+            {
+                var changed = first.Manifest with { Assets = [.. first.Manifest.Assets.Where(a => !a.Shared), asset] };
+                try { changed.Validate(); throw new Exception("Accepted an invalid shared asset."); }
+                catch (InvalidDataException) { }
+            }
+            Reject(pose with { Path = "capture-models/other.onnx" });
+            Reject(pose with { Path = "data/example.json", Kind = GamePackAssetKind.Data });
+            Reject(pose with { Sha256 = "../unsafe" });
+            Reject(pose with { Shared = false });
+            await library.UninstallAsync(first, null, _ => { }, default);
+            Check(File.Exists(shared) && library.Scan().Packs.Single().Manifest.Id == "beta", "Uninstall broke another game.");
+            File.WriteAllBytes(shared, [4, 3, 2, 1]);
+            Check(library.Scan().Errors.Length == 1, "A subsequent scan accepted a tampered dependency.");
+            catalog.Files[new Uri(url).AbsoluteUri] = [3, 4, 1, 2];
+            try { await Install("gamma"); throw new Exception("Accepted a corrupt download."); }
+            catch (InvalidDataException) { }
+            catalog.Files[new Uri(url).AbsoluteUri] = model;
+            await Install("gamma");
+            Check(catalog.ModelRequests == 3 && library.Scan().Errors.IsEmpty && File.ReadAllBytes(shared).SequenceEqual(model),
+                "The shared store did not recover from corruption.");
+            Console.WriteLine("PASS one model download, shared storage, isolated uninstall, tamper detection and verified repair.");
+
+            if (manifests.Length == 0) return;
+            string real = Path.Combine(temp, "installed");
+            var packages = new GamePackLibrary(real);
+            foreach (string path in manifests) packages.Import(Path.GetFullPath(path), default);
+            var loader = new InstalledGamePlugins(real, id => Path.Combine(temp, "profiles", id));
+            var installed = loader.Reload();
+            Check(loader.Errors.Length == 0 && loader.Plugins.Count == manifests.Length, string.Join(" ", loader.Errors));
+            string file = Directory.GetFiles(real, "pose.onnx", SearchOption.AllDirectories).Single();
+            string digest = Hash(File.ReadAllBytes(file));
+            foreach (var pack in installed.Packs)
+            {
+                var asset = pack.Manifest.Assets.Single(a => a.Shared);
+                Check(asset.Sha256 == digest && pack.ResourcePath(asset) == file &&
+                    SharedPoseStore.ForInference(loader.ModelDirectory(pack.Manifest.GameId), digest) == file, "Inconsistent model location.");
+            }
+            foreach (var provider in loader.Plugins.OfType<IVisionMovementPlugin>())
+                Check(loader.PoseDirectory(provider.MovementModels.PoseSha256) == Path.GetDirectoryName(file), "Missing movement model.");
+            foreach (var provider in loader.Plugins.OfType<IVisionAutopilotPlugin>())
+            {
+                var models = provider.AutopilotModels;
+                var directory = loader.CaptureModelsDirectory(models);
+                Check(directory != null && SharedPoseStore.ForInference(directory, models.PoseSha256) == file &&
+                    new[] { "hand.onnx", "text-rec.onnx", "text-det.onnx" }.All(name => File.Exists(Path.Combine(directory, name))),
+                    "The pose dependency displaced game-specific models.");
+            }
+            Console.WriteLine($"PASS {installed.Packs.Length} loaded implementations, one pose file, game-specific assets intact.");
+        }
+        finally { Directory.Delete(temp, recursive: true); }
+    }
+}

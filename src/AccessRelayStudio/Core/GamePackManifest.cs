@@ -4,7 +4,11 @@ namespace AccessRelayStudio.Core;
 
 public enum GamePackAssetKind { Lua, Model, VisionManifest, Runtime, Ui, Workflow, CaptureModel, Data, Theme }
 public enum GamePackTuningKind { Range, Choice }
-public sealed record GamePackAsset(string Path, GamePackAssetKind Kind, long Bytes, string Sha256);
+public sealed record GamePackAsset(string Path, GamePackAssetKind Kind, long Bytes, string Sha256)
+{
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool Shared { get; init; }
+}
 public sealed record GamePackSidebarPage(string Id, string Label, string Icon, int Order = 100);
 public sealed record GamePackRuntime(string Assembly, string Factory, string UiEntry, string TrainingEntry, string ModelDirectory, int ContractVersion = 1, string AuditEntry = "", string ExperimentsEntry = "", GamePackSidebarPage? SidebarPage = null);
 public sealed record GamePackChoice(string Label, double Value);
@@ -50,7 +54,7 @@ public sealed record GamePackReference(string Id, string Version, string Manifes
 }
 public sealed record GamePackManifest
 {
-    internal const int MaximumRuntimeContract = 32;
+    internal const int MaximumRuntimeContract = 33;
     // The first contract with packages that supply audio and belong to no game.
     private const int AudioSourceContract = 21;
     // The first contract with non-game plugins that contribute a sidebar workspace page.
@@ -134,12 +138,20 @@ public sealed record GamePackManifest
                 || (asset.Kind == GamePackAssetKind.Data && Path.GetExtension(asset.Path) is not (".json" or ".txt" or ".md" or ".jpg" or ".jpeg" or ".png" or ".webp"))
                 || !Hash(asset.Sha256) || asset.Bytes <= 0 || asset.Bytes > limit)
                 throw new InvalidDataException("Invalid resource path, size, type or SHA-256.");
+            if (asset.Shared && (Runtime is not { ContractVersion: >= 32 } || GameId.Length == 0 ||
+                asset.Kind != GamePackAssetKind.CaptureModel || asset.Path != SharedPoseStore.AssetPath ||
+                asset.Sha256 != asset.Sha256.ToLowerInvariant()))
+                throw new InvalidDataException("Only the contract 32 pose model can use shared storage.");
+            if (Runtime is { ContractVersion: >= 32 } && !asset.Shared &&
+                asset.Path.Equals(SharedPoseStore.AssetPath, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("Declare the shared pose dependency instead of bundling a private copy.");
             total += asset.Bytes;
         }
         if (total > 256L * 1024 * 1024 || Assets.Count(asset => asset.Kind == GamePackAssetKind.Lua) > 32
             || Assets.Count(asset => asset.Kind == GamePackAssetKind.Model) > 4 || Assets.Count(asset => asset.Kind == GamePackAssetKind.VisionManifest) > 4
             || Assets.Count(asset => asset.Kind == GamePackAssetKind.CaptureModel) > 8
-            || (VisionAdapter == "none" && Assets.Any(asset => asset.Kind is GamePackAssetKind.Model or GamePackAssetKind.VisionManifest or GamePackAssetKind.CaptureModel)))
+            || (VisionAdapter == "none" && Assets.Any(asset => !asset.Shared &&
+                asset.Kind is (GamePackAssetKind.Model or GamePackAssetKind.VisionManifest or GamePackAssetKind.CaptureModel))))
             throw new InvalidDataException("Game pack exceeds resource limits or supplies models without a vision adapter.");
         if (IsTheme && (Assets.Length != 1 || Assets[0].Path != StudioTheme.AssetPath || GameId.Length != 0 || VisionAdapter != "none"
             || !Bindings.IsDefaultOrEmpty || !Tuning.IsDefaultOrEmpty || !Presets.IsDefaultOrEmpty || !Prerequisites.IsDefaultOrEmpty))

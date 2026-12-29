@@ -61,7 +61,15 @@ public sealed partial class DesktopXboxPlayer
 
     private void OnTitleChanged(XboxTitleInfo title)
     {
-        if (!_closing) DispatcherQueue.TryEnqueue(() => { if (!_closing) _ = ObserveTitle?.Invoke(); });
+        if (!_closing) DispatcherQueue.TryEnqueue(() =>
+        {
+            if (_closing) return;
+            _ = ObserveTitle?.Invoke();
+            // Update both docked and floating launchers even if activation was
+            // skipped because capture or an edit is in progress.
+            RefreshPlayerState();
+            LayoutPlayer();
+        });
     }
 
     internal void ShowDisconnected(string? message)

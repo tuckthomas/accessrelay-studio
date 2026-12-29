@@ -21,6 +21,22 @@ for (int i = 0; i < args.Length; i++)
 }
 args = filteredArgs.ToArray();
 
+if (args is ["--rtmo-checks"])
+{
+    RtmoChecks.Verify();
+    return;
+}
+if (args is ["--rtmo-live-checks", var rtmoStudio])
+{
+    RtmoChecks.Live(rtmoStudio);
+    return;
+}
+if (args is ["--rtmo-benchmark", var installation, var archives, var framesFile, var backend])
+{
+    RtmoChecks.Benchmark(installation, archives, framesFile, backend);
+    return;
+}
+
 if (args is ["--soundboard"]) { SoundboardChecks.Run(); return; }
 
 if (args is ["--xbox-rust-abi"]) { await XboxRustEngineChecks.RunAsync(); return; }

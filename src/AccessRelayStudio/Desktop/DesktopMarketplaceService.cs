@@ -247,8 +247,9 @@ internal sealed class DesktopMarketplaceService(IMarketplaceInstallation control
     private async Task InstallEntryAsync(MarketplaceClient client, MarketplaceEntry entry, CancellationToken cancellation)
     {
         requirePluginIdle?.Invoke();
-        string cache = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "MarketplaceCache"));
-        string staging = Path.GetFullPath(Path.Combine(cache, Guid.NewGuid().ToString("N")));
+        // Hidden staging shares the installed library's model store and is never scanned as a package.
+        string cache = Path.GetFullPath(visionPlugins.LibraryDirectory);
+        string staging = Path.Combine(cache, ".download-" + Guid.NewGuid().ToString("N"));
         try
         {
             var path = await client.DownloadPackAsync(entry, staging, cancellation);

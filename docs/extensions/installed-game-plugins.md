@@ -141,7 +141,30 @@ frame dimensions and timestamp. Use `Estimated` for dashed lines and `Fill` for
 hatched polygons. Return null when the scene is invalid. Studio clips paths to
 the fitted video and drops frames older than 300 ms.
 
-## Stream delay in the signal context (contract 32)
+## Shared pose model (contract 32)
+
+A game that consumes body poses declares a single capture-model asset at
+`capture-models/pose.onnx` with `shared: true`, its byte count and its lowercase
+SHA-256. This is a logical path. Studio derives the physical path from the digest
+and never accepts a storage path or URL from a plugin.
+
+The Marketplace stores one copy under `packages/.shared/vision/<sha256>/pose.onnx`.
+Installation verifies an existing copy in the installed library or fetches the
+model, checks its size and SHA-256, and atomically installs it under
+`.shared/vision/<sha256>/pose.onnx`. Standalone imports keep the package tree
+and its shared store together. Removing a game leaves the model available for
+other games. Distinct digests can coexist for pinned packages.
+
+The host resolves the pose asset independently from a game's optional hand and
+text models. Movement and autopilot implementations must request the declared
+pose digest. Plugins read this pinned contract directly from
+`AccessRelayStudio.Core.VisionSharedModels` (`BodyPose` and `BodyPoseSha256`) in
+`AccessRelayStudio.Engine`, so plugin projects do not need to link any external
+shared vision source or model definition file. A model-only dependency does not
+require a training adapter or a second game's plugin. The capture session owns
+inference and the active tracker consumes its 17-keypoint observations.
+
+## Stream delay in the signal context (contract 33)
 
 `VisionSignalContext.StreamDelayAdjustmentMs` is the current press's stream delay
 above its usual level. `MinimumStrokeLeadMs` and forecasts returned as

@@ -39,6 +39,13 @@ internal sealed class InstalledGamePlugins(
         _activeWorkspaces = [];
     }
     private Loaded[] _active = [];
+    // Different add-ons for a game usually have different adapter IDs. Use
+    // the canonical Xbox title shared by the player menu for game preferences.
+    internal PoseGame[] PoseGames() => _active
+        .Where(item => item.Pack.Manifest.Assets.Any(a => a.Shared && a.Path == SharedPoseStore.AssetPath))
+        .Select(item => PoseGame.From(item.Pack.Manifest, item.Vision is IVisionMovementPlugin { UsesRightStick: true }))
+        .ToArray();
+
     internal IReadOnlyList<IVisionGamePlugin> Plugins => _active.Select(item => item.Vision).ToArray();
     internal IReadOnlyList<IGameControllerPlugin> ControllerAdapters => _active.Select(item => item.Vision).OfType<IGameControllerPlugin>().ToArray();
     internal IReadOnlyList<IVisionGamePlugin> PrerequisitesFor(string id)
@@ -49,17 +56,7 @@ internal sealed class InstalledGamePlugins(
     }
 
     internal string[] Errors { get; private set; } = [];
-    internal IVisionGamePlugin? MatchXboxTitle(uint id)
-    {
-        IVisionGamePlugin? match = null;
-        foreach (var item in _active)
-        {
-            if (!TitleIds(item.Pack).Contains(id)) continue;
-            if (match is not null) return null;
-            match = item.Vision;
-        }
-        return match;
-    }
+    internal PlayerPluginCatalog Player { get; private set; } = new([]);
 
     private uint[] TitleIds(GamePackDefinition pack)
     {
@@ -136,6 +133,7 @@ internal sealed class InstalledGamePlugins(
     internal GamePackInventory Reload() => Activate(new GamePackLibrary(directory).Scan());
 
     internal bool HasInventory { get; private set; }
+    internal string LibraryDirectory => directory;
     internal GamePackInventory Activate(GamePackInventory inventory)
     {
         HasInventory = true;
@@ -176,6 +174,9 @@ internal sealed class InstalledGamePlugins(
             catch (Exception error) { errors.Add(pack.Manifest.Name + ": " + error.GetBaseException().Message); }
         }
         _active = active.ToArray(); _activeSources = sources.ToArray(); _activeWorkspaces = workspaces.ToArray(); Errors = errors.ToArray();
+        // Read checked launch metadata once per inventory, never on player refresh.
+        Player = new(_active.Select(item => new PlayerPlugin(item.Vision, item.Pack.Manifest.XboxTitleId,
+            TitleIds(item.Pack))).ToArray());
         return inventory;
     }
 
@@ -192,6 +193,13 @@ internal sealed class InstalledGamePlugins(
         if (plugin.Id != pack.Manifest.GameId || plugin.OutputContract != pack.Manifest.VisionAdapter
             || plugin.TrainingWorkflowFile != Path.GetFileName(runtime.TrainingEntry))
             throw new InvalidDataException("The loaded implementation does not match its package declaration.");
+        if (runtime.ContractVersion >= 32)
+        {
+            var pose = pack.Manifest.Assets.SingleOrDefault(a => a.Shared);
+            if ((plugin is IVisionMovementPlugin movement && movement.MovementModels.PoseSha256 != pose?.Sha256) ||
+                (plugin is IVisionAutopilotPlugin pilot && pilot.AutopilotModels.PoseSha256 != pose?.Sha256))
+                throw new InvalidDataException("The tracker and its shared pose dependency disagree.");
+        }
         _factories[pack.ManifestSha256] = factory;
         return plugin;
     }
@@ -302,10 +310,13 @@ internal sealed class InstalledGamePlugins(
     }
     internal string? PoseDirectory(string hash)
     {
-        var match = _active.FirstOrDefault(item => item.Pack.Manifest.Assets.Any(a =>
-            a.Kind == GamePackAssetKind.CaptureModel && a.Path == "capture-models/pose.onnx" &&
-            string.Equals(a.Sha256, hash, StringComparison.OrdinalIgnoreCase)));
-        return match is null ? null : ModelDirectory(match.Vision.Id);
+        var match = (from item in _active
+                     from asset in item.Pack.Manifest.Assets
+                     where asset.Kind == GamePackAssetKind.CaptureModel && asset.Path == SharedPoseStore.AssetPath &&
+                         string.Equals(asset.Sha256, hash, StringComparison.OrdinalIgnoreCase)
+                     orderby asset.Shared descending
+                     select item.Pack.ResourcePath(asset)).FirstOrDefault();
+        return Path.GetDirectoryName(match);
     }
     internal string? CaptureModelsDirectory(VisionCaptureModelSet models)
     {
@@ -322,7 +333,14 @@ internal sealed class InstalledGamePlugins(
                 ? PoseDirectory(models.PoseSha256)
                 : null;
     }
-    internal string ModelDirectory(string gameId) => Path.Combine(Require(gameId).Pack.DirectoryPath, "capture-models");
+    internal string ModelDirectory(string gameId)
+    {
+        var pack = Require(gameId).Pack;
+        if (pack.Manifest.Assets.FirstOrDefault(a => a.Shared) is { } pose &&
+            !pack.Manifest.Assets.Any(a => a.Kind == GamePackAssetKind.CaptureModel && !a.Shared))
+            return Path.GetDirectoryName(pack.ResourcePath(pose))!;
+        return Path.Combine(pack.DirectoryPath, "capture-models");
+    }
     private Loaded Require(string gameId) => _active.FirstOrDefault(item => item.Vision.Id == gameId)
         ?? throw new InvalidOperationException("The game implementation is not installed.");
 

@@ -682,7 +682,7 @@ public sealed partial class DesktopWindow : Window
                 && !method.StartsWith("app.models.", StringComparison.Ordinal) && !method.StartsWith("app.llm.", StringComparison.Ordinal)
                 && !method.StartsWith("app.notifications.", StringComparison.Ordinal) && !method.StartsWith("workspace.", StringComparison.Ordinal)
                 && (!method.StartsWith("app.narration.", StringComparison.Ordinal) || method is "app.narration.configure" or "app.narration.pause" or "app.narration.resume")
-                && method is not ("app.firstFrame" or "app.page" or "app.bootstrap" or "app.draftState" or "app.themeSet" or "app.benchmark" or "app.resourceVisibility")) PublishSnapshot();
+                && method is not ("app.firstFrame" or "app.page" or "app.bootstrap" or "app.draftState" or "app.themeSet" or "app.benchmark" or "app.poseSettings" or "app.resourceVisibility")) PublishSnapshot();
         }
         catch (Exception error)
         {
@@ -822,6 +822,11 @@ public sealed partial class DesktopWindow : Window
                 // Add-ons can still be loading. The interface asks again when they are ready.
                 ApplyTheme(theme, _controller?.Themes.FirstOrDefault(item => item.Id == args.Text("id") && item.Base == theme)?.Theme);
                 return null;
+            case "app.poseSettings":
+            case "app.poseSelectionSet":
+            case "app.poseBenchmark":
+            case "app.poseCancel":
+                return await _vision!.PoseCommandAsync(method, args);
             case "app.xboxColorConversionSet":
                 bool forceCpu = args.GetProperty("forceCpu").GetBoolean();
                 _preferences.SaveXboxCpuConversion(forceCpu);

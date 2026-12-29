@@ -210,6 +210,7 @@ internal sealed partial class DesktopVisionService
 
     private async Task ObserveTitleAsync()
     {
+        RefreshGuideProvider();
         if (_disposed || _activatingTitle || _xbox is not { Stopping: false, Peer: { } peer } connection
             || _xboxPlayer is not { IsClosing: false } player) return;
         var title = peer.Title;
@@ -237,7 +238,7 @@ internal sealed partial class DesktopVisionService
                     _luaController?.ApplyInventory(activated);
                 }
             }
-            var match = _installedPlugins?.MatchXboxTitle(title.Id);
+            var match = _installedPlugins?.Player.MatchXboxTitle(title.Id);
             if (match is null)
             {
                 XboxRemoteConnection.Trace($"Xbox title {title.Id}: no unique installed plugin.");
@@ -265,27 +266,31 @@ internal sealed partial class DesktopVisionService
         finally { _activatingTitle = false; }
     }
 
+    private PlayerPlugins PlayerAddons(string? activePilot, string? enabledMovement)
+    {
+        uint title = _xbox is { Stopping: false, Peer.Title: { Focused: true } focused } ? focused.Id : 0;
+        return _installedPlugins?.Player.Resolve(_direct, title, _plugin, activePilot, enabledMovement) ?? default;
+    }
+
+    private void RefreshGuideProvider()
+    {
+        if (_disposed || _session is null) return;
+        _session.GuideProvider = PlayerAddons(_runtime()?.Autopilot.Active?.Owner.Id, null).Autopilot as IVisionGuideProvider;
+    }
+
     private VisionPlayerMenu? GetPlayerMenu()
     {
         if (_disposed) return null;
         var runtime = _runtime();
         var active = runtime?.Autopilot.Active?.Owner.Id;
-        var menu = _plugin is IVisionAutopilotPlugin or IVisionMovementPlugin ? null : _plugin?.DescribePlayerMenu(_settings, runtime?.VisionStatus.Armed == true);
+        var enabled = runtime?.EnabledMovementId;
+        var addons = PlayerAddons(active, enabled);
+        var menu = addons.Primary?.DescribePlayerMenu(_settings, runtime?.VisionStatus.Armed == true);
         if (menu is not null)
             menu = PlayerRecordingControls.Add(PlayerReviewControl.Add(menu, CanReviewLastShot), CanRecordGame && !_gameRecordingStarting && _gameRecorder?.Status is not { IsRecording: false, IsFinished: false },
                 _gameRecorder?.Status.IsRecording == true, _session?.DiagnosticSnapshot?.IsRecording == true);
 
-        var plugins = _plugins();
-        var provider = plugins.FirstOrDefault(p => p is IVisionAutopilotPlugin && (active is null || p.Id == active));
-        if (provider?.DescribePlayerMenu(_settings) is { } pilot)
-            menu = VisionPlayerMenu.WithAutopilot(menu, pilot, provider.Id, active == provider.Id);
-
-        var enabled = runtime?.EnabledMovementId;
-        var movement = enabled is null && _plugin is IVisionMovementPlugin ? _plugin :
-            plugins.FirstOrDefault(p => p is IVisionMovementPlugin && (enabled is null || p.Id == enabled));
-        return movement?.DescribePlayerMenu(_settings) is { } controls
-            ? VisionPlayerMenu.WithMovement(menu, controls, movement.Id, enabled == movement.Id)
-            : menu;
+        return addons.AddCompanions(menu, _settings, active, enabled);
     }
 
     private Task<VisionPlayerMenu?> ApplyPlayerControlFromPlayerAsync(string controlId, System.Text.Json.JsonElement value)
@@ -305,11 +310,13 @@ internal sealed partial class DesktopVisionService
                 var settings = new Dictionary<string, bool> { [controlId[VisionPlayerMenu.GuidePrefix.Length..]] = value.GetBoolean() };
                 await InvokeAsync("autopilotConfigure", JsonSerializer.SerializeToElement(new { id, settings }));
             }
-            else if (controlId == VisionPlayerMenu.MovementToggle)
+            else if (controlId.StartsWith(VisionPlayerMenu.MovementPrefix, StringComparison.Ordinal))
             {
                 var menu = GetPlayerMenu();
                 var movement = menu?.Movement ?? menu;
-                if (movement?.MovementId is not { } id || movement.AssistanceTarget is not bool enabled ||
+                // A title switch can replace the launcher between pointer-down and click.
+                if (movement?.MovementId is not { } id || movement.Assistance?.Id != controlId ||
+                    movement.AssistanceTarget is not bool enabled ||
                     value.ValueKind is not (JsonValueKind.True or JsonValueKind.False) || value.GetBoolean() != enabled)
                     return menu;
                 var settings = enabled ? MovementPreferences(id) : default;

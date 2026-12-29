@@ -271,7 +271,7 @@ internal sealed partial class DesktopVisionService : IDesktopModule
                 throw new InvalidOperationException("Choose an installed autopilot add-on.");
             var settings = args.GetProperty("settings").Clone();
             var updated = provider.UpdateAutopilotSettings(settings);
-            if (_session != null && provider is IVisionGuideProvider guides) _session.GuideProvider = guides;
+            if (provider is IVisionGuideProvider) RefreshGuideProvider();
             return new { state = updated, live = _runtime()?.Autopilot.Snapshot };
         }
         if (action == "autopilotResetProgress")
@@ -800,7 +800,7 @@ internal sealed partial class DesktopVisionService : IDesktopModule
             throw new InvalidOperationException("Choose an installed autopilot add-on.");
         var models = provider.AutopilotModels;
         var root = _installedPlugins?.CaptureModelsDirectory(models) ?? Path.Combine(AppContext.BaseDirectory, "CaptureModels", models.Id);
-        if (!File.Exists(Path.Combine(root, "pose.onnx"))
+        if (!File.Exists(SharedPoseStore.ForInference(root, models.PoseSha256))
             || !File.Exists(Path.Combine(root, "text-det.onnx"))
             || !File.Exists(Path.Combine(root, "text-rec.onnx")))
             throw new InvalidOperationException("Install the required capture models before enabling Autopilot.");
@@ -1238,14 +1238,16 @@ internal sealed partial class DesktopVisionService : IDesktopModule
         var poseRoot = _installedPlugins is not null && _plugin is { } activePlugin ? _installedPlugins.ModelDirectory(activePlugin.Id) : null;
         bool poseEnabled = poseProfile?.IsPoseDetectionEnabled(_settings) ?? false;
         _session ??= new VisionSession(runtime); _session.SetPreviewEnabled(PresentPreview);
-        _session.GuideProvider = _plugins().OfType<IVisionGuideProvider>().FirstOrDefault();
+        _session.PosePolicy = PosePolicy(captureSettings.ExecutionProvider);
+        _session.PosePluginId = _plugin?.Id;
+        RefreshGuideProvider();
         _session.IsPriorityOcrBusy = () => _feedbackOcr?.IsGradingShot == true;
         _session.SetPoseOverlayActive(_poseOverlayDesired);
         var captureProvider = _settings.ExecutionProvider;
         try
         {
             var tracker = predictor is null ? _profile?.CreateRegionTracker(_settings,
-                models => new VisionAnalysisModels(models, captureProvider, _installedPlugins?.ModelDirectory(RequirePlugin().Id))) : null;
+                models => CaptureAnalysis(models, captureProvider, _session.PosePolicy)) : null;
             var sceneAnalyzer = poseProfile?.CreateSceneAnalyzer(_settings);
             if (peer is not null) _session.StartDirect(peer, captureSettings, loadModel, tracker, predictor, poseRoot, poseModels, poseEnabled, sceneAnalyzer);
             else _session.Start(source!.Hwnd, captureSettings, loadModel, tracker, predictor, poseRoot, poseModels, poseEnabled, sceneAnalyzer);
@@ -1516,7 +1518,7 @@ internal sealed partial class DesktopVisionService : IDesktopModule
                 {
                     folder = await Task.Run(() => VisionTrainingPreparation.Prepare(folder, profile, settings, cancellation,
                         (done, total) => _notice = $"Preparing player and HUD regions: {done * 100 / total}%.",
-                        models => new VisionAnalysisModels(models, settings.ExecutionProvider, _installedPlugins?.ModelDirectory(RequirePlugin().Id))), cancellation);
+                        models => CaptureAnalysis(models, settings.ExecutionProvider, PosePolicy(settings.ExecutionProvider))), cancellation);
                 }
                 catch (Exception error) when (error is not OperationCanceledException)
                 { preparationError = "The raw gameplay is available for review. Player-region preparation failed: " + error.Message; }
@@ -2031,6 +2033,7 @@ internal sealed partial class DesktopVisionService : IDesktopModule
     public void Dispose()
     {
         if (_disposed) return;
+        _poseWork?.Cancel();
         // Closing Studio is not a disconnect. The next start restores this player.
         if (!DesktopEnvironment.IsVerification && _direct && _xbox is { Stopping: false, Peer: not null }) _selection.RememberPlayer();
         _disposed = true; CancelOperation();

@@ -10,6 +10,16 @@ public sealed record VisionPersonPose(VisionCrop Bounds, double Confidence, Visi
 public sealed record VisionTextRegion(string Text, double Confidence, VisionCrop Bounds);
 public sealed record VisionCaptureModelSet(string Id, string PoseSha256, string TextDetectorSha256, string TextRecognizerSha256,
     string? HandSha256 = null);
+/// <summary>Pinned shared body-pose contract owned by Studio's ONNX pose decoder.</summary>
+public static class VisionSharedModels
+{
+    public const string BodyPoseName = "RTMO-t body7";
+    public const int BodyPoseInputSize = 416;
+    public const int BodyPoseKeypoints = 17;
+    public const long BodyPoseBytes = 27_342_008;
+    public const string BodyPoseSha256 = "20aad6e2e42359cac1c5b4a0b2da00e29bfe91a72a782fdcf287d273a04c1b24";
+    public static readonly VisionCaptureModelSet BodyPose = new("shared-pose", BodyPoseSha256, "", "");
+}
 public interface IVisionAnalysisModels : IDisposable
 {
     string ExecutionProvider { get; }

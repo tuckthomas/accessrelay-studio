@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Button, Card, Disclosure, Field, Icon, KeyValueList, Notice, SectionHeader, Select, SelectOption, StatusText, Tabs, type PageProps } from '../ui';
+import { PoseSettings } from './settings/PoseSettings';
 import { DiagnosticsSettings } from './settings/DiagnosticsSettings';
 import { RecordingSettings } from './settings/RecordingSettings';
 import { TrainingJobsPanel } from './TrainingJobsPanel';
@@ -10,10 +11,10 @@ import { AppearanceSettings } from './settings/AppearanceSettings';
 import { NotificationSettings } from './settings/NotificationSettings';
 import { ChangeLog } from './settings/ChangeLog';
 
-export type SettingsTab = 'general' | 'notifications' | 'devices' | 'recording' | 'diagnostics' | 'assistant' | 'ai' | 'updates';
+export type SettingsTab = 'general' | 'notifications' | 'devices' | 'pose' | 'recording' | 'diagnostics' | 'assistant' | 'ai' | 'updates';
 const settingsTabs: { id: SettingsTab; label: string }[] = [
   { id: 'general', label: 'General' }, { id: 'notifications', label: 'Notifications' },
-  { id: 'devices', label: 'Devices' }, { id: 'recording', label: 'Recording' },
+  { id: 'devices', label: 'Devices' }, { id: 'pose', label: 'Pose estimation' }, { id: 'recording', label: 'Recording' },
   { id: 'diagnostics', label: 'Diagnostics' }, { id: 'assistant', label: 'Assistant' }, { id: 'ai', label: 'AI providers' }, { id: 'updates', label: 'Updates and about' },
 ];
 
@@ -87,6 +88,7 @@ export function SettingsPage({ state, command, llmCommand, tab, onTab, openSwitc
         </Field>
       </Card>
     </div>}
+    {tab === 'pose' && <PoseSettings command={command} />}
     {tab === 'recording' && <RecordingSettings openCapture={openCapture} />}
     {tab === 'diagnostics' && <DiagnosticsSettings command={command} />}
     {tab === 'assistant' && <>

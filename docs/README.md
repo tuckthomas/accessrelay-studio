@@ -40,6 +40,8 @@
 
 - [Capture, model validation and calibration](vision/vision-model-workflow.md)
 - [Model experiments](vision/vision-model-experiments.md)
+- [Shared pose models and local benchmarks](vision/pose-models.md)
+- [Coral Edge TPU integration checklist](vision/Coral-TPU-Integration-Checklist.md)
 - [Training evidence](vision/vision-training-evidence-design.md)
 - [Game recordings](vision/game-recordings.md)
 - [Gameplay diagnostic recordings](vision/vision-diagnostic-recordings.md)

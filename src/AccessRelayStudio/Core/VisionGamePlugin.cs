@@ -72,7 +72,7 @@ public sealed record VisionPlayerMenu(
     internal VisionPlayerMenu? Companion { get; init; }
     internal VisionPlayerMenu? Movement { get; init; }
     internal string? MovementId { get; init; }
-    internal const string MovementToggle = "studio.movement";
+    internal const string MovementPrefix = "studio.movement.";
     internal int ExtraLauncherWidth => (Companion is null ? 0 : 46) + (Movement is null ? 0 : 46);
     internal VisionPlayerMenu? ForSlot(PlayerMenuSlot slot) => slot switch
     {
@@ -86,7 +86,7 @@ public sealed record VisionPlayerMenu(
         var movement = provider with
         {
             MovementId = id,
-            Controls = [new(MovementToggle, "Enabled", VisionPlayerControlKind.Toggle, BoolValue: enabled)]
+            Controls = [new(MovementPrefix + id, "Enabled", VisionPlayerControlKind.Toggle, BoolValue: enabled)]
         };
         return primary is null ? movement : primary with { Movement = movement };
     }
@@ -96,7 +96,7 @@ public sealed record VisionPlayerMenu(
     internal string? AutopilotCommand => AutopilotId is null || Controls.Count != 1 ? null : Running ? Stop : StartAutopilot;
     internal const string GuidePrefix = "studio.autopilot.guide.";
     internal VisionPlayerControl? Assistance => Controls.FirstOrDefault(c =>
-        c.Id == (MovementId is null ? "assistance" : MovementToggle) && c.Kind == VisionPlayerControlKind.Toggle);
+        c.Id == (MovementId is null ? "assistance" : MovementPrefix + MovementId) && c.Kind == VisionPlayerControlKind.Toggle);
     internal bool? Indicator => AutopilotId is null ? Assistance?.BoolValue : Running;
     internal bool? AssistanceTarget => Assistance is { Enabled: true } toggle ? !toggle.BoolValue : null;
 

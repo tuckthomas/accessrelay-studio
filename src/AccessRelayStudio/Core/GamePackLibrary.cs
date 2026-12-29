@@ -33,18 +33,21 @@ internal sealed record GamePackDefinition(string DirectoryPath, GamePackManifest
         return new(manifestPath, manifest, Convert.ToHexStringLower(SHA256.HashData(bytes)), [.. bytes]);
     }
 
-    internal static GamePackDefinition ValidateResources(Metadata metadata, GamePackScanCounts? counts, CancellationToken cancellation = default)
+    internal static GamePackDefinition ValidateResources(Metadata metadata, GamePackScanCounts? counts, CancellationToken cancellation = default,
+        HashSet<(string Path, long Bytes)>? verifiedModels = null)
     {
         var manifest = metadata.Manifest;
         var pack = new GamePackDefinition(Path.GetDirectoryName(Path.GetFullPath(metadata.Path))!, manifest, metadata.Sha256, metadata.Bytes);
         foreach (var asset in manifest.Assets)
         {
             cancellation.ThrowIfCancellationRequested();
+            if (asset.Shared && verifiedModels?.Contains((pack.ResourcePath(asset), asset.Bytes)) == true) continue;
             using var file = pack.OpenResource(asset);
             string digest = Convert.ToHexStringLower(SHA256.HashData(file));
             if (counts != null) { counts.Assets++; counts.Bytes += file.Position; }
             if (!string.Equals(digest, asset.Sha256, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException("A game-pack resource SHA-256 does not match: " + asset.Path);
+            if (asset.Shared) verifiedModels?.Add((pack.ResourcePath(asset), asset.Bytes));
             if (asset.Kind == GamePackAssetKind.Theme) pack = pack with { Theme = pack.ReadTheme(asset) };
             if (asset.Kind == GamePackAssetKind.Lua) _ = new LuaControllerProgram(pack.Lua(asset, manifest.ResolveTuning(ImmutableDictionary<string, double>.Empty)));
         }
@@ -69,10 +72,13 @@ internal sealed record GamePackDefinition(string DirectoryPath, GamePackManifest
             throw new InvalidDataException("Every ONNX resource needs a declared typed vision manifest.");
         return pack;
     }
-    internal string ResourcePath(GamePackAsset asset) => Path.Combine(DirectoryPath, asset.Path.Replace('/', Path.DirectorySeparatorChar));
+    internal string ResourcePath(GamePackAsset asset) => asset.Shared
+        ? SharedPoseStore.FilePath(SharedPoseStore.Library(DirectoryPath, Manifest), asset)
+        : Path.Combine(DirectoryPath, asset.Path.Replace('/', Path.DirectorySeparatorChar));
     private FileStream OpenResource(GamePackAsset asset)
     {
-        string path = ResourcePath(asset); RejectLinks(DirectoryPath, path);
+        string path = ResourcePath(asset);
+        RejectLinks(asset.Shared ? SharedPoseStore.Library(DirectoryPath, Manifest) : DirectoryPath, path);
         var stream = File.OpenRead(path);
         if (stream.Length != asset.Bytes) { stream.Dispose(); throw new InvalidDataException("A game-pack resource length changed: " + asset.Path); }
         return stream;
@@ -135,6 +141,16 @@ internal sealed record GamePackDefinition(string DirectoryPath, GamePackManifest
         foreach (var asset in Manifest.Assets)
         {
             cancellation.ThrowIfCancellationRequested();
+            if (asset.Shared)
+            {
+                string library = SharedPoseStore.Library(destination, Manifest);
+                if (!SharedPoseStore.Verified(library, asset))
+                {
+                    using var model = OpenResource(asset);
+                    SharedPoseStore.Install(library, asset, model, cancellation);
+                }
+                continue;
+            }
             using var source = OpenResource(asset);
             string path = Path.Combine(destination, asset.Path.Replace('/', Path.DirectorySeparatorChar));
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
@@ -221,6 +237,8 @@ internal sealed class GamePackLibrary(string directory)
         var counts = BenchmarkTrace.Enabled ? new GamePackScanCounts() : null;
         var issues = new List<string>();
         var discovered = new List<GamePackDefinition.Metadata>();
+        // One hash per shared file in this scan only. A new scan always rechecks disk.
+        var verifiedModels = new HashSet<(string Path, long Bytes)>();
         var deferred = new List<DeferredGamePack>();
         int seen = 0;
         // Only the installed library can supply packages. The application folder is never a fallback.
@@ -259,7 +277,7 @@ internal sealed class GamePackLibrary(string directory)
             }
             try
             {
-                var pack = GamePackDefinition.ValidateResources(entry, counts, cancellation);
+                var pack = GamePackDefinition.ValidateResources(entry, counts, cancellation, verifiedModels);
                 if (duplicate) throw new InvalidDataException("Duplicate pack/version; the first library entry was retained.");
                 result.Add(entry.Path, pack);
                 chosen.Add(group);
