@@ -43,6 +43,36 @@ internal static class RtmoChecks
                 DateTimeOffset.UtcNow, "Test", samples);
             library.SaveResults(report);
             Check(library.Results(report.Provider)?.Samples.Length == 4 && library.Results(VisionExecutionProvider.Cuda) == null, "Provider isolation.");
+            // Only the availability probe runs here. Live() uses verified CUDA files.
+            foreach (var m in models.Skip(1))
+            {
+                var path = library.PathFor(m);
+                Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+                using var placeholder = File.Create(path);
+                placeholder.SetLength(m.Bytes);
+            }
+            var shot = PoseGame.From(new() { GameId = "shot", XboxTitleId = 91, TrainingAdapter = "test" }, false);
+            var local = loaded.With(shot.Key, "rtmo-m").With(shot.PluginKey, "auto");
+            library.SavePreferences(local);
+            var saved = library.Preferences();
+            Check(saved.Choice(shot) == "auto" && saved.Choice(companion) == "rtmo-m" &&
+                saved.Choice(another) == "rtmo-m", "Add-on override leaked.");
+            var policy = new RtmoPolicy(library, [shot, companion, another], report.Provider);
+            var pair = policy.Routes(shot.PluginId, companion.PluginId, true);
+            Check(pair.Primary?.Candidates[0] == models[1] && pair.Movement?.Candidates[0] == models[2],
+                "The shot model replaced the movement model.");
+            Check(policy.Routes(shot.PluginId, companion.PluginId, false) == (pair.Movement, null),
+                "Disabled detection took over movement.");
+            Check(policy.Routes(shot.PluginId, null, true) == (pair.Primary, null), "Standalone shot lost its model.");
+            Check(policy.Routes(shot.PluginId, another.PluginId, true) == (policy.For(another.PluginId), null),
+                "Unexpected cross-title pairing.");
+            var cleared = saved.With(shot.PluginKey, "inherit");
+            Check(!cleared.Overrides.ContainsKey(shot.PluginKey) && cleared.Choice(shot) == "rtmo-m",
+                "Reset did not restore the game setting.");
+            library.SavePreferences(cleared.With(shot.Key, "rtmo-s"));
+            var shared = new RtmoPolicy(library, [shot, companion], report.Provider).Routes(shot.PluginId, companion.PluginId, true);
+            Check(shared.Primary?.Candidates[0] == models[1] && shared.Movement == null, "Identical models loaded twice.");
+            foreach (var m in models.Skip(1)) File.Delete(library.PathFor(m));
             library.SaveResults(report with { Device = "wrong-device" });
             Check(library.Results(report.Provider) is null, "Hardware change was ignored.");
             using var bad = new MemoryStream();
@@ -78,6 +108,18 @@ internal static class RtmoChecks
             worker.Select(plan);
             WaitFor(plan.Candidates[0].Id);
         }
+        worker.Select(plans[0], plans[2]);
+        WaitFor("rtmo-t");
+        Check(SpinWait.SpinUntil(() => worker.MovementModelId == "rtmo-m", TimeSpan.FromSeconds(60)),
+            "The independent movement model was not loaded.");
+        worker.Select(plans[2]);
+        Check(worker.ModelId == "rtmo-m" && worker.MovementModelId is null, "Movement should stay warm.");
+        worker.Select(plans[0], plans[2]);
+        Check(worker.MovementModelId == "rtmo-m", "Re-enabling shot detection reloaded movement.");
+        WaitFor("rtmo-t");
+        worker.Select(plans[0]);
+        Check(worker.ModelId == "rtmo-t" && worker.MovementModelId is null, "Stopping movement interrupted the shot model.");
+        Console.WriteLine("PASS independent shot and movement models on CUDA.");
         // A missing optional model must recover to the package's tiny dependency.
         var missing = new RtmoLibrary(Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N")));
         worker.Select(new(missing, game, true, [RtmoModel.All[3], RtmoModel.Tiny]));

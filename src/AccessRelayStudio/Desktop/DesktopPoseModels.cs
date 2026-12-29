@@ -30,11 +30,11 @@ internal sealed partial class DesktopVisionService
         var preferences = _poseLibrary.Preferences();
         var report = _poseLibrary.Results(provider);
         var installed = RtmoModel.All.Where(_poseLibrary.Present).ToArray();
-        string Pick(string key, int ms) => RtmoPolicy.Rank(preferences.Choice(key), ms, report?.Samples ?? [], installed)[0].Id;
+        string Pick(PoseGame game) => RtmoPolicy.Rank(preferences.Choice(game), game.IntervalMs, report?.Samples ?? [], installed)[0].Id;
         return new
         {
             provider = provider == VisionExecutionProvider.Cuda ? "CUDA" : "CPU",
-            active = _session?.ActivePoseModel, capturing = _session?.Status.Running == true,
+            active = _session?.ActivePoseModel, movement = _session?.MovementPoseModel, capturing = _session?.Status.Running == true,
             busy = _poseWork != null, progress = _poseProgress,
             selected = preferences.Default, measuredAt = report?.MeasuredAt, source = report?.Source,
             models = RtmoModel.All.Select(m => new
@@ -46,8 +46,12 @@ internal sealed partial class DesktopVisionService
             {
                 key = group.Key, name = group.First().Name,
                 selected = preferences.Overrides.GetValueOrDefault(group.Key, "inherit"),
-                choices = group.Select(g => g.IntervalMs).Distinct().Order()
-                    .Select(ms => new { ms, id = Pick(group.Key, ms) }).ToArray()
+                choices = group.OrderBy(g => g.IntervalMs).ThenBy(g => g.PluginName)
+                    .Select(g => new
+                    {
+                        g.PluginId, g.PluginName, ms = g.IntervalMs, id = Pick(g),
+                        selected = preferences.Overrides.GetValueOrDefault(g.PluginKey, "inherit")
+                    }).ToArray()
             }).OrderBy(g => g.name).ToArray()
         };
     }
@@ -68,9 +72,16 @@ internal sealed partial class DesktopVisionService
             if (action == "app.poseSelectionSet")
             {
                 string game = args.Text("game"), choice = args.Text("model");
-                if (game.Length > 0 && _installedPlugins?.PoseGames().Any(g => g.Key == game) != true)
+                string key = game;
+                if (args.TryGetProperty("pluginId", out _))
+                {
+                    string pluginId = args.Text("pluginId");
+                    key = _installedPlugins?.PoseGames().FirstOrDefault(g => g.Key == game && g.PluginId == pluginId)?.PluginKey
+                        ?? throw new InvalidDataException("Choose an installed pose add-on for this game.");
+                }
+                else if (game.Length > 0 && _installedPlugins?.PoseGames().Any(g => g.Key == game) != true)
                     throw new InvalidDataException("Choose an installed game that uses pose detection.");
-                var next = _poseLibrary.Preferences().With(game, choice);
+                var next = _poseLibrary.Preferences().With(key, choice);
                 if (choice is not ("auto" or "inherit"))
                 {
                     var model = RtmoModel.Require(choice);

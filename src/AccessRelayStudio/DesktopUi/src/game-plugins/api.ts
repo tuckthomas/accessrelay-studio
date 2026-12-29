@@ -40,7 +40,11 @@ export type WorkspacePluginDescriptor = {
   coverUrl?: string | null;
   sidebarPage: SidebarPageDescriptor;
 };
-export type GameUiHost = { apiVersion: 1; React: typeof React; ui: typeof Ui; GameplayPreview: typeof GameplayPreview; ControllerTrainer?: typeof ControllerTrainer; notifications?: PluginUiNotifications };
+export type GameUiHost = {
+  apiVersion: 1; React: typeof React; ui: typeof Ui; GameplayPreview: typeof GameplayPreview;
+  ControllerTrainer?: typeof ControllerTrainer; notifications?: PluginUiNotifications;
+  PoseModelPicker?: React.ComponentType<{ label: string }>;
+};
 export type GameUiModule = {
   VisionWorkspace?: React.ComponentType<VisionWorkspaceProps>;
   ControllerTuning?: React.ComponentType<ControllerTuningProps>;

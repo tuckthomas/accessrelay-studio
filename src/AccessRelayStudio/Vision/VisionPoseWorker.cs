@@ -14,15 +14,30 @@ internal sealed class VisionPoseWorker : IDisposable
     private readonly byte[] _image = new byte[640 * 640 * 4];
     private readonly byte[] _patch = new byte[MaxPatchSide * MaxPatchSide * 4];
     private readonly CancellationTokenSource _lifetime = new();
-    private Task<VisionAnalysisModels?> _loaded;
+    // Two resident models can share one scheduler, scene tracker and frame buffer.
+    // Never load weights at shot start or run competing inferences for one frame.
+    private sealed class Runner(RtmoPlan? plan, int index)
+    {
+        internal readonly RtmoPlan? Plan = plan;
+        internal int Index = index, Slow;
+        internal volatile bool StepDown, Disabled;
+        internal volatile string? FailureReason;
+        internal Task<VisionAnalysisModels?> Loaded = null!;
+        internal bool CanStepDown => Plan is not null && Index + 1 < Plan.Candidates.Length;
+        internal bool Ready => Loaded.IsCompletedSuccessfully && Loaded.Result is not null && !Disabled;
+        internal bool Failed => Disabled || (Loaded.IsCompletedSuccessfully && Loaded.Result is null);
+        internal string? Id => Ready ? Plan?.Candidates[Index].Id ?? RtmoModel.Tiny.Id : null;
+    }
+
+    private Runner _primary;
+    private Runner? _movement;
+    private Task _retired = Task.CompletedTask;
     private readonly VisionCaptureModelSet _set;
     private readonly VisionExecutionProvider _provider;
     private readonly string _root;
-    private RtmoPlan? _plan;
-    private int _index, _slow;
-    private volatile bool _stepDown;
     private bool _switchWaiting;
-    internal string? ModelId => Ready ? _plan?.Candidates[_index].Id ?? RtmoModel.Tiny.Id : null;
+    internal string? ModelId => _switchWaiting ? null : _primary.Id;
+    internal string? MovementModelId => _switchWaiting ? null : _movement?.Id;
     private readonly bool _isCuda;
     private Task<VisionPoseSample?>? _pending;
     private CancellationTokenSource? _stop;
@@ -31,8 +46,7 @@ internal sealed class VisionPoseWorker : IDisposable
     private VisionCrop _patchCrop;
     private bool _overlayJob, _allowPostAnchor;
     private (double X, double Y, double Height)? _lastShooter;
-    private volatile bool _disabled, _handDisabled;
-    private volatile string? _failureReason;
+    private volatile bool _handDisabled;
     // Display and diagnostics only. Take never returns or waits for a scene.
     private readonly object _sceneGate = new();
     private readonly IVisionSceneAnalyzer? _analyzer;
@@ -49,35 +63,52 @@ internal sealed class VisionPoseWorker : IDisposable
         _set = set;
         _root = root;
         _provider = provider;
-        _plan = set.PoseSha256 == VisionSharedModels.BodyPoseSha256 ? plan : null;
-        _loaded = Task.Run(() => Load(null));
+        _primary = Start(set.PoseSha256 == VisionSharedModels.BodyPoseSha256 ? plan : null);
     }
 
-    // Only the capture thread swaps runners, after the previous sample is consumed.
-    // Hash checks, disposal and warm-up run off the capture and controller threads.
-    internal void Select(RtmoPlan? plan)
+    private Runner Start(RtmoPlan? plan, Runner? previous = null, bool movementOnly = false)
+    {
+        int index = previous is { StepDown: true } && ReferenceEquals(previous.Plan, plan) ? previous.Index + 1 : 0;
+        var runner = new Runner(plan, index);
+        var models = movementOnly ? VisionSharedModels.BodyPose : _set;
+        runner.Loaded = Task.Run(async () => Load(runner, models, previous is null ? null : await previous.Loaded));
+        return runner;
+    }
+
+    // Plans are stable for a capture. Keep the shot runner warm when a movement
+    // add-on starts, and retain separate failure and slowdown state for each.
+    internal void Select(RtmoPlan? plan, RtmoPlan? movement = null)
     {
         if (_set.PoseSha256 != VisionSharedModels.BodyPoseSha256) return;
-        bool changed = !ReferenceEquals(plan, _plan);
-        _switchWaiting = changed || _stepDown;
+        bool primaryChanged = !ReferenceEquals(plan, _primary.Plan);
+        bool movementChanged = !ReferenceEquals(movement, _movement?.Plan);
+        _switchWaiting = primaryChanged || movementChanged || _primary.StepDown || _movement?.StepDown == true;
         if (!_switchWaiting) return;
-        if (!_loaded.IsCompletedSuccessfully || _pending is not null)
+        if (_pending is not null)
         {
-            if (changed) Cancel();
+            if (primaryChanged || movementChanged) Cancel();
             return;
         }
-        var previous = _loaded.Result;
-        _index = changed ? 0 : _index + 1;
-        _plan = plan;
-        _switchWaiting = _stepDown = _disabled = false;
-        _failureReason = null;
-        _slow = 0;
-        _loaded = Task.Run(() => Load(previous));
+        // When detection is toggled, keep the companion that was already loaded.
+        if (primaryChanged && _movement is not null && ReferenceEquals(plan, _movement.Plan))
+            (_primary, _movement) = (_movement, _primary);
+        else if (primaryChanged && movement is not null && ReferenceEquals(movement, _primary.Plan) && _movement is null)
+        {
+            _movement = _primary;
+            _primary = Start(plan);
+        }
+        if (!ReferenceEquals(plan, _primary.Plan) || _primary.StepDown) _primary = Start(plan, _primary);
+        if (movement is null && _movement is { } retired)
+        {
+            _movement = null;
+            _retired = Task.WhenAll(_retired, Task.Run(async () => (await retired.Loaded)?.Dispose()));
+        }
+        else if (movement is not null && (_movement is null || !ReferenceEquals(movement, _movement.Plan) || _movement.StepDown))
+            _movement = Start(movement, _movement, movementOnly: true);
+        _switchWaiting = false;
     }
 
-    private bool CanStepDown => _plan is { } plan && _index + 1 < plan.Candidates.Length;
-
-    private VisionAnalysisModels? Load(VisionAnalysisModels? previous)
+    private VisionAnalysisModels? Load(Runner runner, VisionCaptureModelSet models, VisionAnalysisModels? previous)
     {
         try
         {
@@ -95,7 +126,7 @@ internal sealed class VisionPoseWorker : IDisposable
         }
         catch (Exception error)
         {
-            _failureReason = error.GetBaseException().Message;
+            runner.FailureReason = error.GetBaseException().Message;
             return null;
         }
         while (!_lifetime.IsCancellationRequested)
@@ -103,8 +134,8 @@ internal sealed class VisionPoseWorker : IDisposable
             VisionAnalysisModels? model = null;
             try
             {
-                model = _plan?.Open(_set, _provider, _root, poseOnly: true, index: _index)
-                    ?? new(_set, _provider, _root, poseOnly: true);
+                model = runner.Plan?.Open(models, _provider, _root, poseOnly: true, index: runner.Index)
+                    ?? new(models, _provider, _root, poseOnly: true);
                 int size = model.PoseSize;
                 model.DetectLive(new byte[size * size * 4], size, size, _lifetime.Token);
                 return model;
@@ -114,8 +145,8 @@ internal sealed class VisionPoseWorker : IDisposable
                 model?.Dispose();
                 if (_lifetime.IsCancellationRequested) break;
                 Trace.TraceWarning("Pose model failed to load ({0}: {1}).", e.GetType().Name, e.GetBaseException().Message);
-                if (CanStepDown) { _index++; continue; }
-                _failureReason = e.GetBaseException().Message;
+                if (runner.CanStepDown) { runner.Index++; continue; }
+                runner.FailureReason = e.GetBaseException().Message;
                 break;
             }
         }
@@ -123,9 +154,9 @@ internal sealed class VisionPoseWorker : IDisposable
     }
 
     internal VisionSceneView? Scene => Volatile.Read(ref _scene);
-    internal string? FailureReason => _failureReason;
-    internal bool Failed => _disabled || (_loaded.IsCompletedSuccessfully && _loaded.Result is null);
-    internal bool Ready => !_switchWaiting && _loaded.IsCompletedSuccessfully && _loaded.Result is not null && !_disabled;
+    internal string? FailureReason => (_movement ?? _primary).FailureReason;
+    internal bool Failed => !_switchWaiting && (_movement ?? _primary).Failed;
+    internal bool Ready => !_switchWaiting && _primary.Ready;
 
     internal VisionPoseSample? Take(CapturedVisionFrame frame, VisionSignalContext context)
     {
@@ -185,6 +216,7 @@ internal sealed class VisionPoseWorker : IDisposable
             if (!_pending.IsCompleted) { if (!_wideJob || context.ShotToken != _wideToken) Cancel(); return; }
             _ = TakeOverlay();
         }
+        var runner = _primary;
         if (!Ready || _pending is not null ||
             _token == context.ShotToken && _session == context.SessionGeneration && _source == frame.SourceGeneration &&
             Stopwatch.GetElapsedTime(_sampleTicks, ticks).TotalMilliseconds < (allowPostAnchor ? (_isCuda ? 12 : 33) : PoseGame.ShotMs)) return;
@@ -195,8 +227,8 @@ internal sealed class VisionPoseWorker : IDisposable
             double leftMs = allowPostAnchor ? 105 : Stopwatch.GetElapsedTime(Stopwatch.GetTimestamp(), r.UntilTicks).TotalMilliseconds;
             // A delayed capture must not start inference in the forecast window.
             if (leftMs < 25) return;
-            var (w, h) = Prepare(frame, crop, _image, _loaded.Result!.PoseSize);
-            PrepareHandPatch(frame, crop);
+            var (w, h) = Prepare(frame, crop, _image, runner.Loaded.Result!.PoseSize);
+            PrepareHandPatch(runner, frame, crop);
             if (!allowPostAnchor)
             {
                 leftMs = Stopwatch.GetElapsedTime(Stopwatch.GetTimestamp(), r.UntilTicks).TotalMilliseconds;
@@ -216,7 +248,7 @@ internal sealed class VisionPoseWorker : IDisposable
             long session = _session, token = _token;
             int width = frame.Width, height = frame.Height;
             long source = _source;
-            var pending = _pending = Task.Run(() => Infer(crop, w, h, width, height, session, token, source, ticks, false, stop));
+            var pending = _pending = Task.Run(() => Infer(runner, crop, w, h, width, height, session, token, source, ticks, false, stop));
             // Follow players from the finished sample. The predictor's copy is already available.
             if (_analyzer is not null)
                 _sceneWork = pending.ContinueWith(done =>
@@ -227,8 +259,8 @@ internal sealed class VisionPoseWorker : IDisposable
         }
         catch (Exception e) when (D3D11ClassifiedSurface.Unavailable(e))
         {
-            _failureReason ??= e.GetBaseException().Message;
-            _disabled = true;
+            runner.FailureReason ??= e.GetBaseException().Message;
+            runner.Disabled = true;
             Trace.TraceWarning("Pose thumbnail unavailable ({0}). Continuing acquisition.", e.GetType().Name);
         }
     }
@@ -256,7 +288,8 @@ internal sealed class VisionPoseWorker : IDisposable
     {
         bool needsFullFrame = movement != null || autopilot != null;
         long ticks = frame.CaptureTicks;
-        if (!Ready || _pending is not null) return;
+        var runner = needsFullFrame ? _movement ?? _primary : _primary;
+        if (_switchWaiting || !runner.Ready || _pending is not null) return;
         if (!wide && _lastOverlayTicks > 0 && ticks > _lastOverlayTicks &&
             Stopwatch.GetElapsedTime(_lastOverlayTicks, ticks).TotalMilliseconds <
                 (movement?.Owner.Plugin.UsesRightStick == true ? PoseGame.RightStickMs : PoseGame.MovementMs)) return;
@@ -280,7 +313,7 @@ internal sealed class VisionPoseWorker : IDisposable
                 crop = region;
             }
             else _lastWholeTicks = ticks;
-            var (w, h) = Prepare(frame, crop, _image, _loaded.Result!.PoseSize);
+            var (w, h) = Prepare(frame, crop, _image, runner.Loaded.Result!.PoseSize);
             if (needsFullFrame)
             {
                 var full = frame.Pixels.Span;
@@ -288,7 +321,7 @@ internal sealed class VisionPoseWorker : IDisposable
                 full.CopyTo(_movementFrame);
             }
             if (wide || needsFullFrame) _patchW = _patchH = 0;
-            else PrepareHandPatch(frame, crop);
+            else PrepareHandPatch(runner, frame, crop);
             _lastOverlayTicks = ticks;
             _allowPostAnchor = false;
             _wideJob = wide;
@@ -298,17 +331,17 @@ internal sealed class VisionPoseWorker : IDisposable
             var stop = _stop.Token;
             int width = frame.Width, height = frame.Height;
             long source = frame.SourceGeneration;
-            _pending = Task.Run(() => Infer(crop, w, h, width, height, 0, 0, source, ticks, true, stop, focus?.Subject, movement, autopilot));
+            _pending = Task.Run(() => Infer(runner, crop, w, h, width, height, 0, 0, source, ticks, true, stop, focus?.Subject, movement, autopilot));
         }
         catch (Exception e) when (D3D11ClassifiedSurface.Unavailable(e))
         {
-            _failureReason ??= e.GetBaseException().Message;
-            _disabled = true;
+            runner.FailureReason ??= e.GetBaseException().Message;
+            runner.Disabled = true;
             Trace.TraceWarning("Pose thumbnail unavailable ({0}). Continuing acquisition.", e.GetType().Name);
         }
     }
 
-    private VisionPoseSample? Infer(VisionCrop crop, int w, int h, int frameWidth, int frameHeight,
+    private VisionPoseSample? Infer(Runner runner, VisionCrop crop, int w, int h, int frameWidth, int frameHeight,
         long session, long token, long source, long sampleTicks, bool overlay, CancellationToken stop, VisionPoint? subjectMark = null,
         VisionMovement.Hold? movement = null, VisionAutopilot.Run? autopilot = null)
     {
@@ -316,12 +349,12 @@ internal sealed class VisionPoseWorker : IDisposable
         {
             long start = Stopwatch.GetTimestamp();
             if (stop.IsCancellationRequested || start >= _until) return null;
-            var model = _loaded.Result!;
+            var model = runner.Loaded.Result!;
             var people = Analyze(model, _image, w, h, crop, stop);
-            if (CanStepDown && _plan is { Automatic: true } plan)
+            if (runner.CanStepDown && runner.Plan is { Automatic: true } plan)
             {
-                _slow = Stopwatch.GetElapsedTime(start).TotalMilliseconds > plan.Game.IntervalMs ? _slow + 1 : 0;
-                if (_slow >= 8) _stepDown = true;
+                runner.Slow = Stopwatch.GetElapsedTime(start).TotalMilliseconds > plan.Game.IntervalMs ? runner.Slow + 1 : 0;
+                if (runner.Slow >= 8) runner.StepDown = true;
             }
             if (stop.IsCancellationRequested || Stopwatch.GetTimestamp() >= _until) return null;
             if (movement != null || autopilot != null)
@@ -376,15 +409,15 @@ internal sealed class VisionPoseWorker : IDisposable
         catch (Exception) when (stop.IsCancellationRequested) { return null; }
         catch (Exception e)
         {
-            if (CanStepDown)
+            if (runner.CanStepDown)
             {
                 Trace.TraceWarning("Pose inference failed. Switching to a smaller model. {0}", e.Message);
-                _stepDown = true;
+                runner.StepDown = true;
                 return null;
             }
-            _failureReason ??= e.GetBaseException().Message;
-            _disabled = true;
-            Trace.TraceWarning("Pose sample unavailable ({0}: {1}). Continuing acquisition.", e.GetType().Name, _failureReason);
+            runner.FailureReason ??= e.GetBaseException().Message;
+            runner.Disabled = true;
+            Trace.TraceWarning("Pose sample unavailable ({0}: {1}). Continuing acquisition.", e.GetType().Name, runner.FailureReason);
             return null;
         }
     }
@@ -447,10 +480,10 @@ internal sealed class VisionPoseWorker : IDisposable
         return (new VisionCrop(leftEdge, topEdge, cropW, cropH), side);
     }
 
-    private void PrepareHandPatch(CapturedVisionFrame frame, VisionCrop crop)
+    private void PrepareHandPatch(Runner runner, CapturedVisionFrame frame, VisionCrop crop)
     {
         _patchW = _patchH = 0;
-        if (_handDisabled || _loaded.Result?.HasHandModel != true) return;
+        if (_handDisabled || runner.Loaded.Result?.HasHandModel != true) return;
         try { CopyHandPatch(frame, crop); }
         catch (Exception e) when (D3D11ClassifiedSurface.Unavailable(e))
         {
@@ -552,7 +585,9 @@ internal sealed class VisionPoseWorker : IDisposable
         try { _sceneWork.GetAwaiter().GetResult(); }
         catch (OperationCanceledException) { }
         _stop?.Dispose();
-        _loaded.GetAwaiter().GetResult()?.Dispose();
+        _primary.Loaded.GetAwaiter().GetResult()?.Dispose();
+        _movement?.Loaded.GetAwaiter().GetResult()?.Dispose();
+        _retired.GetAwaiter().GetResult();
         _lifetime.Dispose();
     }
 }

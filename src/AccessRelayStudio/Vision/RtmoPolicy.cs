@@ -15,7 +15,7 @@ internal sealed class RtmoPolicy
         var installed = RtmoModel.All.Where(library.Present).ToArray();
         foreach (var game in games)
         {
-            var choice = preferences.Choice(game.Key);
+            var choice = preferences.Choice(game);
             var candidates = Rank(choice, game.IntervalMs, report?.Samples ?? [], installed);
             _plans[game.PluginId] = new(library, game, choice == "auto", candidates);
         }
@@ -23,13 +23,18 @@ internal sealed class RtmoPolicy
 
     internal RtmoPlan? For(string? id) => id is null ? null : _plans.GetValueOrDefault(id);
 
-    internal RtmoPlan? Active(string? primary, string? companion, bool shotActive)
+    internal (RtmoPlan? Primary, RtmoPlan? Movement) Routes(string? primary, string? companion, bool detectionEnabled)
     {
         var main = For(primary);
         var other = For(companion);
-        if (other is null) return main;
-        if (main is null || main.Game.Key != other.Game.Key) return other;
-        return shotActive && main.Game.IntervalMs < other.Game.IntervalMs ? main : other;
+        if (other is null) return (main, null);
+        if (!detectionEnabled || main is null || main.Game.Key != other.Game.Key || ReferenceEquals(main, other))
+            return (other, null);
+        // Matching fixed models share one runner. Automatic choices with different
+        // budgets need independent slowdown counters and fallback decisions.
+        bool samePolicy = main.Automatic == other.Automatic && (!main.Automatic || main.Game.IntervalMs == other.Game.IntervalMs);
+        if (main.Candidates[0] == other.Candidates[0] && (samePolicy || main.Candidates.Length == 1)) return (main, null);
+        return (main, other);
     }
 
     internal static RtmoModel[] Rank(string choice, int interval, RtmoTiming[] timings, RtmoModel[] installed)

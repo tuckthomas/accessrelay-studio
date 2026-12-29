@@ -32,6 +32,7 @@ internal sealed record RtmoPreferences(string Default, Dictionary<string, string
 {
     internal static RtmoPreferences Initial => new("auto", new());
     internal string Choice(string game) => Overrides.GetValueOrDefault(game, Default);
+    internal string Choice(PoseGame addon) => Overrides.GetValueOrDefault(addon.PluginKey, Choice(addon.Key));
     internal RtmoPreferences With(string game, string value)
     {
         if (value != "auto" && !(game.Length > 0 && value == "inherit")) RtmoModel.Require(value);

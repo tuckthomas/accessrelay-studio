@@ -49,6 +49,7 @@ internal sealed class VisionSession : IDisposable
     internal RtmoPolicy? PosePolicy { get; set; }
     internal string? PosePluginId { get; set; }
     internal volatile string? ActivePoseModel;
+    internal volatile string? MovementPoseModel;
     internal VisionSignalObservation? Signal => Volatile.Read(ref _signal);
     internal VisionRegionObservation? Tracking => Volatile.Read(ref _tracking);
     internal VisionPoseSample? Pose => Volatile.Read(ref _pose);
@@ -366,9 +367,9 @@ internal sealed class VisionSession : IDisposable
             var resolvedPoseModels = posePredictor?.PoseModels ?? poseModels;
             var policy = PosePolicy;
             string? primary = PosePluginId;
-            RtmoPlan? Plan() => policy?.Active(primary,
+            (RtmoPlan? Primary, RtmoPlan? Movement) Plans() => policy?.Routes(primary,
                 _runtime.Autopilot.Active?.Owner.Id ?? _runtime.Movement.Current?.Id,
-                posePredictor?.PoseDetectionEnabled ?? _poseEnabled);
+                posePredictor?.PoseDetectionEnabled ?? _poseEnabled) ?? default;
             // Leave the model unloaded when detection starts off. A live
             // preference change can enable it without restarting capture.
             void PreparePose()
@@ -376,7 +377,8 @@ internal sealed class VisionSession : IDisposable
                 if (_runtime.Autopilot.Active is { } autopilotRun && poses is null)
                 {
                     poses = new VisionPoseWorker(resolvedPoseModels ?? autopilotRun.Owner.Models,
-                        settings.ExecutionProvider, autopilotRun.Owner.ModelRoot, sceneAnalyzer, Plan());
+                        settings.ExecutionProvider, resolvedPoseModels is not null && poseRoot is not null ? poseRoot : autopilotRun.Owner.ModelRoot,
+                        sceneAnalyzer, Plans().Primary);
                     return;
                 }
                 if (_runtime.Movement.Current is { } binding && poses is null)
@@ -385,12 +387,12 @@ internal sealed class VisionSession : IDisposable
                     // binding can point directly to the shared body model.
                     var root = resolvedPoseModels is not null && poseRoot is not null ? poseRoot : binding.Root;
                     poses = new VisionPoseWorker(resolvedPoseModels ?? binding.Plugin.MovementModels,
-                        settings.ExecutionProvider, root, sceneAnalyzer, Plan());
+                        settings.ExecutionProvider, root, sceneAnalyzer, Plans().Primary);
                     return;
                 }
                 bool allowed = posePredictor?.PoseDetectionEnabled ?? _poseEnabled;
                 if (poses is null && (loadModel || _poseOverlayActive || _runtime.PoseSignals.Length > 0) && poseRoot is not null && resolvedPoseModels is not null && allowed)
-                    poses = new VisionPoseWorker(resolvedPoseModels, settings.ExecutionProvider, poseRoot, sceneAnalyzer, Plan());
+                    poses = new VisionPoseWorker(resolvedPoseModels, settings.ExecutionProvider, poseRoot, sceneAnalyzer, Plans().Primary);
             }
             PreparePose();
             var window = capture as RemotePlayCapture;
@@ -579,12 +581,6 @@ internal sealed class VisionSession : IDisposable
                         if (poses is null) PreparePose();
                         var observers = _runtime.PoseSignals;
                         if (poses != null) poses.Observers = observers;
-                        if (poses?.Failed == true && _runtime.Movement.Current != null)
-                            _runtime.ConfigureMovement(null);
-                        if (poses?.Failed == true && autopilot != null)
-                            _runtime.StopAutopilot(string.IsNullOrWhiteSpace(poses.FailureReason)
-                                ? "Pose model failed. Autopilot stopped."
-                                : $"Pose model failed: {poses.FailureReason} Autopilot stopped.");
                         bool wideScan = poses?.WideScan == true;
                         var overlayPose = poses?.TakeOverlay();
                         VisionSceneView? newScene = null;
@@ -607,8 +603,16 @@ internal sealed class VisionSession : IDisposable
                         }
                         if (poses is not null)
                         {
-                            poses.Select(Plan());
+                            var plans = Plans();
+                            poses.Select(plans.Primary, plans.Movement);
                             ActivePoseModel = poses.ModelId;
+                            MovementPoseModel = poses.MovementModelId;
+                            if (poses.Failed && _runtime.Movement.Current != null)
+                                _runtime.ConfigureMovement(null);
+                            if (poses.Failed && autopilot != null)
+                                _runtime.StopAutopilot(string.IsNullOrWhiteSpace(poses.FailureReason)
+                                    ? "Pose model failed. Autopilot stopped."
+                                    : $"Pose model failed: {poses.FailureReason} Autopilot stopped.");
                         }
                         VisionSignalContext? signalContext = sampled with { MinimumStrokeLeadMs = sampled.MinimumStrokeLeadMs
                             + Math.Max(0, Stopwatch.GetElapsedTime(frame.CaptureTicks, Stopwatch.GetTimestamp()).TotalMilliseconds),
@@ -825,6 +829,7 @@ internal sealed class VisionSession : IDisposable
             try { hudOcr?.Dispose(); }
             catch (Exception error) { lock (_gate) _status = _status with { Message = "HUD OCR shutdown failed. " + error.Message }; }
             ActivePoseModel = null;
+            MovementPoseModel = null;
             try { poses?.Dispose(); }
             catch (Exception error) { lock (_gate) _status = _status with { Message = "Pose shutdown failed. " + error.Message }; }
             try { model?.Dispose(); predictor?.Dispose(); _livePredictor = null; }

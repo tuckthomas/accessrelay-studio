@@ -10,9 +10,24 @@ const cache = new Map<string, Promise<GameUiModule>>();
 
 // Studio and add-on integration tests bind the same controls and React instance.
 // Loading the registry alone must not open the controller trainer bundle.
-export async function loadGameUiHost(): Promise<GameUiHost> {
+export async function loadGameUiHost(pluginId?: string): Promise<GameUiHost> {
   const { ControllerTrainer } = await import('../ControllerTrainer');
-  return { apiVersion: 1, React, ui, GameplayPreview, ControllerTrainer };
+  const host: GameUiHost = { apiVersion: 1, React, ui, GameplayPreview, ControllerTrainer };
+  if (pluginId) {
+    const { AddonPoseModel } = await import('../pages/settings/PoseSettings');
+    const command = async (action: string, args?: object) => {
+      try { return await desktop.command('app.' + action, args); }
+      catch (error) {
+        if (action === 'poseSelectionSet') pluginNotifications(pluginId).post({
+          tone: 'danger', title: 'Could not save pose model',
+          message: error instanceof Error ? error.message : String(error),
+        });
+        throw error;
+      }
+    };
+    host.PoseModelPicker = ({ label }) => <AddonPoseModel label={label} pluginId={pluginId} command={command} />;
+  }
+  return host;
 }
 
 // A failed notification must never break the add-on that sent it.
@@ -29,7 +44,7 @@ function load(descriptor: GameUiDescriptor) {
       if (url.origin !== 'https://plugins.accessrelay.test' || !url.pathname.startsWith('/plugins/') || url.search || url.hash)
         throw new Error('The add-on interface must be a checked, installed Studio resource.');
       const [entry, gameUiHost] = await Promise.all([
-        import(/* @vite-ignore */ url.href), loadGameUiHost(),
+        import(/* @vite-ignore */ url.href), loadGameUiHost(descriptor.id),
       ]);
       if (typeof entry.createPlugin !== 'function') throw new Error('The add-on has no compatible interface entry point.');
       const module = entry.createPlugin({ ...gameUiHost, notifications: pluginNotifications(descriptor.id) }) as GameUiModule;
