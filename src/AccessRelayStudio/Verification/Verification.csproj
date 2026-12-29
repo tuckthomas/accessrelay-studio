@@ -7,8 +7,6 @@
     <DefaultItemExcludes>$(DefaultItemExcludes);bin\**;obj\**</DefaultItemExcludes>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="../Desktop/Colab*.cs" Link="Colab/%(Filename)%(Extension)" />
-    <EmbeddedResource Include="Colab/*.json" LogicalName="Colab.%(Filename)%(Extension)" />
     <Compile Include="../../../tools/desktop/VoiceHost/LiveWindow.cs" Link="LiveWindow.cs" />
     <ProjectReference Include="../../AccessRelayStudio.Engine/AccessRelayStudio.Engine.csproj" />
   </ItemGroup>
