@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Globalization;
+using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text;
@@ -8,11 +9,12 @@ using System.Text.Json;
 namespace AccessRelayStudio.RemotePlay;
 
 internal sealed class XboxHomeService(HttpClient http, Uri region, string bearer, Func<CancellationToken, Task<string>> transferToken,
-    XboxVideoPreferences? video = null)
+    Func<string?, CancellationToken, Task<string>> streamToken, XboxVideoPreferences? video = null)
 {
+    private string _lastBearer = bearer;
     internal XboxVideoPreferences Video { get; } = video ?? new();
     internal XboxHomeService WithVideo(XboxVideoPreferences preferences) =>
-        new(http, region, bearer, transferToken, preferences);
+        new(http, region, Volatile.Read(ref _lastBearer), transferToken, streamToken, preferences);
 
     private readonly string DeviceInfo = DescribeDevice((video ?? new()).DisplaySize);
 
@@ -50,7 +52,7 @@ internal sealed class XboxHomeService(HttpClient http, Uri region, string bearer
         }
     }
 
-    private async Task<XboxHomeSession> CreateSessionAsync(string console, CancellationToken ct)
+    private async Task<XboxHomeSession> CreateSessionAsync(string console, CancellationToken ct, Action<string>? trace)
     {
         ct.ThrowIfCancellationRequested();
         // Finish the creation request so a concurrent Stop can release the allocated session by ID.
@@ -65,13 +67,13 @@ internal sealed class XboxHomeService(HttpClient http, Uri region, string bearer
         string id = response.TryGetProperty("sessionId", out var field) ? field.GetString() ?? "" : "";
         if (id.Length == 0 && response.TryGetProperty("sessionPath", out var p)) id = p.GetString()?.TrimEnd('/').Split('/')[^1] ?? "";
         if (id.Length is 0 or > 128 || id.Any(c => !char.IsAsciiLetterOrDigit(c) && c != '-')) throw new InvalidDataException("Xbox returned an invalid home session ID.");
-        return new XboxHomeSession(this, "/v5/sessions/home/" + id);
+        return new XboxHomeSession(this, "/v5/sessions/home/" + id, trace);
     }
 
     internal async Task<XboxHomeSession> OpenAsync(string console, CancellationToken ct, Action<string>? trace = null)
     {
         long started = Stopwatch.GetTimestamp();
-        var session = await CreateSessionAsync(console, ct);
+        var session = await CreateSessionAsync(console, ct, trace);
         try
         {
             ct.ThrowIfCancellationRequested();
@@ -112,7 +114,7 @@ internal sealed class XboxHomeService(HttpClient http, Uri region, string bearer
                         retried = true;
                         previous = null;
                         delayMs = 100;
-                        session = await CreateSessionAsync(console, timeout.Token);
+                        session = await CreateSessionAsync(console, timeout.Token, trace);
                         continue;
                 }
                 await Task.Delay(delayMs, timeout.Token);
@@ -175,21 +177,56 @@ internal sealed class XboxHomeService(HttpClient http, Uri region, string bearer
         return new(code is null ? reason : $"{reason} Xbox code: {code}.");
     }
 
-    internal async Task<JsonElement> RequestAsync(HttpMethod method, string path, object? body, CancellationToken ct)
+    internal static bool IsTransient(Exception error) => error is
+        HttpRequestException { StatusCode: null or HttpStatusCode.RequestTimeout or HttpStatusCode.TooManyRequests or >= HttpStatusCode.InternalServerError }
+        or OperationCanceledException or HttpIOException or TimeoutException;
+
+    internal async Task<JsonElement> RequestAsync(HttpMethod method, string path, object? body, CancellationToken ct,
+        Action<string>? trace = null)
     {
-        for (int attempt = 0; ; attempt++)
+        // Only the repeatable heartbeat POST and reads are safe to replay. Never
+        // reallocate a session, re-send a connect ticket or repeat SDP/ICE posts.
+        bool repeatable = method == HttpMethod.Get || method == HttpMethod.Post && path.EndsWith("/keepalive", StringComparison.Ordinal);
+        string? rejected = null;
+        bool renewed = false;
+        int retries = 0;
+        while (true)
         {
-            try { return await SendAsync(method, path, body, ct); }
-            catch (HttpRequestException e) when (method == HttpMethod.Get && attempt < 2 &&
-                (e.StatusCode is null or System.Net.HttpStatusCode.TooManyRequests || (int)e.StatusCode >= 500))
-            { await Task.Delay(250 << attempt, ct); }
+            ct.ThrowIfCancellationRequested();
+            string? sent = null;
+            try
+            {
+                // Teardown must never start a new login after Stop or sign-out.
+                sent = method == HttpMethod.Delete ? Volatile.Read(ref _lastBearer) : await streamToken(rejected, ct);
+                rejected = null;
+                if (Interlocked.Exchange(ref _lastBearer, sent) != sent)
+                    trace?.Invoke("Xbox streaming authorization renewed for the active session.");
+                var result = await SendAsync(method, path, body, sent, ct);
+                if (renewed || retries != 0) trace?.Invoke("Xbox session check recovered.");
+                return result;
+            }
+            catch (HttpRequestException e) when (repeatable && sent is not null && !renewed &&
+                e.StatusCode == HttpStatusCode.Unauthorized && !ct.IsCancellationRequested)
+            {
+                renewed = true;
+                rejected = sent;
+                trace?.Invoke("Xbox session check returned HTTP 401. Renewing authorization and retrying once.");
+            }
+            catch (Exception e) when (repeatable && retries < 2 && !ct.IsCancellationRequested && IsTransient(e))
+            {
+                var delay = TimeSpan.FromMilliseconds(250 << retries++);
+                if (e is XboxHomeHttpException { RetryAfter: { } after } && after > delay) delay = after;
+                if (delay > TimeSpan.FromMinutes(2)) throw;
+                trace?.Invoke($"Temporary Xbox session check failure. Retrying in {delay.TotalMilliseconds:F0} ms.");
+                await Task.Delay(delay, ct);
+            }
         }
     }
 
-    private async Task<JsonElement> SendAsync(HttpMethod method, string path, object? body, CancellationToken ct)
+    private async Task<JsonElement> SendAsync(HttpMethod method, string path, object? body, string token, CancellationToken ct)
     {
         using var request = new HttpRequestMessage(method, new Uri(region, path));
-        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", bearer);
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
         request.Headers.Add("X-Gssv-Client", "XboxComBrowser");
         request.Headers.Add("X-MS-Device-Info", DeviceInfo);
         request.Headers.Accept.Add(new("application/json"));
@@ -199,7 +236,7 @@ internal sealed class XboxHomeService(HttpClient http, Uri region, string bearer
     }
 }
 
-internal sealed class XboxHomeSession(XboxHomeService service, string path) : IAsyncDisposable
+internal sealed class XboxHomeSession(XboxHomeService service, string path, Action<string>? trace) : IAsyncDisposable
 {
     private int _closed;
     internal string Path { get; } = path;
@@ -297,11 +334,11 @@ internal sealed class XboxHomeSession(XboxHomeService service, string path) : IA
         }
     }
 
-    internal Task KeepAliveAsync(CancellationToken ct) => service.RequestAsync(HttpMethod.Post, Path + "/keepalive", null, ct);
+    internal Task KeepAliveAsync(CancellationToken ct) => service.RequestAsync(HttpMethod.Post, Path + "/keepalive", null, ct, trace);
 
     internal async Task<(string State, string? ErrorCode)> SessionStateAsync(CancellationToken ct)
     {
-        var json = await service.RequestAsync(HttpMethod.Get, Path + "/state", null, ct);
+        var json = await service.RequestAsync(HttpMethod.Get, Path + "/state", null, ct, trace);
         string state = XboxHomeService.Symbol(json, "state") ?? "Invalid";
         string? errorCode = json.ValueKind == JsonValueKind.Object && json.TryGetProperty("errorDetails", out var details)
             ? XboxHomeService.Symbol(details, "code") : null;

@@ -110,25 +110,26 @@ internal sealed class XboxRemoteConnection : IXboxPlayback
             Trace($"Voice: asking the Xbox to open chat audio ({VoiceOfferSummary(_initialOffer, voiceOffer)}).");
             return NegotiateVoiceAsync(session, voiceOffer, _localIce, ct);
         }
-        catch (Exception e) when (!ct.IsCancellationRequested && VoiceFailure(e)) { RefuseVoice(DescribeSessionFailure(e)); return null; }
+        catch (Exception e) when (!ct.IsCancellationRequested && SessionRequestFailure(e)) { RefuseVoice(DescribeSessionFailure(e)); return null; }
     }
 
     private async Task<string> NegotiateVoiceAsync(XboxHomeSession session, string voiceOffer, XboxIce[] localIce, CancellationToken ct)
     {
+        await Task.CompletedTask.ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
         string answer = await session.ExchangeVoiceSdpAsync(voiceOffer, ct);
         try
         {
             var (stateAfterSdp, codeAfterSdp) = await session.SessionStateAsync(ct);
             Trace($"Voice: Xbox session state after SDP: {stateAfterSdp}{(codeAfterSdp is null ? "" : " (" + codeAfterSdp + ")")}.");
         }
-        catch (Exception e) when (!ct.IsCancellationRequested && VoiceFailure(e))
+        catch (Exception e) when (!ct.IsCancellationRequested && SessionRequestFailure(e))
         {
             Trace($"Voice: Xbox session state check after SDP failed ({DescribeSessionFailure(e)}).");
         }
         if (localIce.Length > 0)
         {
             try { await session.CompleteVoiceIceAsync(localIce, ct, message => Trace(message)); }
-            catch (Exception e) when (!ct.IsCancellationRequested && VoiceFailure(e))
+            catch (Exception e) when (!ct.IsCancellationRequested && SessionRequestFailure(e))
             {
                 Trace($"Voice: Xbox ICE exchange after SDP failed ({DescribeSessionFailure(e)}).");
             }
@@ -148,12 +149,12 @@ internal sealed class XboxRemoteConnection : IXboxPlayback
             Volatile.Write(ref _voice, (int)XboxVoiceState.Sending);
             Trace($"Voice: Xbox chat audio open, answer {direction} ({VoiceAnswerSummary(answer)}).");
         }
-        catch (Exception e) when (!ct.IsCancellationRequested && VoiceFailure(e)) { RefuseVoice(DescribeSessionFailure(e)); }
+        catch (Exception e) when (!ct.IsCancellationRequested && SessionRequestFailure(e)) { RefuseVoice(DescribeSessionFailure(e)); }
     }
 
     // Voice is optional. Its failure must never end the game stream.
-    private static bool VoiceFailure(Exception e) => e is HttpRequestException or OperationCanceledException or IOException or InvalidDataException
-        or InvalidOperationException or KeyNotFoundException or System.Text.Json.JsonException;
+    private static bool SessionRequestFailure(Exception e) => e is HttpRequestException or OperationCanceledException or IOException
+        or TimeoutException or InvalidDataException or InvalidOperationException or KeyNotFoundException or System.Text.Json.JsonException;
 
     private void RefuseVoice(string reason)
     {
@@ -272,17 +273,41 @@ internal sealed class XboxRemoteConnection : IXboxPlayback
 
     internal static bool IsActiveSessionState(string state) => state is "Provisioned" or "ReadyToConnect" or "Provisioning";
 
-    internal static bool CanFallbackFromKeepAlive(Exception e, bool voiceRequested, bool transportConnected, string state) =>
-        voiceRequested && transportConnected &&
-        e is XboxHomeHttpException { StatusCode: System.Net.HttpStatusCode.BadRequest } &&
-        IsActiveSessionState(state);
+    private static readonly TimeSpan CheckInterval = TimeSpan.FromSeconds(20);
 
-    private static async Task<string> VerifySessionStateAsync(XboxHomeSession session, CancellationToken ct)
+    internal static TimeSpan? SessionRetryDelay(Exception e, bool transportConnected)
     {
-        var (state, errorCode) = await session.SessionStateAsync(ct);
-        if (!IsActiveSessionState(state))
-            throw new IOException(errorCode is null ? $"Xbox session state is {state}." : $"Xbox session state is {state} ({errorCode}).");
-        return state;
+        if (!transportConnected || !XboxHomeService.IsTransient(e)) return null;
+        return e is XboxHomeHttpException { RetryAfter: { } after } && after > CheckInterval ? after : CheckInterval;
+    }
+
+    private static bool CanProbeAfterChat(Exception e, bool voiceRequested, bool transportConnected) =>
+        voiceRequested && transportConnected && e is XboxHomeHttpException { StatusCode: System.Net.HttpStatusCode.BadRequest };
+
+    internal static bool CanFallbackFromKeepAlive(Exception e, bool voiceRequested, bool transportConnected, string state) =>
+        CanProbeAfterChat(e, voiceRequested, transportConnected) && IsActiveSessionState(state);
+
+    // Run even synchronous credential-store work off the playback loop. The
+    // result selects the next check, including the post-chat state fallback.
+    internal static async Task<bool> CheckSessionAsync(XboxHomeSession session, bool useStateCheck,
+        bool voiceRequested, bool transportConnected, CancellationToken ct)
+    {
+        await Task.CompletedTask.ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
+        if (useStateCheck)
+        {
+            var (state, _) = await session.SessionStateAsync(ct);
+            if (!IsActiveSessionState(state)) throw new IOException("Xbox session is no longer active.");
+            return state != "Provisioned";
+        }
+        try { await session.KeepAliveAsync(ct); return false; }
+        catch (XboxHomeHttpException e) when (!ct.IsCancellationRequested && CanProbeAfterChat(e, voiceRequested, transportConnected))
+        {
+            Trace($"Xbox keepalive returned {DescribeSessionFailure(e)} after chat audio renegotiation. Checking session state.");
+            var (state, code) = await session.SessionStateAsync(ct);
+            Trace(code is null ? $"Xbox session state after keepalive 400: {state}." : $"Xbox session state after keepalive 400: {state} ({code}).");
+            if (!CanFallbackFromKeepAlive(e, voiceRequested, transportConnected, state)) throw;
+            return true;
+        }
     }
 
     internal static string DescribeSessionFailure(Exception e)
@@ -503,7 +528,8 @@ internal sealed class XboxRemoteConnection : IXboxPlayback
         using var workerStop = CancellationTokenSource.CreateLinkedTokenSource(ct);
         var workerFault = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         void Fault(Exception ex) { workerFault.TrySetException(ex); workerStop.Cancel(); }
-        Task? ping = null;
+        Task<bool>? ping = null;
+        var nextCheck = CheckInterval;
         Task<string>? voice = null;
         int videoStarted = 0, audioStarted = 0;
         bool keepAliveConfirmed = false, keepAliveUseStateCheck = false;
@@ -622,58 +648,33 @@ internal sealed class XboxRemoteConnection : IXboxPlayback
                     ping = null;
                     try
                     {
-                        await completed;
-                        if (completed is Task<string> stateCheck)
-                        {
-                            string currentState = await stateCheck;
-                            if (currentState == "Provisioned")
-                            {
-                                keepAliveUseStateCheck = false;
-                                Trace("Xbox session returned to Provisioned; resuming keepalive.");
-                            }
-                        }
-                        else if (!keepAliveConfirmed)
-                        {
-                            keepAliveConfirmed = true;
-                            Trace("Xbox session keepalive confirmed.");
-                        }
+                        bool checkState = await completed;
+                        if (keepAliveUseStateCheck && !checkState)
+                            Trace("Xbox session returned to Provisioned. Resuming keepalive.");
+                        else if (!keepAliveConfirmed && !checkState) Trace("Xbox session keepalive confirmed.");
+                        keepAliveUseStateCheck = checkState;
+                        keepAliveConfirmed = true;
+                        nextCheck = CheckInterval;
                     }
-                    catch (Exception e) when (!ct.IsCancellationRequested &&
-                        e is HttpRequestException or OperationCanceledException or IOException or System.Text.Json.JsonException)
+                    catch (Exception e) when (!ct.IsCancellationRequested && SessionRetryDelay(e, peer.IsConnected) is { } retryDelay)
                     {
-                        if (!keepAliveUseStateCheck && e is XboxHomeHttpException { StatusCode: System.Net.HttpStatusCode.BadRequest } &&
-                            Volatile.Read(ref _voiceRequested) != 0 && peer.IsConnected)
-                        {
-                            Trace($"Xbox keepalive returned {DescribeSessionFailure(e)} after chat audio renegotiation; checking session state. {peer.TransportDescription()} {peer.ChannelStatesDescription()}.");
-                            Exception stateError = e;
-                            try
-                            {
-                                var (state, errorCode) = await session.SessionStateAsync(keepAliveStop.Token);
-                                Trace(errorCode is null ? $"Xbox session state after keepalive 400: {state}." : $"Xbox session state after keepalive 400: {state} ({errorCode}).");
-                                if (CanFallbackFromKeepAlive(e, true, peer.IsConnected, state))
-                                {
-                                    keepAliveUseStateCheck = true;
-                                    keepAliveConfirmed = true;
-                                    continue;
-                                }
-                            }
-                            catch (Exception checkError) when (!ct.IsCancellationRequested &&
-                                checkError is HttpRequestException or OperationCanceledException or IOException or System.Text.Json.JsonException)
-                            {
-                                stateError = checkError;
-                            }
-                            Trace($"Xbox session check failed ({DescribeSessionFailure(stateError)}). {peer.TransportDescription()} {peer.ChannelStatesDescription()}.");
-                            throw new XboxPlaybackFault("sessionCheck", "The Xbox session check failed.");
-                        }
+                        // An unavailable HTTP endpoint does not imply transport loss.
+                        // CheckTransport and the media watchdog remain active.
+                        keepAlive = Stopwatch.GetTimestamp();
+                        nextCheck = retryDelay;
+                        keepAliveConfirmed = false;
+                        Trace($"Xbox session check temporarily unavailable ({DescribeSessionFailure(e)}). Stream connected. Retrying in {nextCheck.TotalSeconds:F0} s.");
+                    }
+                    catch (Exception e) when (!ct.IsCancellationRequested && SessionRequestFailure(e))
+                    {
                         Trace($"Xbox session check failed ({DescribeSessionFailure(e)}). {peer.TransportDescription()} {peer.ChannelStatesDescription()}.");
                         throw new XboxPlaybackFault("sessionCheck", "The Xbox session check failed.");
                     }
                 }
-                if (ping is null && Stopwatch.GetElapsedTime(keepAlive).TotalSeconds >= 20)
+                if (ping is null && Stopwatch.GetElapsedTime(keepAlive) >= nextCheck)
                 {
-                    ping = keepAliveUseStateCheck
-                        ? VerifySessionStateAsync(session, keepAliveStop.Token)
-                        : session.KeepAliveAsync(keepAliveStop.Token);
+                    ping = CheckSessionAsync(session, keepAliveUseStateCheck, Volatile.Read(ref _voiceRequested) != 0,
+                        peer.IsConnected, keepAliveStop.Token);
                     keepAlive = Stopwatch.GetTimestamp();
                 }
                 try { await Task.Delay(30, workerStop.Token).ConfigureAwait(false); }
@@ -707,11 +708,7 @@ internal sealed class XboxRemoteConnection : IXboxPlayback
             // Avoid waiting on the HTTP timeout after the media transport has ended.
             keepAliveStop.Cancel();
             if (voice != null) await ((Task)voice).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
-            if (ping != null)
-            {
-                try { await ping; }
-                catch (Exception e) when (e is OperationCanceledException or HttpRequestException or IOException) { }
-            }
+            if (ping != null) await ((Task)ping).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
             await FlushTraceAsync().ConfigureAwait(false);
         }
     }

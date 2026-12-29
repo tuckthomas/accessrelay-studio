@@ -28,6 +28,9 @@ internal static class XboxHomeServiceChecks
         if (!condition) throw new InvalidOperationException(message);
     }
 
+    private static XboxHomeService TestService(HttpClient http) =>
+        new(http, new Uri("https://example.test"), "test", _ => Task.FromResult(""), (_, _) => Task.FromResult("test"));
+
     private static bool Timed(string line, string label)
     {
         string prefix = label + " in ";
@@ -51,7 +54,7 @@ internal static class XboxHomeServiceChecks
                 releases++;
                 return Reply();
             }, allocation.Task));
-            var service = new XboxHomeService(http, new Uri("https://example.test"), "test", _ => Task.FromResult(""));
+            var service = TestService(http);
             using var provisioning = new CancellationTokenSource();
             if (!pending) allocation.SetResult();
             var opening = service.OpenAsync("home", provisioning.Token);
@@ -299,7 +302,7 @@ internal static class XboxHomeServiceChecks
                     if (request.RequestUri!.AbsolutePath.EndsWith("/play")) return Reply(new { sessionId = "test" });
                     return Reply(new { state = "Provisioned" });
                 }));
-                var service = new XboxHomeService(http, new Uri("https://example.test"), "test", _ => Task.FromResult(""));
+                var service = TestService(http);
                 await using var session = await service.WithVideo(new(resolution)).OpenAsync("home", CancellationToken.None);
                 Check(service.Video == new XboxVideoPreferences(), "A connection changed another session's settings.");
                 foreach (var fps in Enum.GetValues<XboxVideoFrameRate>())
@@ -373,7 +376,7 @@ internal static class XboxHomeServiceChecks
             Check(!account.HasAccount && store.Read() is null, $"Stress cycle {i}: SignOut resurrected refresh token.");
 
             using var cts = new CancellationTokenSource();
-            var service = new XboxHomeService(http, new Uri("https://example.test"), "test", _ => Task.FromResult(""));
+            var service = TestService(http);
             var openTask = service.OpenAsync("console-" + i, cts.Token);
             cts.Cancel();
             try { await using var session = await openTask; }
@@ -419,8 +422,195 @@ internal static class XboxHomeServiceChecks
         Console.WriteLine("PASS DXGI present QPC correlation and low-latency presentation pipeline.");
     }
 
+    private sealed class StreamClock : TimeProvider
+    {
+        internal DateTimeOffset Now = DateTimeOffset.UnixEpoch;
+        public override DateTimeOffset GetUtcNow() => Now;
+    }
+
+    private static async Task CheckStreamRenewalAsync()
+    {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var ct = deadline.Token;
+        var clock = new StreamClock();
+        var store = new Store();
+        store.Save("private-refresh");
+        var trace = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        var refreshing = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var resume = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var pending401 = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var send401 = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        int oauth = 0, logins = 0, sessions = 0, releases = 0, heartbeats = 0;
+        string? rejected = null, latest = null;
+        bool unavailable = false;
+        using var http = new HttpClient(new AsyncServiceHandler(async (request, stop) =>
+        {
+            string host = request.RequestUri!.Host, path = request.RequestUri.AbsolutePath;
+            if (host != "original.xboxlive.com") Check(request.Headers.Authorization is null, "Streaming credential left its region.");
+            if (path.EndsWith("/token"))
+                return Reply(new { access_token = "private-access", refresh_token = $"private-refresh-{++oauth}", expires_in = 3600 });
+            if (host is "user.auth.xboxlive.com" or "xsts.auth.xboxlive.com")
+                return Reply(new Dictionary<string, string> { ["Token"] = "private-ticket" });
+            if (path == "/v2/login/user")
+            {
+                int login = Interlocked.Increment(ref logins);
+                if (login == 2)
+                {
+                    refreshing.SetResult();
+                    await resume.Task.WaitAsync(stop);
+                }
+                if (unavailable) return Reply(null, HttpStatusCode.ServiceUnavailable);
+                string region = login == 1 ? "https://original.xboxlive.com" : "https://other.xboxlive.com";
+                latest = $"private-stream-{login}";
+                return Reply(new { gsToken = latest, durationInSeconds = 14400,
+                    offeringSettings = new { regions = new[] { new { isDefault = true, baseUri = region } } } });
+            }
+            var token = request.Headers.Authorization?.Parameter;
+            Check(host == "original.xboxlive.com" && token != null && token == latest, "Wrong session region or stale bearer.");
+            if (path.EndsWith("/play")) { sessions++; return Reply(new { sessionId = "running" }); }
+            const string sessionPath = "/v5/sessions/home/running";
+            if (request.Method == HttpMethod.Delete && path == sessionPath) { releases++; return Reply(); }
+            bool heartbeat = path == sessionPath + "/keepalive" && request.Method == HttpMethod.Post;
+            Check(heartbeat || path == sessionPath + "/state", "Unexpected request during token rotation.");
+            if (heartbeat) Interlocked.Increment(ref heartbeats);
+            if (token == rejected)
+            {
+                if (heartbeat) { pending401.TrySetResult(); await send401.Task.WaitAsync(stop); }
+                return Reply(null, HttpStatusCode.Unauthorized);
+            }
+            return heartbeat ? Reply() : Reply(new { state = "Provisioned" });
+        }));
+        var account = new XboxHomeAccount(http, store) { Clock = clock };
+        var service = (await account.ServiceAsync(ct)).WithVideo(new(XboxVideoResolution.P720));
+        await using (var session = await service.OpenAsync("home", ct, trace.Enqueue))
+        {
+            clock.Now = clock.Now.AddSeconds(14400 - 121);
+            await session.KeepAliveAsync(ct);
+            Check(logins == 1 && heartbeats == 1, "Healthy heartbeat unexpectedly rotated the token.");
+            clock.Now = clock.Now.AddSeconds(1);
+            var ping = XboxRemoteConnection.CheckSessionAsync(session, false, false, true, ct);
+            await refreshing.Task.WaitAsync(ct);
+            var chat = session.SessionStateAsync(ct);
+            var discovery = account.ServiceAsync(ct);
+            Check(!ping.IsCompleted && !chat.IsCompleted && !discovery.IsCompleted && logins == 2 && releases == 0,
+                "Concurrent checks bypassed the in-flight renewal.");
+            resume.SetResult();
+            await Task.WhenAll(ping, chat, discovery);
+            Check(!await ping && logins == 2 && oauth == 2 && store.Read() == "private-refresh-2" && heartbeats == 2,
+                "The proactive rotation was not shared by playback, chat and discovery.");
+
+            // A late 401 for an old bearer must not replace a newer grant.
+            rejected = latest;
+            var late = session.KeepAliveAsync(ct);
+            await pending401.Task.WaitAsync(ct);
+            await session.SessionStateAsync(ct);
+            send401.SetResult();
+            await late;
+            Check(logins == 3 && heartbeats == 4 && oauth == 2, "A delayed 401 caused redundant authentication or lost the heartbeat.");
+
+            clock.Now = clock.Now.AddMinutes(238);
+            unavailable = true;
+            await session.KeepAliveAsync(ct);
+            Check(logins == 4 && heartbeats == 5, "An early refresh outage suppressed a still-authorized heartbeat.");
+            clock.Now = clock.Now.AddSeconds(20);
+            unavailable = false;
+            await session.KeepAliveAsync(ct);
+            clock.Now = clock.Now.AddHours(4);
+            await session.KeepAliveAsync(ct);
+            Check(logins == 6 && heartbeats == 7 && sessions == 1 && releases == 0, "Long playback reopened or lost its session.");
+            rejected = latest;
+            Check(!await XboxRemoteConnection.CheckSessionAsync(session, false, false, true, ct) && logins == 7 && heartbeats == 9,
+                "A rejected keepalive did not obtain and use a fresh grant on the same session.");
+            account.SignOut();
+            store.Save("new-account");
+            try { await session.KeepAliveAsync(ct); throw new Exception("A stale session used a new account."); }
+            catch (InvalidOperationException) { }
+        }
+        Check(logins == 7 && releases == 1 && store.Read() == "new-account" && trace.Any(s => s.Contains("401")) &&
+            trace.All(s => !s.Contains("private-")), "Teardown reauthenticated or diagnostics mishandled credentials.");
+        Console.WriteLine("PASS simulated long Xbox session, proactive and concurrent renewals, delayed 401, outage and account change.");
+    }
+
+    private static async Task CheckKeepAliveRetriesAsync()
+    {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var ct = deadline.Token;
+        int attempts = 0;
+        string state = "Provisioned";
+        var delayed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Func<int, HttpResponseMessage> respond = attempt => attempt switch
+        {
+            1 => throw new HttpRequestException("private network error"),
+            2 => Reply(null, HttpStatusCode.ServiceUnavailable),
+            _ => Reply()
+        };
+        using var http = new HttpClient(new ServiceHandler((request, _) =>
+        {
+            if (request.RequestUri!.AbsolutePath.EndsWith("/state")) return Reply(new { state });
+            if (request.Method == HttpMethod.Delete) return Reply();
+            return respond(++attempts);
+        }));
+        var service = TestService(http);
+        await using var session = new XboxHomeSession(service, "/v5/sessions/home/active", line =>
+        {
+            Check(!line.Contains("private"), "Retry diagnostics exposed a network error.");
+            if (line.Contains("30000 ms")) delayed.TrySetResult();
+        });
+        await session.KeepAliveAsync(ct);
+        Check(attempts == 3, "A network failure and HTTP 503 did not recover.");
+        attempts = 0;
+        respond = attempt => attempt == 1 ? throw new TaskCanceledException("private timeout") : Reply();
+        await session.KeepAliveAsync(ct);
+        Check(attempts == 2, "A timeout was treated as a user cancellation.");
+
+        foreach (var (status, limit) in new[] { (HttpStatusCode.Unauthorized, 2), (HttpStatusCode.Forbidden, 1),
+            (HttpStatusCode.NotFound, 1), (HttpStatusCode.Gone, 1), (HttpStatusCode.RequestTimeout, 3) })
+        {
+            attempts = 0;
+            respond = _ => Reply(null, status);
+            try { await session.KeepAliveAsync(ct); throw new Exception("An unsuccessful heartbeat was accepted."); }
+            catch (XboxHomeHttpException e) when (e.StatusCode == status)
+            {
+                Check(attempts == limit && XboxRemoteConnection.SessionRetryDelay(e, false) is null &&
+                    XboxRemoteConnection.SessionRetryDelay(e, true) == (status == HttpStatusCode.RequestTimeout ? TimeSpan.FromSeconds(20) : null),
+                    $"Incorrect retry policy for HTTP {(int)status}.");
+            }
+        }
+        attempts = 0;
+        respond = _ =>
+        {
+            var response = Reply(null, HttpStatusCode.TooManyRequests);
+            response.Headers.RetryAfter = new(TimeSpan.FromSeconds(30));
+            return response;
+        };
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var pending = XboxRemoteConnection.CheckSessionAsync(session, false, false, true, stop.Token);
+        await delayed.Task.WaitAsync(ct);
+        stop.Cancel();
+        try { await pending.WaitAsync(ct); throw new Exception("Stop did not cancel heartbeat backoff."); }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { }
+        Check(attempts == 1, "A cancelled heartbeat was retried.");
+
+        respond = _ => Reply(null, HttpStatusCode.BadRequest);
+        state = "Provisioning";
+        Check(await XboxRemoteConnection.CheckSessionAsync(session, false, true, true, ct), "Chat fallback was lost.");
+        state = "Provisioned";
+        Check(!await XboxRemoteConnection.CheckSessionAsync(session, true, true, true, ct), "Keepalive did not resume after chat.");
+        foreach (var path in new[] { "play", "connect", "sdp", "ice" })
+        {
+            attempts = 0;
+            respond = _ => Reply(null, HttpStatusCode.ServiceUnavailable);
+            try { await service.RequestAsync(HttpMethod.Post, session.Path + "/" + path, new { }, ct); throw new Exception("Failed POST accepted."); }
+            catch (XboxHomeHttpException) { }
+            Check(attempts == 1, $"A non-repeatable {path} request was replayed.");
+        }
+        Console.WriteLine("PASS bounded Xbox heartbeat retries, permanent denials, Retry-After, Stop, chat fallback and single-send signaling.");
+    }
+
     internal static async Task Run()
     {
+        await CheckStreamRenewalAsync();
+        await CheckKeepAliveRetriesAsync();
         await CheckVideoPreferencesAsync();
         await CheckUnclaimedAsync();
         await CheckSignOutRaceAsync();
