@@ -171,6 +171,28 @@ internal static class GamePackVerification
         Equal(0, removed.Errors.Length); Equal("9.0.13", removed.Packs.Single().Manifest.Version);
         Equal(13, removed.Deferred.Length);
         Equal(1, removed.Resolve(default).Errors.Length);
+
+        // Regression: libraries with > 128 historical version folders must still discover alphabetically-last packs.
+        string largeRoot = Path.Combine(root, "large-library");
+        Directory.CreateDirectory(largeRoot);
+        for (int i = 0; i < 135; i++)
+        {
+            string folder = Path.Combine(largeRoot, $"a-pack@1.0.{i}");
+            Directory.CreateDirectory(folder);
+            original.CopyTo(folder, CancellationToken.None);
+            File.WriteAllBytes(Path.Combine(folder, "pack.json"), JsonSerializer.SerializeToUtf8Bytes(
+                original.Manifest with { Id = "a-pack", Version = $"1.0.{i}" }, GamePackDefinition.Json));
+        }
+        string zFolder = Path.Combine(largeRoot, "z-pack@1.0.2");
+        Directory.CreateDirectory(zFolder);
+        original.CopyTo(zFolder, CancellationToken.None);
+        File.WriteAllBytes(Path.Combine(zFolder, "pack.json"), JsonSerializer.SerializeToUtf8Bytes(
+            original.Manifest with { Id = "z-pack", Version = "1.0.2" }, GamePackDefinition.Json));
+        var zInstalled = GamePackDefinition.Read(Path.Combine(zFolder, "pack.json"));
+        var largeLibrary = new GamePackLibrary(largeRoot);
+        var refreshedLarge = largeLibrary.Refresh(null, (zInstalled.Manifest.Id, zInstalled.Manifest.Version));
+        Equal(0, refreshedLarge.Errors.Length);
+        Equal(true, refreshedLarge.Packs.Any(p => p.Manifest.Id == "z-pack" && p.Manifest.Version == "1.0.2" && p.ManifestSha256 == zInstalled.ManifestSha256));
     }
 
     private static void VerifyPrerequisites(GamePackDefinition demo)

@@ -217,6 +217,8 @@ internal sealed record GamePackInventory(ImmutableArray<GamePackDefinition> Pack
 
 internal sealed class GamePackLibrary(string directory)
 {
+    private const int MaxLibraryFolders = 2048;
+
     internal static bool Invalid(Exception error) => error is IOException or UnauthorizedAccessException
         or InvalidDataException or JsonException or DecoderFallbackException;
 
@@ -244,10 +246,29 @@ internal sealed class GamePackLibrary(string directory)
         // Only the installed library can supply packages. The application folder is never a fallback.
         if (Directory.Exists(directory))
         {
-            foreach (string folder in Directory.EnumerateDirectories(directory).Where(path => !Path.GetFileName(path).StartsWith('.')).Take(129))
+            var seenFolders = new HashSet<string>(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+            IEnumerable<string> OrderedFolders()
+            {
+                if (changed is { } u)
+                {
+                    string target = Path.Combine(directory, u.Id + "@" + u.Version);
+                    if (Directory.Exists(target) && seenFolders.Add(target)) yield return target;
+                }
+                if (pin is { } p)
+                {
+                    string target = Path.Combine(directory, p.Id + "@" + p.Version);
+                    if (Directory.Exists(target) && seenFolders.Add(target)) yield return target;
+                }
+                foreach (string path in Directory.EnumerateDirectories(directory).Where(p => !Path.GetFileName(p).StartsWith('.')))
+                {
+                    if (seenFolders.Add(path)) yield return path;
+                }
+            }
+
+            foreach (string folder in OrderedFolders().Take(MaxLibraryFolders + 1))
             {
                 cancellation.ThrowIfCancellationRequested();
-                if (++seen > 128) { issues.Add("Game-pack library scan limit reached (128)."); break; }
+                if (++seen > MaxLibraryFolders) { issues.Add($"Game-pack library scan limit reached ({MaxLibraryFolders})."); break; }
                 try
                 {
                     if (counts != null) counts.Discovered++;
