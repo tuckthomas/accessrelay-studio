@@ -44,6 +44,9 @@ jobs:
           pnpm build
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           git diff --exit-code --stat -- viewer.bundle.js
+      - name: Check that the center button and paddles fit the controller models
+        working-directory: ./src/AccessRelayStudio/Model
+        run: python fit_controller_details.py --check XboxOne.glb EliteSeries2Articulated.glb
       - name: Install desktop interface dependencies
         run: pnpm --dir ./src/AccessRelayStudio/DesktopUi install --frozen-lockfile
       - name: Check generated UI design tokens

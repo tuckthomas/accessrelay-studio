@@ -28,4 +28,6 @@ blender --background --factory-startup --disable-autoexec 'Microsoft Xbox One.bl
 blender --background --factory-startup --disable-autoexec --python-exit-code 1 --python export_controller_variants.py -- EliteSeries2Articulated.glb XboxOne.glb EliteSeries2.glb
 ```
 
-Khronos glTF Validator reported zero errors and zero warnings for these exports. `XboxOne.glb` contains 16 control nodes. The two Elite files each contain 20.
+The last step seats the center button in its opening and shapes the four rear paddles to the shell. It needs only Python, can be run again on a finished GLB, and with `--check` it measures the button height and the paddle gaps without writing.
+
+Khronos glTF Validator reported zero errors and zero warnings for the Blender exports, before that last step. `XboxOne.glb` contains 16 control nodes. The two Elite files each contain 20.
