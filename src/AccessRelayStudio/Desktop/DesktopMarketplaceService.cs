@@ -90,9 +90,23 @@ internal sealed class DesktopMarketplaceService(IMarketplaceInstallation control
             var installedPack = controller.InstalledMarketplacePack(entry.Id);
             bool installed = installedPack is not null;
             bool updateAvailable = IsUpdate(entry, installedPack);
+            var changelog = (entry.Changelog ?? []).Select(note => new { version = note.Version, date = note.Date, notes = note.Notes }).ToArray();
+            object[] updateChangelog = [];
+            if (updateAvailable && installedPack is not null)
+            {
+                var range = (entry.Changelog ?? [])
+                    .Where(note => GamePackVersions.Order.Compare(note.Version, installedPack.Manifest.Version) > 0
+                        && GamePackVersions.Order.Compare(note.Version, entry.Version) <= 0)
+                    .OrderByDescending(note => note.Version, GamePackVersions.Order)
+                    .ToArray();
+                if (range.Length == 0)
+                    range = (entry.Changelog ?? []).Where(note => string.Equals(note.Version, entry.Version, StringComparison.Ordinal)).ToArray();
+                updateChangelog = range.Select(note => (object)new { version = note.Version, date = note.Date, notes = note.Notes }).ToArray();
+            }
             return new { entry.Id, entry.Name, entry.Description, entry.Author, entry.Version,
                 entry.Kind, entry.GameId, entry.GameName, entry.License, entry.Tags, entry.NativeCode, entry.ManifestSha256,
                 prerequisites = entry.Prerequisites ?? [],
+                changelog, updateChangelog,
                 installed, installedVersion = installedPack?.Manifest.Version, updateAvailable,
                 coverUrl = CoverUrl(entry, installedPack),
                 suppliesAudio = visionPlugins.AudioSources.Any(source => source.Id == entry.Id),

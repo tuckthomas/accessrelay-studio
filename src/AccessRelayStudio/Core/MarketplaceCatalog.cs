@@ -1,14 +1,40 @@
+using System.Globalization;
 using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace AccessRelayStudio.Core;
 
+internal sealed record MarketplaceReleaseNote(string Version, string Date, string Notes);
+internal sealed record MarketplaceChangelogCatalog(int SchemaVersion, Dictionary<string, MarketplaceReleaseNote[]> Packages)
+{
+    internal void Validate()
+    {
+        if (SchemaVersion != 1 || Packages is null || Packages.Count > 500)
+            throw new InvalidDataException("Unsupported or invalid marketplace changelog catalog.");
+        foreach (var (id, releases) in Packages)
+        {
+            if (!GamePackManifest.Identifier(id, 60) || releases is null || releases.Length == 0 || releases.Length > 50
+                || releases.Any(note => note is null)
+                || releases.Select(note => note.Version).Distinct(StringComparer.Ordinal).Count() != releases.Length)
+                throw new InvalidDataException("A marketplace changelog entry has invalid metadata.");
+            foreach (var note in releases)
+            {
+                if (!GamePackManifest.Identifier(note.Version, 40)
+                    || !DateOnly.TryParseExact(note.Date, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out _)
+                    || string.IsNullOrWhiteSpace(note.Notes) || note.Notes.Length > 4000
+                    || note.Notes.Any(ch => char.IsControl(ch) && ch is not ('\n' or '\r' or '\t')))
+                    throw new InvalidDataException("A marketplace release note has invalid version, date, or text.");
+            }
+        }
+    }
+}
 internal sealed record MarketplaceEntry(string Id, string Name, string Description, string Author, string Version,
     string Kind, string License, string ManifestPath, string ManifestSha256, string[] Tags, string GameId = "", bool NativeCode = false,
     string? CoverPath = null, string? CoverSha256 = null, string GameName = "", string[]? Prerequisites = null,
-    uint? XboxTitleId = null);
+    uint? XboxTitleId = null, [property: JsonIgnore] MarketplaceReleaseNote[]? Changelog = null);
 internal sealed record MarketplaceCatalog(int SchemaVersion, MarketplaceEntry[] Entries)
 {
     internal void Validate()
@@ -80,7 +106,9 @@ internal sealed class MarketplaceClient(HttpClient http)
     internal const string ContentUrl = "https://raw.githubusercontent.com/tuckthomas/accessrelay-marketplace/main/";
     // Themes have their own list, because Studio 1.9.0-beta.64 and earlier reject a whole catalog that names an unknown kind.
     internal const string ThemesFile = "themes.json";
+    internal const string ChangelogsFile = "changelogs.json";
     internal const string CatalogUrl = "https://api.github.com/repos/tuckthomas/accessrelay-marketplace/contents/catalog.json?ref=main";
+    internal const string ChangelogsUrl = "https://api.github.com/repos/tuckthomas/accessrelay-marketplace/contents/changelogs.json?ref=main";
 
     internal async Task<MarketplaceCatalog> ReadAsync(CancellationToken cancellation)
     {
@@ -90,7 +118,7 @@ internal sealed class MarketplaceClient(HttpClient http)
         byte[] bytes;
         try
         {
-            bytes = await DownloadAsync("catalog.json", limit, cancellation, catalogApi: true).ConfigureAwait(false);
+            bytes = await DownloadAsync("catalog.json", limit, cancellation, apiUrl: CatalogUrl).ConfigureAwait(false);
         }
         catch (Exception error) when (!cancellation.IsCancellationRequested && error is HttpRequestException or TaskCanceledException)
         {
@@ -99,7 +127,37 @@ internal sealed class MarketplaceClient(HttpClient http)
         }
         var catalog = Parse(bytes);
         var themes = await ReadThemesAsync(limit, cancellation).ConfigureAwait(false);
-        return catalog with { Entries = [.. catalog.Entries, .. themes.Where(theme => catalog.Entries.All(entry => entry.Id != theme.Id))] };
+        var changelogs = await ReadChangelogsAsync(limit, cancellation).ConfigureAwait(false);
+        var combined = catalog.Entries.Concat(themes.Where(theme => catalog.Entries.All(entry => entry.Id != theme.Id)))
+            .Select(entry => changelogs.TryGetValue(entry.Id, out var notes) ? entry with { Changelog = notes } : entry)
+            .ToArray();
+        return catalog with { Entries = combined };
+    }
+    private async Task<Dictionary<string, MarketplaceReleaseNote[]>> ReadChangelogsAsync(int limit, CancellationToken cancellation)
+    {
+        try
+        {
+            byte[] bytes;
+            try
+            {
+                bytes = await DownloadAsync(ChangelogsFile, limit, cancellation, apiUrl: ChangelogsUrl).ConfigureAwait(false);
+            }
+            catch (Exception error) when (!cancellation.IsCancellationRequested && error is HttpRequestException or TaskCanceledException)
+            {
+                bytes = await DownloadAsync(ChangelogsFile, limit, cancellation).ConfigureAwait(false);
+            }
+            var parsed = JsonSerializer.Deserialize<MarketplaceChangelogCatalog>(bytes, GamePackDefinition.Json)
+                ?? throw new InvalidDataException("The marketplace changelog catalog is empty.");
+            parsed.Validate();
+            return parsed.Packages;
+        }
+        catch (Exception error) when (!cancellation.IsCancellationRequested
+            && error is HttpRequestException or TaskCanceledException or InvalidDataException or JsonException)
+        {
+            // Changelogs are supplementary metadata. Add-ons and updates must still load.
+            System.Diagnostics.Trace.TraceWarning("Marketplace changelogs: {0}", error.Message);
+            return [];
+        }
     }
     private static MarketplaceCatalog Parse(byte[] bytes)
     {
@@ -180,14 +238,14 @@ internal sealed class MarketplaceClient(HttpClient http)
             throw new InvalidDataException("Downloaded cover art does not match its declared SHA-256.");
         return bytes;
     }
-    private async Task<byte[]> DownloadAsync(string path, int limit, CancellationToken cancellation, bool catalogApi = false)
+    private async Task<byte[]> DownloadAsync(string path, int limit, CancellationToken cancellation, string? apiUrl = null)
     {
-        using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(catalogApi ? CatalogUrl : ContentUrl + path));
-        if (path is "catalog.json" or ThemesFile)
+        using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(apiUrl ?? ContentUrl + path));
+        if (path is "catalog.json" or ThemesFile or ChangelogsFile)
         {
             request.Headers.UserAgent.ParseAdd("AccessRelayStudio-Windows-Updater/1");
             request.Headers.CacheControl = new CacheControlHeaderValue { NoCache = true, NoStore = true, MaxAge = TimeSpan.Zero };
-            if (catalogApi) request.Headers.Accept.ParseAdd("application/vnd.github.raw+json");
+            if (apiUrl is not null) request.Headers.Accept.ParseAdd("application/vnd.github.raw+json");
         }
         using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellation).ConfigureAwait(false);
         response.EnsureSuccessStatusCode();

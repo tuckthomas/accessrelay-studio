@@ -1029,8 +1029,10 @@ public sealed partial class DesktopWindow : Window
 
     private void RequireMarketplaceIdle()
     {
-        if (_closing || _runtime?.HasOutput == true || _vision?.Player.Connected == true)
-            throw new InvalidOperationException("Stop playback and controller output before changing add-ons.");
+        if (_closing)
+            throw new InvalidOperationException("Studio is closing.");
+        if (_vision?.Player.Connected == true)
+            throw new InvalidOperationException("Disconnect the Xbox player before changing add-ons.");
         _vision?.RequirePluginIdle();
     }
 
@@ -1078,7 +1080,7 @@ public sealed partial class DesktopWindow : Window
         var dispatcher = DispatcherQueue;
         _studioUpdates.WatchLocalPublisher(() => dispatcher.TryEnqueue(async () =>
         {
-            if (!_hasUnsavedChanges && IdleForUpdates() && StudioUpdateService.CloseRequested(AppContext.BaseDirectory))
+            if (!_hasUnsavedChanges && !IsPlaying() && IdleForUpdates() && StudioUpdateService.CloseRequested(AppContext.BaseDirectory))
                 await CloseAsync();
         }));
 

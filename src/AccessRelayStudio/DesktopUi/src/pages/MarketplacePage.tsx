@@ -2,11 +2,18 @@ import { useEffect, useRef, useState } from 'react';
 import { gameGroupTitle, getGameMeta, type GameCardDescriptor } from '../games';
 import { GameCover } from '../components/GameCover';
 import {
-  Badge, Button, Card, Checkbox, EmptyState, Field, Icon, Input, MarketplaceCard, MarketplaceDetails, Modal, Notice, SectionHeader, Select, SelectOption,
+  Badge, Button, Card, Checkbox, Disclosure, EmptyState, Field, Icon, Input, MarketplaceCard, MarketplaceDetails, Modal, Notice, SectionHeader, Select, SelectOption,
 } from '../ui';
 import { ThemePicture, UseThemeButton } from '../components/ThemePicture';
 import type { InstalledTheme } from '../theme';
 import { ModelsPanel, type ModelGroup } from './ModelsPanel';
+import { ReleaseNotes } from './settings/ChangeLog';
+
+type ReleaseNote = {
+  version: string;
+  date?: string;
+  notes: string;
+};
 
 type Entry = {
   id: string;
@@ -29,7 +36,35 @@ type Entry = {
   localOnly?: boolean;
   suppliesAudio?: boolean;
   prerequisites?: string[];
+  changelog?: ReleaseNote[];
+  updateChangelog?: ReleaseNote[];
 };
+
+const formatReleaseDate = (date: string) => new Date(date + 'T00:00:00').toLocaleDateString(undefined, { dateStyle: 'medium' });
+
+function updateNotesFor(entry: Entry): ReleaseNote[] {
+  if (entry.updateChangelog?.length) return entry.updateChangelog;
+  const matching = entry.changelog?.filter(note => note.version === entry.version);
+  return matching?.length ? matching : [];
+}
+
+function UpdateChangelog({ notes }: { notes: ReleaseNote[] }) {
+  if (!notes.length) return null;
+  return (
+    <Disclosure title="Changelog" meta={notes.length === 1 ? `v${notes[0].version}` : `${notes.length} releases`} defaultOpen>
+      <div className="stack-sm">
+        {notes.map(note => (
+          <div key={note.version} className="stack-sm">
+            {(notes.length > 1 || note.date) && (
+              <p className="subtle"><strong>v{note.version}</strong>{note.date ? ' · ' + formatReleaseDate(note.date) : ''}</p>
+            )}
+            <ReleaseNotes text={note.notes} />
+          </div>
+        ))}
+      </div>
+    </Disclosure>
+  );
+}
 
 const filterKinds: Record<Entry['kind'], string> = {
   script: 'Game scripts',
@@ -290,6 +325,7 @@ export function MarketplacePage({
     {showInstalled && singleUpdate && <Card title={singleUpdate.name + ' update'} description={'Installed ' + singleUpdate.installedVersion + ' · Available ' + singleUpdate.version}>
       <div className="stack">
         <p>{singleUpdate.description}</p>
+        <UpdateChangelog notes={updateNotesFor(singleUpdate)} />
         {singleUpdate.nativeCode && <p className="subtle">This add-on runs with your Windows permissions.</p>}
         <div className="row">
           <Button variant="primary" busy={busy === singleUpdate.id} disabled={!!busy}
@@ -309,13 +345,16 @@ export function MarketplacePage({
         </label>
         {updates.map(entry => {
           const key = offerKey(entry);
-          return <label key={key} className="check-row">
-            <Checkbox disabled={!!busy} checked={selected.includes(key)} onChange={event => {
-              const checked = event.target.checked;
-              setSelected(current => checked ? [...current, key] : current.filter(item => item !== key));
-            }} />
-            <span>{entry.name} <span className="subtle">{entry.installedVersion} → {entry.version}</span></span>
-          </label>;
+          return <div key={key} className="stack-sm">
+            <label className="check-row">
+              <Checkbox disabled={!!busy} checked={selected.includes(key)} onChange={event => {
+                const checked = event.target.checked;
+                setSelected(current => checked ? [...current, key] : current.filter(item => item !== key));
+              }} />
+              <span>{entry.name} <span className="subtle">{entry.installedVersion} → {entry.version}</span></span>
+            </label>
+            <UpdateChangelog notes={updateNotesFor(entry)} />
+          </div>;
         })}
         {updates.some(entry => entry.nativeCode) && <p className="subtle">Native add-ons run with your Windows permissions. Review the source before updating.</p>}
         <div className="row"><Button variant="primary" disabled={!!busy || !chosen.length} busy={busy === 'updates'}

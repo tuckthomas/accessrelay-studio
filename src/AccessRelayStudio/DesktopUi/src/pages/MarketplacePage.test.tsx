@@ -320,3 +320,68 @@ it('renders cover images and per-card Update buttons on general add-ons (with an
     id: 'youtube-audio', version: '1.0.2', manifestSha256: h('a'),
   }));
 });
+
+it('shows release notes in the single update card', () => {
+  render(<MarketplacePage state={{
+    loaded: true,
+    entries: [{
+      ...entries[1],
+      id: 'sample-addon',
+      name: 'Sample Add-on',
+      version: '1.1.0',
+      installed: true,
+      installedVersion: '1.0.0',
+      updateAvailable: true,
+      manifestSha256: 'c'.repeat(64),
+      updateChangelog: [{ version: '1.1.0', date: '2026-12-30', notes: '- Improved detection accuracy.' }],
+    }],
+  }} command={vi.fn()} />);
+
+  expect(screen.getByText('Changelog')).toBeTruthy();
+  expect(screen.getByText('v1.1.0', { selector: '.ui-disclosure-meta' })).toBeTruthy();
+  expect(screen.getByText('Improved detection accuracy.')).toBeTruthy();
+});
+
+it('shows each update changelog including multi-version ranges in Available updates', () => {
+  const command = vi.fn();
+  render(<MarketplacePage state={{
+    loaded: true,
+    entries: [
+      {
+        ...entries[1],
+        id: 'auto-green',
+        name: 'Auto-Green',
+        version: '2.2.19',
+        installed: true,
+        installedVersion: '2.2.17',
+        updateAvailable: true,
+        manifestSha256: '1'.repeat(64),
+        updateChangelog: [
+          { version: '2.2.19', date: '2026-12-30', notes: '- Match Studio Elite paddle numbering.' },
+          { version: '2.2.18', date: '2026-12-30', notes: '- Use Title Case for tab labels.' },
+        ],
+      },
+      {
+        ...entries[1],
+        id: 'dribble-moves',
+        name: 'Dribble Moves',
+        version: '2.1.0',
+        installed: true,
+        installedVersion: '2.0.4',
+        updateAvailable: true,
+        manifestSha256: '2'.repeat(64),
+        changelog: [
+          { version: '2.1.0', date: '2026-12-30', notes: '- Merge Quick Stop into Dribble Moves.' },
+        ],
+      },
+    ],
+  }} command={command} />);
+
+  expect(screen.getByText('2 releases')).toBeTruthy();
+  expect(screen.getByText('Match Studio Elite paddle numbering.')).toBeTruthy();
+  expect(screen.getByText('Use Title Case for tab labels.')).toBeTruthy();
+  expect(screen.getByText('Merge Quick Stop into Dribble Moves.')).toBeTruthy();
+
+  fireEvent.click(screen.getByRole('checkbox', { name: /Auto-Green/ }));
+  expect(screen.getByRole('button', { name: 'Update selected (1)' })).toHaveProperty('disabled', false);
+});

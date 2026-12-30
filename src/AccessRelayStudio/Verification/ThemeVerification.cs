@@ -84,6 +84,24 @@ internal static class ThemeVerification
         feed.Data[themes] = Json(listing with { Id = "script", ManifestPath = script.ManifestPath }); Equal("script", await Ids());
         feed.Data[themes] = Json(listing); Equal("script,ember", await Ids());
 
+        // Changelogs are attached when valid, and broken/missing changelogs never hide add-ons.
+        string changelogsUrl = MarketplaceClient.ChangelogsUrl;
+        feed.Data[changelogsUrl] = "{"u8.ToArray();
+        Equal("script,ember", await Ids());
+        var scriptNote = new MarketplaceReleaseNote("1.0.0", "2026-12-30", "- Added script notes.");
+        feed.Data[changelogsUrl] = JsonSerializer.SerializeToUtf8Bytes(
+            new MarketplaceChangelogCatalog(1, new() { ["script"] = [scriptNote] }), GamePackDefinition.Json);
+        var loaded = await client.ReadAsync(default);
+        Equal("- Added script notes.", loaded.Entries.Single(entry => entry.Id == "script").Changelog!.Single().Notes);
+        Equal(true, loaded.Entries.Single(entry => entry.Id == "ember").Changelog is null);
+        foreach (var bad in new[]
+        {
+            new MarketplaceChangelogCatalog(2, new() { ["script"] = [scriptNote] }),
+            new MarketplaceChangelogCatalog(1, new() { ["script"] = [scriptNote with { Date = "2026-13-40" }] }),
+            new MarketplaceChangelogCatalog(1, new() { ["script"] = [scriptNote with { Notes = "   " }] }),
+            new MarketplaceChangelogCatalog(1, new() { ["script"] = [scriptNote, scriptNote] }),
+        }) Expect<InvalidDataException>(bad.Validate);
+
         feed.Data[MarketplaceClient.ContentUrl + folder + "pack.json"] = raw;
         feed.Data[MarketplaceClient.ContentUrl + folder + StudioTheme.AssetPath] = colors;
         Equal(true, GamePackDefinition.Read(await client.DownloadPackAsync(listing, Path.Combine(root, "download"), default)).Theme is not null);
