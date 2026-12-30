@@ -18,16 +18,22 @@ internal sealed class DesktopAssistantService : IStudioApplicationContext, ITuna
     private readonly DesktopVoiceService _voice;
     private readonly Func<StudioRuntime?> _runtime;
     private readonly Func<bool> _dirty;
+    private readonly Func<IAiProviderPlugin?> _activeAiProvider;
     private readonly AssistantSession _access = new();
     private readonly OfflineJobManager _offline;
+    private readonly object _aiComputeGate = new();
+    private IAiProviderTrainingOrchestrator? _aiComputeSessionProvider;
+    private CancellationTokenRegistration _aiComputeExpiryReg;
     private AssistantPipeServer? _pipe;
     private bool _closing;
     private readonly string _bridgePath = Path.Combine(AppContext.BaseDirectory, "Mcp", "AccessRelayStudio.Mcp.exe");
     internal StudioAssistantService Service { get; }
     internal DesktopAssistantService(WindowId owner, DispatcherQueue dispatcher, DesktopControllerService controller,
-        DesktopVisionService vision, DesktopVoiceService voice, Func<StudioRuntime?> runtime, Func<bool> dirty)
+        DesktopVisionService vision, DesktopVoiceService voice, Func<StudioRuntime?> runtime, Func<bool> dirty,
+        Func<IAiProviderPlugin?>? activeAiProvider = null)
     {
         _owner = owner; _dispatcher = dispatcher; _controller = controller; _vision = vision; _voice = voice; _runtime = runtime; _dirty = dirty;
+        _activeAiProvider = activeAiProvider ?? (() => null);
         Service = new(this, _access) { Rehearsal = File.Exists(_bridgePath) ? new IsolatedLuaRehearsal(_bridgePath) : null, Tunables = this };
         _offline = new(_access, "", _vision.OfflineWorkflow);
         Service.OfflineDispatch = async (request, cancellation) =>
@@ -37,6 +43,102 @@ internal sealed class DesktopAssistantService : IStudioApplicationContext, ITuna
                 StudioAssistantService.RequireIdle((await ReadAsync(cancellation)).Runtime);
             return await _offline.DispatchAsync(request, cancellation, foreground);
         };
+        Service.AiComputeDispatch = DispatchAiComputeAsync;
+    }
+
+    private async Task<object?> DispatchAiComputeAsync(AssistantRequest request, AssistantGrant grant, CancellationToken cancellation)
+    {
+        if (_activeAiProvider() is not IAiProviderTrainingOrchestrator orchestrator)
+            throw new AssistantException("aiComputeUnavailable", "Select an installed AI compute provider in Settings → AI providers.");
+        try
+        {
+            JsonElement args = request.Arguments;
+            switch (request.Operation)
+            {
+                case "aiComputeStatus":
+                {
+                    bool refresh = args.ValueKind == JsonValueKind.Object &&
+                        args.TryGetProperty("refreshBalance", out var rb) && rb.ValueKind == JsonValueKind.True;
+                    return await orchestrator.GetComputeStatusAsync(refresh, cancellation);
+                }
+                case "aiTrainingRecipes":
+                    return orchestrator.ListTrainingRecipes();
+                case "aiComputeStart":
+                {
+                    var started = await orchestrator.StartComputeSessionAsync(cancellation);
+                    lock (_aiComputeGate)
+                    {
+                        _aiComputeExpiryReg.Dispose();
+                        _aiComputeSessionProvider = orchestrator;
+                        _aiComputeExpiryReg = grant.Cancellation.Register(() => _ = StopAiComputeSessionAsync());
+                    }
+                    return started;
+                }
+                case "aiComputeStop":
+                {
+                    ClearAiComputeSession();
+                    return await orchestrator.StopComputeSessionAsync(cancellation);
+                }
+                case "aiTrainingPreview":
+                    return await orchestrator.PreviewTrainingJobAsync(ResolveDatasetIdInArgs(args), cancellation);
+                case "aiTrainingSubmit":
+                    return await orchestrator.SubmitTrainingJobAsync(ResolveDatasetIdInArgs(args), cancellation);
+                case "aiTrainingObserve":
+                    return await orchestrator.ObserveTrainingJobAsync(args, cancellation);
+                case "aiTrainingCancel":
+                    return await orchestrator.CancelTrainingJobAsync(args, cancellation);
+                case "aiTrainingEvaluate":
+                    return await orchestrator.EvaluateTrainingCandidateAsync(ResolveDatasetIdInArgs(args), cancellation);
+                default:
+                    throw new AssistantException("unknownOperation", "This assistant operation is not supported.");
+            }
+        }
+        catch (AssistantException) { throw; }
+        catch (InvalidDataException ex) { throw new AssistantException("invalidRequest", ex.Message); }
+        catch (InvalidOperationException ex) { throw new AssistantException("aiComputeBlocked", ex.Message); }
+    }
+
+    private JsonElement ResolveDatasetIdInArgs(JsonElement args)
+    {
+        if (args.ValueKind != JsonValueKind.Object) return args;
+        if (!args.TryGetProperty("datasetId", out var idProp) || idProp.ValueKind != JsonValueKind.String) return args;
+        string? datasetId = idProp.GetString();
+        if (string.IsNullOrWhiteSpace(datasetId)) return args;
+        string resolved = _offline.TryResolveInputPath(datasetId)
+            ?? throw new AssistantException("unregisteredInput", "Use a dataset ID explicitly registered in Studio Settings.");
+        var dict = new Dictionary<string, object?>(StringComparer.Ordinal);
+        foreach (var prop in args.EnumerateObject())
+        {
+            if (string.Equals(prop.Name, "datasetPath", StringComparison.Ordinal)) continue;
+            dict[prop.Name] = prop.Value.Clone();
+        }
+        dict["datasetPath"] = resolved;
+        return JsonSerializer.SerializeToElement(dict);
+    }
+
+    private void ClearAiComputeSession()
+    {
+        lock (_aiComputeGate)
+        {
+            _aiComputeExpiryReg.Dispose();
+            _aiComputeExpiryReg = default;
+            _aiComputeSessionProvider = null;
+        }
+    }
+
+    private async Task StopAiComputeSessionAsync()
+    {
+        IAiProviderTrainingOrchestrator? active;
+        lock (_aiComputeGate)
+        {
+            active = _aiComputeSessionProvider;
+            _aiComputeSessionProvider = null;
+            _aiComputeExpiryReg.Dispose();
+            _aiComputeExpiryReg = default;
+        }
+        if (active is null) return;
+        try { await active.StopComputeSessionAsync(CancellationToken.None).ConfigureAwait(false); }
+        catch (Exception) { }
     }
     internal object UiState() => new
     {
@@ -78,7 +180,7 @@ internal sealed class DesktopAssistantService : IStudioApplicationContext, ITuna
             default: throw new InvalidOperationException("This assistant interface action is not supported.");
         }
     }
-    internal void Stop() { _access.Configure(new()); _offline.CancelAll(); }
+    internal void Stop() { _access.Configure(new()); _offline.CancelAll(); _ = StopAiComputeSessionAsync(); }
     internal void BeginClosing() { _closing = true; Stop(); }
     internal void ForegroundCommand() => _offline.CancelAll();
     private sealed record Captured(StudioProfile Profile, long Revision, long InputGeneration, StudioRuntimeFacts Facts);
@@ -138,5 +240,5 @@ internal sealed class DesktopAssistantService : IStudioApplicationContext, ITuna
         return result.Task;
     }
     public async ValueTask DisposeAsync()
-    { BeginClosing(); if (_pipe is not null) await _pipe.DisposeAsync(); await _offline.DisposeAsync(); _access.Dispose(); }
+    { BeginClosing(); await StopAiComputeSessionAsync(); if (_pipe is not null) await _pipe.DisposeAsync(); await _offline.DisposeAsync(); _access.Dispose(); }
 }

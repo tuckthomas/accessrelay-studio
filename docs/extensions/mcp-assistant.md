@@ -85,6 +85,14 @@ Studio's local Settings panel. Worker logs remain in the chosen output workspace
 | `run_vision_experiment` | Start the real CPU experiment matrix. `planOnly=true` is the default; choose 1–10 epochs and a nonnegative seed. |
 | `read_training_job` | Read bounded state/aggregate metrics from this access window's job. |
 | `cancel_training_job` | Cancel the job and terminate its owned processes. Existing artifacts remain for review. |
+| `read_ai_compute_status` | Read redacted status, pooled balance, burn rate, active session and cleanup state from the active AI compute provider (`IAiProviderPlugin`). Zero compute allocated. |
+| `list_ai_training_recipes` | Discover approved typed training recipes from the active AI compute provider. |
+| `start_ai_compute_session` / `stop_ai_compute_session` | Start or stop an owned remote compute session within the user's configured limits in Studio. Auto-stops when Assistant access expires or Studio closes. |
+| `preview_ai_training_job` / `submit_ai_training_job` | Run local dataset audit + redacted upload preview, or submit an approved typed recipe (requires `uploadConsent=true` and limits within configured ceilings). |
+| `observe_ai_training_job` / `cancel_ai_training_job` | Poll live progress/estimated usage (paths redacted) or cancel a remote training job by `(sessionId, jobId)`. |
+| `evaluate_ai_training_candidate` | Run local held-out evaluation on a downloaded candidate job output vs. baseline. Always returns `promotionApproved: false`. |
+
+The AI compute orchestration tools are provider-agnostic: they delegate to the currently active `IAiProviderPlugin` implementing `IAiProviderTrainingOrchestrator` (such as `google-colab`), require the opt-in **Settings → Assistant access** offline window, never raise user-configured unit/duration ceilings, never expose OAuth tokens or raw local paths, and never promote models.
 
 Resources are `accessrelay://studio/status`, `accessrelay://studio/capabilities`,
 `accessrelay://docs/tuning-guide` and `accessrelay://docs/lua-contract`. The last

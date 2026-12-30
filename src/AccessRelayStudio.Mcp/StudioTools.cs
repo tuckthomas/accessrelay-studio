@@ -60,6 +60,45 @@ public sealed class StudioTools
 
     [McpServerTool(Name = "cancel_training_job", OpenWorld = false, Idempotent = true), Description("Cancel an offline job and terminate its owned process tree. Existing files remain for user review in Studio.")]
     public static Task<CallToolResult> Cancel(string jobId, CancellationToken cancellation) => Bridge.Call("cancelTrainingJob", new { jobId }, cancellation);
+
+    [McpServerTool(Name = "read_ai_compute_status", ReadOnly = true, OpenWorld = false), Description("Read redacted status, pooled balance, burn rate, active session and cleanup state from the active AI compute provider. Requires offline permission; never allocates compute.")]
+    public static Task<CallToolResult> AiComputeStatus(CancellationToken cancellation, bool refreshBalance = false)
+        => Bridge.Call("aiComputeStatus", new { refreshBalance }, cancellation);
+
+    [McpServerTool(Name = "list_ai_training_recipes", ReadOnly = true, OpenWorld = false), Description("List approved typed training recipes exposed by the active AI compute provider. Requires offline permission.")]
+    public static Task<CallToolResult> AiTrainingRecipes(CancellationToken cancellation)
+        => Bridge.Call("aiTrainingRecipes", new { }, cancellation);
+
+    [McpServerTool(Name = "start_ai_compute_session", OpenWorld = false), Description("Start an owned remote compute session using the user's configured limits in Studio. Requires offline permission; never overrides unit ceilings or triggers purchases.")]
+    public static Task<CallToolResult> AiComputeStart(CancellationToken cancellation)
+        => Bridge.Call("aiComputeStart", new { }, cancellation);
+
+    [McpServerTool(Name = "stop_ai_compute_session", OpenWorld = false, Idempotent = true), Description("Stop the active owned remote compute session and verify removal. Requires offline permission.")]
+    public static Task<CallToolResult> AiComputeStop(CancellationToken cancellation)
+        => Bridge.Call("aiComputeStop", new { }, cancellation);
+
+    [McpServerTool(Name = "preview_ai_training_job", ReadOnly = true, OpenWorld = false), Description("Run a local dataset audit and return a redacted upload preview for an approved recipe without uploading or starting compute. Requires offline permission.")]
+    public static Task<CallToolResult> AiTrainingPreview(string recipeId, CancellationToken cancellation,
+        string? datasetId = null, string? datasetPath = null, int epochs = 10, int maxDurationMinutes = 30, decimal maxComputeUnits = 2)
+        => Bridge.Call("aiTrainingPreview", new { recipeId, datasetId, datasetPath, epochs, maxDurationMinutes, maxComputeUnits }, cancellation);
+
+    [McpServerTool(Name = "submit_ai_training_job", OpenWorld = false), Description("Submit an approved typed training recipe to the active remote compute session. Requires offline permission, uploadConsent=true and limits within user-configured ceilings.")]
+    public static Task<CallToolResult> AiTrainingSubmit(string recipeId, string manifestSha256, CancellationToken cancellation,
+        string? datasetId = null, string? datasetPath = null, int epochs = 10, int maxDurationMinutes = 30, decimal maxComputeUnits = 2, bool uploadConsent = false)
+        => Bridge.Call("aiTrainingSubmit", new { recipeId, manifestSha256, datasetId, datasetPath, epochs, maxDurationMinutes, maxComputeUnits, uploadConsent }, cancellation);
+
+    [McpServerTool(Name = "observe_ai_training_job", ReadOnly = true, OpenWorld = false), Description("Read bounded progress, state and estimated compute usage for a remote training job. Raw local paths are omitted.")]
+    public static Task<CallToolResult> AiTrainingObserve(string sessionId, string jobId, CancellationToken cancellation)
+        => Bridge.Call("aiTrainingObserve", new { sessionId, jobId }, cancellation);
+
+    [McpServerTool(Name = "cancel_ai_training_job", OpenWorld = false, Idempotent = true), Description("Cancel a remote training job by sessionId and jobId.")]
+    public static Task<CallToolResult> AiTrainingCancel(string sessionId, string jobId, CancellationToken cancellation)
+        => Bridge.Call("aiTrainingCancel", new { sessionId, jobId }, cancellation);
+
+    [McpServerTool(Name = "evaluate_ai_training_candidate", ReadOnly = true, OpenWorld = false), Description("Run local held-out evaluation on a downloaded candidate job output and compare with baseline. Always returns promotionApproved=false.")]
+    public static Task<CallToolResult> AiTrainingEvaluate(string jobId, CancellationToken cancellation,
+        string? datasetId = null, string? datasetPath = null, string split = "test")
+        => Bridge.Call("aiTrainingEvaluate", new { jobId, datasetId, datasetPath, split }, cancellation);
 }
 
 [McpServerResourceType]
@@ -75,6 +114,7 @@ public sealed class StudioResources
     public static string Capabilities() => JsonSerializer.Serialize(new { schemaVersion = 1,
         transport = "stdio to current-user-only app pipe", activation = "Settings opt-in, time-limited",
         canApplyDraftsFromMcp = false, canActivateDevices = false, canPromoteModels = false, canReadRawMedia = false,
+        supportsAiComputeOrchestration = true,
         controlFlow = "inspect -> draft/rehearse -> review in Studio -> apply -> observe -> undo",
         dataFlow = "The external MCP client can send returned context to its own AI provider." }, AssistantJson.Options);
 }

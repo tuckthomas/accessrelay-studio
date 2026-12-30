@@ -64,6 +64,20 @@ public interface IAiProviderVoiceOffload
     Task<byte[]> SynthesizeSpeechWavAsync(AiSpeechSynthesisRequest request, CancellationToken cancellationToken = default);
 }
 
+/// <summary>Optional provider-agnostic ML compute and training orchestration capability exposed through Studio's MCP bridge.</summary>
+public interface IAiProviderTrainingOrchestrator
+{
+    Task<object> GetComputeStatusAsync(bool refreshBalance, CancellationToken cancellationToken = default);
+    IReadOnlyList<object> ListTrainingRecipes();
+    Task<object> StartComputeSessionAsync(CancellationToken cancellationToken = default);
+    Task<object> StopComputeSessionAsync(CancellationToken cancellationToken = default);
+    Task<object> PreviewTrainingJobAsync(JsonElement args, CancellationToken cancellationToken = default);
+    Task<object> SubmitTrainingJobAsync(JsonElement args, CancellationToken cancellationToken = default);
+    Task<object> ObserveTrainingJobAsync(JsonElement args, CancellationToken cancellationToken = default);
+    Task<object> CancelTrainingJobAsync(JsonElement args, CancellationToken cancellationToken = default);
+    Task<object> EvaluateTrainingCandidateAsync(JsonElement args, CancellationToken cancellationToken = default);
+}
+
 /// <summary>Entry point for a contract-35+ Marketplace AI provider add-on.</summary>
 public interface IAiProviderPluginFactory
 {

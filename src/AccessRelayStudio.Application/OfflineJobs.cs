@@ -35,8 +35,13 @@ public sealed class OfflineJobManager(AssistantSession access, string trainingTo
         {
             if (!Directory.Exists(path) || (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
                 throw new AssistantException("invalidDirectory", "Choose a normal local directory.");
-            if (kind == "dataset" && (!File.Exists(System.IO.Path.Combine(path, "session.json")) || !File.Exists(System.IO.Path.Combine(path, "labels.json"))))
-                throw new AssistantException("invalidDataset", "Choose a reviewed session directory containing session.json and labels.json.");
+            if (kind == "dataset")
+            {
+                bool hasSession = File.Exists(System.IO.Path.Combine(path, "session.json")) && File.Exists(System.IO.Path.Combine(path, "labels.json"));
+                bool hasManifest = File.Exists(System.IO.Path.Combine(path, "dataset-manifest.json"));
+                if (!hasSession && !hasManifest)
+                    throw new AssistantException("invalidDataset", "Choose a reviewed session directory containing session.json and labels.json, or a dataset directory containing dataset-manifest.json.");
+            }
         }
         else if (kind is "thresholds" or "python")
         {
@@ -192,6 +197,17 @@ public sealed class OfflineJobManager(AssistantSession access, string trainingTo
             results = root.TryGetProperty("results", out var results) ? results.EnumerateArray().Select(item => item.EnumerateObject().Where(property => metrics.Contains(property.Name)).ToDictionary(property => property.Name, property => property.Value.Clone())).ToArray() : [],
             heldOutEvaluated = false, hardwareValidated = false, promotionApproved = false }, AssistantJson.Options);
     }
+    public string? TryResolveInputPath(string id)
+    {
+        if (string.IsNullOrWhiteSpace(id)) return null;
+        lock (_gate)
+        {
+            if (!_inputs.TryGetValue(id, out var item)) return null;
+            if (InputDigest(item.View.Kind, item.Path) != item.Digest)
+                throw new AssistantException("inputChanged", "Registered source metadata or labels changed. Restart the registration session before using changed inputs.");
+            return item.Path;
+        }
+    }
     public OfflineJobView[] Jobs() { lock (_gate) return _jobs.Values.Select(job => job.View).ToArray(); }
     public void CancelAll()
     {
@@ -226,6 +242,16 @@ public sealed class OfflineJobManager(AssistantSession access, string trainingTo
             return FileHash(path);
         }
         string metadata = System.IO.Path.Combine(path, "session.json"), labels = System.IO.Path.Combine(path, "labels.json");
+        if (!File.Exists(metadata) || !File.Exists(labels))
+        {
+            string manifest = System.IO.Path.Combine(path, "dataset-manifest.json");
+            if (File.Exists(manifest))
+            {
+                if (new FileInfo(manifest).Length > 16 * 1024 * 1024)
+                    throw new AssistantException("metadataBounds", "Dataset manifest must be at most 16 MiB.");
+                return FileHash(manifest);
+            }
+        }
         if (new FileInfo(metadata).Length > 16 * 1024 * 1024 || new FileInfo(labels).Length > 16 * 1024 * 1024)
             throw new AssistantException("metadataBounds", "Source metadata and labels must each be at most 16 MiB.");
         return FileHash(metadata) + FileHash(labels);

@@ -558,7 +558,7 @@ public sealed partial class DesktopWindow : Window
                 PrepareVision();
                 using (BenchmarkTrace.Measure("service.assistant"))
                     _assistant ??= new DesktopAssistantService(AppWindow.Id, DispatcherQueue, _controller, _vision!, _voice,
-                        () => _runtime, () => _hasUnsavedChanges);
+                        () => _runtime, () => _hasUnsavedChanges, () => EnsureLlmManager().GetActivePluginProvider());
                 _started = true;
                 // The native home checks the consoles itself.
                 if (_nativeHome is null) _playerRestore = _vision!.RestorePlayerAsync();
