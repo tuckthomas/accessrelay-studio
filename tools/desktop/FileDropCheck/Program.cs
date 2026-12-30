@@ -15,12 +15,16 @@ Directory.CreateDirectory(evidence);
 string data = Directory.CreateTempSubdirectory("AccessRelay-drop-").FullName, clip = Path.Combine(data, "dropped clip.wav");
 WriteTone(clip);
 int port = Random.Shared.Next(18500, 32000);
-using var app = Process.Start(new ProcessStartInfo(Path.GetFullPath(studio), ["--ui-verification-data", data, "--ui-interactive", "--ui-offline", "--ui-debug-port", port.ToString()])
-    { WorkingDirectory = Path.GetDirectoryName(Path.GetFullPath(studio))! })!;
+using var app = new Process { StartInfo = new ProcessStartInfo(Path.GetFullPath(studio), ["--ui-verification-data", data, "--ui-interactive", "--ui-offline", "--ui-debug-port", port.ToString()])
+    { WorkingDirectory = Path.GetDirectoryName(Path.GetFullPath(studio))! } };
+bool started = false;
 Console.WriteLine("Running as administrator: " + Environment.IsPrivilegedProcess + ".");
 try
 {
+    // Opening Studio mid-drag can steal focus from the plain-window control test.
     CheckDrag();
+    started = app.Start();
+    if (!started) throw new InvalidOperationException("Studio did not start.");
     using var page = await Page.ConnectAsync(port, app);
     nint window = app.MainWindowHandle;
     Native.MoveWindow(window, 200, 0, 1000, 720, true);
@@ -48,7 +52,7 @@ catch { Console.WriteLine("The page said: " + (Page.Last ?? "nothing")); throw; 
 finally
 {
     Shot("after");
-    if (!app.HasExited) { app.Kill(entireProcessTree: true); app.WaitForExit(); }
+    if (started && !app.HasExited) { app.Kill(entireProcessTree: true); app.WaitForExit(); }
     try { Directory.Delete(data, recursive: true); } catch (IOException) { }
 }
 
