@@ -24,6 +24,8 @@ CONTROLS = {
     "right_stick": "RightStick",
     "left_cap": "LeftStick",
     "right_cap": "RightStick",
+    "left_ring": "LeftStick",
+    "right_ring": "RightStick",
     "dpad_up": "DPadUp",
     "dpad_down": "DPadDown",
     "dpad_left": "DPadLeft",

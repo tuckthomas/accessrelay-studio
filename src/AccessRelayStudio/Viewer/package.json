@@ -5,7 +5,7 @@
   "scripts": {
     "bundle": "esbuild viewer.js --bundle --minify --format=esm --legal-comments=inline",
     "build": "pnpm run bundle --outfile=viewer.bundle.js && node ../../../scripts/finish-studio-build.mjs",
-    "test": "node --test uuid.test.js"
+    "test": "node --test"
   },
   "dependencies": {
     "three": "0.187.0"

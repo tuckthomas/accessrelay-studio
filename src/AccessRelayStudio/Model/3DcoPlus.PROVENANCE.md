@@ -12,5 +12,7 @@ blender --background --factory-startup --disable-autoexec --python-exit-code 1 -
 
 | Export | SHA-256 |
 | --- | --- |
-| DualShock4.glb | `46DBBF21B4FD2BD2CFE4F339C530729E685701BB49EDD39B68FC3E8EA8B67D78` |
-| SwitchPro.glb | `4FA1F0AE8634102B9BC99A07A4E07FB2BB8ADE449BE4034E1F671A80091843F7` |
+| DualShock4.glb | `9EAABA5F87B541E46F5C4BDD53E568B3248569514B7DEE7BF8932C7E68B03A91` |
+| SwitchPro.glb | `B413B85CE6F53803163F0FFD7CF78A0F61A62442C1C203F24A9800918F4783F9` |
+
+The outer thumb rings were moved under their stick pivots directly in these two files, with the same result as the exporter: the ring positions are stored relative to the stick. A fresh export can therefore differ in byte order and hash.
