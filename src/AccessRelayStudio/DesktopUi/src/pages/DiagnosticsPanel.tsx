@@ -104,7 +104,7 @@ export function DiagnosticsPanel({ command }: Pick<PageProps, 'command'>) {
           label="Keep recent reports on this PC"
           checked={state.enabled}
           disabled={!!busy}
-          description="Keep the latest performance sample and the most recent interface or Remote Play failure. Turning this off deletes both local copies."
+          description="Keep the latest performance sample and most recent failure. Turning this off deletes both reports and any saved stream and vision measurements."
           onChange={enabled => void run('retention', { enabled })}
         />
       )}

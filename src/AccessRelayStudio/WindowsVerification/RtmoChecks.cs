@@ -1,9 +1,67 @@
+using System.Diagnostics;
 using System.Text.Json;
 using AccessRelayStudio.Core;
 using AccessRelayStudio.Vision;
 
 internal static class RtmoChecks
 {
+    // No camera, service, game, downloads, preference writes or library imports. Measure all runners
+    // on the same synthetic negative control. Zero false positives here says nothing about recall.
+    internal static void CatalogBenchmark(string studio, string pluginModels)
+    {
+        using var process = Process.GetCurrentProcess();
+        process.PriorityClass = ProcessPriorityClass.BelowNormal;
+        System.Runtime.InteropServices.NativeLibrary.Load(Path.GetFullPath(Path.Combine(studio, "onnxruntime.dll")));
+        const VisionExecutionProvider provider = VisionExecutionProvider.Cpu;
+        const int width = 320, height = 192, stride = width * 4, warmup = 10, count = 25;
+        var pixels = new byte[stride * height];
+        var region = new VisionCrop(0, 0, 1, 1);
+        var library = new RtmoLibrary(Path.Combine(studio, "InstalledPacks"));
+        void Measure(string model, string hash, string preprocessing, Func<bool> detected)
+        {
+            var times = new double[count];
+            for (int i = 0; i < warmup; i++) detected();
+            var cpu = process.TotalProcessorTime;
+            int falsePositives = 0;
+            for (int i = 0; i < count; i++)
+            {
+                long start = Stopwatch.GetTimestamp();
+                if (detected()) falsePositives++;
+                times[i] = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+            }
+            process.Refresh();
+            double cpuMs = (process.TotalProcessorTime - cpu).TotalMilliseconds;
+            Array.Sort(times);
+            double Percentile(double p) => times[(int)Math.Ceiling(p * count) - 1];
+            Console.WriteLine(JsonSerializer.Serialize(new
+            {
+                model, hash, provider = provider.ToString(), hardware = Environment.GetEnvironmentVariable("PROCESSOR_IDENTIFIER"),
+                runtime = typeof(Microsoft.ML.OnnxRuntime.InferenceSession).Assembly.GetName().Version?.ToString(),
+                measuredUtc = DateTimeOffset.UtcNow, width, height, preprocessing, warmup, count, falsePositives,
+                errorRate = falsePositives / (double)count, medianMs = Percentile(.5), p95Ms = Percentile(.95),
+                p99Ms = Percentile(.99), cpuMs, peakWorkingSet = process.PeakWorkingSet64,
+                droppedFrames = 0, workload = "isolatedInference", source = "syntheticBlankBgraV1"
+            }));
+        }
+        foreach (var model in RtmoModel.All.Where(library.Present))
+        {
+            using var body = new VisionAnalysisModels(VisionSharedModels.BodyPose, provider,
+                poseOnly: true, rtmo: new(library, model));
+            Measure(model.Id, model.Hash, $"BGRA aspect-preserving resize, pad {model.Size}",
+                () => body.DetectPeople(pixels, width, height, stride).Length != 0);
+        }
+        var pack = GamePackDefinition.Discover(Path.Combine(pluginModels, "..", "pack.json"), null).Manifest;
+        string Hash(string name) => pack.Assets.Single(a => a.Path == "capture-models/" + name + ".onnx").Sha256;
+        var models = new VisionCaptureModelSet("test", RtmoModel.Tiny.Hash, Hash("text-det"), Hash("text-rec"), Hash("hand"));
+        using var capture = new VisionAnalysisModels(models, provider, pluginModels, rtmo: new(library, RtmoModel.Tiny));
+        Check(capture.HasHandModel, "Missing hand model.");
+        // The hand network always returns landmark coordinates. Use the overlay's confidence floor.
+        Measure("hand", models.HandSha256!, "RGB full patch, 224, unit scale, confidence >= 0.25",
+            () => capture.DetectHandFromPatch(pixels, width, height, stride, region, region, "left", default) is { Score: >= .25 });
+        Measure("text", models.TextDetectorSha256 + "/" + models.TextRecognizerSha256, "BGRA normalized, detect then recognize regions",
+            () => capture.ReadText(pixels, width, height, stride).Length != 0);
+    }
+
     private static void Check(bool ok, string message)
     {
         if (!ok) throw new InvalidOperationException(message);

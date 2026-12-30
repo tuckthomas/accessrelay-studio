@@ -172,3 +172,75 @@ above its usual level. `MinimumStrokeLeadMs` and forecasts returned as
 `BackupAnchorTimestamp` should subtract any change since its reference when that
 reference was measured from a frame. An interval measured from the button press
 needs no change. The receipt reports the same value.
+
+## Optional history (runtime contract 34)
+
+Reference the shared `AccessRelayStudio.Engine` assembly. The public types are in
+[`HistoryContract.cs`](../../src/AccessRelayStudio/Core/HistoryContract.cs).
+Declare `runtime.contractVersion` 34 and implement `IHistoryPlugin` on the object
+the game factory returns. Expose a stable `HistorySchema` with a positive version,
+unique table names, field paths, summary fields and named segments. Increment the
+version when a table, field or segment changes. Use `HistoryRole.Attempt` and
+`HistoryRole.Review` for host-observed entries. Their mapping and import are
+separate from the event channel. Keep UI API 1.
+
+Keep the factory's `context.History` for game-defined events. For example, a
+plugin that declares an event table named `rounds` can submit an already prepared
+UTF-8 JSON object after activation.
+
+```csharp
+HistoryOffer result = history.Offer(new PluginHistoryEvent(
+    "rounds", roundKey, observedUtc, payload) { CaptureTicks = captureTicks });
+```
+
+Use a key unique across event tables for that controller run. The host supplies
+the verified owner, run and current matching session. Keep the payload within
+65,536 bytes and relinquish the array after offering it. Prepare it off timing
+critical threads. Omit credentials, media, private paths and screen text. The
+worker removes `rawText` and declared `Discard` keys before saving or comparing
+rows. A repeat with identical content is ignored. A conflicting retry preserves
+the first row and increments the conflict count.
+
+`Queued` means the event is in memory. The database commit makes it durable.
+`Overflow` means the reserved lane filled. `Rejected` indicates invalid input.
+`Unavailable` covers disabled history, older contracts, missing declarations,
+inactive plugins, absent runtimes and storage outages. Continue gameplay for
+every result. Never retry in a loop on a producer thread. Periodic host metrics
+use a separate sample lane that can return `SampleDropped`.
+
+The desktop exposes counters in `vision.status.history`. The SDK provides no
+database handle or arbitrary query interface. See the
+[integration and recovery record](../development/database-integration.md) for the
+staged package, switches and recovery procedure.
+
+### Reading saved events
+
+Use the add-on page's existing command function. The page supplies the displayed
+owner. Check the returned state before rendering totals. Treat `importing` as
+partial, `superseded` as an obsolete request and `off` or `unavailable` as
+missing history. A `badCursor` response requires restarting the filtered query.
+
+```ts
+const page = await command('historyPage', {
+  table: 'rounds',
+  fields: ['id', 'timestampUtc', 'sessionId'],
+  where: { field: 'timestampUtc', op: 'gte', value: startUtc },
+  limit: 50,
+  group: 'roundList',
+  withTotal: true,
+})
+```
+
+Pass `page.next` as `after` on the next request with the same filters. Stop at a
+null cursor. Reusing a group cancels an outstanding read for that owner and
+group. A new filter needs a fresh first page. Use `historyDetail` with the table
+and row ID for individual details, `historyAggregate` for declared segments and
+`historyExport` to write the full filtered projection. Request evidence using
+`historyEvidence` and the parent ID. Send only a returned evidence ID to
+`historyEvidenceOpen`. Opening a stale link fails when the parent no longer exists.
+
+For session comparisons, `historySessionContext` returns `ended` plus available
+identity fields. Supply the actual configuration mode through `HistoryMode`.
+Provide a verified game build and model hash via `HistoryGameBuild` and
+`HistoryModelHash` when available. Return null for missing evidence. Never
+substitute the add-on version for a game build.

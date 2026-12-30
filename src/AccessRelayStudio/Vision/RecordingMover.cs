@@ -248,10 +248,46 @@ internal sealed class RecordingMover : IAsyncDisposable
         byte[] piece = ArrayPool<byte>.Shared.Rent(PieceBytes);
         try
         {
-            if (move.Committed && Directory.Exists(move.Target) is false && Directory.Exists(move.Folder)) Uncommit(move);
+            // A saved transfer is a request to verify, never authority to delete a local file.
+            // A disconnect after the destination was verified must not start a second partial copy.
+            if (move.Committed && !Directory.Exists(move.Target))
+            {
+                bool renamePending = Directory.Exists(Path.GetDirectoryName(move.Target))
+                    && move.Files.Count > 0 && move.Files.All(file => file.Hash is null &&
+                        new FileInfo(Path.Combine(move.Folder, file.Name)) is { Exists: true } original
+                        && original.Length == file.Bytes && original.LastWriteTimeUtc == file.ChangedUtc);
+                if (!renamePending)
+                    throw new FolderUnavailableException("The verified destination is unavailable. Studio will check again before removing any originals.");
+                Uncommit(move);
+            }
+            if (!Directory.Exists(move.Folder))
+            {
+                if (move.Target.Length == 0 || move.Files.Count == 0)
+                    throw new MoveException("The source is missing and there is no recorded copy to verify. Check the recording folders.");
+                if (!Directory.Exists(move.Target))
+                    throw new FolderUnavailableException("The recording folders are unavailable. Studio will check again.");
+                // A completed same-volume rename has no file hashes. Its committed journal and recorded
+                // sizes/times are the only admissible evidence in that case. Copied files require read-back.
+                foreach (var file in move.Files)
+                {
+                    if (file.Hash is null && (!move.Committed ||
+                        File.GetLastWriteTimeUtc(Path.Combine(move.Target, file.Name)) != file.ChangedUtc))
+                        throw new MoveException("A destination exists, but the original is missing and a match cannot be confirmed.");
+                    await VerifyAsync(move, file, piece, ct);
+                }
+                lock (_gate)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    if (move.State != MoveState.Copying) throw new OperationCanceledException();
+                    move.Committed = true; move.OnThisPc = false; Save(durable: true);
+                }
+                Finish(move, MoveState.Moved, "");
+                return;
+            }
+            if (move.Committed && (move.Files.Count == 0 || move.Files.Any(file => file.Hash is null)))
+                throw new MoveException("Both folders exist without complete verification data. Studio kept both for review.");
             if (!move.Committed)
             {
-                if (!Directory.Exists(move.Folder)) throw new MoveException("The recording is no longer on this PC.");
                 lock (_gate) move.Files = Merge(LocalFiles(move.Folder), move.Files);
                 if (move.Files.Count == 0) throw new MoveException("The recording folder is empty.");
                 string parent = Parent(move);
@@ -274,7 +310,7 @@ internal sealed class RecordingMover : IAsyncDisposable
                 // After this a stop is too late, so the checked copy can never be discarded while the original goes.
                 ct.ThrowIfCancellationRequested();
                 if (move.State != MoveState.Copying) throw new OperationCanceledException();
-                move.Committed = true; Save();
+                move.Committed = true; Save(durable: true);
             }
             var (here, problem) = RemoveOriginal(move);
             lock (_gate) move.OnThisPc = here;
@@ -329,7 +365,7 @@ internal sealed class RecordingMover : IAsyncDisposable
         lock (_gate)
         {
             if (move.State != MoveState.Copying) throw new OperationCanceledException();
-            move.Target = target; move.Committed = true; Save();
+            move.Target = target; move.Committed = true; Save(durable: true);
         }
         try { Directory.Move(move.Folder, target); }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException) { Uncommit(move); return false; }
@@ -488,17 +524,25 @@ internal sealed class RecordingMover : IAsyncDisposable
         return new();
     }
 
-    private void Save()
+    private void Save(bool durable = false)
     {
         foreach (var old in _saved.Moves.Where(move => move.State is MoveState.Moved).OrderBy(move => move.StartedUtc).Take(_saved.Moves.Count - RememberedMoves).ToArray())
             _saved.Moves.Remove(old);
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(_file)!);
-            File.WriteAllBytes(_file + ".tmp", JsonSerializer.SerializeToUtf8Bytes(_saved, RecordingMoverJson.Default.Saved));
+            using (var stream = File.Open(_file + ".tmp", FileMode.Create, FileAccess.Write, FileShare.None))
+            {
+                JsonSerializer.Serialize(stream, _saved, RecordingMoverJson.Default.Saved);
+                if (durable) stream.Flush(flushToDisk: true);
+            }
             File.Move(_file + ".tmp", _file, overwrite: true);
         }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { System.Diagnostics.Trace.TraceWarning("Recording folders: {0}", error.GetType().Name); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            if (durable) throw new MoveException("Could not save the verification result. Studio kept the original.");
+            System.Diagnostics.Trace.TraceWarning("Recording folders: {0}", error.GetType().Name);
+        }
     }
 
     public async ValueTask DisposeAsync()

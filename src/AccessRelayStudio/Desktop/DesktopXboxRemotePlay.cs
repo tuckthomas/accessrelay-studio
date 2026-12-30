@@ -394,7 +394,13 @@ internal sealed partial class DesktopVisionService
                 };
             }
             _activeConsole = console;
-            try { return new XboxRemoteConnection(service.WithVideo(_selection.LoadVideo()), console, window.CreateVideoTarget(), XboxCpuConversion); }
+            try
+            {
+                var history = History is { TelemetryEnabled: true } store
+                    ? BeginStreamHistory(store, reused ? _previousConnectionId : null)
+                    : null;
+                return new XboxRemoteConnection(service.WithVideo(_selection.LoadVideo()), console, window.CreateVideoTarget(), XboxCpuConversion, history);
+            }
             catch
             {
                 if (!reused) window.Destroy();
@@ -424,6 +430,7 @@ internal sealed partial class DesktopVisionService
         }
         void Release(XboxRemoteConnection connection)
         {
+            _previousConnectionId = connection.StreamHistory?.ConnectionId;
             RememberStream(connection);
             if (_observedConnection == connection)
             {

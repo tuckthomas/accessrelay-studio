@@ -12,6 +12,7 @@ internal sealed class XboxHomeService(HttpClient http, Uri region, string bearer
     Func<string?, CancellationToken, Task<string>> streamToken, XboxVideoPreferences? video = null)
 {
     private string _lastBearer = bearer;
+    internal XboxStreamHistory? StreamHistory { get; set; }
     internal XboxVideoPreferences Video { get; } = video ?? new();
     internal XboxHomeService WithVideo(XboxVideoPreferences preferences) =>
         new(http, region, Volatile.Read(ref _lastBearer), transferToken, streamToken, preferences);
@@ -190,6 +191,7 @@ internal sealed class XboxHomeService(HttpClient http, Uri region, string bearer
         string? rejected = null;
         bool renewed = false;
         int retries = 0;
+        long started = Stopwatch.GetTimestamp();
         while (true)
         {
             ct.ThrowIfCancellationRequested();
@@ -200,9 +202,16 @@ internal sealed class XboxHomeService(HttpClient http, Uri region, string bearer
                 sent = method == HttpMethod.Delete ? Volatile.Read(ref _lastBearer) : await streamToken(rejected, ct);
                 rejected = null;
                 if (Interlocked.Exchange(ref _lastBearer, sent) != sent)
+                {
+                    StreamHistory?.Event("signInRenewed", "ok", retries, started);
                     trace?.Invoke("Xbox streaming authorization renewed for the active session.");
+                }
                 var result = await SendAsync(method, path, body, sent, ct);
-                if (renewed || retries != 0) trace?.Invoke("Xbox session check recovered.");
+                if (renewed || retries != 0)
+                {
+                    StreamHistory?.Event("recovered", "ok", retries + (renewed ? 1 : 0), started, "sessionCheck");
+                    trace?.Invoke("Xbox session check recovered.");
+                }
                 return result;
             }
             catch (HttpRequestException e) when (repeatable && sent is not null && !renewed &&
@@ -210,6 +219,7 @@ internal sealed class XboxHomeService(HttpClient http, Uri region, string bearer
             {
                 renewed = true;
                 rejected = sent;
+                StreamHistory?.Event("signInRenewed", "retrying", retries + 1, started, "401");
                 trace?.Invoke("Xbox session check returned HTTP 401. Renewing authorization and retrying once.");
             }
             catch (Exception e) when (repeatable && retries < 2 && !ct.IsCancellationRequested && IsTransient(e))
@@ -217,8 +227,14 @@ internal sealed class XboxHomeService(HttpClient http, Uri region, string bearer
                 var delay = TimeSpan.FromMilliseconds(250 << retries++);
                 if (e is XboxHomeHttpException { RetryAfter: { } after } && after > delay) delay = after;
                 if (delay > TimeSpan.FromMinutes(2)) throw;
+                StreamHistory?.Event("sessionCheck", "retrying", retries, started, XboxStreamHistory.Reason(e));
                 trace?.Invoke($"Temporary Xbox session check failure. Retrying in {delay.TotalMilliseconds:F0} ms.");
                 await Task.Delay(delay, ct);
+            }
+            catch (Exception e) when (renewed && sent is null && !ct.IsCancellationRequested)
+            {
+                StreamHistory?.Event("signInRenewed", "failed", retries + 1, started, XboxStreamHistory.Reason(e));
+                throw;
             }
         }
     }

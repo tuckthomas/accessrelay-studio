@@ -27,6 +27,14 @@ internal sealed class VisionSettingsStore
     internal VisionSettingsStore(string? directory = null) => _directory = Path.GetFullPath(directory ?? Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AccessRelayStudio", "Vision"));
 
+    internal string HistoryRevision(Guid profileId)
+    {
+        var file = new FileInfo(Path.Combine(_directory, profileId.ToString("N") + ".json"));
+        if (!file.Exists) return "missing";
+        using var stream = file.OpenRead();
+        return file.LastWriteTimeUtc.Ticks + "-" + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(stream));
+    }
+
     internal VisionSettings Load(Guid profileId)
     {
         var path = Path.Combine(_directory, profileId.ToString("N") + ".json");

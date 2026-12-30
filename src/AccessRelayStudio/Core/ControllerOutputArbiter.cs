@@ -58,6 +58,7 @@ internal sealed class ControllerOutputArbiter
     private double _downEntryX;
     private double _sessionDrift;
     private readonly string _runId = Guid.NewGuid().ToString("N");
+    internal string RunId => _runId;
     public VisionActionReceipt? LastAction { get; private set; }
     private readonly VisionActionReceipt?[] _recentAttempts = new VisionActionReceipt?[64];
     private VisionActionReceipt? _lastAttempt;

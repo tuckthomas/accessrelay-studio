@@ -44,6 +44,7 @@ public sealed partial class DesktopWindow : Window
     private DesktopModelService? _audioModels;
     private StudioLlmManager? _llm;
     private InstalledGamePlugins? _gamePlugins;
+    private DesktopHistoryStore? _history;
     private readonly StudioNotifications _notifications;
     private int _notificationsQueued;
     private DesktopGameplayWindow? _gameplayWindow;
@@ -159,15 +160,18 @@ public sealed partial class DesktopWindow : Window
 
     private void DismissStartupSplash()
     {
-        _splashWindow?.Dispose();
+        // Native Home and verification also reach this method without a splash.
+        // They must never reveal or foreground the window here.
+        if (_splashWindow is not { } splash) return;
         _splashWindow = null;
+        splash.Dispose();
         SetWindowCloak(false);
         SetForegroundWindow(WindowNative.GetWindowHandle(this));
     }
 
     private async Task FinishStartupSplashAsync()
     {
-        if (_splashWindow is not { } splash) { DismissStartupSplash(); return; }
+        if (_splashWindow is not { } splash) return;
         bool playerOpen = false;
         if (_playerRestore is { } restore)
         {
@@ -202,6 +206,9 @@ public sealed partial class DesktopWindow : Window
 
     private async Task PrepareControllerAsync()
     {
+        _history ??= DesktopHistoryStore.Create(Environment.GetEnvironmentVariable("ACCESSRELAY_HISTORY"), () =>
+            DesktopEnvironment.DataDirectory("Data") ?? Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AccessRelayStudio", "Data"), BuildInfo.Version);
         using (BenchmarkTrace.Measure("service.plugins"))
             _gamePlugins ??= new InstalledGamePlugins(DesktopEnvironment.GamePackDirectory, DesktopEnvironment.DataDirectory, _notifications,
                 () => EnsureLlmManager(),
@@ -209,7 +216,9 @@ public sealed partial class DesktopWindow : Window
                 {
                     if (_ready && !_closing)
                         Post(new { type = "workspaceEvent", pluginId, eventType = evt.Type, payload = evt.Payload }, "bridge.workspaceEvent");
-                }));
+                }), history: _history is { } store
+                    ? id => new PluginHistoryChannel(store, id, () => Volatile.Read(ref _runtime)?.HistoryRunId, store.Sessions)
+                    : null);
         var gamePlugins = _gamePlugins;
         if (_controller is null)
         {
@@ -296,6 +305,7 @@ public sealed partial class DesktopWindow : Window
                 () => gamePlugins.Plugins, gamePlugins, _controller)
             {
                 Notifications = _notifications,
+                History = _history,
                 XboxCpuConversion = _preferences.LoadXboxCpuConversion(),
                 StopAllFromPlayer = StopAllAsync,
                 HasPendingEdits = () => _hasUnsavedChanges,
@@ -307,6 +317,7 @@ public sealed partial class DesktopWindow : Window
                     await _session.CollectAsync("manual", _lifetime.Token), ReportContact()), OpenDraft, SaveReportAsync),
                 PlaybackInterrupted = RecordPlaybackInterruption
             };
+        _vision.RegisterHistory();
         _recordingFolders ??= new(AppWindow.Id, _vision, IsPlaying, () => { if (_ready && !_closing) Post(new { type = "recordingsChanged" }); });
     }
 
@@ -617,7 +628,7 @@ public sealed partial class DesktopWindow : Window
         if (_startup is { } startup && !await startup.Task) return;
         if (_closing || sender != _web) return;
         string? id = null;
-        bool registered = false;
+        bool registered = false, historyRead = false;
         try
         {
             string json = args.WebMessageAsJson;
@@ -632,6 +643,8 @@ public sealed partial class DesktopWindow : Window
             // leaving it waiting for an acknowledgement with a missing identifier.
             if (request.Number("protocol") != 1) throw new InvalidDataException("The interface protocol is not supported.");
             string method = request.Text("method");
+            historyRead = method is "vision.historyPage" or "vision.historyAggregate" or "vision.historyDetail" or "vision.historyEvidence"
+                or "vision.historySessionContext" or "vision.historyRecommendationStatus" or "vision.historyOverview";
             if (method == "app.previewFrame")
             {
                 bool Current() => !_closing && _ready && sender == _web && TrustedPage(sender.Source);
@@ -642,7 +655,7 @@ public sealed partial class DesktopWindow : Window
             var parameters = request.TryGetProperty("params", out var supplied) && supplied.ValueKind == JsonValueKind.Object
                 ? supplied.Clone() : JsonSerializer.SerializeToElement(new { });
             object? result;
-            if ((method.StartsWith("controller.", StringComparison.Ordinal) || method.StartsWith("vision.", StringComparison.Ordinal) || method.StartsWith("voice.", StringComparison.Ordinal))
+            if (!historyRead && (method.StartsWith("controller.", StringComparison.Ordinal) || method.StartsWith("vision.", StringComparison.Ordinal) || method.StartsWith("voice.", StringComparison.Ordinal))
                 && method.Split('.')[1] is not ("state" or "recordGet" or "luaGet" or "trajectory" or "libraryLoad" or "accountLoad" or "gameRecordList" or "diagnosticList"))
                 _assistant?.ForegroundCommand();
             if (method is "voice.start" or "vision.xboxConnect" or "vision.start")
@@ -678,7 +691,7 @@ public sealed partial class DesktopWindow : Window
             bool sent = Post(new { type = "response", id, ok = true, result }, initial ? "bridge.initial" : "bridge.response");
             // Bootstrap already contains a full snapshot. Start the periodic interval on successful delivery.
             if (initial && sent) _snapshotAt = Stopwatch.GetTimestamp();
-            if (!method.StartsWith("app.diagnostics.", StringComparison.Ordinal) && !method.StartsWith("app.recordings.", StringComparison.Ordinal)
+            if (!historyRead && !method.StartsWith("app.diagnostics.", StringComparison.Ordinal) && !method.StartsWith("app.recordings.", StringComparison.Ordinal)
                 && !method.StartsWith("app.models.", StringComparison.Ordinal) && !method.StartsWith("app.llm.", StringComparison.Ordinal)
                 && !method.StartsWith("app.notifications.", StringComparison.Ordinal) && !method.StartsWith("workspace.", StringComparison.Ordinal)
                 && (!method.StartsWith("app.narration.", StringComparison.Ordinal) || method is "app.narration.configure" or "app.narration.pause" or "app.narration.resume")
@@ -687,7 +700,7 @@ public sealed partial class DesktopWindow : Window
         catch (Exception error)
         {
             Post(new { type = "response", id, ok = false, error = error is OperationCanceledException ? "The operation was cancelled." : error.Message });
-            PublishSnapshot();
+            if (!historyRead) PublishSnapshot();
         }
         finally { if (registered && id is not null) _requests.Remove(id); }
     }
@@ -789,6 +802,7 @@ public sealed partial class DesktopWindow : Window
                 if (!isWorkspacePage && page is not ("dashboard" or "controller" or "scripts" or "vision" or "training" or "voice" or "library" or "plugins" or "marketplace" or "gameAddon" or "settings")) throw new InvalidDataException("Choose an available page.");
                 bool resuming = !_clientVisible || page != _page;
                 _page = page; _clientVisible = args.Flag("visible", true); UpdatePresentation();
+                if (_vision != null) _vision.DisplayedHistoryOwner = page == "gameAddon" ? args.Text("pluginId") : null;
                 int request = ++_pageRequest;
                 if (!_clientVisible) return null;
                 if (resuming && page is ("marketplace" or "plugins") && _marketplace?.RefreshOnReturn == true)
@@ -1491,6 +1505,9 @@ public sealed partial class DesktopWindow : Window
                 catch (Exception error) { Trace.TraceError("Controller shutdown failed: {0}", error.Message); }
                 _runtime = null;
             }
+            if (_vision != null) await _vision.DrainFeedbackAsync();
+            if (_history != null)
+                using (BenchmarkTrace.Measure("close.history")) await _history.StopAsync();
             using (BenchmarkTrace.Measure("close.performance")) Cleanup(() => _performance.Dispose());
             await browserClosed;
             // A declined unsaved-work prompt never reaches this point. The helper waits for process exit.

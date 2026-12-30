@@ -10,9 +10,10 @@ internal sealed class InstalledGamePlugins(
     Func<string, string?> dataDirectory,
     StudioNotifications? notifications = null,
     Func<IStudioLlmService>? llmService = null,
-    Action<string, WorkspacePluginEvent>? onWorkspaceEvent = null)
+    Action<string, WorkspacePluginEvent>? onWorkspaceEvent = null,
+    Func<string, PluginHistoryChannel>? history = null)
 {
-    private sealed record Loaded(GamePackDefinition Pack, IVisionGamePlugin Vision);
+    private sealed record Loaded(GamePackDefinition Pack, IVisionGamePlugin Vision, PluginHistoryChannel? History);
     private sealed record LoadedWorkspace(GamePackDefinition Pack, IWorkspacePlugin Plugin);
     private readonly Dictionary<string, Loaded> _loaded = new(StringComparer.Ordinal);
     private readonly Dictionary<string, LoadedWorkspace> _loadedWorkspaces = new(StringComparer.Ordinal);
@@ -47,6 +48,8 @@ internal sealed class InstalledGamePlugins(
         .ToArray();
 
     internal IReadOnlyList<IVisionGamePlugin> Plugins => _active.Select(item => item.Vision).ToArray();
+    internal string? VersionOf(IVisionGamePlugin? plugin) =>
+        _active.FirstOrDefault(item => ReferenceEquals(item.Vision, plugin))?.Pack.Manifest.Version;
     internal IReadOnlyList<IGameControllerPlugin> ControllerAdapters => _active.Select(item => item.Vision).OfType<IGameControllerPlugin>().ToArray();
     internal IReadOnlyList<IVisionGamePlugin> PrerequisitesFor(string id)
     {
@@ -167,12 +170,15 @@ internal sealed class InstalledGamePlugins(
                 }
                 if (!_loaded.TryGetValue(pack.ManifestSha256, out var loaded))
                 {
-                    loaded = new(pack, Create(pack)); _loaded.Add(pack.ManifestSha256, loaded);
+                    loaded = Create(pack); _loaded.Add(pack.ManifestSha256, loaded);
                 }
                 active.Add(loaded);
             }
             catch (Exception error) { errors.Add(pack.Manifest.Name + ": " + error.GetBaseException().Message); }
         }
+        foreach (var previous in _active)
+            if (!active.Contains(previous)) previous.History?.SetActive(false);
+        foreach (var current in active) current.History?.SetActive(true);
         _active = active.ToArray(); _activeSources = sources.ToArray(); _activeWorkspaces = workspaces.ToArray(); Errors = errors.ToArray();
         // Read checked launch metadata once per inventory, never on player refresh.
         Player = new(_active.Select(item => new PlayerPlugin(item.Vision, item.Pack.Manifest.XboxTitleId,
@@ -180,13 +186,15 @@ internal sealed class InstalledGamePlugins(
         return inventory;
     }
 
-    private IVisionGamePlugin Create(GamePackDefinition pack)
+    private Loaded Create(GamePackDefinition pack)
     {
         var runtime = pack.Manifest.Runtime!;
         var factory = Factory<IGamePluginFactory>(pack);
+        var channel = runtime.ContractVersion >= 34 ? history?.Invoke(pack.Manifest.GameId) : null;
         var plugin = factory.Create(new(pack.DirectoryPath, dataDirectory(Path.Combine("Plugins", pack.Manifest.GameId, "Profiles")))
             {
                 Notifications = Channel(pack.Manifest.GameId, pack, hasPage: true),
+                History = (IPluginHistory?)channel ?? NoPluginHistory.Instance,
                 ResolveMovement = id => !pack.Manifest.Prerequisites.IsDefaultOrEmpty && pack.Manifest.Prerequisites.Contains(id)
                     ? Plugins.FirstOrDefault(plugin => plugin.Id == id) as IVisionMovementPlugin : null
             });
@@ -200,8 +208,9 @@ internal sealed class InstalledGamePlugins(
                 (plugin is IVisionAutopilotPlugin pilot && pilot.AutopilotModels.PoseSha256 != pose?.Sha256))
                 throw new InvalidDataException("The tracker and its shared pose dependency disagree.");
         }
+        if (plugin is IHistoryPlugin provider) channel?.Bind(provider);
         _factories[pack.ManifestSha256] = factory;
-        return plugin;
+        return new(pack, plugin, channel);
     }
 
     private IAudioSourcePlugin CreateSource(GamePackDefinition pack)

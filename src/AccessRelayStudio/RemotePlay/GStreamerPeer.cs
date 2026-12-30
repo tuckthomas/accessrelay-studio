@@ -881,11 +881,7 @@ internal sealed partial class GStreamerPeer : IXboxMediaPeer
             timings = _writeMs[..(int)Math.Min(_writeMs.Length, accepted)];
         }
         if (timings.Length != 0)
-        {
-            Array.Sort(timings);
-            stats = stats with { ControllerWrites = new(accepted, rejected, timings.Length,
-                timings[(timings.Length - 1) / 2], timings[(int)Math.Ceiling(timings.Length * .95) - 1]) };
-        }
+            stats = stats with { ControllerWrites = XboxTransportStats.Handoff(accepted, rejected, timings) };
         Volatile.Write(ref _latest, stats.Reading with { RecoveredVideoDelayMs = _stats.RecoveredVideoDelayMs });
         return stats;
     }

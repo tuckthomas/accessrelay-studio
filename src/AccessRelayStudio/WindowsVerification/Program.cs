@@ -26,6 +26,11 @@ if (args is ["--rtmo-checks"])
     RtmoChecks.Verify();
     return;
 }
+if (args is ["--catalog-benchmark", var catalogStudio, var pluginModels])
+{
+    RtmoChecks.CatalogBenchmark(catalogStudio, pluginModels);
+    return;
+}
 if (args is ["--rtmo-live-checks", var rtmoStudio])
 {
     RtmoChecks.Live(rtmoStudio);
@@ -131,6 +136,11 @@ if (args is ["--focus-frames", var window, var processId, var x, var y, var csv]
 }
 
 if (args is ["--game-recording", var gameRecordings]) { GameRecordingChecks.Run(gameRecordings); return; }
+if (args is ["--catalog-roundtrip", var captureScratch, var archiveScratch])
+{
+    await RecordingMoveChecks.RoundTripAsync(captureScratch, archiveScratch);
+    return;
+}
 if (args is ["--recording-moves", var movedRecordings, .. var otherDrive]) { await RecordingMoveChecks.RunAsync(movedRecordings, otherDrive.FirstOrDefault()); return; }
 if (args is ["--game-recording-large", var largeRecordings, var gigabytes])
 { GameRecordingChecks.RunLarge(largeRecordings, double.Parse(gigabytes, System.Globalization.CultureInfo.InvariantCulture)); return; }

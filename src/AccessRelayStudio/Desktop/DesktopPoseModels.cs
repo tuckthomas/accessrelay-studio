@@ -134,8 +134,10 @@ internal sealed partial class DesktopVisionService
                         samples.Add(RtmoBenchmark.Measure(_poseLibrary, model, provider, frames, 40, ct));
                     }
                     ct.ThrowIfCancellationRequested();
-                    _poseLibrary.SaveResults(new(provider, RtmoReport.DeviceKey(provider), DateTimeOffset.UtcNow,
-                        session == null ? "Synthetic test frame" : "Live capture", samples.ToArray()));
+                    var report = new RtmoReport(provider, RtmoReport.DeviceKey(provider), DateTimeOffset.UtcNow,
+                        session == null ? "Synthetic test frame" : "Live capture", samples.ToArray());
+                    _poseLibrary.SaveResults(report);
+                    await IndexPoseReportAsync(report);
                 }, ct);
             }
             else throw new InvalidDataException("Unknown pose action.");

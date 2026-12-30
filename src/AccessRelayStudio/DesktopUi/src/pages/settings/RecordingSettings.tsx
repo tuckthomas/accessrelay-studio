@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { desktop } from '../../api';
 import { MoveFolder } from '../../components/RecordingFolders';
+import { RecordingSearch } from '../../components/RecordingSearch';
 import { gigabytes, timeLeft } from '../../components/recordingFormat';
 import { useRecordingFolders } from '../../hooks/useRecordingFolders';
 import { Button, Card, KeyValueList, Notice, StatusText } from '../../ui';
@@ -40,5 +41,6 @@ export function RecordingSettings({ openCapture }: { openCapture?: () => void })
       </div>
     </Card>
     <Card title="Move finished recordings"><MoveFolder kind="recordings" folders={folders} /></Card>
+    <RecordingSearch />
   </>;
 }

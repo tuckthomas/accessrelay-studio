@@ -17,7 +17,8 @@ internal sealed record VisionPerformanceContext(string ExecutionProvider, string
 internal readonly record struct VisionPerformanceFrame(long Sequence, long CaptureTimestamp, long StartedTimestamp,
     long CompletedTimestamp, bool HasDecision, double? PreprocessingMs, double? InferenceWithTransfersMs,
     long AllocatedBytes, int Gen0Collections, int Gen1Collections, int Gen2Collections, bool RecordingTraining, double? CaptureReadbackMs = null,
-    long OptionalReadbackBytes = 0, double OptionalReadbackMs = 0, int FreshnessReadbackBytes = 0);
+    long OptionalReadbackBytes = 0, double OptionalReadbackMs = 0, int FreshnessReadbackBytes = 0,
+    double? SignalConfidence = null);
 
 internal sealed record VisionPerformanceSnapshot
 {
@@ -62,6 +63,9 @@ internal sealed record VisionPerformanceSnapshot
     public bool RecordingTraining { get; init; }
     public bool Armed { get; init; }
     public double? LatestHelperHandoffMs { get; init; }
+    [JsonIgnore] internal int ConfidenceSamples { get; init; }
+    [JsonIgnore] internal double? ConfidenceMedian { get; init; }
+    [JsonIgnore] internal bool IncompleteWindow { get; init; }
 }
 
 /// <summary>One bounded frame window. Recording does not allocate; percentile work runs on the caller,
@@ -121,20 +125,56 @@ internal sealed class VisionPerformanceBuffer
     }
 
     internal VisionPerformanceSnapshot Snapshot(long replacedCaptureFrames = 0, long automatedReleases = 0,
-        long missedDeadlines = 0, double? helperHandoffMs = null, bool armed = false, bool recordingTraining = false, RuntimeLockSnapshot? runtimeLocks = null)
+        long missedDeadlines = 0, double? helperHandoffMs = null, bool armed = false, bool recordingTraining = false, RuntimeLockSnapshot? runtimeLocks = null,
+        long? afterTicks = null, long? throughTicks = null)
     {
         var copy = ArrayPool<VisionPerformanceFrame>.Shared.Rent(Capacity);
         var values = ArrayPool<double>.Shared.Rent(Capacity);
         try
         {
             VisionPerformanceContext context; int count; long totalFrames, decisions, inferences; double elapsed;
+            bool incomplete = false;
             lock (_gate)
             {
                 context = _context; count = _count; totalFrames = _totalFrames;
                 decisions = _totalDecisions; inferences = _totalInferences;
                 elapsed = Math.Max(0, ((double)(_finished == 0 ? _timestamp() : _finished) - _started) / _frequency);
                 int first = (_next - count + Capacity) % Capacity;
-                for (int i = 0; i < count; i++) copy[i] = _frames[(first + i) % Capacity];
+                if (afterTicks is { } after && throughTicks is { } through)
+                {
+                    long lower = Math.Max(after, _started);
+                    long upper = _finished != 0 ? Math.Min(through, _finished) : through;
+                    elapsed = Math.Max(0, (upper - (double)lower) / _frequency);
+                    incomplete = _totalFrames > count && _frames[first].CompletedTimestamp > lower;
+                    count = 0;
+                    for (int i = _count - 1; i >= 0; i--)
+                    {
+                        var sample = _frames[(first + i) % Capacity];
+                        if (sample.CompletedTimestamp <= lower) break;
+                        if (sample.CompletedTimestamp <= upper) copy[count++] = sample;
+                    }
+                }
+                else for (int i = 0; i < count; i++) copy[i] = _frames[(first + i) % Capacity];
+            }
+            int confidenceSamples = 0;
+            double? confidenceMedian = null;
+            if (afterTicks.HasValue)
+            {
+                Array.Reverse(copy, 0, count);
+                totalFrames = count;
+                decisions = inferences = 0;
+                for (int i = 0; i < count; i++)
+                {
+                    if (copy[i].HasDecision) decisions++;
+                    if (copy[i].InferenceWithTransfersMs.HasValue) inferences++;
+                    if (copy[i].SignalConfidence is { } confidence and >= 0 and <= 1)
+                        values[confidenceSamples++] = confidence;
+                }
+                if (confidenceSamples > 0)
+                {
+                    Array.Sort(values, 0, confidenceSamples);
+                    confidenceMedian = values[(confidenceSamples - 1) / 2];
+                }
             }
             VisionLatencyStatistics Statistics(int kind)
             {
@@ -179,6 +219,7 @@ internal sealed class VisionPerformanceBuffer
                 ElapsedSeconds = elapsed, TotalFrames = totalFrames, TotalDecisions = decisions, TotalInferences = inferences,
                 ReplacedCaptureFrames = replacedCaptureFrames, ProcessingFps = elapsed > 0 ? totalFrames / elapsed : 0,
                 FrameAge = Statistics(0), Processing = Statistics(1), FrameToDecision = Statistics(2),
+                ConfidenceMedian = confidenceMedian, ConfidenceSamples = confidenceSamples, IncompleteWindow = incomplete,
                 Preprocessing = Statistics(3), InferenceWithTransfers = Statistics(4), DecisionBudgetMs = budget,
                 CaptureReadback = Statistics(5), MeasurementGeneration = context.MeasurementGeneration,
                 OptionalImageReadback = Statistics(6), WindowOptionalImageReadbackBytes = optionalBytes, WindowFreshnessReadbackBytes = freshnessBytes,

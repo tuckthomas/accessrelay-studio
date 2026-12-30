@@ -28,6 +28,14 @@ internal sealed record XboxTransportStats(long Timestamp, double? RttMs, double?
     public string? ColorConversion { get; init; }
     public string? VideoMemory { get; init; }
     public ControllerHandoffStats? ControllerWrites { get; init; }
+    // Both peers copy the latest bounded sample under their own lock, then sort after releasing it.
+    internal static ControllerHandoffStats? Handoff(long accepted, long rejected, double[] timings)
+    {
+        if (timings.Length == 0) return null;
+        Array.Sort(timings);
+        double Rank(double p) => timings[(int)Math.Ceiling(timings.Length * p) - 1];
+        return new(accepted, rejected, timings.Length, Rank(.5), Rank(.95)) { P99Ms = Rank(.99) };
+    }
     public StreamPathSample? Path { get; init; }
     public long ControllerStateChanges { get; init; }
     internal DirectStreamMetrics Reading => new(Timestamp, RttMs, RttSource, JitterMs, DecodeMs, DecodedFps,
@@ -74,6 +82,7 @@ internal sealed class XboxStatsCollector
         long SameInput, long NextInput, long LaterInput, long Unmatched, double? NextGapMs, double? AfterNextMs)
     {
         internal long? Packets { get; init; }
+        internal bool CounterReset { get; init; }
         // Late packets arrived after the buffer gave up on them. Repaired ones were resent in time.
         internal long? Late { get; init; }
         internal long? Repaired { get; init; }
@@ -156,6 +165,7 @@ internal sealed class XboxStatsCollector
     private double? _received, _lost, _bytes, _late, _repaired, _intervalLate, _intervalRepaired;
     private long _lastDecodedAt, _maxGap, _intervalFrames, _intervalStart = Stopwatch.GetTimestamp();
     private double _intervalPackets, _intervalLost, _intervalBytes, _byteSeconds;
+    private bool _intervalReset;
     private long _byteTime;
     internal long LastDecodedAt => Volatile.Read(ref _lastDecodedAt);
     private IPAddress? _probeAddress;
@@ -317,6 +327,7 @@ internal sealed class XboxStatsCollector
 
     internal void SampleRecovery(bool sameStream, double? late, double? repaired)
     {
+        if (sameStream && (late < _late || repaired < _repaired)) _intervalReset = true;
         if (sameStream && late >= _late) _intervalLate = (_intervalLate ?? 0) + late.Value - _late.Value;
         if (sameStream && repaired >= _repaired) _intervalRepaired = (_intervalRepaired ?? 0) + repaired.Value - _repaired.Value;
         _late = late;
@@ -340,12 +351,14 @@ internal sealed class XboxStatsCollector
                 _nextInput > 0 ? _afterNextTicks * 1000d / Stopwatch.Frequency / _nextInput : null)
             {
                 Packets = _intervalPackets > 0 ? (long)_intervalPackets : null,
+                CounterReset = _intervalReset,
                 Late = (long?)_intervalLate, Repaired = (long?)_intervalRepaired
             };
             _sameInput = _nextInput = _laterInput = _nextGapTicks = _afterNextTicks = 0;
             _intervalStart = now;
             _intervalFrames = _maxGap = 0;
             _intervalPackets = _intervalLost = _intervalBytes = _byteSeconds = 0;
+            _intervalReset = false;
             _intervalLate = _intervalRepaired = null;
             return result;
         }
@@ -401,6 +414,7 @@ internal sealed class XboxStatsCollector
             if (_streamId == key && seconds >= _bufferSeconds && count > _bufferCount)
                 bufferMs = 1000 * (seconds - _bufferSeconds) / (count - _bufferCount);
             var received = Number(report, "packets-received");
+            if (_streamId != null && (_streamId != key || received < _received || lost < _lost)) _intervalReset = true;
             if (_streamId == key && received >= _received && lost >= _lost)
             {
                 double missing = lost.Value - _lost.Value;

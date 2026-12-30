@@ -5,7 +5,15 @@ using AccessRelayStudio.Core;
 namespace AccessRelayStudio.Vision;
 
 internal sealed record RtmoSelection(RtmoLibrary Library, RtmoModel Model);
-internal sealed record RtmoTiming(string Id, string Hash, int Count, double MedianMs, double P95Ms, double MeanMs, int People);
+internal sealed record RtmoTiming(string Id, string Hash, int Count, double MedianMs, double P95Ms, double MeanMs, int People)
+{
+    public double? P99Ms { get; init; }
+    public double? CpuMs { get; init; }
+    public long? PeakWorkingSet { get; init; }
+    public int? Width { get; init; }
+    public int? Height { get; init; }
+    public string? Runtime { get; init; }
+}
 internal sealed record RtmoReport(VisionExecutionProvider Provider, string Device, DateTimeOffset MeasuredAt,
     string Source, RtmoTiming[] Samples)
 {
@@ -42,6 +50,8 @@ internal static class RtmoBenchmark
         byte[] pixels = new byte[model.Size * model.Size * 4];
         var crop = new VisionCrop(0, 0, 1, 1);
         var times = new double[count];
+        using var process = Process.GetCurrentProcess();
+        TimeSpan startCpu = default;
         int people = 0;
         for (int i = -10; i < count; i++)
         {
@@ -50,6 +60,7 @@ internal static class RtmoBenchmark
             if (f.Stride != f.Width * 4 || f.Pixels.Length < checked(f.Stride * f.Height))
                 throw new InvalidDataException("Expected a tightly packed BGRA frame.");
             using var frame = new CapturedVisionFrame(f.Pixels, f.Width, f.Height, 0, i, 0, static () => { });
+            if (i == 0) startCpu = process.TotalProcessorTime;
             long start = Stopwatch.GetTimestamp();
             var (w, h) = VisionPoseWorker.Prepare(frame, crop, pixels, model.Size);
             var poses = VisionPoseWorker.Analyze(analysis, pixels, w, h, crop, stop);
@@ -57,8 +68,15 @@ internal static class RtmoBenchmark
             times[i] = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
             people += poses.Length;
         }
+        process.Refresh();
+        var cpu = (process.TotalProcessorTime - startCpu).TotalMilliseconds;
         Array.Sort(times);
         return new(model.Id, model.Hash, count, (times[(count - 1) / 2] + times[count / 2]) / 2,
-            times[(int)Math.Ceiling(.95 * count) - 1], times.Average(), people);
+            times[(int)Math.Ceiling(.95 * count) - 1], times.Average(), people)
+        {
+            P99Ms = times[(int)Math.Ceiling(.99 * count) - 1], CpuMs = cpu,
+            PeakWorkingSet = process.PeakWorkingSet64, Width = frames[0].Width, Height = frames[0].Height,
+            Runtime = typeof(Microsoft.ML.OnnxRuntime.InferenceSession).Assembly.GetName().Version?.ToString()
+        };
     }
 }

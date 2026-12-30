@@ -103,6 +103,8 @@ public sealed partial class DesktopWindow
                 _storageFailed = false;
                 if (enabled) ScheduleReport();
                 else _reportTimer?.Cancel();
+                if (_history != null) await _history.DiagnosticConsentAsync(enabled);
+                if (_ready && !_closing) Post(new { type = "diagnosticsChanged" });
                 return DiagnosticState();
             case "app.diagnostics.preview":
                 if (_collecting) throw new InvalidOperationException("A report is already being prepared.");

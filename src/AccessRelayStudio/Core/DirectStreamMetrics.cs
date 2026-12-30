@@ -38,4 +38,7 @@ public sealed record LocalStageSample(double? FirstPacketToAuMs, double? DecodeI
     double? DecodeToDecisionMs, double? SampleToSctpMs, double? VideoMinusAudioPtsMs, double? GpuReadbackMs,
     int Collections, double GcPauseMs, double? DecodeToPresentMs, double? PresentIntervalP95Ms, double? PresentIntervalP99Ms);
 
-public sealed record ControllerHandoffStats(long Accepted, long Rejected, int Samples, double MedianMs, double P95Ms);
+public sealed record ControllerHandoffStats(long Accepted, long Rejected, int Samples, double MedianMs, double P95Ms)
+{
+    public double? P99Ms { get; init; }
+}

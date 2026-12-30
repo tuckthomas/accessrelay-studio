@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, it } from 'vitest';
-import { GamePluginProvider, useGamePluginError, useGamePluginRetry } from './registry';
+import * as React from 'react';
+import { GamePluginProvider, loadGameUiHost, useGamePluginError, useGamePluginRetry } from './registry';
 
 afterEach(cleanup);
 
@@ -26,4 +27,10 @@ it('loads only the selected descriptor and drops stale failures after leaving th
   rerender(view('different'));
   await Promise.resolve();
   expect(screen.queryByRole('button')).toBeNull();
+});
+
+it('gives every add-on UI API 1 and the React instance Studio uses', async () => {
+  const host = await loadGameUiHost('demo');
+  expect(host.apiVersion).toBe(1);
+  expect(host.React).toBe(React);
 });

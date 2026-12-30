@@ -19,6 +19,7 @@ internal sealed class DesktopRecordingFolders : IAsyncDisposable
     private readonly DispatcherQueueTimer _timer;
     private readonly RecordingMover _mover;
     private long _scannedAt;
+    private bool _catalogRequested = true;
     private (string? Game, string? Diagnostics) _recording;
     private bool _scanning, _posting, _disposed;
 
@@ -52,6 +53,7 @@ internal sealed class DesktopRecordingFolders : IAsyncDisposable
                 break;
             }
             case "folderClear": _mover.SetFolder(Kind(args), null); break;
+            case "refresh": await AddNewAsync(); _catalogRequested = true; break;
             case "move":
             {
                 string kind = Kind(args), id = args.Text("id");
@@ -95,19 +97,32 @@ internal sealed class DesktopRecordingFolders : IAsyncDisposable
     {
         if (_disposed) return;
         // A large copy could disturb the game, and the chosen folder may upload what it receives.
-        _mover.SetHold(_playing() ? "Waiting until you stop playing." : null);
+        bool playing = _playing();
+        _mover.SetHold(playing ? "Waiting until you stop playing." : null);
         var recording = _vision.ActiveRecordings;
-        if (recording == _recording && Stopwatch.GetElapsedTime(_scannedAt) <= ScanInterval) return;
-        _recording = recording;
-        _ = AddNewAsync();
+        if (recording != _recording)
+        {
+            _recording = recording;
+            _catalogRequested = true;
+            _scannedAt = 0;
+        }
+        _vision.CatalogTick(playing, _catalogRequested);
+        _catalogRequested = false;
+        if (playing || _scannedAt != 0 && Stopwatch.GetElapsedTime(_scannedAt) <= ScanInterval) return;
+        // Only a changed capture root or a recording transition requires rediscovering local candidates.
+        _ = AddNewAsync(checkRoots: _scannedAt != 0);
     }
 
-    private async Task AddNewAsync()
+    private (long Game, long Diagnostics) _rootStamp;
+    private async Task AddNewAsync(bool checkRoots = false)
     {
         if (_scanning) return;
         _scanning = true; _scannedAt = Stopwatch.GetTimestamp();
         try
         {
+            var stamp = await Task.Run(DesktopVisionService.LocalRecordingStamp);
+            if (checkRoots && stamp == _rootStamp) return;
+            _rootStamp = stamp;
             foreach (string kind in new[] { RecordingMover.Recordings, RecordingMover.Diagnostics })
                 if (_mover.Folder(kind) is not null) _mover.AddNew(kind, await _vision.SavedRecordingsAsync(kind));
         }
@@ -120,7 +135,13 @@ internal sealed class DesktopRecordingFolders : IAsyncDisposable
     {
         if (_disposed || _posting) return;
         _posting = true;
-        if (!_dispatcher.TryEnqueue(DispatcherQueuePriority.Low, () => { _posting = false; if (!_disposed) _changed(); })) _posting = false;
+        if (!_dispatcher.TryEnqueue(DispatcherQueuePriority.Low, () =>
+        {
+            _posting = false;
+            if (_disposed) return;
+            _catalogRequested = true;
+            _changed();
+        })) _posting = false;
     }
 
     public async ValueTask DisposeAsync()

@@ -174,6 +174,19 @@ internal sealed class VisionSession : IDisposable
                 Math.Max(0, output.MissedDeadlines - missBaseline), _runtime.RecentOutputHandoffMs, output.Armed, training, _runtime.LockMeasurements(lockToken));
         }
     }
+    // Only the background sampler asks for an interval. The normal live snapshot stays cumulative.
+    internal VisionPerformanceSnapshot HistoryWindow(long afterTicks, long throughTicks)
+    {
+        long replaced, misses;
+        lock (_gate)
+        {
+            replaced = _performanceReplacedFrames;
+            misses = _performanceMissBaseline;
+        }
+        return _performance.Snapshot(replaced, missedDeadlines: Math.Max(0, _runtime.VisionStatus.MissedDeadlines - misses),
+            helperHandoffMs: _runtime.RecentOutputHandoffMs, afterTicks: afterTicks, throughTicks: throughTicks);
+    }
+
     internal VisionPerformanceRun SavePerformanceRun(string label)
     {
         var snapshot = Performance;
@@ -744,7 +757,9 @@ internal sealed class VisionSession : IDisposable
                                 preprocessingMs, inferenceMs, GC.GetAllocatedBytesForCurrentThread() - allocatedAtStart,
                                 Math.Max(0, GC.CollectionCount(0) - gen0), Math.Max(0, GC.CollectionCount(1) - gen1),
                                 Math.Max(0, GC.CollectionCount(2) - gen2), _trainingInhibited, frame.CaptureReadbackMs,
-                                frame.OptionalReadbackBytes, frame.OptionalReadbackMs, frame.FreshnessReadbackBytes))) excludedTimingFrames++;
+                                frame.OptionalReadbackBytes, frame.OptionalReadbackMs, frame.FreshnessReadbackBytes,
+                                predictor is not null && fresh && _signal is { Acquired: true, InvalidateAttempt: false } observedSignal
+                                    ? observedSignal.Confidence : null))) excludedTimingFrames++;
                             _status = new(true, model is not null || predictor is not null, !cancellation.IsCancellationRequested && !_trainingInhibited && fresh && (model?.CanArm == true || (loadModel && predictor?.CanArm == true)) && sourceReady,
                                 fresh ? modelMessage : "Source is stale or unchanged. " + modelMessage,
                                 frames, predictions, source.DroppedFrames, processingMs, frame.CaptureTicks, frame.Width, frame.Height,

@@ -359,12 +359,20 @@ internal sealed class RustMediaPeer : IXboxMediaPeer, IRustDecodedVideoTrack
         }
     }
 
+    // Native telemetry exposes the last and maximum send duration only. Keep the same
+    // fixed local timing window as the GStreamer backend, without retaining input.
+    private readonly double[] _sendMs = new double[256];
+    private long _sends;
+
     public bool TrySend(ReadOnlySpan<byte> report)
     {
         lock (_gate)
         {
             if (_disposed || _handle == 0 || report.IsEmpty) return false;
-            return ar_media_session_send_controller(_handle, in MemoryMarshal.GetReference(report), (nuint)report.Length) == Ok;
+            long start = Stopwatch.GetTimestamp();
+            bool accepted = ar_media_session_send_controller(_handle, in MemoryMarshal.GetReference(report), (nuint)report.Length) == Ok;
+            if (accepted) _sendMs[_sends++ % _sendMs.Length] = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+            return accepted;
         }
     }
 
@@ -463,6 +471,8 @@ internal sealed class RustMediaPeer : IXboxMediaPeer, IRustDecodedVideoTrack
     public XboxTransportStats ReadStats(CancellationToken ct)
     {
         var t = ReadNativeTelemetry();
+        double[] timings;
+        lock (_gate) timings = _sendMs[..(int)Math.Min(_sendMs.Length, _sends)];
         if (_swapChain != 0) _presentTracker.Poll(_swapChain, _stats.Clock.Stages);
         Volatile.Write(ref _spsPatched, t.SpsPatched != 0);
         long now = t.TimestampQpc > 0 ? t.TimestampQpc : Stopwatch.GetTimestamp();
@@ -502,10 +512,7 @@ internal sealed class RustMediaPeer : IXboxMediaPeer, IRustDecodedVideoTrack
             VideoDecoder = decoderName,
             ColorConversion = "D3D12 GPU",
             VideoMemory = "D3D12",
-            ControllerWrites = t.AcceptedWrites > 0
-                ? new((long)t.AcceptedWrites, (long)t.RejectedWrites, (int)Math.Min(t.AcceptedWrites, int.MaxValue),
-                    t.LastSendNs / 1e6, t.MaxSendNs / 1e6)
-                : null,
+            ControllerWrites = XboxTransportStats.Handoff((long)t.AcceptedWrites, (long)t.RejectedWrites, timings),
             ControllerStateChanges = _writer?.StateChanges ?? 0
         };
         foreach (var gap in stats.Gaps) _trace?.Invoke(XboxStatsCollector.DescribeGap(gap));

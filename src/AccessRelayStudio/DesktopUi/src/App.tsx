@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { desktop, isDesignPreview } from './api';
 import type { StudioState, StudioStatus } from './api';
 import { Button, DiscardDialog, Icon, Modal, NavItem, Notice, hasUnsavedChanges, subscribeUnsavedChanges } from './ui';
@@ -181,18 +181,18 @@ export function App() {
   useEffect(() => subscribeUnsavedChanges(dirty => {
     void desktop.command('app.draftState', { dirty }).catch(() => {});
   }), []);
-  useEffect(() => {
+  useLayoutEffect(() => {
     let latest = 0;
     const presentation = () => {
       const request = ++latest;
       setOpeningError('');
-      void desktop.command('app.page', { page, visible: !document.hidden }).catch(reason => {
+      void desktop.command('app.page', { page, visible: !document.hidden, ...(page === 'gameAddon' && { pluginId: activeGameAddon?.pluginId }) }).catch(reason => {
         if (request === latest) setOpeningError(reason instanceof Error ? reason.message : String(reason));
       });
     };
     presentation(); document.addEventListener('visibilitychange', presentation);
     return () => { latest++; document.removeEventListener('visibilitychange', presentation); };
-  }, [page, openingAttempt]);
+  }, [page, openingAttempt, activeGameAddon?.pluginId]);
   const reportError = useCallback((message: string) => { setError(message); recordError(message); }, []);
   const invoke = useCallback(async (method: string, args: any = {}) => {
     try { return await desktop.command(method, args); }

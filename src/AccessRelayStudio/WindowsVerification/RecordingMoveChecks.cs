@@ -7,6 +7,56 @@ internal static class RecordingMoveChecks
     private static readonly DateTimeOffset Start = DateTimeOffset.UtcNow.AddMinutes(5);
     private static int _made;
 
+    internal static async Task RoundTripAsync(string capture, string archive)
+    {
+        if (Path.Exists(capture) || Path.Exists(archive))
+            throw new IOException("Choose two new scratch directories for the capture round trip.");
+        capture = Directory.CreateDirectory(capture).FullName;
+        archive = Directory.CreateDirectory(archive).FullName;
+        string games = Path.Combine(capture, "games"), clips = Path.Combine(capture, "clips");
+        GameRecordingChecks.Run(games);
+        ShotClipChecks.Run(clips, null);
+        await using var mover = Open(capture, "fixture");
+        mover.SetHold(null);
+        mover.SetFolder(RecordingMover.Recordings, archive);
+        mover.SetFolder(RecordingMover.Diagnostics, archive);
+        int segments = 0, reports = 0;
+        foreach (var (kind, root) in new[] { (RecordingMover.Recordings, games), (RecordingMover.Diagnostics, clips) })
+        {
+            foreach (var path in Directory.GetDirectories(root))
+            {
+                var inputs = Directory.GetFiles(path, "*.mp4");
+                if (inputs.Length == 0 || (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0) continue;
+                var expected = Contents(path);
+                var record = new SavedRecording(Path.GetFileName(path), path, Start, "Fixture", "Synthetic", 5);
+                mover.Add(kind, record);
+                var result = await WaitAsync(mover, record.Id, MoveState.Moved);
+                Check(!result.OnThisPc && Same(expected, Contents(result.Target)), "Copied media or source metadata changed.");
+                if (kind == RecordingMover.Recordings)
+                {
+                    var manifest = GameRecorder.ReadManifest(result.Target);
+                    Check(manifest != null && manifest.Id == record.Id && manifest.Segments.Count == inputs.Length,
+                        "The recording reader could not reopen the transferred segments.");
+                    foreach (string trace in new[] { GameRecorder.FramesName, GameRecorder.InputName })
+                        Check(File.ReadLines(Path.Combine(result.Target, trace)).First().Contains(','), "Input trace lost its CSV header.");
+                    segments += inputs.Length;
+                }
+                else
+                {
+                    using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllBytes(Path.Combine(result.Target, "diagnostic.json")));
+                    foreach (var clip in doc.RootElement.GetProperty("clips").EnumerateArray())
+                    {
+                        using var report = System.Text.Json.JsonDocument.Parse(File.ReadAllBytes(Path.Combine(result.Target, clip.GetProperty("report").GetString()!)));
+                        Check(report.RootElement.GetProperty("frames").GetArrayLength() > 0, "Transferred clip lost its frame trace.");
+                        reports++;
+                    }
+                }
+            }
+        }
+        Check(segments >= 2 && reports >= 6, "Incomplete recording round trip.");
+        Console.WriteLine($"PASS reopened {segments} segments, frame and input traces, and {reports} diagnostic reports.");
+    }
+
     internal static async Task RunAsync(string directory, string? other)
     {
         directory = Path.GetFullPath(directory);
@@ -19,6 +69,7 @@ internal static class RecordingMoveChecks
         await UnavailableAsync(directory, target);
         await StopAndHoldAsync(directory, target, copies);
         await KeptOriginalsAsync(directory, target, copies);
+        await RecoveryBoundariesAsync(directory, target);
         if (copies) await RestartAsync(directory, target);
         Console.WriteLine(copies ? "PASS recordings are copied to another drive, checked, then removed." : "PASS recordings are moved on the same drive.");
     }
@@ -161,6 +212,62 @@ internal static class RecordingMoveChecks
             Check((await WaitAsync(full, large.Id, MoveState.Failed)).Message.Contains("free") && Contents(large.Folder).Count == 2, "A full drive was not refused.");
         }
         Console.WriteLine("PASS originals stay when they are open or the drive is full.");
+    }
+
+    // Start from the actual journal images found at each crash boundary. No drive is disconnected.
+    private static async Task RecoveryBoundariesAsync(string directory, string target)
+    {
+        foreach (string phase in new[] { "before-check", "after-check", "removing", "only-copy", "mismatch", "unknown" })
+        {
+            var recording = Make(directory, megabytes: 1);
+            var expected = Contents(recording.Folder);
+            var chosen = Directory.CreateDirectory(Path.Combine(target, phase)).FullName;
+            string archived = Directory.CreateDirectory(Path.Combine(chosen, "saved")).FullName;
+            List<RecordingMover.MovedFile> files = [];
+            foreach (var (name, hash) in expected)
+            {
+                var input = new FileInfo(Path.Combine(recording.Folder, name));
+                File.Copy(input.FullName, Path.Combine(archived, name));
+                files.Add(new() { Name = name, Bytes = input.Length, ChangedUtc = input.LastWriteTimeUtc,
+                    Hash = phase == "unknown" ? null : hash.ToLowerInvariant() });
+            }
+            if (phase is "removing" or "only-copy" or "unknown") File.Delete(Path.Combine(recording.Folder, "game.mp4"));
+            if (phase is "only-copy" or "unknown") Directory.Move(recording.Folder, recording.Folder + "-aside");
+            if (phase == "mismatch") File.WriteAllText(Path.Combine(archived, "recording.json"), "[]");
+            string waiting = Path.Combine(chosen, "offline");
+            bool committed = phase is "after-check" or "removing";
+            if (committed) Directory.Move(archived, waiting);
+            var journal = new RecordingMover.Saved
+            {
+                Folders = new() { [RecordingMover.Recordings] = chosen },
+                Moves = [new() { Id = recording.Id, Folder = recording.Folder, Kind = RecordingMover.Recordings,
+                    State = MoveState.Copying, Target = archived, Files = files, Committed = committed, StartedUtc = Start }]
+            };
+            File.WriteAllBytes(Path.Combine(directory, phase + ".json"),
+                System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(journal, RecordingMoverJson.Default.Saved));
+            await using var mover = Open(directory, phase);
+            mover.SetHold(null);
+            if (committed)
+            {
+                for (int i = 0; i < 300 && mover.Moves[0].Message.Length == 0; i++) await Task.Delay(10);
+                Check(mover.Moves[0].State == MoveState.Waiting && Same(Contents(waiting), expected)
+                    && !Directory.Exists(archived), "A verified offline destination was discarded.");
+                Directory.Move(waiting, archived);
+            }
+            if (phase is "mismatch" or "unknown")
+            {
+                await WaitAsync(mover, recording.Id, MoveState.Failed);
+                Check(Same(Contents(phase == "unknown" ? archived : recording.Folder), expected),
+                    "The remaining copy was changed without sufficient proof.");
+            }
+            else
+            {
+                var result = await WaitAsync(mover, recording.Id, MoveState.Moved);
+                Check(!result.OnThisPc && result.Target == archived && Same(expected, Contents(archived)),
+                    $"Interrupted {phase} did not retain the verified destination.");
+            }
+        }
+        Console.WriteLine("PASS interrupted transfers, unavailable archives, missing originals and incorrect destinations.");
     }
 
     private static async Task RestartAsync(string directory, string target)

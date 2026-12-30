@@ -5,6 +5,8 @@ import { gigabytes } from '../../components/recordingFormat';
 import { movedAway, movesFor, useRecordingFolders } from '../../hooks/useRecordingFolders';
 import { Button, Card, DataTable, EmptyState, KeyValueList, Notice, type PageProps } from '../../ui';
 import { DiagnosticsPanel } from '../DiagnosticsPanel';
+import { StreamHistorySettings } from './StreamHistorySettings';
+import { HistoryStorage } from './HistoryStorage';
 
 interface DiagnosticRecording { id: string; startedUtc: string; shots: number; bytes: number; recording: boolean }
 interface Library { folder: string; freeBytes?: number | null; totalBytes: number; recordings: DiagnosticRecording[] }
@@ -65,5 +67,7 @@ export function DiagnosticsSettings({ command }: Pick<PageProps, 'command'>) {
       </div>
     </Card>
     <DiagnosticsPanel command={command} />
+    <HistoryStorage />
+    <StreamHistorySettings />
   </>;
 }

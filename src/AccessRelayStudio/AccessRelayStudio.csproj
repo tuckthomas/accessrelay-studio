@@ -10,7 +10,7 @@
     <AssemblyTitle>AccessRelay Studio Beta</AssemblyTitle>
     <Description>Assistive controller input and voice access for Windows</Description>
     <PackageLicenseExpression>0BSD</PackageLicenseExpression>
-    <Version>1.9.0-beta.82</Version>
+    <Version>1.9.0-beta.83</Version>
     <UseWinUI>true</UseWinUI>
     <WindowsPackageType>None</WindowsPackageType>
     <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
@@ -52,6 +52,9 @@
     <Content Include="DesktopUi/src/tokens.css" TargetPath="Scene/Viewer/theme-tokens.css"
              CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <PackageReference Include="Microsoft.WindowsAppSDK" Version="1.8.260921001" />
+    <PackageReference Include="Microsoft.Data.Sqlite.Core" Version="10.0.10" />
+    <InternalsVisibleTo Include="AccessRelay.HistoryVerification" />
+    <PackageReference Include="SQLitePCLRaw.bundle_e_sqlite3" Version="2.1.11" />
     <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.26100.9457" />
     <PackageReference Include="Microsoft.ML.OnnxRuntime.Gpu.Windows" Version="1.31.1" GeneratePathProperty="true" />
     <None Include="..\..\scripts\Install-XboxRemotePlay.ps1" Link="RemotePlay\Install-XboxRemotePlay.ps1"
@@ -135,6 +138,10 @@
     </GetFileHash>
     <Error Condition="'$(_SpeakerEmbeddingHash)' != '98DAF9BCF1C8ABF3DB374FEC4C27A5EDA7C58705BB3F180D057B085A72A88BB5'"
            Text="The speaker embedding model is missing or has changed. Restore $(_SpeakerEmbedding) from the repository." />
+  </Target>
+  <Target Name="ValidateHistoryProvider" AfterTargets="Publish">
+    <Error Condition="!Exists('$(PublishDir)Microsoft.Data.Sqlite.dll') Or !Exists('$(PublishDir)e_sqlite3.dll') Or !Exists('$(PublishDir)SQLitePCLRaw.batteries_v2.dll') Or !Exists('$(PublishDir)SQLitePCLRaw.provider.e_sqlite3.dll') Or !Exists('$(PublishDir)SQLitePCLRaw.core.dll')"
+           Text="The Windows history provider or its native SQLite dependency is missing from the package." />
   </Target>
   <Target Name="PublishUpdateWorker" AfterTargets="Publish" Condition="'$(StudioPlaybackFixture)' != 'true'">
     <MSBuild Projects="../../tools/desktop/Updater/AccessRelayUpdater.csproj" Targets="Restore;Build"

@@ -174,6 +174,8 @@ public interface IGamePluginFactory
 
 public sealed record GamePluginContext(string PackageDirectory, string? ProfileDirectory)
 {
+    /// <summary>Contract 34. Optional, host-scoped history. An unavailable store never prevents play.</summary>
+    public IPluginHistory History { get; init; } = NoPluginHistory.Instance;
     // Contract 27. Resolve an active prerequisite when a session starts, after activation completes.
     public Func<string, IVisionMovementPlugin?> ResolveMovement { get; init; } = static _ => null;
     // Contract 22.

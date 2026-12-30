@@ -61,6 +61,7 @@ internal sealed partial class DesktopVisionService
                     throw new InvalidOperationException("Stop this recording before deleting it.");
                 if (IsMoving?.Invoke(args.Text("id")) == true) throw new InvalidOperationException("This recording is being moved. Stop the move before deleting it.");
                 await Task.Run(() => DeleteRecording(folder));
+                await MarkCatalogDeletedAsync(args.Text("id"));
                 return await ListGameRecordingsAsync();
             }
             case "diagnosticList": return await ListDiagnosticsAsync();
@@ -110,6 +111,7 @@ internal sealed partial class DesktopVisionService
             });
             if (_disposed) { recorder.Stop(); video?.Dispose(); return; }
             _gameRecorder = recorder; _gameRecordingForDiagnostics = forDiagnostics;
+            CatalogChanged();
             try
             {
                 if (peer is not null) peer.Record(recorder); else video!.Record(recorder);
@@ -122,6 +124,7 @@ internal sealed partial class DesktopVisionService
                 video?.Dispose(); peer?.StopRecording(recorder); runtime?.DetachGameInputLog(input);
                 // Someone playing cannot see the Capture page, so say here how the recording ended.
                 var ended = recorder.Status;
+                CatalogChanged();
                 Notifications?.Post(StudioNotifications.StudioSource, "Studio", new(ended.Message)
                 { Key = "game-recording", Tone = ended.Failed ? NotificationTone.Danger : NotificationTone.Success });
             });

@@ -24,6 +24,7 @@
     <PackageReference Include="NAudio.Wasapi" Version="2.2.1" />
     <PackageReference Include="System.Speech" Version="10.0.0" />
     <InternalsVisibleTo Include="AccessRelayStudio" />
+    <InternalsVisibleTo Include="AccessRelay.HistoryVerification" />
     <InternalsVisibleTo Include="WindowsVerification" />
     <InternalsVisibleTo Include="EliteInputProbe" />
     <InternalsVisibleTo Include="AccessRelay.PluginVerification" />

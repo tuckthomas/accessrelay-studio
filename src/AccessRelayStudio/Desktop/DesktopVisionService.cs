@@ -11,6 +11,8 @@ namespace AccessRelayStudio.Desktop;
 /// <summary>Desktop presentation adapter. Capture, inference and controller arbitration remain in their native workers.</summary>
 internal sealed partial class DesktopVisionService : IDesktopModule
 {
+    internal DesktopHistoryStore? History { get; init; }
+    private HistoryContext? _historyContext;
     private sealed record PreviewImage(DesktopMedia Media, long Sequence, int SourceWidth, int SourceHeight, long CapturedAt, long SourceCaptureTicks, VisionRegionObservation? Tracking, VisionSignalObservation? Signal = null);
     private sealed record FrozenImage(string Token, PreviewImage Image, string SourceId, Guid ProfileId, string Fingerprint, VisionSettings Settings, VisionSettings? PreviousSettings = null, VisionSettings? AutomaticProposal = null);
     private Task? _areaDetection;
@@ -108,22 +110,26 @@ internal sealed partial class DesktopVisionService : IDesktopModule
     {
         if (_plugin is null || AssistantBusy || _session?.Status.Running == true) return;
         var installed = _plugins().FirstOrDefault(item => item.Id == _plugin.Id);
-        if (!ReferenceEquals(installed, _plugin)) { _plugin = installed; _version++; LoadSettings(); }
+        if (!ReferenceEquals(installed, _plugin)) { _plugin = installed; _version++; LoadSettings(); RegisterHistory(); }
     }
 
     public object GetState()
     {
         AdoptInstalledPlugin();
         if (_profile is null && _settingsProfile != _activeProfile().Id) LoadSettings();
+        var fingerprint = _profile?.ConfigurationFingerprint;
+        if (_historyContext is { } context)
+            _historyContext = context with { ProfileId = _profile?.Id.ToString(), ProfileRevision = fingerprint };
         var selectedModel = _models.FirstOrDefault(m => m.ManifestPath == _settings.ModelManifestPath);
         return new
         {
             plugins = _plugins().Select(plugin => new { plugin.Id, plugin.Name, plugin.OutputContract, movement = plugin is IVisionMovementPlugin, autopilot = plugin is IVisionAutopilotPlugin }), pluginErrors = _installedPlugins?.Errors ?? [], selectedPluginId = _plugin?.Id ?? "",
             profiles = _plugin?.Profiles.Select(profile => profile.ExportProfile()) ?? [],
-            selectedProfile = _profile?.ExportProfile(), selectedFingerprint = _profile?.ConfigurationFingerprint,
+            selectedProfile = _profile?.ExportProfile(), selectedFingerprint = fingerprint,
             xbox = XboxSnapshot(), sources = _sources.Select(s => new { id = SourceId(s), s.Title, s.ProcessId }), selectedSourceId = _selectedSourceId,
             settings = _settings, settingsProfileId = _settingsProfile, cameraViews = _plugin?.CameraViews ?? [], supportsProfileControls = true,
-            supportsFeedbackTuning = true, supportsFeedbackPreferences = true, supportsFeedbackHistory = true,
+            supportsFeedbackTuning = true, supportsFeedbackPreferences = true,
+            historyRevision = History is { CompareOnly: false } ? HistoryEvent.Revision : 0,
             assistance = _profile?.DescribeLiveAssistance(_settings),
             luaCalibration = LuaCalibrationSnapshot(),
             models = _models.Select(m => new { id = ModelId(m), name = m.DisplayName, version = m.ModelVersion,
@@ -148,6 +154,19 @@ internal sealed partial class DesktopVisionService : IDesktopModule
         UpdatePreview();
         if (_session is not null && (_performanceRefreshedAt == 0 || Stopwatch.GetElapsedTime(_performanceRefreshedAt).TotalSeconds >= 1))
         { _performance = _session.Performance; _performanceRefreshedAt = Stopwatch.GetTimestamp(); }
+        var output = _runtime()?.VisionStatus;
+        if (_historyContext is { } context && History != null)
+        {
+            if (_session?.Status.Running != true || output == null)
+                EndHistorySession();
+            else
+            {
+                if (context.Generation != output.Value.SessionGeneration)
+                    _historyContext = context with { Generation = output.Value.SessionGeneration };
+                History.Sessions.Observe(_historyContext);
+                ObserveVisionHistory();
+            }
+        }
         var preview = _direct ? null : Volatile.Read(ref _preview);
         VisionPerformanceComparison? comparison = _baseline is not null && _session is not null && _performance is { TotalFrames: > 0 }
             ? VisionPerformanceRuns.Compare(_baseline, new VisionPerformanceRun { Label = "Current observation", Snapshot = _performance }) : null;
@@ -156,7 +175,7 @@ internal sealed partial class DesktopVisionService : IDesktopModule
             notice = _notice, busy = Volatile.Read(ref _busy) != 0 || _areaDetection is { IsCompleted: false }, session = _session?.Status,
             xbox = XboxSnapshot(), sources = _sources.Select(source => new { id = SourceId(source), source.Title, source.ProcessId }),
             selectedSourceId = _selectedSourceId, captureLayoutConfirmed = _settings.TrainingCapture.Configured,
-            stopping = _session?.IsStopping == true, output = _runtime()?.VisionStatus,
+            stopping = _session?.IsStopping == true, output,
             movement = _runtime()?.MovementStatus,
             autopilot = _runtime()?.Autopilot.Snapshot,
             guideControls = _session?.GuideProvider?.GuideControls,
@@ -171,13 +190,14 @@ internal sealed partial class DesktopVisionService : IDesktopModule
             signal = _session?.Signal, lastAction = _runtime()?.LastVisionAction, lastAttempt = _runtime()?.LastVisionAttempt,
             streamTelemetry = _runtime()?.VisionStreamTelemetry,
             streamTelemetryReader = _session?.StreamTelemetryReaderStatus,
-            ocrFeedback = Volatile.Read(ref _lastOcrFeedback),
+            ocrFeedback = DisplayedHistoryOwner == null || DisplayedHistoryOwner == _plugin?.Id ? Volatile.Read(ref _lastOcrFeedback) : null,
             ocrReaderStatus = _session?.Status.Running == true
                 ? _feedbackOcr?.Status ?? (_feedbackActionKey is null ? null : "This add-on has no feedback reader. Check Marketplace for an update.")
                 : null,
             ocrEffectiveTimingMs = EffectiveCorrection(),
             ocrEffectiveTempoMs = EffectiveTempoCorrection(),
-            ocrHistory = SnapshotOcrHistory(),
+            ocrHistory = DisplayedHistoryOwner == null || DisplayedHistoryOwner == _plugin?.Id ? SnapshotOcrHistory() : [],
+            history = VisibleHistory(),
             ocrHistoryPath = OcrHistoryPath,
             strokeCapture = _runtime()?.StrokeCaptureSnapshot(),
             luaCalibration = LuaCalibrationSnapshot(),
@@ -210,6 +230,12 @@ internal sealed partial class DesktopVisionService : IDesktopModule
     public async Task<object?> InvokeAsync(string action, JsonElement args)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
+        if (action is "streamHistory" or "streamPreview" or "streamApply" or "streamOpen")
+            return DisplayedHistoryOwner == null ? await StreamHistoryAsync(action, args) : new { state = "badRequest", reason = "pluginId" };
+        if (action is "historyDataset" or "historyBenchmarks") return await CatalogCommandAsync(action, args);
+        if (action is "historyRecordings" or "historyCatalogRefresh")
+            return DisplayedHistoryOwner == null ? await CatalogCommandAsync(action, args) : new { state = "badRequest", reason = "pluginId" };
+        if (action.StartsWith("history", StringComparison.Ordinal)) return await HistoryCommandAsync(action, args);
         if (action == "movementConfigure")
         {
             var id = args.Text("id");
@@ -313,7 +339,6 @@ internal sealed partial class DesktopVisionService : IDesktopModule
         if (action == "accountLoad") return await LoadAccountAsync();
         if (action == "libraryLoad") return await LoadLibraryAsync(args.Flag("refresh"));
         if (action == "libraryPlay") return await PlayFromLibraryAsync(args.Text("id"), args.Flag("replace"));
-        if (action == "feedbackHistoryRead") return ReadFeedbackHistory(args);
         if (action == "strokeCaptureStart")
         {
             if (_session?.Status.Running != true)
@@ -1198,6 +1223,13 @@ internal sealed partial class DesktopVisionService : IDesktopModule
         _notice = "Live assistance is on.";
     }
 
+    private void EndHistorySession()
+    {
+        EndVisionHistory();
+        _historyContext = null;
+        History?.Sessions.End();
+    }
+
     private void Start(bool loadModel, bool resumingProfile = false)
     {
         if (_trainingJob.Running) throw new InvalidOperationException("Stop the offline training job before starting gameplay capture.");
@@ -1253,6 +1285,17 @@ internal sealed partial class DesktopVisionService : IDesktopModule
             else _session.Start(source!.Hwnd, captureSettings, loadModel, tracker, predictor, poseRoot, poseModels, poseEnabled, sceneAnalyzer);
         }
         catch { predictor?.Dispose(); throw; }
+        if (History != null)
+        {
+            EndHistorySession();
+            _historyContext = new(runtime.HistoryRunId, runtime.VisionStatus.SessionGeneration, _plugin?.Name,
+                _plugin?.Id, _installedPlugins?.VersionOf(_plugin), BuildInfo.Version, poseProfile?.Id.ToString(),
+                poseProfile?.ConfigurationFingerprint, _feedbackActionKey,
+                (_plugin as IHistoryPlugin)?.HistoryMode(_settings), ActiveHistoryConnection,
+                (_plugin as IHistoryPlugin)?.HistoryGameBuild(_settings), (_plugin as IHistoryPlugin)?.HistoryModelHash(_settings));
+            History.Sessions.Observe(_historyContext);
+            ObserveVisionHistory();
+        }
         if (loadModel && predictor is not null) StartFeedbackOcr(_session, runtime);
         _capturedWindow = source?.Hwnd ?? 0;
         ShowGameOverlay();
@@ -1665,6 +1708,7 @@ internal sealed partial class DesktopVisionService : IDesktopModule
                 throw new InvalidOperationException("Live view is still stopping. Try again when it has stopped.");
             await Task.Delay(40, cancellation);
         }
+        EndHistorySession();
     }
     public DesktopMedia? ReadMedia(string path)
     {
@@ -1724,52 +1768,17 @@ internal sealed partial class DesktopVisionService : IDesktopModule
 
     private object[] SnapshotOcrHistory() { lock (_ocrGate) return [.. _ocrHistory]; }
 
-    private object ReadFeedbackHistory(JsonElement args)
-    {
-        int limit = Math.Clamp(args.Number("limit", 1000), 1, 5000);
-        int total = 0;
-        var tail = new Queue<JsonElement>(Math.Min(limit, 256));
-        try
-        {
-            if (File.Exists(OcrHistoryPath))
-            {
-                foreach (string line in File.ReadLines(OcrHistoryPath))
-                {
-                    if (string.IsNullOrWhiteSpace(line)) continue;
-                    try
-                    {
-                        using var doc = JsonDocument.Parse(line);
-                        if (doc.RootElement.ValueKind != JsonValueKind.Object) continue;
-                        total++;
-                        tail.Enqueue(doc.RootElement.Clone());
-                        if (tail.Count > limit) tail.Dequeue();
-                    }
-                    catch (JsonException) { /* Skip malformed line */ }
-                }
-            }
-        }
-        catch { /* Fall back to in-memory history */ }
-        if (tail.Count == 0)
-        {
-            var fallback = SnapshotOcrHistory();
-            return new { entries = fallback, total = fallback.Length, path = OcrHistoryPath };
-        }
-        return new { entries = tail.ToArray(), total, path = OcrHistoryPath };
-    }
-
-    private void RecordOcrEntryLocked(object entry, object? replaces = null)
+    private void RecordOcrEntryLocked(object entry, VisionActionReceipt receipt, bool review, string? outcome, object? replaces = null)
     {
         // A review describes the last shot again. It is not another shot.
         if (replaces is not null && _ocrHistory.LastIndexOf(replaces) is >= 0 and var index) _ocrHistory[index] = entry;
         else _ocrHistory.Add(entry);
         if (_ocrHistory.Count > 100) _ocrHistory.RemoveAt(0);
         Volatile.Write(ref _lastOcrFeedback, entry);
-        try
-        {
-            Directory.CreateDirectory(Path.GetDirectoryName(OcrHistoryPath)!);
-            File.AppendAllText(OcrHistoryPath, JsonSerializer.Serialize(entry, DesktopJson.Options) + Environment.NewLine);
-        }
-        catch { /* History logging is optional */ }
+        var offered = History != null && _plugin is IHistoryPlugin provider
+            ? History.Feedback(_plugin.Id, provider.History, entry, review, receipt.RunId, receipt.Id, receipt.ActualStartedTimestamp, outcome)
+            : HistoryOffer.Unavailable;
+        if (offered != HistoryOffer.Queued || History?.CompareOnly == true) QueueFeedback(entry);
     }
 
     private double EffectiveCorrection()
@@ -1826,8 +1835,10 @@ internal sealed partial class DesktopVisionService : IDesktopModule
             { ShowReview("This add-on cannot re-examine shots. Check Marketplace for an update."); return; }
             string message = plan.Message;
             var applied = before;
+            string? outcome = null;
             if (plan.ProposedCorrectionMs.HasValue || plan.ProposedTempoCorrectionMs.HasValue)
             {
+                outcome = "rejected";
                 double targetTiming = plan.ProposedCorrectionMs ?? before;
                 double? targetTempo = plan.ProposedTempoCorrectionMs;
                 // A plugin proposes a correction. Only the host can validate and stage it for the next attempt.
@@ -1838,6 +1849,7 @@ internal sealed partial class DesktopVisionService : IDesktopModule
                     message = "Timing update was not applied because the result or controller session changed.";
                 else
                 {
+                    outcome = plan.SessionOnly ? "sessionOnly" : "persisted";
                     if (plan.ProposedCorrectionMs.HasValue)
                     {
                         applied = targetTiming;
@@ -1866,7 +1878,7 @@ internal sealed partial class DesktopVisionService : IDesktopModule
                             }
                         }
                         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or JsonException)
-                        { message += " Applied for this session. Saving the correction failed. " + ex.Message; }
+                        { outcome = "saveFailed"; message += " Applied for this session. Saving the correction failed. " + ex.Message; }
                     }
                     _version++;
                     _notice = message;
@@ -1894,7 +1906,7 @@ internal sealed partial class DesktopVisionService : IDesktopModule
             }
             var entry = plan.Describe(applied, message);
             _session?.RecordDiagnosticFeedback(receipt, captured, entry);
-            RecordOcrEntryLocked(entry, replaces: review ? _lastFinishedEntry : null);
+            RecordOcrEntryLocked(entry, receipt, review, outcome, replaces: review ? _lastFinishedEntry : null);
             if (review || receipt.Outcome == VisionActionOutcome.Completed) _lastFinishedEntry = entry;
             if (review) ShowReview(message);
             else if (plan.Notify?.Invoke(applied, message) is { Length: > 0 } notice) ShowResult(notice);
@@ -2048,6 +2060,6 @@ internal sealed partial class DesktopVisionService : IDesktopModule
         else _xbox.Cancel();
         _feedbackOcr?.Dispose();
         _trainingJob.Dispose();
-        _session?.Dispose(); _review?.Dispose(); _operation.Dispose(); ClearPreview();
+        _session?.Dispose(); EndHistorySession(); _review?.Dispose(); _operation.Dispose(); ClearPreview();
     }
 }

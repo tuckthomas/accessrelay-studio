@@ -226,6 +226,14 @@ var timer = new Stopwatch();
 double Now() => timer.Elapsed.TotalMilliseconds;
 nint window = 0;
 bool Visible() => window != 0 && BelongsTo(window, run.Host) && IsWindowVisible(window) && !IsIconic(window);
+bool backgroundContent = !xbox && !chooser && !accessibleHome && playback == null && args.Contains("--content-only");
+bool CheckBackgroundWindow()
+{
+    // Recheck ownership and visibility in case the window closed during the query.
+    if (!backgroundContent || !Visible() || IsBackgroundWindow(window) || !Visible()) return true;
+    run.Failure ??= "verification-window-exposed";
+    return false;
+}
 double nextScan = 0;
 Sample Take(string phase)
 {
@@ -298,6 +306,7 @@ try
             else window = 0;
         }
         Take("launch");
+        if (!CheckBackgroundWindow()) break;
         if (early && window != 0 && (!duringWebView || run.Browser != 0)) break;
         if (noUia && run.Browser != 0 && (run.Failure != null ||
             Now() - run.Processes.Single(p => p.Pid == run.Browser).SeenMs >= 10000)) break;
@@ -326,6 +335,12 @@ try
         }
         if (host.HasExited || !File.Exists(marker)) run.Failure ??= "upgrade-incomplete";
         else Thread.Sleep(300);
+    }
+    else if (backgroundContent && run.ContentMs != null && run.Failure == null)
+    {
+        // Splash dismissal can happen after the first accessible control appears.
+        double until = Now() + 1000;
+        while (Now() < until && CheckBackgroundWindow()) Thread.Sleep(25);
     }
     else if (run.InteractiveMs != null || (passive && run.ContentMs != null)) Thread.Sleep(1000);
     if (pages && !host.HasExited && run.Failure == null)
@@ -361,6 +376,7 @@ finally
     }
     if (host != null && !host.HasExited && window != 0 && BelongsTo(window, run.Host))
     {
+        CheckBackgroundWindow();
         run.CloseMs = Now();
         if (!Close(window, run.Host)) run.Failure ??= "close-rejected";
         else if (early && !Close(window, run.Host)) run.Failure ??= "repeat-close-rejected";
@@ -368,6 +384,7 @@ finally
         do
         {
             var sample = Take("close");
+            CheckBackgroundWindow();
             if (exerciseInput && sample.Visible && sample.Ms >= nextPing)
             {
                 nextPing = sample.Ms + 200;

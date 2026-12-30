@@ -2,7 +2,7 @@ import * as React from 'react';
 import * as ui from '../ui';
 import { GameplayPreview } from '../components/GameplayPreview';
 import { desktop } from '../api';
-import type { GameUiDescriptor, GameUiHost, GameUiModule, PluginUiNotifications } from './api';
+import type { CommandFn, GameUiDescriptor, GameUiHost, GameUiModule, PluginUiNotifications } from './api';
 
 type Entry = { module?: GameUiModule; error?: string; retry?: () => void };
 const Context = React.createContext<Record<string, Entry>>({});
@@ -84,4 +84,10 @@ export function useGamePluginRetry(id: string) { return React.useContext(Context
 export function useGameVisionWorkspace(id: string) { return React.useContext(Context)[id]?.module?.VisionWorkspace; }
 export function useGameControllerTuning(id?: string) { return React.useContext(Context)[id ?? '']?.module?.ControllerTuning; }
 export function useWorkspaceSidebarPage(id: string) { return React.useContext(Context)[id]?.module?.SidebarPage; }
+/** The command for an add-on's own page. Its history requests always read the add-on on screen, which may not be the
+ *  selected one, whatever ID the page sent. Every page that shows an add-on must pass this one. */
+export function useAddonCommand(id: string, command: CommandFn): CommandFn {
+  return React.useCallback<CommandFn>((action, args) =>
+    command(action, action.startsWith('history') ? { ...args, pluginId: id } : args), [id, command]);
+}
 export function useGamePluginError(id: string) { return React.useContext(Context)[id]?.error; }

@@ -2,7 +2,7 @@ import { CaptureSourceControls } from '../components/CaptureSourceControls';
 import { GameCover } from '../components/GameCover';
 import { useState } from 'react';
 import { getGameMeta } from '../games';
-import { useGamePluginRetry, useGamePluginError, useGameVisionWorkspace } from '../game-plugins/registry';
+import { useAddonCommand, useGamePluginRetry, useGamePluginError, useGameVisionWorkspace } from '../game-plugins/registry';
 import type { GameControllerHost } from '../game-plugins/api';
 import type { GameplayWindowControls } from '../components/GameplayPreview';
 import { Button, Card, DiscardDialog, Icon, Notice, StatusText, hasUnsavedChanges } from '../ui';
@@ -49,6 +49,7 @@ export function GameAddonPage({
   const Plugin = installed ? Workspace : undefined;
   const pluginError = useGamePluginError(pluginId);
   const retryPlugin = useGamePluginRetry(pluginId);
+  const addonCommand = useAddonCommand(pluginId, command);
   const meta = getGameMeta(addon.gameId || pluginId, addon.title);
   const title = meta.title;
   const descriptor = gameDescriptors.find(d => d.id === pluginId);
@@ -95,7 +96,7 @@ export function GameAddonPage({
     </Card>
 
     {Plugin
-      ? <Plugin key={pluginId + draftEpoch} state={state} status={status} command={command} controller={controller} mode="live" captureWindow={captureWindow} />
+      ? <Plugin key={pluginId + draftEpoch} state={state} status={status} command={addonCommand} controller={controller} mode="live" captureWindow={captureWindow} />
       : installed
         ? <Card>{pluginError ? <Notice tone="danger"><p>{pluginError}</p><div className="row"><Button variant="primary" onClick={retryPlugin}>Try loading the add-on again</Button></div></Notice> : <StatusText live>Loading {title} add-on…</StatusText>}</Card>
         : <Card title={`${title} is not installed`}>

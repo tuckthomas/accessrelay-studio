@@ -56,6 +56,7 @@ internal sealed class XboxRemoteConnection : IXboxPlayback
     internal XboxTransportStats? Stats => Volatile.Read(ref _stats);
     internal XboxVideoPreferences Video { get; }
     internal XboxStreamSession Measurements { get; }
+    internal XboxStreamHistory? StreamHistory { get; }
     private IXboxMediaPeer? _livePeer;
     internal IXboxMediaPeer? Peer => Volatile.Read(ref _livePeer);
     internal event Action<XboxTitleInfo>? TitleChanged;
@@ -162,13 +163,16 @@ internal sealed class XboxRemoteConnection : IXboxPlayback
         Volatile.Write(ref _voice, (int)XboxVoiceState.Refused);
     }
 
-    internal XboxRemoteConnection(XboxHomeService service, string console, XboxVideoTarget target, bool forceCpu)
+    internal XboxRemoteConnection(XboxHomeService service, string console, XboxVideoTarget target, bool forceCpu,
+        XboxStreamHistory? history = null)
     {
         Video = service.Video;
+        StreamHistory = service.StreamHistory = history;
         Measurements = new(Video, DateTimeOffset.UtcNow);
         _worker = Task.Run(async () =>
         {
             Trace("Opening Xbox Remote Play.", start: true);
+            history?.Start(Video);
             try { await RunAsync(service, console, target, forceCpu, _stop.Token).ConfigureAwait(false); }
             catch (OperationCanceledException) when (_stop.IsCancellationRequested)
             { Trace("Session cancelled."); Volatile.Write(ref _status, "Xbox Remote Play disconnected."); _ready.TrySetCanceled(); }
@@ -189,7 +193,13 @@ internal sealed class XboxRemoteConnection : IXboxPlayback
                 });
                 _ready.TrySetException(e);
             }
-            finally { lock (_cancelGate) { _finished = true; _stop.Dispose(); } }
+            finally
+            {
+                string end = _stop.IsCancellationRequested ? "userStopped" :
+                    !_ready.Task.IsCompletedSuccessfully ? "handshakeFailed" : Interruption ?? "playback";
+                history?.Event("ended", end == "userStopped" ? "ok" : "failed", reason: end);
+                lock (_cancelGate) { _finished = true; _stop.Dispose(); }
+            }
         });
     }
 
@@ -533,6 +543,7 @@ internal sealed class XboxRemoteConnection : IXboxPlayback
         Task<string>? voice = null;
         int videoStarted = 0, audioStarted = 0;
         bool keepAliveConfirmed = false, keepAliveUseStateCheck = false;
+        int checkRetries = 0;
         (int Width, int Height) surface = default;
 
         // Dedicated Vision acquisition worker: blocks cleanly when observation is disabled.
@@ -561,13 +572,16 @@ internal sealed class XboxRemoteConnection : IXboxPlayback
                     if (timing != null) BenchmarkTrace.Record("xbox.cadence", timing.Sample());
                     Volatile.Write(ref _stats, stats);
                     long sample = Stopwatch.GetTimestamp();
+                    StreamHistory?.ObserveGaps(stats);
                     if (media.Stalled(stats))
                     {
+                        StreamHistory?.Event("stall", "failed", reason: "mediaStalled");
                         Trace($"Media stalled: audio buffers={stats.DecodedAudioBuffers?.ToString() ?? "none"}, rendered={stats.RenderedFrames?.ToString() ?? "none"}, voice sent={stats.VoicePacketsSent?.ToString() ?? "no"}. {peer.TransportDescription()} {peer.ChannelStatesDescription()}.");
                         throw new XboxPlaybackFault("mediaStalled", "Xbox audio and video stopped arriving.");
                     }
                     if (stats.Width > 0 && stats.Height > 0 && Interlocked.Exchange(ref videoStarted, 1) == 0)
                     {
+                        StreamHistory?.Event("videoStarted", "ok");
                         Trace($"Received video: {stats.Width}x{stats.Height}, decoder {stats.VideoDecoder}, {stats.VideoMemory} memory.");
                         Volatile.Write(ref _progress, 1.0);
                         Volatile.Write(ref _videoStarted, true);
@@ -592,8 +606,10 @@ internal sealed class XboxRemoteConnection : IXboxPlayback
                             ? (rendered - previous) / Stopwatch.GetElapsedTime(lastReport, sample).TotalSeconds : null;
                         lastRendered = stats.RenderedFrames;
                         long overruns = peer.TakeDisplayOverruns();
-                        Measurements.Add(new(Stopwatch.GetElapsedTime(lastReport, sample).TotalSeconds, video.Fps, video.MaxGapMs, stats.RttMs,
-                            stats.JitterMs, stats.DecodeMs, video.Packets, video.Lost, video.Late, video.Repaired, overruns));
+                        var interval = new XboxStreamInterval(Stopwatch.GetElapsedTime(lastReport, sample).TotalSeconds, video.Fps,
+                            video.MaxGapMs, stats.RttMs, stats.JitterMs, stats.DecodeMs, video.Packets, video.Lost, video.Late, video.Repaired, overruns);
+                        Measurements.Add(interval);
+                        StreamHistory?.Sample(interval, stats, sample, video.CounterReset);
                         string input = peer.HasControllerOutput && stats.ControllerWrites is { Samples: > 1 } writes
                             ? $"{writes.Accepted} controller writes, {stats.ControllerStateChanges} state changes, {writes.Rejected} rejected, local handoff p95 {Value(writes.P95Ms)} ms" : "no active controller measurements";
                         Trace($"Stream sample: {Value(video.Fps)} FPS, RTT {Value(stats.RttMs)} ms ({stats.RttSource ?? "unavailable"}), " +
@@ -649,6 +665,9 @@ internal sealed class XboxRemoteConnection : IXboxPlayback
                     try
                     {
                         bool checkState = await completed;
+                        StreamHistory?.Event("sessionCheck", "ok", checkRetries, keepAlive);
+                        if (checkRetries > 0) StreamHistory?.Event("recovered", "ok", checkRetries, keepAlive, "sessionCheck");
+                        checkRetries = 0;
                         if (keepAliveUseStateCheck && !checkState)
                             Trace("Xbox session returned to Provisioned. Resuming keepalive.");
                         else if (!keepAliveConfirmed && !checkState) Trace("Xbox session keepalive confirmed.");
@@ -660,6 +679,7 @@ internal sealed class XboxRemoteConnection : IXboxPlayback
                     {
                         // An unavailable HTTP endpoint does not imply transport loss.
                         // CheckTransport and the media watchdog remain active.
+                        StreamHistory?.Event("sessionCheck", "retrying", ++checkRetries, keepAlive, XboxStreamHistory.Reason(e));
                         keepAlive = Stopwatch.GetTimestamp();
                         nextCheck = retryDelay;
                         keepAliveConfirmed = false;
@@ -667,6 +687,7 @@ internal sealed class XboxRemoteConnection : IXboxPlayback
                     }
                     catch (Exception e) when (!ct.IsCancellationRequested && SessionRequestFailure(e))
                     {
+                        StreamHistory?.Event("sessionCheck", "failed", checkRetries, keepAlive, XboxStreamHistory.Reason(e));
                         Trace($"Xbox session check failed ({DescribeSessionFailure(e)}). {peer.TransportDescription()} {peer.ChannelStatesDescription()}.");
                         throw new XboxPlaybackFault("sessionCheck", "The Xbox session check failed.");
                     }
@@ -698,6 +719,17 @@ internal sealed class XboxRemoteConnection : IXboxPlayback
             workerStop.Cancel();
             await visionWorker.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
             await telemetryWorker.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            if (StreamHistory?.ConnectionId != null && Stats is { } final)
+            {
+                long end = Stopwatch.GetTimestamp();
+                double seconds = Stopwatch.GetElapsedTime(lastReport, end).TotalSeconds;
+                if (seconds >= 0.1)
+                {
+                    var tail = peer.TakeVideoInterval();
+                    StreamHistory.Sample(new(seconds, tail.Fps, tail.MaxGapMs, final.RttMs, final.JitterMs, final.DecodeMs,
+                        tail.Packets, tail.Lost, tail.Late, tail.Repaired, peer.TakeDisplayOverruns()), final, end, tail.CounterReset, partial: true);
+                }
+            }
             // Detach WinUI SwapChainPanel before disposing the GStreamer sink that owns the swap chain.
             if (target.DetachVideo is { } detach)
             {

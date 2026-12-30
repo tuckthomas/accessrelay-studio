@@ -49,6 +49,7 @@ internal sealed class StudioRuntime : IDisposable, IAsyncDisposable
     private bool _finalized;
     private readonly Stopwatch _clock = Stopwatch.StartNew();
     private readonly ControllerOutputArbiter _vision = new(Stopwatch.Frequency);
+    internal string HistoryRunId => _vision.RunId;
     private readonly VisionStrokeCapture _strokeCapture = new(Stopwatch.Frequency);
     internal volatile IControllerPoseSignal[] PoseSignals = [];
     private static IControllerPoseSignal[] SignalsFor(StudioProfile profile) =>

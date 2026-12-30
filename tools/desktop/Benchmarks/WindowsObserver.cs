@@ -35,6 +35,16 @@ internal static partial class WindowsObserver
     [DllImport("user32")] internal static extern bool IsIconic(nint window);
     [DllImport("user32")] private static extern nint GetForegroundWindow();
     internal static bool IsForeground(nint window) => window != 0 && GetForegroundWindow() == window;
+    [DllImport("user32")] private static extern nint GetWindowLongPtrW(nint window, int index);
+    [DllImport("user32")] private static extern bool GetLayeredWindowAttributes(nint window, out uint key, out byte alpha, out uint flags);
+    internal static bool IsBackgroundWindow(nint window)
+    {
+        // WS_VISIBLE is needed for UI Automation. Check opacity and input isolation separately.
+        const int required = 0x80000 /* WS_EX_LAYERED */ | 0x20 /* WS_EX_TRANSPARENT */ | 0x08000000 /* WS_EX_NOACTIVATE */;
+        return !IsForeground(window) && (GetWindowLongPtrW(window, -20) & required) == required &&
+            GetLayeredWindowAttributes(window, out _, out byte alpha, out uint flags) &&
+            (flags & 2 /* LWA_ALPHA */) != 0 && alpha == 0;
+    }
     [DllImport("user32")] private static extern int GetWindowThreadProcessId(nint window, out int pid);
     [DllImport("user32")] private static extern bool PostMessageW(nint window, int message, nint key, nint data);
     [DllImport("user32")] private static extern bool GetGUIThreadInfo(int thread, ref GuiInfo info);
