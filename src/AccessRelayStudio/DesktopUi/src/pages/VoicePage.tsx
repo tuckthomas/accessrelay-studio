@@ -136,11 +136,11 @@ export function VoicePage({ initialTab = 'live', state = {}, status: liveStatus,
       value={tab}
       onChange={changeTab}
       items={[
-        { id: 'live', label: 'Live voice' },
-        { id: 'speech', label: 'Text to speech' },
+        { id: 'live', label: 'Live Voice' },
+        { id: 'speech', label: 'Text to Speech' },
         { id: 'soundboard', label: 'Soundboard' },
-        { id: 'library', label: 'Your voices', count: profiles.length },
-        { id: 'commands', label: 'Voice commands' },
+        { id: 'library', label: 'Your Voices', count: profiles.length },
+        { id: 'commands', label: 'Voice Commands' },
       ]}
     />
     {showPageNotices && error && <Notice tone="danger">{error}</Notice>}

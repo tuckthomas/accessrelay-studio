@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { execFileSync } from 'node:child_process';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
+// @ts-ignore Zero-dependency ESM guardrail script.
+import { findTabTitleViolations } from '../../../../tools/ui/check-tab-titles.mjs';
 
 const desktopUiRoot = resolve('.');
 const srcRoot = resolve('src');
@@ -185,5 +187,17 @@ describe('Studio UI guardrails', () => {
       encoding: 'utf8',
     });
     expect(out).toContain('OK:');
+  });
+
+  it('uses Title Case for all tab labels', () => {
+    const violations: string[] = [];
+    for (const file of appTsxFiles) {
+      const code = readFileSync(file, 'utf8');
+      const rel = relative(srcRoot, file).replace(/\\/g, '/');
+      for (const v of findTabTitleViolations(code, rel)) {
+        violations.push(`${rel}:${v.line}: "${v.actual}" -> "${v.expected}"`);
+      }
+    }
+    expect(violations, `Tab title capitalization issues (run node tools/ui/check-tab-titles.mjs --fix):\n${violations.join('\n')}`).toEqual([]);
   });
 });

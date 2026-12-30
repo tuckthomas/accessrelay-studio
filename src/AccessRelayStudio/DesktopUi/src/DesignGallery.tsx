@@ -66,10 +66,10 @@ export function DesignGallery() {
             value={tab}
             onChange={setTab}
             items={[
-              { id: 'buttons', label: 'Buttons & states' },
-              { id: 'forms', label: 'Form controls' },
-              { id: 'feedback', label: 'Feedback & data' },
-              { id: 'containers', label: 'Cards & dialogs' },
+              { id: 'buttons', label: 'Buttons & States' },
+              { id: 'forms', label: 'Form Controls' },
+              { id: 'feedback', label: 'Feedback & Data' },
+              { id: 'containers', label: 'Cards & Dialogs' },
             ]}
           />
 

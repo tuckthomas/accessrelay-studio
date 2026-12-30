@@ -51,6 +51,8 @@ jobs:
         run: pnpm --dir ./src/AccessRelayStudio/DesktopUi install --frozen-lockfile
       - name: Check generated UI design tokens
         run: node tools/ui/generate-tokens.mjs --check
+      - name: Check tab title capitalization
+        run: node tools/ui/check-tab-titles.mjs --check
       - name: Check desktop interface workflows
         run: pnpm --dir ./src/AccessRelayStudio/DesktopUi test
       - name: Build the bundled desktop interface

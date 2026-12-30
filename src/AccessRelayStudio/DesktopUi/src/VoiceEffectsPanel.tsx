@@ -115,7 +115,7 @@ export function VoiceEffectsPanel({ settings, disabled, update }: Props) {
       items={[
         { id: 'cleanup', label: 'Cleanup' },
         { id: 'character', label: 'Character' },
-        { id: 'space', label: 'Space & tone' },
+        { id: 'space', label: 'Space & Tone' },
         { id: 'eq', label: 'Equalizer' },
       ]}
     />

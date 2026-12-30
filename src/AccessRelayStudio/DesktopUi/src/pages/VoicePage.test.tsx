@@ -40,7 +40,7 @@ describe('voice workflows', () => {
     const state = fixture({ soundboard: { profiles: [{ id: 'party', name: 'Party' }] },
       speech: { models: [{ id: 'model', name: 'Voice', ownVoice: true }] } });
     render(<VoicePage state={state} status={{ speech: { hasAudio: true, durationMs: 2200 } }} command={command} />);
-    fireEvent.click(screen.getByRole('tab', { name: 'Text to speech' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Text to Speech' }));
     fireEvent.click(screen.getByRole('button', { name: 'Save to soundboard' }));
     fireEvent.change(screen.getByLabelText('Sound name'), { target: { value: 'Hello' } });
     if (boardProfileId) selectValue(screen.getByRole('combobox', { name: 'Soundboard profile' }), boardProfileId);
@@ -259,7 +259,7 @@ describe('voice workflows', () => {
     const command = vi.fn().mockResolvedValue(null);
     const state = fixture();
     render(<VoicePage state={state} status={state.status} command={command} />);
-    fireEvent.click(screen.getByRole('tab', { name: /^Your voices/ }));
+    fireEvent.click(screen.getByRole('tab', { name: /^Your Voices/ }));
     fireEvent.click(screen.getAllByRole('button', { name: 'Create reference voice' })[0]);
     const heading = await screen.findByText('Start with a speech clip');
     expect(command).not.toHaveBeenCalled();
@@ -283,7 +283,7 @@ describe('voice workflows', () => {
       { id: 'youtube', form: { label: 'YouTube link', placeholder: 'Link', hint: '' } },
     ] });
     const { rerender } = render(<VoicePage state={state} status={state.status} command={command} />);
-    fireEvent.click(screen.getByRole('tab', { name: /^Your voices/ }));
+    fireEvent.click(screen.getByRole('tab', { name: /^Your Voices/ }));
     fireEvent.click(screen.getAllByRole('button', { name: 'Create reference voice' })[0]);
     const option = () => screen.getByRole('checkbox', { name: 'Isolate dialogue' });
     expect(option()).toHaveProperty('checked', available);
@@ -317,7 +317,7 @@ describe('voice workflows', () => {
     const state = fixture({ clip: { id: 'local-clip', name: 'Reference speech', durationMs: 10_000, startMs: 0, endMs: 5000,
       waveform: [{ minimum: -.5, maximum: .6 }, { minimum: -.2, maximum: .3 }] } });
     render(<VoicePage state={state} status={state.status} command={command} />);
-    fireEvent.click(screen.getByRole('tab', { name: /^Your voices/ }));
+    fireEvent.click(screen.getByRole('tab', { name: /^Your Voices/ }));
     fireEvent.click(screen.getAllByRole('button', { name: 'Create reference voice' })[0]);
     await waitFor(() => expect((screen.getByRole('button', { name: 'Save reference voice' }) as HTMLButtonElement).disabled).toBe(false));
     fireEvent.change(screen.getByRole('spinbutton', { name: 'Start (seconds)' }), { target: { value: '1' } });
@@ -338,9 +338,9 @@ describe('voice workflows', () => {
     fireEvent.change(screen.getByRole('slider', { name: 'Pitch' }), { target: { value: '4.1' } });
     await waitFor(() => expect(command).toHaveBeenCalledWith('settingsSave', expect.anything()));
     expect(hasUnsavedChanges()).toBe(false);
-    fireEvent.click(screen.getByRole('tab', { name: /^Your voices/ }));
+    fireEvent.click(screen.getByRole('tab', { name: /^Your Voices/ }));
     expect(screen.queryByRole('dialog', { name: 'Discard unsaved changes?' })).toBeNull();
-    expect(screen.getByRole('tab', { name: /^Your voices/ }).getAttribute('aria-selected')).toBe('true');
+    expect(screen.getByRole('tab', { name: /^Your Voices/ }).getAttribute('aria-selected')).toBe('true');
   });
 
   it('finishes the latest live edit before selecting another saved voice', async () => {
@@ -398,7 +398,7 @@ describe('voice workflows', () => {
     const state = fixture({ clip: { id: 'local-clip', name: 'Reference speech', durationMs: 10_000, startMs: 0, endMs: 5000,
       waveform: [{ minimum: -.5, maximum: .6 }] } });
     const { rerender } = render(<VoicePage state={state} status={state.status} command={command} />);
-    fireEvent.click(screen.getByRole('tab', { name: /^Your voices/ }));
+    fireEvent.click(screen.getByRole('tab', { name: /^Your Voices/ }));
     fireEvent.click(screen.getAllByRole('button', { name: 'Create reference voice' })[0]);
     fireEvent.change(screen.getByRole('textbox', { name: 'Voice name' }), { target: { value: 'Keep this draft' } });
     fireEvent.change(screen.getByRole('spinbutton', { name: 'Start (seconds)' }), { target: { value: '1.25' } });
@@ -436,7 +436,7 @@ describe('text to speech', () => {
   const profiles = [{ id: 'coach', name: 'Coach', kind: 'reference' }, { id: 'warm', name: 'Warm mix', kind: 'effects' }];
   const open = (state: any, command: any, openSpeechModels?: () => void) => {
     const view = render(<VoicePage state={state} status={state.status} command={command} openSpeechModels={openSpeechModels} />);
-    fireEvent.click(screen.getByRole('tab', { name: 'Text to speech' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Text to Speech' }));
     return view;
   };
 
@@ -480,8 +480,8 @@ describe('text to speech', () => {
     expect(screen.queryByRole('textbox', { name: /Words/ })).toBeNull();
     fireEvent.change(screen.getByRole('textbox', { name: /Message/ }), { target: { value: 'Set a screen' } });
     fireEvent.click(screen.getByRole('radio', { name: /Xbox player/ }));
-    fireEvent.click(screen.getByRole('tab', { name: 'Live voice' }));
-    fireEvent.click(screen.getByRole('tab', { name: 'Text to speech' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Live Voice' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Text to Speech' }));
     fireEvent.click(screen.getByRole('button', { name: 'Speak' }));
     await waitFor(() => expect(command).toHaveBeenCalledExactlyOnceWith('speechSay',
       { text: 'Set a screen', modelId: 'small', destination: 'xbox', profileId: 'coach' }));
@@ -531,7 +531,7 @@ describe('words in a saved clip', () => {
   const speech = { models: [], transcripts: [{ id: 'coach', text: 'Hello there.' }], canTranscribe: true };
   const open = async (state: any, command: any, getModels?: () => void) => {
     render(<VoicePage state={state} status={state.status} command={command} openTranscriptionModels={getModels} />);
-    fireEvent.click(screen.getByRole('tab', { name: /Your voices/ }));
+    fireEvent.click(screen.getByRole('tab', { name: /Your Voices/ }));
     fireEvent.pointerDown(screen.getByRole('button', { name: 'More actions for Coach' }), { button: 0, ctrlKey: false });
     fireEvent.click(await screen.findByRole('menuitem', { name: 'Words in the clip' }));
     return await screen.findByRole('textbox', { name: /Words/ }) as HTMLTextAreaElement;

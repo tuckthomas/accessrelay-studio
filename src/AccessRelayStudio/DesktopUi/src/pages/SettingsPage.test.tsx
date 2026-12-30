@@ -43,7 +43,7 @@ test('keeps every earlier setting, grouped into tabs', async () => {
     ['Recording', ['Record to', 'Move finished recordings']],
     ['Diagnostics', ['Record to', 'Move finished diagnostics', 'Diagnostic recordings', 'Diagnostic reports']],
     ['Assistant', ['Assistant access']],
-    ['Updates and about', ['Studio updates', 'About this Studio']],
+    ['Updates and About', ['Studio updates', 'About this Studio']],
   ] as const) {
     await open(tab);
     for (const name of headings) expect(await screen.findByRole('heading', { name }), `${tab}: ${name}`).toBeTruthy();
@@ -103,7 +103,7 @@ test('the Change Log shows each release, and marks the installed one', async () 
   vi.stubGlobal('fetch', fetcher);
   try {
     await act(async () => { render(<Page />); });
-    await open('Updates and about');
+    await open('Updates and About');
     const button = screen.getByRole('button', { name: 'Change Log' });
     expect(fetcher).not.toHaveBeenCalled();
     fireEvent.click(button);
@@ -131,7 +131,7 @@ test('a local build says what it was built from, what GitHub has beyond it, and 
     .mockResolvedValueOnce({ state: 'behind', missing: ['Add a bell', 'Color a button'] }).mockResolvedValue({ state: 'current', missing: [] });
   try {
     await act(async () => { render(<Page command={command} />); });
-    await open('Updates and about');
+    await open('Updates and About');
     expect(command).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'Change Log' }));
     const dialog = await screen.findByRole('dialog', { name: 'Change Log' });

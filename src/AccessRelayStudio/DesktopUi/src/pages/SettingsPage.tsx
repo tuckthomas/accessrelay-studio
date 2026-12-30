@@ -15,8 +15,8 @@ import { ChangeLog } from './settings/ChangeLog';
 export type SettingsTab = 'general' | 'notifications' | 'devices' | 'pose' | 'recording' | 'diagnostics' | 'assistant' | 'ai' | 'updates';
 const settingsTabs: { id: SettingsTab; label: string }[] = [
   { id: 'general', label: 'General' }, { id: 'notifications', label: 'Notifications' },
-  { id: 'devices', label: 'Devices' }, { id: 'pose', label: 'Pose estimation' }, { id: 'recording', label: 'Recording' },
-  { id: 'diagnostics', label: 'Diagnostics' }, { id: 'assistant', label: 'Assistant' }, { id: 'ai', label: 'AI providers' }, { id: 'updates', label: 'Updates and about' },
+  { id: 'devices', label: 'Devices' }, { id: 'pose', label: 'Pose Estimation' }, { id: 'recording', label: 'Recording' },
+  { id: 'diagnostics', label: 'Diagnostics' }, { id: 'assistant', label: 'Assistant' }, { id: 'ai', label: 'AI Providers' }, { id: 'updates', label: 'Updates and About' },
 ];
 
 export function SettingsPage({ state, command, llmCommand, tab, onTab, openSwitchNavigation, openCapture, openThemes, openLanguageModels }: PageProps & {

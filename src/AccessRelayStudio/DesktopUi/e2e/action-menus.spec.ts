@@ -12,7 +12,7 @@ async function openLibrary(page: Page) {
     await desktop.command('app.page', { page: 'dashboard' });
   });
   await page.getByRole('button', { name: 'Voice', exact: true }).click();
-  await page.getByRole('tab', { name: /^Your voices/ }).click();
+  await page.getByRole('tab', { name: /^Your Voices/ }).click();
 }
 
 async function expectInside(menu: Locator, boundary: Locator) {

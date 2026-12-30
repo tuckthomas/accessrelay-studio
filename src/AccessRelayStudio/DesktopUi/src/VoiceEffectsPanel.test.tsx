@@ -48,7 +48,7 @@ describe('Voice effects', () => {
     press('Expressive pitch');
     expect([latest.effects.monotone, latest.effects.hypertone]).toEqual([0, 0.8]);
     expect(slider('Monotone amount').disabled).toBe(true);
-    fireEvent.click(screen.getByRole('tab', { name: 'Space & tone' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Space & Tone' }));
     expect(slider('Echo delay').disabled).toBe(true);
     expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Octave-up mode' }).disabled).toBe(true);
   });
