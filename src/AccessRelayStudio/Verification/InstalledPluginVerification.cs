@@ -67,6 +67,26 @@ internal static class InstalledPluginVerification
         var inventory = loader.Reload(); Check(loader.Errors.Length == 0, string.Join("\n", loader.Errors));
         Check(inventory.Packs.Single().ManifestSha256 == imported.ManifestSha256 && inventory.Errors.IsEmpty && empty.Packs.IsEmpty,
             "Activation and controller inventory did not retain separate, consistent snapshots.");
+        if (imported.Manifest.Runtime?.AiProvider == true)
+        {
+            try
+            {
+                Check(loader.Plugins.Count == 0 && loader.WorkspacePlugins.Count == 0 && loader.AudioSources.Count == 0
+                    && loader.AiProviders.Count == 1, "Expected only an AI provider from this package.");
+                var provider = loader.AiProviders.Single();
+                Check(provider.Id == imported.Manifest.Id && ReferenceEquals(provider, loader.FindAiProvider(imported.Manifest.Id)),
+                    "The installed AI provider is missing or has the wrong identity.");
+                Check(provider.GetType().Assembly != typeof(IAiProviderPlugin).Assembly
+                    && provider.GetType().GetInterfaces().Contains(typeof(IAiProviderPlugin)),
+                    "The AI provider must use its packaged assembly and the shared host interface.");
+                loader.Reload();
+                Check(loader.Errors.Length == 0 && ReferenceEquals(provider, loader.AiProviders.Single()),
+                    "Refreshing the library replaced the installed AI provider.");
+                Console.WriteLine($"SUCCESS {imported.Manifest.Name} {imported.Manifest.Version} loads as an AI provider.");
+            }
+            finally { loader.DisposeWorkspaces(); }
+            return;
+        }
         bool isWorkspace = imported.Manifest.GameId.Length == 0 && imported.Manifest.Runtime?.SidebarPage is not null;
         object activeInstance;
         if (isWorkspace)
