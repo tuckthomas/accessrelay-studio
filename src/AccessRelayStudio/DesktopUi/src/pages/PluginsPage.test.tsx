@@ -79,7 +79,7 @@ it('labels local and listed add-ons by game and opens each by its own ID', async
 
 it('renders cover artwork on installed general add-ons and offline workspaces', () => {
   const ytCover = 'https://media.accessrelay.test/marketplace/cover/youtube-audio/1.0.2';
-  const wsCover = 'https://plugins.accessrelay.test/plugins/development-workshop/abc/data/cover.webp';
+  const wsCover = 'https://plugins.accessrelay.test/covers/sample-workspace.webp';
   render(
     <PluginsPage
       marketplace={{ entries: [{ ...pack, id: 'youtube-audio', name: 'YouTube links for Voice', kind: 'plugin', coverUrl: ytCover }] }}
