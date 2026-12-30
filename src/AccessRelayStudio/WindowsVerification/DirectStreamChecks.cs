@@ -168,7 +168,10 @@ internal static class DirectStreamChecks
         Wait(() => track.Subscribed, "Vision did not subscribe to the decoder.");
         track.Frame(8, 4, 55);
         Wait(() => vision.Status.Frames > 0, "The vision worker did not consume the decoded frame.");
-        using var preview = vision.TakePreview();
+        // The frame count rises just before the preview is ready.
+        VisionPreview? ready = null;
+        Wait(() => (ready = vision.TakePreview()) is not null, "The decoded frame produced no preview.");
+        using var preview = ready;
         Check(preview is { Width: 8, Height: 4 } && preview.Pixels[0] == 55 && !runtime.HasOutput,
             "Observation-only direct preview changed the image or enabled controller output.");
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
