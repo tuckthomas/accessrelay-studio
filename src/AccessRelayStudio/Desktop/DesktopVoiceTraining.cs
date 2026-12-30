@@ -27,9 +27,16 @@ internal sealed partial class DesktopVoiceService
     internal bool TrainingActive => _training?.Running == true;
     private bool IsTraining(Guid id) => TrainingActive && _training!.Profile == id;
 
+    private static object BuildRemoteProviderView(AccessRelayStudio.Core.IAiProviderPlugin plugin, AccessRelayStudio.Core.IAiProviderVoiceOffload offload)
+    {
+        var st = offload.GetVoiceOffloadStatus();
+        return new { id = plugin.Id, name = plugin.Name, ready = st.Ready, statusMessage = st.StatusMessage };
+    }
+
     private object TrainingState() => new
     {
-        installed = _trainer.IsInstalled, minimumMs = VoiceTraining.MinimumMs, goalMs = RecommendedTrainingMs, gpu = _trainingGpu
+        installed = _trainer.IsInstalled, minimumMs = VoiceTraining.MinimumMs, goalMs = RecommendedTrainingMs, gpu = _trainingGpu,
+        remoteProvider = ActiveVoiceProvider(training: true) is { } rp ? BuildRemoteProviderView(rp.Plugin, rp.Offload) : null
     };
 
     private object? TrainingStatus() => _training is { } job
@@ -61,6 +68,26 @@ internal sealed partial class DesktopVoiceService
         {
             case "trainPrepare": _trainingGpu = await VoiceTraining.ReadGpuAsync(CancellationToken.None); return null;
             case "trainStart":
+                if (ActiveVoiceProvider(training: true) is { } rp)
+                {
+                    RequireStopped();
+                    if (TrainingActive) throw new InvalidOperationException("Another voice is training. Wait for it to finish or stop it.");
+                    var remoteProfile = FindProfile(args.Id());
+                    if (remoteProfile.Training.TotalMilliseconds < VoiceTraining.MinimumMs)
+                        throw new InvalidOperationException("Training needs at least one minute of clean speech. Build this voice from more recordings first.");
+                    var remoteStatus = rp.Offload.GetVoiceOffloadStatus();
+                    if (!remoteStatus.Ready) throw new InvalidOperationException(remoteStatus.StatusMessage);
+                    string scriptPath = Path.Combine(AppContext.BaseDirectory, "VoiceTraining", "studio_voice.py");
+                    if (!File.Exists(scriptPath))
+                        throw new InvalidOperationException("Studio's voice training script (studio_voice.py) is missing from the installation.");
+                    RunTrainingCore(new(remoteProfile.Id, remoteProfile.Name), args.Flag("longer") ? LongRounds : StandardRounds,
+                        (id, rounds, progress, token) => _profiles.TrainWithAsync(id,
+                            (audio, output, epochs, onProg, ct) => rp.Offload.TrainVoiceAsync(
+                                new(audio, scriptPath, output, epochs),
+                                step => onProg(new(step.Stage, step.Percent)), ct),
+                            rounds, progress, token));
+                    return null;
+                }
                 if (!_trainer.IsInstalled) throw new InvalidOperationException("Get RVC voice training in Marketplace first.");
                 RequireStopped();
                 if (TrainingActive) throw new InvalidOperationException("Another voice is training. Wait for it to finish or stop it.");
@@ -82,7 +109,11 @@ internal sealed partial class DesktopVoiceService
         }
     }
 
-    private async void RunTraining(TrainingJob job, int rounds)
+    private void RunTraining(TrainingJob job, int rounds) =>
+        RunTrainingCore(job, rounds, (id, epochs, progress, token) => _profiles.TrainAsync(id, _trainer, epochs, progress, token));
+
+    private async void RunTrainingCore(TrainingJob job, int rounds,
+        Func<Guid, int, Action<TrainingProgress>, CancellationToken, Task> execute)
     {
         using var stop = new CancellationTokenSource();
         _training = job; _trainingStop = stop;
@@ -91,7 +122,7 @@ internal sealed partial class DesktopVoiceService
             await Task.Run(async () =>
             {
                 void Progress(TrainingProgress step) { job.Percent = step.Percent; job.Stage = step.Stage; }
-                await _profiles.TrainAsync(job.Profile, _trainer, rounds, Progress, stop.Token).ConfigureAwait(false);
+                await execute(job.Profile, rounds, Progress, stop.Token).ConfigureAwait(false);
             }, stop.Token);
             job.Stage = "done";
         }

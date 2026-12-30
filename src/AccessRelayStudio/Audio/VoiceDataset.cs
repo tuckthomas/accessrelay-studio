@@ -240,7 +240,12 @@ public sealed partial class VoiceProfiles
         new FileInfo(Path.Combine(directory, file)) is { Exists: true, Length: > 0 } info && (info.Attributes & FileAttributes.ReparsePoint) == 0);
 
     /// <summary>Trains a model from a voice's kept speech. The voice only changes once training has finished.</summary>
-    internal async Task TrainAsync(Guid id, VoiceTraining trainer, int epochs, Action<TrainingProgress> progress, CancellationToken cancellation)
+    internal Task TrainAsync(Guid id, VoiceTraining trainer, int epochs, Action<TrainingProgress> progress, CancellationToken cancellation) =>
+        TrainWithAsync(id, trainer.TrainAsync, epochs, progress, cancellation);
+
+    /// <summary>Trains a model using the supplied local or remote trainer delegate and atomically replaces the voice's trained files.</summary>
+    internal async Task TrainWithAsync(Guid id, Func<string, string, int, Action<TrainingProgress>, CancellationToken, Task> trainAsync,
+        int epochs, Action<TrainingProgress> progress, CancellationToken cancellation)
     {
         string audio = Path.Combine(Folder(id), TrainingFile);
         if (Read(id, Folder(id)) is not { } profile || !File.Exists(audio) || IsLink(audio))
@@ -252,8 +257,10 @@ public sealed partial class VoiceProfiles
         Directory.CreateDirectory(output);
         try
         {
-            await trainer.TrainAsync(audio, output, epochs, progress, cancellation).ConfigureAwait(false);
+            await trainAsync(audio, output, epochs, progress, cancellation).ConfigureAwait(false);
             cancellation.ThrowIfCancellationRequested();
+            if (!HasTrained(output))
+                throw new InvalidOperationException("Training finished without valid model files. Try again.");
             if (Read(id, Folder(id)) is null) throw new InvalidOperationException("The voice was deleted while it was training.");
             foreach (string file in TrainedFiles) File.Move(Path.Combine(output, file), Path.Combine(Folder(id), file), overwrite: true);
         }

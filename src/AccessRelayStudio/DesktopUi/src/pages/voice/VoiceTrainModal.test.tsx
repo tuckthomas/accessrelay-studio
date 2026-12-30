@@ -65,4 +65,27 @@ describe('training a voice', () => {
     fireEvent.click(button('Dismiss'));
     expect(onDismiss).toHaveBeenCalledOnce();
   });
+
+  it('allows starting via an active ready remote AI provider without local RVC or GPU', async () => {
+    const { run, onClose } = show({
+      installed: false,
+      gpu: { supported: false, reason: 'No local GPU.' },
+      remoteProvider: { id: 'remote-gpu', name: 'Remote GPU', ready: true, statusMessage: 'Ready.' },
+    });
+    expect(screen.getByText('Active AI provider: Remote GPU')).toBeTruthy();
+    expect(screen.queryByText(/No local GPU/)).toBeNull();
+    fireEvent.click(button('Start training'));
+    await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
+    expect(run).toHaveBeenCalledExactlyOnceWith('trainStart', { id: 'v', longer: false });
+  });
+
+  it('disables start and shows status when active remote AI provider is not ready', () => {
+    show({
+      installed: false,
+      gpu: null,
+      remoteProvider: { id: 'remote-gpu', name: 'Remote GPU', ready: false, statusMessage: 'Start a session first.' },
+    });
+    expect(screen.getByText('Start a session first.')).toBeTruthy();
+    expect(button('Start training').disabled).toBe(true);
+  });
 });

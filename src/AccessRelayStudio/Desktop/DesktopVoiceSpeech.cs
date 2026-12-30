@@ -3,6 +3,7 @@ using AccessRelayStudio.Audio;
 using AccessRelayStudio.Core;
 using Microsoft.Windows.Storage.Pickers;
 using NAudio.Wave;
+using NAudio.Wave.SampleProviders;
 
 namespace AccessRelayStudio.Desktop;
 
@@ -30,6 +31,22 @@ internal sealed partial class DesktopVoiceService
     private object SpeechState()
     {
         var choice = LoadSpeechChoice();
+        if (ActiveVoiceProvider(speech: true) is { } rp)
+        {
+            var status = rp.Offload.GetVoiceOffloadStatus();
+            return new
+            {
+                models = rp.Offload.ListSpeechModels().Select(m => new
+                {
+                    id = m.Id, name = m.Name, ownVoice = m.OwnVoice, savedVoices = m.SavedVoices, needsWords = m.NeedsWords, clip = (object?)null
+                }),
+                provider = new { id = rp.Plugin.Id, name = rp.Plugin.Name, ready = status.Ready, statusMessage = status.StatusMessage },
+                choice.ModelId, choice.ProfileId, choice.Destination, maxText = SpeechModelVoice.MaxText,
+                canTranscribe = SpeechTranscriber.Installed() is not null,
+                transcripts = _availableProfiles.Where(profile => profile.ReferencePath is not null)
+                    .Select(profile => new { profile.Id, text = _profiles.Transcript(profile.Id) }).Where(item => item.text.Length > 0)
+            };
+        }
         return new
         {
             models = SpeechModelVoice.Installed().Select(model =>
@@ -37,6 +54,7 @@ internal sealed partial class DesktopVoiceService
                 var ability = AudioModelCatalog.Family(model.Family)!.Speech!;
                 return new { model.Id, model.Name, ability.OwnVoice, ability.SavedVoices, ability.NeedsWords, clip = AudioModelCatalog.ClipFor(model)?.View };
             }),
+            provider = (object?)null,
             choice.ModelId, choice.ProfileId, choice.Destination, maxText = SpeechModelVoice.MaxText,
             canTranscribe = SpeechTranscriber.Installed() is not null,
             transcripts = _availableProfiles.Where(profile => profile.ReferencePath is not null)
@@ -54,6 +72,39 @@ internal sealed partial class DesktopVoiceService
             case "speechSay":
             {
                 string text = CleanSpeech(args.Text("text")), destination = SpeechDestination(args);
+                if (ActiveVoiceProvider(speech: true) is { } rp)
+                {
+                    var remoteModel = rp.Offload.ListSpeechModels().FirstOrDefault(item => item.Id == args.Text("modelId"))
+                        ?? throw new InvalidDataException("Choose a text to speech model.");
+                    var remoteStatus = rp.Offload.GetVoiceOffloadStatus();
+                    if (!remoteStatus.Ready) throw new InvalidOperationException(remoteStatus.StatusMessage);
+                    var remoteProfile = Guid.TryParse(args.Text("profileId"), out Guid rid) ? FindProfile(rid) : null;
+                    if (remoteProfile is { ReferencePath: null }) throw new InvalidDataException("Choose a saved voice that was made from a clip.");
+                    if (remoteProfile is null && !remoteModel.OwnVoice) throw new InvalidDataException("This model has no voice of its own. Choose one of your saved voices.");
+                    if (remoteProfile is not null && !remoteModel.SavedVoices) throw new InvalidDataException("This model speaks only in its own voice.");
+                    RequireSpeechRoute(destination);
+                    string remoteTranscript = remoteProfile is null ? "" : _profiles.Transcript(remoteProfile.Id);
+                    var remoteWriter = remoteProfile is not null && remoteModel.NeedsWords && remoteTranscript.Length == 0 ? SpeechTranscriber.Installed()
+                        ?? throw new InvalidOperationException("This model needs the words in the clip. Add them in Your voices, or get a speech to text model in Marketplace.") : null;
+                    SaveSpeechChoice(new(remoteModel.Id, remoteProfile?.Id, destination));
+                    string? remoteOutput = _outputId;
+                    RunSpeech(async token =>
+                    {
+                        if (remoteWriter is not null)
+                        {
+                            _speechStage = "listening";
+                            remoteTranscript = await SpeechTranscriber.ReadAsync(SpeechTranscriber.HostCommand(remoteWriter, remoteProfile!.ReferencePath!), token).ConfigureAwait(false);
+                            _profiles.SaveTranscript(remoteProfile.Id, remoteTranscript);
+                        }
+                        _speechStage = "generating";
+                        byte[] wav = await rp.Offload.SynthesizeSpeechWavAsync(
+                            new(remoteModel.Id, text, remoteProfile?.ReferencePath, remoteTranscript), token).ConfigureAwait(false);
+                        float[] audio = DecodeRemoteSpeechWav(wav);
+                        _speechAudio = audio;
+                        await PlaySpeechAsync(audio, destination, remoteOutput, token).ConfigureAwait(false);
+                    });
+                    return null;
+                }
                 var model = SpeechModelVoice.Installed().FirstOrDefault(item => item.Id == args.Text("modelId"))
                     ?? throw new InvalidDataException("Choose an installed text to speech model.");
                 var profile = Guid.TryParse(args.Text("profileId"), out Guid id) ? FindProfile(id) : null;
@@ -129,6 +180,49 @@ internal sealed partial class DesktopVoiceService
                 return null;
             }
             default: throw new InvalidOperationException("This voice command is not supported.");
+        }
+    }
+
+    internal static float[] DecodeRemoteSpeechWav(byte[] wav)
+    {
+        const int MaxWavBytes = 20 * 1024 * 1024;
+        const int MaxSamples = 60 * VoiceSignal.SampleRate;
+        if (wav is null || wav.Length <= 44 || wav.Length > MaxWavBytes)
+            throw new InvalidDataException("The AI provider returned an invalid or oversized WAV audio file.");
+        using var stream = new MemoryStream(wav, writable: false);
+        WaveFileReader reader;
+        try { reader = new WaveFileReader(stream); }
+        catch (Exception error) when (error is FormatException or EndOfStreamException or InvalidDataException)
+        {
+            throw new InvalidDataException("The AI provider returned malformed WAV audio.", error);
+        }
+        using (reader)
+        {
+            if (reader.WaveFormat.Encoding is not (WaveFormatEncoding.Pcm or WaveFormatEncoding.IeeeFloat))
+                throw new InvalidDataException("The AI provider returned an unsupported WAV encoding.");
+            if (reader.WaveFormat.Channels is < 1 or > 2 || reader.WaveFormat.SampleRate is < 8_000 or > 96_000)
+                throw new InvalidDataException("The AI provider returned an unsupported WAV channel count or sample rate.");
+            ISampleProvider provider = reader.ToSampleProvider();
+            if (provider.WaveFormat.Channels == 2)
+                provider = new StereoToMonoSampleProvider(provider) { LeftVolume = 0.5f, RightVolume = 0.5f };
+            if (provider.WaveFormat.SampleRate != VoiceSignal.SampleRate)
+                provider = new WdlResamplingSampleProvider(provider, VoiceSignal.SampleRate);
+            var samples = new List<float>();
+            var buffer = new float[4096];
+            int read;
+            while ((read = provider.Read(buffer, 0, buffer.Length)) > 0)
+            {
+                if (samples.Count + read > MaxSamples)
+                    throw new InvalidDataException("The AI provider returned audio longer than 60 seconds.");
+                for (int i = 0; i < read; i++)
+                {
+                    float s = buffer[i];
+                    samples.Add(float.IsFinite(s) ? Math.Clamp(s, -1f, 1f) : 0f);
+                }
+            }
+            if (samples.Count == 0)
+                throw new InvalidDataException("The AI provider returned empty speech audio.");
+            return samples.ToArray();
         }
     }
 

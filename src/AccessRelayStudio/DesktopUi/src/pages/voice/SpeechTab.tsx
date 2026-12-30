@@ -78,8 +78,9 @@ export function SpeechTab({ boardProfiles = [], speech = {}, status = {}, profil
     setSending(true);
     try { await run(action, args); } finally { setSending(false); }
   }
+  const provider = speech.provider as { id: string; name: string; ready: boolean; statusMessage?: string | null } | null | undefined;
   const needsVoice = !model.ownVoice && !voice;
-  const canSpeak = !disabled && !needsVoice && !!draft.text.trim() && (!wordsMissing || speech.canTranscribe);
+  const canSpeak = !disabled && !needsVoice && !!draft.text.trim() && (!wordsMissing || speech.canTranscribe) && (!provider || provider.ready);
   const speak = () => {
     if (canSpeak) setSaveOpen(false);
     if (canSpeak) void send('speechSay', { text: draft.text, modelId: model.id, destination, ...(voice ? { profileId: voice.id } : {}) });
@@ -87,6 +88,11 @@ export function SpeechTab({ boardProfiles = [], speech = {}, status = {}, profil
 
   return <div className="voice-workbench">
     <Card className="voice-route-card" title="Model & voice" description="Choose what speaks and how it sounds.">
+      {provider && <Notice tone={provider.ready ? 'info' : 'warning'} title={`Active AI provider: ${provider.name}`}>
+        {provider.ready
+          ? `Speech synthesis runs using ${provider.name}. Change the active AI provider in Settings to run locally instead.`
+          : provider.statusMessage || `${provider.name} is not ready yet.`}
+      </Notice>}
       <Field label="Text to speech model">
         <Select value={model.id} disabled={disabled} onValueChange={modelId => update({ modelId })}>
           {models.map(item => <SelectOption key={item.id} value={item.id}>{item.name}</SelectOption>)}

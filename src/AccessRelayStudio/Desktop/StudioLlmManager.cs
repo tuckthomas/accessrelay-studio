@@ -44,6 +44,17 @@ internal sealed class StudioLlmManager : IStudioLlmService, IDisposable
         return _aiProviders().FirstOrDefault(p => string.Equals(p.Id, id, StringComparison.Ordinal));
     }
 
+    internal IAiProviderPlugin? GetActivePluginProvider()
+    {
+        var settings = _providers.Load();
+        var plugins = _aiProviders();
+        string effectiveActiveId = settings.Providers.Any(p => p.Id == settings.ActiveProviderId)
+            || plugins.Any(p => p.Id == settings.ActiveProviderId)
+            ? settings.ActiveProviderId
+            : settings.Providers[0].Id;
+        return plugins.FirstOrDefault(p => string.Equals(p.Id, effectiveActiveId, StringComparison.Ordinal));
+    }
+
     private static PcHardware ReadHardware()
     {
         var reading = SystemPerformanceMonitor.ReadOnce();

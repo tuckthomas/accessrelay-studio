@@ -62,17 +62,29 @@ internal sealed partial class DesktopVoiceService : IDesktopModule
         if (previous is not null) { previous.Dispose(); _commandRetiring = previous.Completion; }
     }
 
+    private readonly Func<IAiProviderPlugin?> _activeAiProvider;
+
+    private (IAiProviderPlugin Plugin, IAiProviderVoiceOffload Offload)? ActiveVoiceProvider(bool training = false, bool speech = false)
+    {
+        if (_activeAiProvider() is not (IAiProviderPlugin plugin and IAiProviderVoiceOffload offload)) return null;
+        if (training && !offload.SupportsVoiceTraining) return null;
+        if (speech && !offload.SupportsSpeechSynthesis) return null;
+        return (plugin, offload);
+    }
+
     /// <param name="changed">Called when a background job changes the saved voices.</param>
     /// <param name="audioSources">The installed add-ons that supply audio.</param>
     /// <param name="xbox">The open Xbox player session, if any.</param>
+    /// <param name="activeAiProvider">The currently selected AI provider add-on, if any.</param>
     internal DesktopVoiceService(WindowId owner, Func<StudioRuntime?> runtime, Action changed, Func<IReadOnlyList<IAudioSourcePlugin>> audioSources,
-        Func<XboxRemoteConnection?> xbox)
+        Func<XboxRemoteConnection?> xbox, Func<IAiProviderPlugin?>? activeAiProvider = null)
     {
         _xbox = new(xbox);
         _audioSources = audioSources;
         _changed = changed;
         _runtime = runtime;
         _owner = owner;
+        _activeAiProvider = activeAiProvider ?? (() => null);
         try { if (_board.ResumeShortcuts) EnableBoard(true); }
         catch (Exception error) { _boardError = error.Message; }
     }

@@ -549,7 +549,8 @@ public sealed partial class DesktopWindow : Window
                 PrepareInput();
                 SetDesktopSplashStage(0.84, "Preparing dashboard…");
                 using (BenchmarkTrace.Measure("service.voice"))
-                    _voice ??= new DesktopVoiceService(AppWindow.Id, () => _runtime, PublishSnapshot, () => gamePlugins.AudioSources, () => _vision?.VoiceConnection);
+                    _voice ??= new DesktopVoiceService(AppWindow.Id, () => _runtime, PublishSnapshot, () => gamePlugins.AudioSources, () => _vision?.VoiceConnection,
+                        () => EnsureLlmManager().GetActivePluginProvider());
                 using (BenchmarkTrace.Measure("service.marketplace"))
                     _marketplace ??= new DesktopMarketplaceService(_controller, gamePlugins, RequireMarketplaceIdle,
                         offline: DesktopEnvironment.IsVerification && Environment.GetCommandLineArgs().Contains("--ui-offline", StringComparer.Ordinal),
@@ -692,7 +693,8 @@ public sealed partial class DesktopWindow : Window
             // Bootstrap already contains a full snapshot. Start the periodic interval on successful delivery.
             if (initial && sent) _snapshotAt = Stopwatch.GetTimestamp();
             if (!historyRead && !method.StartsWith("app.diagnostics.", StringComparison.Ordinal) && !method.StartsWith("app.recordings.", StringComparison.Ordinal)
-                && !method.StartsWith("app.models.", StringComparison.Ordinal) && !method.StartsWith("app.llm.", StringComparison.Ordinal)
+                && !method.StartsWith("app.models.", StringComparison.Ordinal)
+                && (!method.StartsWith("app.llm.", StringComparison.Ordinal) || method is "app.llm.setActive" or "app.llm.saveProvider" or "app.llm.deleteProvider" or "app.llm.providerAction")
                 && !method.StartsWith("app.notifications.", StringComparison.Ordinal) && !method.StartsWith("workspace.", StringComparison.Ordinal)
                 && (!method.StartsWith("app.narration.", StringComparison.Ordinal) || method is "app.narration.configure" or "app.narration.pause" or "app.narration.resume")
                 && method is not ("app.firstFrame" or "app.page" or "app.bootstrap" or "app.draftState" or "app.themeSet" or "app.benchmark" or "app.poseSettings" or "app.resourceVisibility")) PublishSnapshot();
