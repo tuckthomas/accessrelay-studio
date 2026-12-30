@@ -413,7 +413,7 @@ internal static class GStreamerLoopbackChecks
                 device.SetState(default, PaddleButtons.LargeRight);
                 while (runtime.VisionStatus.ShotToken == 0 || !received.Contains((short)-32767)) await Task.Delay(5, ct);
                 if (runtime.Latest?.Input is not { State.RightX: 0, State.RightY: 0, HeldPaddles: PaddleButtons.LargeRight })
-                    throw new Exception("The downstroke did not originate from P4 alone.");
+                    throw new Exception("The downstroke did not originate from P2 alone.");
                 var shot = runtime.VisionStatus;
                 long now = Stopwatch.GetTimestamp();
                 if (!runtime.SubmitVisionPrediction(new(shot.SessionGeneration, shot.ShotToken, 1, now, now, 100, 1, 0, true)))
@@ -422,7 +422,7 @@ internal static class GStreamerLoopbackChecks
                 short[] reports = received.ToArray();
                 int down = Array.IndexOf(reports, (short)-32767), up = Array.IndexOf(reports, short.MaxValue);
                 if (down < 0 || up <= down || Array.IndexOf(reports, (short)0, up) <= up
-                    || runtime.Latest?.Input is not { State.RightX: 0, State.RightY: 0, HeldPaddles: PaddleButtons.LargeRight }) throw new Exception("Peer missed the P4 down/up/neutral sequence.");
+                    || runtime.Latest?.Input is not { State.RightX: 0, State.RightY: 0, HeldPaddles: PaddleButtons.LargeRight }) throw new Exception("Peer missed the P2 down/up/neutral sequence.");
             }
             if (recorder is not null)
             {
@@ -442,7 +442,7 @@ internal static class GStreamerLoopbackChecks
             if (client.HasControllerOutput) throw new Exception("Stopped controller still marked as routed to Xbox.");
             runtime.Attach(client.AttachController());
             if (!client.HasControllerOutput || runtime.VisionStatus.Armed) throw new Exception("Reattaching manual controller output changed the assistance state.");
-            Console.WriteLine($"PASS native WebRTC peers exchanged ICE, DTLS, Xbox channels, H.264 {first.Width}x{first.Height}, decoded Opus and P4 down/up/neutral. Stats: {afterShot}");
+            Console.WriteLine($"PASS native WebRTC peers exchanged ICE, DTLS, Xbox channels, H.264 {first.Width}x{first.Height}, decoded Opus and P2 down/up/neutral. Stats: {afterShot}");
         }
         finally
         {

@@ -3,8 +3,8 @@ import { Badge, Button, Card, DirtyFormFooter, Disclosure, Field, Icon, KeyValue
 import { useDraftSettings } from '../../hooks/useDraftSettings';
 
 const lower = (value: string) => value ? value[0].toLowerCase() + value.slice(1) : '';
-const probes = ['Small left paddle', 'Large left paddle', 'Small right paddle', 'Large right paddle'];
-const expected = ['smallLeft', 'largeLeft', 'smallRight', 'largeRight'];
+const probes = ['P1, the upper right paddle', 'P2, the lower right paddle', 'P3, the upper left paddle', 'P4, the lower left paddle'];
+const expected = ['smallRight', 'largeRight', 'smallLeft', 'largeLeft'];
 
 const reach = 43;
 const point = (x = 0, y = 0) => ({ left: (50 + x / 32768 * reach) + '%', top: (50 - y / 32768 * reach) + '%' });
@@ -102,7 +102,7 @@ export function InputResponse({ state, status, command, perform, busyAction }: P
           <div className="stack">
             <div>
               <Badge tone="mint">{probeStep + 1} of 4</Badge>
-              <h3>Press the {probes[probeStep].toLowerCase()}</h3>
+              <h3>Press {probes[probeStep]}</h3>
             </div>
             <div className="card-footer-bar">
               <span className="saved-note">Press each paddle when prompted</span>

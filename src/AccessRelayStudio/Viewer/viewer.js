@@ -38,8 +38,8 @@ const labels = {
   Menu: "Menu", View: "View", LeftStick: "Left stick click", RightStick: "Right stick click",
   LeftBumper: "Left bumper", RightBumper: "Right bumper", A: "A button", B: "B button",
   X: "X button", Y: "Y button", LeftTrigger: "Left trigger", RightTrigger: "Right trigger",
-  SmallLeft: "Small left paddle", SmallRight: "Small right paddle",
-  LargeLeft: "Large left paddle", LargeRight: "Large right paddle",
+  SmallRight: "P1 · Upper right", LargeRight: "P2 · Lower right",
+  SmallLeft: "P3 · Upper left", LargeLeft: "P4 · Lower left",
   ...(modelInfo.playStation ? {
     A: "Cross", B: "Circle", X: "Square", Y: "Triangle", View: modelInfo.view, Menu: "Options",
     LeftTrigger: "L2", RightTrigger: "R2", LeftBumper: "L1", RightBumper: "R1",

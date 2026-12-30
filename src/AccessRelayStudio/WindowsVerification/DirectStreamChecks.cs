@@ -630,7 +630,7 @@ internal static class DirectStreamChecks
         Wait(() => channel.Snapshot().Any(p => p.Length == 38 && p[16] == 16 &&
             BinaryPrimitives.ReadInt16LittleEndian(p.AsSpan(24)) == 0), "Physical input missed the direct channel.");
         Check(!input.VirtualOutputActive, "Direct output reserved the virtual USB identity.");
-        // Both physical stick axes stay centered during each P4 shot.
+        // Both physical stick axes stay centered during each P2 shot.
         input.SetState(default);
         long resetAt = Stopwatch.GetTimestamp();
         Wait(() => runtime.ReadVisionSignalContext() is { Physical: { } physical, InputTimestamp: var timestamp }
@@ -643,9 +643,9 @@ internal static class DirectStreamChecks
         int firstReport = channel.Snapshot().Length;
         if (tap) input.TapPaddle(PaddleButtons.LargeRight);
         else input.SetState(default, PaddleButtons.LargeRight);
-        Wait(() => runtime.VisionStatus.ShotToken != 0, "P4 input did not qualify a stroke.");
+        Wait(() => runtime.VisionStatus.ShotToken != 0, "P2 input did not qualify a stroke.");
         Check(channel.Snapshot().Skip(firstReport).Any(p => p.Length == 38 && BinaryPrimitives.ReadInt16LittleEndian(p.AsSpan(24)) == -32767),
-            "P4 did not generate full-down before forecasting.");
+            "P2 did not generate full-down before forecasting.");
         var shot = runtime.VisionStatus;
         long now = Stopwatch.GetTimestamp();
         Check(runtime.SubmitVisionPrediction(new(shot.SessionGeneration, shot.ShotToken, 1, now, now, 100, 1, 0, true)),
@@ -658,7 +658,7 @@ internal static class DirectStreamChecks
         var context = runtime.ReadVisionSignalContext();
         Check(downIndex >= 0 && upIndex > downIndex && stroke.Skip(upIndex + 1).Contains((short)0)
             && context.Physical is { RightX: 0, RightY: 0 } && context.HeldPaddles == (tap ? PaddleButtons.None : PaddleButtons.LargeRight),
-            "P4 did not deliver down, up and neutral with the physical stick centered.");
+            "P2 did not deliver down, up and neutral with the physical stick centered.");
         input.SetState(default);
 
         runtime.StopOutput(false);

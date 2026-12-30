@@ -235,6 +235,22 @@ describe('controller workflows', () => {
     render(<ControllerPage state={state} status={{ ...state.status, training: true }} command={vi.fn()} />);
     expect((action(/^Test input/) as HTMLButtonElement).disabled).toBe(true);
   });
+  it('numbers the paddles as printed on the Elite controller', () => {
+    const state = setup();
+    const view = (paddlePulse: number, lastPaddles: string) => <ControllerPage state={state} command={vi.fn().mockResolvedValue(null)}
+      status={{ ...state.status, connected: true, outputActive: false, supportsEliteKeypad: true, paddlePulse, lastPaddles } as any} />;
+    const { rerender } = render(view(0, ''));
+    const paddles = within(screen.getByRole('group', { name: 'Paddles' })).getAllByRole('button');
+    expect(paddles.map(item => item.textContent!.slice(0, 2) + ' ' + item.getAttribute('aria-label')!.split(' paddle')[0]))
+      .toEqual(['P1 Small right', 'P2 Large right', 'P3 Small left', 'P4 Large left']);
+    fireEvent.click(screen.getByRole('tab', { name: 'Device & Input' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Check paddles' }));
+    ['SmallRight', 'LargeRight', 'SmallLeft', 'LargeLeft'].forEach((paddle, index) => {
+      expect(screen.getByRole('heading', { name: new RegExp('^Press P' + (index + 1)) })).toBeTruthy();
+      rerender(view(index + 1, paddle));
+    });
+    expect(screen.getByText('All four paddles work.')).toBeTruthy();
+  });
   it('saves stick deadzones from the sliders', async () => {
     const state = setup(), command = vi.fn().mockResolvedValue(null);
     render(<ControllerPage state={{ ...state, deadzone: { leftPercent: 5, rightPercent: 5 } }} status={state.status} command={command} />);

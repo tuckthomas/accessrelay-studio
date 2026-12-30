@@ -2,7 +2,7 @@ using System.Globalization;
 using System.Text.Json;
 using AccessRelayStudio.Core;
 
-// Sensitivity check for a physical P4 attempt whose images are unavailable. The
+// Sensitivity check for a physical P2 attempt whose images are unavailable. The
 // recorded visual decisions stay fixed. Only their delivery to the native arbiter moves.
 internal static class PaddleDeliveryReplay
 {
@@ -27,7 +27,7 @@ internal static class PaddleDeliveryReplay
             var starts = input.Where(e => e.PhysicalContext.HeldPaddles.HasFlag(PaddleButtons.LargeRight))
                 .Select(e => e.PhysicalContext.HoldStartedTimestamp).Where(t => t > 0).Distinct().ToArray();
             if (!action.HasAssignedTrigger || !action.IsTriggerHeld(default, PaddleButtons.LargeRight) || starts.Length != 1)
-                throw new InvalidDataException("Use one recorded P4 hold per attempt.");
+                throw new InvalidDataException("Use one recorded P2 hold per attempt.");
             long down = starts[0];
             var release = input.FirstOrDefault(e => e.PhysicalContext.InputTimestamp > down &&
                 !e.PhysicalContext.HeldPaddles.HasFlag(PaddleButtons.LargeRight));

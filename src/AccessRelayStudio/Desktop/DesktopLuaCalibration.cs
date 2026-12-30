@@ -33,8 +33,8 @@ internal sealed partial class DesktopVisionService
                 && pair.Value.LuaScriptId is { } id && profile.LuaScripts.TryGetValue(id, out var script)
                 && policy.Accepts(script))
                 .Select(pair => new LuaChoice(pair.Key.ToString(), pair.Key switch {
-                    ControlId.LargeRight => "P4 · lower right paddle", ControlId.SmallRight => "P2 · upper right paddle",
-                    ControlId.LargeLeft => "P3 · lower left paddle", ControlId.SmallLeft => "P1 · upper left paddle",
+                    ControlId.LargeRight => "P2 · lower right paddle", ControlId.SmallRight => "P1 · upper right paddle",
+                    ControlId.LargeLeft => "P4 · lower left paddle", ControlId.SmallLeft => "P3 · upper left paddle",
                     _ => pair.Key.ToString() }, profile.LuaScripts[pair.Value.LuaScriptId!.Value].Name)).ToArray();
         }
         return _luaChoices;
