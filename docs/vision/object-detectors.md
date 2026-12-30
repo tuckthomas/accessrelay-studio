@@ -46,7 +46,7 @@ In **Shadow compare**, a table shows how often the detector and each add-on gave
 
 - Use `gameId` in place of `xboxTitleId` for a game without a title ID.
 - Inputs and outputs of both ONNX files are 32-bit floats with fixed shapes. The half-precision file converts inside the graph.
-- `yolo` is `[1, 4 + classes, N]` with centers and sizes in input pixels. `corners` is `[1, N, 6]` with left, top, right, bottom, score and class.
+- `yolo` is `[1, 4 + classes, N]` with centers and sizes in input pixels. `corners` is two outputs: `[1, N, 4]` with left, top, right and bottom, then `[1, N, classes]` with the scores.
 - `frames` can be 1, 2 or 3. Add `spacingMs` and `toleranceMs` for more than one. The history restarts at a camera cut or a source change.
 - `maximumSkewMs` is the largest difference between a detection and the pose it is matched with. `maximumAgeMs` is the oldest result that still counts as current.
 
