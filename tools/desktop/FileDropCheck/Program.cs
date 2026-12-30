@@ -15,7 +15,7 @@ Directory.CreateDirectory(evidence);
 string data = Directory.CreateTempSubdirectory("AccessRelay-drop-").FullName, clip = Path.Combine(data, "dropped clip.wav");
 WriteTone(clip);
 int port = Random.Shared.Next(18500, 32000);
-using var app = Process.Start(new ProcessStartInfo(Path.GetFullPath(studio), ["--ui-verification-data", data, "--ui-offline", "--ui-debug-port", port.ToString()])
+using var app = Process.Start(new ProcessStartInfo(Path.GetFullPath(studio), ["--ui-verification-data", data, "--ui-interactive", "--ui-offline", "--ui-debug-port", port.ToString()])
     { WorkingDirectory = Path.GetDirectoryName(Path.GetFullPath(studio))! })!;
 Console.WriteLine("Running as administrator: " + Environment.IsPrivilegedProcess + ".");
 try
