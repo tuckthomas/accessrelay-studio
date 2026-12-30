@@ -46,7 +46,14 @@ public interface IVisionObjectConsumer
 {
     /// <summary>Class labels this add-on understands. The host selects a model that supplies the first one.</summary>
     IReadOnlyList<string> ObjectClasses { get; }
+    /// <summary>Shadow compare totals since the add-on loaded, or null before the first comparison.
+    /// The host reads this from its interface thread.</summary>
+    VisionObjectComparison? Comparison => null;
 }
+
+/// <summary>How often the detector and the add-on's own detection gave the same answer.
+/// It measures agreement, not accuracy. Either side can be the wrong one.</summary>
+public sealed record VisionObjectComparison(long Compared, long Agreed, long DetectorOnly, long FallbackOnly);
 
 internal readonly record struct PoseSignalSource(string PluginId, IControllerPoseSignal Signal);
 

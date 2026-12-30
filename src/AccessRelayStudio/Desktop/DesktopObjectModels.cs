@@ -51,7 +51,8 @@ internal sealed partial class DesktopVisionService
                     {
                         c.Addon.PluginId, name = c.Addon.PluginName,
                         selected = modes.Overrides.TryGetValue(c.Addon.PluginKey, out var own) ? VisionObjectModes.Name(own) : "inherit",
-                        effective = VisionObjectModes.Name(modes.For(c.Addon))
+                        effective = VisionObjectModes.Name(modes.For(c.Addon)),
+                        comparison = _installedPlugins?.ObjectComparison(c.Addon.PluginId)
                     }).OrderBy(a => a.name).ToArray()
                 };
             }).OrderBy(g => g.name).ToArray()

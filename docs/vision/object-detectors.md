@@ -14,6 +14,8 @@ Open **Settings → Pose estimation → Object detection**.
 
 Set a mode for a game, then override it for a single add-on if needed. A change applies to the next frame, also while a detection is running. Autopilot's mode includes the Lockdown Defender tracking it runs inside its own session.
 
+In **Shadow compare**, a table shows how often the detector and each add-on gave the same answer. Agreement is not accuracy. Only labeled gameplay can show which side was right.
+
 ## Import and benchmark
 
 **Import detector** opens the manifest of an exported model. Studio checks the size and SHA-256 of each weights file, then keeps one copy under `.shared/vision/<sha256>/objects.onnx`. Import works for titles that have an installed add-on with object detection.

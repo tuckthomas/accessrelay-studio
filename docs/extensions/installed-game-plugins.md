@@ -196,6 +196,9 @@ session or pose signal.
 One result can reach several pose updates. Compare `FrameSequence` before
 counting it as new evidence, and measure its age from `CaptureTicks`.
 
+Return totals from `Comparison` to show agreement in Studio's settings. Update
+them with atomic operations, because Studio reads them from another thread.
+
 A package can carry the weights as shared capture-model assets at
 `capture-models/objects-fp16.onnx` and `capture-models/objects-fp32.onnx`, with
 the manifest at `data/object-detector.json`. Studio stores each digest once

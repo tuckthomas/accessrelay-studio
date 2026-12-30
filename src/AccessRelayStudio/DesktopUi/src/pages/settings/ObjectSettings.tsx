@@ -8,7 +8,8 @@ type Model = {
   id: string; license: string; classes: string[]; width: number; height: number;
   imported: boolean; cpuBudgetMs: number; cuda?: Timing; cpu?: Timing;
 };
-type Addon = { pluginId: string; name: string; selected: string; effective: Mode };
+type Comparison = { compared: number; agreed: number; detectorOnly: number; fallbackOnly: number };
+type Addon = { pluginId: string; name: string; selected: string; effective: Mode; comparison?: Comparison };
 type Game = { key: string; name: string; selected: string; model?: Model; addons: Addon[] };
 type Live = {
   state: string; modelId?: string; provider?: string; reason?: string; consumers: number; admitted: number; completed: number;
@@ -92,6 +93,13 @@ export function ObjectSettings({ command }: Pick<PageProps, 'command'>) {
         {game.addons.map(addon => <Field key={addon.pluginId} label={addon.name} hint={'Now · ' + modes[addon.effective]}>
           {picker(addon.selected, { game: game.key, pluginId: addon.pluginId }, 'Use game setting')}
         </Field>)}
+        {game.addons.some(addon => addon.comparison) && <>
+          <DataTable caption={game.name + ' shadow comparison'} headers={['Add-on', 'Compared', 'Same answer', 'Detector only', 'Own detection only']}
+            rows={game.addons.flatMap(({ pluginId, name, comparison }) => comparison ? [{ key: pluginId, cells: [
+              name, comparison.compared, (100 * comparison.agreed / comparison.compared).toFixed(1) + '%', comparison.detectorOnly, comparison.fallbackOnly
+            ] }] : [])} />
+          <StatusText>These counts show agreement, not accuracy. Either side can be wrong. They restart with Studio.</StatusText>
+        </>}
         {game.model && <DataTable caption={game.name + ' detector performance'} headers={['Provider', 'Samples', 'Median', '95th percentile', 'Use']}
           rows={([['CUDA', game.model.cuda], ['CPU', game.model.cpu]] as const).map(([name, timing]) => ({ key: name, cells: [
             name, timing?.count ?? '—', time(timing?.medianMs), time(timing?.p95Ms),

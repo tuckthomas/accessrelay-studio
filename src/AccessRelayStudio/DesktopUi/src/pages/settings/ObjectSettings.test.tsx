@@ -62,6 +62,16 @@ test('explains what is needed when no add-on uses detection', async () => {
   expect((screen.getByRole('button', { name: 'Import detector' }) as HTMLButtonElement).disabled).toBe(true);
 });
 
+test('shows how often the detector and an add-on agree in Shadow compare', async () => {
+  harness(state => { state.games[0].addons[0].comparison = { compared: 400, agreed: 390, detectorOnly: 7, fallbackOnly: 1 }; });
+  const table = await screen.findByRole('table', { name: 'Example game shadow comparison' });
+  expect(within(table).getAllByRole('cell').map(cell => cell.textContent)).toEqual(expect.arrayContaining(['400', '97.5%', '7', '1']));
+  cleanup();
+  harness();
+  expect(await screen.findByRole('table', { name: 'Example game detector performance' })).toBeTruthy();
+  expect(screen.queryByRole('table', { name: 'Example game shadow comparison' })).toBeNull();
+});
+
 test('shows measured live timings only during capture', async () => {
   harness(state => {
     state.capturing = true;

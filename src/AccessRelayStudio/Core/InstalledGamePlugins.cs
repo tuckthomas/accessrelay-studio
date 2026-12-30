@@ -66,6 +66,8 @@ internal sealed class InstalledGamePlugins(
         .Select(item => new VisionObjectSubscriber(PoseGame.From(item.Pack.Manifest, item.Vision is IVisionMovementPlugin { UsesRightStick: true }),
             ((IVisionObjectConsumer)item.Vision).ObjectClasses[0]))
         .ToArray();
+    internal VisionObjectComparison? ObjectComparison(string pluginId) =>
+        (_active.FirstOrDefault(item => item.Vision.Id == pluginId)?.Vision as IVisionObjectConsumer)?.Comparison;
     // A package can depend on a detector. Its weights live in shared storage, so add-ons for
     // one title resolve the same digest to one file. A bad manifest leaves the detector off.
     internal VisionObjectManifest[] ObjectManifests() => _active.Select(item =>
