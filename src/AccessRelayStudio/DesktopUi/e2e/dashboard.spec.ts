@@ -77,12 +77,24 @@ test('setup dialog works with keyboard and keeps the UI local in preview', async
   await page.getByRole('tab', { name: 'Scripts 0', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Your script editor' })).toBeVisible();
 });
-test('mapping primary action stays visible on a desktop window', async ({ page }, testInfo) => {
+test('a mapping changes with one click and can be undone without scrolling', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 1536, height: 960 });
   await page.goto('/');
   await page.getByRole('button', { name: 'Controls', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'Save mapping' })).toBeInViewport();
-  await expect(page.getByRole('combobox', { name: 'What should it do?' })).toHaveAccessibleDescription("Keep this control's usual behavior.");
+  await page.getByRole('button', { name: 'Open Scripts', exact: true }).click();
+  await page.getByRole('button', { name: 'Create a script', exact: true }).click();
+  await page.getByLabel('Script name').fill('Hop step');
+  await page.getByRole('button', { name: 'Save script', exact: true }).click();
+  await expect(page.getByText('Script saved.', { exact: false })).toBeVisible();
+  await page.getByRole('tab', { name: 'Button Mapping', exact: true }).click();
+  const actions = page.getByRole('group', { name: 'What should it do?' });
+  await expect(actions.getByRole('button', { name: /^Normal input/ })).toHaveAttribute('aria-pressed', 'true');
+  await actions.getByRole('button', { name: 'Hop step', exact: true }).click();
+  await expect(actions.getByRole('button', { name: 'Hop step', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  const undo = page.getByRole('button', { name: 'Undo', exact: true });
+  await expect(undo).toBeInViewport();
+  await undo.click();
+  await expect(actions.getByRole('button', { name: /^Normal input/ })).toHaveAttribute('aria-pressed', 'true');
   await page.screenshot({ path: testInfo.outputPath('controller-final.png'), fullPage: false });
 });
 test('nested workspace resource tiles stay visually distinct from their parent card in light and dark mode', async ({ page }) => {

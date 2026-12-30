@@ -1,7 +1,6 @@
-import { useEffect, useState } from 'react';
-import { Button, Card, DirtyFormFooter, DiscardDialog, Field, Icon, Select, SelectGroup, SelectOption, SelectableCard, StatusText, Toggle, humanize, useUnsavedChanges, type PageProps } from '../../ui';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Button, Card, Icon, Input, Notice, SelectableCard, StatusText, Toggle, humanize, type PageProps } from '../../ui';
 import { ControllerVisual } from './ControllerVisual';
-import { stableEqual } from '../../hooks/useDraftSettings';
 
 const controlGlyph = (control: string) => ({
   a: 'A', b: 'B', x: 'X', y: 'Y', leftBumper: 'LB', rightBumper: 'RB',
@@ -11,177 +10,241 @@ const controlGlyph = (control: string) => ({
 } as Record<string, string>)[control] || control.slice(0, 2).toUpperCase();
 
 const groups = [
-  { title: 'Buttons & bumpers', controls: ['a', 'b', 'x', 'y', 'leftBumper', 'rightBumper', 'leftTrigger', 'rightTrigger'] },
-  { title: 'Sticks & navigation', controls: ['leftStick', 'rightStick', 'dPadUp', 'dPadDown', 'dPadLeft', 'dPadRight', 'menu', 'view'] },
-  { title: 'Elite paddles', controls: ['smallLeft', 'smallRight', 'largeLeft', 'largeRight'] },
+  { title: 'Paddles', controls: ['smallLeft', 'smallRight', 'largeLeft', 'largeRight'] },
+  { title: 'Face buttons', controls: ['a', 'b', 'x', 'y'] },
+  { title: 'Bumpers & triggers', controls: ['leftBumper', 'rightBumper', 'leftTrigger', 'rightTrigger'] },
+  { title: 'Sticks & menus', controls: ['leftStick', 'rightStick', 'view', 'menu'] },
+  { title: 'D-pad', controls: ['dPadUp', 'dPadDown', 'dPadLeft', 'dPadRight'] },
 ];
+const allControls = groups.flatMap(group => group.controls);
+const searchFrom = 9;
 
-export function MappingEditor({ state, status, command, openScript }: PageProps & { openScript: (id: string) => void }) {
+type Choice = { key: string; label: string; description?: string; change: Record<string, unknown> };
+const normalInput = { script: 'passthrough', recordingId: null, luaScriptId: null, pluginId: null, pluginActionId: null };
+const luaChoice = (id: string, label: string, description?: string): Choice =>
+  ({ key: 'lua:' + id, label, description, change: { ...normalInput, script: 'lua', luaScriptId: id } });
+const choiceKey = (binding: any) => binding.script === 'lua' ? 'lua:' + binding.luaScriptId
+  : binding.script === 'pluginAction' ? 'plugin:' + binding.pluginId + ':' + binding.pluginActionId
+    : 'passthrough';
+
+/** Everything a control can do, grouped by where it comes from. */
+function choiceGroups(state: any): { title: string; choices: Choice[] }[] {
   const profile = state.activeProfile || {};
-  const [selected, setSelected] = useState('largeRight');
-  const binding = (profile.bindings || []).find((item: any) => item.control === selected)
-    || { control: selected, label: humanize(selected), script: 'passthrough', enabled: true, consume: false };
-  const [draft, setDraft] = useState<any>(binding);
-  const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState('');
-  const [error, setError] = useState('');
+  const scripts: any[] = profile.luaScripts || [];
+  const actions: any[] = state.pluginActions || [];
+  const addOns = new Map<string, Choice[]>();
+  for (const action of actions) {
+    const name = String(action.pluginName || action.pluginId);
+    const choice = action.kind === 'visionTrigger'
+      ? {
+          key: 'plugin:' + action.pluginId + ':' + action.id, label: action.label, description: action.description,
+          change: { ...normalInput, script: 'pluginAction', pluginId: action.pluginId, pluginActionId: action.id, consume: false },
+        }
+      : luaChoice(action.luaScriptId, action.label, action.description);
+    addOns.set(name, [...(addOns.get(name) || []), choice]);
+  }
+  const fromAddOns = new Set(actions.filter(item => item.kind === 'luaScript' && item.luaScriptId).map(item => item.luaScriptId));
+  // Studio's own scripts join the profile the first time one is assigned.
+  const builtIn = (state.builtInScripts || []).filter((item: any) => !scripts.some(script => script.id === item.id));
+  return [
+    ...[...addOns].map(([title, choices]) => ({ title, choices })),
+    { title: 'Your Lua scripts', choices: scripts.filter(item => !fromAddOns.has(item.id)).map(item => luaChoice(item.id, item.name)) },
+    { title: 'Built into Studio', choices: builtIn.map((item: any) => luaChoice(item.id, item.name)) },
+  ].filter(group => group.choices.length);
+}
+
+/** Saves each mapping change at once, in order, and shows it before Studio confirms it. */
+function useMappings(profile: any, command: PageProps['command']) {
+  const [changed, setChanged] = useState<Record<string, any>>({});
+  const queue = useRef<Promise<unknown>>(Promise.resolve());
+  const waiting = useRef(0);
+  const refreshed = useRef(false);
+  const saved = JSON.stringify(profile.bindings || []);
 
   useEffect(() => {
-    setDraft(binding);
-    setMessage('');
-    setError('');
-  }, [selected, profile.id, JSON.stringify(binding)]);
+    if (waiting.current) refreshed.current = true; else setChanged({});
+  }, [profile.id, saved]);
 
-  const dirty = !stableEqual(draft, binding);
-  useUnsavedChanges(dirty);
-  const [nextControl, setNextControl] = useState<string | null>(null);
-  const chooseControl = (control: string) => {
-    if (control === selected) return;
-    if (dirty) setNextControl(control); else setSelected(control);
+  const find = (control: string) => changed[control]
+    || (profile.bindings || []).find((item: any) => item.control === control)
+    || { control, label: humanize(control), script: 'passthrough', enabled: true, consume: false };
+  const save = async (next: any) => {
+    if (!waiting.current++) refreshed.current = false;
+    setChanged(current => ({ ...current, [next.control]: next }));
+    const request = queue.current.then(() => command('bindingSave', next));
+    queue.current = request.catch(() => {});
+    try { await request; }
+    catch (error) {
+      setChanged(current => {
+        if (current[next.control] !== next) return current;
+        const { [next.control]: _rejected, ...rest } = current;
+        return rest;
+      });
+      throw error;
+    } finally {
+      if (!--waiting.current && refreshed.current) setChanged({});
+    }
   };
-  const selectedScript = draft.script === 'lua' ? 'lua:' + draft.luaScriptId
-    : draft.script === 'pluginAction' ? 'plugin:' + draft.pluginId + ':' + draft.pluginActionId
-      : draft.script;
-  const pluginActions: any[] = state.pluginActions || [];
-  const pluginLuaIds = new Set(pluginActions.filter(item => item.kind === 'luaScript' && item.luaScriptId).map(item => item.luaScriptId as string));
-  const ownLuaScripts = (profile.luaScripts || []).filter((item: any) => !pluginLuaIds.has(item.id));
-  const pluginGroupMap = new Map<string, any[]>();
-  for (const action of pluginActions) {
-    const key = String(action.pluginName || action.pluginId);
-    const list = pluginGroupMap.get(key) || [];
-    list.push(action);
-    pluginGroupMap.set(key, list);
-  }
-  const pluginGroups = Array.from(pluginGroupMap.entries());
-  const activePluginAction = draft.script === 'pluginAction'
-    ? pluginActions.find(item => item.pluginId === draft.pluginId && item.id === draft.pluginActionId)
-    : null;
-  // Studio's own scripts join the profile the first time one is assigned.
-  const builtIn = (state.builtInScripts || []).filter((item: any) => !profile.luaScripts?.some((script: any) => script.id === item.id));
-  const scriptName = (item: any) => item.script === 'lua'
-    ? profile.luaScripts?.find((script: any) => script.id === item.luaScriptId)?.name || 'Lua script'
-    : item.script === 'pluginAction'
-      ? pluginActions.find(action => action.pluginId === item.pluginId && action.id === item.pluginActionId)?.label || item.pluginActionId || 'Add-on action'
-      : 'Normal input';
-  const hasSavedLua = draft.script === 'lua' && !!profile.luaScripts?.some((script: any) => script.id === draft.luaScriptId);
+  return { find, save };
+}
+
+export function MappingEditor({ state, status, command, openScript }: PageProps & { openScript: (id?: string) => void }) {
+  const profile = state.activeProfile || {};
+  const { find, save } = useMappings(profile, command);
+  const [selected, setSelected] = useState('largeRight');
+  const [listening, setListening] = useState(false);
+  const [search, setSearch] = useState('');
+  const [result, setResult] = useState<{ control: string; verb: string; text: string; undo?: any } | null>(null);
+  const [error, setError] = useState('');
+  useEffect(() => { setResult(null); setError(''); }, [profile.id]);
+
+  const binding = find(selected);
+  const available = useMemo(() => choiceGroups(state), [state.pluginActions, state.builtInScripts, profile.luaScripts]);
+  const normal: Choice = { key: 'passthrough', label: 'Normal input', description: "Keeps this control's usual behavior.", change: normalInput };
+  const choices = [normal, ...available.flatMap(group => group.choices)];
+  const nameOf = (item: any) => choices.find(choice => choice.key === choiceKey(item))?.label
+    || (item.script === 'lua' ? profile.luaScripts?.find((script: any) => script.id === item.luaScriptId)?.name || 'Lua script'
+      : item.pluginActionId || 'Add-on action');
+  const summary = (item: any) => nameOf(item) + (item.enabled === false && choiceKey(item) !== 'passthrough' ? ' (off)' : '');
+
+  const key = choiceKey(binding);
+  const mapped = key !== 'passthrough';
+  const missing = mapped && !choices.some(choice => choice.key === key);
+  const locked = !!status.training;
+  const query = search.trim().toLowerCase();
+  const matches = (choice: Choice) => !query || (choice.label + ' ' + (choice.description || '')).toLowerCase().includes(query);
+  const shown = available.map(group => ({ ...group, choices: group.choices.filter(matches) })).filter(group => group.choices.length);
+  const editable = binding.script === 'lua' && !!profile.luaScripts?.some((script: any) => script.id === binding.luaScriptId);
+
+  const apply = async (next: any, before: any, undoing = false) => {
+    setError(''); setResult(null);
+    try {
+      await save(next);
+      setResult({ control: next.control, verb: undoing ? 'Undone.' : 'Saved.', text: next.label + ': ' + summary(next), undo: undoing ? undefined : before });
+    } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+  };
+  const change = (values: Record<string, unknown>) => void apply({ ...binding, ...values, control: selected }, binding);
+  const choose = (choice: Choice) => {
+    if (choice.key !== key || (mapped && binding.enabled === false)) change({ ...choice.change, enabled: true });
+  };
+  const select = (control: string) => { if (allControls.includes(control)) setSelected(control); };
+
+  // Only a new press selects, so a held control does not fight a mouse click.
+  const pressed = Number(status.visibleControls || status.input?.buttons || 0);
+  const lastPressed = useRef(pressed);
+  useEffect(() => {
+    const added = pressed & ~lastPressed.current;
+    lastPressed.current = pressed;
+    if (!listening || !added || !document.hasFocus()) return;
+    const control = (state.controls || []).find((item: any) => Number(item.mask) & added && allControls.includes(item.id));
+    if (control) setSelected(control.id);
+  }, [pressed, listening, state.controls]);
+  const isPressed = (control: string) => !!(pressed & Number((state.controls || []).find((item: any) => item.id === control)?.mask || 0));
+
+  // The list gets shorter when a mapping's options appear, so keep its choice in view without moving the page.
+  const list = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const current = list.current?.querySelector('[aria-pressed="true"]');
+    if (!list.current || !current) return;
+    const box = list.current.getBoundingClientRect(), item = current.getBoundingClientRect();
+    if (item.top < box.top) list.current.scrollTop -= box.top - item.top + 4;
+    else if (item.bottom > box.bottom) list.current.scrollTop += item.bottom - box.bottom + 4;
+  }, [selected, key]);
+
+  const actions = Object.fromEntries(allControls.map(find).filter(item => choiceKey(item) !== 'passthrough').map(item => [item.control, summary(item)]));
+  const card = (choice: Choice) => <SelectableCard
+    key={choice.key}
+    className="action-choice"
+    selected={choice.key === key}
+    aria-pressed={choice.key === key}
+    disabled={locked}
+    onClick={() => choose(choice)}
+  >
+    <span className="action-choice-copy"><strong>{choice.label}</strong>{choice.description && <small>{choice.description}</small>}</span>
+    {choice.key === key && <Icon name="check" size={18} />}
+  </SelectableCard>;
 
   return <div className="controller-layout mapping-layout">
-    <div className="stack">
-      <ControllerVisual state={state} status={status} selected={selected} onSelect={chooseControl} />
-      <Card title="Choose a control" description="Pick it on the controller or choose it below.">
-        <div className="binding-groups">
-          {groups.map(group => (
-            <div key={group.title}>
-              <p className="binding-group-label">{group.title}</p>
-              <div className="binding-grid">
-                {group.controls.map(control => {
-                  const item = (profile.bindings || []).find((b: any) => b.control === control);
-                  if (!item) return null;
-                  const summary = item.enabled ? scriptName(item) : 'Disabled';
-                  return <SelectableCard
-                    key={control}
-                    selected={selected === control}
-                    className="binding-item"
-                    aria-label={item.label + ': ' + summary}
-                    aria-pressed={selected === control}
-                    onClick={() => chooseControl(control)}
-                  >
-                    <span className="control-glyph" aria-hidden="true">{controlGlyph(control)}</span>
-                    <span className="binding-copy"><strong>{item.label}</strong><small>{summary}</small></span>
-                  </SelectableCard>;
-                })}
-              </div>
-            </div>
-          ))}
-        </div>
-      </Card>
-    </div>
+    <ControllerVisual state={state} status={status} selected={selected} actions={actions} onSelect={select} tools={
+      <Button active={listening && !!status.connected} disabled={!status.connected} title={status.connected
+        ? 'Press a control on your controller to select it here' : 'Connect a controller first'} onClick={() => setListening(!listening)}>
+        Select by pressing
+      </Button>
+    } />
 
     <Card className="mapping-editor">
       <div className="editor-heading">
-        <span className="control-glyph">{controlGlyph(selected)}</span>
-        <h2>{binding.label}</h2>
+        <span className="control-glyph" aria-hidden="true">{controlGlyph(selected)}</span>
+        <div><h2>{binding.label}</h2><p className="subtle">{summary(binding)}</p></div>
       </div>
-      <div className="stack">
-        <Field label="What should it do?" hint={draft.script === 'passthrough' ? "Keep this control's usual behavior." : draft.script === 'pluginAction' ? (activePluginAction?.description || 'Trigger this add-on action when the control is pressed.') : 'Run this script when the control is pressed.'}>
-          <Select value={selectedScript} disabled={status.training} onValueChange={selectionValue => {
-            if (selectionValue.startsWith('plugin:')) {
-              const [, pluginId, pluginActionId] = selectionValue.split(':');
-              setDraft({ ...draft, script: 'pluginAction', recordingId: null, luaScriptId: null, pluginId, pluginActionId, consume: false });
-            } else {
-              const [script, id] = selectionValue.split(':');
-              setDraft({ ...draft, script, recordingId: null, luaScriptId: script === 'lua' ? id : null, pluginId: null, pluginActionId: null });
-            }
-            setMessage('');
-          }}>
-            {(state.scripts || []).filter((item: any) => item.id === 'passthrough').map((item: any) => (
-              <SelectOption key={item.id} value={item.id}>{item.label}</SelectOption>
-            ))}
-            {pluginGroups.map(([pluginName, actions]) => (
-              <SelectGroup key={pluginName} label={pluginName}>
-                {actions.map((action: any) => (
-                  <SelectOption
-                    key={action.pluginId + ':' + action.id}
-                    value={action.kind === 'visionTrigger' ? 'plugin:' + action.pluginId + ':' + action.id : 'lua:' + action.luaScriptId}
-                  >
-                    {action.label}
-                  </SelectOption>
-                ))}
-              </SelectGroup>
-            ))}
-            {!!ownLuaScripts.length && (
-              <SelectGroup label="Your Lua scripts">
-                {ownLuaScripts.map((item: any) => <SelectOption key={item.id} value={'lua:' + item.id}>{item.name}</SelectOption>)}
-              </SelectGroup>
-            )}
-            {builtIn.length > 0 && (
-              <SelectGroup label="Built into Studio">
-                {builtIn.map((item: any) => <SelectOption key={item.id} value={'lua:' + item.id}>{item.name}</SelectOption>)}
-              </SelectGroup>
-            )}
-          </Select>
-        </Field>
-        <Toggle label="Use this mapping" checked={draft.enabled !== false} disabled={status.training} onChange={enabled => setDraft({ ...draft, enabled })} />
-        {!/^(small|large)/.test(selected) && draft.script !== 'passthrough' && draft.script !== 'pluginAction' && (
+      <div className="mapping-result">
+        <StatusText live>{!result ? 'Changes are saved as you make them.' : result.control === selected ? result.verb : result.verb + ' ' + result.text}</StatusText>
+        {result?.undo && <Button disabled={locked} onClick={() => void apply({ ...result.undo }, null, true)}><Icon name="undo" size={17} />Undo</Button>}
+      </div>
+      {error && <Notice tone="danger">{error}</Notice>}
+      <div className="action-picker" role="group" aria-labelledby="mapping-question">
+        <h3 id="mapping-question">What should it do?</h3>
+        {choices.length >= searchFrom && <Input type="search" aria-label="Search actions" placeholder="Search actions" value={search}
+          onChange={event => setSearch(event.target.value)} />}
+        <div ref={list} className="action-list">
+          {matches(normal) && card(normal)}
+          {missing && card({ key, label: nameOf(binding), description: 'Not available right now', change: {} })}
+          {shown.map(group => (
+            <div key={group.title} className="action-group" role="group" aria-label={group.title}>
+              <p className="binding-group-label">{group.title}</p>
+              {group.choices.map(card)}
+            </div>
+          ))}
+          {!!query && !matches(normal) && !shown.length && <StatusText live>No actions match your search.</StatusText>}
+          {!available.length && <div className="action-empty">
+            <StatusText>Add-on actions and your Lua scripts appear here.</StatusText>
+            <Button onClick={() => openScript()}><Icon name="code" size={17} />Open Scripts</Button>
+          </div>}
+        </div>
+      </div>
+      {mapped && <div className="mapping-options">
+        <Toggle label="Use this mapping" checked={binding.enabled !== false} disabled={locked} onChange={enabled => change({ enabled })} />
+        {!/^(small|large)/.test(selected) && binding.script !== 'pluginAction' && (
           <Toggle
             label="Replace the physical press"
             description="Run the script without also passing this button press to the game."
-            checked={!!draft.consume}
-            disabled={status.training}
-            onChange={consume => setDraft({ ...draft, consume })}
+            checked={!!binding.consume}
+            disabled={locked}
+            onChange={consume => change({ consume })}
           />
         )}
-        {draft.script === 'pluginAction' && (
-          <StatusText>{activePluginAction?.description || 'Triggers this add-on when pressed while it is turned on.'}</StatusText>
-        )}
-        {draft.script === 'lua' && (
-          <>
-            <StatusText>{!status.outputActive ? 'Start controller to use this mapping.' : !status.scriptsEnabled ? 'Scripts are paused. Turn on Run scripts to use this mapping.' : 'Runs when you press this control.'}</StatusText>
-            {hasSavedLua && <Button variant="ghost" onClick={() => openScript(draft.luaScriptId)}><Icon name="code" size={17} />Edit script<Icon name="arrowRight" size={16} /></Button>}
-          </>
-        )}
-        <DirtyFormFooter
-          dirty={dirty}
-          busy={busy}
-          disabled={!!status.training}
-          saveLabel="Save mapping"
-          discardLabel="Discard edits"
-          error={error}
-          message={message}
-          onDiscard={() => { setDraft(binding); setError(''); setMessage(''); }}
-          onSave={async () => {
-            setBusy(true); setError('');
-            try { await command('bindingSave', { ...draft, control: selected }); setMessage('Mapping saved.'); }
-            catch (e) { setError(e instanceof Error ? e.message : String(e)); }
-            finally { setBusy(false); }
-          }}
-        />
-      </div>
+        {missing && <Notice tone="warning">This action is not available. Turn on its add-on, or choose something else.</Notice>}
+        {binding.script === 'lua' && <div className="mapping-script">
+          <StatusText>{!status.outputActive ? 'Start controller to use this mapping.' : !status.scriptsEnabled ? 'Scripts are paused. Turn on Run scripts to use this mapping.' : 'Runs when you press this control.'}</StatusText>
+          {editable && <Button onClick={() => openScript(binding.luaScriptId)}><Icon name="code" size={17} />Edit script</Button>}
+        </div>}
+      </div>}
     </Card>
 
-    <DiscardDialog open={nextControl !== null} onKeep={() => setNextControl(null)} onDiscard={() => {
-      if (nextControl) setSelected(nextControl);
-      setNextControl(null);
-    }} />
+    <Card title="Choose a control" className="control-list">
+      <div className="binding-groups">
+        {groups.map(group => (
+          <div key={group.title} role="group" aria-label={group.title}>
+            <p className="binding-group-label">{group.title}</p>
+            <div className="binding-grid">
+              {group.controls.map(control => {
+                const item = find(control);
+                return <SelectableCard
+                  key={control}
+                  selected={selected === control}
+                  className={'binding-item' + (isPressed(control) ? ' is-pressed' : '') + (actions[control] ? ' is-mapped' : '')}
+                  aria-label={item.label + ': ' + summary(item)}
+                  aria-pressed={selected === control}
+                  onClick={() => setSelected(control)}
+                >
+                  <span className="control-glyph" aria-hidden="true">{controlGlyph(control)}</span>
+                  <span className="binding-copy"><strong>{item.label}</strong><small>{summary(item)}</small></span>
+                </SelectableCard>;
+              })}
+            </div>
+          </div>
+        ))}
+      </div>
+    </Card>
   </div>;
 }

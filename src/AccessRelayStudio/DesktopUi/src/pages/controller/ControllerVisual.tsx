@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
+import type { ReactNode } from 'react';
 import { isDesignPreview } from '../../api';
 import { currentCustomTheme, currentTheme, themeChanged } from '../../theme';
-import { Card, Icon, Select, SelectOption } from '../../ui';
+import { Button, Card, Select, SelectOption } from '../../ui';
 
 const lower = (value: string) => value ? value[0].toLowerCase() + value.slice(1) : '';
 const upper = (value: string) => value ? value[0].toUpperCase() + value.slice(1) : '';
@@ -18,20 +19,40 @@ const suggestedModel = (state: any, status: any) => {
   return device ? 'xbox-one' : 'elite-series-2';
 };
 
-export function ControllerVisual({ state, status, selected, onSelect }: {
+const scene = 'https://scene.accessrelay.test';
+const bothSidesWidth = 900;
+type View = 'front' | 'rear' | 'both';
+const sideOf = (control: string): View => /^(small|large)/.test(control) ? 'rear' : 'front';
+
+export function ControllerVisual({ state, status, selected, actions, onSelect, tools }: {
   state: any; status: any; selected: string; onSelect: (value: string) => void;
+  /** What each remapped control does. Its label on the controller shows this. */
+  actions: Record<string, string>;
+  tools?: ReactNode;
 }) {
   const iframe = useRef<HTMLIFrameElement>(null);
+  const stage = useRef<HTMLDivElement>(null);
   const [model, setModel] = useState(() => suggestedModel(state, status));
   const [ready, setReady] = useState(false);
+  const [wide, setWide] = useState(false);
+  const [chosen, setChosen] = useState<View | null>(null);
   const initialTheme = useRef(currentTheme());
+  const view = chosen === 'both' && !wide ? sideOf(selected) : chosen ?? (wide ? 'both' : sideOf(selected));
+  const send = (payload: object) => iframe.current?.contentWindow?.postMessage({ channel: 'accessrelay-controller', payload }, scene);
+
+  // A side picked by hand gives way when the selected control is on the other one.
+  useEffect(() => { setChosen(current => current === null || current === 'both' ? current : sideOf(selected)); }, [selected]);
+
+  useEffect(() => {
+    if (!stage.current || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(([entry]) => setWide(entry.contentRect.width >= bothSidesWidth));
+    observer.observe(stage.current);
+    return () => observer.disconnect();
+  }, []);
 
   useEffect(() => {
     if (!ready) return;
-    const syncTheme = () => iframe.current?.contentWindow?.postMessage(
-      { channel: 'accessrelay-controller', payload: { type: 'theme', theme: currentTheme(), colors: currentCustomTheme()?.colors ?? {} } },
-      'https://scene.accessrelay.test',
-    );
+    const syncTheme = () => send({ type: 'theme', theme: currentTheme(), colors: currentCustomTheme()?.colors ?? {} });
     syncTheme();
     window.addEventListener(themeChanged, syncTheme);
     return () => window.removeEventListener(themeChanged, syncTheme);
@@ -40,10 +61,9 @@ export function ControllerVisual({ state, status, selected, onSelect }: {
   const deviceId = status.selectedDeviceId || state.selectedDeviceId;
   useEffect(() => { setReady(false); setModel(suggestedModel(state, status)); }, [deviceId]);
 
-  const bindings = state.activeProfile?.bindings || [];
   useEffect(() => {
     const message = (event: MessageEvent) => {
-      if (event.origin !== 'https://scene.accessrelay.test' || event.source !== iframe.current?.contentWindow || event.data?.channel !== 'accessrelay-controller') return;
+      if (event.origin !== scene || event.source !== iframe.current?.contentWindow || event.data?.channel !== 'accessrelay-controller') return;
       if (event.data.payload?.type === 'ready') setReady(true);
       if (event.data.payload?.type === 'select') onSelect(lower(event.data.payload.control || ''));
     };
@@ -51,53 +71,50 @@ export function ControllerVisual({ state, status, selected, onSelect }: {
     return () => window.removeEventListener('message', message);
   }, [onSelect]);
 
+  useEffect(() => { if (ready) send({ type: 'layout', layout: view }); }, [ready, view]);
+
+  const labels = JSON.stringify(Object.fromEntries(Object.entries(actions).map(([control, text]) => [upper(control), text])));
+  useEffect(() => { if (ready) send({ type: 'bindings', bindings: JSON.parse(labels) }); }, [ready, labels]);
+
   useEffect(() => {
     if (!ready) return;
     let assigned = 0;
-    for (const binding of bindings) {
-      if (binding.enabled && binding.script !== 'passthrough') {
-        assigned |= Number(state.controls?.find((item: any) => item.id === binding.control)?.mask || 0);
-      }
+    for (const control of Object.keys(actions)) {
+      assigned |= Number(state.controls?.find((item: any) => item.id === control)?.mask || 0);
     }
-    iframe.current?.contentWindow?.postMessage({
-      channel: 'accessrelay-controller',
-      payload: {
-        type: 'state',
-        ...(status.input || {}),
-        controls: Number(status.visibleControls || status.input?.buttons || 0),
-        selected: upper(selected),
-        assigned,
-        connected: !!status.connected,
-      },
-    }, 'https://scene.accessrelay.test');
-  }, [ready, status, selected, state.controls, bindings]);
+    send({
+      type: 'state',
+      ...(status.input || {}),
+      controls: Number(status.visibleControls || status.input?.buttons || 0),
+      selected: upper(selected),
+      assigned,
+      connected: !!status.connected,
+    });
+  }, [ready, status, selected, state.controls, labels]);
 
-  return <Card
-    className="controller-visual"
-    title="A closer look"
-    description="Select a control to change its mapping."
-    actions={<Select className="model-select" aria-label="Controller model" value={model} onValueChange={selectionValue => { setReady(false); setModel(selectionValue); }}>
-      <SelectOption value="elite-series-2">Elite Series 2</SelectOption>
-      <SelectOption value="xbox-one">Xbox One</SelectOption>
-      <SelectOption value="dualsense">DualSense</SelectOption>
-      <SelectOption value="dualshock-4">DualShock 4</SelectOption>
-      <SelectOption value="switch-pro">Switch Pro</SelectOption>
-    </Select>}
-  >
-    {!isDesignPreview ? (
-      <>
-        <iframe
-          ref={iframe}
-          className="controller-scene"
-          key={model}
-          src={'https://scene.accessrelay.test/Viewer/index.html?model=' + model + '&theme=' + initialTheme.current}
-          title="Interactive 3D controller. Select a control to edit its mapping."
-          onLoad={() => setReady(true)}
-        />
-        <p className="subtle visual-hint"><Icon name="info" size={15} />Drag to turn the controller. Select any control to edit it.</p>
-      </>
-    ) : (
-      <>
+  return <Card className="controller-visual">
+    <div className="controller-toolbar">
+      {!isDesignPreview && <>
+        <div className="view-switch" role="group" aria-label="Side of the controller">
+          <Button aria-pressed={view === 'front'} onClick={() => setChosen('front')}>Front</Button>
+          <Button aria-pressed={view === 'rear'} onClick={() => setChosen('rear')}>Back</Button>
+          {wide && <Button aria-pressed={view === 'both'} onClick={() => setChosen('both')}>Both</Button>}
+        </div>
+        <Button variant="ghost" title="Drag the controller to turn it" onClick={() => send({ type: 'reset' })}>Reset view</Button>
+      </>}
+      <div className="controller-tools">
+        {tools}
+        <Select className="model-select" aria-label="Controller model" value={model} onValueChange={selectionValue => { setReady(false); setModel(selectionValue); }}>
+          <SelectOption value="elite-series-2">Elite Series 2</SelectOption>
+          <SelectOption value="xbox-one">Xbox One</SelectOption>
+          <SelectOption value="dualsense">DualSense</SelectOption>
+          <SelectOption value="dualshock-4">DualShock 4</SelectOption>
+          <SelectOption value="switch-pro">Switch Pro</SelectOption>
+        </Select>
+      </div>
+    </div>
+    <div ref={stage}>
+      {isDesignPreview ? (
         <div className="controller-design-preview">
           <svg viewBox="0 0 600 310" role="img" aria-label="Controller design illustration">
             <defs>
@@ -132,8 +149,16 @@ export function ControllerVisual({ state, status, selected, onSelect }: {
           </svg>
           <span className="subtle">Interactive 3D is available in the installed app.</span>
         </div>
-        <p className="subtle visual-hint"><Icon name="info" size={15} />Select any control below to edit its mapping.</p>
-      </>
-    )}
+      ) : (
+        <iframe
+          ref={iframe}
+          className="controller-scene"
+          key={model}
+          src={scene + '/Viewer/index.html?model=' + model + '&theme=' + initialTheme.current}
+          title="Interactive 3D controller. Select a control to change what it does. Drag to turn it."
+          onLoad={() => setReady(true)}
+        />
+      )}
+    </div>
   </Card>;
 }

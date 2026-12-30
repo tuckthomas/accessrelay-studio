@@ -20,13 +20,15 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 const emit = (message: any) => act(() => { harness.listeners.forEach(listener => listener(message)); });
-const draftScriptId = '58d3c7df-c893-4af2-a412-bdd1ddcc49d1';
-async function openMappingDraft() {
-  state.controller.activeProfile.luaScripts = [{ id: draftScriptId, name: 'Recorded action', source: 'wait(80)' }];
+async function changeStickyControls() {
+  fireEvent.click(screen.getByRole('button', { name: 'Controls' }));
+  fireEvent.click(await screen.findByRole('tab', { name: 'Accessibility' }));
+  fireEvent.click(screen.getByLabelText('A button'));
+}
+async function openStickyDraft() {
   render(<App />);
   await screen.findByRole('heading', { name: 'Dashboard' });
-  fireEvent.click(screen.getByRole('button', { name: 'Controls' }));
-  selectValue(await screen.findByLabelText('What should it do?'), 'lua:' + draftScriptId);
+  await changeStickyControls();
 }
 describe('opening workspaces on demand', () => {
   it('opens Library with the first-frame preload and requests only the unfinished PC list', async () => {
@@ -224,13 +226,13 @@ describe('optional startup measurements', () => {
   });
 });
 describe('workspace draft and capture visibility', () => {
-  it('keeps an unsaved mapping through status updates and a cancelled navigation', async () => {
-    await openMappingDraft();
+  it('keeps unsaved controller changes through status updates and a cancelled navigation', async () => {
+    await openStickyDraft();
     emit({ type: 'status', status: { controller: { ...state.controller.status, meanPollMs: 4.2 } } });
     fireEvent.click(screen.getByRole('button', { name: 'Voice' }));
     expect(screen.getByRole('dialog', { name: 'Discard unsaved changes?' })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Keep editing' }));
-    expect((screen.getByLabelText('What should it do?') as HTMLButtonElement).value).toBe('lua:' + draftScriptId);
+    expect((screen.getByLabelText('A button') as HTMLInputElement).checked).toBe(true);
     expect(harness.command).toHaveBeenCalledWith('app.draftState', { dirty: true });
   });
   it('selects CPU color conversion for Direct Xbox in Settings', async () => {
@@ -243,18 +245,18 @@ describe('workspace draft and capture visibility', () => {
     await waitFor(() => expect(harness.command).toHaveBeenCalledWith('app.xboxColorConversionSet', { forceCpu: true }));
   });
   it('changes pages only after the user explicitly discards a draft', async () => {
-    await openMappingDraft();
+    await openStickyDraft();
     fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
     fireEvent.click(screen.getByRole('button', { name: 'Discard changes' }));
     expect(await screen.findByRole('heading', { name: 'Settings' })).toBeTruthy();
     await waitFor(() => expect(harness.command).toHaveBeenCalledWith('app.draftState', { dirty: false }));
   });
   it('handles a native Close request without discarding edits until requested', async () => {
-    await openMappingDraft();
+    await openStickyDraft();
     emit({ type: 'closeRequested' });
     expect(screen.getByRole('dialog', { name: 'Close Studio and discard unsaved work?' })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Keep editing' }));
-    expect((screen.getByLabelText('What should it do?') as HTMLButtonElement).value).toBe('lua:' + draftScriptId);
+    expect((screen.getByLabelText('A button') as HTMLInputElement).checked).toBe(true);
     expect(harness.command.mock.calls.some(([method]) => method === 'app.close')).toBe(false);
     let acknowledgeClose!: (value: null) => void;
     const closeAcknowledgement = new Promise<null>(resolve => { acknowledgeClose = resolve; });
@@ -533,12 +535,10 @@ describe('dynamic sidebar workspace plugins', () => {
       uiModule: 'https://invalid.test/plugins/index.js',
       sidebarPage: { id: 'sample-dev', label: 'Development', icon: 'code', order: 80 },
     }];
-    state.controller.activeProfile.luaScripts = [{ id: draftScriptId, name: 'Recorded action', source: 'wait(80)' }];
     render(<App />);
     const devNav = await screen.findByRole('button', { name: 'Development' });
     expect(devNav).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Controls' }));
-    selectValue(await screen.findByLabelText('What should it do?'), 'lua:' + draftScriptId);
+    await changeStickyControls();
     fireEvent.click(devNav);
     expect(screen.getByRole('dialog', { name: 'Discard unsaved changes?' })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Discard changes' }));

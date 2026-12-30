@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { GamePacks } from '../GamePacks';
 import {
-  ActionMenu, ActionMenuItem, Button, Checkbox, ConfirmDialog, DiscardDialog, Field, Icon, Input, Modal,
+  ActionMenu, ActionMenuItem, Button, ConfirmDialog, DiscardDialog, Field, Icon, Input, Modal,
   Notice, ProfilePicker, SectionHeader, Select, SelectOption, StatusText, Tabs, Toggle,
   hasUnsavedChanges, useUnsavedChanges, type PageProps,
 } from '../ui';
@@ -29,6 +29,15 @@ export function ControllerPage({ state, status, command }: PageProps) {
   const devices = live.devices || state.devices || [];
   const connectingOutput = !live.outputActive && (!!live.isStarting || busy === 'scriptsSet');
   const profileLocked = !!busy || !!live.training || !!live.recording?.isRecording;
+
+  const stopReason = live.outputStatus && !/\boff\.?$/i.test(live.outputStatus) ? live.outputStatus : '';
+  const deviceStatus: { text: string; tone: 'muted' | 'success' | 'warning' } =
+    !(live.selectedDeviceId || state.selectedDeviceId) ? { text: 'Choose the controller you play with.', tone: 'muted' }
+      : !live.connected ? { text: 'Controller disconnected', tone: 'warning' }
+        : live.outputActive ? { text: live.outputStatus || 'Running', tone: 'success' }
+          : connectingOutput ? { text: 'Starting…', tone: 'muted' }
+            : stopReason ? { text: stopReason, tone: 'warning' }
+              : { text: 'Connected, not started', tone: 'muted' };
 
   const act = async (action: string, args?: any) => {
     setBusy(action); setError('');
@@ -80,45 +89,40 @@ export function ControllerPage({ state, status, command }: PageProps) {
     <div className="controller-topline">
       <div className="controller-device">
         <span className="device-icon"><Icon name="gamepad" size={24} /></span>
-        <Select value={live.selectedDeviceId ?? state.selectedDeviceId ?? ''} disabled={!!live.coPilot?.enabled} aria-label="Input controller" onValueChange={selectionValue => perform('deviceSelect', { id: selectionValue })}>
-          <SelectOption value="">Choose a controller</SelectOption>
-          {live.coPilot?.enabled && !devices.some((device: any) => device.id === live.selectedDeviceId) && (
-            <SelectOption value={live.selectedDeviceId}>Primary controller unavailable</SelectOption>
-          )}
-          {devices.map((device: any) => <SelectOption key={device.id} value={device.id}>{device.name}</SelectOption>)}
-        </Select>
-        <Button variant="ghost" className="icon-button" busy={busy === 'deviceRefresh'} title="Refresh controllers" aria-label="Refresh controllers" onClick={() => perform('deviceRefresh')}>
-          <Icon name="refresh" size={18} />
+        <div className="controller-device-copy">
+          <div className="controller-device-row">
+            <Select value={live.selectedDeviceId ?? state.selectedDeviceId ?? ''} disabled={!!live.coPilot?.enabled} aria-label="Input controller" onValueChange={selectionValue => perform('deviceSelect', { id: selectionValue })}>
+              <SelectOption value="">Choose a controller</SelectOption>
+              {live.coPilot?.enabled && !devices.some((device: any) => device.id === live.selectedDeviceId) && (
+                <SelectOption value={live.selectedDeviceId}>Primary controller unavailable</SelectOption>
+              )}
+              {devices.map((device: any) => <SelectOption key={device.id} value={device.id}>{device.name}</SelectOption>)}
+            </Select>
+            <Button variant="ghost" className="icon-button" busy={busy === 'deviceRefresh'} title="Refresh controllers" aria-label="Refresh controllers" onClick={() => perform('deviceRefresh')}>
+              <Icon name="refresh" size={18} />
+            </Button>
+          </div>
+          <StatusText tone={deviceStatus.tone} live>{deviceStatus.text}</StatusText>
+        </div>
+      </div>
+      <div className="controller-power">
+        {live.outputActive && (
+          <Toggle
+            label="Run scripts"
+            checked={!!live.scriptsEnabled}
+            disabled={!!busy || !live.connected || !!live.training || !!live.recording?.isRecording}
+            onChange={enabled => perform('scriptsSet', { enabled })}
+          />
+        )}
+        <Button
+          active={!!live.outputActive}
+          aria-pressed={undefined}
+          disabled={!live.outputActive && !connectingOutput && (!!busy || !live.connected || !!live.training || !!live.recording?.isRecording)}
+          onClick={() => live.outputActive || connectingOutput ? perform('outputStop') : perform('scriptsSet', { enabled: true })}
+        >
+          <Icon name="power" size={17} />{live.outputActive ? 'Stop controller' : connectingOutput ? 'Cancel connection' : 'Start controller'}
         </Button>
       </div>
-      {!live.connected && (live.selectedDeviceId || state.selectedDeviceId) && <StatusText tone="warning" live>Controller disconnected</StatusText>}
-      <label className="check-row">
-        <Checkbox checked={!!state.autoConnect} disabled={busy === 'autoConnectSet'}
-          onChange={event => perform('autoConnectSet', { enabled: event.target.checked })} />
-        Start automatically when connected
-      </label>
-      <label className="check-row" title={state.canHideController ? undefined : 'Requires the HidHide driver'}>
-        <Checkbox checked={!!state.hideController} disabled={busy === 'hideControllerSet' || (!state.canHideController && !state.hideController)}
-          onChange={event => perform('hideControllerSet', { enabled: event.target.checked })} />
-        Hide it from other apps while started
-      </label>
-      <div className="split-divider" />
-      {live.outputActive && (
-        <Toggle
-          label="Run scripts"
-          checked={!!live.scriptsEnabled}
-          disabled={!!busy || !live.connected || !!live.training || !!live.recording?.isRecording}
-          onChange={enabled => perform('scriptsSet', { enabled })}
-        />
-      )}
-      <Button
-        active={!!live.outputActive}
-        aria-pressed={undefined}
-        disabled={!live.outputActive && !connectingOutput && (!!busy || !live.connected || !!live.training || !!live.recording?.isRecording)}
-        onClick={() => live.outputActive || connectingOutput ? perform('outputStop') : perform('scriptsSet', { enabled: true })}
-      >
-        <Icon name="power" size={17} />{live.outputActive ? 'Stop controller' : connectingOutput ? 'Cancel connection' : 'Start controller'}
-      </Button>
     </div>
 
     {!state.directXbox && !state.driverAvailable && <Notice tone="warning" title="One-time device setup">Open Settings to install the virtual device driver before connecting output.</Notice>}
@@ -130,10 +134,10 @@ export function ControllerPage({ state, status, command }: PageProps) {
       onChange={next => { if (next !== tab) transition(() => setTab(next)); }}
       ariaLabel="Controls workspace"
       items={[
-        { id: 'mapping', label: 'Button mapping' },
+        { id: 'mapping', label: 'Button Mapping' },
         { id: 'lua', label: 'Scripts', count: profile.luaScripts?.length || 0 },
         { id: 'packs', label: 'Add-ons' },
-        { id: 'input', label: 'Input & response' },
+        { id: 'input', label: 'Device & Input' },
         { id: 'accessibility', label: 'Accessibility' },
       ]}
     />
@@ -141,7 +145,7 @@ export function ControllerPage({ state, status, command }: PageProps) {
     {tab === 'packs' && <GamePacks state={state} status={live} command={command} />}
     {tab === 'mapping' && <MappingEditor state={state} status={live} command={command} openScript={id => transition(() => { setEditScriptId(id); setTab('lua'); })} />}
     {tab === 'lua' && <LuaEditor state={state} status={live} command={command} initialId={editScriptId} />}
-    {tab === 'input' && <InputResponse state={state} status={live} command={command} />}
+    {tab === 'input' && <InputResponse state={state} status={live} command={command} perform={perform} busyAction={busy} />}
     {tab === 'accessibility' && <AccessibilityTab state={state} status={live} command={command} />}
 
     <Modal

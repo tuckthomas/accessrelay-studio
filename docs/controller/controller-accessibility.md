@@ -2,7 +2,7 @@
 
 ## Start automatically
 
-On the **Controller** page, select **Start automatically when connected** to skip
+In **Controls → Device & Input**, turn on **Start automatically when connected** to skip
 **Start controller**. It turns on controller output and mapped scripts when Studio
 opens with a controller connected and when a controller connects later. It is off by
 default and applies to every controller profile.

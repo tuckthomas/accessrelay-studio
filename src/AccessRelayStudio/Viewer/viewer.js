@@ -16,10 +16,8 @@ const controls = Object.freeze({
 const controlNames = Object.keys(controls);
 // The rear camera shows the controller's right paddles on the left of the screen.
 const paddleCallouts = [
-  ["left", 0.40, "SmallRight", "Small Right Paddle", "P2"],
-  ["right", 0.40, "SmallLeft", "Small Left Paddle", "P1"],
-  ["left", 0.65, "LargeRight", "Large Right Paddle", "P4"],
-  ["right", 0.65, "LargeLeft", "Large Left Paddle", "P3"]
+  ["left", 0.52, "SmallRight"], ["right", 0.52, "SmallLeft"],
+  ["left", 0.72, "LargeRight"], ["right", 0.72, "LargeLeft"]
 ];
 const optionalPaddles = new Set(paddleCallouts.map(([, , id]) => id));
 const stickAxes = Object.freeze({
@@ -35,33 +33,27 @@ const models = Object.freeze({
 const requestedModel = new URLSearchParams(location.search).get("model");
 const modelKey = Object.hasOwn(models, requestedModel) ? requestedModel : "xbox-one";
 const modelInfo = models[modelKey];
-const frontLabels = modelInfo.playStation ? {
-  A: "Cross", B: "Circle", X: "Square", Y: "Triangle", View: modelInfo.view, Menu: "Options",
-  LeftTrigger: "Left Trigger (L2)", RightTrigger: "Right Trigger (R2)",
-  LeftBumper: "Left Bumper (L1)", RightBumper: "Right Bumper (R1)"
-} : modelInfo.nintendo ? {
-  A: "B Button", B: "A Button", X: "Y Button", Y: "X Button", View: "Minus (−)", Menu: "Plus (+)",
-  LeftTrigger: "Left Trigger (ZL)", RightTrigger: "Right Trigger (ZR)",
-  LeftBumper: "Left Bumper (L)", RightBumper: "Right Bumper (R)"
-} : {};
-const controlLabels = {
+const labels = {
   DPadUp: "D-pad up", DPadDown: "D-pad down", DPadLeft: "D-pad left", DPadRight: "D-pad right",
-  Menu: "Menu button", View: "View button", LeftStick: "Left stick (L3)", RightStick: "Right stick (R3)",
+  Menu: "Menu", View: "View", LeftStick: "Left stick click", RightStick: "Right stick click",
   LeftBumper: "Left bumper", RightBumper: "Right bumper", A: "A button", B: "B button",
   X: "X button", Y: "Y button", LeftTrigger: "Left trigger", RightTrigger: "Right trigger",
-  SmallLeft: "Small left paddle (P1)", SmallRight: "Small right paddle (P2)",
-  LargeLeft: "Large left paddle (P3)", LargeRight: "Large right paddle (P4)",
-  ...frontLabels
+  SmallLeft: "Small left paddle", SmallRight: "Small right paddle",
+  LargeLeft: "Large left paddle", LargeRight: "Large right paddle",
+  ...(modelInfo.playStation ? {
+    A: "Cross", B: "Circle", X: "Square", Y: "Triangle", View: modelInfo.view, Menu: "Options",
+    LeftTrigger: "L2", RightTrigger: "R2", LeftBumper: "L1", RightBumper: "R1",
+    LeftStick: "L3", RightStick: "R3"
+  } : modelInfo.nintendo ? {
+    A: "B button", B: "A button", X: "Y button", Y: "X button", View: "Minus (−)", Menu: "Plus (+)",
+    LeftTrigger: "ZL", RightTrigger: "ZR", LeftBumper: "L", RightBumper: "R"
+  } : {})
 };
 
 const stage = document.querySelector(".stage");
 const canvas = document.querySelector(".scene");
 const message = document.querySelector(".message");
-const resetButton = document.querySelector(".reset-view");
-const viewerHint = document.querySelector(".viewer-hint");
-const layoutButtons = [...document.querySelectorAll("[data-layout]")];
 document.title = modelInfo.name;
-document.querySelector(".viewer-name").textContent = modelInfo.name;
 stage.setAttribute("aria-label", `Interactive ${modelInfo.name}`);
 const embeddedDesktop = window.parent !== window && location.origin === "https://scene.accessrelay.test";
 const listeners = new AbortController();
@@ -146,27 +138,18 @@ const front = view("front", 0);
 const rear = view("rear", Math.PI);
 const views = [front, rear];
 
-function addCallout(view, side, row, id, title, subtitle = "") {
-  title = frontLabels[id] ?? title;
+function addCallout(view, side, row, id) {
   const button = document.createElement("button");
   button.type = "button";
   button.className = "callout";
   button.dataset.control = id;
   button.style.top = `${row * 100}%`;
-  button.setAttribute("aria-label", controlLabels[id]);
   button.setAttribute("aria-pressed", "false");
-  if (/^[ABXY] Button$/.test(title)) {
-    const letter = document.createElement("b");
-    letter.textContent = title[0];
-    button.append(letter, title.slice(1));
-  } else {
-    button.textContent = title;
-  }
-  if (subtitle) {
-    const detail = document.createElement("small");
-    detail.textContent = subtitle;
-    button.append(detail);
-  }
+  const name = document.createElement("span");
+  name.textContent = labels[id];
+  const action = document.createElement("strong");
+  action.hidden = true;
+  button.append(name, action);
   button.addEventListener("click", () => select(id));
   button.addEventListener("pointerenter", () => highlight(id));
   button.addEventListener("pointerleave", () => highlight(""));
@@ -179,25 +162,15 @@ function addCallout(view, side, row, id, title, subtitle = "") {
   endpoint.dataset.control = id;
   endpoint.setAttribute("r", "3.3");
   view.pane.querySelector(".leaders").append(leader, endpoint);
-  view.callouts.push({ id, side, button, leader, endpoint });
+  view.callouts.push({ id, side, button, action, leader, endpoint });
 }
 
-addCallout(front, "left", 0.08, "LeftTrigger", "Left Trigger (LT)");
-addCallout(front, "left", 0.19, "LeftBumper", "Left Bumper (LB)");
-addCallout(front, "left", 0.36, "LeftStick", "Left Stick (LS)", "Click: L3");
-addCallout(front, "left", 0.52, "View", "View Button");
-addCallout(front, "left", 0.66, "DPadUp", "D-pad ↑");
-addCallout(front, "left", 0.76, "DPadLeft", "D-pad ←");
-addCallout(front, "left", 0.86, "DPadRight", "D-pad →");
-addCallout(front, "left", 0.96, "DPadDown", "D-pad ↓");
-addCallout(front, "right", 0.08, "RightTrigger", "Right Trigger (RT)");
-addCallout(front, "right", 0.19, "RightBumper", "Right Bumper (RB)");
-addCallout(front, "right", 0.30, "Y", "Y Button");
-addCallout(front, "right", 0.41, "X", "X Button");
-addCallout(front, "right", 0.52, "B", "B Button");
-addCallout(front, "right", 0.63, "A", "A Button");
-addCallout(front, "right", 0.75, "Menu", "Menu Button");
-addCallout(front, "right", 0.89, "RightStick", "Right Stick (RS)", "Click: R3");
+const frontCallouts = {
+  left: ["LeftTrigger", "LeftBumper", "LeftStick", "View", "DPadUp", "DPadLeft", "DPadRight", "DPadDown"],
+  right: ["RightTrigger", "RightBumper", "Y", "X", "B", "A", "Menu", "RightStick"]
+};
+for (const [side, ids] of Object.entries(frontCallouts))
+  ids.forEach((id, index) => addCallout(front, side, (index + 0.5) / ids.length, id));
 
 function select(id) {
   if (!parts.has(id))
@@ -230,6 +203,12 @@ function onHostMessage(data) {
     document.documentElement.dataset.theme = data.theme;
     applyThemeColors(data.colors);
     syncTheme();
+  } else if (data.type === "layout" && ["both", "front", "rear"].includes(data.layout)) {
+    if (stage.dataset.layout !== data.layout) setLayout(data.layout);
+    return;
+  } else if (data.type === "reset") {
+    resetViews();
+    return;
   } else if (data.type === "bindings" && data.bindings && typeof data.bindings === "object") {
     bindings = Object.fromEntries(controlNames
       .filter(id => typeof data.bindings[id] === "string")
@@ -245,7 +224,6 @@ function onHostMessage(data) {
     if (Object.keys(next).every(key => input[key] === next[key]))
       return;
     Object.assign(input, next);
-    viewerHint.title = input.connected ? "Live controller input connected" : "Live controller input disconnected";
   } else {
     return;
   }
@@ -264,20 +242,26 @@ function isActive(id) {
 }
 
 function updateCallouts() {
+  let resized = false;
   for (const { callouts } of views) {
-    for (const { id, button, leader, endpoint } of callouts) {
-      const pressed = isActive(id);
-      const assigned = (input.assigned & controls[id]) !== 0;
-      const description = bindings[id] ? `${controlLabels[id]} · ${bindings[id]}` : controlLabels[id];
-      button.title = description;
-      button.setAttribute("aria-pressed", String(input.selected === id));
-      button.classList.toggle("active", pressed);
+    for (const { id, button, action, leader, endpoint } of callouts) {
+      const states = {
+        active: isActive(id), assigned: (input.assigned & controls[id]) !== 0, selected: input.selected === id
+      };
+      const text = bindings[id] ?? "";
+      if (action.textContent !== text) {
+        action.textContent = text;
+        action.hidden = !text;
+        resized = true;
+      }
+      button.title = text ? `${labels[id]}: ${text}` : labels[id];
+      button.setAttribute("aria-pressed", String(states.selected));
       button.classList.toggle("preview", drag?.control === id);
-      leader.classList.toggle("active", pressed);
-      endpoint.classList.toggle("active", pressed);
-      endpoint.classList.toggle("assigned", assigned);
+      for (const [name, on] of Object.entries(states))
+        for (const element of [button, leader, endpoint]) element.classList.toggle(name, on);
     }
   }
+  if (resized) viewportSizes();
 }
 
 function cloneMaterials(node) {
@@ -375,10 +359,10 @@ function viewportSizes() {
 }
 
 function fitCamera(view) {
-  const { camera, rect, yaw, pitch, zoom, name } = view;
+  const { camera, rect, yaw, pitch, zoom } = view;
   const aspect = rect.w / rect.h;
-  const single = stage.dataset.layout !== "both";
-  const widthFraction = rect.w < 480 ? 0.69 : name === "rear" && !single ? 0.63 : 0.69;
+  // Leave room for the labels on both sides.
+  const widthFraction = rect.w < 640 ? 0.56 : 0.62;
   const heightFraction = 0.95;
   const minimumHeight = (modelSize.y + modelSize.z * Math.abs(Math.sin(pitch))) / heightFraction;
   const width = Math.max(modelSize.x / widthFraction, minimumHeight * aspect) / zoom;
@@ -648,15 +632,10 @@ function setLayout(layout) {
   stage.dataset.layout = layout;
   front.pane.hidden = layout === "rear";
   rear.pane.hidden = layout === "front";
-  for (const button of layoutButtons)
-    button.setAttribute("aria-pressed", String(button.dataset.layout === layout));
   viewportSizes();
 }
 
-for (const button of layoutButtons)
-  button.addEventListener("click", () => setLayout(button.dataset.layout));
-
-resetButton.addEventListener("click", () => {
+function resetViews() {
   releaseDrag();
   front.yaw = 0;
   rear.yaw = Math.PI;
@@ -665,7 +644,7 @@ resetButton.addEventListener("click", () => {
     view.zoom = 1;
   }
   invalidate();
-});
+}
 
 window.addEventListener("blur", releaseDrag, { signal: listeners.signal });
 document.addEventListener("visibilitychange", () => {
@@ -728,8 +707,8 @@ try {
   initializeParts();
   scene.add(model);
   message.hidden = true;
-  resetButton.disabled = false;
-  setLayout("front");
+  // The page may have chosen a side while the model was loading.
+  setLayout(stage.dataset.layout ?? "front");
   updateCallouts();
   resizeObserver = new ResizeObserver(viewportSizes);
   resizeObserver.observe(stage);

@@ -10,7 +10,7 @@ import {
   Download, Eye, FileCode2, FilePlus2, FolderOpen, Gamepad2, Gauge, Headphones,
   Info, LayoutDashboard, LibraryBig, List, LoaderCircle, Mic, Monitor, MonitorPlay, Moon, MoreHorizontal, Palette, Pencil, Plus,
   Power, Puzzle, Radio, RefreshCw, Save, Search, Settings2, ShieldCheck, SlidersHorizontal, Square,
-  Sun, Trash2, Upload, Volume2, VolumeX, Waves, X, Zap, ShoppingBag
+  Sun, Trash2, Undo2, Upload, Volume2, VolumeX, Waves, X, Zap, ShoppingBag
 } from 'lucide-react';
 
 export interface PageProps { state: any; status: any; command: (action: string, args?: any, files?: File[]) => Promise<any> }
@@ -62,7 +62,7 @@ const icons: Record<string, any> = {
   more: MoreHorizontal, eye: Eye, code: FileCode2, filePlus: FilePlus2, folder: FolderOpen,
   gamepad: Gamepad2, gauge: Gauge, headphones: Headphones, info: Info, dashboard: LayoutDashboard,
   library: LibraryBig, list: List, loader: LoaderCircle, mic: Mic, monitor: Monitor, player: MonitorPlay, moon: Moon, palette: Palette, sun: Sun, pencil: Pencil, plus: Plus,
-  power: Power, plugins: Puzzle, radio: Radio, refresh: RefreshCw, save: Save, search: Search, settings: Settings2,
+  undo: Undo2, power: Power, plugins: Puzzle, radio: Radio, refresh: RefreshCw, save: Save, search: Search, settings: Settings2,
   shield: ShieldCheck, sliders: SlidersHorizontal, stop: Square, trash: Trash2, user: CircleUserRound, upload: Upload,
   volume: Volume2, muted: VolumeX, waves: Waves, x: X, zap: Zap, store: ShoppingBag
 };

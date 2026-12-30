@@ -1,11 +1,13 @@
-import { selectValue } from '../select-test-helper';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ControllerPage } from './ControllerPage';
 import { previewState } from '../api';
 afterEach(cleanup);
 const scriptId='3570fa0f-f77f-4a50-9309-2fc6a239fce2';
 const setup = () => { const state=structuredClone(previewState.controller); state.activeProfile.luaScripts=[{id:scriptId,name:'Test input',source:'wait(80)'}] as any; return state; };
+
+const actions=()=>within(screen.getByRole('group',{name:'What should it do?'}));
+const action=(name:RegExp)=>actions().getByRole('button',{name});
 
 describe('controller workflows', () => {
   it('has one Scripts page, opens mapped Lua directly and has no sequence editors or built-in choices', async () => {
@@ -27,9 +29,9 @@ describe('controller workflows', () => {
     const state={...setup(),builtInScripts:[{id:reviewId,name:'Re-examine last shot'}]}, command=vi.fn().mockResolvedValue(null);
     const { rerender }=render(<ControllerPage state={state} status={state.status} command={command}/>);
     fireEvent.click(screen.getByRole('button',{name:/^Large left paddle:/}));
-    await selectValue(screen.getByLabelText('What should it do?'),'lua:'+reviewId);
+    expect(screen.getByText('Built into Studio')).toBeTruthy();
+    fireEvent.click(action(/^Re-examine last shot/));
     expect(screen.queryByRole('button',{name:'Edit script'})).toBeNull();
-    fireEvent.click(screen.getByRole('button',{name:'Save mapping'}));
     await waitFor(()=>expect(command).toHaveBeenCalledWith('bindingSave',expect.objectContaining({control:'largeLeft',script:'lua',luaScriptId:reviewId})));
     // Once the profile has it, it is listed with the player's own scripts only.
     const saved=structuredClone(state); saved.activeProfile.luaScripts.push({id:reviewId,name:'Re-examine last shot'} as any);
@@ -77,7 +79,7 @@ describe('controller workflows', () => {
     await waitFor(() => expect(command).toHaveBeenCalledWith('smoothingSave', { settings: { leftTimeConstantMs: 25, rightTimeConstantMs: 0 } }));
     await screen.findByText('Stick smoothing saved.');
     expect((screen.getByLabelText('B button') as HTMLInputElement).checked).toBe(true);
-    fireEvent.click(screen.getByRole('tab', { name: 'Button mapping' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Button Mapping' }));
     expect(screen.getByRole('dialog', { name: 'Discard unsaved changes?' })).toBeTruthy();
   });
   it('keeps sticky edits through status updates and guards navigation until saved or discarded', async () => {
@@ -87,13 +89,13 @@ describe('controller workflows', () => {
     fireEvent.click(screen.getByLabelText('A button'));
     rerender(<ControllerPage state={structuredClone(state)} status={{ ...state.status, meanPollMs: 4 }} command={command} />);
     expect((screen.getByLabelText('A button') as HTMLInputElement).checked).toBe(true);
-    fireEvent.click(screen.getByRole('tab', { name: 'Button mapping' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Button Mapping' }));
     expect(screen.getByRole('dialog', { name: 'Discard unsaved changes?' })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Keep editing' }));
     fireEvent.click(screen.getByRole('button', { name: 'Save sticky controls' }));
     await waitFor(() => expect(command).toHaveBeenCalledWith('stickySave', { controls: ['a'] }));
     await screen.findByText('Sticky controls saved. Release the controls before pressing to latch.');
-    fireEvent.click(screen.getByRole('tab', { name: 'Button mapping' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Button Mapping' }));
     expect(screen.queryByRole('dialog')).toBeNull();
   });
   it('preserves a rejected sticky draft and prevents changes while recording', async () => {
@@ -109,23 +111,10 @@ describe('controller workflows', () => {
     expect((screen.getByRole('button', { name: 'Save sticky controls' }) as HTMLButtonElement).disabled).toBe(true);
   });
 
-  it('protects unsaved mapping text while selecting another control or controller tab', () => {
-    const state = setup(), command = vi.fn();
-    render(<ControllerPage state={state} status={state.status} command={command} />);
-    selectValue(screen.getByLabelText('What should it do?'), 'lua:' + scriptId);
-    fireEvent.click(screen.getByRole('tab', { name: /^Scripts/ }));
-    fireEvent.click(screen.getByRole('button', { name: 'Keep editing' }));
-    expect((screen.getByLabelText('What should it do?') as HTMLSelectElement).value).toBe('lua:' + scriptId);
-    fireEvent.click(screen.getByRole('button', { name: 'A button: Normal input' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Keep editing' }));
-    expect(screen.getByRole('heading', { name: 'Large right paddle' })).toBeTruthy();
-    expect((screen.getByLabelText('What should it do?') as HTMLSelectElement).value).toBe('lua:' + scriptId);
-    expect(command).not.toHaveBeenCalled();
-  });
   it('never starts output or sequences while opening or changing workspaces', () => {
     const state = setup(), command = vi.fn().mockResolvedValue(null);
     render(<ControllerPage state={state} status={state.status} command={command} />);
-    fireEvent.click(screen.getByRole('tab', { name: 'Input & response' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Device & Input' }));
     expect(command).not.toHaveBeenCalled();
     expect((screen.getByRole('button', { name: 'Start controller' }) as HTMLButtonElement).disabled).toBe(true);
   });
@@ -147,6 +136,7 @@ describe('controller workflows', () => {
   it('remembers automatic start without starting the controller now, and explains a failed automatic start', async () => {
     const state = setup(), command = vi.fn().mockResolvedValue(null), label = 'Start automatically when connected';
     const { rerender } = render(<ControllerPage state={state} status={{ ...state.status, connected: true }} command={command} />);
+    fireEvent.click(screen.getByRole('tab', { name: 'Device & Input' }));
     expect((screen.getByLabelText(label) as HTMLInputElement).checked).toBe(false);
     fireEvent.click(screen.getByLabelText(label));
     await waitFor(() => expect(command.mock.calls).toEqual([['autoConnectSet', { enabled: true }]]));
@@ -160,35 +150,100 @@ describe('controller workflows', () => {
   it('offers to hide the original controller only when HidHide is installed, and explains a failure', async () => {
     const state = setup(), command = vi.fn().mockResolvedValue(null), label = 'Hide it from other apps while started';
     const { rerender } = render(<ControllerPage state={state} status={state.status} command={command} />);
+    fireEvent.click(screen.getByRole('tab', { name: 'Device & Input' }));
     expect((screen.getByLabelText(label) as HTMLInputElement).disabled).toBe(true);
     rerender(<ControllerPage state={{ ...state, canHideController: true }} status={{ ...state.status, hideControllerError: 'HidHide is in use.' }} command={command} />);
     fireEvent.click(screen.getByLabelText(label));
     await waitFor(() => expect(command.mock.calls).toEqual([['hideControllerSet', { enabled: true }]]));
     expect(screen.getByText('HidHide is in use.')).toBeTruthy();
   });
-  it('saves the selected mapping using the native command shape', async () => {
+  it('saves a mapping with one click, shows it at once and undoes it', async () => {
     const state = setup(), command = vi.fn().mockResolvedValue(null);
     render(<ControllerPage state={state} status={{ ...state.status, connected: true }} command={command} />);
-    selectValue(screen.getByLabelText('What should it do?'), 'lua:' + scriptId);
-    fireEvent.click(screen.getByRole('button', { name: 'Save mapping' }));
+    expect(action(/^Normal input/).getAttribute('aria-pressed')).toBe('true');
+    fireEvent.click(action(/^Test input/));
+    expect(action(/^Test input/).getAttribute('aria-pressed')).toBe('true');
+    expect(screen.getByRole('button', { name: 'Large right paddle: Test input' })).toBeTruthy();
     await waitFor(() => expect(command).toHaveBeenCalledWith('bindingSave', expect.objectContaining({ control: 'largeRight', script: 'lua', luaScriptId: scriptId, enabled: true })));
-    expect(await screen.findByText('Mapping saved.')).toBeTruthy();
+    fireEvent.click(await screen.findByRole('button', { name: 'Undo' }));
+    await waitFor(() => expect(command).toHaveBeenLastCalledWith('bindingSave', expect.objectContaining({ control: 'largeRight', script: 'passthrough' })));
+    expect(await screen.findByText('Undone.')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull();
+    expect(action(/^Normal input/).getAttribute('aria-pressed')).toBe('true');
+    // The chosen action is already saved, so clicking it again changes nothing.
+    fireEvent.click(action(/^Normal input/));
+    expect(command).toHaveBeenCalledTimes(2);
   });
-  it('keeps an unsaved mapping through background status updates and preserves it after a native error', async () => {
+  it('sends quick changes in order and keeps the last one while Studio catches up', async () => {
+    const state = setup(), done: (() => void)[] = [];
+    const command = vi.fn(() => new Promise<null>(resolve => { done.push(() => resolve(null)); }));
+    const view = render(<ControllerPage state={state} status={state.status} command={command} />);
+    fireEvent.click(action(/^Test input/));
+    fireEvent.click(screen.getByLabelText('Use this mapping'));
+    await waitFor(() => expect(command).toHaveBeenCalledTimes(1));
+    const first = structuredClone(state);
+    Object.assign(first.activeProfile.bindings.find((item: any) => item.control === 'largeRight') as any, { script: 'lua', luaScriptId: scriptId });
+    view.rerender(<ControllerPage state={first} status={state.status} command={command} />);
+    expect((screen.getByLabelText('Use this mapping') as HTMLInputElement).checked).toBe(false);
+    await act(async () => { done[0](); });
+    expect(command).toHaveBeenLastCalledWith('bindingSave', expect.objectContaining({ control: 'largeRight', luaScriptId: scriptId, enabled: false }));
+    await act(async () => { done[1](); });
+  });
+  it('puts the old mapping back and explains when Studio rejects a change', async () => {
     const state = setup(), command = vi.fn().mockRejectedValue(new Error('Finish training first'));
-    const view = render(<ControllerPage state={state} status={{ ...state.status, connected: true }} command={command} />);
-    selectValue(screen.getByLabelText('What should it do?'), 'lua:' + scriptId);
-    view.rerender(<ControllerPage state={structuredClone(state)} status={{ ...state.status, connected: true, meanPollMs: 4.1 }} command={command} />);
-    expect((screen.getByLabelText('What should it do?') as HTMLSelectElement).value).toBe('lua:' + scriptId);
-    fireEvent.click(screen.getByRole('button', { name: 'Save mapping' }));
+    render(<ControllerPage state={state} status={{ ...state.status, connected: true }} command={command} />);
+    fireEvent.click(action(/^Test input/));
     expect(await screen.findByText('Finish training first')).toBeTruthy();
-    expect((screen.getByLabelText('What should it do?') as HTMLSelectElement).value).toBe('lua:' + scriptId);
-    expect(screen.getByText('Unsaved changes')).toBeTruthy();
+    expect(action(/^Normal input/).getAttribute('aria-pressed')).toBe('true');
+    expect(screen.getByRole('button', { name: 'Large right paddle: Normal input' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull();
   });
-
-
-
-
+  it('selects a control by pressing it only when asked and only while Studio is in front', () => {
+    const state = setup(), focus = vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+    const controls = [{ id: 'a', mask: 4096 }, { id: 'smallLeft', mask: 0x40000 }] as any;
+    const page = (visibleControls: number) => <ControllerPage state={{ ...state, controls }} status={{ ...state.status, connected: true, visibleControls }} command={vi.fn()} />;
+    const view = render(page(0)), heading = (name: string) => screen.queryByRole('heading', { name });
+    view.rerender(page(4096));
+    expect(heading('Large right paddle')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Select by pressing' }));
+    expect(heading('Large right paddle')).toBeTruthy();
+    view.rerender(page(4096 | 0x40000));
+    expect(heading('Small left paddle')).toBeTruthy();
+    focus.mockReturnValue(false);
+    view.rerender(page(0)); view.rerender(page(4096));
+    expect(heading('Small left paddle')).toBeTruthy();
+    focus.mockRestore();
+  });
+  it('keeps showing an assigned add-on action that is no longer available', () => {
+    const state = setup();
+    Object.assign(state.activeProfile.bindings.find((item: any) => item.control === 'largeRight') as any, { script: 'pluginAction', pluginId: 'gone', pluginActionId: 'old-action' });
+    render(<ControllerPage state={state} status={state.status} command={vi.fn()} />);
+    expect(action(/^old-action/).getAttribute('aria-pressed')).toBe('true');
+    expect(screen.getByText(/This action is not available/)).toBeTruthy();
+  });
+  it('offers a search once there are many actions', () => {
+    const state = setup();
+    state.activeProfile.luaScripts = Array.from({ length: 12 }, (_, index) => ({ id: 'script-' + index, name: 'Script ' + String.fromCharCode(65 + index), source: 'wait(1)' })) as any;
+    render(<ControllerPage state={state} status={state.status} command={vi.fn()} />);
+    fireEvent.change(screen.getByLabelText('Search actions'), { target: { value: 'script c' } });
+    expect(actions().getAllByRole('button').map(item => item.textContent)).toEqual(['Script C']);
+    fireEvent.change(screen.getByLabelText('Search actions'), { target: { value: 'nothing like this' } });
+    expect(screen.getByText('No actions match your search.')).toBeTruthy();
+  });
+  it('locks mappings while a training clip is recorded', () => {
+    const state = setup();
+    render(<ControllerPage state={state} status={{ ...state.status, training: true }} command={vi.fn()} />);
+    expect((action(/^Test input/) as HTMLButtonElement).disabled).toBe(true);
+  });
+  it('saves stick deadzones from the sliders', async () => {
+    const state = setup(), command = vi.fn().mockResolvedValue(null);
+    render(<ControllerPage state={{ ...state, deadzone: { leftPercent: 5, rightPercent: 5 } }} status={state.status} command={command} />);
+    fireEvent.click(screen.getByRole('tab', { name: 'Device & Input' }));
+    fireEvent.change(screen.getByLabelText('Left stick deadzone'), { target: { value: '8.5' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save deadzones' }));
+    await waitFor(() => expect(command).toHaveBeenCalledWith('deadzoneSave', { leftPercent: 8.5, rightPercent: 5 }));
+    expect(await screen.findByText('Stick deadzones saved.')).toBeTruthy();
+  });
   it('assigns a plugin vision trigger and plugin Lua script from their plugin group', async () => {
     const quickId = '7a4e1c01-27aa-4c0b-8b1d-000000000001';
     const state = {
@@ -201,16 +256,15 @@ describe('controller workflows', () => {
     const command = vi.fn().mockResolvedValue(null);
     render(<ControllerPage state={state} status={state.status} command={command} />);
     fireEvent.click(screen.getByRole('button', { name: /^A button:/ }));
-    await selectValue(screen.getByLabelText('What should it do?'), 'plugin:sample-vision-addon:assisted-shot');
+    expect(screen.getByRole('group', { name: 'Sample Vision' })).toBeTruthy();
+    fireEvent.click(action(/^Assisted Shot/));
     expect(screen.queryByRole('button', { name: 'Edit script' })).toBeNull();
     expect(screen.queryByLabelText('Replace the physical press')).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Save mapping' }));
     await waitFor(() => expect(command).toHaveBeenCalledWith('bindingSave', expect.objectContaining({
       control: 'a', script: 'pluginAction', pluginId: 'sample-vision-addon', pluginActionId: 'assisted-shot', enabled: true,
     })));
-    await selectValue(screen.getByLabelText('What should it do?'), 'lua:' + quickId);
+    fireEvent.click(action(/^Quick Action/));
     expect(screen.queryByRole('button', { name: 'Edit script' })).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Save mapping' }));
     await waitFor(() => expect(command).toHaveBeenCalledWith('bindingSave', expect.objectContaining({
       control: 'a', script: 'lua', luaScriptId: quickId, enabled: true,
     })));
