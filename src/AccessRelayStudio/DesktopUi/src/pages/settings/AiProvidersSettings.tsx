@@ -3,7 +3,7 @@ import {
   Badge, Button, Card, ConfirmDialog, Field, Icon, Input, Notice, Select, SelectOption, StatusText,
 } from '../../ui';
 
-type ProviderKind = 'localGguf' | 'openAiCompatible' | 'openAi' | 'anthropic' | 'gemini';
+type ProviderKind = 'localGguf' | 'openAiCompatible' | 'openAi' | 'anthropic' | 'gemini' | 'plugin';
 type ProviderStatus = {
   id: string;
   name: string;
@@ -45,6 +45,7 @@ const kindLabels: Record<ProviderKind, string> = {
   openAi: 'OpenAI',
   anthropic: 'Anthropic',
   gemini: 'Google Gemini',
+  plugin: 'Marketplace add-on provider',
 };
 
 const defaultUrls: Record<ProviderKind, string> = {
@@ -53,6 +54,7 @@ const defaultUrls: Record<ProviderKind, string> = {
   openAi: 'https://api.openai.com/v1',
   anthropic: 'https://api.anthropic.com',
   gemini: 'https://generativelanguage.googleapis.com',
+  plugin: '',
 };
 
 const formatSize = (bytes: number) => bytes >= 2 ** 30 ? (bytes / 2 ** 30).toFixed(1).replace('.0', '') + ' GB' : Math.round(bytes / 2 ** 20) + ' MB';
@@ -257,14 +259,17 @@ export function AiProvidersSettings({
               {provider.isActive ? <Badge tone="success">Active</Badge>
                 : <Button disabled={!!busy} busy={busy === `active:${provider.id}`} onClick={() => void setActive(provider.id)}>Use provider</Button>}
               <Button disabled={!!busy} busy={busy === `test:${provider.id}`} onClick={() => void testConnection(provider.id)}>Test connection</Button>
-              <Button disabled={!!busy} onClick={() => startEdit(provider)}>Configure</Button>
-              {state.providers.length > 1 && <Button variant="danger" disabled={!!busy} onClick={() => setRemovingId(provider.id)}>Remove</Button>}
+              {provider.kind !== 'plugin' && <Button disabled={!!busy} onClick={() => startEdit(provider)}>Configure</Button>}
+              {provider.kind !== 'plugin' && state.providers.length > 1 && <Button variant="danger" disabled={!!busy} onClick={() => setRemovingId(provider.id)}>Remove</Button>}
             </div>}>
             <div className="stack">
               <StatusText tone={provider.available ? 'success' : 'muted'}>
                 {provider.statusMessage || (provider.available ? 'Ready' : 'Not configured')}
               </StatusText>
-              {provider.kind !== 'localGguf' && <p className="subtle">
+              {provider.kind === 'plugin' && <p className="subtle">
+                {provider.model ? `Model: ${provider.model} · ` : ''}Managed by its Marketplace add-on. Open Development to sign in or manage its session.
+              </p>}
+              {provider.kind !== 'localGguf' && provider.kind !== 'plugin' && <p className="subtle">
                 {provider.baseUrl}{provider.model ? ` · Model: ${provider.model}` : ''}
                 {provider.hasApiKey ? ` · API key saved (${provider.apiKeyHint})` : provider.kind !== 'openAiCompatible' ? ' · No API key saved' : ''}
               </p>}
@@ -290,7 +295,7 @@ export function AiProvidersSettings({
             setDraftBaseUrl(defaultUrls[next]);
             if (editingId === '__new__') setDraftName(kindLabels[next]);
           }}>
-            {Object.entries(kindLabels).map(([id, label]) => <SelectOption key={id} value={id}>{label}</SelectOption>)}
+            {Object.entries(kindLabels).filter(([id]) => id !== 'plugin').map(([id, label]) => <SelectOption key={id} value={id}>{label}</SelectOption>)}
           </Select>
         </Field>
         {editingId === '__new__' && <Field label="Provider ID" hint="Lowercase letters, numbers, dashes, underscores, or dots.">

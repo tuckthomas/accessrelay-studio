@@ -88,7 +88,7 @@ export function MarketplacePage({
   initialCategory?: 'all' | 'theme' | 'voice-models' | 'speech-models' | 'transcription-models' | 'llm-models';
   modelCommand?: (action: string, args?: any) => Promise<any>;
   openVoice?: () => void;
-  workspaceDescriptors?: { id: string; packageId: string; name: string; version: string; sidebarPage: { id: string; label: string; icon: string } }[];
+  workspaceDescriptors?: { id: string; packageId: string; name: string; version: string; coverUrl?: string | null; sidebarPage: { id: string; label: string; icon: string } }[];
   openWorkspace?: (sidebarPageId: string) => void;
 }) {
   const [catalog, setCatalog] = useState(state);
@@ -249,6 +249,23 @@ export function MarketplacePage({
     return [...seen.entries()].map(([id, label]) => ({ id, label }));
   })();
 
+  const beginInstall = (entry: Entry) => {
+    const missing = resolveMissingPrerequisites(entry, allEntries);
+    if (missing.length) setPendingInstall({ entry, missing });
+    else void run('install', selection(entry));
+  };
+  const updateButton = (entry: Entry, primary: boolean) => (
+    <Button
+      variant={primary ? 'primary' : 'secondary'}
+      disabled={!!busy}
+      busy={busy === entry.id}
+      aria-label={`Update ${entry.name}`}
+      onClick={() => beginInstall(entry)}
+    >
+      <Icon name="download" size={17} />Update
+    </Button>
+  );
+
   function resolvePluginId(groupEntries: Entry[], gameId: string): string | undefined {
     const installedEntryPlugin = groupEntries.find(e => e.installed && e.trainingPluginId)?.trainingPluginId;
     if (installedEntryPlugin) return installedEntryPlugin;
@@ -364,11 +381,6 @@ export function MarketplacePage({
                 const names = entry.prerequisites.map(reqId => allEntries.find(item => item.id === reqId)?.name ?? reqId);
                 return 'Requires: ' + names.join(', ');
               };
-              const beginInstall = (entry: Entry) => {
-                const missing = resolveMissingPrerequisites(entry, allEntries);
-                if (missing.length) setPendingInstall({ entry, missing });
-                else void run('install', selection(entry));
-              };
               const item = (entry: Entry) => {
                 const requires = prerequisiteNote(entry);
                 return {
@@ -384,14 +396,14 @@ export function MarketplacePage({
                   aria-label={`Open ${title}`}
                   onClick={() => void launchGame(group.gameId, interactivePluginId!, meta.title)}>
                   <Icon name="play" size={17} />Open</Button>}
-                {single && !primaryEntry.installed && install(primaryEntry)}
+                {single && (!primaryEntry.installed ? install(primaryEntry) : primaryEntry.updateAvailable && updateButton(primaryEntry, !canOpen))}
               </>;
               return <MarketplaceCard key={group.gameId} title={title} badge={badge(group.entries)}
                 cover={<GameCover title={title} imageUrl={coverUrl} />}
-                actions={canOpen || (single && !primaryEntry.installed) ? actions : undefined}>
+                actions={canOpen || (single && (!primaryEntry.installed || Boolean(primaryEntry.updateAvailable))) ? actions : undefined}>
                 {group.entries.map(entry => <MarketplaceDetails key={entry.id + entry.version} {...item(entry)}
                   title={!single || !title.includes(entry.name) ? entry.name : undefined}
-                  actions={!single && !entry.installed ? install(entry) : undefined} />)}
+                  actions={!single && (!entry.installed ? install(entry) : entry.updateAvailable ? updateButton(entry, false) : undefined)} />)}
               </MarketplaceCard>;
             })}
             </div>
@@ -404,22 +416,27 @@ export function MarketplacePage({
             <div className="marketplace-grid">
               {generalEntries.map(entry => {
                 const workspace = entry.installed ? workspaceDescriptors.find(w => w.packageId === entry.id || w.id === entry.id) : undefined;
+                const coverUrl = entry.coverUrl || workspace?.coverUrl || null;
+                const canOpen = Boolean(workspace && openWorkspace);
+                const canUpdate = Boolean(entry.installed && entry.updateAvailable);
                 const reqText = entry.prerequisites?.length
                   ? ' Requires: ' + entry.prerequisites.map(reqId => allEntries.find(item => item.id === reqId)?.name ?? reqId).join(', ') + '.'
                   : '';
                 return <MarketplaceCard key={entry.id + entry.version} title={entry.name} badge={badge([entry])}
+                  cover={coverUrl ? <img src={coverUrl} alt="" loading="lazy" /> : undefined}
                   icon={entry.kind === 'script' ? 'code' : entry.kind === 'training-plugin' ? 'book' : entry.kind === 'plugin' && entry.nativeCode ? 'plugins' : 'gamepad'}
                   description={entry.description + reqText} meta={[entry.author, version(entry)].filter(Boolean).join(' · ')}
                   source={{ open: () => openSource(entry) }}
-                  actions={workspace && openWorkspace
-                    ? <Button variant="primary" aria-label={`Open ${workspace.sidebarPage.label}`} onClick={() => openWorkspace(workspace.sidebarPage.id)}>
-                      <Icon name={workspace.sidebarPage.icon || 'code'} size={17} />Open</Button>
+                  actions={canOpen || canUpdate
+                    ? <>
+                      {canOpen && workspace && openWorkspace && (
+                        <Button variant="primary" aria-label={`Open ${workspace.sidebarPage.label}`} onClick={() => openWorkspace(workspace.sidebarPage.id)}>
+                          <Icon name={workspace.sidebarPage.icon || 'code'} size={17} />Open</Button>
+                      )}
+                      {canUpdate && updateButton(entry, !canOpen)}
+                    </>
                     : !entry.installed && <Button variant="primary" disabled={!!busy} busy={busy === entry.id}
-                      onClick={() => {
-                        const missing = resolveMissingPrerequisites(entry, allEntries);
-                        if (missing.length) setPendingInstall({ entry, missing });
-                        else void run('install', selection(entry));
-                      }}><Icon name="download" size={17} />Install</Button>} />;
+                      onClick={() => beginInstall(entry)}><Icon name="download" size={17} />Install</Button>} />;
               })}
             </div>
           </section>
@@ -435,7 +452,8 @@ export function MarketplacePage({
                   cover={entry.coverUrl ? <img src={entry.coverUrl} alt="" /> : theme && <ThemePicture colors={theme.colors} base={theme.base} />}
                   description={entry.description} meta={[entry.author, version(entry)].filter(Boolean).join(' · ')}
                   source={{ open: () => openSource(entry) }}
-                  actions={entry.installed ? theme && <UseThemeButton theme={theme} />
+                  actions={entry.installed
+                    ? <>{theme && <UseThemeButton theme={theme} />}{entry.updateAvailable && updateButton(entry, !theme)}</>
                     : <Button variant="primary" disabled={!!busy} busy={busy === entry.id}
                       onClick={() => void run('install', selection(entry))}><Icon name="download" size={17} />Install</Button>} />;
               })}

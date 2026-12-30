@@ -20,15 +20,22 @@ internal sealed class InstalledGamePlugins(
     // Entry points that already passed Verify. Loading the same assembly again would keep a second copy.
     private readonly Dictionary<string, object> _factories = new(StringComparer.Ordinal);
     private sealed record LoadedSource(GamePackDefinition Pack, IAudioSourcePlugin Source);
+    private sealed record LoadedAiProvider(GamePackDefinition Pack, IAiProviderPlugin Provider);
     private readonly Dictionary<string, LoadedSource> _loadedSources = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, LoadedAiProvider> _loadedAiProviders = new(StringComparer.Ordinal);
     private LoadedSource[] _activeSources = [];
     private LoadedWorkspace[] _activeWorkspaces = [];
+    private LoadedAiProvider[] _activeAiProviders = [];
     /// <summary>Installed add-ons that supply audio. They belong to no game.</summary>
     internal IReadOnlyList<IAudioSourcePlugin> AudioSources => _activeSources.Select(item => item.Source).ToArray();
     /// <summary>Installed non-game add-ons that contribute a sidebar workspace page.</summary>
     internal IReadOnlyList<IWorkspacePlugin> WorkspacePlugins => _activeWorkspaces.Select(item => item.Plugin).ToArray();
+    /// <summary>Installed non-game add-ons that register an AI provider.</summary>
+    internal IReadOnlyList<IAiProviderPlugin> AiProviders => _activeAiProviders.Select(item => item.Provider).ToArray();
     internal IWorkspacePlugin? FindWorkspacePlugin(string id) =>
         _activeWorkspaces.FirstOrDefault(item => item.Plugin.Id == id || item.Pack.Manifest.Runtime?.SidebarPage?.Id == id)?.Plugin;
+    internal IAiProviderPlugin? FindAiProvider(string id) =>
+        _activeAiProviders.FirstOrDefault(item => item.Provider.Id == id)?.Provider;
     internal void DisposeWorkspaces()
     {
         foreach (var item in _loadedWorkspaces.Values)
@@ -38,6 +45,13 @@ internal sealed class InstalledGamePlugins(
         }
         _loadedWorkspaces.Clear();
         _activeWorkspaces = [];
+        foreach (var item in _loadedAiProviders.Values)
+        {
+            try { item.Provider.Dispose(); }
+            catch (Exception) { }
+        }
+        _loadedAiProviders.Clear();
+        _activeAiProviders = [];
     }
     private Loaded[] _active = [];
     // Different add-ons for a game usually have different adapter IDs. Use
@@ -107,6 +121,8 @@ internal sealed class InstalledGamePlugins(
     private static GamePackAsset? FindCover(GamePackDefinition pack) => pack.Manifest.GameId.Length != 0 ? null : pack.Manifest.Assets.FirstOrDefault(a =>
         a.Kind == GamePackAssetKind.Data && a.Path is "data/cover.jpg" or "data/cover.jpeg" or "data/cover.png" or "data/cover.webp");
     private IEnumerable<GamePackDefinition> UiPacks => _active.Select(item => item.Pack).Concat(_activeWorkspaces.Select(item => item.Pack));
+    private IEnumerable<GamePackDefinition> CoverPacks =>
+        UiPacks.Concat(_activeSources.Select(item => item.Pack)).Concat(_activeAiProviders.Select(item => item.Pack));
     internal (byte[] Bytes, string ContentType)? ReadCover(Uri uri)
     {
         if (uri.Scheme != "https" || uri.Host != "plugins.accessrelay.test" || !uri.IsDefaultPort || uri.Query.Length != 0 || uri.Fragment.Length != 0) return null;
@@ -119,13 +135,13 @@ internal sealed class InstalledGamePlugins(
     }
     internal (byte[] Bytes, string ContentType)? ReadCoverByPackage(string id, string version)
     {
-        var pack = UiPacks.FirstOrDefault(entry => entry.Manifest.Id == id && entry.Manifest.Version == version);
+        var pack = CoverPacks.FirstOrDefault(entry => entry.Manifest.Id == id && entry.Manifest.Version == version);
         if (pack is null) return null;
         var asset = FindCover(pack);
         return asset is null ? null : (ReadChecked(pack, asset), ContentTypeForImage(asset.Path));
     }
     internal bool HasCover(string id, string version) =>
-        UiPacks.Any(entry => entry.Manifest.Id == id && entry.Manifest.Version == version && FindCover(entry) is not null);
+        CoverPacks.Any(entry => entry.Manifest.Id == id && entry.Manifest.Version == version && FindCover(entry) is not null);
     internal static string ContentTypeForImage(string path) => Path.GetExtension(path).ToLowerInvariant() switch
     {
         ".png" => "image/png",
@@ -141,7 +157,7 @@ internal sealed class InstalledGamePlugins(
     {
         HasInventory = true;
         using var timing = BenchmarkTrace.Measure("plugins.activate");
-        var errors = inventory.Errors.ToList(); var active = new List<Loaded>(); var sources = new List<LoadedSource>(); var workspaces = new List<LoadedWorkspace>();
+        var errors = inventory.Errors.ToList(); var active = new List<Loaded>(); var sources = new List<LoadedSource>(); var workspaces = new List<LoadedWorkspace>(); var aiProviders = new List<LoadedAiProvider>();
         foreach (var group in inventory.Packs.Where(pack => Supports(pack.Manifest)).GroupBy(pack => (pack.Manifest.GameId, pack.Manifest.GameId.Length == 0 ? pack.Manifest.Id : "")))
         {
             // New implementations supersede older enabling manifests without deleting user data.
@@ -150,7 +166,15 @@ internal sealed class InstalledGamePlugins(
             {
                 if (pack.Manifest.GameId.Length == 0)
                 {
-                    if (pack.Manifest.Runtime?.SidebarPage is not null)
+                    if (pack.Manifest.Runtime?.AiProvider == true)
+                    {
+                        if (!_loadedAiProviders.TryGetValue(pack.ManifestSha256, out var aiProvider))
+                        {
+                            aiProvider = new(pack, CreateAiProvider(pack)); _loadedAiProviders.Add(pack.ManifestSha256, aiProvider);
+                        }
+                        aiProviders.Add(aiProvider);
+                    }
+                    else if (pack.Manifest.Runtime?.SidebarPage is not null)
                     {
                         if (!_loadedWorkspaces.TryGetValue(pack.ManifestSha256, out var workspace))
                         {
@@ -179,7 +203,7 @@ internal sealed class InstalledGamePlugins(
         foreach (var previous in _active)
             if (!active.Contains(previous)) previous.History?.SetActive(false);
         foreach (var current in active) current.History?.SetActive(true);
-        _active = active.ToArray(); _activeSources = sources.ToArray(); _activeWorkspaces = workspaces.ToArray(); Errors = errors.ToArray();
+        _active = active.ToArray(); _activeSources = sources.ToArray(); _activeWorkspaces = workspaces.ToArray(); _activeAiProviders = aiProviders.ToArray(); Errors = errors.ToArray();
         // Read checked launch metadata once per inventory, never on player refresh.
         Player = new(_active.Select(item => new PlayerPlugin(item.Vision, item.Pack.Manifest.XboxTitleId,
             TitleIds(item.Pack))).ToArray());
@@ -247,6 +271,28 @@ internal sealed class InstalledGamePlugins(
         return plugin;
     }
 
+    private IAiProviderPlugin CreateAiProvider(GamePackDefinition pack)
+    {
+        string id = pack.Manifest.Id;
+        var factory = Factory<IAiProviderPluginFactory>(pack);
+        string dataRoot = dataDirectory("") ?? Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AccessRelayStudio");
+        // Keep Plugins\<id> identical to workspace add-ons so existing sign-ins and venvs carry over seamlessly.
+        string data = dataDirectory(Path.Combine("Plugins", id)) ?? Path.Combine(dataRoot, "Plugins", id);
+        var context = new GamePluginContext(pack.DirectoryPath, data)
+        {
+            DataDirectory = data,
+            AppDirectory = AppContext.BaseDirectory,
+            Notifications = Channel(id, pack, hasPage: false),
+            PublishEvent = evt => onWorkspaceEvent?.Invoke(id, evt),
+            GetStudioInfo = () => BuildStudioInfo(dataRoot)
+        };
+        var provider = factory.Create(context);
+        if (provider.Id != id) throw new InvalidDataException("The loaded implementation does not match its package declaration.");
+        _factories[pack.ManifestSha256] = factory;
+        return provider;
+    }
+
     private StudioWorkspaceInfo BuildStudioInfo(string dataRoot)
     {
         var installed = _active.Select(item => new StudioInstalledPluginInfo(
@@ -259,6 +305,12 @@ internal sealed class InstalledGamePlugins(
             item.Pack.Manifest.Runtime?.AuditEntry,
             item.Pack.Manifest.Runtime?.ExperimentsEntry))
             .Concat(_activeWorkspaces.Select(item => new StudioInstalledPluginInfo(
+                item.Pack.Manifest.Id,
+                item.Pack.Manifest.Name,
+                item.Pack.Manifest.Version,
+                item.Pack.DirectoryPath,
+                null, null, null, null)))
+            .Concat(_activeAiProviders.Select(item => new StudioInstalledPluginInfo(
                 item.Pack.Manifest.Id,
                 item.Pack.Manifest.Name,
                 item.Pack.Manifest.Version,

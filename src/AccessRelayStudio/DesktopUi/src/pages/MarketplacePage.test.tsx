@@ -273,3 +273,50 @@ it('keeps separate titles and one game filter for offline add-ons sharing a game
     expect(screen.queryByRole('heading', { name: plugin.name })).toBeNull();
   }
 });
+
+it('renders cover images and per-card Update buttons on general add-ons (with and without Open)', async () => {
+  const h = (ch: string) => ch.repeat(64);
+  const ytCover = 'https://media.accessrelay.test/marketplace/cover/' + h('1');
+  const wsCover = 'https://media.accessrelay.test/marketplace/cover/' + h('2');
+  const command = vi.fn().mockResolvedValue({ loaded: true, entries: [] });
+  const openWorkspace = vi.fn();
+  render(
+    <MarketplacePage
+      state={{
+        loaded: true,
+        entries: [
+          {
+            id: 'youtube-audio', name: 'YouTube links for Voice', description: 'Audio source add-on',
+            author: 'AccessRelay', version: '1.0.2', kind: 'plugin', license: '0BSD', tags: ['voice'],
+            installed: true, installedVersion: '1.0.1', updateAvailable: true,
+            manifestSha256: h('a'), coverUrl: ytCover,
+          },
+          {
+            id: 'development-workshop', name: 'Development Workshop', description: 'Workspace add-on',
+            author: 'AccessRelay', version: '1.0.4', kind: 'plugin', license: '0BSD', tags: ['dev'],
+            installed: true, installedVersion: '1.0.3', updateAvailable: true,
+            manifestSha256: h('b'), coverUrl: wsCover,
+          },
+        ],
+      }}
+      workspaceDescriptors={[{
+        id: 'development-workshop', packageId: 'development-workshop', name: 'Development Workshop',
+        version: '1.0.3', sidebarPage: { id: 'development', label: 'Development', icon: 'code' },
+      }]}
+      command={command}
+      openWorkspace={openWorkspace}
+    />
+  );
+
+  const ytCard = screen.getByRole('heading', { name: 'YouTube links for Voice' }).closest('.marketplace-card')!;
+  const wsCard = screen.getByRole('heading', { name: 'Development Workshop' }).closest('.marketplace-card')!;
+  expect(ytCard.querySelector('img')?.getAttribute('src')).toBe(ytCover);
+  expect(wsCard.querySelector('img')?.getAttribute('src')).toBe(wsCover);
+  expect(within(wsCard).getByRole('button', { name: 'Open Development' })).toBeTruthy();
+  expect(within(wsCard).getByRole('button', { name: 'Update Development Workshop' })).toBeTruthy();
+
+  fireEvent.click(within(ytCard).getByRole('button', { name: 'Update YouTube links for Voice' }));
+  await waitFor(() => expect(command).toHaveBeenCalledWith('install', {
+    id: 'youtube-audio', version: '1.0.2', manifestSha256: h('a'),
+  }));
+});

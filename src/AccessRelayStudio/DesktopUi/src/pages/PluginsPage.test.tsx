@@ -76,3 +76,22 @@ it('labels local and listed add-ons by game and opens each by its own ID', async
     await waitFor(() => expect(open).toHaveBeenCalledWith({ gameId: id, pluginId: id, title: name }));
   }
 });
+
+it('renders cover artwork on installed general add-ons and offline workspaces', () => {
+  const ytCover = 'https://media.accessrelay.test/marketplace/cover/youtube-audio/1.0.2';
+  const wsCover = 'https://plugins.accessrelay.test/plugins/development-workshop/abc/data/cover.webp';
+  render(
+    <PluginsPage
+      marketplace={{ entries: [{ ...pack, id: 'youtube-audio', name: 'YouTube links for Voice', kind: 'plugin', coverUrl: ytCover }] }}
+      workspaceDescriptors={[{
+        id: 'development-workshop', packageId: 'development-workshop', name: 'Development Workshop',
+        version: '1.0.4', coverUrl: wsCover, sidebarPage: { id: 'development', label: 'Development', icon: 'code' },
+      }]}
+      openMarketplace={vi.fn()}
+    />
+  );
+  const ytCard = screen.getByRole('heading', { name: 'YouTube links for Voice' }).closest('.marketplace-card')!;
+  const wsCard = screen.getByRole('heading', { name: 'Development Workshop' }).closest('.marketplace-card')!;
+  expect(ytCard.querySelector('img')?.getAttribute('src')).toBe(ytCover);
+  expect(wsCard.querySelector('img')?.getAttribute('src')).toBe(wsCover);
+});

@@ -906,7 +906,7 @@ public sealed partial class DesktopWindow : Window
         if (_llm is not null) return _llm;
         string prefs = DesktopEnvironment.DataDirectory("Preferences") ?? Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AccessRelayStudio", "Preferences");
-        return _llm = new StudioLlmManager(prefs, VoiceModelOption.Downloads);
+        return _llm = new StudioLlmManager(prefs, VoiceModelOption.Downloads, aiProviders: () => _gamePlugins?.AiProviders ?? []);
     }
 
     // A page names its add-on. Studio supplies the name that the user sees.

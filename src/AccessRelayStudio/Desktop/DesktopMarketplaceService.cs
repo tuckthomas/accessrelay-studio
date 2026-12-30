@@ -43,6 +43,9 @@ internal sealed class DesktopMarketplaceService(IMarketplaceInstallation control
     private static bool IsUpdate(MarketplaceEntry entry, GamePackDefinition? installed) =>
         installed is not null && GamePackVersions.Order.Compare(entry.Version, installed.Manifest.Version) > 0;
 
+    private static bool RequiresGameplayIdle(string gameId, string kind) =>
+        gameId.Length > 0 || kind is "controller-profile" or "script" or "training-plugin";
+
     internal object? UpdateSummary()
     {
         if (_catalog is null) return null;
@@ -160,8 +163,11 @@ internal sealed class DesktopMarketplaceService(IMarketplaceInstallation control
                 var pack = controller.InstalledMarketplacePack(id);
                 if (pack is null || (version.Length > 0 && pack.Manifest.Version != version))
                     throw new InvalidOperationException("The installed add-on changed. Refresh Add-ons and try again.");
-                requirePluginIdle?.Invoke();
-                await controller.UninstallMarketplacePackAsync(pack, visionPlugins, requirePluginIdle, _stop.Token);
+                bool uninstallNeedsIdle = RequiresGameplayIdle(pack.Manifest.GameId,
+                    pack.Manifest.IsTheme ? "theme" : pack.Manifest.GameId.Length > 0 ? "training-plugin" : "plugin");
+                Action? uninstallIdle = uninstallNeedsIdle ? requirePluginIdle : null;
+                uninstallIdle?.Invoke();
+                await controller.UninstallMarketplacePackAsync(pack, visionPlugins, uninstallIdle, _stop.Token);
                 return GetState();
             }
             var client = new MarketplaceClient(_http);
@@ -187,21 +193,26 @@ internal sealed class DesktopMarketplaceService(IMarketplaceInstallation control
                 foreach (var req in missing)
                 {
                     if (controller.InstalledMarketplacePack(req.Id) is null)
-                        await InstallEntryAsync(client, req, _stop.Token);
+                    {
+                        bool reqNeedsIdle = RequiresGameplayIdle(req.GameId, req.Kind);
+                        await InstallEntryAsync(client, req, reqNeedsIdle ? requirePluginIdle : null, _stop.Token);
+                    }
                 }
             }
+            bool needsIdle = RequiresGameplayIdle(entry.GameId, entry.Kind);
+            Action? installIdle = needsIdle ? requirePluginIdle : null;
             var installed = controller.InstalledMarketplacePack(entry.Id);
             if (installed is not null && !IsUpdate(entry, installed)
                 && !controller.HasMarketplacePack(entry.Id, entry.Version, entry.ManifestSha256))
                 throw new InvalidOperationException("A newer or different package is already installed. Refresh Marketplace.");
             if (controller.HasMarketplacePack(entry.Id, entry.Version, entry.ManifestSha256))
             {
-                requirePluginIdle?.Invoke();
-                await controller.RefreshInstalledPacksAsync(visionPlugins, requirePluginIdle, _stop.Token, (entry.Id, entry.Version));
+                installIdle?.Invoke();
+                await controller.RefreshInstalledPacksAsync(visionPlugins, installIdle, _stop.Token, (entry.Id, entry.Version));
                 if (controller.HasMarketplacePack(entry.Id, entry.Version, entry.ManifestSha256))
                     return GetState();
             }
-            await InstallEntryAsync(client, entry, _stop.Token);
+            await InstallEntryAsync(client, entry, installIdle, _stop.Token);
             return GetState();
         }
         finally
@@ -244,9 +255,9 @@ internal sealed class DesktopMarketplaceService(IMarketplaceInstallation control
         }
     }
 
-    private async Task InstallEntryAsync(MarketplaceClient client, MarketplaceEntry entry, CancellationToken cancellation)
+    private async Task InstallEntryAsync(MarketplaceClient client, MarketplaceEntry entry, Action? idleCheck, CancellationToken cancellation)
     {
-        requirePluginIdle?.Invoke();
+        idleCheck?.Invoke();
         // Hidden staging shares the installed library's model store and is never scanned as a package.
         string cache = Path.GetFullPath(visionPlugins.LibraryDirectory);
         string staging = Path.Combine(cache, ".download-" + Guid.NewGuid().ToString("N"));
@@ -254,8 +265,8 @@ internal sealed class DesktopMarketplaceService(IMarketplaceInstallation control
         {
             var path = await client.DownloadPackAsync(entry, staging, cancellation);
             cancellation.ThrowIfCancellationRequested();
-            requirePluginIdle?.Invoke();
-            await controller.ImportMarketplacePackAsync(path, entry, visionPlugins, requirePluginIdle, cancellation);
+            idleCheck?.Invoke();
+            await controller.ImportMarketplacePackAsync(path, entry, visionPlugins, idleCheck, cancellation);
             if (visionPlugins.Errors.Length != 0) throw new InvalidOperationException(string.Join("\n", visionPlugins.Errors));
         }
         finally

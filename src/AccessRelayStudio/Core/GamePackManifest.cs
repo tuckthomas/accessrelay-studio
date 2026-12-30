@@ -10,7 +10,7 @@ public sealed record GamePackAsset(string Path, GamePackAssetKind Kind, long Byt
     public bool Shared { get; init; }
 }
 public sealed record GamePackSidebarPage(string Id, string Label, string Icon, int Order = 100);
-public sealed record GamePackRuntime(string Assembly, string Factory, string UiEntry, string TrainingEntry, string ModelDirectory, int ContractVersion = 1, string AuditEntry = "", string ExperimentsEntry = "", GamePackSidebarPage? SidebarPage = null);
+public sealed record GamePackRuntime(string Assembly, string Factory, string UiEntry, string TrainingEntry, string ModelDirectory, int ContractVersion = 1, string AuditEntry = "", string ExperimentsEntry = "", GamePackSidebarPage? SidebarPage = null, bool AiProvider = false);
 public sealed record GamePackChoice(string Label, double Value);
 public sealed record GamePackTuning(string Id, string Label, GamePackTuningKind Kind, double Minimum,
     double Maximum, double Step, double Default, ImmutableArray<GamePackChoice> Choices);
@@ -54,11 +54,13 @@ public sealed record GamePackReference(string Id, string Version, string Manifes
 }
 public sealed record GamePackManifest
 {
-    internal const int MaximumRuntimeContract = 34;
+    internal const int MaximumRuntimeContract = 35;
     // The first contract with packages that supply audio and belong to no game.
     private const int AudioSourceContract = 21;
     // The first contract with non-game plugins that contribute a sidebar workspace page.
     private const int WorkspacePluginContract = 24;
+    // The first contract with non-game plugins that register an AI provider.
+    private const int AiProviderPluginContract = 35;
     private static readonly HashSet<string> ReservedPages = new(StringComparer.OrdinalIgnoreCase)
     {
         "dashboard", "controller", "scripts", "vision", "training", "voice",
@@ -168,7 +170,19 @@ public sealed record GamePackManifest
             throw new InvalidDataException("The runtime must declare a supported contract, factory and checked implementation resources.");
         if (Runtime is { } service && GameId.Length == 0)
         {
-            if (service.SidebarPage is { } sidebarPage)
+            if (service.AiProvider && service.SidebarPage is not null)
+                throw new InvalidDataException("An AI provider add-on cannot also declare a standalone sidebar page.");
+            if (service.AiProvider)
+            {
+                if (service.ContractVersion < AiProviderPluginContract)
+                    throw new InvalidDataException($"An AI provider add-on requires runtime contract {AiProviderPluginContract} or newer.");
+                if (service is not { UiEntry: "", TrainingEntry: "", AuditEntry: "", ExperimentsEntry: "", ModelDirectory: "" }
+                    || VisionAdapter != "none" || TrainingAdapter != "none"
+                    || Assets.Any(a => a.Kind is not (GamePackAssetKind.Runtime or GamePackAssetKind.Data))
+                    || !Bindings.IsDefaultOrEmpty || !Tuning.IsDefaultOrEmpty || !Presets.IsDefaultOrEmpty)
+                    throw new InvalidDataException("An AI provider add-on can only declare its runtime and data resources.");
+            }
+            else if (service.SidebarPage is { } sidebarPage)
             {
                 if (service.ContractVersion < WorkspacePluginContract)
                     throw new InvalidDataException($"A sidebar-page add-on requires runtime contract {WorkspacePluginContract} or newer.");
@@ -190,7 +204,7 @@ public sealed record GamePackManifest
                 throw new InvalidDataException("An add-on without a game can only declare its runtime and data resources.");
             }
         }
-        if (Runtime is { } game && GameId.Length != 0 && (game.SidebarPage is not null
+        if (Runtime is { } game && GameId.Length != 0 && (game.SidebarPage is not null || game.AiProvider
             || !Assets.Any(a => a.Kind == GamePackAssetKind.Ui && a.Path == game.UiEntry)
             || !Assets.Any(a => a.Kind == GamePackAssetKind.Workflow && a.Path == game.TrainingEntry)
             || new[] { game.AuditEntry, game.ExperimentsEntry }.Any(path => path is null || (path.Length != 0 && !Assets.Any(a => a.Kind == GamePackAssetKind.Workflow && a.Path == path)))

@@ -18,9 +18,14 @@ internal sealed class StudioLlmManager : IStudioLlmService, IDisposable
     private readonly InstalledAudioModels _models;
     private readonly HttpClient _http;
     private readonly LocalLlmRuntime _localRuntime;
+    private readonly Func<IReadOnlyList<IAiProviderPlugin>> _aiProviders;
     private bool _disposed;
 
-    internal StudioLlmManager(string preferencesDirectory, InstalledAudioModels models, HttpClient? http = null)
+    internal StudioLlmManager(
+        string preferencesDirectory,
+        InstalledAudioModels models,
+        HttpClient? http = null,
+        Func<IReadOnlyList<IAiProviderPlugin>>? aiProviders = null)
     {
         _providers = new AiProviderStore(preferencesDirectory);
         _secrets = new SecretStore(preferencesDirectory);
@@ -30,6 +35,13 @@ internal sealed class StudioLlmManager : IStudioLlmService, IDisposable
             Timeout = TimeSpan.FromMinutes(10)
         };
         _localRuntime = new LocalLlmRuntime(models, _http);
+        _aiProviders = aiProviders ?? (() => []);
+    }
+
+    private IAiProviderPlugin? FindPlugin(string? id)
+    {
+        if (string.IsNullOrWhiteSpace(id)) return null;
+        return _aiProviders().FirstOrDefault(p => string.Equals(p.Id, id, StringComparison.Ordinal));
     }
 
     private static PcHardware ReadHardware()
@@ -43,9 +55,15 @@ internal sealed class StudioLlmManager : IStudioLlmService, IDisposable
             File.Exists(Path.Combine(Environment.SystemDirectory, "vulkan-1.dll")));
     }
 
-    public Task<LlmServiceState> GetStateAsync(CancellationToken cancellationToken = default)
+    public async Task<LlmServiceState> GetStateAsync(CancellationToken cancellationToken = default)
     {
         var settings = _providers.Load();
+        var plugins = _aiProviders();
+        string effectiveActiveId = settings.Providers.Any(p => p.Id == settings.ActiveProviderId)
+            || plugins.Any(p => p.Id == settings.ActiveProviderId)
+            ? settings.ActiveProviderId
+            : settings.Providers[0].Id;
+
         var pc = ReadHardware();
         var installed = _models.Read().Where(m => AudioModelCatalog.IsLanguageModel(m.Family)).ToArray();
         var localModels = installed.Select(model =>
@@ -77,10 +95,24 @@ internal sealed class StudioLlmManager : IStudioLlmService, IDisposable
             return new LlmProviderStatus(
                 entry.Id, entry.Name, entry.Kind, entry.BaseUrl, entry.Model, entry.LocalModelId,
                 entry.ContextLength, entry.GpuLayers, entry.IdleUnloadMinutes,
-                hasKey, hint, entry.Id == settings.ActiveProviderId, available, status);
-        }).ToArray();
+                hasKey, hint, entry.Id == effectiveActiveId, available, status);
+        }).ToList();
 
-        var activeProvider = settings.Providers.FirstOrDefault(p => p.Id == settings.ActiveProviderId);
+        foreach (var plugin in plugins)
+        {
+            AiProviderPluginStatus pStatus;
+            try { pStatus = await plugin.GetStatusAsync(cancellationToken).ConfigureAwait(false); }
+            catch (Exception error)
+            {
+                pStatus = new(plugin.DefaultModel, plugin.DefaultContextLength, false, error.Message);
+            }
+            statuses.Add(new LlmProviderStatus(
+                plugin.Id, plugin.Name, AiProviderKind.Plugin, "", pStatus.Model, "",
+                pStatus.ContextLength > 0 ? pStatus.ContextLength : plugin.DefaultContextLength,
+                0, 0, false, "", plugin.Id == effectiveActiveId, pStatus.Available, pStatus.StatusMessage));
+        }
+
+        var activeProvider = settings.Providers.FirstOrDefault(p => p.Id == effectiveActiveId);
         string? vramWarning = null;
         if (activeProvider is { Kind: AiProviderKind.LocalGguf } && installed.Length > 0)
         {
@@ -88,8 +120,8 @@ internal sealed class StudioLlmManager : IStudioLlmService, IDisposable
             vramWarning = _localRuntime.LastVramWarning ?? ModelHardware.CheckAvailableGpuVramWarning(selectedModel.TotalBytes, pc);
         }
 
-        return Task.FromResult(new LlmServiceState(
-            settings.ActiveProviderId,
+        return new LlmServiceState(
+            effectiveActiveId,
             statuses,
             localModels,
             _models.HasLlmEngine,
@@ -97,7 +129,7 @@ internal sealed class StudioLlmManager : IStudioLlmService, IDisposable
             _localRuntime.LoadedModelName,
             _localRuntime.ServerState,
             _localRuntime.LastError,
-            vramWarning));
+            vramWarning);
     }
 
     internal async Task<object?> InvokeAsync(string action, JsonElement args, CancellationToken cancellationToken = default)
@@ -134,8 +166,17 @@ internal sealed class StudioLlmManager : IStudioLlmService, IDisposable
                 return await GetStateAsync(cancellationToken).ConfigureAwait(false);
             }
             case "setActive":
-                _providers.SetActive(args.Text("id"));
+                _providers.SetActive(args.Text("id"), _aiProviders().Select(p => p.Id).ToArray());
                 return await GetStateAsync(cancellationToken).ConfigureAwait(false);
+            case "providerAction":
+            {
+                string pluginId = args.Text("id");
+                string subAction = args.Text("action");
+                var plugin = FindPlugin(pluginId)
+                    ?? throw new InvalidDataException($"AI provider add-on '{pluginId}' is not installed.");
+                JsonElement payload = args.TryGetProperty("payload", out var p) ? p : default;
+                return await plugin.InvokeAsync(subAction, payload, cancellationToken).ConfigureAwait(false);
+            }
             case "setApiKey":
                 _secrets.SetSecret(args.Text("id"), args.Text("apiKey"));
                 return await GetStateAsync(cancellationToken).ConfigureAwait(false);
@@ -207,6 +248,8 @@ internal sealed class StudioLlmManager : IStudioLlmService, IDisposable
         var sw = Stopwatch.StartNew();
         try
         {
+            if (FindPlugin(providerId) is { } plugin)
+                return await plugin.TestConnectionAsync(cancellationToken).ConfigureAwait(false);
             var entry = RequireProvider(providerId);
             var models = await ListModelsAsync(entry.Id, cancellationToken).ConfigureAwait(false);
             sw.Stop();
@@ -224,6 +267,8 @@ internal sealed class StudioLlmManager : IStudioLlmService, IDisposable
 
     public async Task<IReadOnlyList<string>> ListModelsAsync(string providerId, CancellationToken cancellationToken = default)
     {
+        if (FindPlugin(providerId) is { } plugin)
+            return await plugin.ListModelsAsync(cancellationToken).ConfigureAwait(false);
         var entry = RequireProvider(providerId);
         if (entry.Kind == AiProviderKind.LocalGguf)
             return _models.Read().Where(m => AudioModelCatalog.IsLanguageModel(m.Family)).Select(m => m.Id).ToArray();
@@ -281,6 +326,15 @@ internal sealed class StudioLlmManager : IStudioLlmService, IDisposable
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
+        string requestedId = string.IsNullOrWhiteSpace(request.ProviderId)
+            ? _providers.Load().ActiveProviderId
+            : request.ProviderId;
+        if (FindPlugin(requestedId) is { } plugin)
+        {
+            await foreach (var chunk in plugin.StreamChatAsync(request, cancellationToken).ConfigureAwait(false))
+                yield return chunk;
+            yield break;
+        }
         var entry = RequireProvider(request.ProviderId);
         if (entry.Kind == AiProviderKind.LocalGguf)
         {

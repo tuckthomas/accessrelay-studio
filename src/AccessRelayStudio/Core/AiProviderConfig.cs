@@ -10,7 +10,8 @@ public enum AiProviderKind
     OpenAiCompatible,
     OpenAi,
     Anthropic,
-    Gemini
+    Gemini,
+    Plugin
 }
 
 public sealed record AiProviderEntry(
@@ -88,7 +89,7 @@ internal sealed class AiProviderStore
         string name = (entry.Name ?? "").Trim();
         if (name.Length is 0 or > 80 || name.Any(char.IsControl))
             throw new InvalidDataException("Enter a provider name (up to 80 characters).");
-        if (!Enum.IsDefined(entry.Kind))
+        if (!Enum.IsDefined(entry.Kind) || entry.Kind == AiProviderKind.Plugin)
             throw new InvalidDataException("Choose a supported provider type.");
         string baseUrl = ValidateBaseUrl(entry.Kind, entry.BaseUrl);
         string model = (entry.Model ?? "").Trim();
@@ -116,7 +117,9 @@ internal sealed class AiProviderStore
                     return CreateDefault();
                 var valid = loaded.Providers.Select(NormalizeAndValidate).DistinctBy(p => p.Id).ToImmutableArray();
                 if (valid.IsEmpty) return CreateDefault();
-                string active = valid.Any(p => p.Id == loaded.ActiveProviderId) ? loaded.ActiveProviderId : valid[0].Id;
+                string active = !string.IsNullOrWhiteSpace(loaded.ActiveProviderId) && GamePackManifest.Identifier(loaded.ActiveProviderId, 60)
+                    ? loaded.ActiveProviderId
+                    : valid[0].Id;
                 return new(1, active, valid);
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException or InvalidDataException)
@@ -133,7 +136,9 @@ internal sealed class AiProviderStore
             throw new InvalidDataException("Keep at least one AI provider configured.");
         if (normalized.Select(p => p.Id).Distinct(StringComparer.Ordinal).Count() != normalized.Length)
             throw new InvalidDataException("Provider IDs must be unique.");
-        string active = normalized.Any(p => p.Id == settings.ActiveProviderId) ? settings.ActiveProviderId : normalized[0].Id;
+        string active = !string.IsNullOrWhiteSpace(settings.ActiveProviderId) && GamePackManifest.Identifier(settings.ActiveProviderId, 60)
+            ? settings.ActiveProviderId
+            : normalized[0].Id;
         var clean = new AiProviderSettings(1, active, normalized);
         lock (_gate)
         {
@@ -174,10 +179,12 @@ internal sealed class AiProviderStore
         return next;
     }
 
-    internal AiProviderSettings SetActive(string id)
+    internal AiProviderSettings SetActive(string id, IReadOnlyCollection<string>? externalIds = null)
     {
         var current = Load();
-        if (!current.Providers.Any(item => item.Id == id))
+        bool exists = current.Providers.Any(item => item.Id == id)
+            || (externalIds is not null && externalIds.Contains(id, StringComparer.Ordinal));
+        if (!exists)
             throw new InvalidDataException("Choose a configured AI provider.");
         var next = current with { ActiveProviderId = id };
         Save(next);

@@ -43,7 +43,7 @@ export function PluginsPage({
   marketplace?: { entries?: MarketplaceEntry[] };
   installedPlugins?: { id: string; name?: string }[];
   gameDescriptors?: GameCardDescriptor[];
-  workspaceDescriptors?: { id: string; packageId: string; name: string; version: string; sidebarPage: { id: string; label: string; icon: string } }[];
+  workspaceDescriptors?: { id: string; packageId: string; name: string; version: string; coverUrl?: string | null; sidebarPage: { id: string; label: string; icon: string } }[];
   controllerPacks?: { key: string; manifest?: { id?: string; name?: string; version?: string; description?: string; gameId?: string; gameName?: string; controllerTrainer?: unknown } }[];
   runningPluginId?: string;
   openGameAddon?: (addon: { gameId: string; pluginId: string; title: string }) => Promise<any>;
@@ -107,6 +107,7 @@ export function PluginsPage({
       installed: true,
       installedVersion: ws.version,
       localOnly: true,
+      coverUrl: ws.coverUrl,
       description: 'Installed workspace add-on',
       author: '',
     });
@@ -228,7 +229,9 @@ export function PluginsPage({
             <div className="marketplace-grid">
               {generalEntries.map(entry => {
                 const ws = workspaceDescriptors.find(w => w.packageId === entry.id || w.id === entry.id);
+                const coverUrl = entry.coverUrl || ws?.coverUrl || null;
                 return <MarketplaceCard key={entry.id + entry.version} title={entry.name} description={entry.description}
+                  cover={coverUrl ? <img src={coverUrl} alt="" loading="lazy" /> : undefined}
                   corner={uninstallIcon(entry.name, [removal(entry)])}
                   icon={ws ? (ws.sidebarPage.icon || 'code') : entry.kind === 'script' ? 'code' : entry.kind === 'training-plugin' ? 'book' : 'gamepad'}
                   badge={entry.updateAvailable ? <Badge tone="warning">Update available</Badge> : undefined}

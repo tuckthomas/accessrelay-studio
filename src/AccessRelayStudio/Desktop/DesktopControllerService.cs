@@ -82,7 +82,7 @@ internal sealed class DesktopControllerService : IDesktopModule, IMarketplaceIns
     public async Task ImportMarketplacePackAsync(string path, MarketplaceEntry entry, InstalledGamePlugins plugins,
         Action? requireIdle, CancellationToken cancellation)
     {
-        RequireEditable();
+        if (requireIdle is not null) RequireEditable();
         if (_packOperation is not null) throw new InvalidOperationException("A game add-on is already being imported.");
         using var operation = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
         _packOperation = operation;
@@ -104,7 +104,7 @@ internal sealed class DesktopControllerService : IDesktopModule, IMarketplaceIns
                 return _packLibrary.Refresh(pin, (entry.Id, entry.Version), operation.Token);
             }, operation.Token);
             operation.Token.ThrowIfCancellationRequested();
-            CheckRevision(revision);
+            CheckRevision(revision, requireEditable: requireIdle is not null);
             requireIdle?.Invoke();
             if (!inventory.Packs.Any(pack => pack.Manifest.Id == entry.Id && pack.Manifest.Version == entry.Version
                 && pack.ManifestSha256.Equals(entry.ManifestSha256, StringComparison.OrdinalIgnoreCase)))
@@ -119,7 +119,7 @@ internal sealed class DesktopControllerService : IDesktopModule, IMarketplaceIns
     public async Task UninstallMarketplacePackAsync(GamePackDefinition pack, InstalledGamePlugins plugins, Action? requireIdle,
         CancellationToken cancellation)
     {
-        RequireEditable();
+        if (requireIdle is not null) RequireEditable();
         if (_disposed || _packOperation != null) throw new InvalidOperationException("An add-on operation is already running.");
         using var operation = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
         _packOperation = operation;
@@ -128,7 +128,7 @@ internal sealed class DesktopControllerService : IDesktopModule, IMarketplaceIns
         {
             await _packLibrary.UninstallAsync(pack, _active.GamePack, inventory =>
             {
-                CheckRevision(revision);
+                CheckRevision(revision, requireEditable: requireIdle is not null);
                 requireIdle?.Invoke();
                 ApplyInventory(plugins.Activate(inventory));
             }, operation.Token);
@@ -889,8 +889,8 @@ internal sealed class DesktopControllerService : IDesktopModule, IMarketplaceIns
         if (_runtime()?.Recording is { } recording && (recording.IsRecording || (!allowPending && recording.Pending is not null)))
             throw new InvalidOperationException("Finish and save or discard the recorded sequence before changing this setup.");
     }
-    private void CheckRevision(int revision)
-    { RequireEditable(); if (_disposed || _revision != revision) throw new InvalidOperationException("The selected setup changed while choosing a file. Try again."); }
+    private void CheckRevision(int revision, bool requireEditable = true)
+    { if (requireEditable) RequireEditable(); if (_disposed || _revision != revision) throw new InvalidOperationException("The selected setup changed while choosing a file. Try again."); }
 
     internal static string EnumName<T>(T value) where T : struct, Enum => JsonNamingPolicy.CamelCase.ConvertName(value.ToString());
     private static string ChannelLabel(RecordingChannels value) => value switch
