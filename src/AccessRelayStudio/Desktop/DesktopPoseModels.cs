@@ -56,6 +56,40 @@ internal sealed partial class DesktopVisionService
         };
     }
 
+    private void RequireIdleForBenchmark()
+    {
+        if (HasActiveTrainingRecording || AssistantBusy || _runtime()?.Autopilot.Active != null ||
+            _runtime()?.Movement.Active != null || _runtime()?.VisionStatus.ShotToken > 0)
+            throw new InvalidOperationException("Finish recording or active assistance before testing models.");
+    }
+
+    private async Task<List<CapturedCropFrame>> BenchmarkFramesAsync(VisionSession? session, CancellationToken ct)
+    {
+        List<CapturedCropFrame> frames = [];
+        if (session != null)
+        {
+            _poseProgress = "Sampling the current capture…";
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            deadline.CancelAfter(TimeSpan.FromSeconds(5));
+            for (int i = 0; i < 4; i++)
+            {
+                var frame = await session.CaptureRegionOnceAsync(new(0, 0, 1, 1), deadline.Token);
+                if (frame is null) throw new InvalidOperationException("Capture stopped during sampling.");
+                frames.Add(frame);
+                await Task.Delay(120, ct);
+            }
+        }
+        else
+        {
+            // A reproducible hardware test when no game is connected.
+            // Do not label this as gameplay or persist the input frames.
+            byte[] input = new byte[1280 * 720 * 4];
+            new Random(42).NextBytes(input);
+            frames.Add(new(input, 1280, 720, 1280 * 4, 0));
+        }
+        return frames;
+    }
+
     internal async Task<object> PoseCommandAsync(string action, JsonElement args)
     {
         if (action == "app.poseSettings") return PoseState();
@@ -94,9 +128,7 @@ internal sealed partial class DesktopVisionService
             else if (action == "app.poseBenchmark")
             {
                 var provider = _settings.ExecutionProvider;
-                if (HasActiveTrainingRecording || AssistantBusy || _runtime()?.Autopilot.Active != null ||
-                    _runtime()?.Movement.Active != null || _runtime()?.VisionStatus.ShotToken > 0)
-                    throw new InvalidOperationException("Finish recording or active assistance before testing pose models.");
+                RequireIdleForBenchmark();
                 var session = _session?.Status.Running == true ? _session : null;
                 await Task.Run(async () =>
                 {
@@ -105,28 +137,7 @@ internal sealed partial class DesktopVisionService
                         _poseProgress = $"Preparing {model.Id}…";
                         await _poseLibrary.EnsureAsync(model, ct);
                     }
-                    List<CapturedCropFrame> frames = [];
-                    if (session != null)
-                    {
-                        _poseProgress = "Sampling the current capture…";
-                        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                        deadline.CancelAfter(TimeSpan.FromSeconds(5));
-                        for (int i = 0; i < 4; i++)
-                        {
-                            var frame = await session.CaptureRegionOnceAsync(new(0, 0, 1, 1), deadline.Token);
-                            if (frame is null) throw new InvalidOperationException("Capture stopped during sampling.");
-                            frames.Add(frame);
-                            await Task.Delay(120, ct);
-                        }
-                    }
-                    else
-                    {
-                        // A reproducible hardware test when no game is connected.
-                        // Do not label this as gameplay or persist the input frames.
-                        byte[] input = new byte[1280 * 720 * 4];
-                        new Random(42).NextBytes(input);
-                        frames.Add(new(input, 1280, 720, 1280 * 4, 0));
-                    }
+                    var frames = await BenchmarkFramesAsync(session, ct);
                     List<RtmoTiming> samples = [];
                     foreach (var model in RtmoModel.All)
                     {

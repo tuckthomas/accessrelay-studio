@@ -11,8 +11,10 @@
   <ItemGroup>
     <None Update="Fixtures/bars-320x180.h264" CopyToOutputDirectory="PreserveNewest" />
     <None Update="Fixtures/fragmented.m4a" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="Fixtures/object-grid-*.bin" CopyToOutputDirectory="PreserveNewest" />
     <Compile Include="Program.cs" />
     <Compile Include="RtmoChecks.cs" />
+    <Compile Include="ObjectDetectorChecks.cs" />
     <Compile Include="../Desktop/Soundboard.cs" Link="Soundboard.cs" />
     <Compile Include="SoundboardChecks.cs" />
     <Compile Include="GStreamerLoopbackChecks.cs" />

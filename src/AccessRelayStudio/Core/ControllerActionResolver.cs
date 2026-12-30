@@ -38,10 +38,28 @@ internal static class ControllerActionResolver
         return result;
     }
 
+    /// <summary>Every installed action once. A moved action hides the copy in the add-on it came from.</summary>
+    internal static IEnumerable<(IVisionGamePlugin Plugin, PluginControllerAction Action)> Actions(IReadOnlyList<IVisionGamePlugin> plugins)
+    {
+        var all = plugins.SelectMany(p => p.ControllerActions.Select(a => (Plugin: p, Action: a))).ToArray();
+        return all.Where(old => !all.Any(moved => moved.Action.FormerPluginId == old.Plugin.Id && moved.Action.Id == old.Action.Id));
+    }
+
+    private static bool Owns(IVisionGamePlugin plugin, PluginControllerAction action, string pluginId, string actionId) =>
+        action.Id == actionId && (plugin.Id == pluginId || action.FormerPluginId == pluginId);
+
+    /// <summary>The saved steps with the add-on that supplies each one now.</summary>
+    internal static IEnumerable<(string PluginId, string ActionId)> Steps(string source, IReadOnlyList<IVisionGamePlugin> plugins)
+    {
+        var actions = Actions(plugins).ToArray();
+        return Steps(source).Select(step => (actions.FirstOrDefault(a => Owns(a.Plugin, a.Action, step.PluginId, step.ActionId)).Plugin?.Id
+            ?? step.PluginId, step.ActionId));
+    }
+
     internal static StudioProfile Resolve(StudioProfile profile, IReadOnlyList<IVisionGamePlugin> plugins)
     {
-        var actions = plugins.SelectMany(p => p.ControllerActions.Where(a => a.Script != null)
-            .Select(a => (Plugin: p, Action: a, Script: a.Script!))).ToArray();
+        var actions = Actions(plugins).Where(a => a.Action.Script != null)
+            .Select(a => (a.Plugin, a.Action, Script: a.Action.Script!)).ToArray();
         var result = profile;
         foreach (var script in profile.LuaScripts.Values)
         {
@@ -72,7 +90,7 @@ internal static class ControllerActionResolver
                     if (start < 0 || start + 1 >= lines.Count || lines[start + 1] != "do") continue;
                     int end = lines.IndexOf("end", start + 2);
                     if (end < 0) continue;
-                    var match = actions.FirstOrDefault(a => a.Plugin.Id == id && a.Action.Id == action);
+                    var match = actions.FirstOrDefault(a => Owns(a.Plugin, a.Action, id, action));
                     var body = match.Script == null ? "action.unavailable()"
                         : Use(match.Plugin, match.Action.Id, match.Script);
                     lines.RemoveRange(start + 2, end - start - 2);

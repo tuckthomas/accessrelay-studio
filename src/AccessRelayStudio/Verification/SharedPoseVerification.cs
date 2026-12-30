@@ -93,6 +93,7 @@ internal static class SharedPoseVerification
             Check(catalog.ModelRequests == 3 && library.Scan().Errors.IsEmpty && File.ReadAllBytes(shared).SequenceEqual(model),
                 "The shared store did not recover from corruption.");
             Console.WriteLine("PASS one model download, shared storage, isolated uninstall, tamper detection and verified repair.");
+            await RunObjects(http, catalog, client, Path.Combine(temp, "objects"));
 
             if (manifests.Length == 0) return;
             string real = Path.Combine(temp, "installed");
@@ -122,5 +123,64 @@ internal static class SharedPoseVerification
             Console.WriteLine($"PASS {installed.Packs.Length} loaded implementations, one pose file, game-specific assets intact.");
         }
         finally { Directory.Delete(temp, recursive: true); }
+    }
+
+    // The detector uses the same store as the pose model. Its rules are separate, so an older
+    // contract or a missing manifest must never open the shared folder to other files.
+    private static async Task RunObjects(HttpClient http, Catalog catalog, MarketplaceClient client, string root)
+    {
+        var library = new GamePackLibrary(root);
+        byte[] half = [5, 6, 7], full = [8, 9, 10, 11], json = "{}"u8.ToArray();
+        GamePackAsset Weights(string path, byte[] bytes)
+        {
+            var asset = new GamePackAsset(path, GamePackAssetKind.CaptureModel, bytes.Length, Hash(bytes)) { Shared = true };
+            catalog.Files[new Uri($"{MarketplaceClient.ContentUrl}packages/.shared/vision/{asset.Sha256}/objects.onnx").AbsoluteUri] = bytes;
+            return asset;
+        }
+        var fp16 = Weights(SharedPoseStore.ObjectsHalfPath, half);
+        var fp32 = Weights(SharedPoseStore.ObjectsFullPath, full);
+        async Task<GamePackDefinition> Install(string id)
+        {
+            string prefix = $"packages/{id}/1.0.0/";
+            GamePackAsset Add(string path, GamePackAssetKind kind, byte[] content)
+            {
+                catalog.Files[new Uri(MarketplaceClient.ContentUrl + prefix + path).AbsoluteUri] = content;
+                return new(path, kind, content.Length, Hash(content));
+            }
+            byte[] other = [9, 8, 7];
+            var manifest = new GamePackManifest
+            {
+                Id = id, Name = id, Version = "1.0.0", GameId = id, Description = "Test", License = "test", SchemaVersion = 2, ApiVersion = 2,
+                Runtime = new("runtime/fixture.dll", "Fixture.Factory", "ui/index.js", "training/check.py", "capture-models", 36),
+                Assets = [Add("runtime/fixture.dll", GamePackAssetKind.Runtime, other), Add("ui/index.js", GamePackAssetKind.Ui, other),
+                          Add("training/check.py", GamePackAssetKind.Workflow, other), Add(SharedPoseStore.ObjectsManifestPath, GamePackAssetKind.Data, json), fp16, fp32]
+            };
+            byte[] pack = JsonSerializer.SerializeToUtf8Bytes(manifest, GamePackDefinition.Json);
+            catalog.Files[new Uri(MarketplaceClient.ContentUrl + prefix + "pack.json").AbsoluteUri] = pack;
+            var entry = new MarketplaceEntry(id, id, "Test", "Test", "1.0.0", "plugin", "test", prefix + "pack.json", Hash(pack), [], id, true);
+            return library.Import(await client.DownloadPackAsync(entry, Path.Combine(root, ".download-" + Guid.NewGuid().ToString("N")), default), default);
+        }
+
+        var first = await Install("delta");
+        var second = await Install("epsilon");
+        Check(Directory.GetFiles(root, "objects.onnx", SearchOption.AllDirectories).Length == 2 &&
+            first.ResourcePath(fp16) == second.ResourcePath(fp16) && first.ResourcePath(fp16) != first.ResourcePath(fp32),
+            "Two add-ons stored more than one copy of a detector.");
+        void Reject(Func<GamePackManifest, GamePackManifest> change, string message)
+        {
+            try { change(first.Manifest).Validate(); }
+            catch (InvalidDataException) { return; }
+            throw new Exception(message);
+        }
+        first.Manifest.Validate();
+        Reject(m => m with { Runtime = m.Runtime! with { ContractVersion = 35 } }, "Accepted a detector under an older contract.");
+        Reject(m => m with { Assets = [.. m.Assets.Where(a => a.Path != SharedPoseStore.ObjectsManifestPath)] }, "Accepted detector weights without a manifest.");
+        Reject(m => m with { Assets = [.. m.Assets.Select(a => a.Path == SharedPoseStore.ObjectsHalfPath ? a with { Shared = false } : a)] },
+            "Accepted a private copy of the detector.");
+        Reject(m => m with { Assets = [.. m.Assets, fp16 with { Path = "capture-models/objects-int8.onnx" }] }, "Accepted an unknown shared detector file.");
+        await library.UninstallAsync(first, null, _ => { }, default);
+        Check(File.ReadAllBytes(second.ResourcePath(fp16)).SequenceEqual(half) && File.ReadAllBytes(second.ResourcePath(fp32)).SequenceEqual(full),
+            "Removing one add-on removed another add-on's detector.");
+        Console.WriteLine("PASS shared detector weights: one copy, contract 36, manifest required, isolated uninstall.");
     }
 }

@@ -164,6 +164,43 @@ shared vision source or model definition file. A model-only dependency does not
 require a training adapter or a second game's plugin. The capture session owns
 inference and the active tracker consumes its 17-keypoint observations.
 
+## Moved controller actions (contract 36)
+
+When an add-on takes over an action from another add-on, keep the action ID and
+the script ID, and set `PluginControllerAction.FormerPluginId` to the previous
+add-on's ID. Saved buttons already follow the script ID. Saved macros name the
+add-on, so Studio uses this value to find the action. It never rewrites the
+profile. With both add-ons installed, only the moved action is listed. A pose
+signal is always read under the ID of the add-on that supplies the script.
+
+## Shared object detector (contract 36)
+
+An add-on can read objects such as a ball or a hoop from one detector per title.
+Studio owns the model, the frame copy, inference and timing. The add-on owns
+what the boxes mean. See [Object detectors](../vision/object-detectors.md) for
+the model format and the settings.
+
+Implement `IVisionObjectConsumer` on the object the game factory returns.
+`ObjectClasses` lists the class names the add-on understands. The first one is
+required. A title with no running consumer never starts a detector.
+
+Read `VisionSceneInput.Objects` in a scene analyzer, movement tracker, autopilot
+session or pose signal.
+
+| Read | Meaning | Use |
+| --- | --- | --- |
+| `Drives` is true | A current result, and the player chose **Auto** | Act on the boxes. An empty list means the detector looked and found nothing. Do not run a color fallback for it. |
+| `Observed` is true, `Drives` is false | **Shadow compare** | Compare only. Keep candidate state apart from the state that controls the game. |
+| `Observed` is false | Off, missing, loading, late or failed | Use the add-on's own detection. |
+
+One result can reach several pose updates. Compare `FrameSequence` before
+counting it as new evidence, and measure its age from `CaptureTicks`.
+
+A package can carry the weights as shared capture-model assets at
+`capture-models/objects-fp16.onnx` and `capture-models/objects-fp32.onnx`, with
+the manifest at `data/object-detector.json`. Studio stores each digest once
+under `.shared/vision/<sha256>/objects.onnx`.
+
 ## Stream delay in the signal context (contract 33)
 
 `VisionSignalContext.StreamDelayAdjustmentMs` is the current press's stream delay

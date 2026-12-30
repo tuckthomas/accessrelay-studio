@@ -26,6 +26,8 @@ if (args is ["--rtmo-checks"])
     RtmoChecks.Verify();
     return;
 }
+if (args is ["--object-detector-checks", .. var checkedStudio] && checkedStudio.Length <= 1) { ObjectDetectorChecks.Run(checkedStudio.FirstOrDefault()); return; }
+if (args is ["--object-detector-live", var detectorStudio]) { ObjectDetectorChecks.Live(detectorStudio); return; }
 if (args is ["--catalog-benchmark", var catalogStudio, var pluginModels])
 {
     RtmoChecks.CatalogBenchmark(catalogStudio, pluginModels);

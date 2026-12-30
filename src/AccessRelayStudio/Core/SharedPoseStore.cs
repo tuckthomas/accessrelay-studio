@@ -2,10 +2,19 @@ using System.Security.Cryptography;
 
 namespace AccessRelayStudio.Core;
 
-/// <summary>One immutable, content-addressed pose model per library. A manifest never supplies a filesystem path.</summary>
+/// <summary>Immutable, content-addressed vision models, one copy per library. A manifest never supplies a filesystem path.</summary>
 internal static class SharedPoseStore
 {
     internal const string AssetPath = "capture-models/pose.onnx";
+    // Contract 36. Half precision runs on the GPU. Full precision is the processor fallback.
+    internal const string ObjectsHalfPath = "capture-models/objects-fp16.onnx", ObjectsFullPath = "capture-models/objects-fp32.onnx",
+        ObjectsManifestPath = "data/object-detector.json";
+    private static string? FileName(string path) => path switch
+    {
+        AssetPath => "pose.onnx",
+        ObjectsHalfPath or ObjectsFullPath => "objects.onnx",
+        _ => null
+    };
 
     // Published packages use packages/id/version. Installed packs and hidden download/import
     // staging folders are direct children of the library. Only the former has an extra level.
@@ -19,9 +28,9 @@ internal static class SharedPoseStore
 
     internal static string RelativePath(GamePackAsset asset)
     {
-        if (!asset.Shared || asset.Path != AssetPath || !GamePackManifest.Hash(asset.Sha256))
-            throw new InvalidDataException("Invalid shared pose dependency.");
-        return $".shared/vision/{asset.Sha256}/pose.onnx";
+        if (!asset.Shared || FileName(asset.Path) is not { } file || !GamePackManifest.Hash(asset.Sha256))
+            throw new InvalidDataException("Invalid shared model dependency.");
+        return $".shared/vision/{asset.Sha256}/{file}";
     }
 
     internal static string FilePath(string library, GamePackAsset asset) =>
@@ -36,7 +45,7 @@ internal static class SharedPoseStore
             File.Exists(Path.Combine(pack.FullName, "pack.json")))
         {
             var manifest = GamePackDefinition.Discover(Path.Combine(pack.FullName, "pack.json"), null).Manifest;
-            if (manifest.Assets.FirstOrDefault(a => a.Shared) is { } pose)
+            if (manifest.Assets.FirstOrDefault(a => a.Shared && a.Path == AssetPath) is { } pose)
             {
                 if (pose.Sha256 != expected) throw new InvalidDataException("The requested pose model differs from the package.");
                 string library = Library(pack.FullName, manifest);
@@ -80,12 +89,12 @@ internal static class SharedPoseStore
                 {
                     cancellation.ThrowIfCancellationRequested();
                     if (output.Position + count > asset.Bytes)
-                        throw new InvalidDataException("Shared pose model exceeded its declared size.");
+                        throw new InvalidDataException("The shared model exceeded its declared size.");
                     output.Write(buffer, 0, count);
                 }
                 output.Position = 0;
                 if (output.Length != asset.Bytes || Convert.ToHexStringLower(SHA256.HashData(output)) != asset.Sha256)
-                    throw new InvalidDataException("Shared pose model integrity check failed.");
+                    throw new InvalidDataException("The shared model integrity check failed.");
             }
             cancellation.ThrowIfCancellationRequested();
             if (File.Exists(path)) GamePackDefinition.RejectLinks(library, path);

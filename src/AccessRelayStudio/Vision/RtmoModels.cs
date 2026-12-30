@@ -1,5 +1,4 @@
 using System.IO.Compression;
-using System.Text.Json;
 using AccessRelayStudio.Core;
 
 namespace AccessRelayStudio.Vision;
@@ -47,8 +46,8 @@ internal sealed record RtmoPreferences(string Default, Dictionary<string, string
 internal sealed class RtmoLibrary(string directory)
 {
     private static readonly HttpClient Client = new() { Timeout = TimeSpan.FromMinutes(5) };
-    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { WriteIndented = true };
-    internal string Root { get; } = Path.GetFullPath(directory);
+    private readonly SharedVisionFiles _files = new(directory);
+    internal string Root => _files.Root;
     internal string PathFor(RtmoModel model) => SharedPoseStore.FilePath(Root, model.Asset);
     internal bool Present(RtmoModel model)
     {
@@ -93,51 +92,21 @@ internal sealed class RtmoLibrary(string directory)
         Import(model, archive, ct);
     }
 
-    private string Folder => Path.Combine(Root, ".shared", "vision");
-    private T? Load<T>(string name) where T : class
-    {
-        string path = Path.Combine(Folder, name);
-        try
-        {
-            if (!File.Exists(path)) return null;
-            GamePackDefinition.RejectLinks(Root, path);
-            using var file = File.OpenRead(path);
-            return file.Length <= 65536 ? JsonSerializer.Deserialize<T>(file, Json) : null;
-        }
-        catch (Exception e) when (e is JsonException or IOException or InvalidDataException or UnauthorizedAccessException)
-        { return null; }
-    }
-
-    private void Save<T>(string name, T value)
-    {
-        Directory.CreateDirectory(Root);
-        GamePackDefinition.RejectLinks(Root, Root);
-        foreach (string folder in new[] { Path.Combine(Root, ".shared"), Folder })
-            GamePackDefinition.RejectLinks(Root, Directory.CreateDirectory(folder).FullName);
-        string path = Path.Combine(Folder, name), temp = Path.Combine(Folder, Path.GetRandomFileName());
-        try
-        {
-            using (var file = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
-                JsonSerializer.Serialize(file, value, Json);
-            File.Move(temp, path, true);
-        }
-        finally { File.Delete(temp); }
-    }
 
     internal RtmoPreferences Preferences()
     {
         static bool Valid(string? id) => id == "auto" || RtmoModel.All.Any(m => m.Id == id);
-        var value = Load<RtmoPreferences>("selection.json");
+        var value = _files.Load<RtmoPreferences>("selection.json");
         return value is { Overrides: not null } && Valid(value.Default) && value.Overrides.Values.All(Valid)
             ? value : RtmoPreferences.Initial;
     }
 
-    internal void SavePreferences(RtmoPreferences prefs) => Save("selection.json", prefs);
+    internal void SavePreferences(RtmoPreferences prefs) => _files.Save("selection.json", prefs);
     private static string ResultsPath(VisionExecutionProvider provider) => $"benchmark-{provider}.json";
-    internal void SaveResults(RtmoReport report) => Save(ResultsPath(report.Provider), report);
+    internal void SaveResults(RtmoReport report) => _files.Save(ResultsPath(report.Provider), report);
     internal RtmoReport? Results(VisionExecutionProvider provider)
     {
-        var report = Load<RtmoReport>(ResultsPath(provider));
+        var report = _files.Load<RtmoReport>(ResultsPath(provider));
         return report is { Samples: not null } && report.Provider == provider && report.Device == RtmoReport.DeviceKey(provider)
             && report.Samples.All(s => s is not null && RtmoModel.All.Any(m => m.Id == s.Id && m.Hash == s.Hash)
                 && s.Count >= 20 && s.MedianMs > 0 && s.P95Ms >= s.MedianMs && double.IsFinite(s.P95Ms))

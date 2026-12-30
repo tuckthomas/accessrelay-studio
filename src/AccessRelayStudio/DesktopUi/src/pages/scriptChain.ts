@@ -222,11 +222,13 @@ export function parseChainedLua(
       continue;
     }
     if (item.kind === 'pluginLua' && item.pluginId && item.actionId) {
-      const meta = pluginActions.find(action => action.pluginId === item.pluginId && action.id === item.actionId);
+      // An action can move to another add-on. Show and save its current owner.
+      const meta = pluginActions.find(action => (action.pluginId === item.pluginId || action.formerPluginId === item.pluginId) && action.id === item.actionId);
+      const moved = meta && meta.pluginId !== item.pluginId;
       steps.push({
         kind: 'pluginLua',
-        pluginId: item.pluginId,
-        pluginName: item.pluginName || meta?.pluginName || item.pluginId,
+        pluginId: meta?.pluginId ?? item.pluginId,
+        pluginName: (moved ? meta.pluginName : item.pluginName || meta?.pluginName) || item.pluginId,
         actionId: item.actionId,
         label: item.label || meta?.label || item.actionId,
         source: meta?.source || '',

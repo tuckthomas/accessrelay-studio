@@ -697,7 +697,7 @@ public sealed partial class DesktopWindow : Window
                 && (!method.StartsWith("app.llm.", StringComparison.Ordinal) || method is "app.llm.setActive" or "app.llm.saveProvider" or "app.llm.deleteProvider" or "app.llm.providerAction")
                 && !method.StartsWith("app.notifications.", StringComparison.Ordinal) && !method.StartsWith("workspace.", StringComparison.Ordinal)
                 && (!method.StartsWith("app.narration.", StringComparison.Ordinal) || method is "app.narration.configure" or "app.narration.pause" or "app.narration.resume")
-                && method is not ("app.firstFrame" or "app.page" or "app.bootstrap" or "app.draftState" or "app.themeSet" or "app.benchmark" or "app.poseSettings" or "app.resourceVisibility")) PublishSnapshot();
+                && method is not ("app.firstFrame" or "app.page" or "app.bootstrap" or "app.draftState" or "app.themeSet" or "app.benchmark" or "app.poseSettings" or "app.objectSettings" or "app.resourceVisibility")) PublishSnapshot();
         }
         catch (Exception error)
         {
@@ -843,6 +843,12 @@ public sealed partial class DesktopWindow : Window
             case "app.poseBenchmark":
             case "app.poseCancel":
                 return await _vision!.PoseCommandAsync(method, args);
+            case "app.objectSettings":
+            case "app.objectModeSet":
+            case "app.objectImport":
+            case "app.objectRemove":
+            case "app.objectBenchmark":
+                return await _vision!.ObjectCommandAsync(method, args);
             case "app.xboxColorConversionSet":
                 bool forceCpu = args.GetProperty("forceCpu").GetBoolean();
                 _preferences.SaveXboxCpuConversion(forceCpu);

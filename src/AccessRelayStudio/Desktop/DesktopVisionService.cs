@@ -1271,6 +1271,7 @@ internal sealed partial class DesktopVisionService : IDesktopModule
         bool poseEnabled = poseProfile?.IsPoseDetectionEnabled(_settings) ?? false;
         _session ??= new VisionSession(runtime); _session.SetPreviewEnabled(PresentPreview);
         _session.PosePolicy = PosePolicy(captureSettings.ExecutionProvider);
+        ApplyObjectPolicy(captureSettings.ExecutionProvider);
         _session.PosePluginId = _plugin?.Id;
         RefreshGuideProvider();
         _session.IsPriorityOcrBusy = () => _feedbackOcr?.IsGradingShot == true;

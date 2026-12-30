@@ -54,13 +54,15 @@ public sealed record GamePackReference(string Id, string Version, string Manifes
 }
 public sealed record GamePackManifest
 {
-    internal const int MaximumRuntimeContract = 35;
+    internal const int MaximumRuntimeContract = 36;
     // The first contract with packages that supply audio and belong to no game.
     private const int AudioSourceContract = 21;
     // The first contract with non-game plugins that contribute a sidebar workspace page.
     private const int WorkspacePluginContract = 24;
     // The first contract with non-game plugins that register an AI provider.
     private const int AiProviderPluginContract = 35;
+    // The first contract with an object detector shared by every add-on for a title.
+    internal const int ObjectDetectorContract = 36;
     private static readonly HashSet<string> ReservedPages = new(StringComparer.OrdinalIgnoreCase)
     {
         "dashboard", "controller", "scripts", "vision", "training", "voice",
@@ -140,10 +142,13 @@ public sealed record GamePackManifest
                 || (asset.Kind == GamePackAssetKind.Data && Path.GetExtension(asset.Path) is not (".json" or ".txt" or ".md" or ".jpg" or ".jpeg" or ".png" or ".webp"))
                 || !Hash(asset.Sha256) || asset.Bytes <= 0 || asset.Bytes > limit)
                 throw new InvalidDataException("Invalid resource path, size, type or SHA-256.");
-            if (asset.Shared && (Runtime is not { ContractVersion: >= 32 } || GameId.Length == 0 ||
-                asset.Kind != GamePackAssetKind.CaptureModel || asset.Path != SharedPoseStore.AssetPath ||
+            bool objects = asset.Path is SharedPoseStore.ObjectsHalfPath or SharedPoseStore.ObjectsFullPath;
+            if (asset.Shared && (Runtime is null || Runtime.ContractVersion < (objects ? ObjectDetectorContract : 32) || GameId.Length == 0 ||
+                asset.Kind != GamePackAssetKind.CaptureModel || !objects && asset.Path != SharedPoseStore.AssetPath ||
                 asset.Sha256 != asset.Sha256.ToLowerInvariant()))
-                throw new InvalidDataException("Only the contract 32 pose model can use shared storage.");
+                throw new InvalidDataException("Only the contract 32 pose model and contract 36 object detector can use shared storage.");
+            if (objects && (!asset.Shared || !Assets.Any(a => a.Kind == GamePackAssetKind.Data && a.Path == SharedPoseStore.ObjectsManifestPath)))
+                throw new InvalidDataException("An object detector needs shared weights and its manifest.");
             if (Runtime is { ContractVersion: >= 32 } && !asset.Shared &&
                 asset.Path.Equals(SharedPoseStore.AssetPath, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException("Declare the shared pose dependency instead of bundling a private copy.");

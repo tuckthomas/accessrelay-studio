@@ -347,6 +347,22 @@ internal sealed class VisionAnalysisModels : IVisionAnalysisModels
             * Math.Max(0, Math.Min(a.Top + a.Height, b.Top + b.Height) - Math.Max(a.Top, b.Top));
         return area / Math.Max(1e-10, a.Width * a.Height + b.Width * b.Height - area);
     }
+    // Also used by the shared object detector.
+    internal static SessionOptions CaptureOptions(VisionExecutionProvider provider)
+    {
+        if (provider == VisionExecutionProvider.Cpu) return VisionModel.CreateSessionOptions(provider);
+        if (!OrtEnv.Instance().GetAvailableProviders().Contains("CUDAExecutionProvider")) throw new InvalidOperationException("CUDA capture detection is unavailable. Select CPU explicitly.");
+        using var cuda = new OrtCUDAProviderOptions();
+        cuda.UpdateOptions(new Dictionary<string, string> { ["device_id"] = "0", ["gpu_mem_limit"] = "1073741824", ["cudnn_conv_algo_search"] = "HEURISTIC" });
+        // Detection exports contain shape/NMS operators assigned to CPU by ORT.
+        // This explicit mixed-operator policy applies to acquisition, not release-model acceptance.
+        var options = SessionOptions.MakeSessionOptionWithCudaProvider(cuda);
+        options.GraphOptimizationLevel = GraphOptimizationLevel.ORT_ENABLE_ALL;
+        options.IntraOpNumThreads = 2; options.InterOpNumThreads = 1; options.ExecutionMode = ExecutionMode.ORT_SEQUENTIAL;
+        options.AddSessionConfigEntry("session.intra_op.allow_spinning", "0");
+        options.AddSessionConfigEntry("session.inter_op.allow_spinning", "0");
+        return options;
+    }
     private sealed class Runner : IDisposable
     {
         internal InferenceSession Session { get; }
@@ -361,21 +377,7 @@ internal sealed class VisionAnalysisModels : IVisionAnalysisModels
             _inputs = Session.InputNames.ToArray(); _outputs = Session.OutputNames.ToArray();
             if (_inputs.Length != 1) throw new InvalidDataException("The capture model requires one input.");
         }
-        private static SessionOptions CaptureOptions(VisionExecutionProvider provider)
-        {
-            if (provider == VisionExecutionProvider.Cpu) return VisionModel.CreateSessionOptions(provider);
-            if (!OrtEnv.Instance().GetAvailableProviders().Contains("CUDAExecutionProvider")) throw new InvalidOperationException("CUDA capture detection is unavailable. Select CPU explicitly.");
-            using var cuda = new OrtCUDAProviderOptions();
-            cuda.UpdateOptions(new Dictionary<string, string> { ["device_id"] = "0", ["gpu_mem_limit"] = "1073741824", ["cudnn_conv_algo_search"] = "HEURISTIC" });
-            // Detection exports contain shape/NMS operators assigned to CPU by ORT.
-            // This explicit mixed-operator policy applies to acquisition, not release-model acceptance.
-            var options = SessionOptions.MakeSessionOptionWithCudaProvider(cuda);
-            options.GraphOptimizationLevel = GraphOptimizationLevel.ORT_ENABLE_ALL;
-            options.IntraOpNumThreads = 2; options.InterOpNumThreads = 1; options.ExecutionMode = ExecutionMode.ORT_SEQUENTIAL;
-            options.AddSessionConfigEntry("session.intra_op.allow_spinning", "0");
-            options.AddSessionConfigEntry("session.inter_op.allow_spinning", "0");
-            return options;
-        }
+
         internal Span<float> Input(int width, int height)
         {
             if (_input is null || width != _width || height != _height)

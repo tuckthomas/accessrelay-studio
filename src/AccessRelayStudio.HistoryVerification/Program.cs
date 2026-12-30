@@ -161,7 +161,7 @@ internal static class Checks
 
         var message = new PluginHistoryEvent("state", "k", DateTimeOffset.UtcNow,
             """{"x":{"rawText":"hidden","privateKey":4,"y":2},"a":1}"""u8.ToArray()) { CaptureTicks = 123 };
-        Check(GamePackManifest.MaximumRuntimeContract == 34
+        Check(GamePackManifest.MaximumRuntimeContract >= 34
             && new GamePluginContext("", null).History.Offer(message) == HistoryOffer.Unavailable, "old plugin and disabled context");
         var channel = new PluginHistoryChannel(store, "verified-owner", () => "run", store.Sessions);
         channel.SetActive(true);

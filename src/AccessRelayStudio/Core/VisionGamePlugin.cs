@@ -126,7 +126,12 @@ public sealed record PluginControllerAction(
     string Label,
     PluginControllerActionKind Kind,
     LuaControllerScript? Script = null,
-    string? Description = null);
+    string? Description = null)
+{
+    /// <summary>Contract 36. The add-on this action moved from. Saved macros that name it use this action.
+    /// Keep the action ID and script ID when moving it.</summary>
+    public string? FormerPluginId { get; init; }
+}
 
 /// <summary>Installed, trusted game implementation. The host owns device activation and capture lifecycle.</summary>
 public interface IVisionGamePlugin

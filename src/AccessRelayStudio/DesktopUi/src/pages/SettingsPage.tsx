@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Button, Card, Disclosure, Field, Icon, KeyValueList, Notice, SectionHeader, Select, SelectOption, StatusText, Tabs, type PageProps } from '../ui';
 import { PoseSettings } from './settings/PoseSettings';
+import { ObjectSettings } from './settings/ObjectSettings';
 import { DiagnosticsSettings } from './settings/DiagnosticsSettings';
 import { RecordingSettings } from './settings/RecordingSettings';
 import { TrainingJobsPanel } from './TrainingJobsPanel';
@@ -88,7 +89,7 @@ export function SettingsPage({ state, command, llmCommand, tab, onTab, openSwitc
         </Field>
       </Card>
     </div>}
-    {tab === 'pose' && <PoseSettings command={command} />}
+    {tab === 'pose' && <><PoseSettings command={command} /><ObjectSettings command={command} /></>}
     {tab === 'recording' && <RecordingSettings openCapture={openCapture} />}
     {tab === 'diagnostics' && <DiagnosticsSettings command={command} />}
     {tab === 'assistant' && <>

@@ -8,7 +8,12 @@ namespace AccessRelayStudio.Vision;
 // There is no backlog, frame lease, controller reference or wait on inference.
 internal sealed class VisionPoseWorker : IDisposable
 {
-    internal volatile IControllerPoseSignal[] Observers = [];
+    internal volatile PoseSignalSource[] Observers = [];
+    // Optional shared detections. A read returns immediately and never delays a pose result.
+    internal IVisionObjectDetector? Objects { get; init; }
+    internal string? AnalyzerId { get; init; }
+    // Capture time of the last frame that this worker accepted.
+    internal long SampledTicks { get; private set; }
     internal const int Size = VisionSharedModels.BodyPoseInputSize;
     internal const int MaxPatchSide = 1024;
     private readonly byte[] _image = new byte[640 * 640 * 4];
@@ -248,13 +253,14 @@ internal sealed class VisionPoseWorker : IDisposable
             long session = _session, token = _token;
             int width = frame.Width, height = frame.Height;
             long source = _source;
+            SampledTicks = ticks;
             var pending = _pending = Task.Run(() => Infer(runner, crop, w, h, width, height, session, token, source, ticks, false, stop));
             // Follow players from the finished sample. The predictor's copy is already available.
             if (_analyzer is not null)
                 _sceneWork = pending.ContinueWith(done =>
                 {
                     if (done.Result is { } sample)
-                        AnalyzeScene(new(sample, crop, width, height) { Subject = r.Subject }, source);
+                        AnalyzeScene(new(sample, crop, width, height) { Subject = r.Subject, Objects = ObjectsFor(AnalyzerId, ticks, source) }, source);
                 }, CancellationToken.None, TaskContinuationOptions.OnlyOnRanToCompletion, TaskScheduler.Default);
         }
         catch (Exception e) when (D3D11ClassifiedSurface.Unavailable(e))
@@ -331,6 +337,7 @@ internal sealed class VisionPoseWorker : IDisposable
             var stop = _stop.Token;
             int width = frame.Width, height = frame.Height;
             long source = frame.SourceGeneration;
+            SampledTicks = ticks;
             _pending = Task.Run(() => Infer(runner, crop, w, h, width, height, 0, 0, source, ticks, true, stop, focus?.Subject, movement, autopilot));
         }
         catch (Exception e) when (D3D11ClassifiedSurface.Unavailable(e))
@@ -340,6 +347,8 @@ internal sealed class VisionPoseWorker : IDisposable
             Trace.TraceWarning("Pose thumbnail unavailable ({0}). Continuing acquisition.", e.GetType().Name);
         }
     }
+
+    private VisionObjectRead ObjectsFor(string? addon, long ticks, long source) => Objects?.Read(addon, ticks, source) ?? default;
 
     private VisionPoseSample? Infer(Runner runner, VisionCrop crop, int w, int h, int frameWidth, int frameHeight,
         long session, long token, long source, long sampleTicks, bool overlay, CancellationToken stop, VisionPoint? subjectMark = null,
@@ -363,12 +372,13 @@ internal sealed class VisionPoseWorker : IDisposable
                     crop, frameWidth, frameHeight)
                 { Pixels = _image.AsSpan(0, w * h * 4), Width = w, Height = h, Stride = w * 4 };
                 var fullSpan = _movementFrame.AsSpan(0, frameWidth * frameHeight * 4);
-                movement?.Observe(sceneInput, fullSpan, frameWidth * 4);
-                autopilot?.Observe(sceneInput, fullSpan, frameWidth * 4);
+                movement?.Observe(sceneInput with { Objects = ObjectsFor(movement.Owner.Id, sampleTicks, source) }, fullSpan, frameWidth * 4);
+                autopilot?.Observe(sceneInput with { Objects = ObjectsFor(autopilot.Owner.Id, sampleTicks, source) }, fullSpan, frameWidth * 4);
             }
             var handPeople = people;
             if (overlay && AnalyzeScene(new(new(session, token, sampleTicks, people, 0, model.ExecutionProvider), crop, frameWidth, frameHeight)
-                { Subject = subjectMark, Pixels = _image.AsSpan(0, w * h * 4), Width = w, Height = h, Stride = w * 4 }, source) is { } scene)
+                { Subject = subjectMark, Pixels = _image.AsSpan(0, w * h * 4), Width = w, Height = h, Stride = w * 4,
+                    Objects = ObjectsFor(AnalyzerId, sampleTicks, source) }, source) is { } scene)
             {
                 // Never follow a spectator's hand. Prefer the known player over other people.
                 var visible = scene.People.Where(p => p.Relevant && Array.IndexOf(people, p.Pose) >= 0).ToArray();
@@ -379,8 +389,9 @@ internal sealed class VisionPoseWorker : IDisposable
                     {
                         try
                         {
-                            observer.Observe(new VisionSceneInput(new(session, token, sampleTicks, people, 0, model.ExecutionProvider),
-                                crop, frameWidth, frameHeight) { Pixels = _image.AsSpan(0, w * h * 4), Width = w, Height = h, Stride = w * 4 },
+                            observer.Signal.Observe(new VisionSceneInput(new(session, token, sampleTicks, people, 0, model.ExecutionProvider),
+                                crop, frameWidth, frameHeight) { Pixels = _image.AsSpan(0, w * h * 4), Width = w, Height = h, Stride = w * 4,
+                                    Objects = ObjectsFor(observer.PluginId, sampleTicks, source) },
                                 subject[0], source);
                         }
                         catch (Exception e) { Trace.TraceWarning("Controller pose signal failed: {0}", e.GetType().Name); }
@@ -503,23 +514,7 @@ internal sealed class VisionPoseWorker : IDisposable
         double scale = Math.Min(1.0, MaxPatchSide / Math.Max(width, height));
         int w = Math.Clamp((int)Math.Round(width * scale), 1, MaxPatchSide);
         int h = Math.Clamp((int)Math.Round(height * scale), 1, MaxPatchSide);
-        if (frame.Surface is D3D12ClassifiedSurface d12)
-            d12.CopyThumbnail(crop, w, h, _patch);
-        else if (frame.Surface is D3D11ClassifiedSurface gpu)
-            gpu.CopyThumbnail(crop, w, h, _patch);
-        else
-        {
-            var src = MemoryMarshal.Cast<byte, uint>(frame.Pixels.Span);
-            var dst = MemoryMarshal.Cast<byte, uint>(_patch.AsSpan());
-            Span<int> columns = stackalloc int[MaxPatchSide];
-            for (int x = 0; x < w; x++)
-                columns[x] = Math.Clamp((int)(crop.Left * frame.Width + (x + .5) * width / w), 0, frame.Width - 1);
-            for (int y = 0; y < h; y++)
-            {
-                int row = Math.Clamp((int)(crop.Top * frame.Height + (y + .5) * height / h), 0, frame.Height - 1) * frame.Width;
-                for (int x = 0; x < w; x++) dst[y * w + x] = src[row + columns[x]];
-            }
-        }
+        CopyThumbnail(frame, crop, w, h, _patch);
         _patchCrop = crop;
         _patchW = w;
         _patchH = h;
@@ -552,15 +547,22 @@ internal sealed class VisionPoseWorker : IDisposable
         double scale = size / Math.Max(width, height);
         int w = Math.Clamp((int)Math.Round(width * scale), 1, size);
         int h = Math.Clamp((int)Math.Round(height * scale), 1, size);
-        if (frame.Surface is D3D12ClassifiedSurface d12)
-            d12.CopyThumbnail(crop, w, h, image);
-        else if (frame.Surface is D3D11ClassifiedSurface gpu)
-            gpu.CopyThumbnail(crop, w, h, image);
+        CopyThumbnail(frame, crop, w, h, image);
+        return (w, h);
+    }
+
+    // Nearest-pixel sampling on every surface. Body, hand and object inputs all use this copy.
+    internal static void CopyThumbnail(CapturedVisionFrame frame, VisionCrop crop, int w, int h, byte[] image)
+    {
+        if (w is < 1 or > MaxPatchSide || h is < 1 or > MaxPatchSide || image.Length < w * h * 4) throw new ArgumentException("Invalid thumbnail size.");
+        if (frame.Surface is D3D12ClassifiedSurface d12) d12.CopyThumbnail(crop, w, h, image);
+        else if (frame.Surface is D3D11ClassifiedSurface gpu) gpu.CopyThumbnail(crop, w, h, image);
         else
         {
+            double width = frame.Width * crop.Width, height = frame.Height * crop.Height;
             var src = MemoryMarshal.Cast<byte, uint>(frame.Pixels.Span);
             var dst = MemoryMarshal.Cast<byte, uint>(image.AsSpan());
-            Span<int> columns = stackalloc int[size];
+            Span<int> columns = stackalloc int[w];
             for (int x = 0; x < w; x++)
                 columns[x] = Math.Clamp((int)(crop.Left * frame.Width + (x + .5) * width / w), 0, frame.Width - 1);
             for (int y = 0; y < h; y++)
@@ -569,7 +571,6 @@ internal sealed class VisionPoseWorker : IDisposable
                 for (int x = 0; x < w; x++) dst[y * w + x] = src[row + columns[x]];
             }
         }
-        return (w, h);
     }
 
     internal void Cancel()

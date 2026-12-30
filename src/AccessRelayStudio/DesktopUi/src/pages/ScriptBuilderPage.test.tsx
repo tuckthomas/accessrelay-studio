@@ -108,6 +108,15 @@ describe('ScriptBuilderPage', () => {
     expect(screen.getByRole('button', { name: 'Start recording' })).toBeTruthy();
   });
 
+  it('opens a saved macro whose action moved to another add-on', () => {
+    const { source } = buildChainedLua([{ kind: 'pluginLua', pluginId: 'old', pluginName: 'Old', actionId: 'stop', label: 'Stop', source: 'wait(1)', waitAfterMs: 5 }]);
+    const moved = { pluginId: 'new', pluginName: 'New', formerPluginId: 'old', id: 'stop', label: 'Stop', kind: 'luaScript', source: 'wait(2)', tuning: { x: 1 } };
+    expect(parseChainedLua(source, [moved], [])).toEqual([expect.objectContaining({
+      pluginId: 'new', pluginName: 'New', actionId: 'stop', source: 'wait(2)', tuning: { x: 1 }, waitAfterMs: 5,
+    })]);
+    expect(parseChainedLua(source, [], [])?.[0]).toMatchObject({ pluginId: 'old', pluginName: 'Old' });
+  });
+
   it('buildChainedLua emits isolated do..end blocks and merges tuning', () => {
     const result = buildChainedLua([
       { kind: 'delay', durationMs: 25 },

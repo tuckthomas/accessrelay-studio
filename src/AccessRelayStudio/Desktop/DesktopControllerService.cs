@@ -281,7 +281,7 @@ internal sealed class DesktopControllerService : IDesktopModule, IMarketplaceIns
             }),
             luaScripts = _active.LuaScripts.Values.OrderBy(script => script.Name).Select(script => new { script.Id, script.Name,
                 training = script.Training?.Summary(script.Source),
-                addOnSteps = ControllerActionResolver.Steps(script.Source).Select(item => new { pluginId = item.PluginId, actionId = item.ActionId }),
+                addOnSteps = ControllerActionResolver.Steps(script.Source, _visionPlugins()).Select(item => new { pluginId = item.PluginId, actionId = item.ActionId }),
                 referencedPluginActions = LuaControllerScript.ReferencedPluginActions(script.Source).Select(item => new { pluginId = item.PluginId, actionId = item.ActionId }) })
         },
         devices = _runtime()?.Latest?.Input.Devices ?? [], selectedDeviceId = _runtime()?.Latest?.Input.DeviceId,
@@ -295,18 +295,23 @@ internal sealed class DesktopControllerService : IDesktopModule, IMarketplaceIns
         controls = ControlMap.All.Select(control => new { id = EnumName(control), label = ControlMap.Label(control), mask = (uint)control }),
         scripts = new[] { new { id = "passthrough", label = "Normal input" }, new { id = "lua", label = "Lua script" } },
         builtInScripts = BuiltInScripts.All.Select(script => new { script.Id, script.Name, source = script.Source }),
-        pluginActions = _visionPlugins().SelectMany(plugin => plugin.ControllerActions.Select(action => new
+        pluginActions = ControllerActionResolver.Actions(_visionPlugins()).Select(item =>
         {
-            pluginId = plugin.Id,
-            pluginName = plugin.Name,
-            id = action.Id,
-            label = action.Label,
-            kind = EnumName(action.Kind),
-            luaScriptId = action.Script?.Id,
-            source = action.Script?.Source,
-            tuning = action.Script is { } installed ? installed.Tuning.SetItems(_active.LuaScripts.GetValueOrDefault(installed.Id)?.Tuning ?? installed.Tuning) : null,
-            description = action.Description ?? ""
-        })),
+            var (plugin, action) = item;
+            return new
+            {
+                pluginId = plugin.Id,
+                pluginName = plugin.Name,
+                formerPluginId = action.FormerPluginId,
+                id = action.Id,
+                label = action.Label,
+                kind = EnumName(action.Kind),
+                luaScriptId = action.Script?.Id,
+                source = action.Script?.Source,
+                tuning = action.Script is { } installed ? installed.Tuning.SetItems(_active.LuaScripts.GetValueOrDefault(installed.Id)?.Tuning ?? installed.Tuning) : null,
+                description = action.Description ?? ""
+            };
+        }),
         recordingChannels = Enum.GetValues<RecordingChannels>().Where(value => value != RecordingChannels.None)
             .Select(value => new { id = EnumName(value), label = ChannelLabel(value) }),
         driverAvailable = VirtualMicDriver.IsAvailable, profileDirectory = _store.DirectoryPath, status = GetStatus(),
@@ -634,7 +639,7 @@ internal sealed class DesktopControllerService : IDesktopModule, IMarketplaceIns
                 var profile = script == ScriptKind.Lua && luaId is { } chosen ? BuiltInScripts.Include(_active, chosen) : _active;
                 if (script == ScriptKind.Lua && luaId is { } pluginLuaId && !profile.LuaScripts.ContainsKey(pluginLuaId))
                 {
-                    var actionScript = _visionPlugins().SelectMany(plugin => plugin.ControllerActions)
+                    var actionScript = ControllerActionResolver.Actions(_visionPlugins()).Select(item => item.Action)
                         .FirstOrDefault(item => item.Kind == PluginControllerActionKind.LuaScript && item.Script?.Id == pluginLuaId)?.Script;
                     if (actionScript is not null) profile = profile.WithLuaScript(actionScript);
                 }

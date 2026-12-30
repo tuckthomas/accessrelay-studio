@@ -60,6 +60,31 @@ internal sealed class InstalledGamePlugins(
         .Where(item => item.Pack.Manifest.Assets.Any(a => a.Shared && a.Path == SharedPoseStore.AssetPath))
         .Select(item => PoseGame.From(item.Pack.Manifest, item.Vision is IVisionMovementPlugin { UsesRightStick: true }))
         .ToArray();
+    // Contract 36. Only an add-on that declares its classes can subscribe to the title's detector.
+    internal VisionObjectSubscriber[] ObjectConsumers() => _active
+        .Where(item => item.Vision is IVisionObjectConsumer { ObjectClasses.Count: > 0 })
+        .Select(item => new VisionObjectSubscriber(PoseGame.From(item.Pack.Manifest, item.Vision is IVisionMovementPlugin { UsesRightStick: true }),
+            ((IVisionObjectConsumer)item.Vision).ObjectClasses[0]))
+        .ToArray();
+    // A package can depend on a detector. Its weights live in shared storage, so add-ons for
+    // one title resolve the same digest to one file. A bad manifest leaves the detector off.
+    internal VisionObjectManifest[] ObjectManifests() => _active.Select(item =>
+        {
+            var assets = item.Pack.Manifest.Assets;
+            if (assets.FirstOrDefault(a => a.Kind == GamePackAssetKind.Data && a.Path == SharedPoseStore.ObjectsManifestPath) is not { } entry) return null;
+            try
+            {
+                var detector = VisionObjectManifest.Parse(ReadChecked(item.Pack, entry));
+                bool Declared(VisionObjectWeights? weights, bool half) => weights is null || assets.Contains(weights.Asset(half));
+                return detector.TitleKey == PoseGame.From(item.Pack.Manifest, false).Key && Declared(detector.Fp16, true) && Declared(detector.Fp32, false)
+                    ? detector : throw new InvalidDataException("The detector differs from its package declaration.");
+            }
+            catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException)
+            {
+                System.Diagnostics.Trace.TraceWarning("Object detector ignored ({0}: {1}).", item.Pack.Manifest.Id, error.Message);
+                return null;
+            }
+        }).OfType<VisionObjectManifest>().ToArray();
 
     internal IReadOnlyList<IVisionGamePlugin> Plugins => _active.Select(item => item.Vision).ToArray();
     internal string? VersionOf(IVisionGamePlugin? plugin) =>
@@ -227,7 +252,7 @@ internal sealed class InstalledGamePlugins(
             throw new InvalidDataException("The loaded implementation does not match its package declaration.");
         if (runtime.ContractVersion >= 32)
         {
-            var pose = pack.Manifest.Assets.SingleOrDefault(a => a.Shared);
+            var pose = pack.Manifest.Assets.SingleOrDefault(a => a.Shared && a.Path == SharedPoseStore.AssetPath);
             if ((plugin is IVisionMovementPlugin movement && movement.MovementModels.PoseSha256 != pose?.Sha256) ||
                 (plugin is IVisionAutopilotPlugin pilot && pilot.AutopilotModels.PoseSha256 != pose?.Sha256))
                 throw new InvalidDataException("The tracker and its shared pose dependency disagree.");
@@ -397,7 +422,7 @@ internal sealed class InstalledGamePlugins(
     internal string ModelDirectory(string gameId)
     {
         var pack = Require(gameId).Pack;
-        if (pack.Manifest.Assets.FirstOrDefault(a => a.Shared) is { } pose &&
+        if (pack.Manifest.Assets.FirstOrDefault(a => a.Shared && a.Path == SharedPoseStore.AssetPath) is { } pose &&
             !pack.Manifest.Assets.Any(a => a.Kind == GamePackAssetKind.CaptureModel && !a.Shared))
             return Path.GetDirectoryName(pack.ResourcePath(pose))!;
         return Path.Combine(pack.DirectoryPath, "capture-models");

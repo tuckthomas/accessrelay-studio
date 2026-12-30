@@ -32,6 +32,9 @@ internal abstract class DiagnosticRecording : IDisposable
         // Set once, on the first frame processed after the scan finished. Use its own capture time.
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public VisionSceneView? Scene { get; init; }
+        // Set once, on the first frame processed after detection finished. Use its own capture time.
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public VisionObjectDetections? Objects { get; init; }
         public string? File { get; set; }
         public string ImageStatus { get; set; } = "pending";
         public long? SourcePtsNs { get; init; }
@@ -75,11 +78,11 @@ internal abstract class DiagnosticRecording : IDisposable
         VisionSignalObservation? signal, VisionSignalContext? physical, ControllerState? requested,
         VisionStatusSnapshot output, VisionActionReceipt? receipt, bool fresh, bool submitted, bool accepted,
         CapturePipelineSnapshot? pipeline, VisionActionReceipt? attempt = null, StreamTelemetryAssessment? streamTelemetry = null,
-        VisionSceneView? scene = null)
+        VisionSceneView? scene = null, VisionObjectDetections? objects = null)
     {
         Record(frame, new FrameEntry(frame.Sequence, frame.CaptureTicks, frame.CompositorTicks, frame.SourceGeneration,
             frame.Width, frame.Height, frame.Stride, completedTicks, processingMs, signal, physical,
-            requested, output, receipt, fresh, submitted, accepted, pipeline) { SourcePtsNs = frame.SourcePtsNs, LastAttempt = attempt, StreamTelemetry = streamTelemetry, Scene = scene });
+            requested, output, receipt, fresh, submitted, accepted, pipeline) { SourcePtsNs = frame.SourcePtsNs, LastAttempt = attempt, StreamTelemetry = streamTelemetry, Scene = scene, Objects = objects });
     }
     protected abstract void Record(CapturedVisionFrame frame, FrameEntry entry);
 }

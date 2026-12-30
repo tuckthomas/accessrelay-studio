@@ -51,10 +51,11 @@ internal sealed class StudioRuntime : IDisposable, IAsyncDisposable
     private readonly ControllerOutputArbiter _vision = new(Stopwatch.Frequency);
     internal string HistoryRunId => _vision.RunId;
     private readonly VisionStrokeCapture _strokeCapture = new(Stopwatch.Frequency);
-    internal volatile IControllerPoseSignal[] PoseSignals = [];
-    private static IControllerPoseSignal[] SignalsFor(StudioProfile profile) =>
+    // Keep the owner with each signal. The object detector's mode belongs to the add-on.
+    internal volatile PoseSignalSource[] PoseSignals = [];
+    private static PoseSignalSource[] SignalsFor(StudioProfile profile) =>
         profile.Bindings.Values.Where(b => b.Enabled && b.Script == ScriptKind.Lua && b.LuaScriptId.HasValue)
-            .SelectMany(b => profile.LuaScripts[b.LuaScriptId!.Value].PoseSignals?.Values ?? [])
+            .SelectMany(b => profile.LuaScripts[b.LuaScriptId!.Value].PoseSignals?.Select(s => new PoseSignalSource(s.Key, s.Value)) ?? [])
             .Distinct().ToArray();
 
     internal VisionMovement Movement => _vision.Movement;

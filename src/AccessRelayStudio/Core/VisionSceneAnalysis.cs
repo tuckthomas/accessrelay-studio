@@ -32,6 +32,9 @@ public readonly ref struct VisionSceneInput(VisionPoseSample sample, VisionCrop 
     public int Width { get; init; }
     public int Height { get; init; }
     public int Stride { get; init; }
+    /// <summary>Contract 36. Shared detections matched to this sample's capture time, or the reason
+    /// there are none. The default is Off.</summary>
+    public VisionObjectRead Objects { get; init; }
 }
 
 /// <summary>Contract 18. Follows people across pose samples for the overlay and diagnostics.

@@ -18,6 +18,7 @@ if (args is ["--shared-pose", .. var posePacks]) { await SharedPoseVerification.
 if (args is ["--movement-pack", var movementManifest, var modelManifest]) { MovementVerification.VerifyPackages(movementManifest, modelManifest); return; }
 if (args is ["--player-menu"]) { PlayerQuickChoices(); PlayerRecordingSwitches(); PlayerShotReview(); Console.WriteLine("PASS player menus."); return; }
 if (args is ["--autopilot"]) { AutopilotVerification.Run(); return; }
+if (args is ["--moved-actions"]) { MovedActionVerification.Run(); return; }
 if (args is ["--movement"]) { MovementVerification.Run(); return; }
 if (args is ["--vision-only"]) { MovementVerification.Run(); AutopilotVerification.Run(); VisionVerification.Run(); InputSchedulingVerification.Run(); Console.WriteLine("SUCCESS Vision output verification."); return; }
 if (args is ["--committed-stroke-replay", var attempts, var replayOutput]) { CommittedStrokeReplayVerification.Run(attempts, replayOutput); return; }
@@ -88,6 +89,7 @@ var tests = new (string Name, Action Run)[]
     ("Vision deadlines, manual cancellation, release latch, generations, freshness and ownership", VisionVerification.Run),
     ("Input timing, cancellation and stream-health evidence", InputSchedulingVerification.Run),
     ("Lua timing, live input, state, cancellation, budgets and profile compatibility", LuaVerification.Run),
+    ("Actions moved to another add-on keep saved macros and buttons working", MovedActionVerification.Run),
     ("Legacy bindings and manual passthrough", Defaults),
     ("Preview and runtime agree for all five variants", AllTrajectories),
     ("Down/up sweep totals and phase boundaries", SweepDurations),

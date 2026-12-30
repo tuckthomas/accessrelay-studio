@@ -47,6 +47,10 @@ internal sealed class VisionSession : IDisposable
     private VisionSceneView? _scene;
     private volatile bool _poseOverlayActive, _poseEnabled;
     internal RtmoPolicy? PosePolicy { get; set; }
+    // The frame loop reads this once per frame. A new mode applies without restarting capture.
+    internal volatile VisionObjectPolicy ObjectPolicy = VisionObjectPolicy.None;
+    private volatile VisionObjectHost? _objects;
+    internal VisionObjectTelemetry ObjectTelemetry => _objects?.Telemetry ?? VisionObjectTelemetry.Off;
     internal string? PosePluginId { get; set; }
     internal volatile string? ActivePoseModel;
     internal volatile string? MovementPoseModel;
@@ -362,6 +366,9 @@ internal sealed class VisionSession : IDisposable
         bool modelLoadFailed = false;
         Task telemetryWorker = Task.CompletedTask, previewTask = Task.CompletedTask;
         VisionPoseWorker? poses = null;
+        var objects = _objects = new VisionObjectHost();
+        VisionObjectDetections? lastObjects = null;
+        string?[] objectAddons = new string?[8];
         VisionHudOcrWorker? hudOcr = null;
         VisionSceneView? lastScene = null;
         using var telemetryStop = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
@@ -391,7 +398,7 @@ internal sealed class VisionSession : IDisposable
                 {
                     poses = new VisionPoseWorker(resolvedPoseModels ?? autopilotRun.Owner.Models,
                         settings.ExecutionProvider, resolvedPoseModels is not null && poseRoot is not null ? poseRoot : autopilotRun.Owner.ModelRoot,
-                        sceneAnalyzer, Plans().Primary);
+                        sceneAnalyzer, Plans().Primary) { Objects = objects, AnalyzerId = primary };
                     return;
                 }
                 if (_runtime.Movement.Current is { } binding && poses is null)
@@ -400,12 +407,13 @@ internal sealed class VisionSession : IDisposable
                     // binding can point directly to the shared body model.
                     var root = resolvedPoseModels is not null && poseRoot is not null ? poseRoot : binding.Root;
                     poses = new VisionPoseWorker(resolvedPoseModels ?? binding.Plugin.MovementModels,
-                        settings.ExecutionProvider, root, sceneAnalyzer, Plans().Primary);
+                        settings.ExecutionProvider, root, sceneAnalyzer, Plans().Primary) { Objects = objects, AnalyzerId = primary };
                     return;
                 }
                 bool allowed = posePredictor?.PoseDetectionEnabled ?? _poseEnabled;
                 if (poses is null && (loadModel || _poseOverlayActive || _runtime.PoseSignals.Length > 0) && poseRoot is not null && resolvedPoseModels is not null && allowed)
-                    poses = new VisionPoseWorker(resolvedPoseModels, settings.ExecutionProvider, poseRoot, sceneAnalyzer, Plans().Primary);
+                    poses = new VisionPoseWorker(resolvedPoseModels, settings.ExecutionProvider, poseRoot, sceneAnalyzer, Plans().Primary)
+                    { Objects = objects, AnalyzerId = primary };
             }
             PreparePose();
             var window = capture as RemotePlayCapture;
@@ -684,6 +692,21 @@ internal sealed class VisionSession : IDisposable
                                 poses.OfferOverlay(frame, movement: movement, autopilot: autopilot);
                             else poses.Cancel();
                         }
+                        // Shot timing and pose use this frame first. Do not start another GPU job during an armed shot.
+                        // Add-ons use their own detection until results are current again.
+                        objects.Policy = ObjectPolicy;
+                        int addons = 0;
+                        if (poses is not null && poseAllowed)
+                        {
+                            if (autopilot is not null) objectAddons[addons++] = autopilot.Owner.Id;
+                            if (movement is not null) objectAddons[addons++] = movement.Owner.Id;
+                            if (sceneAnalyzer is not null) objectAddons[addons++] = primary;
+                            foreach (var observer in observers)
+                                if (addons < objectAddons.Length) objectAddons[addons++] = observer.PluginId;
+                        }
+                        objects.Update(objectAddons.AsSpan(0, addons));
+                        if (fresh && addons > 0 && !(sampled.Armed && sampled.ShotToken != 0))
+                            objects.Offer(frame, poses!.SampledTicks == frame.CaptureTicks);
                         if (model is not null && (regions is null || regions.Valid))
                         {
                             var prediction = model.PushFrame(frame, observedStatus);
@@ -706,12 +729,15 @@ internal sealed class VisionSession : IDisposable
                         lock (_gate) diagnostic = _diagnosticRecorder;
                         // Live inference above always reads the original capture. Do no diagnostic
                         // copying, encoding or extra runtime sampling when recording is off.
+                        VisionObjectDetections? newObjects = null;
+                        if (diagnostic is { AcceptingFrames: true } && objects.Latest is { } detected && !ReferenceEquals(detected, lastObjects))
+                            newObjects = lastObjects = detected;
                         if (diagnostic is { AcceptingFrames: true })
                             diagnostic.Capture(frame, completed, processingMs, predictor is null ? null : _signal,
                                 signalContext, _runtime.Latest?.Output, _runtime.VisionStatus, _runtime.LastVisionAction,
                                 fresh, submitted, accepted, source.Pipeline is { } pipeline && capture is DecodedStreamCapture directCapture
                                     ? pipeline with { FrameTiming = directCapture.TimingAt(frame.CaptureTicks) } : source.Pipeline,
-                                _runtime.LastVisionAttempt, _runtime.VisionStreamTelemetry, newScene);
+                                _runtime.LastVisionAttempt, _runtime.VisionStreamTelemetry, newScene, newObjects);
                         double? preprocessingMs = null, inferenceMs = null;
                         model?.Diagnostics.FrameTimings(frame.Sequence, out preprocessingMs, out inferenceMs);
                         if (predictor is not null) { preprocessingMs = _signal?.ProcessingMs; inferenceMs = 0; }
@@ -847,6 +873,9 @@ internal sealed class VisionSession : IDisposable
             MovementPoseModel = null;
             try { poses?.Dispose(); }
             catch (Exception error) { lock (_gate) _status = _status with { Message = "Pose shutdown failed. " + error.Message }; }
+            _objects = null;
+            try { objects.Dispose(); }
+            catch (Exception error) { lock (_gate) _status = _status with { Message = "Object detector shutdown failed. " + error.Message }; }
             try { model?.Dispose(); predictor?.Dispose(); _livePredictor = null; }
             catch (Exception error) { lock (_gate) _status = _status with { Message = "Model shutdown failed: " + error.Message }; }
             try { acquisition?.Dispose(); }
