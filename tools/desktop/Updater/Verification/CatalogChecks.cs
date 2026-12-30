@@ -109,6 +109,45 @@ internal sealed class CatalogChecks(GamePackLibrary library) : IMarketplaceInsta
         Require(store.InstalledMarketplacePack(offer.Id) == null && !Directory.Exists(selected.DirectoryPath) && !Directory.Exists(prior.DirectoryPath)
             && store.InstalledMarketplacePack("second") != null, "Uninstall changed the wrong packages.");
 
+        // The catalog may be unavailable or describe a different kind in the next release.
+        // Use a real package import, with this test assembly standing in for the provider.
+        byte[] assembly = File.ReadAllBytes(typeof(CatalogChecks).Assembly.Location);
+        MarketplaceEntry Provider(string id, string version)
+        {
+            var manifest = new GamePackManifest
+            {
+                SchemaVersion = 2, ApiVersion = 2, Id = id, Version = version,
+                Name = "Example provider", Description = "Example", License = "0BSD",
+                Runtime = new("runtime/provider.dll", "Example.Factory", "", "", "", 35, AiProvider: true),
+                Assets = [new("runtime/provider.dll", GamePackAssetKind.Runtime, assembly.Length, Convert.ToHexStringLower(SHA256.HashData(assembly)))]
+            };
+            string path = $"packages/{id}/{version}/";
+            var raw = JsonSerializer.SerializeToUtf8Bytes(manifest, GamePackDefinition.Json);
+            feed.Data[MarketplaceClient.ContentUrl + path + "pack.json"] = raw;
+            feed.Data[MarketplaceClient.ContentUrl + path + manifest.Runtime.Assembly] = assembly;
+            return new(id, manifest.Name, manifest.Description, "Example", version, "plugin", manifest.License,
+                path + "pack.json", Convert.ToHexStringLower(SHA256.HashData(raw)), [], NativeCode: true);
+        }
+        var provider = Provider("example-provider", "1.0.0");
+        var replacement = Provider("second", "2.0.0");
+        var profile = Listing("controller", "1.0.0") with { Kind = "controller-profile" };
+        feed.Data[catalog] = JsonSerializer.SerializeToUtf8Bytes(new MarketplaceCatalog(1, [provider, replacement, profile]), GamePackDefinition.Json);
+        await Command("refresh", new { });
+        busy = true;
+        await Throws<InvalidOperationException>(() => Command("install", profile));
+        await Throws<InvalidOperationException>(() => Command("install", replacement));
+        await Command("install", provider);
+        Require(store.HasMarketplacePack(provider.Id, provider.Version, provider.ManifestSha256), "Gameplay blocked the AI provider install.");
+        using (var offline = new DesktopMarketplaceService(store, plugins, CheckIdle, offline: true))
+        {
+            await Throws<InvalidOperationException>(() => offline.InvokeAsync("uninstall", JsonSerializer.SerializeToElement(new { id = "second" })));
+            await offline.InvokeAsync("uninstall", JsonSerializer.SerializeToElement(provider, DesktopJson.Options));
+        }
+        Require(store.InstalledMarketplacePack(provider.Id) is null && store.InstalledMarketplacePack("second") is not null,
+            "Offline removal did not distinguish a non-game provider from a controller script.");
+        busy = false;
+        Console.WriteLine("PASS non-game provider changes during play and offline controller protection.");
+
         var first = Listing("racer-assist", "1.0.0", 11) with {
             CoverPath = "packages/racer-assist/1.0.0/data/cover.jpg", CoverSha256 = new string('a', 64) };
         var second = Listing("racer-timing", "1.0.0", 11);

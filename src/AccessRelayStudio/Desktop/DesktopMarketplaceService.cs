@@ -46,6 +46,11 @@ internal sealed class DesktopMarketplaceService(IMarketplaceInstallation control
     private static bool RequiresGameplayIdle(string gameId, string kind) =>
         gameId.Length > 0 || kind is "controller-profile" or "script" or "training-plugin";
 
+    // Installed manifests have no catalog kind. Game-neutral scripts and controller
+    // profiles lack a runtime, while audio, workspace and AI add-ons declare one.
+    private static bool RequiresGameplayIdle(GamePackManifest manifest) =>
+        manifest.GameId.Length > 0 || (manifest.Runtime is null && !manifest.IsTheme);
+
     internal object? UpdateSummary()
     {
         if (_catalog is null) return null;
@@ -163,9 +168,7 @@ internal sealed class DesktopMarketplaceService(IMarketplaceInstallation control
                 var pack = controller.InstalledMarketplacePack(id);
                 if (pack is null || (version.Length > 0 && pack.Manifest.Version != version))
                     throw new InvalidOperationException("The installed add-on changed. Refresh Add-ons and try again.");
-                bool uninstallNeedsIdle = RequiresGameplayIdle(pack.Manifest.GameId,
-                    pack.Manifest.IsTheme ? "theme" : pack.Manifest.GameId.Length > 0 ? "training-plugin" : "plugin");
-                Action? uninstallIdle = uninstallNeedsIdle ? requirePluginIdle : null;
+                Action? uninstallIdle = RequiresGameplayIdle(pack.Manifest) ? requirePluginIdle : null;
                 uninstallIdle?.Invoke();
                 await controller.UninstallMarketplacePackAsync(pack, visionPlugins, uninstallIdle, _stop.Token);
                 return GetState();
@@ -199,9 +202,10 @@ internal sealed class DesktopMarketplaceService(IMarketplaceInstallation control
                     }
                 }
             }
-            bool needsIdle = RequiresGameplayIdle(entry.GameId, entry.Kind);
-            Action? installIdle = needsIdle ? requirePluginIdle : null;
             var installed = controller.InstalledMarketplacePack(entry.Id);
+            bool needsIdle = RequiresGameplayIdle(entry.GameId, entry.Kind)
+                || (installed is not null && RequiresGameplayIdle(installed.Manifest));
+            Action? installIdle = needsIdle ? requirePluginIdle : null;
             if (installed is not null && !IsUpdate(entry, installed)
                 && !controller.HasMarketplacePack(entry.Id, entry.Version, entry.ManifestSha256))
                 throw new InvalidOperationException("A newer or different package is already installed. Refresh Marketplace.");
