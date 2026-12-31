@@ -1,3 +1,5 @@
+pub(crate) mod publication;
+use publication::gpu_error;
 use std::ffi::c_void;
 use std::sync::{Mutex, OnceLock};
 
@@ -134,6 +136,7 @@ unsafe impl Send for ExportedD3D12Frame {}
 unsafe impl Sync for ExportedD3D12Frame {}
 
 struct SharedSlot {
+    finished: u64,
     d3d11_tex: ID3D11Texture2D,
     d3d12_res: ID3D12Resource,
 }
@@ -220,6 +223,8 @@ pub struct D3D12Presenter {
     fence_value: u64,
     swapchain: Option<IDXGISwapChain3>,
     low_latency: bool,
+    publication: publication::Pool,
+    in_flight: [Option<ID3D12Resource>; 2],
     shared_bridge: Option<SharedBridge>,
     cpu_upload: Option<CpuUploadState>,
     present_pipe: Option<PresentPipeline>,
@@ -389,6 +394,8 @@ impl D3D12Presenter {
                 fence_value: 0,
                 swapchain,
                 low_latency,
+                publication: publication::Pool::default(),
+                in_flight: [None, None],
                 shared_bridge: None,
                 cpu_upload: None,
                 present_pipe: None,
@@ -414,6 +421,7 @@ impl D3D12Presenter {
             return Ok(());
         }
         if self.shared_bridge.as_ref().is_none_or(|b| b.width != width || b.height != height) {
+            self.wait_for_fence(self.fence_value);
             let bridge = self.create_shared_bridge(d3d11_dev, d3d11_ctx, width, height)?;
             self.shared_bridge = Some(bridge);
         }
@@ -449,11 +457,14 @@ impl D3D12Presenter {
         decoded_qpc: i64,
     ) -> Result<ExportedD3D12Frame, (i32, String)> {
         if self.shared_bridge.as_ref().is_none_or(|b| b.width != width || b.height != height) {
+            self.wait_for_fence(self.fence_value);
             let bridge = self.create_shared_bridge(d3d11_dev, d3d11_ctx, width, height)?;
             self.shared_bridge = Some(bridge);
         }
-        let bridge = self.shared_bridge.as_mut().unwrap();
+        let bridge = self.shared_bridge.as_ref().unwrap();
         let slot_idx = bridge.next_slot % bridge.slots.len();
+        self.wait_for_fence(bridge.slots[slot_idx].finished);
+        let bridge = self.shared_bridge.as_mut().unwrap();
         bridge.next_slot = bridge.next_slot.wrapping_add(1);
         let slot = &bridge.slots[slot_idx];
 
@@ -537,7 +548,7 @@ impl D3D12Presenter {
                 open_res.map_err(|e| (AR_ERR_GPU, format!("D3D12 OpenSharedHandle(tex) failed: {e}")))?;
                 let d3d12_res =
                     d3d12_res.ok_or((AR_ERR_GPU, "OpenSharedHandle(tex) returned null".into()))?;
-                slots.push(SharedSlot { d3d11_tex, d3d12_res });
+                slots.push(SharedSlot { d3d11_tex, d3d12_res, finished: 0 });
             }
 
             let dev5: ID3D11Device5 = d3d11_dev
@@ -645,7 +656,7 @@ impl D3D12Presenter {
 
             if up.state != D3D12_RESOURCE_STATE_COPY_DEST {
                 let barrier = transition_barrier(&up.nv12_res, up.state, D3D12_RESOURCE_STATE_COPY_DEST);
-                self.cmd_list.ResourceBarrier(&[barrier]);
+                barriers(&self.cmd_list, [barrier]);
                 up.state = D3D12_RESOURCE_STATE_COPY_DEST;
             }
             let dst_y = D3D12_TEXTURE_COPY_LOCATION {
@@ -698,16 +709,16 @@ impl D3D12Presenter {
             let _ = std::mem::ManuallyDrop::into_inner(src_uv.pResource);
 
             let to_common = transition_barrier(&up.nv12_res, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COMMON);
-            self.cmd_list.ResourceBarrier(&[to_common]);
+            barriers(&self.cmd_list, [to_common]);
             up.state = D3D12_RESOURCE_STATE_COMMON;
             self.cmd_list.Close().map_err(|e| (AR_ERR_GPU, format!("Close failed: {e}")))?;
 
             let list: ID3D12CommandList = self.cmd_list.cast().unwrap();
             self.queue.ExecuteCommandLists(&[Some(list)]);
-            self.fence_value += 1;
             self.queue
-                .Signal(&self.fence, self.fence_value)
+                .Signal(&self.fence, self.fence_value + 1)
                 .map_err(|e| (AR_ERR_GPU, format!("Signal failed: {e}")))?;
+            self.fence_value += 1;
             self.allocator_fences[slot] = self.fence_value;
 
             Ok(ExportedD3D12Frame {
@@ -746,8 +757,11 @@ impl D3D12Presenter {
         self.wait_for_fence(self.allocator_fences[slot]);
         unsafe {
             let inc = self.device.GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
-            let cpu = pipe.heap.GetCPUDescriptorHandleForHeapStart();
-            let gpu = pipe.heap.GetGPUDescriptorHandleForHeapStart();
+            self.in_flight[slot] = Some(frame.resource.clone());
+            let mut cpu = pipe.heap.GetCPUDescriptorHandleForHeapStart();
+            let mut gpu = pipe.heap.GetGPUDescriptorHandleForHeapStart();
+            cpu.ptr += 3 * slot * inc as usize;
+            gpu.ptr += 3 * slot as u64 * inc as u64;
 
             let y_srv = D3D12_SHADER_RESOURCE_VIEW_DESC {
                 Format: DXGI_FORMAT_R8_UNORM,
@@ -782,7 +796,7 @@ impl D3D12Presenter {
             self.cmd_list.Reset(&self.allocators[slot], &pipe.pso).map_err(|e| (AR_ERR_GPU, format!("cmd_list Reset failed: {e}")))?;
 
             let to_srv = transition_barrier(&frame.resource, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
-            self.cmd_list.ResourceBarrier(&[to_srv]);
+            barriers(&self.cmd_list, [to_srv]);
             self.cmd_list.SetComputeRootSignature(&pipe.root_sig);
             self.cmd_list.SetDescriptorHeaps(&[Some(pipe.heap.clone())]);
             self.cmd_list.SetComputeRootDescriptorTable(0, gpu);
@@ -792,21 +806,21 @@ impl D3D12Presenter {
 
             let b1 = transition_barrier(&pipe.bgra_res, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE);
             let b2 = transition_barrier(&backbuffer, D3D12_RESOURCE_STATE_PRESENT, D3D12_RESOURCE_STATE_COPY_DEST);
-            self.cmd_list.ResourceBarrier(&[b1, b2]);
+            barriers(&self.cmd_list, [b1, b2]);
             self.cmd_list.CopyResource(&backbuffer, &pipe.bgra_res);
             let b3 = transition_barrier(&pipe.bgra_res, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
             let b4 = transition_barrier(&backbuffer, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_PRESENT);
             let b5 = transition_barrier(&frame.resource, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COMMON);
-            self.cmd_list.ResourceBarrier(&[b3, b4, b5]);
+            barriers(&self.cmd_list, [b3, b4, b5]);
             self.cmd_list.Close().map_err(|e| (AR_ERR_GPU, format!("Close failed: {e}")))?;
 
-            let _ = self.queue.Wait(&frame.fence, frame.fence_value);
+            self.queue.Wait(&frame.fence, frame.fence_value).map_err(gpu_error)?;
             let list: ID3D12CommandList = self.cmd_list.cast().unwrap();
             self.queue.ExecuteCommandLists(&[Some(list)]);
+            self.queue.Signal(&self.fence, self.fence_value + 1).map_err(gpu_error)?;
             self.fence_value += 1;
-            let _ = self.queue.Signal(&self.fence, self.fence_value);
             self.allocator_fences[slot] = self.fence_value;
-            let _ = sc.Present(if self.low_latency { 0 } else { 1 }, Default::default());
+            sc.Present(if self.low_latency { 0 } else { 1 }, Default::default()).ok().map_err(gpu_error)?;
         }
         Ok(())
     }
@@ -919,7 +933,7 @@ void main(uint3 id : SV_DispatchThreadID) {
 
             let heap_desc = D3D12_DESCRIPTOR_HEAP_DESC {
                 Type: D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,
-                NumDescriptors: 3,
+                NumDescriptors: 6,
                 Flags: D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE,
                 NodeMask: 0,
             };
@@ -944,12 +958,12 @@ void main(uint3 id : SV_DispatchThreadID) {
                     Texture2D: D3D12_TEX2D_UAV::default(),
                 },
             };
-            self.device.CreateUnorderedAccessView(
-                &bgra_res,
-                None,
-                Some(&uav_desc),
-                D3D12_CPU_DESCRIPTOR_HANDLE { ptr: cpu.ptr + 2 * inc as usize },
-            );
+            for slot in 0..2 {
+                self.device.CreateUnorderedAccessView(
+                    &bgra_res, None, Some(&uav_desc),
+                    D3D12_CPU_DESCRIPTOR_HANDLE { ptr: cpu.ptr + (3 * slot + 2) * inc as usize },
+                );
+            }
 
             Ok(PresentPipeline { root_sig, pso, heap, bgra_res, width, height })
         }
@@ -1052,6 +1066,16 @@ fn create_texture_2d(
     unsafe { device.CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, state, None, &mut res) }
         .map_err(|e| (AR_ERR_GPU, format!("CreateCommittedResource(tex2d) failed: {e}")))?;
     res.ok_or((AR_ERR_GPU, "CreateCommittedResource(tex2d) returned null".into()))
+}
+
+// windows-rs represents the transition union with ManuallyDrop. The command list
+// copies the descriptors, so release our cloned resource references immediately.
+unsafe fn barriers<const N: usize>(list: &ID3D12GraphicsCommandList, mut items: [D3D12_RESOURCE_BARRIER; N]) {
+    unsafe { list.ResourceBarrier(&items); }
+    for item in &mut items {
+        let mut t = unsafe { std::mem::ManuallyDrop::take(&mut item.Anonymous.Transition) };
+        unsafe { std::mem::ManuallyDrop::drop(&mut t.pResource); }
+    }
 }
 
 fn transition_barrier(

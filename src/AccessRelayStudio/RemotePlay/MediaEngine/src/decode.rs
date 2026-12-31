@@ -330,6 +330,13 @@ impl H264Decoder {
         self.d3d11_context.as_ref()
     }
 
+    pub(crate) fn after_present(&self, fence: &windows::Win32::Graphics::Direct3D12::ID3D12Fence, value: u64) -> Result<(), (i32, String)> {
+        if let Some(decoder) = &self.d3d12_video {
+            decoder.after_present(fence, value)?;
+        }
+        Ok(())
+    }
+
     pub fn is_hardware(&self) -> bool {
         self.d3d12_video.is_some() || self.d3d11_device.is_some()
     }

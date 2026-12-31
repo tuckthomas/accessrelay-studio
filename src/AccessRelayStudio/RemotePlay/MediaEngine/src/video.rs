@@ -10,7 +10,7 @@ use access_relay_transport::rtp::AccessUnit;
 use std::{
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, AtomicU64, Ordering::*},
+        atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering::*},
         mpsc::{self, SyncSender},
     },
     thread::{self, JoinHandle},
@@ -24,6 +24,7 @@ const EXPORT_AGE: Duration = Duration::from_millis(500);
 #[derive(Default)]
 pub struct State {
     pub history: Mutex<History>,
+    pub last_request: AtomicI64,
     pub recording: AtomicU64,
     pub recording_lost: AtomicU64,
     pub decode_lost: AtomicU64,
@@ -347,6 +348,25 @@ fn decode(ctx: Arc<Workers>, rx: mpsc::Receiver<(Arc<Picture>, bool)>) {
                 }
                 timing.submitted_qpc = qpc_now();
             }
+            let wanted = state.last_request.load(Acquire);
+            let observe = wanted > 0 && last_output.saturating_sub(wanted) <= qpc_frequency() / 4;
+            let observation = if observe {
+                match presenter.publish(&surface) {
+                    Ok(item) => item,
+                    Err(_) => {
+                        state.failed.store(true, Release);
+                        return;
+                    }
+                }
+            } else {
+                None
+            };
+            if (ctx.compose || observation.is_some())
+                && presenter.finish_picture(dec, &surface).is_err()
+            {
+                state.failed.store(true, Release);
+                return;
+            }
             drop(guard);
             consecutive_failures = 0;
             if let Ok(mut t) = ctx.telemetry.lock() {
@@ -357,9 +377,15 @@ fn decode(ctx: Arc<Workers>, rx: mpsc::Receiver<(Arc<Picture>, bool)>) {
             if let Ok(mut history) = state.history.lock() {
                 history.push(timing);
             }
-            if let Ok(mut slot) = ctx.frames.0.lock() {
-                *slot = Some((surface, dec.tier as u32));
+            if let Some(picture) = observation
+                && let Ok(mut slot) = ctx.frames.0.lock()
+            {
+                if slot.replace((picture, dec.tier as u32)).is_some() {
+                    state.stale_observations.fetch_add(1, Relaxed);
+                }
                 ctx.frames.1.notify_one();
+            } else if observe {
+                state.stale_observations.fetch_add(1, Relaxed);
             }
         }
     }

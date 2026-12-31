@@ -7,7 +7,7 @@ namespace AccessRelayStudio.RemotePlay;
 internal static partial class RustMediaEngineNative
 {
     private const string Library = "relay:mediaengine";
-    internal const uint AbiVersion = 6;
+    internal const uint AbiVersion = 7;
 
     internal const int Ok = 0;
     internal const int ErrInvalidArg = -1;
@@ -265,7 +265,8 @@ internal static partial class RustMediaEngineNative
     [LibraryImport(Library)] internal static partial int ar_media_session_recording(nint handle, ulong token);
     [LibraryImport(Library)] internal static partial int ar_media_session_timings(nint handle, ulong after, long ticks,
         ref NativeTiming output, nuint capacity, nuint stride, out nuint written);
-    [LibraryImport(Library)] internal static partial int ar_media_session_pull_frame(nint handle, uint timeoutMs, ref VideoFrame outFrame);
+    [LibraryImport(Library)] internal static partial int ar_media_session_pull_frame(nint handle, uint timeoutMs, ref VideoFrame outFrame, out nint lease);
+    [LibraryImport(Library)] internal static partial void ar_media_release_picture(nint lease);
     [LibraryImport(Library)] internal static partial int ar_media_decode_annex_b_test(in byte annexB, nuint len, byte forceSoftware, ref VideoFrame outFrame);
     [LibraryImport(Library)] internal static partial int ar_media_decode_annex_b_test_tier(in byte annexB, nuint len, uint mode, ref VideoFrame outFrame);
     [LibraryImport(Library)] internal static partial int ar_media_session_set_caption_tap(nint handle, nint callback);

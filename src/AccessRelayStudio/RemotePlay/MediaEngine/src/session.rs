@@ -26,7 +26,7 @@ use crate::{
         ArSessionConfig,
     },
     audio::AudioEngine,
-    d3d12::{self, D3D12Presenter, ExportedD3D12Frame},
+    d3d12::{self, D3D12Presenter, publication::Publication},
     decode::DecodeTier,
     video::{self, Pipeline},
     control::wire,
@@ -46,7 +46,7 @@ enum Command {
     Stop,
 }
 
-pub(crate) type FrameSlot = Arc<(Mutex<Option<(ExportedD3D12Frame, u32)>>, Condvar)>;
+pub(crate) type FrameSlot = Arc<(Mutex<Option<(Publication, u32)>>, Condvar)>;
 
 pub struct MediaSession {
     offer_sdp: String,
@@ -255,7 +255,8 @@ impl MediaSession {
         self.enqueue(Command::SendVoice(samples.to_vec()))
     }
 
-    pub fn pull_frame(&self, timeout: Duration) -> Option<(ExportedD3D12Frame, u32)> {
+    pub(crate) fn pull_frame(&self, timeout: Duration) -> Option<(Publication, u32)> {
+        self.video.last_request.store(d3d12::qpc_now(), Ordering::Release);
         let (lock, cv) = &*self.latest_frame;
         let mut guard = lock.lock().ok()?;
         if guard.is_none() && !timeout.is_zero() && !self.stopping.load(Ordering::Acquire) {
@@ -264,7 +265,7 @@ impl MediaSession {
         }
         if self.stopping.load(Ordering::Acquire) { return None; }
         let item = guard.take()?;
-        if !video::fresh(&item.0) {
+        if !video::fresh(&item.0.frame) {
             self.video.stale_observations.fetch_add(1, Ordering::Relaxed);
             return None;
         }

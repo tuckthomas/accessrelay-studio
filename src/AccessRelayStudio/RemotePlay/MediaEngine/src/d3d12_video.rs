@@ -445,6 +445,14 @@ unsafe impl Send for D3D12VideoDecoder {}
 static VIDEO_DECODER_POOL: Mutex<Option<D3D12VideoDecoder>> = Mutex::new(None);
 
 impl D3D12VideoDecoder {
+    pub(crate) fn after_present(&self, fence: &ID3D12Fence, value: u64) -> Result<(), (i32, String)> {
+        if value != 0 {
+            unsafe { self.queue.Wait(fence, value) }
+                .map_err(|e| (crate::abi::AR_ERR_GPU, format!("Decoder queue wait failed: {e}")))?;
+        }
+        Ok(())
+    }
+
     /// Reuses a pooled `ID3D12VideoDecoder` + heap + DPB textures across sessions to avoid
     /// paying the ~140-160 ms NVDEC heap allocation on every reconnect or benchmark pass.
     pub fn acquire(hint_width: u32, hint_height: u32) -> Result<Self, String> {

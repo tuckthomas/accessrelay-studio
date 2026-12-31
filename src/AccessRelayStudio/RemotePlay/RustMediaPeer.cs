@@ -465,12 +465,13 @@ internal sealed class RustMediaPeer : IXboxMediaPeer, IRustDecodedVideoTrack
     {
         uint timeoutMs = (uint)Math.Clamp(timeoutNs / 1_000_000, 1, 500);
         var frame = new VideoFrame { StructSize = (uint)Marshal.SizeOf<VideoFrame>() };
+        nint lease;
         // Keep destruction out of a pending pull without holding the command gate while waiting.
         lock (_pullGate)
         {
             nint handle;
             lock (_gate) { if (_disposed || _handle == 0 || _frame is null) return; handle = _handle; }
-            if (ar_media_session_pull_frame(handle, timeoutMs, ref frame) != Ok) return;
+            if (ar_media_session_pull_frame(handle, timeoutMs, ref frame, out lease) != Ok) return;
         }
         try
         {
@@ -526,6 +527,7 @@ internal sealed class RustMediaPeer : IXboxMediaPeer, IRustDecodedVideoTrack
         {
             if (frame.D3D12Resource != 0) Marshal.Release(frame.D3D12Resource);
             if (frame.D3D12Fence != 0) Marshal.Release(frame.D3D12Fence);
+            ar_media_release_picture(lease);
         }
     }
 

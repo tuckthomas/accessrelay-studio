@@ -15,7 +15,7 @@ use crate::{
     session::MediaSession,
 };
 
-pub const AR_MEDIA_ABI_VERSION: u32 = 6;
+pub const AR_MEDIA_ABI_VERSION: u32 = 7;
 
 pub const AR_OK: i32 = 0;
 pub const AR_ERR_INVALID_ARG: i32 = -1;
@@ -520,20 +520,37 @@ pub extern "C" fn ar_media_session_timings(
     })
 }
 
+/// # Safety
+/// Pass each non-null ticket returned by a successful pull exactly once, after GPU reads finish.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ar_media_release_picture(lease: *const c_void) {
+    if !lease.is_null() {
+        unsafe { drop(std::sync::Arc::<()>::from_raw(lease.cast())); }
+    }
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn ar_media_session_pull_frame(
     handle: *mut c_void,
     timeout_ms: u32,
     out_frame: *mut ArVideoFrame,
+    lease: *mut *const c_void,
 ) -> i32 {
     ffi_guard(|| {
         let session = unsafe { session_ref(handle)? };
         if out_frame.is_null() {
             return Err((AR_ERR_INVALID_ARG, "out_frame is null".into()));
         }
-        let Some((frame, tier)) = session.pull_frame(Duration::from_millis(u64::from(timeout_ms))) else {
+        if lease.is_null() || !lease.is_aligned() || !out_frame.is_aligned() ||
+            unsafe { (*out_frame).struct_size as usize } != size_of::<ArVideoFrame>() {
+            return Err((AR_ERR_INVALID_ARG, "invalid frame lease or layout".into()));
+        }
+        unsafe { lease.write(std::ptr::null()); }
+        let Some((picture, tier)) = session.pull_frame(Duration::from_millis(u64::from(timeout_ms))) else {
             return Err((AR_ERR_NOT_READY, "no new decoded frame".into()));
         };
+        let frame = picture.frame;
+        unsafe { lease.write(std::sync::Arc::into_raw(picture.ticket).cast()); }
         let out = ArVideoFrame {
             struct_size: size_of::<ArVideoFrame>() as u32,
             width: frame.width,
@@ -749,7 +766,8 @@ pub extern "C" fn ar_media_decoder_submit(
         };
         let exported = export_frame(&sd.decoder, &mut sd.presenter, frame)?;
         if sd.presenter.has_swapchain() {
-            let _ = sd.presenter.present_nv12(&exported);
+            sd.presenter.present_nv12(&exported)?;
+            sd.presenter.finish_picture(&sd.decoder, &exported)?;
         }
         let out = ArVideoFrame {
             struct_size: size_of::<ArVideoFrame>() as u32,
