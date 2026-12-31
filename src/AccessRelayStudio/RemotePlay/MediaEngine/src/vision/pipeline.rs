@@ -3,6 +3,7 @@
 use super::{
     capture::{Capture, Target},
     frame::{Colors, Frame, Metadata},
+    model::{Analysis, Display, Models, Stop},
     provider::{Observation, Provider},
 };
 use crate::{
@@ -61,6 +62,13 @@ pub struct Status {
     pub readback_us: u64,
     pub calls_us: u64,
     pub max_call_us: u64,
+    pub pose_count: u64,
+    pub object_count: u64,
+    pub pose_us: u64,
+    pub object_us: u64,
+    pub history_gaps: u64,
+    pub worker_failures: u32,
+    pub modes: u32,
     pub failed: i32,
     pub ready: u32,
 }
@@ -71,11 +79,14 @@ pub(crate) struct Manager {
 }
 #[derive(Default)]
 struct Providers {
+    models: Models,
     predictor: Option<Provider>,
     tracker: Option<Provider>,
     scene: Option<Provider>,
 }
 struct State {
+    display: Arc<Display>,
+    stops: Vec<Arc<Stop>>,
     capture: Arc<Capture>,
     latest: Mutex<Status>,
     failed: AtomicBool,
@@ -89,6 +100,9 @@ struct Session {
 impl Drop for Session {
     fn drop(&mut self) {
         self.state.capture.end();
+        for stop in &self.state.stops {
+            stop.terminate();
+        }
         if let Some(t) = self.analysis.take() {
             let _ = t.join();
         }
@@ -106,7 +120,7 @@ impl Session {
     ) -> Result<Self, Error> {
         let colors = (opts.flags & 1 != 0).then_some(opts.colors);
         if opts.reserved != 0
-            || opts.flags & !3 != 0
+            || opts.flags & !15 != 0
             || colors.is_some_and(|c| !c.valid())
             || !(1.0..=1000.).contains(&opts.max_age_ms)
         {
@@ -114,6 +128,8 @@ impl Session {
         }
         let capture = Capture::new(port, colors).ok_or_else(|| state("Frame event unavailable"))?;
         let shared = Arc::new(State {
+            display: Display::new(&providers.models),
+            stops: providers.models.stops(),
             capture,
             latest: Mutex::new(Status::default()),
             failed: AtomicBool::new(false),
@@ -133,7 +149,7 @@ impl Session {
                     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                         process(&shared, opts, providers)
                     }));
-                    if !matches!(result, Ok(Ok(()))) {
+                    if shared.capture.running() && !matches!(result, Ok(Ok(()))) {
                         shared.failed.store(true, Release);
                         let port = &shared.capture.port;
                         port.emit(qpc_now(), FAILURE, 3, port.epoch.load(Acquire), 0);
@@ -308,6 +324,13 @@ impl Cursor {
 }
 fn publish(shared: &State, status: &mut Status) {
     let capture = &shared.capture;
+    let d = &shared.display;
+    status.pose_count = d.pose_count.load(Relaxed);
+    status.object_count = d.object_count.load(Relaxed);
+    status.pose_us = d.pose_us.load(Relaxed);
+    status.object_us = d.object_us.load(Relaxed);
+    status.history_gaps = d.gaps.load(Relaxed);
+    status.worker_failures = d.failed.load(Acquire);
     status.dropped = capture.dropped.load(Relaxed)
         + capture.frames.lost.load(Relaxed)
         + shared.missed.load(Relaxed);
@@ -329,10 +352,15 @@ fn fresh(c: &Capture, m: Metadata, now: i64, age: i64, hz: i64) -> bool {
 fn observe(
     provider: &mut Provider,
     frame: &Frame,
-    req: Request,
+    mut req: Request,
     input: &Evidence,
+    analysis: &mut Analysis,
 ) -> Result<Reply, i32> {
+    let pose = analysis.take_pose(input.epoch, frame.meta, &mut req);
     let mut obs = Observation::new(req);
+    if let Some(p) = &pose {
+        obs.people = &p.people;
+    }
     obs.pixels = &frame.pixels;
     obs.mask = &frame.mask;
     obs.history = &input.history;
@@ -355,6 +383,17 @@ fn process(shared: &State, opts: Source, mut providers: Providers) -> Result<(),
     };
     let mut input = Evidence::default();
     let mut status = Status::default();
+    status.modes = providers.models.modes()
+        | u32::from(providers.predictor.is_some())
+        | u32::from(providers.tracker.is_some()) * 2;
+    let mut analysis = Analysis::start(
+        cap.clone(),
+        shared.display.clone(),
+        &mut providers.models,
+        providers.scene.take(),
+        providers.tracker.is_some(),
+        opts.flags & 4 != 0,
+    )?;
     let mut floor = 0;
     while cap.running() {
         let budget = if cursor.paused || cursor.last == 0 {
@@ -378,6 +417,10 @@ fn process(shared: &State, opts: Source, mut providers: Providers) -> Result<(),
         let Some(frame) = frame else {
             if cursor.last > 0 && !cursor.paused && now - cursor.last > cursor.limit {
                 cursor.gap(&mut providers, &input, port, now, &mut status)?;
+                analysis.reset();
+                if let Some(t) = &mut providers.models.temporal {
+                    t.reset();
+                }
                 floor = now;
                 publish(shared, &mut status);
             }
@@ -390,12 +433,22 @@ fn process(shared: &State, opts: Source, mut providers: Providers) -> Result<(),
         }
         if cursor.epoch != m.epoch || cursor.owner != input.epoch {
             cursor.reset(&mut providers, &input, port, m.capture)?;
+            analysis.reset();
+            if let Some(t) = &mut providers.models.temporal {
+                t.reset();
+            }
             cursor.epoch = m.epoch;
             cursor.owner = input.epoch;
         }
         let is_fresh = fresh(cap, m, now, age, hz);
         if !is_fresh || cursor.last > 0 && m.capture - cursor.last > cursor.limit {
-            cursor.gap(&mut providers, &input, port, m.capture, &mut status)?;
+            if !cursor.paused {
+                cursor.gap(&mut providers, &input, port, m.capture, &mut status)?;
+                analysis.reset();
+                if let Some(t) = &mut providers.models.temporal {
+                    t.reset();
+                }
+            }
         }
         if !is_fresh {
             status.expired += 1;
@@ -415,12 +468,25 @@ fn process(shared: &State, opts: Source, mut providers: Providers) -> Result<(),
             hz,
         );
         let start = qpc_now();
-        let reply = observe(
-            providers.predictor.as_mut().ok_or(INCOMPATIBLE)?,
-            &frame,
-            req,
-            &input,
-        )?;
+        let tracked = if let Some(p) = &mut providers.tracker {
+            Some(analysis.track(p, &frame, req, cap)?)
+        } else {
+            None
+        };
+        let reply = if let Some(p) = &mut providers.predictor {
+            observe(p, &frame, req, &input, &mut analysis)?
+        } else if let Some(model) = &mut providers.models.temporal {
+            if let Some(t) = tracked.filter(|t| t.flags & ACQUIRED == 0) {
+                model.reset();
+                t
+            } else {
+                model
+                    .observe(&frame, &req, tracked.map(|t| t.region), hz)
+                    .map_err(|_| FAULT)?
+            }
+        } else {
+            tracked.unwrap_or_else(|| Reply::for_request(&req))
+        };
         let completed = qpc_now();
         let micros = (elapsed_ms(completed, start, hz) * 1000.) as u64;
         status.observed += 1;
@@ -455,7 +521,8 @@ fn process(shared: &State, opts: Source, mut providers: Providers) -> Result<(),
             continue;
         }
         let ready = reply.flags & CAN_ARM != 0
-            && opts.flags & 2 == 0
+            && providers.tracker.is_none()
+            && opts.flags & 10 == 0
             && completed < m.capture + cursor.limit;
         status.ready = u32::from(ready);
         let until = if ready {
@@ -472,9 +539,35 @@ fn process(shared: &State, opts: Source, mut providers: Providers) -> Result<(),
             port.send(input.epoch, completed, Command::Prediction(p));
         }
         port.wake.signal();
+        analysis.schedule(&frame, &input, &reply);
+        shared.missed.store(analysis.drops(), Relaxed);
         publish(shared, &mut status);
     }
     Ok(())
+}
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ar_engine_stage_model_v1(
+    id: u64,
+    generation: u64,
+    payload: *const u8,
+    length: usize,
+) -> i32 {
+    ffi_guard(|| {
+        if payload.is_null() || !(1..=131072).contains(&length) {
+            return Err(invalid("model staging request"));
+        }
+        let e = engine(id)?;
+        let mut m = e
+            .vision
+            .lock()
+            .map_err(|_| state("Vision owner unavailable"))?;
+        if e.port().generation != generation || !e.port().alive() || m.active.is_some() {
+            return Err(state("Model staging session expired or active"));
+        }
+        m.staged
+            .models
+            .stage(unsafe { std::slice::from_raw_parts(payload, length) })
+    })
 }
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn ar_engine_bind_vision_v1(
@@ -544,8 +637,18 @@ pub unsafe extern "C" fn ar_engine_start_vision_v1(
             .vision
             .lock()
             .map_err(|_| state("Vision owner unavailable"))?;
-        if manager.active.is_some() || manager.staged.predictor.is_none() {
-            return Err(state("Expected a prepared predictor and a stopped capture"));
+        let staged = &manager.staged;
+        staged.models.validate(staged.tracker.is_some())?;
+        let predictors =
+            u8::from(staged.predictor.is_some()) + u8::from(staged.models.temporal.is_some());
+        if manager.active.is_some()
+            || predictors > 1
+            || predictors == 0 && staged.tracker.is_none() && opts.flags & 8 == 0
+            || staged.tracker.is_some() && staged.predictor.is_some()
+        {
+            return Err(state(
+                "Choose one prediction mode or explicit observation mode while stopped",
+            ));
         }
         let target = if opts.hwnd == 0 && opts.pid == 0 {
             Target::Direct(

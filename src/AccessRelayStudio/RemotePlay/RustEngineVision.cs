@@ -41,6 +41,8 @@ internal static partial class RustMediaEngineNative
         public long Token;
         public double Left, Top, RegionWidth, RegionHeight, Progress, Confidence, TimeMs, UncertaintyMs;
         public ulong Observed, Decisions, Gaps, Expired, Dropped, ReadbackUs, CallsUs, MaxCallUs;
+        public ulong PoseCount, ObjectCount, PoseUs, ObjectUs, HistoryGaps;
+        public uint WorkerFailures, Modes;
         public int Failed;
         public uint Ready;
     }
@@ -72,9 +74,13 @@ internal sealed partial class RustEngineSession
         });
     }
 
-    internal async Task StartVisionAsync(IVisionCaptureProfile profile, nint window, uint pid, CancellationToken cancellation)
+    internal async Task StartVisionAsync(IVisionCaptureProfile? profile, nint window, uint pid, CancellationToken cancellation,
+        EngineVisionPlan? setup = null)
     {
-        if (profile is not INativeLiveProfile native)
+        var plan = setup ?? new();
+        var native = profile as INativeLiveProfile;
+        bool tracking = plan.TrackPlayer || plan.Mode is EngineVisionMode.Acquisition or EngineVisionMode.Calibration;
+        if ((profile is not null || tracking) && native is null)
             throw new InvalidOperationException("Install the matching native vision provider for Experimental.");
         await _visionTransaction.WaitAsync(cancellation).ConfigureAwait(false);
         try
@@ -83,17 +89,35 @@ internal sealed partial class RustEngineSession
             ulong id = Id;
             await Task.Run(() =>
             {
-                using var descriptor = profile.CreateLivePredictor(_settings.Vision);
-                if (descriptor is null) throw new InvalidOperationException("Select a configured live predictor.");
-                var actual = ReplayConfig.From(_settings.Generation, Stopwatch.Frequency, _settings.Vision, descriptor.Action);
-                var selected = ReplayConfig.From(_settings.Generation, Stopwatch.Frequency, _settings.Vision, _settings.Action);
-                if (!actual.Equals(selected) || descriptor.Action.ConfigurationKey != _settings.Action.ConfigurationKey)
-                    throw new InvalidDataException("The active controller configuration and predictor differ.");
-                var options = CaptureOptions.Create(window, pid, _settings.Vision, (descriptor as IVisionClassifiedPredictor)?.ColorRules);
+                var settings = _settings.Vision;
+                settings.Validate();
+                if (!Enum.IsDefined(plan.Mode)) throw new InvalidDataException("Unknown native vision mode.");
+                bool live = plan.Mode == EngineVisionMode.Live;
+                using var descriptor = live && !tracking ? profile?.CreateLivePredictor(settings) : null;
+                if (descriptor is not null)
+                {
+                    var actual = ReplayConfig.From(_settings.Generation, Stopwatch.Frequency, settings, descriptor.Action);
+                    var selected = ReplayConfig.From(_settings.Generation, Stopwatch.Frequency, settings, _settings.Action);
+                    if (!actual.Equals(selected) || descriptor.Action.ConfigurationKey != _settings.Action.ConfigurationKey)
+                        throw new InvalidDataException("The active controller configuration and predictor differ.");
+                }
+                var options = CaptureOptions.Create(window, pid, settings, (descriptor as IVisionClassifiedPredictor)?.ColorRules);
+                if (plan.Overlay) options.Flags |= 4;
+                if (!live || tracking) options.Flags |= 8;
                 try
                 {
                     cancellation.ThrowIfCancellationRequested();
-                    Bind(id, native, 1);
+                    if (descriptor is not null) Bind(id, native!, 1);
+                    if (tracking) Bind(id, native!, 2);
+                    if (live && descriptor is null)
+                    {
+                        if (string.IsNullOrWhiteSpace(settings.ModelManifestPath))
+                            throw new InvalidOperationException("Select a model or a configured live predictor.");
+                        if (settings.PreprocessingBackend != VisionPreprocessingBackend.Cpu)
+                            throw new InvalidOperationException("This direct model needs its configured GPU preprocessing path.");
+                        StageTemporal(id, cancellation);
+                    }
+                    StageAnalysis(id, cancellation, plan, profile, descriptor, tracking);
                     cancellation.ThrowIfCancellationRequested();
                     ThrowIfFailed(ar_engine_start_vision_v1(id, _generation, in options,
                         (nuint)Marshal.SizeOf<CaptureOptions>(), (nuint)Marshal.SizeOf<VisionSnapshot>()), nameof(ar_engine_start_vision_v1));

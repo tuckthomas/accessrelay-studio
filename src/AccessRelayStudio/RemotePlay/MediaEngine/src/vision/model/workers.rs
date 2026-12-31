@@ -1,0 +1,759 @@
+//! Session-owned background work. A replacement frame can evict a waiting job.
+//! A displayed result retains an immutable slot until the last reader is done.
+use super::{
+    Models,
+    image::Image,
+    objects::{Objects, Policy},
+    ocr::Ocr,
+    pose::{Hand, Hands, Pose},
+};
+use crate::{
+    control::{bus::Evidence, elapsed_ms, ms_ticks},
+    d3d12::{qpc_frequency, qpc_now},
+    live_v3::*,
+    vision::{
+        capture::Capture,
+        frame::{Frame, Latest, Metadata},
+        provider::{Observation, Provider},
+    },
+};
+use std::{
+    collections::VecDeque,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicI64, AtomicU32, AtomicU64, Ordering::*},
+    },
+    thread::{self, JoinHandle},
+};
+
+type Result<T> = std::result::Result<T, i32>;
+#[derive(Clone, Copy, Default)]
+struct Tag {
+    owner: u64,
+    revision: u64,
+    meta: Metadata,
+}
+impl Tag {
+    fn matches(&self, tag: Tag) -> bool {
+        tag.revision == self.revision
+            && tag.owner == self.owner
+            && tag.meta.epoch == self.meta.epoch
+            && tag.meta.width == self.meta.width
+            && tag.meta.height == self.meta.height
+    }
+}
+#[derive(Clone)]
+struct Job {
+    tag: Tag,
+    frame: Arc<Frame>,
+    context: Context,
+    until: i64,
+    focus: Focus,
+    movement: bool,
+    shot: bool,
+}
+impl Job {
+    fn current(&self, c: &Capture, d: &Display) -> bool {
+        c.running()
+            && self.tag.owner == c.port.epoch.load(Acquire)
+            && self.tag.revision == d.revision.load(Acquire)
+            && self.tag.meta.epoch == c.source.load(Acquire)
+            && qpc_now() <= self.until
+            && (if self.shot {
+                self.context.token == d.priority.load(Acquire)
+            } else {
+                d.priority.load(Acquire) == 0
+            })
+    }
+}
+#[derive(Default)]
+pub(crate) struct Poses {
+    tag: Tag,
+    pub at: i64,
+    pub sequence: i64,
+    pub until: i64,
+    pub token: i64,
+    pub elapsed: f64,
+    pub people: Vec<Person>,
+    pub hand: Option<Hand>,
+    pub provider: Text<96>,
+    pub shot: bool,
+    pub region: Region,
+}
+#[derive(Default)]
+pub(crate) struct Scene {
+    pub poses: Arc<Poses>,
+    pub assessment: Assessment,
+    pub tracks: Vec<Tracked>,
+}
+#[derive(Default)]
+pub(crate) struct Detections {
+    tag: Tag,
+    pub capture: i64,
+    pub sequence: i64,
+    pub completed: i64,
+    pub items: Vec<Detection>,
+}
+pub(crate) struct Display {
+    revision: AtomicU64,
+    priority: AtomicI64,
+    pub failed: AtomicU32,
+    pub rejected: AtomicU64,
+    pub pose_count: AtomicU64,
+    pub object_count: AtomicU64,
+    pub pose_us: AtomicU64,
+    pub object_us: AtomicU64,
+    pub gaps: AtomicU64,
+    pub demand: AtomicI64,
+    pub poses: Mutex<Option<Arc<Poses>>>,
+    pub scene: Mutex<Option<Arc<Scene>>>,
+    pub objects: Mutex<VecDeque<Arc<Detections>>>,
+    pub policy: Policy,
+}
+impl Display {
+    pub fn new(models: &Models) -> Arc<Self> {
+        Arc::new(Self {
+            revision: AtomicU64::new(1),
+            priority: AtomicI64::new(0),
+            failed: AtomicU32::new(0),
+            rejected: AtomicU64::new(0),
+            pose_count: AtomicU64::new(0),
+            object_count: AtomicU64::new(0),
+            pose_us: AtomicU64::new(0),
+            object_us: AtomicU64::new(0),
+            gaps: AtomicU64::new(0),
+            demand: AtomicI64::new(0),
+            poses: Mutex::new(None),
+            scene: Mutex::new(None),
+            objects: Mutex::new(VecDeque::with_capacity(8)),
+            policy: models
+                .objects
+                .as_ref()
+                .map(|o| o.policy)
+                .unwrap_or_default(),
+        })
+    }
+    fn tag(&self, owner: u64, meta: Metadata) -> Tag {
+        Tag {
+            owner,
+            revision: self.revision.load(Acquire),
+            meta,
+        }
+    }
+    fn reject(&self) {
+        self.rejected.fetch_add(1, Relaxed);
+    }
+    fn read_objects(
+        &self,
+        tag: Tag,
+        r: &mut Request,
+        role: usize,
+        hz: i64,
+    ) -> Option<Arc<Detections>> {
+        let policy = self.policy;
+        r.object_mode = policy.modes[role];
+        if r.object_mode == 0 {
+            return None;
+        }
+        r.model = policy.id;
+        if self.failed.load(Acquire) & 2 != 0 {
+            r.object_state = 4;
+            return None;
+        }
+        r.object_state = 3;
+        let now = qpc_now();
+        let history = self.objects.try_lock().ok()?;
+        let result = history.iter().rev().find(|v| {
+            v.tag.matches(tag)
+                && v.capture <= r.capture
+                && elapsed_ms(now, v.capture, hz) <= policy.age
+                && elapsed_ms(r.capture, v.capture, hz) <= policy.skew
+        })?;
+        r.object_capture = result.capture;
+        r.object_sequence = result.sequence;
+        r.object_state = 5;
+        Some(result.clone())
+    }
+}
+struct Worker {
+    queue: Arc<Latest<Job>>,
+    thread: Option<JoinHandle<()>>,
+}
+impl Worker {
+    fn start(
+        name: &str,
+        cap: Arc<Capture>,
+        display: Arc<Display>,
+        failure: u32,
+        mut work: impl FnMut(&Job, &Capture, &Display) -> Result<()> + Send + 'static,
+    ) -> Result<Self> {
+        let queue = Latest::<Job>::new().ok_or(FAULT)?;
+        let jobs = queue.clone();
+        let thread = thread::Builder::new()
+            .name(name.into())
+            .stack_size(4 << 20)
+            .spawn(move || {
+                let status =
+                    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<()> {
+                        while cap.running() && !jobs.closed() {
+                            let Some(job) = jobs.wait(50) else { continue };
+                            if !job.current(&cap, &display) {
+                                display.reject();
+                                continue;
+                            }
+                            work(&job, &cap, &display)?;
+                        }
+                        Ok(())
+                    }));
+                if cap.running() && !jobs.closed() && !matches!(status, Ok(Ok(()))) {
+                    display.failed.fetch_or(failure, Release);
+                    cap.port.emit(
+                        qpc_now(),
+                        crate::control::bus::FAILURE,
+                        10 + failure,
+                        cap.port.epoch.load(Acquire),
+                        0,
+                    );
+                }
+                jobs.close();
+            })
+            .map_err(|_| FAULT)?;
+        Ok(Self {
+            queue,
+            thread: Some(thread),
+        })
+    }
+}
+impl Drop for Worker {
+    fn drop(&mut self) {
+        self.queue.close();
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
+        }
+    }
+}
+
+fn object_worker(
+    cap: Arc<Capture>,
+    display: Arc<Display>,
+    mut detector: Objects,
+) -> Result<Worker> {
+    let mut revision = 0;
+    let mut slots = std::array::from_fn::<_, 11, _>(|_| {
+        Arc::new(Detections {
+            items: Vec::with_capacity(64),
+            ..Default::default()
+        })
+    });
+    let hz = qpc_frequency();
+    Worker::start("ar-object", cap, display, 2, move |job, cap, d| {
+        if revision != job.tag.revision {
+            revision = job.tag.revision;
+            detector.reset();
+        }
+        let Some(slot) = slots.iter_mut().find(|x| Arc::strong_count(x) == 1) else {
+            d.reject();
+            return Ok(());
+        };
+        let dest = Arc::get_mut(slot).ok_or(FAULT)?;
+        let start = qpc_now();
+        if !detector
+            .observe(
+                Image::from(job.frame.as_ref()),
+                job.tag.meta.capture,
+                hz,
+                &mut dest.items,
+            )
+            .map_err(|_| FAULT)?
+        {
+            d.gaps.fetch_add(1, Relaxed);
+            return Ok(());
+        }
+        dest.tag = job.tag;
+        dest.capture = job.tag.meta.capture;
+        dest.sequence = job.tag.meta.sequence;
+        dest.completed = qpc_now();
+        d.object_count.fetch_add(1, Relaxed);
+        d.object_us.fetch_add(
+            (elapsed_ms(dest.completed, start, hz) * 1000.) as u64,
+            Relaxed,
+        );
+        if !job.current(cap, d) {
+            d.reject();
+            return Ok(());
+        }
+        let mut results = d.objects.lock().map_err(|_| FAULT)?;
+        if results.len() == 8 {
+            results.pop_front();
+        }
+        results.push_back(slot.clone());
+        Ok(())
+    })
+}
+
+struct Body {
+    primary: Pose,
+    movement: Option<Pose>,
+    hands: Option<Hands>,
+    scene: Option<Provider>,
+    cuda: [bool; 2],
+    revision: u64,
+    hz: i64,
+    filtered: Vec<Person>,
+    poses: [Arc<Poses>; 5],
+    scenes: [Arc<Scene>; 3],
+}
+impl Body {
+    fn work(&mut self, job: &Job, cap: &Capture, d: &Display) -> Result<()> {
+        let m = job.tag.meta;
+        let slot = if job.movement && self.movement.is_some() {
+            1
+        } else {
+            0
+        };
+        let runner = if slot == 1 {
+            self.movement.as_mut().unwrap()
+        } else {
+            &mut self.primary
+        };
+        let Some(target) = self.poses.iter_mut().find(|x| Arc::strong_count(x) == 1) else {
+            d.reject();
+            return Ok(());
+        };
+        let p = Arc::get_mut(target).ok_or(FAULT)?;
+        let image = Image::from(job.frame.as_ref());
+        let start = qpc_now();
+        runner
+            .live(image, job.focus.region, &mut p.people)
+            .map_err(|_| FAULT)?;
+        let ended = qpc_now();
+        p.tag = job.tag;
+        p.at = m.capture;
+        p.sequence = m.sequence;
+        p.token = job.context.token;
+        p.until = job.until;
+        p.elapsed = elapsed_ms(ended, start, self.hz);
+        p.shot = job.shot;
+        p.region = job.focus.region;
+        p.hand = None;
+        p.provider.put(if self.cuda[slot] {
+            "CUDAExecutionProvider+CPU-operators"
+        } else {
+            "CPUExecutionProvider"
+        })?;
+        d.pose_count.fetch_add(1, Relaxed);
+        d.pose_us.fetch_add((p.elapsed * 1000.) as u64, Relaxed);
+        if !job.current(cap, d) || job.shot && p.elapsed > 105. {
+            d.reject();
+            return Ok(());
+        }
+        // Give time-sensitive predictions the body immediately. Scene analysis and
+        // optional hand inference cannot hold up a pending release.
+        if job.shot {
+            *d.poses.lock().map_err(|_| FAULT)? = Some(target.clone());
+        }
+        let mut scene_result = None;
+        if let Some(provider) = &mut self.scene {
+            let thumb = runner.thumb.image();
+            let mut r = Request {
+                generation: cap.port.generation as i64,
+                op: SCENE,
+                sequence: m.sequence,
+                capture: m.capture,
+                context: job.context,
+                source_width: m.width as u32,
+                source_height: m.height as u32,
+                width: thumb.w as u32,
+                height: thumb.h as u32,
+                stride: (thumb.w * 4) as u32,
+                region: job.focus.region,
+                pose_capture: m.capture,
+                pose_token: job.context.token,
+                pose_ms: target.elapsed,
+                provider: target.provider,
+                ..Default::default()
+            };
+            if self.revision != job.tag.revision {
+                provider.observe(&Observation::new(Request {
+                    op: RESET,
+                    generation: r.generation,
+                    sequence: m.sequence,
+                    capture: m.capture,
+                    ..Default::default()
+                }))?;
+                self.revision = job.tag.revision;
+            }
+            r.context.flags |= HAS_POSE;
+            if job.focus.has_subject != 0 {
+                r.context.flags |= HAS_SUBJECT;
+                r.subject = job.focus.subject;
+            }
+            let objects = d.read_objects(job.tag, &mut r, usize::from(job.movement), self.hz);
+            let mut obs = Observation::new(r);
+            obs.people = &target.people;
+            obs.pixels = thumb.pixels;
+            if let Some(o) = &objects {
+                obs.objects = &o.items;
+            }
+            match provider.observe(&obs) {
+                Ok(out) => {
+                    if let Some(slot) = self.scenes.iter_mut().find(|x| Arc::strong_count(x) == 1) {
+                        let scene = Arc::get_mut(slot).ok_or(FAULT)?;
+                        scene.tracks.clear();
+                        scene.tracks.extend_from_slice(out.tracks);
+                        scene.assessment = out.reply.scene;
+                        scene_result = Some(slot);
+                    }
+                }
+                Err(_) => {
+                    self.scene = None;
+                    d.failed.fetch_or(4, Release);
+                }
+            }
+        }
+        if !job.current(cap, d) {
+            d.reject();
+            return Ok(());
+        }
+        if !job.shot {
+            if !job.movement
+                && let Some(hands) = &mut self.hands
+            {
+                let p = Arc::get_mut(target).ok_or(FAULT)?;
+                let filtered = &mut self.filtered;
+                filtered.clear();
+                let selected = if let Some(scene) = scene_result.as_ref() {
+                    let live = scene
+                        .tracks
+                        .iter()
+                        .filter(|t| t.flags & 3 == 1 && t.index >= 0);
+                    let subject = live.clone().any(|t| t.role == 1);
+                    filtered.extend(
+                        live.filter(|t| !subject || t.role == 1)
+                            .filter_map(|t| p.people.get(t.index as usize))
+                            .copied(),
+                    );
+                    filtered.as_slice()
+                } else {
+                    &p.people
+                };
+                match hands.detect(image, job.focus.region, selected) {
+                    Ok(hand) => p.hand = hand,
+                    Err(_) => {
+                        self.hands = None;
+                        d.failed.fetch_or(8, Release);
+                    }
+                }
+            }
+            if !job.current(cap, d) {
+                d.reject();
+                return Ok(());
+            }
+            *d.poses.lock().map_err(|_| FAULT)? = Some(target.clone());
+        }
+        if let Some(slot) = scene_result {
+            Arc::get_mut(slot).ok_or(FAULT)?.poses = target.clone();
+            *d.scene.lock().map_err(|_| FAULT)? = Some(slot.clone());
+        }
+        Ok(())
+    }
+}
+
+pub(crate) struct Analysis {
+    display: Arc<Display>,
+    poses: Option<Worker>,
+    objects: Option<Worker>,
+    acquisition: Option<Pose>,
+    ocr: Option<Ocr>,
+    lines: Vec<Line>,
+    hz: i64,
+    last_used: i64,
+    last_shot: i64,
+    last_token: i64,
+    last_whole: i64,
+    last_overlay: i64,
+    last_object: i64,
+    last_focus: Option<(Focus, i64)>,
+    overlay: bool,
+    has_scene: bool,
+}
+impl Analysis {
+    pub fn start(
+        cap: Arc<Capture>,
+        display: Arc<Display>,
+        models: &mut Models,
+        scene: Option<Provider>,
+        tracking: bool,
+        overlay: bool,
+    ) -> Result<Self> {
+        let hz = qpc_frequency();
+        let has_scene = scene.is_some();
+        let objects = if let Some(model) = models.objects.take() {
+            Some(object_worker(cap.clone(), display.clone(), model)?)
+        } else {
+            None
+        };
+        let acquisition = if tracking {
+            models.primary.take()
+        } else {
+            None
+        };
+        let poses = if let Some(primary) = models.primary.take() {
+            let mut body = Body {
+                primary,
+                movement: models.movement.take(),
+                hands: models.hands.take(),
+                scene,
+                revision: 0,
+                cuda: models.cuda,
+                hz,
+                filtered: Vec::with_capacity(40),
+                poses: std::array::from_fn(|_| {
+                    Arc::new(Poses {
+                        people: Vec::with_capacity(40),
+                        ..Default::default()
+                    })
+                }),
+                scenes: std::array::from_fn(|_| {
+                    Arc::new(Scene {
+                        tracks: Vec::with_capacity(MAX_TRACKS),
+                        ..Default::default()
+                    })
+                }),
+            };
+            Some(Worker::start(
+                "ar-pose",
+                cap,
+                display.clone(),
+                1,
+                move |job, cap, d| body.work(job, cap, d),
+            )?)
+        } else {
+            None
+        };
+        Ok(Self {
+            display,
+            poses,
+            objects,
+            acquisition,
+            ocr: models.ocr.take(),
+            lines: Vec::with_capacity(64),
+            hz,
+            last_used: 0,
+            last_token: 0,
+            last_shot: 0,
+            last_whole: 0,
+            last_overlay: 0,
+            last_object: 0,
+            last_focus: None,
+            overlay,
+            has_scene,
+        })
+    }
+    pub fn reset(&mut self) {
+        self.display.revision.fetch_add(1, AcqRel);
+        self.display.priority.store(0, Release);
+        for worker in [&self.poses, &self.objects].into_iter().flatten() {
+            worker.queue.take();
+        }
+        self.last_used = 0;
+        self.last_token = 0;
+        self.last_shot = 0;
+        self.last_whole = 0;
+        self.last_overlay = 0;
+        self.last_object = 0;
+        self.last_focus = None;
+        self.lines.clear();
+        if let Ok(mut l) = self.display.poses.lock() {
+            l.take();
+        }
+        if let Ok(mut l) = self.display.scene.lock() {
+            l.take();
+        }
+        if let Ok(mut l) = self.display.objects.lock() {
+            l.clear();
+        }
+    }
+    pub fn take_pose(&mut self, owner: u64, m: Metadata, r: &mut Request) -> Option<Arc<Poses>> {
+        let c = &mut r.context;
+        let token = if c.flags & ARMED != 0 { c.token } else { 0 };
+        self.display.priority.store(token, Release);
+        if token == 0 || c.anchor != 0 {
+            return None;
+        }
+        let p = self.display.poses.try_lock().ok()?.clone()?;
+        if !p.shot
+            || p.token != token
+            || p.at <= self.last_used
+            || p.at < c.started
+            || p.at >= m.capture
+            || !p.tag.matches(self.display.tag(owner, m))
+            || qpc_now() > p.until
+            || m.capture > p.until
+            || elapsed_ms(m.capture, p.at, self.hz) > 110.
+        {
+            return None;
+        }
+        self.last_used = p.at;
+        c.flags |= HAS_POSE;
+        r.pose_capture = p.at;
+        r.pose_token = p.token;
+        r.pose_ms = p.elapsed;
+        r.provider = p.provider;
+        Some(p)
+    }
+    pub fn schedule(&mut self, frame: &Arc<Frame>, input: &Evidence, r: &Reply) {
+        let m = frame.meta;
+        let at = m.capture;
+        let context = input.context;
+        let token = if context.flags & ARMED != 0 {
+            context.token
+        } else {
+            0
+        };
+        let tag = self.display.tag(input.epoch, m);
+        let now = qpc_now();
+        let mut aligned = false;
+        let movement = input.movement != 0;
+        if r.flags & REQUEST_FOCUS != 0 {
+            self.last_focus = Some((r.estimate.focus, at));
+        }
+        if let Some(pose) = &self.poses {
+            let decision = r.flags & (FORECAST | INVALIDATE | CONTINUE | WITHDRAW | BACKUP) != 0;
+            if token > 0 {
+                let focus = r.estimate.pose;
+                if !decision
+                    && r.flags & REQUEST_POSE != 0
+                    && context.anchor == 0
+                    && at >= context.started
+                    && elapsed_ms(focus.until, now, self.hz) >= 25.
+                    && (self.last_token != token || elapsed_ms(at, self.last_shot, self.hz) >= 40.)
+                {
+                    aligned = pose.queue.offer(Job {
+                        tag,
+                        frame: frame.clone(),
+                        context,
+                        focus,
+                        until: focus.until,
+                        movement: false,
+                        shot: true,
+                    });
+                    if aligned {
+                        self.last_token = token;
+                        self.last_shot = at;
+                    }
+                }
+            } else if !decision
+                && (self.overlay || movement || self.display.demand.load(Acquire) >= now)
+                && (self.last_overlay == 0
+                    || elapsed_ms(at, self.last_overlay, self.hz)
+                        >= if movement { 30. } else { 80. })
+            {
+                let mut focus = Focus {
+                    region: Region::FULL,
+                    ..Default::default()
+                };
+                if !movement
+                    && self.has_scene
+                    && self.last_whole > 0
+                    && elapsed_ms(at, self.last_whole, self.hz) < 450.
+                    && let Some((recent, when)) = self.last_focus
+                    && elapsed_ms(at, when, self.hz) < 1500.
+                {
+                    focus = recent;
+                    if when != at {
+                        focus.has_subject = 0;
+                    }
+                } else {
+                    self.last_whole = at;
+                }
+                aligned = pose.queue.offer(Job {
+                    tag,
+                    frame: frame.clone(),
+                    context,
+                    focus,
+                    until: at + ms_ticks(250., self.hz),
+                    movement,
+                    shot: false,
+                });
+                if aligned {
+                    self.last_overlay = at;
+                }
+            }
+        }
+        if token == 0
+            && let Some(object) = &self.objects
+        {
+            let policy = self.display.policy;
+            let gap = if aligned { 8. } else { policy.interval };
+            if (self.last_object == 0 || elapsed_ms(at, self.last_object, self.hz) >= gap)
+                && object.queue.offer(Job {
+                    tag,
+                    frame: frame.clone(),
+                    context,
+                    focus: Focus::default(),
+                    until: at + ms_ticks(policy.age, self.hz),
+                    movement,
+                    shot: false,
+                })
+            {
+                self.last_object = at;
+            }
+        }
+    }
+    pub fn drops(&self) -> u64 {
+        self.display.rejected.load(Relaxed)
+            + [&self.poses, &self.objects]
+                .into_iter()
+                .flatten()
+                .map(|w| w.queue.lost.load(Relaxed))
+                .sum::<u64>()
+    }
+    pub fn track(
+        &mut self,
+        provider: &mut Provider,
+        frame: &Frame,
+        mut req: Request,
+        cap: &Capture,
+    ) -> Result<Reply> {
+        let image = Image::from(frame);
+        req.op = PLAN;
+        let plan = provider.observe(&Observation::new(req))?.reply;
+        self.lines.clear();
+        if plan.flags & READ_TEXT != 0
+            && let Some(ocr) = &mut self.ocr
+        {
+            if !ocr
+                .read(image, &mut self.lines, || !cap.running())
+                .map_err(|_| FAULT)?
+            {
+                return Err(STALE);
+            }
+            req.context.flags |= HAS_TEXT;
+        }
+        req.op = SEARCH;
+        let mut search = Observation::new(req);
+        search.lines = &self.lines;
+        let area = provider.observe(&search)?.reply;
+        let region = (area.flags & HAS_SEARCH != 0).then_some(area.region);
+        let people = if let Some(model) = &mut self.acquisition {
+            let start = qpc_now();
+            let people = model.acquire(image, region).map_err(|_| FAULT)?;
+            req.context.flags |= HAS_POSE;
+            req.pose_token = req.context.token;
+            req.pose_capture = req.capture;
+            req.pose_ms = elapsed_ms(qpc_now(), start, self.hz);
+            people
+        } else {
+            &[]
+        };
+        req.op = TRACK;
+        let mut observation = Observation::new(req);
+        observation.people = people;
+        observation.lines = &self.lines;
+        observation.pixels = image.pixels;
+        observation.mask = &frame.mask;
+        let view = provider.observe(&observation)?;
+        Ok(view.reply)
+    }
+}
