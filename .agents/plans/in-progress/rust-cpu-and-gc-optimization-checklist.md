@@ -10,6 +10,16 @@
 
 Source paths below are relative to `src/AccessRelayStudio` unless stated otherwise. The Engine and Runtime project files link source from this directory. Live dependencies also exist in `Desktop` and in the repository's `tools/desktop` helper processes.
 
+## 0. Set up matching migration branches
+
+- [ ] Verify that `AccessRelayStudio-Source` and `AccessRelayMarketplace-Source` both have clean working trees. Preserve any pending work before switching branches.
+- [ ] In each repository, fetch from `origin` and fast-forward `main` to `origin/main`. Resolve any divergence before branching.
+- [ ] Record each repository's full `main` commit SHA alongside the Phase 1 measurements. Use this pair as the baseline for benchmarking and rollback.
+- [ ] Create `feature/rust-realtime-engine` in each repository from its recorded commit. Push both branches and verify that each tracks its own `origin/feature/rust-realtime-engine`.
+- [ ] Verify both checkouts still match the recorded commits before measuring the baseline. Begin implementation only after Phase 1 is complete.
+
+Keep migration work on these branches. Continue regular fixes and beta releases on `main` and periodically merge each repository's `main` into its migration branch.
+
 ## 1. Establish a reproducible baseline
 
 The reported symptom is stream lag at 99% system CPU usage with 16-21 GB of 32 GB RAM in use. Studio's share of that CPU load remains unknown. At 60 FPS, the interval between frames is 16.67 ms.
@@ -124,6 +134,8 @@ Studio already shares pixels and classification masks with Rust. The current C# 
 - [ ] Use existing controller, Lua, accessibility, movement, caption, voice, recording, GPU and Xbox verification fixtures as regression references. Port checks tied to retired managed classes to the native implementation. Preserve end-to-end coverage through Studio's public commands.
 
 ## 8. Validate the end-to-end engine
+
+- [ ] Before merging either migration branch into `main`, record both candidate commit SHAs and test them together. Verify that Studio loads the Marketplace vision plugin and processes a replay through the shared engine contract. Verify the planned merge order works with the versions that will be deployed together.
 
 - [ ] Trace a complete session and verify that media, vision, audio, input and output continue without per-frame or per-sample calls into C#. Check that no temporary managed bridge remains in the real-time path.
 - [ ] Exercise UI stalls, delayed telemetry consumption and managed GC pauses in a controlled test. Verify that the engine continues to present frames, deliver audio and meet controller deadlines.

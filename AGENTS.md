@@ -8,6 +8,7 @@
 - **Single-source design tokens:** Edit `tools/ui/tokens.json` and run `node tools/ui/generate-tokens.mjs --write` (verify with `--check`). Generated targets are `DesktopUi/src/tokens.css`, `App.xaml`, `Desktop/DesktopXboxPlayer.xaml`, `Desktop/DesktopGameNoticeWindow.xaml`, and `Vision/DiagnosticReview.html`.
 - **Shared host UI API:** Keep `GameUiHost.apiVersion === 1` (`DesktopUi/src/game-plugins/api.ts`). Game add-on UIs consume Studio's single React instance and shared exports from `src/ui.tsx`.
 - **Ownership boundary:** Game-specific implementations and UIs belong in `AccessRelayMarketplace-Source`, never in Studio. Verify with `python tools/architecture/check_game_ownership.py`.
+- **Build output hygiene:** Use the enrolled publisher for local delivery. For isolated experiments, use a dedicated scratch directory, remove only that invocation's generated outputs in a finally block, and keep measurement summaries separately. Do not accumulate per-feature or per-version copies of bin, obj, and publish trees. Never clean another session's scratch directory, an installation, or a rollback package.
 - **Build & test notes:**
   - Keep `DesktopUi/public/preferences.html` (required by `AccessRelayStudio.csproj`).
   - Do not run `git reset`/`git checkout` on unrelated uncommitted files.
