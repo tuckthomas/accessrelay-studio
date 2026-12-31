@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Diagnostics;
 using AccessRelayStudio.RemotePlay;
 using static AccessRelayStudio.RemotePlay.GStreamerNative;
@@ -6,10 +7,37 @@ namespace AccessRelayStudio.Vision;
 
 // One producer before decode, one consumer at cut time. Never retain a native
 // buffer: the decoder must still be able to edit its private SPS afterwards.
-internal sealed class CompressedShotRing : IStreamRecorder
+internal sealed class CompressedShotRing : IStreamRecorder, IDisposable
 {
-    internal sealed record Picture(long Pts, long Arrival, string? Caps, byte[] Bytes);
-    internal sealed record Cut(string? Caps, (long CaptureTicks, byte[] Packet)[] Samples, HashSet<long> Matched);
+    // A packet can belong to the ring and several overlapping disk writes.
+    // Length distinguishes the valid payload from the capacity of a rented array.
+    internal sealed class Picture(long pts, long arrival, string? caps, byte[] bytes, int rentedLength = 0)
+    {
+        internal readonly long Pts = pts, Arrival = arrival;
+        internal readonly string? Caps = caps;
+        internal readonly byte[] Bytes = bytes;
+        internal readonly int Length = rentedLength == 0 ? bytes.Length : rentedLength;
+        private int _owners = 1;
+        internal void Retain() => Interlocked.Increment(ref _owners);
+        internal void Release()
+        {
+            if (Interlocked.Decrement(ref _owners) == 0 && rentedLength > 0)
+                ArrayPool<byte>.Shared.Return(Bytes);
+        }
+    }
+    internal sealed class Cut(string? caps, (long CaptureTicks, byte[] Packet, int Length)[] samples,
+        HashSet<long> matched, Picture[]? retained = null) : IDisposable
+    {
+        internal readonly string? Caps = caps;
+        internal readonly (long CaptureTicks, byte[] Packet, int Length)[] Samples = samples;
+        internal readonly HashSet<long> Matched = matched;
+        private Picture[]? _retained = retained;
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _retained, null) is { } owned)
+                foreach (var picture in owned) picture.Release();
+        }
+    }
     private const int MaxBytes = 64 * 1024 * 1024;
     private readonly Queue<Picture> _pictures = new();
     private int _size;
@@ -41,9 +69,15 @@ internal sealed class CompressedShotRing : IStreamRecorder
             if (pts < 0 || size is 0 or > 8 * 1024 * 1024) { Reset(); return; }
             string? caps = key ? GameRecorder.CapsOf(element) : null;
             if (key && string.IsNullOrEmpty(caps)) { Reset(); return; }
-            byte[] bytes = GC.AllocateUninitializedArray<byte>((int)size);
-            if (gst_buffer_extract(buffer, 0, ref bytes[0], size) != size) { Reset(); return; }
-            Add(new(pts, ticks, caps == null ? null : GameRecorder.TimedCaps(caps), bytes));
+            var bytes = ArrayPool<byte>.Shared.Rent((int)size);
+            try
+            {
+                if (gst_buffer_extract(buffer, 0, ref bytes[0], size) != size) { Reset(); return; }
+                var picture = new Picture(pts, ticks, caps == null ? null : GameRecorder.TimedCaps(caps), bytes, (int)size);
+                bytes = null;
+                Add(picture);
+            }
+            finally { if (bytes is not null) ArrayPool<byte>.Shared.Return(bytes); }
         }
         catch (Exception) { Reset(); } // Never unwind through the native handoff.
     }
@@ -54,24 +88,43 @@ internal sealed class CompressedShotRing : IStreamRecorder
         if (!isKeyFrame && Volatile.Read(ref _lastKey) == 0) return;
         if (ptsNs < 0 || annexB.Length is 0 or > 8 * 1024 * 1024) { Reset(); return; }
         if (isKeyFrame && string.IsNullOrEmpty(caps)) { Reset(); return; }
-        Add(new(ptsNs, arrivalTicks, isKeyFrame ? GameRecorder.TimedCaps(caps!) : null, annexB.ToArray()));
+        string? format = isKeyFrame ? GameRecorder.TimedCaps(caps!) : null;
+        var bytes = ArrayPool<byte>.Shared.Rent(annexB.Length);
+        annexB.CopyTo(bytes);
+        Add(new(ptsNs, arrivalTicks, format, bytes, annexB.Length));
     }
 
     private void Reset()
     {
-        lock (_pictures) { _pictures.Clear(); _size = 0; Volatile.Write(ref _lastKey, 0); }
+        lock (_pictures)
+        {
+            while (_pictures.TryDequeue(out var picture)) picture.Release();
+            _size = 0;
+            Volatile.Write(ref _lastKey, 0);
+        }
+    }
+
+    public void Dispose()
+    {
+        SourceEnded("closed");
+        Reset();
     }
 
     internal void Add(Picture picture)
     {
         lock (_pictures)
         {
+            if (IsFinished) { picture.Release(); return; }
             if (picture.Caps != null) Volatile.Write(ref _lastKey, picture.Arrival);
             _pictures.Enqueue(picture);
             _size += picture.Bytes.Length;
             while (_pictures.TryPeek(out var first) && (_pictures.Count > 600 || _size > MaxBytes ||
                 picture.Arrival - first.Arrival > Stopwatch.Frequency * 9 || first.Caps == null))
-                _size -= _pictures.Dequeue().Bytes.Length;
+            {
+                var old = _pictures.Dequeue();
+                _size -= old.Bytes.Length;
+                old.Release();
+            }
             if (_pictures.Count == 0) Volatile.Write(ref _lastKey, 0);
         }
     }
@@ -82,7 +135,17 @@ internal sealed class CompressedShotRing : IStreamRecorder
     internal Cut Slice(IEnumerable<DiagnosticRecording.FrameEntry> entries)
     {
         Picture[] data;
-        lock (_pictures) data = _pictures.ToArray();
+        lock (_pictures)
+        {
+            data = _pictures.ToArray();
+            foreach (var picture in data) picture.Retain();
+        }
+        try { return Match(data, entries); }
+        finally { foreach (var picture in data) picture.Release(); }
+    }
+
+    private static Cut Match(Picture[] data, IEnumerable<DiagnosticRecording.FrameEntry> entries)
+    {
         var times = new Dictionary<long, long>();
         foreach (var e in entries)
             if (e.SourcePtsNs is long pts && !times.TryAdd(pts, e.CaptureTicks)) times[pts] = 0;
@@ -97,7 +160,7 @@ internal sealed class CompressedShotRing : IStreamRecorder
         }
         if (first < 0) return new(null, [], []);
         long offset = times[data[first].Pts] - data[first].Arrival;
-        List<(long, byte[])> samples = [];
+        List<(long, byte[], int)> samples = [];
         HashSet<long> matched = [];
         long previous = 0;
         for (int i = key; i <= end; i++)
@@ -121,11 +184,14 @@ internal sealed class CompressedShotRing : IStreamRecorder
                 long left = j < 0 ? tick - (samples.Count + 1) * Stopwatch.Frequency / 60 : samples[j].Item1;
                 if (tick - left <= samples.Count - j - 1) return new(null, [], []);
                 for (int k = j + 1; k < samples.Count; k++)
-                    samples[k] = (left + (tick - left) * (k - j) / (samples.Count - j), samples[k].Item2);
+                    samples[k] = (left + (tick - left) * (k - j) / (samples.Count - j), samples[k].Item2, samples[k].Item3);
             }
-            samples.Add((tick, picture.Bytes));
+            samples.Add((tick, picture.Bytes, picture.Length));
             previous = tick;
         }
-        return new(data[key].Caps, samples.ToArray(), matched);
+        var owned = data[key..(key + samples.Count)];
+        var cut = new Cut(data[key].Caps, samples.ToArray(), matched, owned);
+        foreach (var picture in owned) picture.Retain();
+        return cut;
     }
 }

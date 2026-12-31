@@ -348,6 +348,9 @@ public readonly record struct VisionSignalContext(ControllerState? Physical, lon
     // Contract 33. The press's measured stream delay above its usual level, already part of the
     // lead above. A deadline the plugin measures from the picture has to subtract it as well.
     public double StreamDelayAdjustmentMs { get; init; }
+    // Independent stream component added in quadrature by the output arbiter.
+    // A predictor can defer a premature submission. Submit always rechecks it.
+    public double StreamUncertaintyMs { get; init; }
     public PaddleButtons HeldPaddles { get; init; }
     public uint AssignedTriggerMask { get; init; }
     public bool VirtualTriggerHeld { get; init; }

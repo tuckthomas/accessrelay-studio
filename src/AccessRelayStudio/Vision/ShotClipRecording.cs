@@ -199,6 +199,7 @@ internal sealed class ShotClipRecording : DiagnosticRecording
             _encoder?.Dispose();
             while (_incoming.Reader.TryRead(out var pending)) if (pending is Frame frame) Release(frame);
             _gpu?.Dispose();
+            _ring?.Dispose();
             _encoding.Clear(); _recent.Clear(); _shots.Clear();
             _cuts.Writer.TryComplete();
             await writer;
@@ -241,7 +242,8 @@ internal sealed class ShotClipRecording : DiagnosticRecording
             shot.Frames.RemoveAll(f => f.Entry.CaptureTicks > shot.End);
             shot.Cut = _ring?.Slice(shot.Frames.Select(f => f.Entry));
             _shots.RemoveAt(i);
-            await _cuts.Writer.WriteAsync(shot);
+            try { await _cuts.Writer.WriteAsync(shot); }
+            catch { shot.Cut?.Dispose(); throw; }
         }
     }
 
@@ -311,24 +313,25 @@ internal sealed class ShotClipRecording : DiagnosticRecording
     {
         try
         {
-            await foreach (var shot in _cuts.Reader.ReadAllAsync()) Save(shot);
+            await foreach (var shot in _cuts.Reader.ReadAllAsync())
+                using (shot.Cut) Save(shot);
         }
         catch (Exception error)
         {
             Fail(error);
             _cuts.Writer.TryComplete(error);
-            while (_cuts.Reader.TryRead(out _)) { }
+            while (_cuts.Reader.TryRead(out var pending)) pending.Cut?.Dispose();
         }
     }
 
     private void Save(Shot shot)
     {
         string name = $"shot-{shot.Number:D5}";
-        var samples = shot.Cut?.Samples ?? shot.Frames.Where(f => f.Packet is not null).Select(f => (f.Entry.CaptureTicks, f.Packet!)).ToArray();
+        var samples = shot.Cut?.Samples ?? shot.Frames.Where(f => f.Packet is not null).Select(f => (f.Entry.CaptureTicks, f.Packet!, Length: f.Packet!.Length)).ToArray();
         string? video = null;
         if (samples.Length > 0)
         {
-            if (new DriveInfo(DriveRoot).AvailableFreeSpace < MinimumFreeDiskBytes + samples.Sum(s => (long)s.Item2.Length))
+            if (new DriveInfo(DriveRoot).AvailableFreeSpace < MinimumFreeDiskBytes + samples.Sum(s => (long)s.Length))
                 throw new IOException("Insufficient disk space for the next shot clip.");
             video = name + ".mp4";
             string path = Path.Combine(DirectoryPath, video);

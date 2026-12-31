@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using AccessRelayStudio.Core;
+using AccessRelayStudio.RemotePlay;
 using static AccessRelayStudio.RemotePlay.GStreamerNative;
 using static AccessRelayStudio.Vision.D3D12ComputeNative;
 
@@ -306,7 +307,7 @@ internal sealed partial class D3D12ClassifiedSurface : ICapturedFrameSurface, IV
         _ring = (slot + 1) & 1;
 
         // Ensure the allocator/readback slot we are about to reuse is complete.
-        WaitForFence(_pendingFence[slot]);
+        WaitForFence(_pendingFence[slot], "classification slot");
 
         var alloc = _allocators[slot];
         var allocVt = slot == 0 ? _alloc0 : _alloc1;
@@ -369,7 +370,7 @@ internal sealed partial class D3D12ClassifiedSurface : ICapturedFrameSurface, IV
         _pendingFence[slot] = signalVal;
 
         long waitStart = Stopwatch.GetTimestamp();
-        WaitForFence(signalVal);
+        WaitForFence(signalVal, "classification");
         FenceWaitMs = Stopwatch.GetElapsedTime(waitStart).TotalMilliseconds;
 
         long mapStart = Stopwatch.GetTimestamp();
@@ -384,12 +385,17 @@ internal sealed partial class D3D12ClassifiedSurface : ICapturedFrameSurface, IV
         return hash;
     }
 
-    private void WaitForFence(ulong value)
+    private void WaitForFence(ulong value, [System.Runtime.CompilerServices.CallerMemberName] string operation = "")
     {
         if (value == 0 || _f.GetCompletedValue(_fence) >= value) return;
-        _fenceEvent.Reset();
-        Marshal.ThrowExceptionForHR(_f.SetEventOnCompletion(_fence, value, _fenceEvent.SafeWaitHandle.DangerousGetHandle()));
-        _fenceEvent.WaitOne();
+        int ticket = VisionFenceHistory.Process.Begin(operation, Stopwatch.GetTimestamp(), OutputThreadSample.GetCurrentThreadId());
+        try
+        {
+            _fenceEvent.Reset();
+            Marshal.ThrowExceptionForHR(_f.SetEventOnCompletion(_fence, value, _fenceEvent.SafeWaitHandle.DangerousGetHandle()));
+            _fenceEvent.WaitOne();
+        }
+        finally { VisionFenceHistory.Process.End(ticket, Stopwatch.GetTimestamp()); }
     }
 
     public void QueueRegion(int left, int top, int right, int bottom)
@@ -461,7 +467,7 @@ internal sealed partial class D3D12ClassifiedSurface : ICapturedFrameSurface, IV
         if (_regions.Count == 0) return;
 
         // Ensure the GPU finishes previous work on allocator 0 and _nv12 is in SRV state.
-        WaitForFence(_fenceValue);
+        WaitForFence(_fenceValue, "readback slot");
         try
         {
             foreach (var box in _regions)
@@ -494,7 +500,7 @@ internal sealed partial class D3D12ClassifiedSurface : ICapturedFrameSurface, IV
                 ulong signalVal = ++_fenceValue;
                 Marshal.ThrowExceptionForHR(_q.Signal(_queue, _fence, signalVal));
                 _pendingFence[0] = signalVal;
-                WaitForFence(signalVal);
+                WaitForFence(signalVal, "readback");
 
                 Marshal.ThrowExceptionForHR(_tileRb.Map(_tileReadback, 0, 0, out nint mapped));
                 try

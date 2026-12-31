@@ -54,7 +54,7 @@ public sealed record GamePackReference(string Id, string Version, string Manifes
 }
 public sealed record GamePackManifest
 {
-    internal const int MaximumRuntimeContract = 36;
+    internal const int MaximumRuntimeContract = 38;
     // The first contract with packages that supply audio and belong to no game.
     private const int AudioSourceContract = 21;
     // The first contract with non-game plugins that contribute a sidebar workspace page.
@@ -115,6 +115,9 @@ public sealed record GamePackManifest
             || (TrainingAdapter != "none" && (GameId.Length == 0 || VisionAdapter == "none" || Bindings.IsDefaultOrEmpty == false)))
             throw new InvalidDataException("A training add-on must identify its game and adapter independently of controller bindings.");
         // Checked early, because a newer contract can change the rules below.
+        if (Runtime is { Factory: NativeVisionRuntime.Entry } native &&
+            (native.ContractVersion < 38 || GameId.Length == 0 || native.SidebarPage != null || native.AiProvider))
+            throw new InvalidDataException("Native vision implementations require a game and runtime contract 38.");
         if (Runtime is { ContractVersion: > MaximumRuntimeContract } newer)
             throw new InvalidDataException($"This add-on needs runtime contract {newer.ContractVersion}. This version of Studio supports up to {MaximumRuntimeContract}. Update Studio in Settings, then try again.");
         if ((SchemaVersion == 1 && Runtime is not null) || (SchemaVersion == 2 && (Runtime is null || (GameId.Length == 0 && Runtime.ContractVersion < AudioSourceContract))))

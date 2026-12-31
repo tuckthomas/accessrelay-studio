@@ -214,6 +214,7 @@ internal static partial class RustMediaEngineNative
         if (rc != Ok) throw new InvalidOperationException($"{operation} failed ({rc}): {LastError()}");
     }
 
+    [LibraryImport(Library)] internal static partial nint ar_media_ingress_probe();
     [LibraryImport(Library)] internal static partial int ar_media_abi_info(out AbiInfo outInfo);
     [LibraryImport(Library)] internal static partial nuint ar_media_last_error(ref byte buf, nuint cap);
     [LibraryImport(Library)] internal static partial int ar_media_session_create(in SessionConfig config, in SessionCallbacks callbacks, out nint outHandle);

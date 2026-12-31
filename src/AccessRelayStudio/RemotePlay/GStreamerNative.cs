@@ -185,6 +185,7 @@ internal static partial class GStreamerNative
     [LibraryImport(Gst)] internal static partial int gst_pad_link(nint source, nint sink);
     [LibraryImport(Gst, StringMarshalling = StringMarshalling.Utf8)] internal static partial nint gst_element_get_static_pad(nint element, string name);
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)] internal delegate int BufferProbe(nint pad, nint info, nint data);
+    [DllImport(Gst, EntryPoint = "gst_pad_add_probe")] internal static extern uint gst_pad_add_ingress_probe(nint pad, uint mask, nint probe, nint data, nint destroy);
     [DllImport(Gst)] internal static extern uint gst_pad_add_probe(nint pad, uint mask, BufferProbe probe, nint data, nint destroy);
     [LibraryImport(Gst)] internal static partial void gst_pad_remove_probe(nint pad, uint id);
     [LibraryImport(Gst)] internal static partial nint gst_pad_probe_info_get_buffer(nint info);

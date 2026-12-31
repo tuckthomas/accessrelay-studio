@@ -207,6 +207,7 @@ if (args is ["--xbox-d3d12-nv12", "--bench"]) { XboxD3D12Nv12Checks.Run(benchmar
 
 if (args is ["--game-overlay"]) { GameOverlayChecks.Run(); return; }
 
+if (args is ["--stream-evidence"]) { DirectStreamChecks.CheckStreamEvidence(); return; }
 if (args is ["--direct-stream"])
 {
     XboxDecoderSelectionChecks.Run();

@@ -21,10 +21,26 @@ public sealed record DirectStreamMetrics(long CaptureTimestamp, double? RttMs, s
 public sealed record VideoFrameGap(long StartedTimestamp, long? RecoveredTimestamp)
 {
     public const int ThresholdMs = 100;
+    public IngressWindow? Ingress { get; init; }
+    public RuntimeSuspension[]? Suspensions { get; init; }
     public double? DecoderInputIntervalMs { get; init; }
     public double? SourceIntervalMs { get; init; }
     public double? DecodeMs { get; init; }
+    public DecoderProbeWindow? DecoderProbes { get; init; }
+    public OutputThreadWindow? OutputThread { get; init; }
+    public TimerDispatchWindow? TimerDispatch { get; init; }
+    public FenceWaitWindow[]? VisionFenceWaits { get; init; }
 }
+
+// Counts refer to observed input callbacks, not the hardware decoder's internal queue.
+public sealed record DecoderProbeWindow(long? InputsSinceOutput, long? LastInputTicks, long? MatchedInputTicks,
+    long? LaterInputsAtOutput);
+// CPU deltas are meaningful only for callbacks on the same OS thread. Wall time includes waits.
+public sealed record OutputThreadWindow(long StartTicks, long EndTicks, uint PreviousThreadId, uint ThreadId, double? CpuMs);
+public sealed record TimerDispatchWindow(int PeriodMs, long PreviousTicks, long? CallbackTicks, long PendingWorkItems);
+// Process-wide D3D12 waits grouped by operation. Longest wait selected by overlap with this gap.
+public sealed record FenceWaitWindow(string Operation, int WaitCount, double TotalOverlapMs, long LongestStartTicks,
+    long? LongestEndTicks, uint ThreadId);
 
 // The video interval starts at the incoming frame marker, ends at decoder
 // output and includes the jitter buffer. Never add its components again.
@@ -42,3 +58,7 @@ public sealed record ControllerHandoffStats(long Accepted, long Rejected, int Sa
 {
     public double? P99Ms { get; init; }
 }
+
+public readonly record struct RuntimeSuspension(long StartTicks, long EndTicks);
+public sealed record IngressWindow(int Packets, long? PreviousTicks, long? FirstTicks, long? LastTicks,
+    long? SlowestNativeTicks, long? SlowestManagedTicks);

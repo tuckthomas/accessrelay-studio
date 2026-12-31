@@ -166,6 +166,7 @@ internal sealed partial class GStreamerPeer : IXboxMediaPeer
     {
         _trace = trace;
         Initialize();
+        _stats.Clock.StartIngress();
         _video = video ?? new();
         bool reserveSlot = SingleSlotDecoderWorkaround && _video.Decoder != XboxVideoDecoder.Software;
         timing?.Mark("initialized");

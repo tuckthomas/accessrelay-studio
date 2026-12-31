@@ -22,6 +22,29 @@ internal sealed class XboxFrameClock : IDisposable
     private int _frames, _matched, _drains, _position;
     private long _queued;
     private readonly BufferProbe _probe;
+    private readonly VideoIngress _ingress = new();
+    private RuntimeSuspensions? _suspensions;
+    private readonly TimerDispatchHistory _dispatch = new();
+    private Timer? _dispatchTimer;
+    internal VideoFrameGap LocalEvidence(VideoFrameGap gap, long now)
+    {
+        long through = gap.RecoveredTimestamp ?? now;
+        return gap with
+        {
+            TimerDispatch = _dispatch.Longest(gap.StartedTimestamp, through, now),
+            VisionFenceWaits = VisionFenceHistory.Process.Overlap(gap.StartedTimestamp, through)
+        };
+    }
+    internal VideoFrameGap Evidence(VideoFrameGap gap, long now)
+    {
+        long through = gap.RecoveredTimestamp ?? now;
+        IngressWindow? ingress;
+        lock (_gate) ingress = _ingress.Window(gap.StartedTimestamp, through);
+        if (gap.VisionFenceWaits is null || gap.TimerDispatch is { CallbackTicks: null } ||
+            Array.Exists(gap.VisionFenceWaits, w => w.LongestEndTicks is null))
+            gap = LocalEvidence(gap, now);
+        return gap with { Ingress = ingress, Suspensions = _suspensions?.Overlap(gap.StartedTimestamp, through) };
+    }
     private readonly List<(nint Pad, uint Id)> _pads = [];
     private readonly Dictionary<nint, nint> _elements = [];
     private nint _videoPad;
@@ -33,13 +56,29 @@ internal sealed class XboxFrameClock : IDisposable
     internal volatile int Payload = 96;
     internal XboxFrameClock() => _probe = Probe;
 
+    private nint _nativeIngress;
+    internal void StartIngress()
+    {
+        RustMediaEngineNative.EnsureResolver();
+        _nativeIngress = RustMediaEngineNative.ar_media_ingress_probe();
+        if (_nativeIngress == 0) throw new InvalidDataException("Native video arrival clock is unavailable.");
+    }
+
     internal void Attach(nint element)
     {
+        lock (_pads)
+        {
+            _suspensions ??= new RuntimeSuspensions();
+            _dispatchTimer ??= new Timer(static state => ((TimerDispatchHistory)state!).Tick(Stopwatch.GetTimestamp()),
+                _dispatch, 0, TimerDispatchHistory.PeriodMs);
+        }
         foreach (var name in new[] { "sink", "src" })
         {
             nint pad = gst_element_get_static_pad(element, name);
             if (pad == 0) continue;
-            uint id = gst_pad_add_probe(pad, 1u << 4, _probe, name == "sink" ? 0 : 1, 0);
+            uint id = name == "sink"
+                ? gst_pad_add_ingress_probe(pad, 1u << 4, _nativeIngress, System.Runtime.InteropServices.Marshal.GetFunctionPointerForDelegate(_probe), 0)
+                : gst_pad_add_probe(pad, 1u << 4, _probe, 1, 0);
             if (id == 0) gst_object_unref(pad);
             else lock (_pads)
             {
@@ -49,27 +88,30 @@ internal sealed class XboxFrameClock : IDisposable
         }
     }
 
-    private int Probe(nint pad, nint info, nint outgoing)
+    private int Probe(nint pad, nint info, nint timestampOrOutput)
     {
+        long entered = Stopwatch.GetTimestamp();
+        bool outgoing = timestampOrOutput == 1;
         const int ok = 1; // GST_PAD_PROBE_OK
         nint buffer = gst_pad_probe_info_get_buffer(info);
         Span<byte> header = stackalloc byte[12];
         if (buffer == 0 || gst_buffer_extract(buffer, 0, ref header[0], 12) != 12 ||
             (header[0] >> 6) != 2 || (header[1] & 127) != Payload) return ok;
-        if (outgoing == 0 && _videoPad != pad) Volatile.Write(ref _videoPad, pad);
+        if (!outgoing && _videoPad != pad) Volatile.Write(ref _videoPad, pad);
         long at = Stopwatch.GetTimestamp();
         uint source = BinaryPrimitives.ReadUInt32BigEndian(header[8..]), time = BinaryPrimitives.ReadUInt32BigEndian(header[4..]);
-        if (outgoing == 0)
+        if (!outgoing)
         {
             lock (_gate)
             {
+                _ingress.Add(timestampOrOutput, entered);
                 if (_first.Count >= 256) _first.Clear();
                 _first.TryAdd((source, time), at);
             }
         }
         if ((header[1] & 128) == 0) return ok;
         MarkerAt(source, time,
-            BinaryPrimitives.ReadUInt16BigEndian(header[2..]), at, outgoing == 0 ? null : XboxStatsCollector.PresentationTimestamp(buffer));
+            BinaryPrimitives.ReadUInt16BigEndian(header[2..]), at, !outgoing ? null : XboxStatsCollector.PresentationTimestamp(buffer));
         return ok;
     }
 
@@ -170,6 +212,10 @@ internal sealed class XboxFrameClock : IDisposable
             _pads.Clear();
             foreach (var element in _elements.Values) gst_object_unref(element);
             _elements.Clear();
+            _suspensions?.Dispose();
+            _suspensions = null;
+            _dispatchTimer?.Dispose();
+            _dispatchTimer = null;
         }
     }
 }

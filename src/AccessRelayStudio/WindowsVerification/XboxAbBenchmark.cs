@@ -167,7 +167,7 @@ internal static partial class XboxAbBenchmark
         double firstDecodeMs = 0;
         int delivered = 0;
         byte[] thumb = withPose ? new byte[416 * 180 * 4] : [];
-        CompressedShotRing? ring = withRecording ? new CompressedShotRing() : null;
+        using CompressedShotRing? ring = withRecording ? new CompressedShotRing() : null;
         var diagEntries = withRecording ? new List<DiagnosticRecording.FrameEntry>(FrameCount) : null;
 
         if (backend == "gstreamer")
@@ -177,7 +177,7 @@ internal static partial class XboxAbBenchmark
 
         if (ring is not null && diagEntries is { Count: > 0 })
         {
-            _ = ring.Slice(diagEntries);
+            using var cut = ring.Slice(diagEntries);
             ring.SourceEnded("Benchmark pass complete.");
         }
 

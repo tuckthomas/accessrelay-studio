@@ -191,7 +191,7 @@ internal sealed class DiagnosticVideoPipeline : IDisposable
 
     // Use exact receipt times here. The encoder's nominal cadence must never shorten
     // a capture gap or move a press relative to the picture in the finished video.
-    internal static void WriteMp4(string path, IReadOnlyList<(long Ticks, byte[] Packet)> samples, string? caps = null)
+    internal static void WriteMp4(string path, IReadOnlyList<(long Ticks, byte[] Packet, int Length)> samples, string? caps = null)
     {
         using var mux = new DiagnosticVideoPipeline("MP4",
             (caps == null ? "caps=video/x-h264,stream-format=byte-stream,alignment=au,framerate=0/1 ! " : "! ") +
@@ -201,7 +201,7 @@ internal sealed class DiagnosticVideoPipeline : IDisposable
         {
             long pts = Time(i), duration = i + 1 < samples.Count ? Time(i + 1) - pts : FrameNs;
             var packet = samples[i].Packet;
-            mux.Push(packet, packet.Length, pts, duration);
+            mux.Push(packet, samples[i].Length, pts, duration);
         }
         mux.Complete(TimeSpan.FromSeconds(15));
     }

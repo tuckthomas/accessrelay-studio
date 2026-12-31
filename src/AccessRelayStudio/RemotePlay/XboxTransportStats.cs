@@ -116,6 +116,9 @@ internal sealed class XboxStatsCollector
     private long _secondGap;
     private readonly List<VideoFrameGap> _gaps = [];
     private long _previousInputAt, _previousInputOrdinal, _previousPts;
+    private long _inputsAtLastOutput;
+    private bool _inputBoundaryKnown = true;
+    private OutputThreadSample _previousOutputThread;
     private int _recoveryRequests;
     internal void RequestedRecovery() => Interlocked.Increment(ref _recoveryRequests);
     private VideoFrameGap? _freeze;
@@ -127,9 +130,25 @@ internal sealed class XboxStatsCollector
     internal static string DescribeGap(VideoFrameGap gap)
     {
         static string Ms(double? ms) => ms?.ToString("F2", System.Globalization.CultureInfo.InvariantCulture) ?? "unknown";
+        static string Count(long? n) => n?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "unknown";
         return $"Decode gap {Ms(GapMs(gap))} ms, ticks {gap.StartedTimestamp}-{gap.RecoveredTimestamp}, " +
             $"decoder input interval {Ms(gap.DecoderInputIntervalMs)} ms, source interval {Ms(gap.SourceIntervalMs)} ms, " +
-            $"recovered frame decode {Ms(gap.DecodeMs)} ms";
+            $"recovered frame decode {Ms(gap.DecodeMs)} ms" +
+            (gap.DecoderProbes is { } probes ?
+                $", decoder inputs since output={Count(probes.InputsSinceOutput)}, last={Count(probes.LastInputTicks)}, " +
+                $"matched={Count(probes.MatchedInputTicks)}, later inputs at output={Count(probes.LaterInputsAtOutput)}" : "") +
+            (gap.OutputThread is { } worker ?
+                $", output callback threads={worker.PreviousThreadId}/{worker.ThreadId}, ticks={worker.StartTicks}-{worker.EndTicks}, CPU={Ms(worker.CpuMs)} ms" : "") +
+            (gap.TimerDispatch is { } timer ?
+                $", longest managed timer interval ({timer.PeriodMs} ms period) ticks={timer.PreviousTicks}-{timer.CallbackTicks?.ToString() ?? "open"}, pending work={timer.PendingWorkItems}" : "") +
+            (gap.VisionFenceWaits is { } waits ?
+                ", process vision fence waits=" + (waits.Length == 0 ? "none observed" : string.Join(", ", waits.Select(w =>
+                    $"{w.Operation} x{w.WaitCount} overlapping {Ms(w.TotalOverlapMs)} ms, longest ticks={w.LongestStartTicks}-{w.LongestEndTicks?.ToString() ?? "open"}, thread={w.ThreadId}"))) : "") +
+            (gap.Ingress is { } input ?
+                $", jitter input packets={input.Packets}, prior={input.PreviousTicks}, first={input.FirstTicks}, last={input.LastTicks}, " +
+                $"longest managed handoff ticks={input.SlowestNativeTicks}-{input.SlowestManagedTicks}" : "") +
+            (gap.Suspensions is { Length: > 0 } pauses ?
+                ", runtime suspensions=" + string.Join("/", pauses.Select(p => $"{p.StartTicks}-{p.EndTicks}")) : "");
     }
 
     // Surface a freeze on the first decoded picture, before the 1 Hz stats poll.
@@ -149,11 +168,20 @@ internal sealed class XboxStatsCollector
             // The peak is for diagnostics. Use the most recent interruption for
             // overlap checks, even when an earlier gap in this poll was longer.
             var latest = pending * 1000d / Stopwatch.Frequency >= VideoFrameGap.ThresholdMs
-                ? new VideoFrameGap(_lastDecodedAt, null) : _intervalFreeze;
+                ? new VideoFrameGap(_lastDecodedAt, null) { DecoderProbes = ProbeWindow(now, default) } : _intervalFreeze;
             _intervalFreeze = null;
             double? gap = _secondGap > 0 ? _secondGap * 1000d / Stopwatch.Frequency : null;
             _secondGap = 0;
+            // Associate the asynchronously delivered runtime events at poll time.
             var gaps = _gaps.ToArray();
+            for (int i = 0; i < gaps.Length; i++)
+            {
+                if (GapMs(gaps[i]) < VideoFrameGap.ThresholdMs) continue;
+                bool current = ReferenceEquals(latest, gaps[i]);
+                gaps[i] = Clock.Evidence(gaps[i], now);
+                if (current) latest = gaps[i];
+            }
+            if (latest is { RecoveredTimestamp: null }) latest = Clock.Evidence(latest, now);
             _gaps.Clear();
             return (gap, gaps, latest);
         }
@@ -227,8 +255,19 @@ internal sealed class XboxStatsCollector
     internal void Frame(nint buffer, bool decoded, bool reserved = false) =>
         FrameAt(PresentationTimestamp(buffer), decoded, Stopwatch.GetTimestamp(), reserved);
 
+    private DecoderProbeWindow ProbeWindow(long through, (long At, long Ordinal) matched)
+    {
+        // Native timestamps may reach this collector out of order. Do not count
+        // callbacks after the output boundary as waiting for this picture.
+        bool ordered = _lastInputAt <= through;
+        return new(ordered && _inputBoundaryKnown ? _inputOrdinal - _inputsAtLastOutput : null,
+            ordered && _lastInputAt > 0 ? _lastInputAt : null, matched.Ordinal > 0 ? matched.At : null,
+            matched.Ordinal > 0 && ordered && _lastInputAt >= matched.At ? _inputOrdinal - matched.Ordinal : null);
+    }
+
     internal void FrameAt(long pts, bool decoded, long now, bool reserved = false)
     {
+        OutputThreadSample worker = decoded ? OutputThreadSample.Capture() : default;
         lock (_gate)
         {
             (long At, long Ordinal) input = default;
@@ -256,22 +295,35 @@ internal sealed class XboxStatsCollector
                         {
                             DecoderInputIntervalMs = adjacent ? Stopwatch.GetElapsedTime(_previousInputAt, input.At).TotalMilliseconds : null,
                             SourceIntervalMs = adjacent && pts > _previousPts ? (pts - _previousPts) / 1e6 : null,
-                            DecodeMs = paired ? Stopwatch.GetElapsedTime(input.At, now).TotalMilliseconds : null
+                            DecodeMs = paired ? Stopwatch.GetElapsedTime(input.At, now).TotalMilliseconds : null,
+                            DecoderProbes = ProbeWindow(now, paired ? input : default),
+                            OutputThread = worker.Since(_previousOutputThread)
                         };
-                        if (_gaps.Count < 128) _gaps.Add(interval);
                         if (ms >= VideoFrameGap.ThresholdMs)
                         {
+                            // Publish the same local evidence on the first frame back and in
+                            // the poll. Runtime events can arrive later and are joined at poll.
+                            interval = Clock.LocalEvidence(interval, now);
                             _intervalFreeze = interval;
                             Volatile.Write(ref _freeze, interval);
                         }
+                        if (_gaps.Count < 128) _gaps.Add(interval);
                     }
                 }
                 _previousInputAt = input.At;
+                _previousOutputThread = worker;
+                _inputsAtLastOutput = _inputOrdinal;
+                _inputBoundaryKnown = _lastInputAt <= now;
                 _previousInputOrdinal = paired ? input.Ordinal : 0;
                 _previousPts = pts;
                 Volatile.Write(ref _lastDecodedAt, now);
             }
-            else { _lastInputAt = now; _inputOrdinal++; }
+            else
+            {
+                if (now < _lastDecodedAt || now < _lastInputAt) _inputBoundaryKnown = false;
+                _lastInputAt = now;
+                _inputOrdinal++;
+            }
             if (pts == -1) return;
             if (decoded)
             {

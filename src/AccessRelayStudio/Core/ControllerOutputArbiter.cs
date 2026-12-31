@@ -133,8 +133,14 @@ internal sealed class ControllerOutputArbiter
 
     public ControllerOutputArbiter(long timestampFrequency) : this(timestampFrequency, null) { }
 
-    internal ControllerOutputArbiter(long timestampFrequency, Func<double>? unitRandom)
+    // Diagnostic replays may supply the original per-frame assessment. Sparse
+    // clips cannot reproduce a continuous stream's ping and decode history.
+    private readonly Func<long, StreamTelemetryAssessment?>? _recordedAssessment;
+
+    internal ControllerOutputArbiter(long timestampFrequency, Func<double>? unitRandom,
+        Func<long, StreamTelemetryAssessment?>? recordedAssessment = null)
     {
+        _recordedAssessment = recordedAssessment;
         if (timestampFrequency <= 0) throw new ArgumentOutOfRangeException(nameof(timestampFrequency));
         _frequency = timestampFrequency;
         _unitRandom = unitRandom;
@@ -536,8 +542,9 @@ internal sealed class ControllerOutputArbiter
         if (reading.Fps > 0 && double.IsFinite(reading.Fps)) _streamFps = reading.Fps;
         _telemetry.Add(reading);
     }
-    public StreamTelemetryAssessment StreamTelemetry(long now) => _telemetry.Assess(_shotStarted > 0 ? _shotStarted : now, now,
-        _settings.MaximumUncertaintyMs, _settings.StreamTelemetry.Enabled, _action.AdaptStreamDelay ? _ping.Settled : null);
+    public StreamTelemetryAssessment StreamTelemetry(long now) =>
+        _recordedAssessment?.Invoke(now) ?? _telemetry.Assess(_shotStarted > 0 ? _shotStarted : now, now,
+            _settings.MaximumUncertaintyMs, _settings.StreamTelemetry.Enabled, _action.AdaptStreamDelay ? _ping.Settled : null);
     public VisionSettings Settings => _settings;
     private double EffectiveStrokeDurationMs => Math.Clamp((_shotBaseStrokeMs ?? _action.StrokeDurationMs) + _settings.TempoCorrectionMs + _shotTempoJitterMs, 8, 500);
     private bool TriggerAllowsOutput => _held || _action.ContinueAfterTriggerRelease;

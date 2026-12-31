@@ -55,7 +55,7 @@ internal static class XboxRustEngineChecks
         // Verify CompressedShotRing.OfferBytes works directly on raw Annex B H.264 bytes.
         string fixturePath = Path.Combine(AppContext.BaseDirectory, "Fixtures", "bars-320x180.h264");
         byte[] annexB = File.ReadAllBytes(fixturePath);
-        var ring = new CompressedShotRing();
+        using var ring = new CompressedShotRing();
         ring.OfferBytes(annexB, 16_666_600, System.Diagnostics.Stopwatch.GetTimestamp(), isKeyFrame: true,
             "video/x-h264,stream-format=byte-stream,alignment=au,width=320,height=180,framerate=60/1");
         ring.SourceEnded("check done");

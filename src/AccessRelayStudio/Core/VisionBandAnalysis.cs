@@ -17,6 +17,16 @@ public interface IVisionClassifiedFrame
     uint ReadPixel(int index);
 }
 
+/// <summary>Borrowed during one synchronous native call. Row-major BGRA and 64x64 tile states.
+/// State 3 indicates a complete tile. An empty state table denotes a fully populated CPU buffer.
+/// The owner must never move or replace either array during the call.</summary>
+internal interface IVisionTileFrame : IVisionClassifiedFrame
+{
+    byte[] PixelStorage { get; }
+    byte[] TileStates { get; }
+    void EnsureTile(int tile);
+}
+
 /// <summary>Quadratic center line x + 4*bow*t*(1-t) + end*t, y + length*t. Units are pixels.</summary>
 public readonly record struct VisionBand(double X, double Y, double Length, double Bow, double End, double Width);
 

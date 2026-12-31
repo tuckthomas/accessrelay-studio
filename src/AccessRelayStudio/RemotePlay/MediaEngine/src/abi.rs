@@ -829,3 +829,28 @@ pub extern "C" fn ar_media_session_destroy(handle: *mut c_void) -> i32 {
         Ok(())
     })
 }
+
+// Timestamp the jitter-buffer input on the GStreamer thread before entering
+// managed code. A stall at this boundary is distinguishable from an interval
+// before this pad. This is not a wire-level timestamp.
+type IngressCallback = extern "C" fn(usize, usize, i64) -> i32;
+
+extern "C" fn ingress(pad: usize, info: usize, client: Option<IngressCallback>) -> i32 {
+    match client {
+        Some(cb) => cb(pad, info, crate::d3d12::qpc_now()),
+        None => 1, // GST_PAD_PROBE_OK
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn ar_media_ingress_probe() -> extern "C" fn(usize, usize, Option<IngressCallback>) -> i32 {
+    ingress
+}
+
+#[test]
+fn ingress_clock_precedes_callback() {
+    extern "C" fn observe(pad: usize, info: usize, at: i64) -> i32 {
+        i32::from(pad == 5 && info == 7 && at > 0 && at <= crate::d3d12::qpc_now())
+    }
+    assert_eq!(ar_media_ingress_probe()(5, 7, Some(observe)), 1);
+}

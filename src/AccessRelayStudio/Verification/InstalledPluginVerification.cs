@@ -106,7 +106,10 @@ internal static class InstalledPluginVerification
             var presentation = JsonSerializer.SerializeToElement(loader.Presentations(_ => null))[0];
             Check(presentation.GetProperty("gameName").GetString() == imported.Manifest.GameName,
                 "The installed game name was not passed to the UI.");
-            Check(plugin.GetType().Assembly != typeof(IGamePluginFactory).Assembly, "Game code was compiled into the shared contract assembly.");
+            if (imported.Manifest.Runtime!.Factory == NativeVisionRuntime.Entry)
+                Check(plugin is NativeVisionPlugin, "A declared native implementation did not use the native host.");
+            else
+                Check(plugin.GetType().Assembly != typeof(IGamePluginFactory).Assembly, "Game code was compiled into the shared contract assembly.");
             Check(plugin.GetType().GetInterfaces().Contains(typeof(IVisionGamePlugin)), "The extension loaded a second copy of the shared contract.");
             Check(loader.ControllerAdapters.Count == (plugin is IGameControllerPlugin ? 1 : 0), "Controller extension registration changed.");
             string workflow = loader.WorkflowPath(plugin.Id);
@@ -137,7 +140,8 @@ internal static class InstalledPluginVerification
             using var profile = JsonDocument.Parse(File.ReadAllBytes(profileFile));
             var document = profile.RootElement.TryGetProperty("profile", out var wrapped) ? wrapped : profile.RootElement;
             var saved = plugin.SaveProfile(document, ""); fingerprint = saved.ConfigurationFingerprint;
-            var factory = (IGamePluginFactory)Activator.CreateInstance(plugin.GetType().Assembly.GetType(InstalledGamePlugins.FactoryName(imported.Manifest))!)!;
+            IGamePluginFactory factory = plugin is NativeVisionPlugin ? new NativeVisionRuntime(imported) :
+                (IGamePluginFactory)Activator.CreateInstance(plugin.GetType().Assembly.GetType(InstalledGamePlugins.FactoryName(imported.Manifest))!)!;
             var restored = factory.Create(new(imported.DirectoryPath, Path.Combine(evidence, "Plugins", plugin.Id, "Profiles")));
             Check(restored.Profiles.Single(p => p.Id == saved.Id).ConfigurationFingerprint == fingerprint, "Existing profile fields/fingerprint did not survive the installed runtime round trip.");
         }

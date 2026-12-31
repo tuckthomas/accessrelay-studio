@@ -364,7 +364,13 @@ internal sealed class InstalledGamePlugins(
     private T Factory<T>(GamePackDefinition pack) where T : class
     {
         if (_factories.TryGetValue(pack.ManifestSha256, out var known)) return (T)known;
-        var assembly = new PluginLoadContext(pack).LoadImplementation(pack.Manifest.Runtime!.Assembly);
+        if (pack.Manifest.Runtime!.Factory == NativeVisionRuntime.Entry)
+        {
+            if (typeof(T) != typeof(IGamePluginFactory) || pack.Manifest.Runtime.ContractVersion != 38)
+                throw new InvalidDataException("Unsupported native game implementation.");
+            return (T)(object)new NativeVisionRuntime(pack);
+        }
+        var assembly = new PluginLoadContext(pack).LoadImplementation(pack.Manifest.Runtime.Assembly);
         return Activator.CreateInstance(assembly.GetType(FactoryName(pack.Manifest), throwOnError: true)!) as T
             ?? throw new InvalidDataException("The entry point does not implement the shared add-on contract.");
     }

@@ -353,8 +353,8 @@ it('shows each update changelog including multi-version ranges in Available upda
     entries: [
       {
         ...entries[1],
-        id: 'auto-green',
-        name: 'Auto-Green',
+        id: 'sample-trainer',
+        name: 'Sample Trainer',
         version: '2.2.19',
         installed: true,
         installedVersion: '2.2.17',
@@ -386,6 +386,6 @@ it('shows each update changelog including multi-version ranges in Available upda
   expect(screen.getByText('Use Title Case for tab labels.')).toBeTruthy();
   expect(screen.getByText('Merge Quick Stop into Dribble Moves.')).toBeTruthy();
 
-  fireEvent.click(screen.getByRole('checkbox', { name: /Auto-Green/ }));
+  fireEvent.click(screen.getByRole('checkbox', { name: /Sample Trainer/ }));
   expect(screen.getByRole('button', { name: 'Update selected (1)' })).toHaveProperty('disabled', false);
 });

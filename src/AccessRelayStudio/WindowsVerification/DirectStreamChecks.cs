@@ -13,6 +13,7 @@ internal static class DirectStreamChecks
 {
     internal static void Run()
     {
+        CheckStreamEvidence();
         CheckDecoderBuffering();
         CheckCapture();
         CheckVisionSession();
@@ -21,6 +22,85 @@ internal static class DirectStreamChecks
         CheckRuntimeOutput(tap: false);
         CheckRuntimeOutput(tap: true);
         Console.WriteLine("PASS direct Xbox capture leases, vision preview, upstream gamepad reports and runtime output routing");
+    }
+
+    internal static void CheckStreamEvidence()
+    {
+        using var ring = new CompressedShotRing();
+        const string caps = "video/x-h264,stream-format=byte-stream,alignment=au,width=320,height=180,framerate=60/1";
+        var at = Stopwatch.GetTimestamp();
+        var entry = new DiagnosticRecording.FrameEntry(1, at, null, 1, 320, 180, 1280, at, 0,
+            null, null, null, default, null, true, false, false, null) { SourcePtsNs = 11 };
+        byte[] original = [0, 0, 1, 0x65, 1, 2, 3];
+        ring.OfferBytes(original, 11, at, true, caps);
+        using var first = ring.Slice([entry]);
+        using var overlapping = ring.Slice([entry]);
+        first.Dispose();
+        ring.OfferBytes([0, 0, 1, 0x65, 9, 8, 7], 12, at + Stopwatch.Frequency * 10, true, caps);
+        ring.Dispose();
+        var packet = overlapping.Samples.Single();
+        Check(packet.Length == original.Length && packet.Packet.AsSpan(0, packet.Length).SequenceEqual(original),
+            "An overlapping cut lost a rented packet or included unused bytes.");
+        var arrivals = new VideoIngress();
+        arrivals.Add(50, 55);
+        arrivals.Add(120, 185);
+        arrivals.Add(187, 190);
+        arrivals.Add(400, 410);
+        Check(arrivals.Window(100, 300) is { Packets: 2, FirstTicks: 120, PreviousTicks: 50,
+            LastTicks: 187, SlowestNativeTicks: 120, SlowestManagedTicks: 185 }, "Incorrect jitter-buffer callback timings.");
+        using var listener = new RuntimeSuspensions();
+        listener.Record(true, 80); listener.Record(false, 123);
+        listener.Record(true, 220); listener.Record(false, 240);
+        Check(listener.Overlap(100, 220) is [{ StartTicks: 80, EndTicks: 123 }],
+            "A suspension outside the video interruption was reported as overlapping.");
+        CheckLocalGapEvidence();
+        Console.WriteLine("PASS overlapping recording cuts, jitter-buffer arrivals, runtime pauses, decoder queue, thread and vision fence timing.");
+    }
+
+    private static void CheckLocalGapEvidence()
+    {
+        long ms = Stopwatch.Frequency / 1000;
+        var waits = new VisionFenceHistory();
+        int first = waits.Begin("classification", 3 * ms, 1);
+        waits.End(first, 12 * ms);
+        int second = waits.Begin("classification", 13 * ms, 1);
+        waits.End(second, 14 * ms);
+        int read = waits.Begin("readback", 15 * ms, 2);
+        var window = waits.Overlap(10 * ms, 20 * ms);
+        Check(window.Single(w => w.Operation == "classification") is { WaitCount: 2, TotalOverlapMs: 3, ThreadId: 1 } &&
+            window.Single(w => w.Operation == "readback") is { TotalOverlapMs: 5, LongestEndTicks: null },
+            "Fence timings did not clip to the interruption or missed an in-flight readback.");
+        waits.End(read, 22 * ms);
+        Check(waits.Overlap(22 * ms, 23 * ms).Length == 0, "A completed wait leaked into a subsequent gap.");
+        var timer = new TimerDispatchHistory();
+        timer.Tick(30); timer.Tick(50); timer.Tick(170); timer.Tick(190);
+        Check(timer.Longest(50, 170, 195) is { PreviousTicks: 50, CallbackTicks: 170 } &&
+            timer.Longest(190, 240, 240) is { PreviousTicks: 190, CallbackTicks: null },
+            "Managed timer interval selection included a neighboring interval or missed a pending callback.");
+        var worker = new OutputThreadSample(30, 3, 2, 50000);
+        Check(worker.Since(new(10, 3, 2, 30000)) is { CpuMs: 2 } &&
+            worker.Since(new(10, 3, 1, 30000)) is { CpuMs: null } &&
+            worker.Since(new(10, 4, 2, 30000)) is { CpuMs: null },
+            "CPU time from different output worker threads was combined.");
+        var stats = new XboxStatsCollector();
+        using var clock = stats.Clock;
+        stats.FrameAt(1, false, ms);
+        stats.FrameAt(1, true, 3 * ms);
+        stats.FrameAt(2, false, 17 * ms);
+        stats.FrameAt(3, false, 33 * ms);
+        Check(stats.ReadGaps(120 * ms).VideoGap?.DecoderProbes is { InputsSinceOutput: 2, LaterInputsAtOutput: null },
+            "A pending gap was paired with an unobserved output.");
+        stats.FrameAt(2, true, 137 * ms);
+        var recovered = stats.WithFreeze(new(ms, null, null, 0, 4, 60, 0, 0, 0, 0, 1920, 1080));
+        var gap = stats.ReadGaps(140 * ms).VideoGap!;
+        Check(recovered?.VideoGap == gap && gap.DecoderProbes is { InputsSinceOutput: 2, LaterInputsAtOutput: 1 } probes &&
+            probes.MatchedInputTicks == 17 * ms && probes.LastInputTicks == 33 * ms &&
+            gap.VisionFenceWaits != null && XboxStatsCollector.DescribeGap(gap).Contains("later inputs at output=1") &&
+            JsonSerializer.Deserialize<VideoFrameGap>(JsonSerializer.Serialize(gap))?.DecoderProbes == probes,
+            "A decoder backlog was lost at the poll boundary or missing from gap diagnostics.");
+        stats.FrameAt(-1, true, 264 * ms);
+        Check(stats.ReadGaps(266 * ms).VideoGap?.DecoderProbes is { InputsSinceOutput: 0,
+            MatchedInputTicks: null, LaterInputsAtOutput: null }, "Unmatched output reported a known queue position.");
     }
 
     internal static void CheckDecoderBuffering()

@@ -55,9 +55,19 @@ OLD_ACTIONS = re.compile(r"\b(?:rhythm|stepback|intentionalmiss|missearly|missla
 PACKAGE = re.compile(r"(?:^|/)(?:games|game[-_]?packs|installedpacks|capture-models|game-implementations)/"
                      r"|^packages/[^/]+/[^/]+/|(?:^|/)(?:pack|controller-trainer)\.json$", re.I)
 IMPLEMENTATION = re.compile(
-    r"\b(?:class|record|struct)\s+\w+[^{;]{0,640}:\s*[^{;]{0,460}\b(?:IGamePluginFactory|IVisionGamePlugin"
+    r"\b(?:class|record|struct)\s+(?P<class_name>\w+)[^{;]{0,640}:\s*[^{;]{0,460}\b(?:IGamePluginFactory|IVisionGamePlugin"
     r"|IGameControllerPlugin|IVisionFeedbackSession|IReplayPractice|IVisionCaptureProfile"
     r"|IVisionLivePredictor|IVisionClassifiedPredictor|IVisionPosePredictor|IVisionCaptureGapTiming|IVisionRegionTracker)\b")
+# Only these adapters may marshal the shared contracts to an installed
+# native library. Game names, rules, package references and presets remain
+# prohibited inside the adapters. Other implementations still fail.
+NATIVE_ADAPTERS = {
+    "src/AccessRelayStudio/Core/NativeVisionPlugin.cs": {"NativeVisionPlugin", "Profile"},
+    "src/AccessRelayStudio/Core/NativeVisionRuntime.cs": {"NativeVisionRuntime"},
+    "src/AccessRelayStudio/Core/NativeVisionSessions.cs": {
+        "NativePredictor", "NativeFeedback", "NativeTracker", "NativeScene", "NativeEnvironment"
+    },
+}
 # Detect accidental dependencies even for a title not known to this checker.
 # The sherpa-onnx NuGet package ID ends like a model file, so its exact name is allowed.
 LINK = re.compile(r"accessrelaymarketplace[-_]source|accessrelay-marketplace/(?:plugins|packages)/"
@@ -128,6 +138,9 @@ def check(root, published=False):
             rules.append((LINK, "dependency on package source or assets"))
         for pattern, reason in rules:
             match = pattern.search(value.replace("\\", "/") if pattern is LINK else value)
+            if pattern is IMPLEMENTATION and rel in NATIVE_ADAPTERS:
+                match = next((m for m in IMPLEMENTATION.finditer(value)
+                              if m["class_name"] not in NATIVE_ADAPTERS[rel]), None)
             if match:
                 line = value.count("\n", 0, match.start()) + 1
                 problems.append(f"{rel}:{line}: {reason} ({match.group()[:80]})")

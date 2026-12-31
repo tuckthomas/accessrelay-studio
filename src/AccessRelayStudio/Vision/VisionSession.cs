@@ -637,6 +637,8 @@ internal sealed class VisionSession : IDisposable
                         }
                         VisionSignalContext? signalContext = sampled with { MinimumStrokeLeadMs = sampled.MinimumStrokeLeadMs
                             + Math.Max(0, Stopwatch.GetElapsedTime(frame.CaptureTicks, Stopwatch.GetTimestamp()).TotalMilliseconds),
+                            StreamUncertaintyMs = sampled.ShotToken > 0 && predictor is NativePredictor
+                                ? _runtime.VisionStreamTelemetry.AdditionalUncertaintyMs : 0,
                             SourcePtsNs = frame.SourcePtsNs };
                         bool blockOverlayPose = false;
                         if (predictor is not null && (fresh || gapTiming is null))
