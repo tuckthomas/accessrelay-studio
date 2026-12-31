@@ -3,6 +3,13 @@ using static AccessRelayStudio.Core.NativeVisionRuntime;
 
 namespace AccessRelayStudio.Core;
 
+/// <summary>The verified root and provider may be borrowed only during this synchronous setup call.
+/// Each successfully opened engine worker owns a separate native session and module reference.</summary>
+internal interface INativeLiveProfile
+{
+    T OpenNative<T>(VisionSettings settings, Func<nint, nint, byte[], T> open);
+}
+
 internal sealed class NativeVisionPlugin : IVisionGamePlugin, IGameControllerPlugin, IHistoryPlugin
 {
     private sealed record Descriptor(string Id, string Name, string OutputContract, string? TrainingWorkflowFile,
@@ -80,8 +87,13 @@ internal sealed class NativeVisionPlugin : IVisionGamePlugin, IGameControllerPlu
     public IVisionEnvironmentMonitor CreateEnvironmentMonitor(VisionSettings settings) =>
         new NativeEnvironment(_root.Open("$environment", new { id = SelectedProfile?.Id, settings }));
 
-    private sealed class Profile(Session root, ProfileData metadata) : IVisionCaptureProfile
+    private sealed class Profile(Session root, ProfileData metadata) : IVisionCaptureProfile, INativeLiveProfile
     {
+        public T OpenNative<T>(VisionSettings settings, Func<nint, nint, byte[], T> open)
+        {
+            ValidateLiveAssistance(settings);
+            return root.OpenNative(new { Id, settings }, open);
+        }
         public Guid Id => metadata.Id;
         public string Name => metadata.Name;
         public string CameraView => metadata.CameraView;

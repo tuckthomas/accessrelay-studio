@@ -7,6 +7,8 @@ pub mod abi;
 pub mod audio;
 pub mod clock;
 pub mod control;
+pub mod live_v3;
+pub mod vision;
 mod video;
 pub mod d3d12;
 pub mod d3d12_video;

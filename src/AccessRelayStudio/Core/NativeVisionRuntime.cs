@@ -201,6 +201,19 @@ internal sealed unsafe class NativeVisionRuntime : System.Runtime.ConstrainedExe
             catch (Exception e) { owner._readError = e; return 0; }
         }
 
+        internal T OpenNative<T>(object settings, Func<nint, nint, byte[], T> open)
+        {
+            lock (_gate)
+            {
+                ObjectDisposedException.ThrowIf(_disposed, this);
+                if (_handle == 0 || !NativeLibrary.TryGetExport(_runtime._module, "ar_vision_provider_v3", out var provider))
+                    throw new InvalidDataException("This add-on cannot run on the Experimental vision engine. Install the matching native package.");
+                byte[] configuration = JsonSerializer.SerializeToUtf8Bytes(settings, Json);
+                try { return open(provider, _handle, configuration); }
+                finally { GC.KeepAlive(_runtime); }
+            }
+        }
+
         internal Session Open(string op, object parameters) => Invoke<Session>(op, parameters, open:true);
         internal JsonElement Call(string op, object? parameters = null) => Invoke<JsonElement>(op, parameters);
         internal T Invoke<T>(string op, object? parameters = null, ReadOnlySpan<byte> pixels = default,
