@@ -1,0 +1,11 @@
+# Experimental controller policies
+
+The managed factory still declares the UI, models, settings, prerequisites and installed actions. The matching package may also declare a hashed runtime asset at `runtime/<pack-id>-motion.dll`. This asset is mandatory when the Experimental engine selects the policy. The loader checks the active package identity, length, SHA-256, link-free path and cached image under read locks. Each companion is trusted native code with the privileges of Studio.
+
+The source of truth is `src/AccessRelayStudio/RemotePlay/MediaEngine/src/motion_v1.rs` and the scene types from `live_v3.rs`. Packaging compares both with the Marketplace shared SDK. On Win64, `ar_policy_v1` accepts version 0x00010000, the exact table size and an aligned writable table. The host checks all structure sizes before opening. Open copies settings and a finite list of action names from UTF-8 JSON. No script source or device handle goes to the policy. A single worker invokes each session serially. Close frees it in its own module before unload.
+
+The host keeps the input, immutable BGRA, pose, object and OCR slices alive for one call. Scope is the current generation, controller epoch, analysis revision and physical hold or offline run. QPC frequency is explicit. The pose subject slot is one-based and zero denotes absence. HUD lines are crop-relative and partitioned by exclusive end indexes. A missing object reading is distinct from a fresh empty one. A signal carries the capture time of its underlying observation.
+
+The engine accepts one steering policy and one pose signal source per session. Undeclared roles, duplicate roles, invalid axes, stale decisions, invalid button masks, out-of-bounds geometry and malformed records are rejected. A provider can request an installed action by one-based index and increasing sequence. Only the host can compile Lua, apply controller priority and write a report. HUD work yields to release and grading work. A pose, HUD or policy worker fault invalidates steering. A physical override cancels hands-free output. Wireless sleep is restricted to an active armed Remote Play route.
+
+The experimental interfaces are unverified until the paired builds, controller replay, HUD and policy fixtures and cancellation runs in the migration checklist have been completed.

@@ -385,7 +385,7 @@ impl Control {
                         || self.route_epoch == 0
                         || !self.neutral
                         || self.arbiter.armed()
-                        || self.motion.owner().is_some()
+                        || self.motion.configured()
                         || self.scripts.as_ref().is_some_and(|s| s.enabled)
                     {
                         s.cancel();
@@ -419,7 +419,7 @@ impl Control {
             }
             Command::Arm(false) => self.cancel(now, false),
             Command::Gap { token, anchor } if !stale && token == self.arbiter.token() => {
-                self.motion.stop();
+                self.motion.gap();
                 self.arbiter.pause_capture(now, token, anchor);
                 if self.ready {
                     self.arbiter.resume_capture();
@@ -436,7 +436,7 @@ impl Control {
             Command::Menu(mode) if mode <= 2 => self.menu.mode = mode,
             Command::StartMotion(mode)
                 if !stale
-                    && self.ready
+                    && self.port.policy_until.load(Acquire) > now
                     && self.neutral
                     && !self.stalled
                     && self.route_epoch != 0
@@ -446,7 +446,9 @@ impl Control {
                     && self.navigation.is_none() =>
             {
                 if let super::input::MotionMode::Offline { wireless_remote } = mode {
-                    if !self.arbiter.armed()
+                    if !self.ready
+                        || !self.arbiter.armed()
+                        || self.arbiter.busy()
                         || wireless_remote && (!self.route.remote() || self.frame.raw.wireless == 0)
                         || self.settings.manual(
                             self.frame.raw.pad,
@@ -456,7 +458,9 @@ impl Control {
                         return;
                     }
                 }
-                self.motion.start(mode, now);
+                if !self.motion.configured() && self.port.policy_roles.load(Acquire) != 0 {
+                    self.motion.start(mode, now);
+                }
             }
             Command::Move(intent) if !stale => {
                 self.motion.publish(intent, now);
@@ -709,12 +713,13 @@ impl Control {
             now,
             self.hz,
             self.neutral,
-            result.control != 0,
-            self.arbiter.token() != 0,
+            result.control != 0 || result.virtual_hold,
             self.route.remote(),
-            self.arbiter.armed(),
             self.ready && self.route_epoch != 0,
+            &self.arbiter,
+            &self.port,
         );
+        self.virtual_hold |= self.motion.virtual_hold();
         self.composed = composed;
         self.history.sample(f, composed, self.hz);
         let output = self.arbiter.sample(
@@ -751,13 +756,15 @@ impl Control {
         }
     }
     fn publish(&mut self, now: i64) {
+        let owner = self.motion.evidence();
+        self.port.policy_owner.store(owner.id, Release);
         let proof = self.history.capture(
             self.frame,
             self.composed,
             &self.arbiter,
             self.delay,
             self.virtual_hold,
-            self.motion.owner().unwrap_or_default(),
+            owner,
             self.epoch,
         );
         let s = &mut self.status;
@@ -776,7 +783,10 @@ impl Control {
             | u32::from(self.ready) << 7
             | u32::from(self.navigation.is_some()) << 8
             | u32::from(self.capture.is_some()) << 9
-            | u32::from(self.scripts.as_ref().is_some_and(|s| s.enabled)) << 10;
+            | u32::from(self.scripts.as_ref().is_some_and(|s| s.enabled)) << 10
+            | u32::from(self.motion.configured()) << 11
+            | u32::from(self.motion.virtual_hold()) << 12
+            | u32::from(self.port.policy_until.load(Acquire) > now) << 13;
         s.route_epoch = self.route_epoch;
         s.menu = self.menu.mode;
         s.nav_epoch = self.navigation.as_ref().map_or(0, |n| n.generation);
@@ -876,7 +886,9 @@ impl Control {
                 if ready {
                     self.arbiter.resume_capture();
                 } else {
-                    self.motion.stop();
+                    if self.motion.evidence().role == crate::motion_v1::PILOT {
+                        self.motion.stop();
+                    }
                     if fresh < 0 {
                         self.cancel(now, false);
                     } else {

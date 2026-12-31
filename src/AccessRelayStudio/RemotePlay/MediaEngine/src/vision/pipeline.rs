@@ -325,6 +325,7 @@ impl Cursor {
         status.gaps += 1;
         status.ready = 0;
         port.fresh_until.store(0, Release);
+        port.policy_until.store(0, Release);
         port.wake.signal();
         if let Some(p) = &mut providers.predictor {
             let reply = self.control(p, GAP, input, port, at)?;
@@ -572,6 +573,19 @@ fn process(shared: &State, opts: Source, mut providers: Providers) -> Result<(),
             0
         };
         port.fresh_until.store(until, Release);
+        let policy = port.policy_roles.load(Acquire) as u32;
+        let motion_ok = policy != 0
+            && !port.recordings.training()
+            && shared.display.failed.load(Acquire) & (1 | 32 | 64) == 0
+            && (policy & crate::motion_v1::PILOT == 0 || ready);
+        port.policy_until.store(
+            if motion_ok {
+                (m.capture + cursor.limit).min(cap.changed.load(Acquire) + hz / 2)
+            } else {
+                0
+            },
+            Release,
+        );
         let (mut submitted, mut queued) = (false, false);
         if ready
             && input.context.flags & ARMED != 0
@@ -601,6 +615,31 @@ fn process(shared: &State, opts: Source, mut providers: Providers) -> Result<(),
         publish(shared, &mut status);
     }
     Ok(())
+}
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ar_engine_stage_policy_v1(
+    id: u64,
+    generation: u64,
+    payload: *const u8,
+    length: usize,
+) -> i32 {
+    ffi_guard(|| {
+        if payload.is_null() || !(1..=16_777_216).contains(&length) {
+            return Err(invalid("policy staging request"));
+        }
+        let e = engine(id)?;
+        let mut m = e
+            .vision
+            .lock()
+            .map_err(|_| state("Vision owner unavailable"))?;
+        if e.port().generation != generation || !e.port().alive() || m.active.is_some() {
+            return Err(state("Policy staging session expired or active"));
+        }
+        m.staged
+            .models
+            .policies
+            .stage(unsafe { std::slice::from_raw_parts(payload, length) })
+    })
 }
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn ar_engine_stage_model_v1(
@@ -702,6 +741,8 @@ pub unsafe extern "C" fn ar_engine_start_vision_v1(
         if manager.active.is_some()
             || staged.policy.is_some()
                 && (staged.tracker.is_some() || predictors != 1 || !staged.models.has_ocr())
+            || staged.models.policies.pilot() && (predictors != 1 || opts.flags & 8 != 0)
+            || staged.models.policies.signal() && staged.scene.is_none()
             || predictors > 1
             || predictors == 0 && staged.tracker.is_none() && opts.flags & 8 == 0
             || staged.tracker.is_some() && staged.predictor.is_some()
@@ -802,4 +843,62 @@ mod checks {
         r.flags = ACQUIRED;
         assert!(prediction(&r, 105, 6).is_none());
     }
+}
+
+#[repr(C)]
+#[derive(Default, Clone, Copy)]
+pub struct PolicyStatus {
+    epoch: u64,
+    owner: u64,
+    sequence: i64,
+    at: i64,
+    flags: u32,
+    roles: u32,
+    x: f64,
+    y: f64,
+    target: Point,
+    progress: [u32; 4],
+    message: Text<512>,
+    goal: Text<128>,
+}
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ar_engine_policy_status_v1(
+    id: u64,
+    out: *mut PolicyStatus,
+    bytes: usize,
+) -> i32 {
+    ffi_guard(|| {
+        if out.is_null() || bytes != size_of::<PolicyStatus>() {
+            return Err(invalid("policy status layout"));
+        }
+        let e = engine(id)?;
+        let port = e.port();
+        let latest = port
+            .policy_result
+            .lock()
+            .map_err(|_| state("Policy status unavailable"))?;
+        let mut status = PolicyStatus {
+            roles: port.policy_roles.load(Acquire) as u32,
+            ..Default::default()
+        };
+        if let Some(d) = latest.as_ref().filter(|d| {
+            d.epoch == port.epoch.load(Acquire) && d.generation as u64 == port.generation
+        }) {
+            status.epoch = d.epoch;
+            status.owner = d.owner;
+            status.sequence = d.sequence;
+            status.at = d.capture;
+            status.flags = d.flags;
+            status.x = d.x;
+            status.y = d.y;
+            status.target = d.target;
+            status.progress = d.progress;
+            status.message = d.message;
+            status.goal = d.goal;
+        }
+        unsafe {
+            out.write(status);
+        }
+        Ok(())
+    })
 }

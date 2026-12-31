@@ -301,6 +301,7 @@ pub struct Arbiter {
     blocked_button: u16,
     blocked_axis: bool,
     holding_cancelled: bool,
+    virtual_active: bool,
     pressed: Option<i64>,
     sampled: i64,
     composed: Pad,
@@ -339,6 +340,7 @@ impl Arbiter {
             blocked_button: 0,
             blocked_axis: false,
             holding_cancelled: false,
+            virtual_active: false,
             pressed: None,
             sampled: 0,
             composed: Pad::default(),
@@ -358,6 +360,15 @@ impl Arbiter {
             accepted: 0,
             cancelled: 0,
         })
+    }
+    fn assigned(&self) -> bool {
+        self.cfg.assigned() || (self.cfg.kind == 1 && self.virtual_active)
+    }
+    pub fn busy(&self) -> bool {
+        self.attempt.is_some() || self.stick.is_some() || self.returning.is_some()
+    }
+    pub fn cancelled_hold(&self) -> bool {
+        self.holding_cancelled
     }
     pub fn token(&self) -> u64 {
         self.attempt.map_or(0, |a| a.token)
@@ -509,6 +520,7 @@ impl Arbiter {
     pub fn reset(&mut self) {
         self.cancel(false);
         self.last_completed = None;
+        self.virtual_active = false;
         self.next_timing = None;
         self.eligible = false;
         self.paused = false;
@@ -530,7 +542,7 @@ impl Arbiter {
             self.receipt = Some(self.snapshot(a, self.sampled.max(a.pressed), true));
             self.blocked_axis |= a.in_motion;
             self.holding_cancelled =
-                keep_down && self.cfg.assigned() && self.held && !a.in_motion && self.cfg.tap == 0;
+                keep_down && self.assigned() && self.held && !a.in_motion && self.cfg.tap == 0;
             self.stick = self.holding_cancelled.then_some(i16::MIN);
             self.stick_x = 0;
             self.needs_release = self.cfg.tap == 0 || self.held;
@@ -603,8 +615,8 @@ impl Arbiter {
             return composed;
         }
         self.blocked_button &= raw.pad.buttons;
-        let held =
-            (virtual_hold && self.cfg.trigger_flags & 6 != 0) || self.cfg.held(raw, self.held);
+        self.virtual_active = virtual_hold;
+        let held = virtual_hold || self.cfg.held(raw, self.held);
         let pulse = self.cfg.tap != 0
             && raw.connected != 0
             && raw.pad.mask(raw.taps) & self.cfg.trigger & super::PADDLES != 0;
@@ -662,7 +674,7 @@ impl Arbiter {
             && ready
             && self.attempt.is_none()
         {
-            if self.cfg.assigned() && (rising || self.returning.is_some()) {
+            if self.assigned() && (rising || self.returning.is_some()) {
                 self.returning = None;
                 self.stick = Some(i16::MIN);
                 self.transition = None;
@@ -714,8 +726,7 @@ impl Arbiter {
         let Some(mut a) = self.attempt else {
             return;
         };
-        if !self.armed || !self.eligible || !self.cfg.assigned() || !self.held && self.cfg.tap == 0
-        {
+        if !self.armed || !self.eligible || !self.assigned() || !self.held && self.cfg.tap == 0 {
             self.cancel(false);
             return;
         }
@@ -834,7 +845,7 @@ impl Arbiter {
             return !backup;
         }
         if backup {
-            if !self.cfg.assigned()
+            if !self.assigned()
                 || a.next.is_some() && !a.backup
                 || p.backup <= now
                 || self.ms(p.backup, a.pressed) > self.cfg.max_attempt_ms

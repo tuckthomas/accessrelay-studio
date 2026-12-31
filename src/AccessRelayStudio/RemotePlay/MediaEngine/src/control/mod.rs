@@ -4,6 +4,7 @@ pub mod devices;
 mod feedback;
 pub mod input;
 mod menu;
+mod movement;
 pub(crate) mod practice;
 pub mod replay;
 pub(crate) mod route;

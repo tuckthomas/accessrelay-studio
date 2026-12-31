@@ -458,6 +458,19 @@ internal sealed class InstalledGamePlugins(
         var asset = pack.Manifest.Assets.FirstOrDefault(a => a.Kind == GamePackAssetKind.Ui && a.Path == path);
         return asset is null ? null : ReadChecked(pack, asset);
     }
+    internal FileStream OpenPolicy(IVisionGamePlugin plugin)
+    {
+        var item = Require(plugin.Id);
+        if (!ReferenceEquals(plugin, item.Vision))
+            throw new InvalidOperationException("The selected policy changed. Restart capture.");
+        var pack = item.Pack;
+        string path = $"runtime/{pack.Manifest.Id}-motion.dll";
+        var asset = pack.Manifest.Assets.SingleOrDefault(a => a.Kind == GamePackAssetKind.Runtime &&
+            a.Path == path && !a.Shared && a.Bytes is > 0 and <= 134217728)
+            ?? throw new InvalidDataException($"Install the matching Experimental version of {plugin.Name}.");
+        return NativeVisionRuntime.CheckedImage(pack, asset);
+    }
+
     private static byte[] ReadChecked(GamePackDefinition pack, GamePackAsset asset)
     {
         string path = pack.ResourcePath(asset); GamePackDefinition.RejectLinks(pack.DirectoryPath, path);

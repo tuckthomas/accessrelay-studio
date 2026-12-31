@@ -1,5 +1,6 @@
 //! Script programs are compiled when a profile is loaded, off the output thread.
 //! The same state machine handles hardware samples and device-free rehearsal.
+pub(crate) mod actions;
 mod program;
 pub(crate) mod recording;
 mod worker;

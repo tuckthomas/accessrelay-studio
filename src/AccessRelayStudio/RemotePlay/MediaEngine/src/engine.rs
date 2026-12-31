@@ -255,22 +255,28 @@ pub extern "C" fn ar_engine_command_v1(
         if port.epoch.load(Acquire) != epoch {
             return Err(state("Controller ownership changed"));
         }
+        let roles = port.policy_roles.load(Acquire) as u32;
         let command = match op {
             1 if value == 1 => Command::Arm(true),
             2 if value <= 1 => Command::Suppress(value != 0),
             3 if value <= 2 => Command::Menu(value as u32),
             4 if value == 0 => Command::StopMotion,
-            5 if value <= 1 => Command::StartMotion(MotionMode::Offline {
-                wireless_remote: value != 0,
-            }),
-            6 if value >> 34 == 0
+            5 if value <= 1 && roles & crate::motion_v1::PILOT != 0 => {
+                Command::StartMotion(MotionMode::Offline {
+                    wireless_remote: value != 0,
+                })
+            }
+            6 if value >> 32 == 0
+                && roles & crate::motion_v1::HOLD != 0
+                && (roles & crate::motion_v1::PULSE == 0 || value as u32 == crate::control::LT)
                 && (value as u32).count_ones() == 1
                 && value as u32 & !CONTROLS == 0 =>
             {
                 Command::StartMotion(MotionMode::Hold {
                     control: value as u32,
-                    right: value & (1 << 32) != 0,
-                    allow_manual: value & (1 << 33) != 0,
+                    right: roles & crate::motion_v1::RIGHT != 0,
+                    allow_manual: roles & crate::motion_v1::ALLOW_MANUAL != 0,
+                    pulses: roles & crate::motion_v1::PULSE != 0,
                 })
             }
             7 if value == 0 => Command::PreviewCue,

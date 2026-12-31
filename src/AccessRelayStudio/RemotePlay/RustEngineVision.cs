@@ -138,6 +138,8 @@ internal sealed partial class RustEngineSession
                             throw new InvalidOperationException("D3D11/CUDA requires a fixed crop and a selected window.");
                         StageTemporal(id, cancellation);
                     }
+                    if (plan.Movement is not null && (tracking || plan.MovementId is null))
+                        throw new InvalidOperationException("Movement requires a live or capture-only source and a configured model.");
                     StageAnalysis(id, cancellation, plan, profile, descriptor, tracking);
                     cancellation.ThrowIfCancellationRequested();
                     ThrowIfFailed(ar_engine_start_vision_v1(id, _generation, in options,

@@ -1,0 +1,431 @@
+//! Installed policy companions cannot send input. The live path consists of
+//! borrowed typed records on a separate latest-only worker.
+use super::{
+    Arc, Capture, Display, Image, Job, Latest, Mutex, Ocr, Poses, Result, Tag, Worker, ms_ticks,
+    qpc_frequency, qpc_now,
+};
+use crate::{
+    control::{
+        bus::{Command, Port},
+        input::Intent,
+        scripts::actions::{Bank, Spec},
+    },
+    engine::{Error, invalid, state},
+    live_v3::{FAULT, HAS_POSE, HAS_TEXT, INVALID, Line, MAX_LINES, Region, Request, SCENE, Span},
+    motion_v1::*,
+    platform::Library,
+    vision::model::image::Thumbnail,
+};
+use serde::Deserialize;
+use std::{ffi::c_void, path::PathBuf, sync::atomic::Ordering::*};
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Setup {
+    id: String,
+    role: u32,
+    path: PathBuf,
+    settings: serde_json::Value,
+    slot: Option<usize>,
+    actions: Vec<Spec>,
+}
+struct Policy {
+    _module: Library,
+    info: Info,
+    observe: Observe,
+    close: Close,
+    handle: usize,
+    slot: Option<usize>,
+}
+impl Drop for Policy {
+    fn drop(&mut self) {
+        unsafe { (self.close)(self.handle as *mut c_void) }
+    }
+}
+impl Policy {
+    fn open(s: Setup, keys: Vec<String>) -> std::result::Result<Self, Error> {
+        let module = Library::bundled(&s.path)
+            .ok_or_else(|| state("Cannot load the installed policy library"))?;
+        let get: Resolve = unsafe { module.proc(c"ar_policy_v1") }
+            .ok_or_else(|| invalid("native policy entry point"))?;
+        let mut api = Api::default();
+        if unsafe { get(VERSION, size_of::<Api>(), &mut api) } != 0
+            || api.version != VERSION
+            || api.info_size as usize != size_of::<Info>()
+            || api.request_size as usize != size_of::<Input>()
+            || api.response_size as usize != size_of::<Decision>()
+        {
+            return Err(invalid("native policy ABI"));
+        }
+        let (Some(open), Some(observe), Some(close)) = (api.open, api.observe, api.close) else {
+            return Err(invalid("incomplete native policy ABI"));
+        };
+        let config = serde_json::to_vec(
+            &serde_json::json!({"id":s.id,"settings":s.settings,"role":s.role,"actions":keys}),
+        )
+        .map_err(|_| invalid("native policy settings"))?;
+        let mut info = Info::default();
+        let mut handle = std::ptr::null_mut();
+        if unsafe { open(config.as_ptr(), config.len(), &mut info, &mut handle) } != 0
+            || handle.is_null()
+        {
+            return Err(invalid("native policy rejected the settings"));
+        }
+        let policy = Self {
+            _module: module,
+            info,
+            observe,
+            close,
+            handle: handle as usize,
+            slot: s.slot,
+        };
+        if !policy.info.valid(s.role) || policy.info.identity.read().ok() != Some(s.id.as_str()) {
+            return Err(invalid("installed native policy identity or role"));
+        }
+        Ok(policy)
+    }
+    fn call(&mut self, q: &Input) -> Result<Decision> {
+        let mut d = Decision::default();
+        let rc = unsafe { (self.observe)(self.handle as *mut c_void, q, &mut d) };
+        if rc != 0 || !d.valid(q, &self.info) {
+            return Err(FAULT);
+        }
+        Ok(d)
+    }
+}
+#[derive(Default)]
+pub(crate) struct Policies {
+    control: Option<Policy>,
+    signal: Option<Policy>,
+    bank: Bank,
+}
+impl Policies {
+    pub fn stage(&mut self, bytes: &[u8]) -> std::result::Result<(), Error> {
+        let mut s: Setup = serde_json::from_slice(bytes).map_err(|_| invalid("policy request"))?;
+        if s.id.is_empty()
+            || s.id.len() > 96
+            || !s
+                .id
+                .bytes()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-')
+            || !matches!(s.role, HOLD | PILOT | SIGNAL)
+            || !s.settings.is_object()
+            || (s.role == SIGNAL) != s.slot.is_some()
+            || s.slot.is_some_and(|n| n >= 32)
+            || (s.role != PILOT && !s.actions.is_empty())
+        {
+            return Err(invalid("policy declaration"));
+        }
+        let slot = if s.role == SIGNAL {
+            &mut self.signal
+        } else {
+            &mut self.control
+        };
+        if slot.is_some() {
+            return Err(invalid("duplicate policy for this role"));
+        }
+        let (bank, keys) = Bank::prepare(std::mem::take(&mut s.actions))?;
+        let is_pilot = s.role == PILOT;
+        let policy = Policy::open(s, keys)?;
+        if is_pilot {
+            self.bank = bank;
+        }
+        *slot = Some(policy);
+        Ok(())
+    }
+    pub fn pilot(&self) -> bool {
+        self.control
+            .as_ref()
+            .is_some_and(|p| p.info.roles & PILOT != 0)
+    }
+    pub fn empty(&self) -> bool {
+        self.control.is_none() && self.signal.is_none()
+    }
+    pub fn signal(&self) -> bool {
+        self.signal.is_some()
+    }
+}
+#[derive(Default)]
+struct Hud {
+    tag: Tag,
+    owner: u64,
+    ends: [u32; 8],
+    lines: Vec<Line>,
+}
+type TextFeed = Arc<Mutex<Option<Arc<Hud>>>>;
+fn read_hud(
+    cap: Arc<Capture>,
+    display: Arc<Display>,
+    info: Info,
+    mut ocr: Ocr,
+    feed: TextFeed,
+) -> Result<Worker> {
+    let mut pool: [Arc<Hud>; 3] = std::array::from_fn(|_| {
+        Arc::new(Hud {
+            lines: Vec::with_capacity(MAX_LINES),
+            ..Default::default()
+        })
+    });
+    let mut scratch = Thumbnail::default();
+    let mut lines = Vec::with_capacity(64);
+    Worker::start("ar-background-hud", cap, display, 64, move |job, c, d| {
+        let Some(slot) = pool.iter_mut().find(|s| Arc::strong_count(s) == 1) else {
+            d.reject();
+            return Ok(());
+        };
+        let cancel = || {
+            !job.current(c, d)
+                || c.port.policy_owner.load(Acquire) != job.owner.id
+                || d.urgent.load(Acquire) > qpc_now()
+        };
+        let value = Arc::get_mut(slot).ok_or(FAULT)?;
+        value.tag = job.tag;
+        value.owner = job.owner.id;
+        value.lines.clear();
+        let image = Image::from(job.frame.as_ref());
+        for (i, &crop) in info.hud[..info.hud_count as usize].iter().enumerate() {
+            if cancel() {
+                return Ok(());
+            }
+            let w = (image.w as f64 * crop.width).round_ties_even().max(1.) as usize;
+            let h = (image.h as f64 * crop.height).round_ties_even().max(1.) as usize;
+            let dims = if w.max(h) > 2048 {
+                image.fit(crop, 2048, 2048)
+            } else {
+                [w, h]
+            };
+            scratch.copy(image, crop, dims).map_err(|_| FAULT)?;
+            lines.clear();
+            if !ocr
+                .read(scratch.image(), &mut lines, cancel)
+                .map_err(|_| FAULT)?
+            {
+                return Ok(());
+            }
+            if value.lines.len() + lines.len() > MAX_LINES {
+                return Err(FAULT);
+            }
+            value.lines.extend_from_slice(&lines);
+            value.ends[i] = value.lines.len() as u32;
+        }
+        if !cancel() {
+            *feed.lock().map_err(|_| FAULT)? = Some(slot.clone());
+        }
+        Ok(())
+    })
+}
+pub(super) struct Lane {
+    port: Arc<Port>,
+    policy: Worker,
+    hud: Option<Worker>,
+    last_hud: i64,
+    pub(super) area: Region,
+    pub(super) signals: bool,
+}
+impl Drop for Lane {
+    fn drop(&mut self) {
+        self.port.policy_roles.store(0, Release);
+        self.port.policy_until.store(0, Release);
+        self.policy.queue.close();
+        if let Some(h) = &self.hud {
+            h.queue.close();
+        }
+        if let Ok(mut actions) = self.port.actions.lock() {
+            let worker = actions.take();
+            drop(actions);
+            drop(worker);
+        }
+        if let Ok(mut s) = self.port.signals.lock() {
+            *s = Default::default();
+        }
+    }
+}
+impl Lane {
+    pub(super) fn queue(&self) -> Arc<Latest<Job>> {
+        self.policy.queue.clone()
+    }
+    pub(super) fn reset(&mut self) {
+        self.last_hud = 0;
+        self.policy.queue.take();
+        if let Some(h) = &self.hud {
+            h.queue.take();
+        }
+        if let Ok(mut s) = self.port.signals.try_lock() {
+            *s = Default::default();
+        }
+    }
+    pub(super) fn lost(&self) -> u64 {
+        self.policy.queue.lost.load(Relaxed)
+            + self.hud.as_ref().map_or(0, |h| h.queue.lost.load(Relaxed))
+    }
+    pub(super) fn offer_hud(&mut self, job: Job, hz: i64) {
+        if job.owner.role == PILOT
+            && let Some(w) = &self.hud
+            && (self.last_hud == 0 || job.tag.meta.capture - self.last_hud >= ms_ticks(400., hz))
+        {
+            let at = job.tag.meta.capture;
+            if w.queue.offer(job) {
+                self.last_hud = at;
+            }
+        }
+    }
+    pub(super) fn start(
+        cap: Arc<Capture>,
+        display: Arc<Display>,
+        mut providers: Policies,
+        ocr: Option<Ocr>,
+    ) -> Result<Option<Self>> {
+        if providers.empty() {
+            return Ok(None);
+        }
+        let hz = qpc_frequency();
+        let port = cap.port.clone();
+        let info = providers.control.as_ref().map(|p| p.info);
+        let roles = info.map_or(0, |i| i.roles);
+        let signals = providers.signal();
+        let area = info.map_or(Region::FULL, |i| i.area);
+        let feed = TextFeed::default();
+        let hud = if let Some(i) = info.filter(|i| i.roles & PILOT != 0) {
+            Some(read_hud(
+                cap.clone(),
+                display.clone(),
+                i,
+                ocr.ok_or(INVALID)?,
+                feed.clone(),
+            )?)
+        } else {
+            None
+        };
+        let bank = std::mem::take(&mut providers.bank)
+            .start()
+            .map_err(|_| FAULT)?;
+        let policy = Worker::start("ar-policy", cap, display, 32, move |job, c, d| {
+            let poses = job.poses.as_ref().ok_or(INVALID)?;
+            if job.movement
+                && (job.owner.id != c.port.policy_owner.load(Acquire)
+                    || job.tag.meta.capture < job.owner.since)
+            {
+                return Ok(());
+            }
+            if let Some(p) = &mut providers.control
+                && job.movement
+                && p.info.roles & job.owner.role != 0
+            {
+                let hud = feed.try_lock().ok().and_then(|x| x.clone()).filter(|h| {
+                    h.owner == job.owner.id
+                        && h.tag.matches(job.tag)
+                        && h.tag.meta.capture <= job.tag.meta.capture
+                        && job.tag.meta.capture - h.tag.meta.capture <= 2 * hz
+                });
+                let decision = observe(p, job, c, d, poses, hud.as_deref(), hz)?;
+                let now = qpc_now();
+                if job.current(c, d)
+                    && job.owner.id == c.port.policy_owner.load(Acquire)
+                    && now - job.tag.meta.capture <= hz / 5
+                {
+                    if c.port.send(
+                        job.tag.owner,
+                        now,
+                        Command::Move(Intent::new(&decision, roles)),
+                    ) {
+                        *c.port.policy_result.lock().map_err(|_| FAULT)? = Some(decision);
+                    }
+                } else {
+                    d.reject();
+                }
+            }
+            if let Some(p) = &mut providers.signal
+                && job.current(c, d)
+            {
+                let r = observe(p, job, c, d, poses, None, hz)?;
+                let mut snapshot = crate::control::scripts::Inputs::default();
+                let until = r.signal_at.saturating_add(ms_ticks(320., hz));
+                if r.flags & HAS_SIGNAL != 0 && until >= qpc_now() && job.current(c, d) {
+                    snapshot.values[p.slot.ok_or(INVALID)?] = r.signal;
+                    *c.port.signals.lock().map_err(|_| FAULT)? =
+                        (job.tag.owner, r.signal_at, until, snapshot);
+                } else if let Ok(mut s) = c.port.signals.lock() {
+                    *s = Default::default();
+                }
+            }
+            Ok(())
+        })?;
+        *port.actions.lock().map_err(|_| FAULT)? = bank;
+        *port.policy_result.lock().map_err(|_| FAULT)? = None;
+        port.policy_roles.store(u64::from(roles), Release);
+        Ok(Some(Self {
+            port,
+            policy,
+            hud,
+            last_hud: 0,
+            area,
+            signals,
+        }))
+    }
+}
+fn observe(
+    p: &mut Policy,
+    job: &Job,
+    c: &Capture,
+    d: &Display,
+    poses: &Poses,
+    hud: Option<&Hud>,
+    hz: i64,
+) -> Result<Decision> {
+    let m = job.tag.meta;
+    let owner = if p.slot.is_some() {
+        Owner {
+            id: job.tag.revision,
+            since: 1,
+            role: SIGNAL,
+            ..Default::default()
+        }
+    } else {
+        job.owner
+    };
+    let mut q = Input {
+        owner,
+        epoch: job.tag.owner,
+        revision: job.tag.revision,
+        frequency: hz,
+        subject_id: job.subject.0,
+        subject_index: job.subject.1,
+        ..Default::default()
+    };
+    if q.owner.action.at > m.capture {
+        q.owner.action = Default::default();
+    }
+    let r = &mut q.frame;
+    *r = Request {
+        op: SCENE,
+        generation: c.port.generation as i64,
+        sequence: m.sequence,
+        capture: m.capture,
+        width: m.width as u32,
+        height: m.height as u32,
+        source_width: m.width as u32,
+        source_height: m.height as u32,
+        stride: (m.width * 4) as u32,
+        pixels: Span::of(&job.frame.pixels),
+        region: Region::FULL,
+        people: Span::of(&poses.people),
+        pose_capture: m.capture,
+        pose_ms: poses.elapsed,
+        pose_token: job.context.token,
+        context: job.context,
+        provider: poses.provider,
+        ..Default::default()
+    };
+    r.context.flags |= HAS_POSE;
+    if let Some(h) = hud {
+        q.hud_capture = h.tag.meta.capture;
+        q.line_ends = h.ends;
+        r.context.flags |= HAS_TEXT;
+        r.lines = Span::of(&h.lines);
+    }
+    let objects = d.read_objects(job.tag, r, usize::from(p.slot.is_none()), hz);
+    if let Some(o) = &objects {
+        r.objects = Span::of(&o.items);
+    }
+    p.call(&q)
+}

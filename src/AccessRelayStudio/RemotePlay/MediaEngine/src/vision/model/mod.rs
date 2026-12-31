@@ -53,6 +53,9 @@ pub(crate) struct Models {
     objects: Option<objects::Objects>,
     detector: Option<ort::Runner>,
     ocr: Option<ocr::Ocr>,
+    hud_detector: Option<ort::Runner>,
+    hud: Option<ocr::Ocr>,
+    pub policies: workers::motion::Policies,
     cuda: [bool; 2],
     release_cuda: bool,
     objects_cuda: bool,
@@ -96,6 +99,18 @@ impl Models {
                     s.objects.ok_or_else(|| invalid("detector contract"))?,
                 )?);
             }
+            "hudDetector" if self.hud_detector.is_none() && self.hud.is_none() => {
+                self.hud_detector = Some(open()?);
+            }
+            "hudRecognizer" if self.hud.is_none() => {
+                let recognizer = open()?;
+                self.hud = Some(ocr::Ocr::new(
+                    self.hud_detector
+                        .take()
+                        .ok_or_else(|| invalid("HUD detector"))?,
+                    recognizer,
+                )?);
+            }
             "detector" if self.detector.is_none() && self.ocr.is_none() => {
                 self.detector = Some(open()?);
             }
@@ -129,6 +144,9 @@ impl Models {
     }
     pub fn validate(&self, tracking: bool) -> Result<()> {
         if self.detector.is_some()
+            || self.hud_detector.is_some()
+            || !self.policies.empty() && (tracking || self.primary.is_none())
+            || self.policies.pilot() != self.hud.is_some()
             || self.primary.is_none() && (self.hands.is_some() || self.movement.is_some())
             || tracking && (self.movement.is_some() || self.gpu())
             || self.gpu() && !self.release_cuda
@@ -152,6 +170,9 @@ impl Models {
             self.objects_cuda,
             self.ocr_cuda,
             self.gpu(),
+            !self.policies.empty(),
+            self.policies.pilot(),
+            self.policies.signal(),
         ];
         flags
             .into_iter()
@@ -172,7 +193,7 @@ impl Models {
         if let Some(o) = &self.objects {
             all.push(o.runner.stop.clone());
         }
-        if let Some(o) = &self.ocr {
+        for o in [&self.ocr, &self.hud].into_iter().flatten() {
             all.push(o.detector.stop.clone());
             all.push(o.recognizer.stop.clone());
         }

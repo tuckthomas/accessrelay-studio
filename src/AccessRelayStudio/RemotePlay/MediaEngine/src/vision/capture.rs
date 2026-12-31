@@ -96,6 +96,7 @@ impl Capture {
             return;
         }
         self.port.fresh_until.store(-1, Release);
+        self.port.policy_until.store(0, Release);
         self.port.revoke();
     }
     pub fn end(&self) {

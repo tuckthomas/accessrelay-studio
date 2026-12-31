@@ -41,6 +41,21 @@ internal sealed unsafe class NativeVisionRuntime : System.Runtime.ConstrainedExe
     {
         var runtime = pack.Manifest.Runtime!;
         var asset = pack.Manifest.Assets.Single(a => a.Kind == GamePackAssetKind.Runtime && a.Path == runtime.Assembly);
+        using var checkedCopy = CheckedImage(pack, asset);
+        string image = checkedCopy.Name;
+        var module = NativeLibrary.Load(image, typeof(NativeVisionRuntime).Assembly, DllImportSearchPath.System32);
+        try
+        {
+            _call = (delegate* unmanaged[Cdecl]<nint, byte*, byte*, nuint, Frame*, Reply*, int>)NativeLibrary.GetExport(module, "ar_vision_call_v2");
+            _free = (delegate* unmanaged[Cdecl]<byte*, nuint, void>)NativeLibrary.GetExport(module, "ar_vision_free_v2");
+            _close = (delegate* unmanaged[Cdecl]<nint, void>)NativeLibrary.GetExport(module, "ar_vision_close_v2");
+            _module = module;
+        }
+        catch { NativeLibrary.Free(module); throw; }
+    }
+
+    internal static FileStream CheckedImage(GamePackDefinition pack, GamePackAsset asset)
+    {
         string path = Path.GetFullPath(pack.ResourcePath(asset));
         GamePackDefinition.RejectLinks(pack.DirectoryPath, path);
         using var file = File.OpenRead(path);
@@ -49,7 +64,9 @@ internal sealed unsafe class NativeVisionRuntime : System.Runtime.ConstrainedExe
         // Windows locks an image until the last session exits. Keep activation,
         // package refresh and removal independent of that lifetime. Never execute
         // a cached image until its hash has been rechecked under a read lock.
-        var cache = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "AccessRelayStudio", "NativeVision")).FullName;
+        var cache = Directory.CreateDirectory(AppContext.TryGetSwitch("AccessRelayStudio.Experimental", out bool experimental) && experimental
+            ? Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "Data", "NativeVision"))
+            : Path.Combine(Path.GetTempPath(), "AccessRelayStudio", "NativeVision")).FullName;
         var image = Path.Combine(cache, asset.Sha256.ToLowerInvariant() + ".dll");
         if (!File.Exists(image))
         {
@@ -65,18 +82,14 @@ internal sealed unsafe class NativeVisionRuntime : System.Runtime.ConstrainedExe
             finally { File.Delete(temporary); }
         }
         GamePackDefinition.RejectLinks(cache, image);
-        using var checkedCopy = File.OpenRead(image);
-        if (checkedCopy.Length != asset.Bytes || !Convert.ToHexStringLower(SHA256.HashData(checkedCopy)).Equals(asset.Sha256, StringComparison.OrdinalIgnoreCase))
-            throw new InvalidDataException("Native implementation cache failed its integrity check.");
-        var module = NativeLibrary.Load(image, typeof(NativeVisionRuntime).Assembly, DllImportSearchPath.System32);
+        var checkedCopy = File.OpenRead(image);
         try
         {
-            _call = (delegate* unmanaged[Cdecl]<nint, byte*, byte*, nuint, Frame*, Reply*, int>)NativeLibrary.GetExport(module, "ar_vision_call_v2");
-            _free = (delegate* unmanaged[Cdecl]<byte*, nuint, void>)NativeLibrary.GetExport(module, "ar_vision_free_v2");
-            _close = (delegate* unmanaged[Cdecl]<nint, void>)NativeLibrary.GetExport(module, "ar_vision_close_v2");
-            _module = module;
+            if (checkedCopy.Length != asset.Bytes || !Convert.ToHexStringLower(SHA256.HashData(checkedCopy)).Equals(asset.Sha256, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("Native implementation cache failed its integrity check.");
+            return checkedCopy;
         }
-        catch { NativeLibrary.Free(module); throw; }
+        catch { checkedCopy.Dispose(); throw; }
     }
 
     // Every session holds the runtime alive through its final close call.

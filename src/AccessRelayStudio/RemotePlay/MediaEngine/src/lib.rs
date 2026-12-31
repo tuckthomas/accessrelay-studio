@@ -10,6 +10,7 @@ pub mod control;
 mod engine;
 mod journal;
 pub mod live_v3;
+pub mod motion_v1;
 mod platform;
 mod recording;
 pub mod vision;

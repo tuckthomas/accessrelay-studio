@@ -28,6 +28,8 @@ use std::{
 
 #[path = "feedback.rs"]
 mod feedback;
+#[path = "motion.rs"]
+pub(crate) mod motion;
 
 type Result<T> = std::result::Result<T, i32>;
 #[derive(Clone, Copy, Default)]
@@ -54,6 +56,9 @@ struct Job {
     focus: Focus,
     movement: bool,
     shot: bool,
+    owner: crate::motion_v1::Owner,
+    poses: Option<Arc<Poses>>,
+    subject: (i64, u32),
 }
 impl Job {
     fn current(&self, c: &Capture, d: &Display) -> bool {
@@ -100,6 +105,7 @@ pub(crate) struct Detections {
 pub(crate) struct Display {
     revision: AtomicU64,
     priority: AtomicI64,
+    urgent: AtomicI64,
     pub failed: AtomicU32,
     pub rejected: AtomicU64,
     pub pose_count: AtomicU64,
@@ -118,6 +124,7 @@ impl Display {
         Arc::new(Self {
             revision: AtomicU64::new(1),
             priority: AtomicI64::new(0),
+            urgent: AtomicI64::new(0),
             failed: AtomicU32::new(0),
             rejected: AtomicU64::new(0),
             pose_count: AtomicU64::new(0),
@@ -295,6 +302,7 @@ fn object_worker(
 }
 
 struct Body {
+    policies: Option<Arc<Latest<Job>>>,
     primary: Pose,
     movement: Option<Pose>,
     hands: Option<Hands>,
@@ -454,6 +462,23 @@ impl Body {
             }
             *d.poses.lock().map_err(|_| FAULT)? = Some(target.clone());
         }
+        if !job.shot
+            && let Some(queue) = &self.policies
+        {
+            let mut next = job.clone();
+            next.poses = Some(target.clone());
+            if let Some(scene) = &scene_result
+                && let Some(subject) = scene.tracks.iter().find(|t| {
+                    t.flags & 3 == 1
+                        && t.index >= 0
+                        && t.role == 1
+                        && (t.index as usize) < target.people.len()
+                })
+            {
+                next.subject = (subject.id, subject.index as u32 + 1);
+            }
+            queue.offer(next);
+        }
         if let Some(slot) = scene_result {
             Arc::get_mut(slot).ok_or(FAULT)?.poses = target.clone();
             *d.scene.lock().map_err(|_| FAULT)? = Some(slot.clone());
@@ -468,6 +493,7 @@ pub(crate) struct Analysis {
     poses: Option<Worker>,
     objects: Option<Worker>,
     grading: Option<Worker>,
+    policies: Option<motion::Lane>,
     probe: Arc<feedback::Probe>,
     acquisition: Option<Pose>,
     ocr: Option<Ocr>,
@@ -517,8 +543,15 @@ impl Analysis {
         } else {
             None
         };
+        let policies = motion::Lane::start(
+            cap.clone(),
+            display.clone(),
+            std::mem::take(&mut models.policies),
+            models.hud.take(),
+        )?;
         let poses = if let Some(primary) = models.primary.take() {
             let mut body = Body {
+                policies: policies.as_ref().map(|l| l.queue()),
                 primary,
                 movement: models.movement.take(),
                 hands: models.hands.take(),
@@ -556,6 +589,7 @@ impl Analysis {
             objects,
             acquisition,
             grading,
+            policies,
             probe,
             court: Vec::with_capacity(MAX_POLYGON),
             ocr: models.ocr.take(),
@@ -582,6 +616,10 @@ impl Analysis {
             worker.queue.take();
         }
         self.probe.reset();
+        self.display.urgent.store(0, Release);
+        if let Some(p) = &mut self.policies {
+            p.reset();
+        }
         self.last_used = 0;
         self.last_token = 0;
         self.last_shot = 0;
@@ -640,7 +678,28 @@ impl Analysis {
         let tag = self.display.tag(input.epoch, m);
         let now = qpc_now();
         let mut aligned = false;
-        let movement = input.movement != 0;
+        let movement = input.movement.id != 0;
+        let signals = self.policies.as_ref().is_some_and(|p| p.signals);
+        if movement
+            && token == 0
+            && let Some(p) = &mut self.policies
+        {
+            p.offer_hud(
+                Job {
+                    tag,
+                    frame: frame.clone(),
+                    context,
+                    focus: Focus::default(),
+                    until: at + ms_ticks(1250., self.hz),
+                    movement,
+                    shot: false,
+                    owner: input.movement,
+                    poses: None,
+                    subject: (0, 0),
+                },
+                self.hz,
+            );
+        }
         self.display.priority.store(token, Release);
         if let Some(w) = &self.grading
             && !frame.pixels.is_empty()
@@ -650,6 +709,9 @@ impl Analysis {
                 w.queue.offer(Job {
                     tag,
                     frame: frame.clone(),
+                    owner: input.movement,
+                    poses: None,
+                    subject: (0, 0),
                     context,
                     focus: Focus::default(),
                     until: at + ms_ticks(500., self.hz),
@@ -675,6 +737,9 @@ impl Analysis {
                     aligned = pose.queue.offer(Job {
                         tag,
                         frame: frame.clone(),
+                        owner: input.movement,
+                        poses: None,
+                        subject: (0, 0),
                         context,
                         focus,
                         until: focus.until,
@@ -687,7 +752,7 @@ impl Analysis {
                     }
                 }
             } else if !decision
-                && (self.overlay || movement || self.display.demand.load(Acquire) >= now)
+                && (self.overlay || signals || movement || self.display.demand.load(Acquire) >= now)
                 && (self.last_overlay == 0
                     || elapsed_ms(at, self.last_overlay, self.hz)
                         >= if movement { 30. } else { 80. })
@@ -710,9 +775,15 @@ impl Analysis {
                 } else {
                     self.last_whole = at;
                 }
+                if movement && let Some(l) = &self.policies {
+                    focus.region = l.area;
+                }
                 aligned = pose.queue.offer(Job {
                     tag,
                     frame: frame.clone(),
+                    owner: input.movement,
+                    poses: None,
+                    subject: (0, 0),
                     context,
                     focus,
                     until: at + ms_ticks(250., self.hz),
@@ -733,6 +804,9 @@ impl Analysis {
                 && object.queue.offer(Job {
                     tag,
                     frame: frame.clone(),
+                    owner: input.movement,
+                    poses: None,
+                    subject: (0, 0),
                     context,
                     focus: Focus::default(),
                     until: at + ms_ticks(policy.age, self.hz),
@@ -746,6 +820,7 @@ impl Analysis {
     }
     pub fn drops(&self) -> u64 {
         self.display.rejected.load(Relaxed)
+            + self.policies.as_ref().map_or(0, |p| p.lost())
             + [&self.poses, &self.objects, &self.grading]
                 .into_iter()
                 .flatten()

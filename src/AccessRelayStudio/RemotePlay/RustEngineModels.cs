@@ -16,7 +16,7 @@ internal sealed record EngineVisionPlan(EngineVisionMode Mode = EngineVisionMode
     VisionObjectPolicy? Objects = null, bool Overlay = false, bool Text = false,
     bool EnablePose = true, bool TrackPlayer = false, bool Feedback = false,
     Action<EngineHistory>? OnHistory = null, VisionCaptureModelSet? FeedbackModels = null,
-    string? FeedbackRoot = null);
+    string? FeedbackRoot = null, InstalledGamePlugins? Installed = null, EngineMovement? Movement = null);
 
 internal static partial class RustMediaEngineNative
 {
@@ -193,6 +193,10 @@ internal sealed partial class RustEngineSession
             Stage(id, stop, "detector", Path.Combine(textRoot, "text-det.onnx"), text.TextDetectorSha256, textProvider);
             Stage(id, stop, "recognizer", Path.Combine(textRoot, "text-rec.onnx"), text.TextRecognizerSha256, textProvider);
         }
-        if (!tracking && useBody) StageObjects(id, stop, plan);
+        if (!tracking && useBody)
+        {
+            StageObjects(id, stop, plan);
+            StagePolicies(id, stop, plan, profile is INativeLiveProfile);
+        }
     }
 }

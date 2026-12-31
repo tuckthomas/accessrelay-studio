@@ -376,6 +376,8 @@ impl Reader {
         let start = qpc_now();
         let image = Image::from(job.frame.as_ref());
         let region = area.region;
+        // A pending grading read takes precedence over opportunistic HUD OCR.
+        d.urgent.store(start + self.hz / 6, Release);
         self.crop(image, region)?;
         if !self
             .ocr
