@@ -342,10 +342,11 @@ impl Control {
                 self.next_meter = 0;
             }
             Command::Arm(false) => self.cancel(now, false),
-            Command::Ready(ready) => {
-                self.ready = ready;
-                if !ready {
-                    self.cancel(now, false);
+            Command::Gap { token, anchor } if !stale && token == self.arbiter.token() => {
+                self.motion.stop();
+                self.arbiter.pause_capture(now, token, anchor);
+                if self.ready {
+                    self.arbiter.resume_capture();
                 }
             }
             Command::Suppress(value) => {
@@ -529,7 +530,7 @@ impl Control {
         let output = self.arbiter.sample(
             f.raw,
             composed,
-            self.ready && self.neutral,
+            (self.ready || self.arbiter.armed()) && self.neutral,
             self.virtual_hold,
             now,
             self.delay,
@@ -653,6 +654,21 @@ impl Control {
                 self.stalled = true;
                 self.port.emit(now, bus::LOST, 1, self.epoch, loss);
             }
+            let fresh = self.port.fresh_until.load(Acquire);
+            let ready = fresh > now;
+            if ready != self.ready {
+                self.ready = ready;
+                if ready {
+                    self.arbiter.resume_capture();
+                } else {
+                    self.motion.stop();
+                    if fresh < 0 {
+                        self.cancel(now, false);
+                    } else {
+                        self.arbiter.pause_capture(now, self.arbiter.token(), 0);
+                    }
+                }
+            }
             self.update_delay(now);
             for _ in 0..16 {
                 match self.reader.rx.try_recv() {
@@ -690,6 +706,9 @@ impl Control {
             }
             self.publish(qpc_now());
             let mut until = at + self.hz / 10;
+            if self.ready {
+                until = until.min(fresh);
+            }
             if !self.stalled && (self.frame.raw.connected != 0 || self.arbiter.armed()) {
                 until = until.min(self.frame.raw.at + self.hz / 20);
             }

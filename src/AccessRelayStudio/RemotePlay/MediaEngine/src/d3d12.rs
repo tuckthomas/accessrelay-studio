@@ -1,4 +1,6 @@
 pub(crate) mod publication;
+mod compute;
+pub(crate) mod readback;
 use publication::gpu_error;
 use std::ffi::c_void;
 use std::sync::{Mutex, OnceLock};
@@ -840,107 +842,11 @@ void main(uint3 id : SV_DispatchThreadID) {
     float r = saturate((l + 1.79274107f * uv.y) / 255.0f);
     float g = saturate((l - 0.21324861f * uv.x - 0.53290933f * uv.y) / 255.0f);
     float b = saturate((l + 2.11240179f * uv.x) / 255.0f);
-    OutBgra[id.xy] = float4(b, g, r, 1.0f);
+    // Typed BGRA UAVs accept logical RGBA components. The view packs the bytes.
+    OutBgra[id.xy] = float4(r, g, b, 1.0f);
 }\0";
+        let (root_sig, pso, heap) = compute::nv12_program(&self.device, HLSL, 2, 6)?;
         unsafe {
-            let mut cs_blob = None;
-            let mut err_blob = None;
-            D3DCompile(
-                HLSL.as_ptr() as *const c_void,
-                HLSL.len() - 1,
-                None,
-                None,
-                None,
-                s!("main"),
-                s!("cs_5_0"),
-                0,
-                0,
-                &mut cs_blob,
-                Some(&mut err_blob),
-            )
-            .map_err(|e| (AR_ERR_GPU, format!("D3DCompile present shader failed: {e}")))?;
-            let cs = cs_blob.ok_or((AR_ERR_GPU, "D3DCompile returned null blob".into()))?;
-
-            let ranges = [
-                D3D12_DESCRIPTOR_RANGE {
-                    RangeType: D3D12_DESCRIPTOR_RANGE_TYPE_SRV,
-                    NumDescriptors: 2,
-                    BaseShaderRegister: 0,
-                    OffsetInDescriptorsFromTableStart: 0,
-                    ..Default::default()
-                },
-                D3D12_DESCRIPTOR_RANGE {
-                    RangeType: D3D12_DESCRIPTOR_RANGE_TYPE_UAV,
-                    NumDescriptors: 1,
-                    BaseShaderRegister: 0,
-                    OffsetInDescriptorsFromTableStart: 2,
-                    ..Default::default()
-                },
-            ];
-            let params = [
-                D3D12_ROOT_PARAMETER {
-                    ParameterType: D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE,
-                    ShaderVisibility: D3D12_SHADER_VISIBILITY_ALL,
-                    Anonymous: D3D12_ROOT_PARAMETER_0 {
-                        DescriptorTable: D3D12_ROOT_DESCRIPTOR_TABLE {
-                            NumDescriptorRanges: ranges.len() as u32,
-                            pDescriptorRanges: ranges.as_ptr(),
-                        },
-                    },
-                },
-                D3D12_ROOT_PARAMETER {
-                    ParameterType: D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS,
-                    ShaderVisibility: D3D12_SHADER_VISIBILITY_ALL,
-                    Anonymous: D3D12_ROOT_PARAMETER_0 {
-                        Constants: D3D12_ROOT_CONSTANTS {
-                            ShaderRegister: 0,
-                            RegisterSpace: 0,
-                            Num32BitValues: 2,
-                        },
-                    },
-                },
-            ];
-            let rs_desc = D3D12_ROOT_SIGNATURE_DESC {
-                NumParameters: params.len() as u32,
-                pParameters: params.as_ptr(),
-                Flags: D3D12_ROOT_SIGNATURE_FLAG_NONE,
-                ..Default::default()
-            };
-            let mut rs_blob = None;
-            let mut rs_err = None;
-            D3D12SerializeRootSignature(&rs_desc, D3D_ROOT_SIGNATURE_VERSION_1, &mut rs_blob, Some(&mut rs_err))
-                .map_err(|e| (AR_ERR_GPU, format!("D3D12SerializeRootSignature failed: {e}")))?;
-            let rs_blob = rs_blob.ok_or((AR_ERR_GPU, "root sig blob null".into()))?;
-            let rs_slice = std::slice::from_raw_parts(rs_blob.GetBufferPointer() as *const u8, rs_blob.GetBufferSize());
-            let root_sig: ID3D12RootSignature = self
-                .device
-                .CreateRootSignature(0, rs_slice)
-                .map_err(|e| (AR_ERR_GPU, format!("CreateRootSignature failed: {e}")))?;
-
-            let pso_desc = D3D12_COMPUTE_PIPELINE_STATE_DESC {
-                pRootSignature: std::mem::ManuallyDrop::new(Some(root_sig.clone())),
-                CS: D3D12_SHADER_BYTECODE {
-                    pShaderBytecode: cs.GetBufferPointer(),
-                    BytecodeLength: cs.GetBufferSize(),
-                },
-                ..Default::default()
-            };
-            let pso: ID3D12PipelineState = self
-                .device
-                .CreateComputePipelineState(&pso_desc)
-                .map_err(|e| (AR_ERR_GPU, format!("CreateComputePipelineState failed: {e}")))?;
-            let _ = std::mem::ManuallyDrop::into_inner(pso_desc.pRootSignature);
-
-            let heap_desc = D3D12_DESCRIPTOR_HEAP_DESC {
-                Type: D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,
-                NumDescriptors: 6,
-                Flags: D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE,
-                NodeMask: 0,
-            };
-            let heap: ID3D12DescriptorHeap = self
-                .device
-                .CreateDescriptorHeap(&heap_desc)
-                .map_err(|e| (AR_ERR_GPU, format!("CreateDescriptorHeap failed: {e}")))?;
             let bgra_res = create_texture_2d(
                 &self.device,
                 width,

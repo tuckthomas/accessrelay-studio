@@ -21,8 +21,36 @@ const MAX_AU: usize = 8 << 20;
 const EXPORT_BUDGET: u64 = 32 << 20;
 const EXPORT_AGE: Duration = Duration::from_millis(500);
 
+pub(crate) struct NativePicture {
+    pub surface: crate::d3d12::publication::Publication,
+    pub timing: FrameTiming,
+    pub tier: u32,
+}
+type Reader = crate::vision::frame::Latest<NativePicture>;
+impl State {
+    pub fn subscribe(&self) -> Option<Arc<Reader>> {
+        let mut slot = self.native.lock().ok()?;
+        if self.ended.load(Acquire) || slot.upgrade().is_some_and(|r| !r.closed()) {
+            return None;
+        }
+        let reader = Reader::new()?;
+        *slot = Arc::downgrade(&reader);
+        Some(reader)
+    }
+    fn end(&self) {
+        self.ended.store(true, Release);
+        if let Ok(slot) = self.native.lock()
+            && let Some(r) = slot.upgrade()
+        {
+            r.close();
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct State {
+    native: Mutex<std::sync::Weak<Reader>>,
+    ended: AtomicBool,
     pub history: Mutex<History>,
     pub measurements: crate::stream::Feed,
     pub last_request: AtomicI64,
@@ -206,6 +234,7 @@ impl Pipeline {
 
 impl Drop for Pipeline {
     fn drop(&mut self) {
+        self.ctx.state.end();
         self.decode.take();
         self.export.take();
         for worker in self.workers.drain(..) {
@@ -372,6 +401,25 @@ fn decode(ctx: Arc<Workers>, rx: mpsc::Receiver<(Arc<Picture>, bool)>) {
                 }
                 timing.submitted_qpc = qpc_now();
             }
+            // A second observer (diagnostic reference or managed preview) takes its own ticket.
+            // Never transition a single resource concurrently on two queues.
+            let reader = state
+                .native
+                .try_lock()
+                .ok()
+                .and_then(|s| s.upgrade())
+                .filter(|s| !s.closed());
+            let native = if reader.is_some() {
+                match presenter.publish(&surface) {
+                    Ok(p) => p,
+                    Err(_) => {
+                        state.failed.store(true, Release);
+                        return;
+                    }
+                }
+            } else {
+                None
+            };
             let wanted = state.last_request.load(Acquire);
             let observe = wanted > 0 && last_output.saturating_sub(wanted) <= qpc_frequency() / 4;
             let observation = if observe {
@@ -385,7 +433,7 @@ fn decode(ctx: Arc<Workers>, rx: mpsc::Receiver<(Arc<Picture>, bool)>) {
             } else {
                 None
             };
-            if (ctx.compose || observation.is_some())
+            if (ctx.compose || observation.is_some() || native.is_some())
                 && presenter.finish_picture(dec, &surface).is_err()
             {
                 state.failed.store(true, Release);
@@ -400,6 +448,17 @@ fn decode(ctx: Arc<Workers>, rx: mpsc::Receiver<(Arc<Picture>, bool)>) {
             }
             if let Ok(mut history) = state.history.lock() {
                 history.push(timing);
+            }
+            if let Some(reader) = reader {
+                if let Some(surface) = native {
+                    reader.offer(NativePicture {
+                        surface,
+                        timing,
+                        tier: dec.tier as u32,
+                    });
+                } else {
+                    state.stale_observations.fetch_add(1, Relaxed);
+                }
             }
             if let Some(picture) = observation
                 && let Ok(mut slot) = ctx.frames.0.lock()

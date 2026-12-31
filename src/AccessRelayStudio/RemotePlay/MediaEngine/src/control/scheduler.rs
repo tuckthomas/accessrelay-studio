@@ -237,6 +237,7 @@ struct Attempt {
     duration: f64,
     backup: bool,
     in_motion: bool,
+    gap: bool,
     submitted: bool,
     endpoint: Option<i64>,
     delay: f64,
@@ -247,6 +248,7 @@ struct Attempt {
 pub struct Arbiter {
     pub cfg: Config,
     armed: bool,
+    paused: bool,
     eligible: bool,
     held: bool,
     needs_release: bool,
@@ -277,6 +279,7 @@ impl Arbiter {
         Some(Self {
             cfg,
             armed: false,
+            paused: false,
             eligible: false,
             held: false,
             needs_release: true,
@@ -353,6 +356,7 @@ impl Arbiter {
     pub fn reset(&mut self) {
         self.cancel(false);
         self.eligible = false;
+        self.paused = false;
         self.held = false;
         self.needs_release = true;
         self.blocked_button = 0;
@@ -494,7 +498,8 @@ impl Arbiter {
             }
             return self.output();
         }
-        let ready = !self.needs_release && !self.blocked_axis && self.blocked_button == 0;
+        let ready =
+            !self.paused && !self.needs_release && !self.blocked_axis && self.blocked_button == 0;
         if let Some(pressed) = self.pressed
             && ready
             && self.attempt.is_none()
@@ -532,6 +537,54 @@ impl Arbiter {
         self.output()
     }
 
+    pub fn resume_capture(&mut self) {
+        if self.paused && self.attempt.is_none() {
+            self.needs_release = true;
+            self.pressed = None;
+        }
+        self.paused = false;
+    }
+    pub fn pause_capture(&mut self, now: i64, token: u64, backup: i64) {
+        self.paused = true;
+        self.needs_release = true;
+        let Some(mut a) = self.attempt else {
+            return;
+        };
+        if !self.armed || !self.eligible || !self.cfg.assigned() || !self.held && self.cfg.tap == 0
+        {
+            self.cancel(false);
+            return;
+        }
+        // Preserve a confirmed schedule, even if the predictor has no reserve timing.
+        if a.next.is_some() {
+            a.gap = true;
+            self.attempt = Some(a);
+            return;
+        }
+        if a.token != token
+            || a.in_motion
+            || backup <= now
+            || self.ms(backup, a.pressed) > self.cfg.max_attempt_ms
+        {
+            return;
+        }
+        let start = backup.saturating_sub(self.ticks(self.anchor_time * a.duration));
+        if start < a.pressed || self.ms(now, start) > self.cfg.max_late_ms {
+            return;
+        }
+        a.anchor = backup;
+        a.start = start;
+        a.next = Some(start);
+        a.gap = true;
+        a.backup = true;
+        if self.stick.is_none() {
+            self.stick = Some(i16::MIN);
+        }
+        self.attempt = Some(a);
+    }
+    pub fn has_gap_stroke(&self) -> bool {
+        self.attempt.is_some_and(|a| a.gap)
+    }
     pub fn submit(&mut self, p: Prediction, now: i64, delay: Delay) -> bool {
         let ok = self.predict(p, now, delay);
         if ok {
@@ -553,6 +606,9 @@ impl Arbiter {
             || p.flags & !31 != 0
             || p.reserved != 0
         {
+            return false;
+        }
+        if a.gap && (!a.backup || p.flags & (WITHDRAW | CONTINUE | BACKUP) != 0) {
             return false;
         }
         if a.backup && (a.in_motion || a.next.is_some_and(|d| now >= d)) {
@@ -593,7 +649,7 @@ impl Arbiter {
             || !backup
                 && p.uncertainty_ms.hypot(delay.extra_uncertainty_ms) > self.cfg.uncertainty_ms
         {
-            if !(a.backup && tracked && p.flags & FAILURE == 0) {
+            if !(a.backup && (a.gap || tracked && p.flags & FAILURE == 0)) {
                 self.cancel(true);
             }
             return false;
@@ -724,7 +780,7 @@ impl Arbiter {
             || now < self.sampled
             || self.ms(now, due) > self.cfg.max_late_ms
             || self.ms(now, self.sampled) > 50.0
-            || !a.in_motion && self.ms(now, a.captured) > self.cfg.age_ms
+            || !a.gap && !a.in_motion && self.ms(now, a.captured) > self.cfg.age_ms
             || self.ms(now, a.pressed) > self.cfg.max_attempt_ms
         {
             self.missed += 1;
@@ -756,7 +812,8 @@ impl Arbiter {
                 accepted: a.actual > 0,
                 backup: a.backup,
                 cancelled: false,
-                eligible: !a.backup
+                eligible: !a.gap
+                    && !a.backup
                     && a.actual > 0
                     && self.ms(a.actual, a.anchor).abs() <= self.cfg.max_late_ms,
             });

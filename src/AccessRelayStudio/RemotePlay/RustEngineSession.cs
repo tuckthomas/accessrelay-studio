@@ -162,15 +162,17 @@ internal sealed partial class RustEngineSession : IAsyncDisposable
     private readonly ControllerIsolation? _isolation;
     private readonly IDisposable? _usb;
     private readonly RustMediaPeer? _peer;
+    private readonly EngineSettings _settings;
     private readonly ulong _generation;
     private readonly object _gate = new();
     private ulong _id;
     private Task? _closing;
 
-    private RustEngineSession(ulong id, ulong generation, RustMediaPeer? peer, ControllerIsolation? isolation, IDisposable? usb)
+    private RustEngineSession(ulong id, EngineSettings settings, RustMediaPeer? peer, ControllerIsolation? isolation, IDisposable? usb)
     {
         _id = id;
-        _generation = generation;
+        _settings = settings;
+        _generation = checked((ulong)settings.Generation);
         _peer = peer;
         _isolation = isolation;
         _usb = usb;
@@ -224,7 +226,7 @@ internal sealed partial class RustEngineSession : IAsyncDisposable
                 return peer is null ? OpenRuntime(0, options) : peer.OpenEngine(options);
             }, cancellation).ConfigureAwait(false);
             cancellation.ThrowIfCancellationRequested();
-            var session = new RustEngineSession(id, options.Shot.Generation, peer, isolation, usb);
+            var session = new RustEngineSession(id, settings, peer, isolation, usb);
             session.Watch();
             return session;
         }
@@ -292,7 +294,9 @@ internal sealed partial class RustEngineSession : IAsyncDisposable
         try
         {
             _ = ar_engine_stop_v1(id);
-            await Task.Run(() => ThrowIfFailed(ar_engine_close_v1(id), nameof(ar_engine_close_v1))).ConfigureAwait(false);
+            await _visionTransaction.WaitAsync().ConfigureAwait(false);
+            try { await Task.Run(() => ThrowIfFailed(ar_engine_close_v1(id), nameof(ar_engine_close_v1))).ConfigureAwait(false); }
+            finally { _visionTransaction.Release(); }
         }
         finally
         {

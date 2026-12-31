@@ -1,0 +1,642 @@
+//! One predictor per source. No session struct contains provider-owned pointers.
+//! Freeze the control epoch before inference, and check it again before submitting.
+use super::{
+    capture::{Capture, Target},
+    frame::{Colors, Frame, Metadata},
+    provider::{Observation, Provider},
+};
+use crate::{
+    abi::*,
+    control::{
+        bus::{Command, Evidence, FAILURE, Port},
+        elapsed_ms, ms_ticks, scheduler,
+    },
+    d3d12::{qpc_frequency, qpc_now},
+    engine::{Error, engine, invalid, state},
+    live_v3::*,
+};
+use std::{
+    ffi::c_void,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, AtomicU64, Ordering::*},
+    },
+    thread::{self, JoinHandle},
+};
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct Source {
+    pub hwnd: isize,
+    pub pid: u32,
+    pub flags: u32,
+    pub max_age_ms: f64,
+    pub colors: Colors,
+    pub reserved: u32,
+}
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct Status {
+    pub epoch: u64,
+    pub sequence: i64,
+    pub capture: i64,
+    pub completed: i64,
+    pub pts: i64,
+    pub compositor: i64,
+    pub width: u32,
+    pub height: u32,
+    pub backend: u32,
+    pub flags: u32,
+    pub token: i64,
+    pub region: Region,
+    pub progress: f64,
+    pub confidence: f64,
+    pub time_ms: f64,
+    pub uncertainty_ms: f64,
+    pub observed: u64,
+    pub decisions: u64,
+    pub gaps: u64,
+    pub expired: u64,
+    pub dropped: u64,
+    pub readback_us: u64,
+    pub calls_us: u64,
+    pub max_call_us: u64,
+    pub failed: i32,
+    pub ready: u32,
+}
+#[derive(Default)]
+pub(crate) struct Manager {
+    staged: Providers,
+    active: Option<Session>,
+}
+#[derive(Default)]
+struct Providers {
+    predictor: Option<Provider>,
+    tracker: Option<Provider>,
+    scene: Option<Provider>,
+}
+struct State {
+    capture: Arc<Capture>,
+    latest: Mutex<Status>,
+    failed: AtomicBool,
+    missed: AtomicU64,
+}
+struct Session {
+    state: Arc<State>,
+    capture: Option<JoinHandle<()>>,
+    analysis: Option<JoinHandle<()>>,
+}
+impl Drop for Session {
+    fn drop(&mut self) {
+        self.state.capture.end();
+        if let Some(t) = self.analysis.take() {
+            let _ = t.join();
+        }
+        if let Some(t) = self.capture.take() {
+            let _ = t.join();
+        }
+    }
+}
+impl Session {
+    fn start(
+        port: Arc<Port>,
+        target: Target,
+        opts: Source,
+        providers: Providers,
+    ) -> Result<Self, Error> {
+        let colors = (opts.flags & 1 != 0).then_some(opts.colors);
+        if opts.reserved != 0
+            || opts.flags & !3 != 0
+            || colors.is_some_and(|c| !c.valid())
+            || !(1.0..=1000.).contains(&opts.max_age_ms)
+        {
+            return Err(invalid("vision source configuration"));
+        }
+        let capture = Capture::new(port, colors).ok_or_else(|| state("Frame event unavailable"))?;
+        let shared = Arc::new(State {
+            capture,
+            latest: Mutex::new(Status::default()),
+            failed: AtomicBool::new(false),
+            missed: AtomicU64::new(0),
+        });
+        let mut session = Self {
+            state: shared.clone(),
+            capture: None,
+            analysis: None,
+        };
+        session.capture = Some(shared.capture.spawn(target)?);
+        session.analysis = Some(
+            thread::Builder::new()
+                .name("ar-vision".into())
+                .stack_size(4 << 20)
+                .spawn(move || {
+                    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        process(&shared, opts, providers)
+                    }));
+                    if !matches!(result, Ok(Ok(()))) {
+                        shared.failed.store(true, Release);
+                        let port = &shared.capture.port;
+                        port.emit(qpc_now(), FAILURE, 3, port.epoch.load(Acquire), 0);
+                    }
+                    shared.capture.end();
+                })
+                .map_err(|_| state("Cannot start native analysis"))?,
+        );
+        Ok(session)
+    }
+}
+fn request(
+    op: u32,
+    generation: u64,
+    sequence: i64,
+    capture: i64,
+    m: Metadata,
+    input: &Evidence,
+    hz: i64,
+) -> Request {
+    let mut c = input.context;
+    c.minimum_lead_ms += elapsed_ms(qpc_now(), capture, hz).max(0.);
+    if c.token == 0 {
+        c.uncertainty_ms = 0.;
+    }
+    if let Some(pts) = m.pts {
+        c.flags |= HAS_PTS;
+        c.pts_ns = pts;
+    }
+    Request {
+        op,
+        generation: generation as i64,
+        sequence,
+        capture,
+        width: m.width as u32,
+        height: m.height as u32,
+        source_width: m.width as u32,
+        source_height: m.height as u32,
+        stride: m.stride() as u32,
+        context: c,
+        ..Default::default()
+    }
+}
+fn prediction(reply: &Reply, completed: i64, sequence: i64) -> Option<scheduler::Prediction> {
+    let f = reply.flags;
+    let e = reply.estimate;
+    if f & (FORECAST | INVALIDATE | CONTINUE | WITHDRAW | BACKUP) == 0 || reply.token <= 0 {
+        return None;
+    }
+    let mut flags = 0;
+    if f & ACQUIRED != 0 && f & INVALIDATE == 0 {
+        flags |= scheduler::TRACKED;
+    }
+    if f & INVALIDATE != 0 {
+        flags |= scheduler::FAILURE;
+    }
+    if f & CONTINUE != 0 && f & INVALIDATE == 0 {
+        flags |= scheduler::CONTINUE;
+    }
+    if f & WITHDRAW != 0 {
+        flags |= scheduler::WITHDRAW;
+    }
+    if f & BACKUP != 0 {
+        flags |= scheduler::BACKUP;
+    }
+    Some(scheduler::Prediction {
+        generation: reply.generation as u64,
+        token: reply.token as u64,
+        sequence: sequence as u64,
+        capture: reply.capture,
+        completed,
+        backup: if f & BACKUP != 0 { e.backup } else { 0 },
+        release_ms: if f & FORECAST != 0 { e.time_ms } else { 0. },
+        confidence: e.confidence,
+        uncertainty_ms: e.uncertainty_ms,
+        duration_ms: if f & STROKE != 0 { e.stroke_ms } else { 0. },
+        flags,
+        reserved: 0,
+    })
+}
+struct Cursor {
+    epoch: u64,
+    owner: u64,
+    sequence: i64,
+    last: i64,
+    limit: i64,
+    paused: bool,
+    hz: i64,
+    age: i64,
+}
+impl Cursor {
+    fn control(
+        &mut self,
+        provider: &mut Provider,
+        op: u32,
+        input: &Evidence,
+        port: &Port,
+        when: i64,
+    ) -> Result<Reply, i32> {
+        self.sequence += 1;
+        let r = request(
+            op,
+            port.generation,
+            self.sequence,
+            when,
+            Metadata::default(),
+            input,
+            self.hz,
+        );
+        let mut obs = Observation::new(r);
+        obs.history = &input.history;
+        Ok(provider.observe(&obs)?.reply)
+    }
+    fn reset(
+        &mut self,
+        providers: &mut Providers,
+        input: &Evidence,
+        port: &Port,
+        when: i64,
+    ) -> Result<(), i32> {
+        for p in [
+            &mut providers.predictor,
+            &mut providers.tracker,
+            &mut providers.scene,
+        ]
+        .into_iter()
+        .flatten()
+        {
+            self.control(p, RESET, input, port, when)?;
+        }
+        self.last = 0;
+        self.paused = false;
+        self.limit = self.age;
+        Ok(())
+    }
+    fn gap(
+        &mut self,
+        providers: &mut Providers,
+        input: &Evidence,
+        port: &Port,
+        at: i64,
+        status: &mut Status,
+    ) -> Result<(), i32> {
+        if self.paused || self.last == 0 {
+            return Ok(());
+        }
+        self.paused = true;
+        status.gaps += 1;
+        status.ready = 0;
+        port.fresh_until.store(0, Release);
+        port.wake.signal();
+        if let Some(p) = &mut providers.predictor {
+            let reply = self.control(p, GAP, input, port, at)?;
+            let anchor = if reply.flags & BACKUP != 0 {
+                reply.estimate.backup
+            } else {
+                0
+            };
+            port.send(
+                input.epoch,
+                qpc_now(),
+                Command::Gap {
+                    token: reply.token as u64,
+                    anchor,
+                },
+            );
+        } else {
+            port.revoke();
+        }
+        Ok(())
+    }
+}
+fn publish(shared: &State, status: &mut Status) {
+    let capture = &shared.capture;
+    status.dropped = capture.dropped.load(Relaxed)
+        + capture.frames.lost.load(Relaxed)
+        + shared.missed.load(Relaxed);
+    status.readback_us = capture.readback_us.load(Relaxed);
+    if let Ok(mut lock) = shared.latest.try_lock() {
+        *lock = *status;
+    }
+}
+fn fresh(c: &Capture, m: Metadata, now: i64, age: i64, hz: i64) -> bool {
+    let changed = c.changed.load(Acquire);
+    c.running()
+        && m.epoch == c.source.load(Acquire)
+        && changed > 0
+        && now.saturating_sub(changed) < hz / 2
+        && m.capture <= now
+        && now - m.capture <= age
+        && m.compositor.is_none_or(|t| now.saturating_sub(t) <= age)
+}
+fn observe(
+    provider: &mut Provider,
+    frame: &Frame,
+    req: Request,
+    input: &Evidence,
+) -> Result<Reply, i32> {
+    let mut obs = Observation::new(req);
+    obs.pixels = &frame.pixels;
+    obs.mask = &frame.mask;
+    obs.history = &input.history;
+    Ok(provider.observe(&obs)?.reply)
+}
+fn process(shared: &State, opts: Source, mut providers: Providers) -> Result<(), i32> {
+    let cap = &shared.capture;
+    let port = &cap.port;
+    let hz = qpc_frequency();
+    let age = ms_ticks(opts.max_age_ms, hz);
+    let mut cursor = Cursor {
+        epoch: 0,
+        owner: 0,
+        sequence: 0,
+        last: 0,
+        limit: age,
+        paused: false,
+        hz,
+        age,
+    };
+    let mut input = Evidence::default();
+    let mut status = Status::default();
+    let mut floor = 0;
+    while cap.running() {
+        let budget = if cursor.paused || cursor.last == 0 {
+            50
+        } else {
+            ((cursor.last + cursor.limit - qpc_now()).saturating_mul(1000) / hz).clamp(1, 50) as u32
+        };
+        let frame = cap.frames.wait(budget);
+        let now = qpc_now();
+        if !cap.running() {
+            break;
+        }
+        if let Ok(lock) = port.evidence.lock() {
+            input.update(&lock);
+        } else {
+            return Err(FAULT);
+        }
+        if input.epoch != port.epoch.load(Acquire) {
+            continue;
+        }
+        let Some(frame) = frame else {
+            if cursor.last > 0 && !cursor.paused && now - cursor.last > cursor.limit {
+                cursor.gap(&mut providers, &input, port, now, &mut status)?;
+                floor = now;
+                publish(shared, &mut status);
+            }
+            continue;
+        };
+        let m = frame.meta;
+        if m.capture < floor || m.capture <= cursor.last {
+            status.expired += 1;
+            continue;
+        }
+        if cursor.epoch != m.epoch || cursor.owner != input.epoch {
+            cursor.reset(&mut providers, &input, port, m.capture)?;
+            cursor.epoch = m.epoch;
+            cursor.owner = input.epoch;
+        }
+        let is_fresh = fresh(cap, m, now, age, hz);
+        if !is_fresh || cursor.last > 0 && m.capture - cursor.last > cursor.limit {
+            cursor.gap(&mut providers, &input, port, m.capture, &mut status)?;
+        }
+        if !is_fresh {
+            status.expired += 1;
+            publish(shared, &mut status);
+            continue;
+        }
+        cursor.paused = false;
+        cursor.last = m.capture;
+        cursor.sequence += 1;
+        let req = request(
+            PREDICT,
+            port.generation,
+            cursor.sequence,
+            m.capture,
+            m,
+            &input,
+            hz,
+        );
+        let start = qpc_now();
+        let reply = observe(
+            providers.predictor.as_mut().ok_or(INCOMPATIBLE)?,
+            &frame,
+            req,
+            &input,
+        )?;
+        let completed = qpc_now();
+        let micros = (elapsed_ms(completed, start, hz) * 1000.) as u64;
+        status.observed += 1;
+        status.calls_us += micros;
+        status.max_call_us = status.max_call_us.max(micros);
+        let estimate = reply.estimate;
+        cursor.limit = if (0.0..=1000.).contains(&estimate.max_gap_ms) && estimate.max_gap_ms > 0. {
+            ms_ticks(estimate.max_gap_ms, hz).min(age)
+        } else {
+            age
+        };
+        status.epoch = m.epoch;
+        status.sequence = m.sequence;
+        status.capture = m.capture;
+        status.completed = completed;
+        status.pts = m.pts.unwrap_or(-1);
+        status.compositor = m.compositor.unwrap_or(0);
+        status.width = m.width as u32;
+        status.height = m.height as u32;
+        status.backend = m.backend;
+        status.token = reply.token;
+        status.flags = reply.flags;
+        status.region = reply.region;
+        status.progress = estimate.progress;
+        status.confidence = estimate.confidence;
+        status.time_ms = estimate.time_ms;
+        status.uncertainty_ms = estimate.uncertainty_ms;
+        if input.epoch != port.epoch.load(Acquire) || !fresh(cap, m, completed, age, hz) {
+            status.expired += 1;
+            status.ready = 0;
+            publish(shared, &mut status);
+            continue;
+        }
+        let ready = reply.flags & CAN_ARM != 0
+            && opts.flags & 2 == 0
+            && completed < m.capture + cursor.limit;
+        status.ready = u32::from(ready);
+        let until = if ready {
+            (m.capture + cursor.limit).min(cap.changed.load(Acquire) + hz / 2)
+        } else {
+            0
+        };
+        port.fresh_until.store(until, Release);
+        if ready
+            && input.context.flags & ARMED != 0
+            && let Some(p) = prediction(&reply, completed, m.sequence)
+        {
+            status.decisions += 1;
+            port.send(input.epoch, completed, Command::Prediction(p));
+        }
+        port.wake.signal();
+        publish(shared, &mut status);
+    }
+    Ok(())
+}
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ar_engine_bind_vision_v1(
+    id: u64,
+    generation: u64,
+    kind: u32,
+    resolve: Option<Resolve>,
+    root: *mut c_void,
+    config: *const u8,
+    length: usize,
+) -> i32 {
+    ffi_guard(|| {
+        let e = engine(id)?;
+        if e.port().generation != generation || !e.port().alive() {
+            return Err(state("Vision session expired"));
+        }
+        if config.is_null() || root.is_null() || !(1..=4_194_304).contains(&length) {
+            return Err(invalid("vision configuration"));
+        }
+        let resolve = resolve.ok_or_else(|| invalid("vision provider"))?;
+        let mut manager = e
+            .vision
+            .lock()
+            .map_err(|_| state("Vision owner unavailable"))?;
+        if manager.active.is_some() {
+            return Err(state("Stop the active capture before changing providers"));
+        }
+        let target = match kind {
+            PREDICT => &mut manager.staged.predictor,
+            TRACK => &mut manager.staged.tracker,
+            SCENE => &mut manager.staged.scene,
+            _ => return Err(invalid("provider role")),
+        };
+        if target.is_some() {
+            return Err(state("Duplicate native vision service"));
+        }
+        let bytes = unsafe { std::slice::from_raw_parts(config, length) };
+        let provider = unsafe { Provider::open(resolve, root, bytes, generation as i64, kind) }
+            .map_err(|code| {
+                (
+                    AR_ERR_ABI_MISMATCH,
+                    format!("Native vision service {kind} refused setup ({code})"),
+                )
+            })?;
+        *target = Some(provider);
+        Ok(())
+    })
+}
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ar_engine_start_vision_v1(
+    id: u64,
+    generation: u64,
+    options: *const Source,
+    bytes: usize,
+    status_size: usize,
+) -> i32 {
+    ffi_guard(|| {
+        if options.is_null() || bytes != size_of::<Source>() || status_size != size_of::<Status>() {
+            return Err(invalid("capture ABI"));
+        }
+        let opts = unsafe { options.read() };
+        let e = engine(id)?;
+        if e.port().generation != generation || !e.port().alive() {
+            return Err(state("Vision session expired"));
+        }
+        let mut manager = e
+            .vision
+            .lock()
+            .map_err(|_| state("Vision owner unavailable"))?;
+        if manager.active.is_some() || manager.staged.predictor.is_none() {
+            return Err(state("Expected a prepared predictor and a stopped capture"));
+        }
+        let target = if opts.hwnd == 0 && opts.pid == 0 {
+            Target::Direct(
+                e.source
+                    .as_ref()
+                    .and_then(|s| s.subscribe())
+                    .ok_or_else(|| state("No available native video track"))?,
+            )
+        } else {
+            if !super::window::valid(opts.hwnd, opts.pid) {
+                return Err(invalid("capture window"));
+            }
+            Target::Window {
+                hwnd: opts.hwnd,
+                pid: opts.pid,
+            }
+        };
+        let providers = std::mem::take(&mut manager.staged);
+        manager.active = Some(Session::start(e.port().clone(), target, opts, providers)?);
+        Ok(())
+    })
+}
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ar_engine_vision_status_v1(
+    id: u64,
+    out: *mut Status,
+    bytes: usize,
+) -> i32 {
+    ffi_guard(|| {
+        if out.is_null() || bytes != size_of::<Status>() {
+            return Err(invalid("vision status layout"));
+        }
+        let e = engine(id)?;
+        let manager = e
+            .vision
+            .lock()
+            .map_err(|_| state("Vision owner unavailable"))?;
+        let s = &manager
+            .active
+            .as_ref()
+            .ok_or_else(|| state("No active capture"))?
+            .state;
+        let mut snapshot = *s
+            .latest
+            .lock()
+            .map_err(|_| state("Vision status unavailable"))?;
+        if !s.capture.running() || s.failed.load(Acquire) {
+            snapshot.failed = 1;
+            snapshot.ready = 0;
+        }
+        if s.capture.port.fresh_until.load(Acquire) <= qpc_now() {
+            snapshot.ready = 0;
+        }
+        unsafe {
+            out.write(snapshot);
+        }
+        Ok(())
+    })
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn ar_engine_stop_vision_v1(id: u64) -> i32 {
+    ffi_guard(|| {
+        let e = engine(id)?;
+        let mut manager = e
+            .vision
+            .lock()
+            .map_err(|_| state("Vision owner unavailable"))?;
+        manager.active.take();
+        manager.staged = Providers::default();
+        Ok(())
+    })
+}
+
+#[cfg(test)]
+mod checks {
+    use super::*;
+    #[test]
+    fn no_decision_without_a_token() {
+        let mut r = Reply {
+            generation: 3,
+            sequence: 1,
+            capture: 100,
+            flags: FORECAST | ACQUIRED,
+            ..Default::default()
+        };
+        assert!(prediction(&r, 105, 1).is_none());
+        r.token = 2;
+        assert_eq!(prediction(&r, 105, 4).unwrap().sequence, 4);
+        r.flags = INVALIDATE | ACQUIRED;
+        assert_eq!(prediction(&r, 105, 5).unwrap().flags, scheduler::FAILURE);
+        r.flags = ACQUIRED;
+        assert!(prediction(&r, 105, 6).is_none());
+    }
+}

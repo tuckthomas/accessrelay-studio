@@ -1,0 +1,132 @@
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using AccessRelayStudio.Core;
+using static AccessRelayStudio.RemotePlay.RustMediaEngineNative;
+
+namespace AccessRelayStudio.RemotePlay;
+
+internal static partial class RustMediaEngineNative
+{
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct CaptureOptions
+    {
+        public nint Window;
+        public uint ProcessId, Flags;
+        public double MaximumAge;
+        public float Hue, Tolerance, Peak, Chroma, NeutralFloor, NeutralLimit, RedFloor, RedBlue,
+            GreenBlue, RedGreenMin, RedGreenMax;
+        public uint Reserved;
+
+        public static CaptureOptions Create(nint window, uint pid, VisionSettings settings, VisionColorRules? rules)
+        {
+            var c = rules.GetValueOrDefault();
+            return new()
+            {
+                Window = window, ProcessId = pid, MaximumAge = settings.MaximumFrameAgeMs,
+                Flags = (rules.HasValue ? 1u : 0u) | (settings.PreprocessingBackend == VisionPreprocessingBackend.D3D11Cuda ? 2u : 0u),
+                Hue = (float)c.HueDegrees, Tolerance = (float)c.ToleranceDegrees, Peak = c.MinimumPeak,
+                Chroma = c.MinimumChroma, NeutralFloor = c.NeutralFloor, NeutralLimit = c.NeutralChromaLimit,
+                RedFloor = c.RedFloor, RedBlue = c.RedMinusBlue, GreenBlue = c.GreenMinusBlue,
+                RedGreenMin = c.RedMinusGreenMin, RedGreenMax = c.RedMinusGreenMax
+            };
+        }
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct VisionSnapshot
+    {
+        public ulong SourceEpoch;
+        public long Sequence, Capture, Completed, PtsNs, Compositor;
+        public uint Width, Height, Backend, Flags;
+        public long Token;
+        public double Left, Top, RegionWidth, RegionHeight, Progress, Confidence, TimeMs, UncertaintyMs;
+        public ulong Observed, Decisions, Gaps, Expired, Dropped, ReadbackUs, CallsUs, MaxCallUs;
+        public int Failed;
+        public uint Ready;
+    }
+
+    [LibraryImport(Library)]
+    internal static partial int ar_engine_bind_vision_v1(ulong id, ulong generation, uint kind, nint resolve,
+        nint root, in byte configuration, nuint length);
+    [LibraryImport(Library)]
+    internal static partial int ar_engine_start_vision_v1(ulong id, ulong generation, in CaptureOptions options,
+        nuint bytes, nuint statusSize);
+    [LibraryImport(Library)]
+    internal static partial int ar_engine_vision_status_v1(ulong id, out VisionSnapshot snapshot, nuint size);
+    [LibraryImport(Library)] internal static partial int ar_engine_stop_vision_v1(ulong id);
+}
+
+internal sealed partial class RustEngineSession
+{
+    private readonly SemaphoreSlim _visionTransaction = new(1, 1);
+    private bool _visionActive;
+
+    private void Bind(ulong id, INativeLiveProfile profile, uint kind)
+    {
+        profile.OpenNative(_settings.Vision, (resolve, root, bytes) =>
+        {
+            if (bytes.Length == 0) throw new InvalidDataException("Empty native profile.");
+            ThrowIfFailed(ar_engine_bind_vision_v1(id, _generation, kind, resolve, root, in bytes[0], (nuint)bytes.Length),
+                nameof(ar_engine_bind_vision_v1));
+            return true;
+        });
+    }
+
+    internal async Task StartVisionAsync(IVisionCaptureProfile profile, nint window, uint pid, CancellationToken cancellation)
+    {
+        if (profile is not INativeLiveProfile native)
+            throw new InvalidOperationException("Install the matching native vision provider for Experimental.");
+        await _visionTransaction.WaitAsync(cancellation).ConfigureAwait(false);
+        try
+        {
+            if (_visionActive) throw new InvalidOperationException("Stop the current capture before changing its source.");
+            ulong id = Id;
+            await Task.Run(() =>
+            {
+                using var descriptor = profile.CreateLivePredictor(_settings.Vision);
+                if (descriptor is null) throw new InvalidOperationException("Select a configured live predictor.");
+                var actual = ReplayConfig.From(_settings.Generation, Stopwatch.Frequency, _settings.Vision, descriptor.Action);
+                var selected = ReplayConfig.From(_settings.Generation, Stopwatch.Frequency, _settings.Vision, _settings.Action);
+                if (!actual.Equals(selected) || descriptor.Action.ConfigurationKey != _settings.Action.ConfigurationKey)
+                    throw new InvalidDataException("The active controller configuration and predictor differ.");
+                var options = CaptureOptions.Create(window, pid, _settings.Vision, (descriptor as IVisionClassifiedPredictor)?.ColorRules);
+                try
+                {
+                    cancellation.ThrowIfCancellationRequested();
+                    Bind(id, native, 1);
+                    cancellation.ThrowIfCancellationRequested();
+                    ThrowIfFailed(ar_engine_start_vision_v1(id, _generation, in options,
+                        (nuint)Marshal.SizeOf<CaptureOptions>(), (nuint)Marshal.SizeOf<VisionSnapshot>()), nameof(ar_engine_start_vision_v1));
+                    cancellation.ThrowIfCancellationRequested();
+                    _visionActive = true;
+                }
+                catch
+                {
+                    _ = ar_engine_stop_vision_v1(id);
+                    throw;
+                }
+            }, cancellation).ConfigureAwait(false);
+        }
+        finally { _visionTransaction.Release(); }
+    }
+
+    internal VisionSnapshot ReadVision()
+    {
+        ThrowIfFailed(ar_engine_vision_status_v1(Id, out var value, (nuint)Marshal.SizeOf<VisionSnapshot>()),
+            nameof(ar_engine_vision_status_v1));
+        return value;
+    }
+
+    internal async Task StopVisionAsync()
+    {
+        await _visionTransaction.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            if (!_visionActive) return;
+            ulong id = Id;
+            await Task.Run(() => ThrowIfFailed(ar_engine_stop_vision_v1(id), nameof(ar_engine_stop_vision_v1))).ConfigureAwait(false);
+            _visionActive = false;
+        }
+        finally { _visionTransaction.Release(); }
+    }
+}

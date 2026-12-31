@@ -14,7 +14,7 @@ use std::{
     collections::VecDeque,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, AtomicU64, Ordering::*},
+        atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering::*},
         mpsc::{self, Receiver, SyncSender},
     },
 };
@@ -30,7 +30,7 @@ pub(crate) enum Command {
     Prediction(Prediction),
     PreviewCue,
     Profile(u64),
-    Ready(bool),
+    Gap { token: u64, anchor: i64 },
 }
 #[derive(Clone, Copy)]
 pub(crate) struct Envelope {
@@ -251,6 +251,7 @@ pub(crate) struct Port {
     pub stop: AtomicBool,
     pub finished: AtomicBool,
     pub epoch: AtomicU64,
+    pub fresh_until: AtomicI64,
     pub overflow: AtomicU64,
     pub lost: AtomicU64,
     pub events_lost: AtomicU64,
@@ -270,6 +271,7 @@ impl Port {
                 stop: AtomicBool::new(false),
                 finished: AtomicBool::new(false),
                 epoch: AtomicU64::new(1),
+                fresh_until: AtomicI64::new(0),
                 overflow: AtomicU64::new(0),
                 lost: AtomicU64::new(0),
                 events_lost: AtomicU64::new(0),
