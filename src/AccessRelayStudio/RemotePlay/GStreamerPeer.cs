@@ -696,8 +696,14 @@ internal sealed partial class GStreamerPeer : IXboxMediaPeer
     public bool IsConnected { get { Get(_peer, "connection-state", out int state, 0); return state == 2; } }
 
     internal bool ChatChannelOpen => Open(_chat);
+    internal string ChatChannelStateDescription()
+    {
+        if (_chat == 0) return "unavailable";
+        Get(_chat, "ready-state", out int state, 0);
+        return state switch { 0 => "new", 1 => "connecting", 2 => "open", 3 => "closing", 4 => "closed", _ => "unknown" };
+    }
     public string ChannelStatesDescription() =>
-        $"channels control={(Open(_control) ? "open" : "closed")}, input={(Open(_input) ? "open" : "closed")}, message={(Open(_message) ? "open" : "closed")}, chat={(ChatChannelOpen ? "open" : "closed")}";
+        $"channels control={(Open(_control) ? "open" : "closed")}, input={(Open(_input) ? "open" : "closed")}, message={(Open(_message) ? "open" : "closed")}, chat={ChatChannelStateDescription()}";
 
     public bool SetPlaybackVolume(int percent, bool muted)
     {

@@ -359,13 +359,21 @@ internal sealed class XboxRemoteConnection : IXboxPlayback
                 .SkipWhile(l => !l.StartsWith($"m={kind} ", StringComparison.Ordinal)).ToArray();
             if (lines.Length == 0) return "absent";
             var media = lines[0].Split(' ', StringSplitOptions.RemoveEmptyEntries);
-            if (media.Length < 2 || media[1] == "0") return "rejected";
-            if (kind == "application") return "accepted";
+            if (media.Length < 2) return "rejected";
             var attrs = lines.Skip(1).TakeWhile(l => !l.StartsWith("m=", StringComparison.Ordinal)).ToArray();
+            if (media[1] == "0") return attrs.Contains("a=bundle-only", StringComparer.Ordinal) ? "bundle-only" : "rejected";
+            if (kind == "application") return "accepted";
             string dir = attrs.FirstOrDefault(l => l is "a=sendrecv" or "a=recvonly" or "a=sendonly" or "a=inactive")?[2..] ?? "sendrecv";
             var pts = media.Skip(3).Where(p => int.TryParse(p, System.Globalization.NumberStyles.None,
                 System.Globalization.CultureInfo.InvariantCulture, out int n) && n is >= 0 and <= 127);
-            return $"{dir} pt=[{string.Join(",", pts)}]";
+            string extra = "";
+            if (kind == "audio")
+            {
+                bool hasMsid = attrs.Any(l => l.StartsWith("a=msid:", StringComparison.Ordinal));
+                bool hasSsrc = attrs.Any(l => l.StartsWith("a=ssrc:", StringComparison.Ordinal));
+                extra = $" msid={(hasMsid ? "yes" : "no")} ssrc={(hasSsrc ? "yes" : "no")}";
+            }
+            return $"{dir} pt=[{string.Join(",", pts)}]{extra}";
         }
         string setup = sdp.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries)
             .Select(l => l.StartsWith("a=setup:", StringComparison.Ordinal) ? l[8..] : null)
@@ -467,6 +475,7 @@ internal sealed class XboxRemoteConnection : IXboxPlayback
             offer = receiver.CreateOffer(ct);
             _initialOffer = offer;
             timing?.Mark("offer");
+            Trace($"Initial offer: {VoiceAnswerSummary(offer)}.");
             Trace("Local offer prepared. Gathering connection candidates.");
         }
         catch

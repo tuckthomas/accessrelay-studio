@@ -11,6 +11,7 @@ internal static class XboxVoiceLoopbackChecks
     internal static async Task Run(bool answersBothWaysFirst)
     {
         CheckAnswers();
+        CheckNormalizeVoiceOffer();
         for (int attempt = 1; ; attempt++)
         {
             try { await ConnectAsync(answersBothWaysFirst); return; }
@@ -46,8 +47,14 @@ internal static class XboxVoiceLoopbackChecks
             gst_element_set_state(server, 4);
 
             string initialOffer = client.CreateOffer(ct);
-            string first = Negotiate(client, remote, initialOffer, ct);
-            Check(XboxVoiceRoute.Accepts(XboxVoiceRoute.AudioDirection(first)) == answersBothWaysFirst, "The first answer has the wrong audio direction.");
+            Check(XboxVoiceRoute.AudioDirection(initialOffer) == "recvonly", "The initial offer must be recvonly before chat starts.");
+            Check(initialOffer.Contains("a=fmtp:111 minptime=10;useinbandfec=1", StringComparison.OrdinalIgnoreCase),
+                "The initial offer is missing Opus minptime/inbandfec fmtp.");
+            var initialAudio = AudioSection(initialOffer);
+            Check(!initialAudio.Any(line => line.StartsWith("a=ssrc:", StringComparison.Ordinal)),
+                "The initial recvonly offer must not advertise an audio sender SSRC.");
+            string first = Negotiate(client, remote, initialOffer, ct, expectedDirection: "recvonly");
+            Check(XboxVoiceRoute.AudioDirection(first) == "sendonly", "The first answer to a recvonly offer must be sendonly.");
             foreach (var candidate in LocalPlaybackMedia.RequireLoopback(await client.LocalIceAsync(ct)))
                 Candidate(remote, "add-ice-candidate", (uint)candidate.SdpMLineIndex, candidate.Candidate);
             client.AddRemoteIce(XboxIceCandidates.ForPeer(LocalPlaybackMedia.RequireLoopback(await GStreamerPeer.LocalIceAsync(remote, ct)), []));
@@ -59,9 +66,17 @@ internal static class XboxVoiceLoopbackChecks
             gst_util_set_object_arg(transceiver, "direction", SendReceive.ToString());
             string offer = XboxRemoteConnection.CreateChatOffer(client, answersBothWaysFirst, ct)
                 ?? throw new InvalidOperationException("The initial audio direction must not bypass Xbox chat activation.");
-            Check(XboxVoiceRoute.Accepts(XboxVoiceRoute.AudioDirection(Negotiate(client, remote, offer, ct))), "The voice offer was refused.");
+            Check(offer.Contains("a=fmtp:111 minptime=10;useinbandfec=1", StringComparison.OrdinalIgnoreCase),
+                "The voice offer is missing Opus minptime/inbandfec fmtp.");
+            Check(!offer.Contains("a=bundle-only", StringComparison.Ordinal),
+                "The voice renegotiation offer must not include a=bundle-only.");
+            Check(MediaPort(offer, "video") is not (null or "0") && MediaPort(offer, "application") is not (null or "0"),
+                "The voice renegotiation offer must use non-zero ports for bundled video and application sections.");
             var sender = AudioSender(offer);
-            Check(sender == AudioSender(initialOffer), "Chat renegotiation changed the audio sender.");
+            var voiceAudio = AudioSection(offer);
+            Check(voiceAudio.Contains($"a=msid:{sender.Stream} {sender.Track}", StringComparer.Ordinal),
+                "The voice offer is missing a matching media-level a=msid attribute.");
+            Check(XboxVoiceRoute.Accepts(XboxVoiceRoute.AudioDirection(Negotiate(client, remote, offer, ct))), "The voice offer was refused.");
             Check(client.ChatChannelOpen, "The chat data channel did not open.");
             client.AllowVoice(true);
             Console.WriteLine("PASS renegotiated chat audio on a running session.");
@@ -93,19 +108,32 @@ internal static class XboxVoiceLoopbackChecks
         }
     }
 
-    private static (uint Ssrc, string Stream) AudioSender(string offer)
+    private static string[] AudioSection(string sdp) =>
+        sdp.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries)
+            .SkipWhile(line => !line.StartsWith("m=audio ", StringComparison.Ordinal))
+            .Skip(1).TakeWhile(line => !line.StartsWith("m=", StringComparison.Ordinal)).ToArray();
+
+    private static string? MediaPort(string sdp, string kind)
     {
-        var audio = offer.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries)
-            .SkipWhile(line => !line.StartsWith("m=audio ")).Skip(1).TakeWhile(line => !line.StartsWith("m="));
-        var line = audio.FirstOrDefault(line => line.StartsWith("a=ssrc:") && line.Contains(" msid:"));
-        if (line is null || !uint.TryParse(line[7..line.IndexOf(' ')], out uint ssrc) || ssrc == 0)
-            throw new InvalidOperationException("No voice sender was advertised before audio started.");
-        return (ssrc, line.Split(" msid:")[1].Split(' ')[0]);
+        string? line = sdp.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries)
+            .FirstOrDefault(l => l.StartsWith($"m={kind} ", StringComparison.Ordinal));
+        return line?.Split(' ', StringSplitOptions.RemoveEmptyEntries).ElementAtOrDefault(1);
     }
 
-    private static string Negotiate(GStreamerPeer client, nint remote, string offer, CancellationToken ct)
+    private static (uint Ssrc, string Stream, string Track) AudioSender(string offer)
     {
-        Check(XboxVoiceRoute.AudioDirection(offer) == "sendrecv", "The offer must allow audio in both directions.");
+        var line = AudioSection(offer).FirstOrDefault(line => line.StartsWith("a=ssrc:", StringComparison.Ordinal) && line.Contains(" msid:", StringComparison.Ordinal));
+        if (line is null || !uint.TryParse(line[7..line.IndexOf(' ')], out uint ssrc) || ssrc == 0)
+            throw new InvalidOperationException("No voice sender was advertised before audio started.");
+        var msidParts = line.Split(" msid:")[1].Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        if (msidParts.Length < 2)
+            throw new InvalidOperationException("Voice sender msid is missing stream or track ID.");
+        return (ssrc, msidParts[0], msidParts[1]);
+    }
+
+    private static string Negotiate(GStreamerPeer client, nint remote, string offer, CancellationToken ct, string expectedDirection = "sendrecv")
+    {
+        Check(XboxVoiceRoute.AudioDirection(offer) == expectedDirection, $"Expected audio direction {expectedDirection}.");
         Check(offer.Contains("a=rtpmap:111 OPUS/48000/2\r\n", StringComparison.OrdinalIgnoreCase) &&
             offer.Contains("a=rtpmap:96 H264/90000") && offer.Contains("a=rtpmap:98 H264/90000"), "The offer lost an audio or video format.");
         GStreamerPeer.SetDescription(remote, "set-remote-description", 1, offer, ct);
@@ -206,6 +234,37 @@ internal static class XboxVoiceLoopbackChecks
             Check(XboxVoiceRoute.AudioDirection("v=0\r\n" + audio + video) == direction && XboxVoiceRoute.Accepts(direction) == accepted,
                 "Wrong reading of the console's audio direction: " + direction);
         Check(new XboxVoiceRoute(() => null).State == XboxVoiceState.NoPlayer, "A closed player must not look connected.");
+    }
+
+    private static void CheckNormalizeVoiceOffer()
+    {
+        const string bundled =
+            "v=0\r\n" +
+            "a=group:BUNDLE audio0 video1 application2\r\n" +
+            "m=audio 9 UDP/TLS/RTP/SAVPF 111\r\n" +
+            "a=sendrecv\r\n" +
+            "a=ssrc:42 msid:stream-1 track-1\r\n" +
+            "a=mid:audio0\r\n" +
+            "m=video 0 UDP/TLS/RTP/SAVPF 96 98\r\n" +
+            "a=bundle-only\r\n" +
+            "a=mid:video1\r\n" +
+            "m=application 0 UDP/DTLS/SCTP webrtc-datachannel\r\n" +
+            "a=bundle-only\r\n" +
+            "a=mid:application2\r\n" +
+            "m=video 0 UDP/TLS/RTP/SAVPF 99\r\n" +
+            "a=mid:unbundled\r\n";
+
+        string normalized = GStreamerPeer.NormalizeVoiceOffer(bundled);
+        Check(!normalized.Contains("a=bundle-only", StringComparison.Ordinal), "NormalizeVoiceOffer did not strip a=bundle-only.");
+        Check(normalized.Contains("m=video 9 UDP/TLS/RTP/SAVPF 96 98\r\n", StringComparison.Ordinal), "NormalizeVoiceOffer did not restore bundled video port.");
+        Check(normalized.Contains("m=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\n", StringComparison.Ordinal), "NormalizeVoiceOffer did not restore bundled application port.");
+        Check(normalized.Contains("m=video 0 UDP/TLS/RTP/SAVPF 99\r\n", StringComparison.Ordinal), "NormalizeVoiceOffer must preserve genuinely rejected m-lines without a=bundle-only.");
+        Check(normalized.Contains("a=sendrecv\r\na=msid:stream-1 track-1\r\n", StringComparison.Ordinal), "NormalizeVoiceOffer did not insert media-level a=msid.");
+
+        string second = GStreamerPeer.NormalizeVoiceOffer(normalized);
+        int msidCount = second.Split("\r\n").Count(l => l == "a=msid:stream-1 track-1");
+        Check(msidCount == 1, "NormalizeVoiceOffer duplicated an existing media-level a=msid.");
+        Console.WriteLine("PASS NormalizeVoiceOffer bundle-only and media-level msid checks.");
     }
 
     private static void Check(bool ok, string message) { if (!ok) throw new InvalidOperationException(message); }

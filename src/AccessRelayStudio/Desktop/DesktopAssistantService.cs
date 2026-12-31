@@ -233,7 +233,15 @@ internal sealed class DesktopAssistantService : IStudioApplicationContext, ITuna
         }
     }
     internal void Stop() { _access.Configure(new(Enabled: false, Minutes: _savedStartup.Minutes, AutoStart: _savedStartup.AutoStart)); _offline.CancelAll(); _ = StopAiComputeSessionAsync(); }
-    internal void BeginClosing() { _closing = true; Stop(); }
+    internal void BeginClosing()
+    {
+        _closing = true;
+        // Detach without terminating active background training jobs owned by an external worker
+        // (e.g. ColabOwner). Plugin disposal stops idle sessions while preserving active jobs.
+        ClearAiComputeSession();
+        _access.Configure(new(Enabled: false, Minutes: _savedStartup.Minutes, AutoStart: _savedStartup.AutoStart));
+        _offline.CancelAll();
+    }
     internal void ForegroundCommand() => _offline.CancelAll();
     private sealed record Captured(StudioProfile Profile, long Revision, long InputGeneration, StudioRuntimeFacts Facts);
     private Captured Capture()
@@ -292,5 +300,5 @@ internal sealed class DesktopAssistantService : IStudioApplicationContext, ITuna
         return result.Task;
     }
     public async ValueTask DisposeAsync()
-    { BeginClosing(); await StopAiComputeSessionAsync(); if (_pipe is not null) await _pipe.DisposeAsync(); await _offline.DisposeAsync(); _access.Dispose(); }
+    { BeginClosing(); if (_pipe is not null) await _pipe.DisposeAsync(); await _offline.DisposeAsync(); _access.Dispose(); }
 }

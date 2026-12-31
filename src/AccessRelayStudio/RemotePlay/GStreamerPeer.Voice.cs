@@ -9,14 +9,17 @@ internal sealed partial class GStreamerPeer
     private const int VoiceRate = 48_000;
     private const ulong Millisecond = 1_000_000;
     private const string OpusFormat = "application/x-rtp,media=audio,encoding-name=OPUS,clock-rate=48000,encoding-params=(string)2,payload=111";
+    private const string OpusPreferences = OpusFormat + ",minptime=(string)10,useinbandfec=(string)1";
     // clocksync spaces the packets evenly when an AI voice returns its audio in bursts.
     private const string VoicePipeline =
         " appsrc name=voice is-live=true format=time block=false caps=\"audio/x-raw,format=S16LE,rate=48000,channels=1,layout=interleaved\" ! " +
-        "clocksync ! opusenc audio-type=voice bitrate=32000 frame-size=20 ! rtpopuspay name=voicePay pt=111 ! " + OpusFormat + " ! peer.sink_0";
+        "clocksync ! opusenc audio-type=voice bitrate=32000 frame-size=20 inband-fec=true ! rtpopuspay name=voicePay pt=111 ! " + OpusFormat + " ! peer.sink_0";
     private nint _voice;
     private bool _voiceAccepted;
     private ulong _voiceNext;
     private short[] _voiceSamples = [];
+    private string? _voiceSsrc;
+    private string? _voiceMsid;
 
     private void PrepareVoice()
     {
@@ -27,17 +30,19 @@ internal sealed partial class GStreamerPeer
         {
             GetPointer(pad, "transceiver", out var transceiver, 0);
             if (transceiver == 0) throw new InvalidOperationException("Could not negotiate an Xbox media track.");
-            // Advertise the sender before the first microphone or clip buffer exists.
-            // The payloader must use the same SSRC that the receiver learns from SDP.
+            // Keep the initial offer receive-only with no sender SSRC so the console sees a real
+            // recvonly -> sendrecv activation when Voice renegotiates chat audio later.
             try
             {
-                string ssrc = Random.Shared.Next(1, int.MaxValue).ToString(System.Globalization.CultureInfo.InvariantCulture);
+                _voiceSsrc = Random.Shared.Next(1, int.MaxValue).ToString(System.Globalization.CultureInfo.InvariantCulture);
+                _voiceMsid = Guid.NewGuid().ToString("D");
                 var pay = gst_bin_get_by_name(_pipeline, "voicePay");
                 if (pay == 0) throw new InvalidOperationException("Could not prepare the Xbox audio sender.");
-                try { gst_util_set_object_arg(pay, "ssrc", ssrc); }
+                try { gst_util_set_object_arg(pay, "ssrc", _voiceSsrc); }
                 finally { gst_object_unref(pay); }
-                gst_util_set_object_arg(pad, "msid", Guid.NewGuid().ToString("D"));
-                gst_util_set_object_arg(transceiver, "codec-preferences", OpusFormat + ",ssrc=(uint)" + ssrc);
+                gst_util_set_object_arg(pad, "msid", _voiceMsid);
+                gst_util_set_object_arg(transceiver, "direction", "3");
+                gst_util_set_object_arg(transceiver, "codec-preferences", OpusPreferences);
             }
             finally { gst_object_unref(transceiver); }
         }
@@ -55,15 +60,143 @@ internal sealed partial class GStreamerPeer
     /// </remarks>
     public string CreateVoiceOffer(CancellationToken ct)
     {
-        _trace?.Invoke($"Voice: chat data channel {(ChatChannelOpen ? "open" : "not open")}.");
+        _trace?.Invoke($"Voice: chat data channel {ChatChannelStateDescription()}.");
+        var pad = gst_element_get_static_pad(_peer, "sink_0");
+        if (pad == 0) throw new InvalidOperationException("Could not prepare the Xbox audio track.");
+        try
+        {
+            GetPointer(pad, "transceiver", out var transceiver, 0);
+            if (transceiver == 0) throw new InvalidOperationException("Could not negotiate an Xbox media track.");
+            try
+            {
+                gst_util_set_object_arg(transceiver, "direction", "4");
+                gst_util_set_object_arg(transceiver, "codec-preferences", OpusPreferences + ",ssrc=(uint)" + _voiceSsrc);
+            }
+            finally { gst_object_unref(transceiver); }
+        }
+        finally { gst_object_unref(pad); }
+
         uint audio = gst_pad_add_probe(_audioPad, DownstreamQueries, SkipCapsQuery, 0, 0);
         uint video = gst_pad_add_probe(_videoPad, DownstreamQueries, SkipCapsQuery, 0, 0);
-        try { return CreateOffer(ct); }
+        try { return NormalizeVoiceOffer(CreateOffer(ct)); }
         finally
         {
             gst_pad_remove_probe(_audioPad, audio);
             gst_pad_remove_probe(_videoPad, video);
         }
+    }
+
+    /// <summary>
+    /// Normalizes a GStreamer renegotiation offer for Unified Plan / RFC 8843 compatibility:
+    /// adds media-level <c>a=msid:</c> on audio when only <c>a=ssrc:... msid:</c> was emitted,
+    /// and replaces <c>port 0</c> + <c>a=bundle-only</c> on already-bundled sections with the primary bundle port.
+    /// </summary>
+    internal static string NormalizeVoiceOffer(string sdp)
+    {
+        var rawLines = sdp.Split(["\r\n", "\n"], StringSplitOptions.None);
+        bool trailingNewline = sdp.EndsWith('\n');
+        var lines = trailingNewline ? rawLines[..^1] : rawLines;
+
+        var sections = new List<(int Start, int End)>();
+        int firstMedia = lines.Length;
+        for (int i = 0; i < lines.Length; i++)
+        {
+            if (lines[i].StartsWith("m=", StringComparison.Ordinal))
+            {
+                if (firstMedia == lines.Length) firstMedia = i;
+                sections.Add((i, i));
+            }
+        }
+        for (int s = 0; s < sections.Count; s++)
+            sections[s] = (sections[s].Start, s + 1 < sections.Count ? sections[s + 1].Start : lines.Length);
+
+        var bundleMids = new HashSet<string>(StringComparer.Ordinal);
+        string bundlePort = "9";
+        for (int i = 0; i < firstMedia; i++)
+        {
+            if (!lines[i].StartsWith("a=group:BUNDLE ", StringComparison.Ordinal)) continue;
+            foreach (string mid in lines[i]["a=group:BUNDLE ".Length..].Split(' ', StringSplitOptions.RemoveEmptyEntries))
+                bundleMids.Add(mid);
+        }
+
+        foreach (var (start, end) in sections)
+        {
+            var mParts = lines[start].Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            if (mParts.Length < 2 || mParts[1] == "0") continue;
+            string? mid = null;
+            for (int i = start + 1; i < end; i++)
+                if (lines[i].StartsWith("a=mid:", StringComparison.Ordinal)) { mid = lines[i][6..]; break; }
+            if (mid is not null && bundleMids.Contains(mid))
+            {
+                bundlePort = mParts[1];
+                break;
+            }
+        }
+
+        var output = new List<string>(lines.Length + 1);
+        for (int i = 0; i < firstMedia; i++) output.Add(lines[i]);
+
+        foreach (var (start, end) in sections)
+        {
+            string mLine = lines[start];
+            string? mid = null;
+            bool hasBundleOnly = false;
+            bool hasMediaMsid = false;
+            string? ssrcMsid = null;
+
+            for (int i = start + 1; i < end; i++)
+            {
+                string line = lines[i];
+                if (line.StartsWith("a=mid:", StringComparison.Ordinal)) mid = line[6..];
+                else if (line == "a=bundle-only") hasBundleOnly = true;
+                else if (line.StartsWith("a=msid:", StringComparison.Ordinal)) hasMediaMsid = true;
+                else if (ssrcMsid is null && line.StartsWith("a=ssrc:", StringComparison.Ordinal))
+                {
+                    int idx = line.IndexOf(" msid:", StringComparison.Ordinal);
+                    if (idx >= 0) ssrcMsid = line[(idx + 6)..];
+                }
+            }
+
+            bool fixBundleOnly = hasBundleOnly && mid is not null && bundleMids.Contains(mid);
+            if (fixBundleOnly)
+            {
+                var parts = mLine.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                if (parts.Length >= 2 && parts[1] == "0")
+                {
+                    parts[1] = bundlePort;
+                    mLine = string.Join(' ', parts);
+                }
+            }
+
+            output.Add(mLine);
+
+            bool isAudio = mLine.StartsWith("m=audio ", StringComparison.Ordinal);
+            bool needMsidInsert = isAudio && !hasMediaMsid && !string.IsNullOrWhiteSpace(ssrcMsid);
+            bool insertedMsid = false;
+            int sendrecvIndex = -1, midIndex = -1;
+            for (int i = start + 1; i < end; i++)
+            {
+                if (lines[i] == "a=sendrecv" && sendrecvIndex < 0) sendrecvIndex = i;
+                else if (lines[i].StartsWith("a=mid:", StringComparison.Ordinal) && midIndex < 0) midIndex = i;
+            }
+            int insertAfter = sendrecvIndex >= 0 ? sendrecvIndex : midIndex;
+
+            for (int i = start + 1; i < end; i++)
+            {
+                if (fixBundleOnly && lines[i] == "a=bundle-only") continue;
+                output.Add(lines[i]);
+                if (needMsidInsert && !insertedMsid && i == insertAfter)
+                {
+                    output.Add("a=msid:" + ssrcMsid);
+                    insertedMsid = true;
+                }
+            }
+            if (needMsidInsert && !insertedMsid)
+                output.Add("a=msid:" + ssrcMsid);
+        }
+
+        string joined = string.Join("\r\n", output);
+        return trailingNewline ? joined + "\r\n" : joined;
     }
 
     public void AllowVoice(bool accepted) { lock (_voiceGate) _voiceAccepted = accepted; }
