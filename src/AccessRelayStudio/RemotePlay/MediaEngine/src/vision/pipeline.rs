@@ -231,6 +231,7 @@ fn prediction(reply: &Reply, completed: i64, sequence: i64) -> Option<scheduler:
         capture: reply.capture,
         completed,
         backup: if f & BACKUP != 0 { e.backup } else { 0 },
+        context_load: e.context_load,
         release_ms: if f & FORECAST != 0 { e.time_ms } else { 0. },
         confidence: e.confidence,
         uncertainty_ms: e.uncertainty_ms,

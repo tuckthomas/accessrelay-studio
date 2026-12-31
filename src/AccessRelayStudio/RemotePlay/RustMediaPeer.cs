@@ -676,7 +676,7 @@ internal sealed class RustMediaPeer : IXboxMediaPeer, IRustDecodedVideoTrack
         }
     }
 
-    internal ulong OpenEngine(EngineOptions options)
+    internal ulong OpenEngine(EngineOptions options, VisionStrokeVariation? variation)
     {
         lock (_gate)
         {
@@ -687,7 +687,7 @@ internal sealed class RustMediaPeer : IXboxMediaPeer, IRustDecodedVideoTrack
             if (transfer) ReleaseWriter();
             try
             {
-                ulong id = OpenRuntime(_handle, options);
+                ulong id = OpenRuntime(_handle, options, variation);
                 if (transfer) _engine = id;
                 return id;
             }

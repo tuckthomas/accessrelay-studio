@@ -36,7 +36,15 @@ fn replay(
     events: &[ReplayInput],
     out: &mut [ReplayOutput],
 ) -> Result<(), (i32, String)> {
-    let mut arb = Arbiter::new(cfg)
+    replay_with(cfg, super::variation::Motion::fixed(), events, out)
+}
+fn replay_with(
+    cfg: Config,
+    motion: super::variation::Motion,
+    events: &[ReplayInput],
+    out: &mut [ReplayOutput],
+) -> Result<(), (i32, String)> {
+    let mut arb = Arbiter::configured(cfg, motion)
         .ok_or_else(|| (AR_ERR_INVALID_ARG, "invalid replay configuration".into()))?;
     let mut last = 0;
     let mut device = None;
@@ -102,7 +110,7 @@ fn replay(
 /// The three buffers must be initialized, disjoint, aligned and valid for the indicated sizes.
 /// The output slice is owned by the caller and cannot be accessed concurrently.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn ar_controller_replay_v1(
+pub unsafe extern "C" fn ar_controller_replay_v2(
     config: *const Config,
     config_size: usize,
     input: *const ReplayInput,
@@ -110,6 +118,9 @@ pub unsafe extern "C" fn ar_controller_replay_v1(
     output: *mut ReplayOutput,
     output_size: usize,
     count: usize,
+    variation: *const u8,
+    length: usize,
+    seed: u64,
 ) -> i32 {
     ffi_guard(|| {
         if config.is_null()
@@ -126,8 +137,11 @@ pub unsafe extern "C" fn ar_controller_replay_v1(
             return Err((AR_ERR_INVALID_ARG, "invalid replay layout".into()));
         }
         unsafe {
-            replay(
+            let motion = super::variation::Motion::read(&*config, variation, length, seed)
+                .ok_or_else(|| (AR_ERR_INVALID_ARG, "invalid stroke settings".into()))?;
+            replay_with(
                 *config,
+                motion,
                 slice::from_raw_parts(input, count),
                 slice::from_raw_parts_mut(output, count),
             )

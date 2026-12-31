@@ -112,7 +112,8 @@ internal sealed partial class RustEngineSession
                 {
                     var actual = ReplayConfig.From(_settings.Generation, Stopwatch.Frequency, settings, descriptor.Action);
                     var selected = ReplayConfig.From(_settings.Generation, Stopwatch.Frequency, settings, _settings.Action);
-                    if (!actual.Equals(selected) || descriptor.Action.ConfigurationKey != _settings.Action.ConfigurationKey)
+                    if (!actual.Equals(selected) || descriptor.Action.ConfigurationKey != _settings.Action.ConfigurationKey ||
+                        !StrokeBytes(descriptor.Action.Variation).AsSpan().SequenceEqual(StrokeBytes(_settings.Action.Variation)))
                         throw new InvalidDataException("The active controller configuration and predictor differ.");
                 }
                 var options = CaptureOptions.Create(window, pid, settings, (descriptor as IVisionClassifiedPredictor)?.ColorRules);

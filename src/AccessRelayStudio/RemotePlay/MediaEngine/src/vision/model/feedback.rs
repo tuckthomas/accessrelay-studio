@@ -211,6 +211,11 @@ impl Reader {
             processing_ms: a.processing,
             end_ms: r.end_ms,
             curve: r.curve,
+            timing_jitter_ms: r.applied.timing,
+            tempo_jitter_ms: r.applied.tempo,
+            drift: r.applied.drift,
+            load: r.applied.load,
+            outlier: r.applied.outlier as u32,
             ..Default::default()
         };
         q.disposition.put(if reason.is_empty() && !active {

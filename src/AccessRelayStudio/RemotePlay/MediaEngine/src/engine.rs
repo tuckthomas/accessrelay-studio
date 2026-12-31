@@ -83,7 +83,11 @@ fn owner(id: u32) -> Result<Owner, Error> {
     }
 }
 impl Options {
-    fn setup(self, media: Option<&MediaSession>) -> Result<Setup, Error> {
+    fn setup(
+        self,
+        media: Option<&MediaSession>,
+        variation: crate::control::variation::Motion,
+    ) -> Result<Setup, Error> {
         if self.shot.generation > i64::MAX as u64
             || self.flags & !15 != 0
             || self.ping_kind > 3
@@ -149,6 +153,7 @@ impl Options {
             input,
             manual,
             shot: self.shot,
+            variation,
             navigation,
             destination,
             feed: media.map(|s| s.video.measurements.clone()),
@@ -162,16 +167,19 @@ impl Options {
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn ar_engine_open_v1(
+pub unsafe extern "C" fn ar_engine_open_v2(
     media: *mut c_void,
     cfg: *const Options,
     bytes: usize,
     snapshot_bytes: usize,
     event_bytes: usize,
+    variation: *const u8,
+    length: usize,
+    seed: u64,
     out: *mut u64,
 ) -> i32 {
     ffi_guard(|| {
-        if cfg.is_null() || out.is_null() {
+        if cfg.is_null() || !cfg.is_aligned() || out.is_null() || !out.is_aligned() {
             return Err(invalid("open pointer"));
         }
         unsafe {
@@ -190,7 +198,11 @@ pub unsafe extern "C" fn ar_engine_open_v1(
             return Err(state("Another controller session is active"));
         }
         let media = unsafe { media.cast::<MediaSession>().as_ref() };
-        let setup = unsafe { cfg.read() }.setup(media)?;
+        let cfg = unsafe { cfg.read() };
+        let motion =
+            unsafe { crate::control::variation::Motion::read(&cfg.shot, variation, length, seed) }
+                .ok_or_else(|| invalid("stroke settings"))?;
+        let setup = cfg.setup(media, motion)?;
         let control = Runtime::start(setup)
             .ok_or_else(|| state("Invalid settings or an active device owner"))?;
         let id = IDS.fetch_add(1, Relaxed);

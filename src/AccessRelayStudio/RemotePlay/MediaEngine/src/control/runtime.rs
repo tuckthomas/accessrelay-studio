@@ -34,6 +34,7 @@ pub(crate) struct Setup {
     pub input: Configuration,
     pub manual: Settings,
     pub shot: Config,
+    pub variation: super::variation::Motion,
     pub navigation: Option<Navigation>,
     pub destination: Destination,
     pub feed: Option<Feed>,
@@ -202,7 +203,7 @@ impl Control {
     fn new(port: Arc<Port>, cfg: Setup) -> Option<Self> {
         let hz = qpc_frequency();
         let timer = Timer::new(hz)?;
-        let arbiter = Arbiter::new(cfg.shot)?;
+        let arbiter = Arbiter::configured(cfg.shot, cfg.variation)?;
         let app = cfg.input.app.clone();
         let reader = Reader::start(cfg.input, port.wake.clone())?;
         let route = match cfg.destination {
@@ -317,6 +318,7 @@ impl Control {
                 self.saved,
             );
             self.delay = assessment.delay;
+            self.delay.fps = assessment.fps;
             self.delay.can_adapt = assessment.can_adapt;
             self.delay.changing = assessment.changing;
         } else {

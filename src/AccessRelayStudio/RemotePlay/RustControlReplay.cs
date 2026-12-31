@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using System.Text.Json;
 using AccessRelayStudio.Core;
 
 namespace AccessRelayStudio.RemotePlay;
@@ -20,15 +21,14 @@ internal static partial class RustMediaEngineNative
         {
             settings.Validate();
             action.Validate();
-            if (action.Variation is { Enabled: true })
-                throw new InvalidOperationException("Replay requires a fixed stroke template or disabled variation.");
             return new()
             {
                 Generation = checked((ulong)generation), Frequency = frequency, Kind = (uint)action.Kind,
                 Trigger = action.Kind == VisionActionKind.ButtonRelease ? (uint)settings.ShootButton :
                     action.TriggerControlsMask | (uint)(action.TriggerControl ?? 0) | ((uint)action.TriggerPaddle << 18),
                 TriggerFlags = (action.TriggerPaddle != PaddleButtons.None ? 1u : 0) |
-                    (!string.IsNullOrEmpty(action.ControllerActionPluginId) ? 2u : 0) | (action.AllowVirtualTrigger ? 4u : 0),
+                    (!string.IsNullOrEmpty(action.ControllerActionPluginId) ? 2u : 0) | (action.AllowVirtualTrigger ? 4u : 0) |
+                    (action.Variation?.Enabled == true ? 8u : 0u) | (!string.IsNullOrEmpty(action.ConfigurationKey) ? 16u : 0u),
                 Curve = (uint)action.Curve, Tap = action.ContinueAfterTriggerRelease ? 1u : 0u,
                 Threshold = action.AxisThreshold, Direction = action.TriggerDirection is { } d ? 1 + (uint)d : 0,
                 Confidence = settings.MinimumConfidence, UncertaintyMs = settings.MaximumUncertaintyMs,
@@ -46,12 +46,13 @@ internal static partial class RustMediaEngineNative
     {
         public ulong Generation, Token, Sequence;
         public long Capture, Completed, Backup;
-        public double ReleaseMs, Confidence, UncertaintyMs, DurationMs;
+        public double ContextLoad, ReleaseMs, Confidence, UncertaintyMs, DurationMs;
         public uint Flags, Reserved;
         internal static Prediction From(VisionPrediction p) => new()
         {
             Generation = checked((ulong)p.SessionGeneration), Token = checked((ulong)p.ShotToken),
             Sequence = checked((ulong)p.FrameSequence), Capture = p.CaptureTimestamp, Completed = p.CompletedTimestamp,
+            ContextLoad = double.IsFinite(p.ContextLoad) ? Math.Clamp(p.ContextLoad, 0, 1) : 0,
             Backup = p.BackupAnchorTimestamp ?? 0, ReleaseMs = p.TimeToReleaseMs, Confidence = p.Confidence,
             UncertaintyMs = p.UncertaintyMs, DurationMs = p.StrokeDurationMs ?? 0,
             Flags = (p.PlayerTracked ? 1u : 0) | (p.WithdrawPendingForecast ? 2u : 0) |
@@ -90,17 +91,27 @@ internal static partial class RustMediaEngineNative
     }
 
     [LibraryImport(Library)]
-    private static partial int ar_controller_replay_v1(in ReplayConfig config, nuint configSize,
-        in ReplayInput input, nuint inputSize, ref ReplayOutput output, nuint outputSize, nuint count);
+    private static partial int ar_controller_replay_v2(in ReplayConfig config, nuint configSize,
+        in ReplayInput input, nuint inputSize, ref ReplayOutput output, nuint outputSize, nuint count,
+        in byte variation, nuint length, ulong seed);
 
-    internal static ReplayOutput[] Replay(ReplayConfig config, ReplayInput[] events)
+    internal static byte[] StrokeBytes(VisionStrokeVariation? variation)
+    {
+        if (variation is not { Enabled: true }) return [];
+        variation.Validate();
+        return JsonSerializer.SerializeToUtf8Bytes(variation);
+    }
+
+    internal static ReplayOutput[] Replay(ReplayConfig config, ReplayInput[] events,
+        VisionStrokeVariation? variation = null, ulong seed = 1)
     {
         if (events.Length is 0 or > 1_000_000) throw new ArgumentOutOfRangeException(nameof(events));
         _ = CheckAbi();
         var rows = new ReplayOutput[events.Length];
-        ThrowIfFailed(ar_controller_replay_v1(in config, (nuint)Marshal.SizeOf<ReplayConfig>(),
+        var bytes = StrokeBytes(variation);
+        ThrowIfFailed(ar_controller_replay_v2(in config, (nuint)Marshal.SizeOf<ReplayConfig>(),
             in events[0], (nuint)Marshal.SizeOf<ReplayInput>(), ref rows[0], (nuint)Marshal.SizeOf<ReplayOutput>(),
-            (nuint)events.Length), nameof(ar_controller_replay_v1));
+            (nuint)events.Length, in MemoryMarshal.GetArrayDataReference(bytes), (nuint)bytes.Length, seed), nameof(ar_controller_replay_v2));
         return rows;
     }
 }

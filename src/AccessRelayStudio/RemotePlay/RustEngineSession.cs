@@ -136,8 +136,8 @@ internal static partial class RustMediaEngineNative
     }
 
     [LibraryImport(Library)]
-    private static partial int ar_engine_open_v1(nint media, in EngineOptions config, nuint configSize,
-        nuint snapshotSize, nuint eventSize, out ulong id);
+    private static partial int ar_engine_open_v2(nint media, in EngineOptions config, nuint configSize,
+        nuint snapshotSize, nuint eventSize, in byte variation, nuint length, ulong seed, out ulong id);
     [LibraryImport(Library)]
     internal static partial int ar_engine_command_v1(ulong id, ulong generation, ulong epoch, uint op, ulong value);
     [LibraryImport(Library)]
@@ -146,10 +146,13 @@ internal static partial class RustMediaEngineNative
     [LibraryImport(Library)] internal static partial int ar_engine_stop_v1(ulong id);
     [LibraryImport(Library)] internal static partial int ar_engine_close_v1(ulong id);
 
-    internal static unsafe ulong OpenRuntime(nint media, EngineOptions options)
+    internal static unsafe ulong OpenRuntime(nint media, EngineOptions options, VisionStrokeVariation? variation)
     {
-        ThrowIfFailed(ar_engine_open_v1(media, in options, (nuint)sizeof(EngineOptions),
-            (nuint)sizeof(EngineSnapshot), (nuint)sizeof(EngineEvent), out ulong id), nameof(ar_engine_open_v1));
+        byte[] bytes = StrokeBytes(variation);
+        ulong seed = BitConverter.ToUInt64(System.Security.Cryptography.RandomNumberGenerator.GetBytes(sizeof(ulong)));
+        ThrowIfFailed(ar_engine_open_v2(media, in options, (nuint)sizeof(EngineOptions),
+            (nuint)sizeof(EngineSnapshot), (nuint)sizeof(EngineEvent), in MemoryMarshal.GetArrayDataReference(bytes),
+            (nuint)bytes.Length, seed, out ulong id), nameof(ar_engine_open_v2));
         return id;
     }
 }
@@ -223,7 +226,7 @@ internal sealed partial class RustEngineSession : IAsyncDisposable
                 }
                 cancellation.ThrowIfCancellationRequested();
                 if (exclusive) options.Flags |= 4u;
-                return peer is null ? OpenRuntime(0, options) : peer.OpenEngine(options);
+                return peer is null ? OpenRuntime(0, options, settings.Action.Variation) : peer.OpenEngine(options, settings.Action.Variation);
             }, cancellation).ConfigureAwait(false);
             cancellation.ThrowIfCancellationRequested();
             var session = new RustEngineSession(id, settings, peer, isolation, usb);

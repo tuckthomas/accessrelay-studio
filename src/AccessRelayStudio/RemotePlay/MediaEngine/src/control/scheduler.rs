@@ -1,4 +1,5 @@
 //! Deterministic arbiter. A deadline is another input to the poll owner, never another writer.
+use super::variation::{Applied, Motion};
 use super::{CONTROLS, Pad, elapsed_ms, input::Sample, ms_ticks};
 
 #[repr(C)]
@@ -13,7 +14,8 @@ pub struct Config {
     pub tap: u32,
     pub threshold: i32,
     pub direction: u32,
-    /// 1 = require every selected paddle, 2 = virtual source only, 4 = allow virtual input.
+    /// 1 = require every selected paddle, 2 = virtual source only, 4 = allow virtual input,
+    /// 8 = sampled variation, 16 = keyed timing settings.
     pub trigger_flags: u32,
     pub confidence: f64,
     pub uncertainty_ms: f64,
@@ -65,7 +67,7 @@ impl Config {
             && self.curve <= 4
             && self.tap <= 1
             && self.direction <= 8
-            && self.trigger_flags & !7 == 0
+            && self.trigger_flags & !31 == 0
             && (self.trigger_flags & 1 == 0
                 || self.trigger != 0 && self.trigger & !super::PADDLES == 0)
             && self.trigger & !CONTROLS == 0
@@ -80,7 +82,9 @@ impl Config {
             && (1.0..=10000.0).contains(&self.max_attempt_ms)
             && (0.0..=1000.0).contains(&self.video_ms)
             && (0.0..=1000.0).contains(&self.input_ms)
-            && (-1000.0..=1000.0).contains(&self.correction_ms)
+            && self.correction_ms.is_finite()
+            && self.correction_ms.abs() * self.frequency as f64 / 1000. < i64::MAX as f64
+            && (self.trigger_flags & 16 != 0 || (-1000.0..=1000.0).contains(&self.correction_ms))
             && (-200.0..=200.0).contains(&self.tempo_ms)
             && (0.0..=500.0).contains(&self.hold_ms)
             && (8.0..=500.0).contains(&self.duration_ms)
@@ -197,6 +201,7 @@ pub struct Prediction {
     pub capture: i64,
     pub completed: i64,
     pub backup: i64,
+    pub context_load: f64,
     pub release_ms: f64,
     pub confidence: f64,
     pub uncertainty_ms: f64,
@@ -207,6 +212,7 @@ pub struct Prediction {
 
 #[derive(Default, Debug, Clone, Copy)]
 pub struct Delay {
+    pub fps: f64,
     pub recovery_ms: f64,
     pub adjustment_ms: f64,
     pub extra_uncertainty_ms: f64,
@@ -240,6 +246,7 @@ pub struct Receipt {
     pub curve: u32,
     pub gap: bool,
     pub assigned: bool,
+    pub applied: Applied,
     pub can_adapt: bool,
     pub changing: bool,
 }
@@ -266,6 +273,9 @@ struct Attempt {
     anchor: i64,
     next: Option<i64>,
     duration: f64,
+    base_duration: f64,
+    anchor_time: f64,
+    applied: Applied,
     backup: bool,
     in_motion: bool,
     gap: bool,
@@ -298,7 +308,9 @@ pub struct Arbiter {
     attempt: Option<Attempt>,
     stick: Option<i16>,
     transition: Option<i64>,
-    returning: Option<(i64, i16)>,
+    returning: Option<(i64, i16, i16)>,
+    stick_x: i16,
+    motion: Motion,
     anchor_time: f64,
     pub receipt: Option<Receipt>,
     last_completed: Option<Receipt>,
@@ -311,7 +323,10 @@ pub struct Arbiter {
 
 impl Arbiter {
     pub fn new(cfg: Config) -> Option<Self> {
-        if !cfg.valid() {
+        Self::configured(cfg, Motion::fixed())
+    }
+    pub(crate) fn configured(cfg: Config, motion: Motion) -> Option<Self> {
+        if !cfg.valid() || (cfg.trigger_flags & 8 != 0) != motion.enabled() {
             return None;
         }
         Some(Self {
@@ -332,6 +347,8 @@ impl Arbiter {
             stick: None,
             transition: None,
             returning: None,
+            stick_x: 0,
+            motion,
             anchor_time: inverse(cfg.curve, cfg.anchor),
             receipt: None,
             last_completed: None,
@@ -373,7 +390,7 @@ impl Arbiter {
     pub fn lead(&self) -> f64 {
         let video = self.attempt.map_or(self.cfg.video_ms, |a| a.delay);
         let stroke = if self.cfg.kind == 1 {
-            self.anchor_time
+            self.attempt.map_or(self.anchor_time, |a| a.anchor_time)
                 * self.attempt.map_or(
                     (self.cfg.duration_ms + self.cfg.tempo_ms).clamp(8., 500.),
                     |a| a.duration,
@@ -466,8 +483,9 @@ impl Arbiter {
             recovery_ms: a.recovery,
             adjustment_ms: a.adjustment,
             curve: self.cfg.curve,
-            end_ms: self.cfg.end_ms,
-            assigned: self.cfg.assigned(),
+            end_ms: a.applied.end_ms,
+            applied: a.applied,
+            assigned: self.cfg.kind == 1 && (self.cfg.trigger != 0 || self.cfg.direction != 0),
             gap: a.gap,
             backup: a.backup,
             can_adapt: a.can_adapt,
@@ -492,6 +510,7 @@ impl Arbiter {
         self.blocked_button = 0;
         self.blocked_axis = false;
         self.stick = None;
+        self.stick_x = 0;
         self.pressed = None;
         self.transition = None;
         self.returning = None;
@@ -506,6 +525,7 @@ impl Arbiter {
             self.holding_cancelled =
                 keep_down && self.cfg.assigned() && self.held && !a.in_motion && self.cfg.tap == 0;
             self.stick = self.holding_cancelled.then_some(i16::MIN);
+            self.stick_x = 0;
             self.needs_release = self.cfg.tap == 0 || self.held;
             if self.cfg.tap != 0 && self.held && self.cfg.kind == 0 {
                 self.blocked_button |= self.cfg.trigger as u16;
@@ -526,7 +546,7 @@ impl Arbiter {
         }
         p.buttons &= !self.blocked_button;
         if let Some(y) = self.stick {
-            p.rx = 0;
+            p.rx = self.stick_x;
             p.ry = y;
         } else if self.blocked_axis {
             p.rx = 0;
@@ -588,19 +608,23 @@ impl Arbiter {
         }
         if rising && self.attempt.is_none() {
             self.pressed = Some(raw.at);
+            self.motion.begin(self.cfg);
+            self.stick_x = 0;
         }
         self.held = held;
         if !held && !(self.cfg.tap != 0 && (rising || self.attempt.is_some())) {
             let from = self.stick;
+            let from_x = self.stick_x;
             self.cancel(false);
             self.holding_cancelled = false;
             if self.returning.is_none() {
                 self.stick = None;
                 self.transition = None;
-                if self.cfg.curve != 0
+                if (self.cfg.curve != 0 || self.motion.enabled())
                     && let Some(y) = from
                     && y != 0
                 {
+                    self.stick_x = from_x;
                     self.begin_return(now, y);
                 }
             }
@@ -635,7 +659,7 @@ impl Arbiter {
                 self.returning = None;
                 self.stick = Some(i16::MIN);
                 self.transition = None;
-                if self.cfg.curve != 0 {
+                if self.cfg.curve != 0 || self.motion.enabled() {
                     self.transition = Some(now);
                 }
             }
@@ -645,6 +669,9 @@ impl Arbiter {
                     token: self.next_id,
                     pressed,
                     duration: (self.cfg.duration_ms + self.cfg.tempo_ms).clamp(8.0, 500.0),
+                    base_duration: self.cfg.duration_ms,
+                    anchor_time: self.anchor_time,
+                    applied: self.motion.applied,
                     delay: (self.cfg.video_ms - delay.recovery_ms + delay.adjustment_ms).max(0.0),
                     adjustment: delay.adjustment_ms,
                     recovery: delay.recovery_ms,
@@ -698,7 +725,7 @@ impl Arbiter {
         {
             return;
         }
-        let start = backup.saturating_sub(self.ticks(self.anchor_time * a.duration));
+        let start = backup.saturating_sub(self.ticks(a.anchor_time * a.duration));
         if start < a.pressed || self.ms(now, start) > self.cfg.max_late_ms {
             return;
         }
@@ -734,6 +761,7 @@ impl Arbiter {
             || p.generation != self.cfg.generation
             || a.frame.is_some_and(|seq| p.sequence <= seq)
             || p.flags & !31 != 0
+            || !(0.0..=1.0).contains(&p.context_load)
             || p.reserved != 0
         {
             return false;
@@ -810,12 +838,15 @@ impl Arbiter {
             a.anchor = p.backup;
         } else {
             if (8.0..=500.0).contains(&p.duration_ms) {
-                a.duration = (p.duration_ms + self.cfg.tempo_ms).clamp(8.0, 500.0);
+                a.base_duration = p.duration_ms;
+                a.duration =
+                    (p.duration_ms + self.cfg.tempo_ms + a.applied.tempo).clamp(8.0, 500.0);
             }
             a.target = p.capture.saturating_add(self.ticks(p.release_ms));
-            let wait = p.release_ms - age - a.delay - self.cfg.input_ms + self.cfg.correction_ms;
+            let mut wait =
+                p.release_ms - age - a.delay - self.cfg.input_ms + self.cfg.correction_ms;
             if self.cfg.kind == 1
-                && (wait <= 0.0 || wait < self.anchor_time * a.duration - self.cfg.max_late_ms)
+                && (wait <= 0.0 || wait < a.anchor_time * a.duration - self.cfg.max_late_ms)
             {
                 return false;
             }
@@ -823,6 +854,21 @@ impl Arbiter {
                 self.missed += 1;
                 self.cancel(true);
                 return false;
+            }
+            a.applied = self.motion.sample(
+                self.cfg,
+                p.context_load.max(delay.extra_uncertainty_ms / 10.),
+                delay.fps,
+            );
+            a.anchor_time = a.applied.anchor;
+            a.duration = (a.base_duration + self.cfg.tempo_ms + a.applied.tempo).clamp(8., 500.);
+            if self.motion.enabled() {
+                let min = if self.cfg.kind == 1 {
+                    (a.anchor_time * a.duration - self.cfg.max_late_ms + 1.).max(0.5)
+                } else {
+                    0.
+                };
+                wait = (wait + a.applied.timing).max(min);
             }
             let Some(anchor) = now.checked_add(self.ticks(wait)) else {
                 return false;
@@ -833,7 +879,7 @@ impl Arbiter {
         if self.cfg.kind == 1 {
             a.start = a
                 .anchor
-                .saturating_sub(self.ticks(self.anchor_time * a.duration));
+                .saturating_sub(self.ticks(a.anchor_time * a.duration));
             if a.anchor <= now
                 || backup && a.start < a.pressed
                 || self.ms(now, a.start) > self.cfg.max_late_ms
@@ -856,7 +902,7 @@ impl Arbiter {
     }
 
     fn begin_return(&mut self, now: i64, from: i16) {
-        self.returning = Some((now, from));
+        self.returning = Some((now, self.stick_x, from));
         self.stick = Some(from);
         self.transition = Some(now.saturating_add(ms_ticks(2.0, self.cfg.frequency)));
     }
@@ -864,8 +910,8 @@ impl Arbiter {
         if self.transition.is_none_or(|due| now < due) {
             return false;
         }
-        let (start, duration) = if let Some((start, from)) = self.returning {
-            let u = (self.ms(now, start) / 24.0).clamp(0.0, 1.0);
+        let (start, duration) = if let Some((start, x, from)) = self.returning {
+            let u = (self.ms(now, start) / self.motion.decay).clamp(0.0, 1.0);
             if u >= 1.0 {
                 self.returning = None;
                 self.transition = None;
@@ -875,15 +921,18 @@ impl Arbiter {
             let end = 7.0 * (-6.0_f64).exp();
             let decay = ((1.0 + 6.0 * u) * (-6.0 * u).exp() - end) / (1.0 - end);
             self.stick = Some((f64::from(from) * decay).round_ties_even() as i16);
-            (start, 24.0)
+            self.stick_x = self.motion.returning(self.cfg.frequency, now, x, u, decay);
+            (start, self.motion.decay)
         } else if let Some(start) = self.pressed {
-            let u = self.ms(now, start) / 20.0;
-            self.stick = Some((-32768.0 * curve(self.cfg.curve, u)).round_ties_even() as i16);
+            let u = self.ms(now, start) / self.motion.ramp;
+            let (x, y) = self.motion.down(self.cfg, now, u);
+            self.stick_x = x;
+            self.stick = Some(y);
             if u >= 1.0 {
                 self.transition = None;
                 return true;
             }
-            (start, 20.0)
+            (start, self.motion.ramp)
         } else {
             self.transition = None;
             return false;
@@ -929,7 +978,7 @@ impl Arbiter {
                 self.blocked_axis = self.needs_release
                     || self.composed.rx.unsigned_abs() >= 4000
                     || self.composed.ry.unsigned_abs() >= 4000;
-                if self.cfg.curve != 0 {
+                if self.cfg.curve != 0 || self.motion.enabled() {
                     self.begin_return(now, i16::MAX);
                 } else {
                     self.stick = None;
@@ -941,7 +990,8 @@ impl Arbiter {
         }
         a.in_motion = true;
         self.transition = None;
-        let phase = curve(self.cfg.curve, elapsed / a.duration);
+        let (x, phase) = self.motion.stick(self.cfg, now, elapsed / a.duration);
+        self.stick_x = x;
         let target = (65535.0 * self.cfg.anchor).ceil() as i32;
         let units = (phase * 65535.0).round_ties_even() as i32;
         let units = if now < a.anchor {
@@ -953,7 +1003,7 @@ impl Arbiter {
         if phase >= 1.0 {
             a.endpoint = Some(now);
             a.next =
-                Some(now.saturating_add(ms_ticks(self.cfg.end_ms.max(2.0), self.cfg.frequency)));
+                Some(now.saturating_add(ms_ticks(a.applied.end_ms.max(2.0), self.cfg.frequency)));
         } else {
             let next = a.start.saturating_add(ms_ticks(
                 (elapsed + 2.0).min(a.duration),
