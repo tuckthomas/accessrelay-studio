@@ -61,3 +61,25 @@ Studio owns reusable input, processing, output and profile services. Marketplace
 - [ ] Phase 9 — Evaluate surface EMG, tongue controls, wearable haptic navigation, partial-motion prediction and personalized fusion of gaze, muscle, facial, voice and physical inputs. Compare against each single input and reject ambiguous commands.
 - [ ] Phase 10 — Prototype isolated BCI, silent speech and voluntary attention or neurofeedback interfaces using recorded data before player trials. Record feasibility, calibration burden, false activations and reasons to defer.
 - [ ] For every phase, test representative players and devices, document comfort, task completion, false actions, latency and recovery. Require explicit consent for sensitive data, local processing by default and deletion controls. Verify loss of any provider leaves emergency controls available.
+
+## Integration checks from the source review
+
+Baseline [Studio 35a1fa5](https://github.com/tuckthomas/accessrelay-studio/tree/35a1fa52545bea51d74388bc64de1572bd635cf9). Complete these alongside the indicated phases.
+
+### Phases 2–3 · Ownership, persistence and recovery
+
+- [ ] Map provider types to the [current extension contracts](../../../docs/extensions/installed-game-plugins.md). Identify missing interfaces for adaptive inputs, sensors and output devices before Marketplace packaging. Keep UI API 1 distinct from runtime contracts and test a neutral fixture without game-specific imports.
+- [ ] Define which preferences belong to the person, attached device, controller profile, game or session. Reconcile [ProfileStore](../../../src/AccessRelayStudio/Core/ProfileStore.cs), device-bound gameplay switches, editor-local scan settings and per-profile voice commands. Test profile duplication, export, import on another PC, deletion and restoration without silently enabling devices or exporting biometric samples.
+- [ ] Specify a precedence matrix for physical controls, Co-pilot ownership, gameplay switches, adaptive devices, sticky buttons, smoothing, scripts, voice pulses and vision output. Preserve physical tie-breaking and held buttons. Test opposing axes, simultaneous release, topology changes and neutral rearming against the [controller pipeline](../../../docs/controller/controller-accessibility.md).
+- [ ] Define which raw, merged and assisted inputs appear in recordings and playback. Avoid recording a generated action twice or replaying assistance as fresh sensor input. Cancel interrupted takes and exclude unapproved caregiver or sensor data.
+- [ ] Exercise PC virtual output to Remote Play handoff, streaming loss, reconnect, suspend, resume and unexpected provider exit. Prevent held commands from reaching the wrong destination. Give users an accessible stop independent of the failed input and require deliberate resumption.
+- [ ] Extend [AccessibilityFeedback.cs](../../../src/AccessRelayStudio/Core/AccessibilityFeedback.cs) with bounded per-output scheduling. Preserve generation and connection invalidation, deduplication, played/dropped counters and the existing controller rumble ceiling. Test interference with game rumble, single-motor devices, unavailable motors, cue replacement and actual motor stop.
+
+### Phases 4–8 · Capture, audio and communication
+
+- [ ] Separate player-facing camera coordinates and permission from game capture. Reuse [pose selection and recovery](../../../docs/vision/pose-models.md) where appropriate. Benchmark simultaneous camera and game inference, camera mirroring, device changes, CPU fallback and loss of optional models.
+- [ ] Reproject OCR, gaze, HUD and directional cues after crop, aspect ratio, resolution, DPI or monitor changes. Keep external overlays out of inference and recordings by default. Verify protected or unavailable frames suppress stale guidance.
+- [ ] Test both Xbox media engines and PC playback independently. Document the pre-mute Xbox tap, default device changes and mixed desktop audio. Prevent synthesized chat, narration, feedback tones and translated captions from recursively triggering voice commands or captions. Retain recognition of deliberate clicks and hums.
+- [ ] Define cue routing for private headphones, outgoing chat and local speakers. Offer a mono-compatible direction alternative, independent channel checks and prompt cancellation of queued AAC speech. Test a missing microphone, unavailable chat route and output device replacement.
+- [ ] Separate temporary transcripts, saved voiceprints, voice banks and cognitive session history. Specify opt-in retention, clear and delete semantics, offline behavior and excluded exports. Verify model or language changes reset speaker attribution without losing unrelated settings.
+- [ ] Establish per-device acceptance budgets from unassisted baselines. Record sensor-to-action and observation-to-perceived-cue delay separately, including physical audio and vibration tests. Confirm optional assistance can shed load without degrading primary input.
