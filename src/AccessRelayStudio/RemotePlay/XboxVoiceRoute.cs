@@ -8,7 +8,11 @@ internal sealed class XboxVoiceRoute(Func<XboxRemoteConnection?> connection)
     internal XboxVoiceState State => connection()?.VoiceState ?? XboxVoiceState.NoPlayer;
 
     /// <summary>Lets a session that refused the voice earlier try again.</summary>
-    internal void Begin() => connection()?.RetryVoice();
+    internal void Begin()
+    {
+        // Experimental requests chat from a native lease, including controller-triggered clips.
+        if (!RustEngineAudio.Enabled) connection()?.RetryVoice();
+    }
 
     // Called on an audio thread.
     internal void Send(ReadOnlySpan<float> samples, int leadMilliseconds) => connection()?.SendVoice(samples, leadMilliseconds);

@@ -174,14 +174,41 @@ internal sealed class RustMediaPeer : IXboxMediaPeer, IRustDecodedVideoTrack
         {
             StructSize = (uint)Marshal.SizeOf<SessionCallbacks>(),
             OnChannelMessage = Marshal.GetFunctionPointerForDelegate(_onChannelMessage),
-            OnCompressedVideo = Marshal.GetFunctionPointerForDelegate(_onCompressedVideo),
+            OnCompressedVideo = StudioRuntime.Experimental ? 0 : Marshal.GetFunctionPointerForDelegate(_onCompressedVideo),
             OnTrace = Marshal.GetFunctionPointerForDelegate(_onTrace)
         };
         ThrowIfFailed(ar_media_session_create(in cfg, in cbs, out _handle), "ar_media_session_create");
-        CaptionAudioSession.XboxChanged += UpdateCaptionTap;
-        if (CaptionAudioSession.WantsXbox) UpdateCaptionTap();
+        if (!RustEngineAudio.Enabled)
+        {
+            CaptionAudioSession.XboxChanged += UpdateCaptionTap;
+            if (CaptionAudioSession.WantsXbox) UpdateCaptionTap();
+        }
         if (compose && ar_media_session_get_swapchain(_handle, out nint sc) == Ok)
             _swapChain = sc;
+    }
+
+    private bool _audioAttached;
+
+    internal unsafe MediaAudioStatus AudioRoute(uint mode = 0)
+    {
+        lock (_gate)
+        {
+            if (_disposed || _handle == 0 || (mode != 1 && !_audioAttached)) return default;
+            try
+            {
+                int result = ar_audio_route_v1(_handle, _generation, mode, out var status, (nuint)sizeof(MediaAudioStatus));
+                if (mode == 1) _audioAttached = result == Ok;
+                if (mode == 2) _audioAttached = false;
+                if (result == Ok) return status;
+                if (mode == 1) _trace?.Invoke("The Xbox voice route could not be attached to the media session.");
+            }
+            catch (EntryPointNotFoundException)
+            {
+                _audioAttached = false;
+                _trace?.Invoke("The installed media engine does not support Experimental voice routing.");
+            }
+            return default;
+        }
     }
 
     private unsafe void UpdateCaptionTap()
@@ -280,7 +307,33 @@ internal sealed class RustMediaPeer : IXboxMediaPeer, IRustDecodedVideoTrack
     }
 
     public bool IsConnected => ReadNativeTelemetry().PeerState == 2;
-    public bool HasControllerOutput { get { lock (_gate) return _output is not null && WriterReady; } }
+    public bool HasControllerOutput
+    {
+        get
+        {
+            lock (_gate) return _engine == 0 ? _output is not null && WriterReady :
+                !_disposed && EngineView(out var s) && s.Live && s.RouteReady;
+        }
+    }
+
+    private bool EngineView(out EngineSnapshot snapshot)
+    {
+        EngineEvent unused = default;
+        return ar_engine_read_v1(_engine, out snapshot, 0, ref unused, 0, out _) == Ok && !snapshot.Failed;
+    }
+
+    internal bool AvailableToEngine { get { lock (_gate) return !_disposed && _authorized && _handle != 0; } }
+
+    internal void ReserveEngine(ulong engine)
+    {
+        lock (_gate)
+        {
+            if (!AvailableToEngine || _engine != 0 || _output is not null || _guideDown || engine == 0)
+                throw new InvalidOperationException("The controller channel is unavailable.");
+            ReleaseWriter();
+            _engine = engine;
+        }
+    }
     public bool IsOpen => (ReadNativeTelemetry().ChannelOpenMask & ChannelInput) != 0;
 
     public (int Width, int Height) CompositionSize(bool waitForFrame = false) =>
@@ -662,6 +715,9 @@ internal sealed class RustMediaPeer : IXboxMediaPeer, IRustDecodedVideoTrack
     {
         lock (_gate)
         {
+            if (_engine != 0)
+                return !_disposed && EngineView(out var snapshot) && snapshot.Live && snapshot.RouteReady &&
+                    ar_engine_command_v1(_engine, snapshot.Generation, snapshot.Epoch, (uint)EngineCommand.Guide, 0) == Ok;
             if (_disposed || _guideDown || !_authorized || !AcquireWriter()) return false;
             _guideDown = true;
             if (!WritePad(new ControllerState { Buttons = 0x0400 }, 0)) { _guideDown = false; return false; }
@@ -756,7 +812,7 @@ internal sealed class RustMediaPeer : IXboxMediaPeer, IRustDecodedVideoTrack
     {
         lock (_gate)
         {
-            if (_disposed || _handle == 0 || samples.IsEmpty) return false;
+            if (_disposed || _handle == 0 || samples.IsEmpty || RustEngineAudio.Enabled) return false;
             bool sent = ar_media_session_send_voice_pcm(_handle, in MemoryMarshal.GetReference(samples), (nuint)samples.Length, leadMilliseconds) == Ok;
             if (sent) CaptionAudioSession.OfferOutbound(samples);
             return sent;
@@ -765,6 +821,11 @@ internal sealed class RustMediaPeer : IXboxMediaPeer, IRustDecodedVideoTrack
 
     private void ChangeRecorder(IStreamRecorder recorder, bool diagnostics, bool attach)
     {
+        if (StudioRuntime.Experimental)
+        {
+            if (attach) throw new InvalidOperationException("Use the native recording session in Experimental.");
+            return;
+        }
         lock (_gate)
         {
             if (_disposed || _handle == 0) return;
@@ -842,7 +903,7 @@ internal sealed class RustMediaPeer : IXboxMediaPeer, IRustDecodedVideoTrack
             handle = _handle; _handle = 0;
             swapChain = _swapChain; _swapChain = 0;
         }
-        CaptionAudioSession.XboxChanged -= UpdateCaptionTap;
+        if (!RustEngineAudio.Enabled) CaptionAudioSession.XboxChanged -= UpdateCaptionTap;
         if (handle != 0)
         {
             _ = ar_media_session_stop(handle);

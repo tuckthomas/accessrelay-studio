@@ -84,6 +84,17 @@ impl Samples {
         }
     }
 
+    fn clear(&mut self) {
+        self.stats.dropped_samples += self.queue.len();
+        self.queue.clear();
+        self.primed = false;
+        self.capture_end = None;
+        self.discarded_audio = false;
+        self.last_output = 0;
+        self.fade_from = 0;
+        self.fade_remaining = 0;
+    }
+
     fn write(&mut self, bytes: &[u8]) {
         let excess = (self.queue.len() + bytes.len() / 4).saturating_sub(self.capacity);
         let drop_queued = excess.min(self.queue.len());
@@ -188,6 +199,37 @@ impl Uac2Streams for Microphone {
     }
 }
 
+// Stable sends raw 5 ms packets. Experimental negotiates a tagged 10 ms
+// record so a mute or profile change can invalidate already-buffered USB PCM.
+fn read_input(mut input: impl Read, framed: bool, samples: &Mutex<Samples>) -> io::Result<()> {
+    let mut block = [0; PCM_BLOCK_BYTES * 2];
+    loop {
+        let count = if framed {
+            let mut kind = [0];
+            match input.read_exact(&mut kind) {
+                Ok(()) => {}
+                Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => return Ok(()),
+                Err(e) => return Err(e),
+            }
+            match kind[0] {
+                0 => {
+                    samples.lock().unwrap().clear();
+                    continue;
+                }
+                1 => block.len(),
+                _ => return Err(io::Error::new(io::ErrorKind::InvalidData, "Unknown audio record")),
+            }
+        } else {
+            PCM_BLOCK_BYTES
+        };
+        match input.read_exact(&mut block[..count]) {
+            Ok(()) => samples.lock().unwrap().write(&block[..count]),
+            Err(e) if !framed && e.kind() == io::ErrorKind::UnexpectedEof => return Ok(()),
+            Err(e) => return Err(e),
+        }
+    }
+}
+
 fn run() -> Result<(), String> {
     let (vendor_id, product_id) = microphone_usb_id()?;
     let executable = usbip_path()?;
@@ -217,19 +259,14 @@ fn run() -> Result<(), String> {
     server.add(BUS_ID, Arc::new(device));
     let _attachment = Attachment::new(executable, server.port(), "AccessRelay microphone")?;
     let mut stdout = io::stdout().lock();
-    writeln!(stdout, "READY")
+    let framed = matches!(std::env::var("ACCESSRELAY_MIC_PROTOCOL").as_deref(), Ok("2"));
+    let ready = if framed { "READY V2" } else { "READY" };
+    writeln!(stdout, "{ready}")
         .and_then(|_| stdout.flush())
         .map_err(|error| error.to_string())?;
 
-    let mut input = io::stdin().lock();
-    let mut buffer = [0; PCM_BLOCK_BYTES];
-    let result = loop {
-        match input.read_exact(&mut buffer) {
-            Ok(()) => microphone.0.lock().unwrap().write(&buffer),
-            Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => break Ok(()),
-            Err(error) => break Err(format!("AccessRelay audio input closed: {error}")),
-        }
-    };
+    let result = read_input(io::stdin().lock(), framed, &microphone.0)
+        .map_err(|error| format!("AccessRelay audio input closed: {error}"));
     let stats = microphone.0.lock().unwrap().stats;
     eprintln!(
         "AccessRelay microphone buffer: underruns={}, dropped_samples={}, largest_request_samples={}",
@@ -250,6 +287,25 @@ mod tests {
     use super::*;
 
     const LEVEL: i32 = 0x2000_0000;
+
+    #[test]
+    fn framed_reset_discards_pending_audio_and_fade_without_detaching() {
+        let samples = Mutex::new(Samples::new(1));
+        let mut packet = vec![1u8];
+        packet.extend(0.5f32.to_le_bytes().repeat(PCM_BLOCK_BYTES / 2));
+        read_input(&packet[..], true, &samples).unwrap();
+        let mut output = [0; 120];
+        samples.lock().unwrap().capture(0, &mut output);
+        assert!(output[119] > 0);
+        read_input(&[0u8][..], true, &samples).unwrap();
+        samples.lock().unwrap().capture(120, &mut output);
+        assert_eq!(output, [0; 120]);
+        assert!(samples.lock().unwrap().queue.is_empty());
+        assert!(read_input(&[2u8][..], true, &samples).is_err());
+        assert!(read_input(&[1u8, 0][..], true, &samples).is_err());
+        read_input(&[0u8; PCM_BLOCK_BYTES][..], false, &samples).unwrap();
+        assert_eq!(samples.lock().unwrap().queue.len(), PCM_BLOCK_BYTES / 4);
+    }
 
     #[test]
     fn microphone_usb_identity_requires_an_assigned_or_marked_private_id() {

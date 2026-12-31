@@ -25,7 +25,7 @@ use crate::{
         AR_ERR_QUEUE_FULL, AR_ERR_STATE, AR_ERR_TRANSPORT, ArMediaTelemetry, ArSessionCallbacks,
         ArSessionConfig,
     },
-    audio::AudioEngine,
+    audio::media::Link as AudioLink,
     d3d12::{self, D3D12Presenter, publication::Publication},
     decode::DecodeTier,
     video::{self, Pipeline},
@@ -37,12 +37,8 @@ enum Command {
     AddRemoteIce { lines: String, configured_csv: String },
     SendText { channel_kind: u32, text: String },
     SendController(Vec<u8>),
-    SetVolume { percent: i32, muted: bool },
-    CaptionTap(Option<crate::audio::CaptionCallback>),
-    AllowVoice(bool),
     CreateVoiceOffer(SyncSender<Result<String, (i32, String)>>),
     RequestKeyframe,
-    SendVoice(Vec<f32>),
     Stop,
 }
 
@@ -58,6 +54,7 @@ pub struct MediaSession {
     presenter: Arc<Mutex<Option<D3D12Presenter>>>,
     latest_frame: FrameSlot,
     pub(crate) video: Arc<video::State>,
+    pub(crate) audio: Arc<AudioLink>,
     pub(crate) controller: wire::Sender,
     worker: Option<JoinHandle<()>>,
 }
@@ -115,6 +112,8 @@ impl MediaSession {
         let worker_stopping = Arc::clone(&stopping);
         let worker_telemetry = Arc::clone(&telemetry_arc);
         let generation = cfg.generation;
+        let audio = AudioLink::new(generation, stopping.clone());
+        let worker_audio = audio.clone();
         let present_audio = cfg.present != 0;
         let smooth_audio = cfg.audio_buffer_mode != 0;
         let video = Arc::new(video::State::default());
@@ -141,6 +140,7 @@ impl MediaSession {
                     writer,
                     cbs,
                     generation,
+                    worker_audio,
                     present_audio,
                     smooth_audio,
                 );
@@ -157,6 +157,7 @@ impl MediaSession {
             presenter: presenter_arc,
             latest_frame,
             video,
+            audio,
             controller,
             worker: Some(worker),
         })
@@ -226,15 +227,18 @@ impl MediaSession {
     }
 
     pub fn set_volume(&self, percent: i32, muted: bool) -> Result<(), (i32, String)> {
-        self.enqueue(Command::SetVolume { percent, muted })
+        self.audio.volume(percent, muted);
+        Ok(())
     }
 
     pub fn set_caption_tap(&self, tap: Option<crate::audio::CaptionCallback>) -> Result<(), (i32, String)> {
-        self.enqueue(Command::CaptionTap(tap))
+        self.audio.caption(tap);
+        Ok(())
     }
 
     pub fn allow_voice(&self, accepted: bool) -> Result<(), (i32, String)> {
-        self.enqueue(Command::AllowVoice(accepted))
+        self.audio.allow(accepted);
+        Ok(())
     }
 
     pub fn create_voice_offer(&self) -> Result<String, (i32, String)> {
@@ -257,7 +261,7 @@ impl MediaSession {
     }
 
     pub fn send_voice_pcm(&self, samples: &[f32], _lead_ms: i32) -> Result<(), (i32, String)> {
-        self.enqueue(Command::SendVoice(samples.to_vec()))
+        self.audio.managed(samples)
     }
 
     pub(crate) fn pull_frame(&self, timeout: Duration) -> Option<(Publication, u32)> {
@@ -375,16 +379,16 @@ fn run_loop(
     mut writer: wire::Writer,
     cbs: ArSessionCallbacks,
     generation: u64,
+    audio: Arc<AudioLink>,
     present_audio: bool,
     smooth_audio: bool,
 ) {
-    let mut audio = AudioEngine::new(present_audio, smooth_audio).ok();
+    let _codecs = audio.start(present_audio, smooth_audio);
     let mut buf = [0u8; 2048];
     let mut channel_open_mask = 0u32;
     let mut peer_state = 1u32;
     let mut last_deadline: Option<Instant> = None;
     let mut voice_rtp_time: u32 = 0;
-    let mut voice_accepted = false;
     let mut last_pli = None;
 
     'outer: loop {
@@ -430,20 +434,6 @@ fn run_loop(
                 Command::SendController(bytes) => {
                     let _ = transport.controller(&bytes);
                 }
-                Command::SetVolume { percent, muted } => {
-                    if let Some(a) = audio.as_mut() {
-                        a.set_volume(percent, muted);
-                    }
-                }
-                Command::CaptionTap(tap) => {
-                    if let Some(a) = audio.as_mut() {
-                        a.captions = Default::default();
-                        a.captions.callback = tap;
-                    }
-                }
-                Command::AllowVoice(accepted) => {
-                    voice_accepted = accepted;
-                }
                 Command::CreateVoiceOffer(reply) => {
                     let res = transport
                         .voice_offer()
@@ -452,22 +442,6 @@ fn run_loop(
                 }
                 Command::RequestKeyframe => {
                     let _ = transport.request_keyframe(Instant::now());
-                }
-                Command::SendVoice(samples) => {
-                    if voice_accepted && let Some(a) = audio.as_mut() {
-                        a.push_voice_pcm(&samples);
-                        let now = Instant::now();
-                        let mut sent = false;
-                        for pkt in a.encode_voice_packets() {
-                            if transport.send_audio_opus(&pkt, voice_rtp_time, now) {
-                                voice_rtp_time = voice_rtp_time.wrapping_add(960);
-                                sent = true;
-                            }
-                        }
-                        if sent {
-                            let _ = transport.handle(Input::Timeout(now));
-                        }
-                    }
                 }
                 Command::Stop => break 'outer,
             }
@@ -478,6 +452,14 @@ fn run_loop(
 
         writer.drain(channel_open_mask & AR_CHANNEL_INPUT != 0,
             |packet| matches!(transport.controller(packet), Ok(true)));
+        // Codec work never runs on the transport thread. Controller writes go first.
+        if audio.transmit(|packet| {
+            if !transport.send_audio_opus(packet, voice_rtp_time, now) { return false; }
+            voice_rtp_time = voice_rtp_time.wrapping_add(960);
+            true
+        }) {
+            let _ = transport.handle(Input::Timeout(now));
+        }
         let mut next_deadline: Option<Instant> = None;
         let mut drained_any = false;
         for _ in 0..64 {
@@ -492,7 +474,7 @@ fn run_loop(
                     &socket,
                     &mut transport,
                     &mut video,
-                    &mut audio,
+                    &audio,
                     &cbs,
                     generation,
                     &mut channel_open_mask,
@@ -514,7 +496,7 @@ fn run_loop(
                 &socket,
                 &mut transport,
                 &mut video,
-                &mut audio,
+                &audio,
                 &cbs,
                 generation,
                 &mut channel_open_mask,
@@ -547,13 +529,7 @@ fn run_loop(
             if t.rendered_frames > 0 { t.timing_flags |= 8; }
             video.measure(&t, writer.totals());
             t.video_bytes_rx = transport.metrics.video_bytes_rx;
-            if let Some(a) = audio.as_ref() {
-                t.audio_packets = a.inbound_opus_packets;
-                t.volume_percent = a.volume_percent;
-                t.muted = u8::from(a.muted);
-                t.voice_enabled = u8::from(a.voice_enabled);
-                t.voice_frames_queued = a.queued_voice_total;
-            }
+            audio.telemetry(&mut t);
         }
 
         let wait = next_deadline
@@ -584,7 +560,7 @@ fn drain_transport(
     socket: &UdpSocket,
     transport: &mut Transport,
     video: &mut Pipeline,
-    audio: &mut Option<AudioEngine>,
+    audio: &AudioLink,
     cbs: &ArSessionCallbacks,
     generation: u64,
     channel_open_mask: &mut u32,
@@ -624,9 +600,7 @@ fn drain_transport(
                     }
                 }
                 Event::RtpPacket(p) if *p.header.payload_type == 111 => {
-                    if let Some(a) = audio.as_mut() {
-                        a.decode_opus(&p.payload);
-                    }
+                    audio.receive(&p.payload);
                 }
                 _ => {}
             },

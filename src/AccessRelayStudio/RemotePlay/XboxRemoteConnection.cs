@@ -69,7 +69,8 @@ internal sealed class XboxRemoteConnection : IXboxPlayback
     private int _voiceRequested, _voice = (int)XboxVoiceState.Connecting;
     private XboxIce[] _localIce = [];
     private bool _firstAnswerAcceptsVoice;
-    private long _voiceSamplesQueued, _voiceBlocksRejected;
+    private long _voiceSamplesQueued, _voiceBlocksRejected, _audioPacketsDropped;
+    private RustMediaEngineNative.MediaAudioStatus _audioStatus;
     internal XboxVoiceState VoiceState => Stopping || Peer is null ? XboxVoiceState.NoPlayer : (XboxVoiceState)Volatile.Read(ref _voice);
 
     internal void RetryVoice()
@@ -97,6 +98,22 @@ internal sealed class XboxRemoteConnection : IXboxPlayback
     // Runs on the session worker, which owns every native call on this peer.
     private Task<string>? OfferVoice(IXboxMediaPeer peer, XboxHomeSession session, CancellationToken ct)
     {
+        if (RustEngineAudio.Enabled && peer is RustMediaPeer rust)
+        {
+            // Only the signaling decision and aggregate counters cross this boundary.
+            var audio = rust.AudioRoute();
+            if (audio.Request != 0 && audio.Request != _audioStatus.Request) RetryVoice();
+            if (audio.Request != 0) Volatile.Write(ref _voiceRequested, 1);
+            else if (Volatile.Read(ref _voice) == (int)XboxVoiceState.Connecting) Volatile.Write(ref _voiceRequested, 0);
+            if (audio.Queued >= _audioStatus.Queued && audio.Rejected >= _audioStatus.Rejected)
+            {
+                Interlocked.Add(ref _voiceSamplesQueued, (long)(audio.Queued - _audioStatus.Queued));
+                Interlocked.Add(ref _voiceBlocksRejected, (long)(audio.Rejected - _audioStatus.Rejected));
+            }
+            if (audio.Dropped > _audioStatus.Dropped)
+                Interlocked.Add(ref _audioPacketsDropped, (long)(audio.Dropped - _audioStatus.Dropped));
+            _audioStatus = audio;
+        }
         if (Volatile.Read(ref _voiceRequested) == 0 || Volatile.Read(ref _voice) != (int)XboxVoiceState.Connecting) return null;
         try
         {
@@ -160,6 +177,7 @@ internal sealed class XboxRemoteConnection : IXboxPlayback
     private void RefuseVoice(string reason)
     {
         Trace($"Voice: Xbox chat audio unavailable ({reason}).");
+        if (RustEngineAudio.Enabled && Peer is RustMediaPeer rust) rust.AllowVoice(false);
         Volatile.Write(ref _voice, (int)XboxVoiceState.Refused);
     }
 
@@ -537,6 +555,7 @@ internal sealed class XboxRemoteConnection : IXboxPlayback
         };
         peer.TitleChanged += onTitleChanged;
         Volatile.Write(ref _livePeer, peer);
+        if (RustEngineAudio.Enabled && peer is RustMediaPeer opening) _audioStatus = opening.AudioRoute(1);
         _ready.TrySetResult(peer);
         peer.TakeVideoInterval(); // Exclude session allocation and negotiation from the first playback interval.
         peer.TakeDisplayOverruns();
@@ -601,6 +620,8 @@ internal sealed class XboxRemoteConnection : IXboxPlayback
                     if (Stopwatch.GetElapsedTime(lastReport, sample).TotalSeconds >= 10)
                     {
                         static string Value(double? n) => n?.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture) ?? "unavailable";
+                        long audioDrops = Interlocked.Exchange(ref _audioPacketsDropped, 0);
+                        if (audioDrops != 0) Trace($"Dropped {audioDrops} inbound audio packets this interval.");
                         if (VoiceState == XboxVoiceState.Sending)
                             Trace($"Voice: {Interlocked.Exchange(ref _voiceSamplesQueued, 0) / 48} ms queued, " +
                                 $"{Interlocked.Exchange(ref _voiceBlocksRejected, 0)} blocks rejected this interval.");
@@ -724,6 +745,7 @@ internal sealed class XboxRemoteConnection : IXboxPlayback
         finally
         {
             peer.TitleChanged -= onTitleChanged;
+            if (RustEngineAudio.Enabled && peer is RustMediaPeer closing) closing.AudioRoute(2);
             Volatile.Write(ref _livePeer, null);
             workerStop.Cancel();
             await visionWorker.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);

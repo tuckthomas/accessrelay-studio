@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using AccessRelayStudio.RemotePlay;
 using NAudio.CoreAudioApi;
 using NAudio.Wave;
 
@@ -28,6 +29,7 @@ internal delegate void VoiceBlockSink(ReadOnlySpan<float> samples, int leadMilli
 
 public sealed class VoiceSession : IDisposable
 {
+    private readonly RustEngineAudio? _engine = RustEngineAudio.Enabled ? new() : null;
     private readonly object _gate = new();
     private VoiceStream? _stream;
     private VoiceRecording? _recording;
@@ -40,6 +42,7 @@ public sealed class VoiceSession : IDisposable
     {
         get
         {
+            if (_engine is not null) return _engine.Status;
             lock (_gate)
             {
                 var status = _stream is { } stream
@@ -62,12 +65,22 @@ public sealed class VoiceSession : IDisposable
         return new(Enumerate(enumerator, DataFlow.Capture), Enumerate(enumerator, DataFlow.Render));
     }
 
-    public void Start(string microphoneId, string outputId, VoiceSettings settings) =>
-        StartStream(microphoneId, outputId, settings, null, null, null, CancellationToken.None);
+    public void Start(string microphoneId, string outputId, VoiceSettings settings)
+    {
+        if (_engine is not null)
+            _engine.StartAsync(microphoneId, outputId, "headphones", settings, null, null, CancellationToken.None).GetAwaiter().GetResult();
+        else
+            StartStream(microphoneId, outputId, settings, null, null, null, CancellationToken.None);
+    }
 
     internal async Task StartPreviewAsync(string microphoneId, string outputId, VoiceSettings settings,
         VoiceModelOption model, VoiceProfile? profile, CancellationToken cancellation)
     {
+        if (_engine is not null)
+        {
+            await _engine.StartAsync(microphoneId, outputId, "headphones", settings, model, profile, cancellation).ConfigureAwait(false);
+            return;
+        }
         var neural = await OpenModelAsync(model, profile, cancellation).ConfigureAwait(false);
         try
         {
@@ -84,6 +97,11 @@ public sealed class VoiceSession : IDisposable
     internal async Task StartRecordingAsync(string microphoneId, VoiceSettings settings, VoiceModelOption model,
         VoiceProfile? profile, CancellationToken cancellation)
     {
+        if (_engine is not null)
+        {
+            await _engine.StartAsync(microphoneId, null, "record", settings, model, profile, cancellation).ConfigureAwait(false);
+            return;
+        }
         var neural = await OpenModelAsync(model, profile, cancellation).ConfigureAwait(false);
         try
         {
@@ -98,6 +116,11 @@ public sealed class VoiceSession : IDisposable
 
     internal async Task FinishRecordingAsync(CancellationToken cancellation)
     {
+        if (_engine is not null)
+        {
+            await _engine.FinishAsync(cancellation).ConfigureAwait(false);
+            return;
+        }
         VoiceStream stream;
         lock (_gate)
         {
@@ -131,6 +154,11 @@ public sealed class VoiceSession : IDisposable
 
     internal void PlayRecording(string outputId)
     {
+        if (_engine is not null)
+        {
+            _engine.PlayRecording(outputId);
+            return;
+        }
         lock (_gate)
         {
             EnsureCanStart(CancellationToken.None);
@@ -150,6 +178,11 @@ public sealed class VoiceSession : IDisposable
 
     internal void StopRecordingPlayback()
     {
+        if (_engine is not null)
+        {
+            _engine.Stop(replayOnly: true);
+            return;
+        }
         lock (_gate)
             StopPlayback();
     }
@@ -157,6 +190,11 @@ public sealed class VoiceSession : IDisposable
     internal async Task StartVirtualAsync(string microphoneId, VoiceSettings settings, VoiceModelOption model,
         VoiceProfile? profile, CancellationToken cancellation)
     {
+        if (_engine is not null)
+        {
+            await _engine.StartAsync(microphoneId, null, "virtual", settings, model, profile, cancellation).ConfigureAwait(false);
+            return;
+        }
         cancellation.ThrowIfCancellationRequested();
         var neural = await OpenModelAsync(model, profile, cancellation).ConfigureAwait(false);
         VirtualMicPipe? pipe = null;
@@ -179,6 +217,13 @@ public sealed class VoiceSession : IDisposable
     internal async Task StartDirectAsync(string microphoneId, string outputName, VoiceBlockSink sink, VoiceSettings settings,
         VoiceModelOption model, VoiceProfile? profile, CancellationToken cancellation)
     {
+        if (_engine is not null)
+        {
+            if (sink.Target is not XboxVoiceRoute || sink.GetInvocationList().Length != 1)
+                throw new InvalidOperationException("Choose the Xbox voice route for direct playback.");
+            await _engine.StartAsync(microphoneId, null, "xbox", settings, model, profile, cancellation, outputName).ConfigureAwait(false);
+            return;
+        }
         var neural = await OpenModelAsync(model, profile, cancellation).ConfigureAwait(false);
         try
         {
@@ -193,6 +238,11 @@ public sealed class VoiceSession : IDisposable
 
     internal async Task SwitchVirtualProfileAsync(VoiceModelOption model, VoiceProfile profile, CancellationToken cancellation)
     {
+        if (_engine is not null)
+        {
+            await _engine.SwitchAsync(model, profile, cancellation).ConfigureAwait(false);
+            return;
+        }
         VoiceStream stream;
         lock (_gate)
         {
@@ -267,6 +317,11 @@ public sealed class VoiceSession : IDisposable
 
     public void SetSettings(VoiceSettings settings)
     {
+        if (_engine is not null)
+        {
+            _engine.SetSettings(settings);
+            return;
+        }
         lock (_gate)
         {
             _stream?.SetSettings(settings);
@@ -279,6 +334,11 @@ public sealed class VoiceSession : IDisposable
 
     private void Stop(bool disposing)
     {
+        if (_engine is not null)
+        {
+            if (disposing) _engine.Dispose(); else _engine.Stop();
+            return;
+        }
         lock (_gate)
         {
             if (disposing)
@@ -348,7 +408,27 @@ public sealed class VoiceSession : IDisposable
 
     internal static bool IsBundledMicrophone(MMDevice device) => VirtualMicDeviceIdentity.MatchesEndpoint(device.ID);
 
-    private static async Task<string> WaitForVirtualEndpointAsync(CancellationToken cancellation)
+    internal static string ValidateDevice(string id, bool capture)
+    {
+        if (string.IsNullOrWhiteSpace(id))
+            throw new InvalidOperationException(capture ? "Choose a microphone first." : "Choose headphones or speakers first.");
+        try
+        {
+            using var devices = new MMDeviceEnumerator();
+            using var device = devices.GetDevice(id);
+            if (capture && (device.DataFlow != DataFlow.Capture || IsBundledMicrophone(device)))
+                throw new InvalidOperationException("Choose a physical microphone as the voice input.");
+            if (!capture && device.DataFlow != DataFlow.Render)
+                throw new InvalidOperationException("Choose headphones or speakers first.");
+            return device.FriendlyName;
+        }
+        catch (COMException error)
+        {
+            throw new InvalidOperationException(DescribeAudioError(error), error);
+        }
+    }
+
+    internal static async Task<string> WaitForVirtualEndpointAsync(CancellationToken cancellation)
     {
         using var enumerator = new MMDeviceEnumerator();
         for (int attempt = 0; attempt < 60; attempt++)
