@@ -32,6 +32,7 @@ internal static class RuntimeAccessibilityChecks
     internal static void Run()
     {
         CheckIdleWake();
+        GameSwitches();
         using var input = new FakeControllerInput();
         var profile = StudioProfile.CreateDefault() with { StickyControls = ImmutableHashSet.Create(ControlId.A) };
         using var runtime = new StudioRuntime(input, profile, new StickDeadzone(0, 0));
@@ -163,6 +164,46 @@ internal static class RuntimeAccessibilityChecks
         now = Stopwatch.GetTimestamp();
         if (runtime.EnqueueVoiceCommand(generation, new(binding.Id, .99, now, now, now))) throw new Exception("Profile change accepted an old vocabulary.");
         Console.WriteLine("SUCCESS: host voice pulses/sequences, physical ownership, raw recording exclusion, Stop and profile cancellation with simulated devices.");
+    }
+
+    internal static void GameSwitches()
+    {
+        string id = new('B', 64);
+        var switches = new GameSwitchInput();
+        switches.SetDevices(new() { [123] = id });
+        using var input = new FakeControllerInput { Switches = switches };
+        input.SetConnection(false, 1);
+        using var runtime = new StudioRuntime(input, StudioProfile.CreateDefault(), new(0, 0));
+        var settings = new GameSwitchSettings { Enabled = true, DeviceId = id, Bindings = [new("Space", ControlId.A)] };
+        runtime.ConfigureSwitches(settings);
+        runtime.Attach(new FakeControllerOutput());
+        Wait(() => runtime.Latest is { OutputActive: true, Input.IsConnected: true, Input.NavigationConnected: false },
+            "Switch-only input failed to connect.");
+        var a = default(ControllerState) with { Buttons = (ushort)ControlId.A };
+        switches.KeyEvent(123, 0, false);
+        Wait(() => runtime.Latest?.Output == a, "Switch-only press failed.");
+        runtime.StopOutput(true);
+        runtime.Attach(new FakeControllerOutput());
+        Wait(() => runtime.Latest is { OutputActive: true } sample && sample.Input.State == a && sample.Output == default,
+            "Stop replayed a held switch.");
+        switches.KeyEvent(123, 0, true);
+        Wait(() => runtime.Latest?.Input.State == default(ControllerState), "Switch did not release.");
+        runtime.StartRecording(RecordingChannels.All);
+        try { runtime.ConfigureSwitches(new()); throw new Exception("Mapping changed during recording."); }
+        catch (InvalidOperationException) { }
+        switches.KeyEvent(123, 0, false);
+        Wait(() => runtime.Latest?.Output == a, "Switch input was lost during recording.");
+        runtime.StopRecording();
+        runtime.DiscardRecording();
+        input.SetState(a with { RightX = 20000 });
+        input.SetConnection(true, 10);
+        Wait(() => runtime.Latest?.Output.RightX == 20000, "Gamepad axes were lost.");
+        switches.SetDevices([]);
+        Wait(() => runtime.Latest?.Output == a with { RightX = 20000 } && !switches.Connected,
+            "Removing the switch released a shared gamepad hold.");
+        input.SetState(default);
+        Wait(() => runtime.Latest?.Output == default(ControllerState), "Unplug left a held button.");
+        Console.WriteLine("PASS switch-only gameplay, Stop, recording, gamepad sharing and device removal");
     }
 
     private static void CoPilot()

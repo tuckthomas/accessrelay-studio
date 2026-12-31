@@ -141,7 +141,8 @@ input. Smoothing uses the same profile format 4 compatibility rules as sticky bu
 
 Controls → Accessibility → Co-pilot controllers combines two selected, verified
 physical gamepads. Standard gamepad controls from adaptive hubs are supported through
-the same Windows reader; arbitrary keyboard-only hubs are not controller inputs.
+the same Windows reader; keyboard-only switches use the separate
+[Alternative inputs](assistive-input.md#play-with-keyboard-switches) card.
 Merging is off at every launch, even when device identities and ownership preferences
 were saved. The ordinary input selector is disabled while merging is enabled.
 

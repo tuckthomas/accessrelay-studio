@@ -227,6 +227,16 @@ it('shows whose date it is, sorts by it, and keeps the order of a website sorted
   await waitFor(() => expect(command).toHaveBeenCalledWith('search', { site: 'modelscope', category: 'speech', query: '', limit: 30, sort: 'updated' }));
 });
 
+it('shows speaker recognition downloads and local files with voice models, with no remote link for a local file', async () => {
+  const custom = { ...model, id: 'custom', name: 'Custom extractor', purpose: 'Speaker recognition', repository: undefined, installed: true };
+  const download = { ...custom, id: 'speaker-titanet', name: 'TitaNet', packaged: true, installed: false };
+  const command = host({ load: { ...loaded, models: [custom, download] } });
+  render(<ModelsPanel command={command} group="voice" />);
+  await waitFor(() => expect(headings('Voice models')).toEqual(expect.arrayContaining(['Custom extractor', 'TitaNet'])));
+  expect(screen.queryByRole('button', { name: /Source of Custom extractor/ })).toBeNull();
+  expect(screen.getByRole('button', { name: 'Source of TitaNet' })).toBeTruthy();
+});
+
 it('gives speech to text models their own category, and searches again when it changes', async () => {
   const writer = { ...speech, id: 'writer', name: 'Writer', purpose: 'Speech to text', installed: true };
   const command = host({ load: { ...loaded, models: [model, speech, writer] } });

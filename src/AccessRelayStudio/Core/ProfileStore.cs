@@ -121,6 +121,28 @@ public sealed class ProfileStore
         WriteAtomically(Path.Combine(DirectoryPath, CoPilotFile), stream => JsonSerializer.Serialize(stream, settings, Format));
     }
 
+    private const string GameSwitchFile = "game-switches.json";
+
+    internal GameSwitchSettings LoadGameSwitches()
+    {
+        try
+        {
+            using var stream = File.OpenRead(Path.Combine(DirectoryPath, GameSwitchFile));
+            if (stream.Length > 16384) return new();
+            var settings = JsonSerializer.Deserialize<GameSwitchSettings>(stream, Format) ?? new();
+            settings.Validate();
+            return settings with { Enabled = false };
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException or InvalidDataException) { return new(); }
+    }
+
+    internal void SaveGameSwitches(GameSwitchSettings settings)
+    {
+        settings.Validate();
+        WriteAtomically(Path.Combine(DirectoryPath, GameSwitchFile), stream =>
+            JsonSerializer.Serialize(stream, settings with { Enabled = false }, Format));
+    }
+
     internal bool LoadAutoConnect() => LoadFlag(AutoConnectFile);
     internal void SaveAutoConnect(bool enabled) => SaveFlag(AutoConnectFile, enabled);
     internal bool LoadHideController() => LoadFlag(HideControllerFile);

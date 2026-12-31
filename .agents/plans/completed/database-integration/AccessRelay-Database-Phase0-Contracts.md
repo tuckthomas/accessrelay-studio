@@ -1,16 +1,18 @@
 # AccessRelay database integration: contracts
 
+The [original verification record](https://github.com/tuckthomas/accessrelay-studio/blob/38dbbda96809ea3819db41b348bf52b3223df411/.agents/plans/completed/database-integration/AccessRelay-Database-Phase0-Contracts.md) preserves the exact Marketplace package names, file paths and commands used at the time.
+
 **29 December 2026 · Contract revision 3 · Phase 0E, task 0.6 · Owner Claude Code · Next is 0F, Gemini Neon, then 0G, Codex**
 
 Studio stores history without knowing what it means. An add-on describes its own fields and names its own groups of rows, such as "green". Studio records, filters, counts and pages them. Play continues when the store is missing, full, busy or newer than Studio.
 
 | Part | Where |
 |---|---|
-| Request, response and event types | [contract.ts](scripts/database-contract/contract.ts) |
-| Data dictionary: every table, field, source, unit and meaning of null | [dictionary.ts](scripts/database-contract/dictionary.ts) |
-| Worked examples with invented values | [examples.ts](scripts/database-contract/examples.ts) |
-| Reference rules, small enough to check by eye | [reference.ts](scripts/database-contract/reference.ts) |
-| Proposed C# types for runtime contract 34 | [HistoryContract.cs](scripts/database-contract/csharp/HistoryContract.cs) |
+| Request, response and event types | contract.ts |
+| Data dictionary: every table, field, source, unit and meaning of null | dictionary.ts |
+| Worked examples with invented values | examples.ts |
+| Reference rules, small enough to check by eye | reference.ts |
+| Proposed C# types for runtime contract 34 | HistoryContract.cs |
 | Check of all of the above | [verify-database-contract.mjs](scripts/verify-database-contract.mjs) |
 
 These files are the contract. This document explains them. If the two disagree, stop and ask Claude Code. A changed field, ID or rule needs a new revision number before anyone builds on it. Nothing here is in either repository, and no Studio, Marketplace or settings file was changed.
@@ -59,7 +61,7 @@ None of the 7,529 saved records has an unusable run, receipt or time, so none of
 **Found while fixing these**
 
 - **Raw screen text.** Every saved record holds `rawText`, the text read from the screen. The checklist keeps raw screen text out of the database, but revision 1 would have copied it in with the payload. An add-on table now lists keys to `discard`, and Studio removes them before it stores or compares a row. The old file is not changed.
-- **Timing changes.** With strict isolation, the Auto-Green page could not have read its own timing changes for 3B. `CalibrationHistory` and `GameEvents` are now marked `perAddon`. Studio defines them, and each add-on reads only its own rows.
+- **Timing changes.** With strict isolation, the timing add-on page could not have read its own timing changes for 3B. `CalibrationHistory` and `GameEvents` are now marked `perAddon`. Studio defines them, and each add-on reads only its own rows.
 - **Session trends.** Groups now carry `firstUtc` and `lastUtc`. Without them, 3B could group shots by session but not put the sessions in order.
 - **Rejected events** now have their own counter in `status.history`.
 
@@ -67,7 +69,7 @@ None of the 7,529 saved records has an unusable run, receipt or time, so none of
 
 | Boundary | Today | Contract |
 |---|---|---|
-| Add-on declares its history | Nothing | Optional `IHistoryPlugin` next to the main add-on interface, so Auto-Green and Autopilot can both use it. Needs runtime contract 34. |
+| Add-on declares its history | Nothing | Optional `IHistoryPlugin` next to the main add-on interface, so the timing add-on and Autopilot can both use it. Needs runtime contract 34. |
 | Add-on sends its own events | Nothing | `GamePluginContext.History`, an init property like `Notifications`, with a default that answers `unavailable`. Existing add-ons keep loading unchanged. |
 | Studio records attempts and reviews | `RecordOcrEntryLocked` appends JSONL inside `_ocrGate` | Studio offers the described entry and the receipt to `IHistoryWriter`. The add-on makes no call. File work leaves the lock. |
 | Page asks Studio | `command(action, args)` becomes `vision.<action>` | The same function with five new actions. `GameUiHost.apiVersion` stays 1 and React stays shared. |
@@ -96,7 +98,7 @@ A hidden field gives the same answer as one that does not exist. A bad value is 
 
 ## The four requests
 
-All four run in the verifier. The full values are in [examples.ts](scripts/database-contract/examples.ts).
+All four run in the verifier. The full values are in examples.ts.
 
 ```ts
 // 1. Record an event. The caller gets an answer at once and never waits.
@@ -234,13 +236,13 @@ One writer for each file. Ask the owner for a change in someone else's file.
 | Owner | Files |
 |---|---|
 | **Codex** | Studio: `DesktopVisionService.cs`, `DesktopWindow.xaml.cs`, `StudioRuntime.cs`, `Core/VisionGamePlugin.cs`, `Core/GamePluginPolicy.cs`, `Core/GamePackManifest.cs`, `Core/InstalledGamePlugins.cs`, new `Core/History*.cs` and `Desktop/DesktopHistory*.cs`, project files and migrations, `XboxRemoteConnection.cs`, `XboxStreamSession.cs`, `VisionSession.cs`, `VisionPerformance.cs`, SDK documentation and the publisher. Workspace: `scripts/verify-database-phase0.mjs`, `scripts/review-database-phase0.mjs` and the Phase 0 handoff. |
-| **Claude Code** | Studio: everything in `DesktopUi`, including the add-on page wrapper, `GameRecorder.cs`, `RecordingMover.cs`, `DesktopRecordingFolders.cs`, `DesktopGameRecording.cs`, `ShotClipRecording.cs`, `VisionDiagnosticRecorder.cs`. Marketplace: add-on pages, `NbaFeedbackSession.cs`, a new `NbaHistorySchema.cs`, Autopilot events and packaging. Workspace: the checklist, this document, `scripts/database-contract/` and its verifier. |
+| **Claude Code** | Studio: everything in `DesktopUi`, including the add-on page wrapper, `GameRecorder.cs`, `RecordingMover.cs`, `DesktopRecordingFolders.cs`, `DesktopGameRecording.cs`, `ShotClipRecording.cs`, `VisionDiagnosticRecorder.cs`. Marketplace: add-on pages, the feedback session, a new Marketplace history schema, Autopilot events and packaging. Workspace: the checklist, this document, `scripts/database-contract/` and its verifier. |
 | **Gemini Neon** | Workspace: `scripts/database-fixture/`, its Phase 0 handoff and standalone analysis. Offline training tools. |
 
 | Task | Starts from | Returns |
 |---|---|---|
 | 1.1 to 1.3, Codex (1A) | `HistoryContract.cs`, `Clocks`, `ClockAnchors`, `Sessions` and the lanes above | A writer whose offers never wait, with visible counters |
-| 1.4, Claude Code (1B) | The Auto-Green part of `dictionary.ts` | `NbaHistorySchema.cs` with the same fields and segments |
+| 1.4, Claude Code (1B) | The timing add-on part of `dictionary.ts` | A Marketplace history schema with the same fields and segments |
 | 1.5, Codex (1C) | `contract.ts` | The same rows in the same order as `reference.ts`. It may work differently inside. |
 | 1.6, Codex (1C) | Identity, sessions and null rules above, `importLine` in `reference.ts`, and `HistoryIds.Saved` and `KeyOf` in C# | An import that adds nothing when repeated |
 | 1.7, Gemini Neon (1D) | `dictionary.ts` and its own fixture, not `reference.ts` | An independent count |

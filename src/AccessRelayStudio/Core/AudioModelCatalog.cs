@@ -46,6 +46,22 @@ internal static class AudioModelCatalog
 {
     internal const string LiveVoice = "Live voice", TextToSpeech = "Text to speech", SpeechToText = "Speech to text", LanguageModel = "Language model";
     internal const string LlmFamilyId = "llama_cpp";
+    internal const string SpeakerRecognition = "Speaker recognition", SpeakerFamilyId = "sherpa_speaker";
+    internal static readonly InstalledAudioModel BundledSpeaker = new(1, "campplus", "Built-in 3D-Speaker CAM++", SpeakerFamilyId,
+        "Apache-2.0", new("k2-fsa/sherpa-onnx", "speaker-recongition-models", "embedding.onnx", 29_596_979,
+            "98daf9bcf1c8abf3db374fec4c27a5eda7c58705bb3f180d057b085a72a88bb5", "bundled"));
+    internal const string SegmentationSha256 = "220ad67ca923bef2fa91f2390c786097bf305bceb5e261d4af67b38e938e1079";
+
+    // The upstream GitHub release tag is spelled "recongition". These are sherpa exports with extractor metadata.
+    internal static readonly InstalledAudioModel[] SpeakerDownloads =
+    [
+        new(1, "speaker-titanet", "NVIDIA NeMo TitaNet Large", SpeakerFamilyId, "CC BY 4.0",
+            new("k2-fsa/sherpa-onnx", "speaker-recongition-models", "nemo_en_titanet_large.onnx", 101_405_493,
+                "d51abcf31717ef28162f26acb9d44dd4127c3d44c9b8624f699f3425daca8e77", "github")),
+        new(1, "speaker-campplus-zh-en", "3D-Speaker CAM++ Chinese and English", SpeakerFamilyId, "Apache-2.0",
+            new("k2-fsa/sherpa-onnx", "speaker-recongition-models", "3dspeaker_speech_campplus_sv_zh_en_16k-common_advanced.onnx", 28_281_164,
+                "aa3cfc16963a10586a9393f5035d6d6b57e98d358b347f80c2a30bf4f00ceba2", "github"))
+    ];
 
     internal static readonly HashSet<string> LlmArchitectures = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -55,9 +71,11 @@ internal static class AudioModelCatalog
         "chatglm", "minicpm", "smollm3", "exaone", "nemotron", "glm4", "hunyuan", "gptoss", "lfm2"
     };
 
-    /// <summary>Supported GGUF families. Search results, file checks and installs all follow it, so add a family here once its host can run it.</summary>
+    /// <summary>Supported families. Speaker models have a separate ONNX installer.</summary>
     internal static readonly AudioModelFamily[] Families =
     [
+        new(SpeakerFamilyId, "Speaker embeddings", SpeakerRecognition, NeedsGpu: false, OutputPrimeMilliseconds: 0,
+            "Recognizes recurring voices in live captions using a local ONNX model."),
         new("meanvc2", "MeanVC2", LiveVoice, NeedsGpu: false, OutputPrimeMilliseconds: 200,
             "Streaming reference-voice model with 120 ms synthesis and 40 ms of lookahead."),
         new("miocodec", "MioCodec", LiveVoice, NeedsGpu: true, OutputPrimeMilliseconds: 20,
@@ -195,16 +213,16 @@ internal static class AudioModelCatalog
         new("moss-tts-local-q8", "MOSS-TTS-Local v1.5 (8-bit)", "moss_tts_local", "Says what you type, in its own voice or a saved one. A very large model.",
             "Apache-2.0", new(Conversions, WholeClipRevision, "MOSS-TTS-Local-v1.5-GGUF/moss-tts-local-v1.5-q8_0.gguf", 7_512_224_256, "d465210814e60cc09224b33bf272bde519c871dda76997a8c17aed4878d1ba9a"),
             Origin: new("OpenMOSS-Team/MOSS-TTS-Local-Transformer-v1.5", "2026-06-04")),
-        new("moonshine-tiny-q8", "Moonshine Tiny (8-bit)", "moonshine_asr", "Writes down the words in your saved voices’ clips. The smallest option, for English.",
+        new("moonshine-tiny-q8", "Moonshine Tiny (8-bit)", "moonshine_asr", "Transcribes clips and live captions in English. The smallest option.",
             "MIT", new(Conversions, WholeClipRevision, "Moonshine-Streaming-GGUF/moonshine-streaming-tiny-q8_0.gguf", 60_409_088, "0f795f14924dbfe40d2ee0e220382c9b23cd9e89064c6ffb97e236d81f1d7020"),
             Origin: new("moonshine-ai/moonshine-streaming-tiny", "2026-01-06")),
-        new("moonshine-medium-q8", "Moonshine Medium (8-bit)", "moonshine_asr", "Writes down the words in your saved voices’ clips. More accurate, for English.",
+        new("moonshine-medium-q8", "Moonshine Medium (8-bit)", "moonshine_asr", "Transcribes clips and live captions in English with higher accuracy.",
             "MIT", new(Conversions, WholeClipRevision, "Moonshine-Streaming-GGUF/moonshine-streaming-medium-q8_0.gguf", 315_584_864, "65922c50b8e66eeb70423a989b282959340088777498e15d12ffcba821335e37"),
             Origin: new("moonshine-ai/moonshine-streaming-medium", "2026-01-06")),
-        new("parakeet-v3-q8", "Parakeet v3 (8-bit)", "parakeet_tdt", "Writes down the words in your saved voices’ clips, in English and 24 other European languages.",
+        new("parakeet-v3-q8", "Parakeet v3 (8-bit)", "parakeet_tdt", "Transcribes clips and live captions in English and 24 other European languages.",
             "CC BY 4.0", new(Conversions, WholeClipRevision, "Parakeet-TDT-0.6B-v3-GGUF/parakeet-tdt-0.6b-v3-q8_0.gguf", 915_735_472, "50d4acd0c99b71cd16a8521c3ffc14aa95fc7363b85df8e7cb5dae0c6c5c1b06"),
             Origin: new("nvidia/parakeet-tdt-0.6b-v3", "2025-08-04")),
-        new("qwen3-asr-q8", "Qwen3-ASR 0.6B (8-bit)", "qwen3_asr", "Writes down the words in your saved voices’ clips, in many languages, including Chinese, Japanese and Korean.",
+        new("qwen3-asr-q8", "Qwen3-ASR 0.6B (8-bit)", "qwen3_asr", "Transcribes clips and live captions in many languages, including Chinese, Japanese and Korean.",
             "Apache-2.0", new(Conversions, WholeClipRevision, "Qwen3-ASR-0.6B-GGUF/qwen3-asr-0.6b-q8_0.gguf", 1_151_279_968, "5c53bbb9a6b2ade85c16c290c560658ca18b78a23c323378528f1f945683fcbe"),
             Origin: new("Qwen/Qwen3-ASR-0.6B", "2026-01-28")),
         new("dolphin3-llama3-1-8b-q4", "Dolphin 3.0 Llama 3.1 8B (4-bit, Uncensored)", LlmFamilyId,
@@ -250,9 +268,9 @@ internal static class AudioModelCatalog
     internal static bool IsLlmArchitecture(string? arch) => arch is not null && LlmArchitectures.Contains(arch);
 
     /// <summary>Whether one GGUF file of this audio family is all that Studio needs.</summary>
-    internal static bool RunsAudio(string? family) => Family(family) is { Purpose: not LanguageModel } && !NeedsExtras(family);
+    internal static bool RunsAudio(string? family) => Runs(family) && !IsLanguageModel(family);
     /// <summary>Whether one GGUF file of this family is all that Studio needs.</summary>
-    internal static bool Runs(string? family) => Family(family) is not null && !NeedsExtras(family);
+    internal static bool Runs(string? family) => Family(family) is { Purpose: not SpeakerRecognition } && !NeedsExtras(family);
     /// <summary>Whether the family needs files beside its main one. Only Studio's own listings say which, so other uploads can't be installed.</summary>
     internal static bool NeedsExtras(string? family) => Listings.Any(listing => listing.Family == family && listing.Extras is { Length: > 0 });
 }
@@ -305,7 +323,9 @@ internal static class ModelHardware
         if (pc.MemoryBytes < memory * 2)
             return Result("no", "This PC doesn't have enough memory for it.");
         if (family.Purpose == AudioModelCatalog.SpeechToText)
-            return Result("good", "Runs on your processor, only while it writes down a clip.");
+            return Result("good", "Runs on your processor for transcription and live captions.");
+        if (family.Purpose == AudioModelCatalog.SpeakerRecognition)
+            return Result("good", "Runs locally on your processor for speaker recognition in live captions.");
         if (!pc.HasVulkan)
             return Result("no", "Needs a graphics driver with Vulkan. Install the latest driver for your GPU.");
         bool gpu = pc.GpuBytes >= 2 * Gigabyte;

@@ -321,6 +321,8 @@ internal static partial class GStreamerNative
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)] internal delegate void NotifyHandler(nint obj, nint pspec, nint data);
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)] internal delegate nint AutoplugSortHandler(nint bin, nint pad, nint caps, nint factories, nint data);
     [DllImport(Obj, EntryPoint = "g_signal_connect_data")] internal static extern nuint ConnectAutoplugSort(nint obj, [MarshalAs(UnmanagedType.LPUTF8Str)] string signal, AutoplugSortHandler callback, nint data, nint destroy, int flags);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] internal delegate int SampleHandler(nint sink, nint state);
+    [DllImport(Obj, EntryPoint = "g_signal_connect_data")] internal static extern nuint ConnectSample(nint obj, [MarshalAs(UnmanagedType.LPUTF8Str)] string signal, SampleHandler callback, nint data, nint destroy, int flags);
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)] internal delegate void QueueHandler(nint queue, nint data);
     [DllImport(Obj, EntryPoint = "g_signal_connect_data")] internal static extern nuint ConnectQueue(nint obj, [MarshalAs(UnmanagedType.LPUTF8Str)] string signal, QueueHandler callback, nint data, nint destroy, int flags);
     [DllImport(Obj, EntryPoint = "g_signal_connect_data")] internal static extern nuint ConnectElement(nint obj, [MarshalAs(UnmanagedType.LPUTF8Str)] string signal, ElementHandler callback, nint data, nint destroy, int flags);

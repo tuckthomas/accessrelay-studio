@@ -2049,7 +2049,7 @@ internal sealed partial class DesktopVisionService : IDesktopModule
         _poseWork?.Cancel();
         // Closing Studio is not a disconnect. The next start restores this player.
         if (!DesktopEnvironment.IsVerification && _direct && _xbox is { Stopping: false, Peer: not null }) _selection.RememberPlayer();
-        _disposed = true; CancelOperation();
+        _disposed = true; _captions?.Dispose(); CancelOperation();
         _libraryAccount.Cancel();
         _libraryAccount.Dispose();
         _strokeCaptureHudTimer?.Stop();

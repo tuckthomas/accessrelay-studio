@@ -387,15 +387,29 @@ internal sealed class StudioRuntime : IDisposable, IAsyncDisposable
     { lock (_sync) return _voiceCommands.Enqueue(generation, observation, Stopwatch.GetTimestamp()); }
     internal void StopVoiceCommands(long? generation = null)
     { lock (_sync) { if (generation.HasValue && generation.Value != _voiceCommands.Generation) return; _voiceCommands.Reset("Voice commands stopped."); _engine.CancelExternal(); } }
+    internal GameSwitchInput? Switches => _input.Switches;
+
+    internal void ConfigureSwitches(GameSwitchSettings settings)
+    {
+        settings.Validate();
+        var reader = Switches ?? throw new InvalidOperationException("Keyboard switch input is unavailable.");
+        ConfigureInputs(() => reader.Configure(settings));
+    }
+
     internal void ConfigureCoPilot(CoPilotSettings settings)
     {
         settings.Validate();
+        ConfigureInputs(() => _input.ConfigureCoPilot(settings));
+    }
+
+    private void ConfigureInputs(Action configure)
+    {
         bool begun = false;
         try
         {
             lock (_sync)
             {
-                RequireTrainingStoppedLocked("changing co-pilot inputs");
+                RequireTrainingStoppedLocked("changing input devices");
                 if (_recorder is not null) throw new InvalidOperationException("Finish macro recording before changing input contributors.");
                 _configuringInput = true; _inputNeedsNeutral = true; begun = true;
                 Interlocked.Increment(ref _selectionVersion);
@@ -405,7 +419,7 @@ internal sealed class StudioRuntime : IDisposable, IAsyncDisposable
             }
             // Native enumeration/disposal may wait for a reader. Never hold the
             // controller/deadline lock while configuring physical devices.
-            _input.ConfigureCoPilot(settings);
+            configure();
         }
         finally
         {
@@ -842,7 +856,7 @@ internal sealed class StudioRuntime : IDisposable, IAsyncDisposable
     private void DisconnectOutput(string status = "Virtual output off")
     {
         _vision.ClearActionReceipt();
-        _inputNeedsNeutral |= _input.CoPilotSettings.Enabled;
+        _inputNeedsNeutral |= _input.CoPilotSettings.Enabled || Switches?.Enabled == true;
         _lastReleaseFeedback = _vision.Status.AutomatedReleases;
         if (_navigation.Enabled) { _navigation.Stop(); _navigationNeedsNeutral = true; }
         _sticky.Reset();

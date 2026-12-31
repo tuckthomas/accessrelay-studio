@@ -113,8 +113,46 @@ fn wasapi_loop(stop: Arc<AtomicBool>, queue: Arc<Mutex<VecDeque<f32>>>, smooth: 
     }
 }
 
+pub type CaptionCallback = extern "C" fn(*const i16, usize, i64);
+
+// 48 kHz stereo -> 16 kHz mono, preserving the low-pass history across Opus packets.
+// Hamming-windowed sinc, 6.96 kHz cutoff, unity DC gain. No heap or render queue access.
+#[derive(Default)]
+pub struct CaptionTap {
+    pub callback: Option<CaptionCallback>,
+    history: [f32; 24],
+}
+
+impl CaptionTap {
+    fn offer(&mut self, input: &[f32]) {
+        let Some(callback) = self.callback else { return; };
+        const FIR: [f32; 25] = [
+            -0.002122441, -0.001559507, 0.001396102, 0.007160962, 0.010436807,
+            0.001805254, -0.020928406, -0.041529580, -0.029582888, 0.036539871,
+            0.144966152, 0.248105276, 0.290624797, 0.248105276, 0.144966152,
+            0.036539871, -0.029582888, -0.041529580, -0.020928406, 0.001805254,
+            0.010436807, 0.007160962, 0.001396102, -0.001559507, -0.002122441,
+        ];
+        let ticks = crate::d3d12::qpc_now();
+        let mut mono = [0.0; 2880 + 24];
+        let mut pcm = [0i16; 960];
+        let frames = input.len() / 2;
+        mono[..24].copy_from_slice(&self.history);
+        for (out, pair) in mono[24..].iter_mut().zip(input.chunks_exact(2)) {
+            *out = (pair[0] + pair[1]) * 0.5;
+        }
+        self.history.copy_from_slice(&mono[frames..frames + 24]);
+        for (i, s) in pcm[..frames / 3].iter_mut().enumerate() {
+            let filtered: f32 = mono[3 * i..].iter().zip(FIR).map(|(v, tap)| v * tap).sum();
+            *s = (filtered * 32768.0).round() as i16;
+        }
+        callback(pcm.as_ptr(), frames / 3, ticks);
+    }
+}
+
 /// Real pure-Rust Opus encoder/decoder (`opus-rs`) paired with optional WASAPI output.
 pub struct AudioEngine {
+    pub captions: CaptionTap,
     decoder: OpusDecoder,
     encoder: OpusEncoder,
     decode_scratch: Vec<f32>,
@@ -137,6 +175,7 @@ impl AudioEngine {
             .map_err(|e| format!("OpusEncoder::new failed: {e}"))?;
         let wasapi = enable_playback.then(|| WasapiOutput::start(smooth_buffer));
         Ok(Self {
+            captions: CaptionTap::default(),
             decoder,
             encoder,
             decode_scratch: vec![0.0f32; 2880 * 2],
@@ -163,6 +202,7 @@ impl AudioEngine {
             return 0;
         };
         self.decoded_pcm_frames += frames as u64;
+        self.captions.offer(&self.decode_scratch[..frames * 2]);
         if let Some(out) = &self.wasapi {
             let gain = if self.muted { 0.0 } else { self.volume_percent as f32 / 100.0 };
             let samples = frames * 2;

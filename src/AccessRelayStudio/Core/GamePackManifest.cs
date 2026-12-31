@@ -54,7 +54,7 @@ public sealed record GamePackReference(string Id, string Version, string Manifes
 }
 public sealed record GamePackManifest
 {
-    internal const int MaximumRuntimeContract = 38;
+    internal const int MaximumRuntimeContract = 39;
     // The first contract with packages that supply audio and belong to no game.
     private const int AudioSourceContract = 21;
     // The first contract with non-game plugins that contribute a sidebar workspace page.
@@ -65,7 +65,7 @@ public sealed record GamePackManifest
     internal const int ObjectDetectorContract = 36;
     private static readonly HashSet<string> ReservedPages = new(StringComparer.OrdinalIgnoreCase)
     {
-        "dashboard", "controller", "scripts", "vision", "training", "voice",
+        "dashboard", "controller", "scripts", "vision", "training", "voice", "captions",
         "library", "plugins", "marketplace", "gameAddon", "settings"
     };
 

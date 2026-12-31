@@ -10,6 +10,49 @@ const actions=()=>within(screen.getByRole('group',{name:'What should it do?'}));
 const action=(name:RegExp)=>actions().getByRole('button',{name});
 
 describe('controller workflows', () => {
+  it('detects a switch, rejects duplicate and unrelated keys and saves only on request', async () => {
+    const state = setup(), command = vi.fn()
+      .mockResolvedValueOnce({ deviceId: 'pedal', key: 'F13' })
+      .mockResolvedValueOnce({ deviceId: 'pedal', key: 'F13' })
+      .mockResolvedValueOnce({ deviceId: 'other', key: 'Space' })
+      .mockResolvedValue(null);
+    render(<ControllerPage state={state} status={state.status} command={command} />);
+    fireEvent.click(screen.getByRole('tab', { name: 'Accessibility' }));
+    const detect = screen.getByRole('button', { name: 'Detect switch' });
+    fireEvent.click(detect);
+    const enable = await screen.findByLabelText('Enable gameplay switches') as HTMLInputElement;
+    expect(enable.checked).toBe(false);
+    expect(command).toHaveBeenCalledWith('gameSwitchDetect');
+    fireEvent.click(detect);
+    await screen.findByText(/F13 is already assigned/);
+    fireEvent.click(detect);
+    await screen.findByText(/different device/);
+    fireEvent.click(enable);
+    expect(command).toHaveBeenCalledTimes(3);
+    fireEvent.click(screen.getByRole('button', { name: 'Save switch assignments' }));
+    await waitFor(() => expect(command).toHaveBeenCalledWith('gameSwitchSave', {
+      settings: { enabled: true, deviceId: 'pedal', bindings: [{ key: 'F13', control: 'a' }] }
+    }));
+  });
+
+  it('supports switch-only start, discard, removal and recording locks', async () => {
+    const state = { ...setup(), selectedDeviceId: '', gameSwitches: { enabled: true, deviceId: 'pedal', bindings: [{ key: 'Space', control: 'b' }] } };
+    const status = { ...state.status, connected: true, switchesConnected: true, selectedDeviceId: '', outputActive: false };
+    const command = vi.fn().mockResolvedValue(null);
+    const { rerender } = render(<ControllerPage state={state} status={status} command={command} />);
+    fireEvent.click(screen.getByRole('tab', { name: 'Accessibility' }));
+    expect((screen.getByRole('button', { name: 'Start controller' }) as HTMLButtonElement).disabled).toBe(false);
+    const remove = () => screen.getByRole('button', { name: 'Remove Space' });
+    fireEvent.click(remove());
+    fireEvent.click(screen.getByRole('button', { name: 'Discard switch edits' }));
+    expect(remove()).toBeTruthy();
+    rerender(<ControllerPage state={state} status={{ ...status, training: true }} command={command} />);
+    expect((remove() as HTMLButtonElement).disabled).toBe(true);
+    rerender(<ControllerPage state={state} status={status} command={command} />);
+    fireEvent.click(remove());
+    fireEvent.click(screen.getByRole('button', { name: 'Save switch assignments' }));
+    await waitFor(() => expect(command).toHaveBeenCalledWith('gameSwitchSave', { settings: { enabled: false, deviceId: '', bindings: [] } }));
+  });
   it('has one Scripts page, opens mapped Lua directly and has no sequence editors or built-in choices', async () => {
     const state=setup(), command=vi.fn(async(action:string)=>action==='luaGet'?{id:scriptId,name:'Test input',source:'wait(80)'}:null);
     (state.activeProfile.bindings.find((binding:any)=>binding.control==='largeRight') as any).script='lua';

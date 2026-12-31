@@ -371,6 +371,49 @@ describe('voice workflows', () => {
     expect(command.mock.calls[1][1].settings.pitchSemitones).toBe(5);
   });
 
+  it('sends live edits from all four effect tabs together and compares each EQ without losing its curve', async () => {
+    const command = vi.fn().mockResolvedValue(null);
+    const state = fixture();
+    render(<VoicePage state={state} status={{ ...state.status, isRunning: true }} command={command} />);
+    const tab = (name: string) => fireEvent.click(screen.getByRole('tab', { name }));
+    const press = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
+    press('Compressor');
+    press('Noise reduction');
+    tab('Character');
+    press('Animal');
+    tab('Space & Tone');
+    press('Echo');
+    tab('Equalizer');
+    const [pre, post] = screen.getAllByRole<HTMLInputElement>('slider', { name: '1k Hz' });
+    fireEvent.change(pre, { target: { value: '-12' } });
+    fireEvent.change(post, { target: { value: '6' } });
+    press('Bypass pre EQ');
+    expect([pre.disabled, post.disabled]).toEqual([true, false]);
+    const expected = {
+      compressorThresholdDb: -32, noiseReduction: .5, animal: .7, echo: .3,
+      preEqDb: [0, 0, 0, 0, 0, -12, 0, 0, 0, 0], postEqDb: [0, 0, 0, 0, 0, 6, 0, 0, 0, 0],
+    };
+    await waitFor(() => expect(command.mock.calls.at(-1)?.[1].settings.effects).toMatchObject({ ...expected, bypassPreEq: true, bypassPostEq: false }));
+    press('Bypass pre EQ');
+    press('Bypass post EQ');
+    expect([pre.disabled, post.disabled]).toEqual([false, true]);
+    await waitFor(() => expect(command.mock.calls.at(-1)?.[1].settings.effects).toMatchObject({ ...expected, bypassPreEq: false, bypassPostEq: true }));
+    expect(command.mock.calls.every(([action]) => action === 'settingsSave')).toBe(true);
+  });
+
+  it('explains when playback or the global controls prevent hearing live edits', () => {
+    const state = fixture();
+    const command = vi.fn().mockResolvedValue(null);
+    const { rerender } = render(<VoicePage state={state} status={{ ...state.status, recordingPlaying: true }} command={command} />);
+    expect(screen.getByText(/Playback uses the effects captured/)).toBeTruthy();
+    rerender(<VoicePage state={state} status={{ ...state.status, isRunning: true }} command={command} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Bypass effects' }));
+    expect(screen.getByText(/Bypass effects is on/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Bypass effects' }));
+    fireEvent.change(screen.getByRole('slider', { name: 'Effects mix' }), { target: { value: '0' } });
+    expect(screen.getByText(/Effects mix is at 0%/)).toBeTruthy();
+  });
+
   it('offers live timbre and effects for AI reference voices too', async () => {
     const command = vi.fn().mockResolvedValue(null);
     const state = fixture({ models: [{ id: 'builtin', name: 'AI model', usesReference: true }], profiles: [{ id: 'reference', name: 'My voice', kind: 'reference' }], selectedProfileId: 'reference' });

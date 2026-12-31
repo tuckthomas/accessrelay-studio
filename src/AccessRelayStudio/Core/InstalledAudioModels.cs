@@ -30,10 +30,11 @@ internal sealed partial class InstalledAudioModels(string root)
 
     [GeneratedRegex(@"\A[A-Za-z0-9_][A-Za-z0-9_.-]{0,79}\z")] private static partial Regex ExtraName();
 
-    internal string WeightsPath(InstalledAudioModel model) => Path.Combine(Models, model.Id, Weights);
+    internal string WeightsPath(InstalledAudioModel model) => Path.Combine(Models, model.Id,
+        model.Family == AudioModelCatalog.SpeakerFamilyId ? "embedding.onnx" : Weights);
 
     private string ExtraPath(InstalledAudioModel model, AudioModelFile extra) => Path.Combine(Models, model.Id, extra.Name);
-    private static bool ValidExtra(AudioModelFile extra) => extra is { Path.Length: > 0, Bytes: > 0 } && extra.Name is not (Weights or Metadata) && ExtraName().IsMatch(extra.Name);
+    private static bool ValidExtra(AudioModelFile extra) => extra is { Path.Length: > 0, Bytes: > 0 } && extra.Name is not (Weights or Metadata or "embedding.onnx") && ExtraName().IsMatch(extra.Name);
 
     internal string PartialPath(string sha256)
     {
@@ -101,6 +102,16 @@ internal sealed partial class InstalledAudioModels(string root)
     /// <summary>Downloads the shared engine when it is missing, then the model. Cancelling keeps the partial file for next time.</summary>
     internal async Task InstallAsync(ModelHubClient client, InstalledAudioModel model, Action<string, long, long> progress, CancellationToken cancellation)
     {
+        if (model.Family == AudioModelCatalog.SpeakerFamilyId)
+        {
+            if (!AudioModelCatalog.SpeakerDownloads.Contains(model)) throw new InvalidDataException("Choose a listed speaker model.");
+            string partial = PartialPath(model.File.Sha256);
+            await client.DownloadAsync($"https://github.com/{model.File.Repository}/releases/download/{model.File.Revision}/{model.File.Path}",
+                model.File.Bytes, model.File.Sha256, partial, bytes => progress("model", bytes, model.File.Bytes), cancellation).ConfigureAwait(false);
+            cancellation.ThrowIfCancellationRequested();
+            Add(model, partial);
+            return;
+        }
         if (AudioModelCatalog.IsLanguageModel(model.Family))
         {
             await EnsureLlmEngineAsync(client, (bytes, total) => progress("llmEngine", bytes, total), cancellation).ConfigureAwait(false);

@@ -1,0 +1,17 @@
+.caption-log {
+  max-height: 40vh;
+  min-height: 10rem;
+  overflow-y: auto;
+  padding: var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+}
+.caption-line {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: var(--space-3);
+  padding-block: var(--space-2);
+  overflow-wrap: anywhere;
+}
+.caption-line time { font-variant-numeric: tabular-nums; color: var(--muted); }
+.caption-speaker { padding-block: var(--space-3); border-top: 1px solid var(--line); }

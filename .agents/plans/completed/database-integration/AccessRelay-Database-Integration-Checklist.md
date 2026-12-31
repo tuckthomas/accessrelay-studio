@@ -1,18 +1,20 @@
 # AccessRelay database integration checklist
 
+The [original verification record](https://github.com/tuckthomas/accessrelay-studio/blob/38dbbda96809ea3819db41b348bf52b3223df411/.agents/plans/completed/database-integration/AccessRelay-Database-Integration-Checklist.md) preserves the exact Marketplace package names, file paths and commands used at the time.
+
 **30 December 2026 · Contract revision 3 · Codex owns 1C–7E · Installed locally · 49 of 52 tasks complete · Release checks open**
 
 Build one local SQLite database for searchable gameplay history, stream diagnostics and training metadata. A player should be able to find the last 50 graded shots for a profile, investigate hour four of a stream and open the corresponding clip without loading every historical record. Gameplay must continue if the database is unavailable.
 
 ## Current status
 
-**Studio 1.9.0-beta.82, Auto-Green 2.2.17 and Autopilot 0.3.27 are installed locally.** Version 0.3.27 loads on the next Studio launch. The 29 December Open Court Athletics recording used 0.3.26. The [installed verification record](AccessRelay-Database-Local-Verification.md) supersedes the earlier staged status. Codex owns 1C through 7E and maintains this plan. Completed assignments retain their original owners.
+**Studio 1.9.0-beta.82, Timing add-on 2.2.17 and Autopilot 0.3.27 are installed locally.** Version 0.3.27 loads on the next Studio launch. The 29 December Open Court Athletics recording used 0.3.26. The [installed verification record](AccessRelay-Database-Local-Verification.md) supersedes the earlier staged status. Codex owns 1C through 7E and maintains this plan. Completed assignments retain their original owners.
 
 | Scope | Result |
 |---|---|
 | SQLite and import | The installed host matched a copy of all 7,655 saved rows and the 5,407-row fixture. Zero differences in ordered keys, grading, sessions or review links. The [live import](AccessRelay-Database-Local-Verification.md#live-open-court-athletics-verification) matched all 7,655 original lines and all 324 sessions. |
 | Stream, dashboard and catalog | [Stream timeline](AccessRelay-Database-Phase2-Codex.md), [recording catalog](AccessRelayStudio-Source/docs/development/database-catalog.md) and [controller and recording replay](AccessRelay-Database-Gameplay-Replay.md) passed their isolated checks. |
-| Model comparison | [Six installed model workloads](AccessRelay-Database-Phase5-Installed.md) completed. No model switch or profile change. [Recommendations](AccessRelayMarketplace-Source/plugins/nba2k27/nba2k27-auto-green/docs/history-evaluation.md) default to observation. |
+| Model comparison | [Six installed model workloads](AccessRelay-Database-Phase5-Installed.md) completed. No model switch or profile change. Recommendations default to observation. |
 | Delivery and recovery | The publisher verified 904 files and both shortcuts. The original history and all 297 inventoried settings files matched. The [rollback drill](AccessRelay-Database-Recovery-Codex.md) preserved 8,686 database events. |
 | Game tracking | [3.5](#phase-3b) passed the [recorded Open Run replay and simulated King of the Court transitions](AccessRelay-Database-Local-Verification.md#autopilot-0327-game-boundaries). Existing history was preserved. |
 | Recorded games | [Theater and Theater 3v3](AccessRelay-Database-Local-Verification.md#theater-recording-audit-on-30-december) matched all 9 shots to SQLite. Both recordings were complete, with 55,869 video frames and zero reported missed inputs or frames. |
@@ -34,7 +36,7 @@ The owner handles every task and supplies the exit evidence for that phase. Veri
 | [0F](#phase-0f) | Gemini Neon | Revised fixture and expectations | 0.7 | [0E](#phase-0e) | Delivered |
 | [0G](#phase-0g) | Codex | Independent retest and start decision | 0.8 | [0E](#phase-0e), [0F](#phase-0f) | Passed |
 | [1A](#phase-1a) | Codex | SQLite service and host SDK | 1.1, 1.2, 1.3 | [0G](#phase-0g) | Delivered |
-| [1B](#phase-1b) | Claude Code | Auto-Green schema and UI scope | 1.4 | [1A](#phase-1a) | Delivered |
+| [1B](#phase-1b) | Claude Code | Timing add-on schema and UI scope | 1.4 | [1A](#phase-1a) | Delivered |
 | [1C](#phase-1c) | Codex | History API, import and recovery paths | 1.5, 1.6 | [1B](#phase-1b) | Implemented and tested |
 | [1D](#phase-1d) | Codex | Independent import reconciliation | 1.7 | [1C](#phase-1c) | Passed |
 | [1E](#phase-1e) | Codex | Cutover and recovery review | 1.8 | [1D](#phase-1d) | Isolated recovery passed |
@@ -84,15 +86,18 @@ The [Local verification record](AccessRelay-Database-Local-Verification.md) iden
 
 | Installed Marketplace package | Private assets + shared reference | SHA-256 of pack.json |
 |---|---:|---|
-| Auto-Green 2.2.17 | 44 + 1 | `D67893717C144A551AA6292E793DDFEE9A19471B47D38AB44D3AF22661DEDEB4` |
+| Timing add-on 2.2.17 | 44 + 1 | `D67893717C144A551AA6292E793DDFEE9A19471B47D38AB44D3AF22661DEDEB4` |
 | Autopilot 0.3.27 | 17 + 1 | `12129F68EE69441A49B2195CEC0D9C4E9E69A61AA0529258A35B4DCF7D07C5BD` |
 
 For the verification commands in the Studio record, set these paths from the Studio source checkout.
 
 ```powershell
-$approvedDeclaration = '../scripts/database-contract/auto-green-v1.json'
-$historyPackage = '../AccessRelayMarketplace-Source/packages/nba2k27-auto-green/2.2.17/pack.json'
-$eventPackage = '../AccessRelayMarketplace-Source/packages/nba2k27-autopilot/0.3.27/pack.json'
+$approvedDeclaration = (Get-Item '../scripts/database-contract/*-v1.json' -ErrorAction Stop).FullName
+$historyPackage = (Get-Item '../AccessRelayMarketplace-Source/packages/*/2.2.17/pack.json' |
+    Get-FileHash -Algorithm SHA256 | Where-Object Hash -eq 'D67893717C144A551AA6292E793DDFEE9A19471B47D38AB44D3AF22661DEDEB4').Path
+$eventPackage = (Get-Item '../AccessRelayMarketplace-Source/packages/*/0.3.27/pack.json' |
+    Get-FileHash -Algorithm SHA256 | Where-Object Hash -eq '12129F68EE69441A49B2195CEC0D9C4E9E69A61AA0529258A35B4DCF7D07C5BD').Path
+if (!$historyPackage -or !$eventPackage) { throw 'Restore the archived package versions before replay.' }
 ```
 
 | Final task | Decision and evidence |
@@ -101,7 +106,7 @@ $eventPackage = '../AccessRelayMarketplace-Source/packages/nba2k27-autopilot/0.3
 | 5.3 | **Complete.** [Installed CUDA results](AccessRelay-Database-Phase5-Installed.md) cover matched RTMO, hand and text inference, labels, latency, resources and drops. The hand and text probes had no positive matches on these crops. |
 | 7.2 | **Open.** At 76,550 feedback rows the indexed p95 was 1.705 ms. Native Home and standalone WebView2 and Chrome each ran 20 pairs. The [integrated Dashboard](AccessRelay-Database-Local-Verification.md#remaining-acceptance-checks) again timed out on 30 December with no browser child. The separate composition probe failed with a fresh temporary profile. |
 | 7.3 | **Passed.** [Clean installation, rollback, WAL backup and re-upgrade](AccessRelay-Database-Recovery-Codex.md) preserved all committed events and settings in isolated copies. |
-| 7.4 | **Open.** Installed ownership, provider, test suites and offline recording replay passed. Live Autopilot and Auto-Green writes were verified. The new games showed zero scheduling misses and no rejected writes across 216,301 reported sends. Use the same paired live runs as 2.6 for sign-off. |
+| 7.4 | **Open.** Installed ownership, provider, test suites and offline recording replay passed. Live Autopilot and the timing add-on writes were verified. The new games showed zero scheduling misses and no rejected writes across 216,301 reported sends. Use the same paired live runs as 2.6 for sign-off. |
 | 7.6 | **Complete.** The enrolled publisher verified all 904 files. Both shortcuts, 25 UI files and every asset in both add-ons matched. |
 | 7.7 | **Complete for local delivery.** The [review](AccessRelay-Database-Local-Verification.md) records phases, exact versions, hashes, counts, exceptions and recovery. Public release remains pending. |
 
@@ -142,7 +147,7 @@ Use `Microsoft.Data.Sqlite` in Studio's desktop host. The per-user location is `
 | `StreamEvents` | Studio | Connection, timestamp, event type, outcome, retry count, duration, sanitized reason |
 | `VisionMetrics` | Studio | Session, interval, provider, model, inference and frame age percentiles, confidence, drops, missed deadlines |
 | `GameEvents` | Studio envelope, plugin payload | Session, plugin, event identity, kind, timestamp, version, evidence reference |
-| `ShotAttempts` and `ShotReviews` | Auto-Green | Run, generation, receipt, profile, mode, shot type, timing, tempo, fill speed, backup reason, stream reference, outcome, review identity |
+| `ShotAttempts` and `ShotReviews` | Timing add-on | Run, generation, receipt, profile, mode, shot type, timing, tempo, fill speed, backup reason, stream reference, outcome, review identity |
 | `CalibrationHistory` | Plugin through Studio | Attempt, setting scope, old and new correction, saved or session-only status, reason, actor, reversal reference |
 | `Recordings`, `RecordingFiles` and `MoveJobs` | Studio | Stable recording ID, session, path, clip offsets, size, existing checksum, availability, move state and verification |
 | `TrainingSamples` and dataset membership | Studio with plugin labels | Sample, source clip or frame range, label origin, quality, dataset version, split, exclusions |
@@ -223,9 +228,9 @@ Use `Microsoft.Data.Sqlite` in Studio's desktop host. The per-user location is `
 
 ### Phase 1B
 
-**Claude Code** — Auto-Green schema and UI scope
+**Claude Code** — Timing add-on schema and UI scope
 
-- [x] **1.4** — Define Auto-Green's typed fields, versioned mappings and grading rules in Marketplace. Keep manual reviews linked without increasing the attempt count. Distinguish proposed, applied, persisted and failed timing changes. Bind history requests to the plugin displayed in Studio and preserve UI API 1 and shared React.
+- [x] **1.4** — Define the timing add-on's typed fields, versioned mappings and grading rules in Marketplace. Keep manual reviews linked without increasing the attempt count. Distinguish proposed, applied, persisted and failed timing changes. Bind history requests to the plugin displayed in Studio and preserve UI API 1 and shared React.
 
 **Exit evidence** — Supply a versioned Marketplace mapping, examples for attempts and reviews, and a host UI wrapper that binds the displayed plugin.
 
@@ -354,7 +359,7 @@ Use `Microsoft.Data.Sqlite` in Studio's desktop host. The per-user location is `
 **Codex** — Dataset manifests and model benchmarks
 
 - [x] **5.1** — Index source recordings, clip boundaries, frame ranges, input traces, labels, label origin, quality flags and model predictions. Track revisions and exclusions. Keep manual labels distinguishable from model-generated labels.
-- [x] **5.2** — Build reproducible dataset manifests for Auto-Green and Autopilot. Select failures, uncertain predictions and underrepresented conditions. Separate training, validation and held-out data by source session and group overlapping clips together.
+- [x] **5.2** — Build reproducible dataset manifests for the timing add-on and Autopilot. Select failures, uncertain predictions and underrepresented conditions. Separate training, validation and held-out data by source session and group overlapping clips together.
 - [x] **5.3** — Compare available RTMO variants and plugin models on matched workloads. Record hardware, runtime, provider, resolution, preprocessing, warm-up, model hash, accuracy, p50/p95/p99 latency, resource use and dropped frames. Distinguish isolated inference from gameplay workload cost.
 
 **Exit evidence** — Deliver a reproducible dataset with provenance and a hardware-specific comparison including sample counts, error rates and runtime costs. [Installed comparison](AccessRelay-Database-Phase5-Installed.md) and [staged comparison](AccessRelay-Database-Phase5-Models.md) use the same model, frame and label digests.
@@ -466,8 +471,8 @@ Paths below are relative to the two checkouts. The integration record links the 
 | Studio streaming | `RemotePlay/XboxRemoteConnection.cs`, `RemotePlay/XboxStreamSession.cs`, `Desktop/DesktopStreamTuning.cs`, `Core/DirectStreamMetrics.cs`, `Core/StreamTelemetry.cs` |
 | Studio evidence and retention | `Vision/VisionSession.cs`, `Vision/VisionDiagnosticRecorder.cs`, `Diagnostics/DiagnosticStore.cs` |
 | Studio recording management | `Desktop/DesktopGameRecording.cs`, `Desktop/DesktopRecordingFolders.cs`, `Vision/GameRecorder.cs`, `Vision/RecordingMover.cs` |
-| Marketplace Auto-Green | `plugins/nba2k27/nba2k27-auto-green/` — `src/NbaFeedbackSession.cs`, `ui/Performance.tsx`, `ui/TimingFeedback.tsx`, `training/` |
-| Marketplace Autopilot | `plugins/nba2k27/nba2k27-autopilot/` — `src/NbaAutopilotProgressStore.cs`, `docs/Autopilot-ML.md`, `training/` |
+| Marketplace Timing add-on | Feedback session, `ui/Performance.tsx`, `ui/TimingFeedback.tsx`, `training/` |
+| Marketplace Autopilot | Progress store, `docs/Autopilot-ML.md`, `training/` |
 
 Short Studio source paths use the prefix `AccessRelayStudio-Source/src/AccessRelayStudio/`. The Studio documentation and Marketplace paths start at their respective repository roots.
 
@@ -481,10 +486,10 @@ dotnet run --project src/AccessRelayStudio/Verification/Verification.csproj -c R
 node tools/ui/generate-tokens.mjs --check
 ```
 
-For each edited plugin UI, run `node build-ui.mjs` and then `pnpm exec vitest run` in that plugin directory. From `AccessRelayMarketplace-Source`, set the affected plugin ID and run the following in order.
+For each edited plugin UI, run `node build-ui.mjs` and then `pnpm exec vitest run` in that plugin directory. After resolving the archived paths above, run the following from `AccessRelayMarketplace-Source`.
 
 ```powershell
-$pluginId = 'nba2k27-auto-green'
+$pluginId = (Get-Content -LiteralPath $historyPackage -Raw | ConvertFrom-Json).id
 python tools/package_plugin.py $pluginId --sdk ../AccessRelayStudio-Source
 python tools/validate.py
 ```
@@ -513,20 +518,20 @@ The assignment board tracks current status. Append dated results here using the 
 | 29 Dec 2026 | 0F | Revision 3 fixture delivered and verified | [Fixture handoff](AccessRelay-Database-Phase0-Gemini.md), [manifest](scripts/database-fixture/data/manifest.json) and [verifier](scripts/database-fixture/verify-fixture.mjs). All 9 manifest digests verified (`contractRevision: 3`). Added `shot-feedback-import-rev3.jsonl` (34 lines: unusable run/receipt keys, same-run receipt `0`, literal `3.0`, malformed saved times) and `evidence-lifecycle.json` (4 scenarios); all 6 prior data files unchanged. |
 | 29 Dec 2026 | 0G | Passed on revision 3; Phase 1A cleared to start | [Retest and decision](AccessRelay-Database-Phase0-Codex.md#phase-0g-independent-retest-of-revision-3) and [independent checker](scripts/review-database-phase0.mjs). 37 of 37 checks passed twice (including `Asia/Kolkata` time zone); 21/21 contract checks passed on both the 5,407-row fixture and 7,540 read-only saved rows. Studio `262b5e7`, Marketplace `6017457`, both clean. Dashboard database-off baseline remains open. |
 | 29 Dec 2026 | 1A | Delivered by Codex, staged and not installed | [Handoff and evidence](AccessRelayStudio-Source/docs/development/database-phase-1a.md) and [plugin instructions](AccessRelayStudio-Source/docs/extensions/installed-game-plugins.md#optional-history-runtime-contract-34). Studio `262b5e7` with local changes, Marketplace `6017457`. Codex reports 41 of 41 packaged checks twice, 52 regression passes and a contract 33 add-on that still loads. These are synthetic tests. Live gameplay, startup and memory comparisons are still open, and so is the Dashboard database-off baseline from 0B. Existing history is untouched. |
-| 29 Dec 2026 | 1B | Delivered, checked in 1C and 1D | [Handoff, examples and limits](AccessRelayMarketplace-Source/plugins/nba2k27/nba2k27-auto-green/docs/shot-history.md), [saved examples](scripts/database-contract/auto-green-v1.json) and [checker](scripts/database-contract/verify-auto-green.mjs). Studio `262b5e7` and Marketplace `6017457`, both with local changes. Auto-Green's declaration equals contract revision 3 and gives the expected counts on the 0F fixture and on 7,600 saved rows. The unpublished 2.2.17 package loads in the staged 1A SDK. History requests are bound to the add-on on screen. Not tested in a live game. Marketplace validation stays stopped until 7A publishes 2.2.17. |
+| 29 Dec 2026 | 1B | Delivered, checked in 1C and 1D | Handoff, examples and limits, saved examples and checker. Studio `262b5e7` and Marketplace `6017457`, both with local changes. The timing add-on's declaration equals contract revision 3 and gives the expected counts on the 0F fixture and on 7,600 saved rows. The unpublished 2.2.17 package loads in the staged 1A SDK. History requests are bound to the add-on on screen. Not tested in a live game. Marketplace validation stays stopped until 7A publishes 2.2.17. |
 | 29 Dec 2026 | 1C–7E | Reassigned to Codex | All remaining work and plan maintenance transferred at the user’s request. Prior results and owners retained. |
-| 29 Dec 2026 | 1C, 1D, 1E | Implemented and checked on isolated data | Both add-ons loaded. The 1B decisions are [recorded](AccessRelayMarketplace-Source/plugins/nba2k27/nba2k27-auto-green/docs/shot-history.md#phase-1c-decisions). [Independent reconciliation](scripts/reconcile-database-history.mjs) matched 7,603 attempts, 30 reviews, 324 sessions, 4,433 unclassified attempts and zero orphans. Another line arrived after the snapshot. The 5,407-row fixture matched 5,367 attempts, 40 reviews and one orphan. Backup, restore, stale clear refusal and replay passed. |
+| 29 Dec 2026 | 1C, 1D, 1E | Implemented and checked on isolated data | Both add-ons loaded. The Marketplace history guide records the 1B decisions. [Independent reconciliation](scripts/reconcile-database-history.mjs) matched 7,603 attempts, 30 reviews, 324 sessions, 4,433 unclassified attempts and zero orphans. Another line arrived after the snapshot. The 5,407-row fixture matched 5,367 attempts, 40 reviews and one orphan. Backup, restore, stale clear refusal and replay passed. |
 | 29 Dec 2026 | 2A, 2B, 2C, 3C | Replay passed, 2.6 open | [Stream checks](AccessRelay-Database-Phase2-Codex.md) covered 1,435 observations and five gaps, all 360 first-hour intervals after seven later sessions, restart, retention and clear. The staged run repeated 18 checks and three synthetic pairs. |
 | 29 Dec 2026 | 3A, 3B, 3D | Indexed reads, export and UI checked | The plugin fixture reconciled 220 historical attempts, 192 graded, both daylight-saving transitions and ordered top 50. The focused Analytics render was 466 ms in jsdom with synthetic replies and 3,099 ms under concurrent load. Controller histograms remain live-only. |
 | 29 Dec 2026 | 4A, 4B, 4C | Catalog and media tests passed | The read-only audit found 152 jobs, 44 waiting without a source, five missing evidence references and one size discrepancy. Those categories overlap. No live moves or repairs ran. All 11 synthetic videos decoded after transfer. |
-| 29 Dec 2026 | 5A, 5B, 5C | Manifest checks passed, 5.3 open | The final package passed all 18 catalog checks. Independent calculations checked 70 local members, 43 Auto-Green members in 27 source groups and an exact 924-step Autopilot replay. No duplicate IDs or cross-split groups. |
+| 29 Dec 2026 | 5A, 5B, 5C | Manifest checks passed, 5.3 open | The final package passed all 18 catalog checks. Independent calculations checked 70 local members, 43 timing add-on members in 27 source groups and an exact 924-step Autopilot replay. No duplicate IDs or cross-split groups. |
 | 29 Dec 2026 | 6A, 6B, 6C, 6D | Offline tests passed | The game-specific tests cover evidence selection, held-out results, no change and regression. Fifteen host checks covered scope, cooldown, opt-ins, persistence, exact reversal and protection of later edits. A separate SQL assertion checked the linked audit entries in a disposable database. No live recommendation was applied. |
-| 29 Dec 2026 | 7A, 7B, 7C | Isolated candidate only | All 11 packages validated. Auto-Green passed 124 UI tests, Autopilot passed 14 and both passed core verification. Studio passed 52 core, 296 UI and seven browser checks. Early UI timeouts were rerun with longer waits. Warm median / p95 for 50 results was 2.745 / 5.641 ms at 7,634 rows and 2.312 / 6.163 ms at 76,340. Both used the profile and mode index. All 260 ordered comparisons passed. |
+| 29 Dec 2026 | 7A, 7B, 7C | Isolated candidate only | All 11 packages validated. Timing add-on passed 124 UI tests, Autopilot passed 14 and both passed core verification. Studio passed 52 core, 296 UI and seven browser checks. Early UI timeouts were rerun with longer waits. Warm median / p95 for 50 results was 2.745 / 5.641 ms at 7,634 rows and 2.312 / 6.163 ms at 76,340. Both used the profile and mode index. All 260 ordered comparisons passed. |
 | 29 Dec 2026 | 7D, 7E | Deferred | The current Local installation remains unchanged. Read-only verification reported it behind the working tree. No installation, commit, remote push or release. |
 | 29 Dec 2026 | 5A | 5.3 completed | Matched [installed model comparison](AccessRelay-Database-Phase5-Installed.md) on 180 frames per workload and six runners. All scheduled frames processed. Model selection unchanged. |
 | 29 Dec 2026 | 2C, 7B, 7C | Replay and scale passed, 2.6, 7.2 and 7.4 open | [Final verification](AccessRelay-Database-Local-Verification.md) matched all 7,655 saved and 5,407 fixture lines. All 300 ordered scale comparisons passed. Native Home and standalone rendering each ran 20 matched pairs. The full Dashboard failed before navigation. [Twelve installed replay runs](AccessRelay-Database-Gameplay-Replay.md) passed. Live Xbox performance remains unmeasured. |
 | 29 Dec 2026 | 7C | 7.3 passed | [Upgrade and rollback](AccessRelay-Database-Recovery-Codex.md) restored all 898 prior files and two protected inputs. The WAL backup, restore and re-upgrade preserved 8,686 events. All 31 copied profile and settings files matched. |
-| 29 Dec 2026 | 7D, 7E | 7.6 installed, 7.7 local review complete | After the user closed Studio, the Local publisher verified 904 files against 1,148 paths. Auto-Green 2.2.17 and Autopilot 0.3.26 are installed. Both shortcuts, 297 settings files and the source history were preserved. [Local delivery record](AccessRelay-Database-Local-Verification.md). No commit, push or public release. |
+| 29 Dec 2026 | 7D, 7E | 7.6 installed, 7.7 local review complete | After the user closed Studio, the Local publisher verified 904 files against 1,148 paths. Timing add-on 2.2.17 and Autopilot 0.3.26 are installed. Both shortcuts, 297 settings files and the source history were preserved. [Local delivery record](AccessRelay-Database-Local-Verification.md). No commit, push or public release. |
 | 29 Dec 2026 | 7B–7E | Rechecked after concurrent verification-window updates | Final Studio fingerprint `3A7B8570BD61`, host `7231EC359D51`. All 904 files, 144 host checks, both imports, 300 ordered scale results, 12 replay arms and the recovery drill passed again. Native Home met the measured limits across 20 serial pairs. The embedded Dashboard timed out with history off. No live measurements claimed. |
 | 29 Dec 2026 | 1D, 2C, 7C | Live import passed, one recording observed | [First ten minutes of Open Court Athletics](AccessRelay-Database-Local-Verification.md#live-open-court-athletics-verification). All 7,655 original rows matched. 19 diagnostic attempts matched live SQLite rows, 13 Autopilot makes and 35,704 video frames were observed. Detailed stream history was off. The paired performance checks remain open. |
 | 29 Dec 2026 | 3B | 3.5 reopened | Score and grade reset in the same video. Autopilot grouped all 13 confirmed threes under one game ID. Two start markers preceded the first shot and no end marker separated the games. No live data changed. |

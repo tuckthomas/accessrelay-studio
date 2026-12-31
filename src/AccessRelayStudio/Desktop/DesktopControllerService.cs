@@ -23,6 +23,7 @@ internal sealed class DesktopControllerService : IDesktopModule, IMarketplaceIns
     private StickDeadzone _deadzone;
     private FeedbackSettings _feedbackSettings;
     private CoPilotSettings _coPilotSettings;
+    private GameSwitchSettings _gameSwitches;
     private readonly ControllerAutoConnect _arrivals = new();
     private bool _autoConnect;
     private string? _autoConnectError;
@@ -232,6 +233,7 @@ internal sealed class DesktopControllerService : IDesktopModule, IMarketplaceIns
         _deadzone = _store.LoadStickDeadzone();
         _feedbackSettings = _store.LoadFeedbackSettings();
         _coPilotSettings = _store.LoadCoPilotSettings();
+        _gameSwitches = _store.LoadGameSwitches();
         _autoConnect = _store.LoadAutoConnect();
         _hideController = _store.LoadHideController();
         _isolation = new(new HidHideDriver(), () => HidHideDriver.KernelPath(Environment.ProcessPath!), Path.Combine(_store.DirectoryPath, "hidden-controller.restore"));
@@ -286,6 +288,7 @@ internal sealed class DesktopControllerService : IDesktopModule, IMarketplaceIns
         },
         devices = _runtime()?.Latest?.Input.Devices ?? [], selectedDeviceId = _runtime()?.Latest?.Input.DeviceId,
         autoConnect = _autoConnect, hideController = _hideController, canHideController = HidHideDriver.IsInstalled, deadzone = _deadzone, feedback = _feedbackSettings,
+        gameSwitches = _gameSwitches,
         coPilot = _coPilotSettings with { Enabled = _runtime()?.CoPilotSettings.Enabled == true },
         gamePacks = _packs.Where(pack => pack.Theme is null && pack.Manifest.TrainingAdapter == "none" && pack.Manifest.Runtime is null && string.IsNullOrEmpty(pack.Manifest.GameId)).Select(pack => new { key = pack.Manifest.Id + "@" + pack.Manifest.Version, manifest = pack.Manifest,
             pack.ManifestSha256, models = pack.Manifest.Assets.Where(asset => asset.Kind == GamePackAssetKind.VisionManifest).Select(asset => asset.Path) }),
@@ -331,7 +334,8 @@ internal sealed class DesktopControllerService : IDesktopModule, IMarketplaceIns
         var recording = runtime?.Recording;
         return new
         {
-            connected = sample?.Input.IsConnected == true, deviceName = sample?.Input.Device?.Name ?? "No controller connected",
+            connected = sample?.Input.IsConnected == true, deviceName = sample?.Input.Device?.Name ?? (runtime?.Switches?.Connected == true ? "Adaptive switches" : "No controller connected"),
+            switchesConnected = runtime?.Switches?.Connected == true,
             devices = sample?.Input.Devices ?? [], selectedDeviceId = sample?.Input.DeviceId,
             input = sample?.Input.State ?? default, output = sample?.Output ?? default,
             outputActive = runtime?.HasOutput == true, scriptsEnabled = runtime?.ScriptsEnabled == true,
@@ -376,6 +380,28 @@ internal sealed class DesktopControllerService : IDesktopModule, IMarketplaceIns
             }
             case "feedbackTest":
                 return new { queued = Runtime.TestFeedback(), status = Runtime.FeedbackStatus };
+            case "gameSwitchDetect":
+                RequireEditable();
+                var switchReader = Runtime.Switches ?? throw new InvalidOperationException("Keyboard switch input is unavailable.");
+                return await switchReader.DetectAsync(_lifetime.Token);
+            case "gameSwitchSave":
+            {
+                RequireEditable();
+                var settings = args.GetProperty("settings").Read<GameSwitchSettings>();
+                settings.Validate();
+                var runtime = Runtime;
+                bool apply = settings.Enabled || _gameSwitches.Enabled;
+                if (apply) runtime.ConfigureSwitches(settings);
+                try { _store.SaveGameSwitches(settings); }
+                catch
+                {
+                    if (apply) runtime.ConfigureSwitches(_gameSwitches);
+                    throw;
+                }
+                _gameSwitches = settings;
+                _notice = settings.Enabled ? "Gameplay switches enabled. Release all controls." : "Gameplay switches off.";
+                break;
+            }
             case "coPilotSave":
             {
                 RequireEditable();
@@ -773,7 +799,9 @@ internal sealed class DesktopControllerService : IDesktopModule, IMarketplaceIns
     internal bool AutoConnectDue()
     {
         if (_disposed || _runtime() is not { Latest: { } sample } runtime) return false;
-        return _arrivals.Observe(_autoConnect, sample.Input.IsConnected, runtime.HasOutput || Output.On || Output.Opening,
+        bool gamepadConnected = sample.Input.IsConnected &&
+            (runtime.Switches?.Enabled != true || sample.Input.PrimaryConnected || sample.Input.CompanionConnected);
+        return _arrivals.Observe(_autoConnect, gamepadConnected, runtime.HasOutput || Output.On || Output.Opening,
             runtime.IsVisionTrainingRecording || runtime.Recording.IsRecording, Environment.TickCount64);
     }
 

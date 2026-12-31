@@ -14,6 +14,10 @@
     <None Update="Fixtures/object-grid-*.bin" CopyToOutputDirectory="PreserveNewest" />
     <Compile Include="Program.cs" />
     <Compile Include="RtmoChecks.cs" />
+    <Compile Include="CaptionFusionChecks.cs" />
+    <Compile Include="CaptionAudioChecks.cs" />
+    <Compile Include="CaptionModelChecks.cs" />
+    <Compile Include="CaptionVisualChecks.cs" />
     <Compile Include="ObjectDetectorChecks.cs" />
     <Compile Include="../Desktop/Soundboard.cs" Link="Soundboard.cs" />
     <Compile Include="SoundboardChecks.cs" />
@@ -33,6 +37,7 @@
     <Compile Include="PcGameScannerChecks.cs" />
     <Compile Include="../Desktop/PcGameScanner.cs" Link="Desktop/PcGameScanner.cs" />
     <Compile Include="GameOverlayChecks.cs" />
+    <Compile Include="../Desktop/CaptionPlacement.cs" Link="Desktop/CaptionPlacement.cs" />
     <Compile Include="../Desktop/DesktopGameOverlayPlacement.cs;../Desktop/DesktopGameOutlineWindow.cs" Link="Desktop/%(Filename)%(Extension)" />
     <Compile Include="XboxDecoderSelectionChecks.cs" />
     <Compile Include="XboxStreamReadingChecks.cs" />

@@ -8,6 +8,8 @@ public sealed record VoiceEffects
     public double FormantStrength { get; init; } = 1;
     public double[] PreEqDb { get; init; } = new double[10];
     public double[] PostEqDb { get; init; } = new double[10];
+    public bool BypassPreEq { get; init; }
+    public bool BypassPostEq { get; init; }
     public double LowCutHz { get; init; }
     public int HumHz { get; init; }
     public double GateThresholdDb { get; init; } = -80;

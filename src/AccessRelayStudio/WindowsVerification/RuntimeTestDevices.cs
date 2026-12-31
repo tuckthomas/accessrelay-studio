@@ -17,6 +17,7 @@ namespace AccessRelayStudio.Input
         internal ControllerDevice? Device { get; init; }
         internal int Polls => Volatile.Read(ref _polls);
         private long _connectionVersion = 1;
+        public GameSwitchInput? Switches { get; init; }
         private CoPilotSettings _coPilot = new();
         private ControllerState _companion;
         private bool _companionConnected;
@@ -35,11 +36,12 @@ namespace AccessRelayStudio.Input
             {
             Interlocked.Increment(ref _polls);
             var pressed = _pressedPaddles; _pressedPaddles = PaddleButtons.None;
-            return new(_connected || (_coPilot.Enabled && _companionConnected),
+            var switches = Switches?.Sample() ?? default;
+            return CoPilotInputMonitor.CombineSwitches(new(_connected || (_coPilot.Enabled && _companionConnected),
                 CoPilotInput.Merge(_state, _connected, _companion, _companionConnected, _coPilot), "Simulated device", "verification", false, "",
                 _connected ? _paddles : PaddleButtons.None,
-                pressed, _connectionVersion) { SupportsBackgroundInput = true, PrimaryConnected = _connected, CompanionConnected = _coPilot.Enabled && _companionConnected,
-                    Device = _connected ? Device : null, NavigationState = _state, NavigationConnected = _connected };
+                pressed, _connectionVersion + switches.Version) { SupportsBackgroundInput = true, PrimaryConnected = _connected, CompanionConnected = _coPilot.Enabled && _companionConnected,
+                    Device = _connected ? Device : null, NavigationState = _state, NavigationConnected = _connected }, switches.Connected, switches.Mask);
             }
         }
         public void SelectDevice(string? id) { }

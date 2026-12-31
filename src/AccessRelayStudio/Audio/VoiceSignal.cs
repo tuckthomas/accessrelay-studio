@@ -118,7 +118,12 @@ internal sealed class VoiceSignal(VoiceSettings settings, int bufferMilliseconds
         bool bypass = config.Muted || config.Effects.Bypass || config.Effects.Mix == 0;
         if (config.Muted) _work.AsSpan(0, count).Clear();
         _effects.Prepare(_work, count, config.Effects, config.Muted);
-        if (_preset != config.Preset)
+        if (bypass)
+        {
+            _preset = null;
+            _filters = [];
+        }
+        else if (_preset != config.Preset)
         {
             _preset = config.Preset;
             _filters = CreateFilters(config.Preset);

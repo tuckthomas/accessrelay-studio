@@ -30,7 +30,7 @@ export interface NotificationState {
   delivery: NotificationDelivery; overlay?: NotificationOverlay;
 }
 type HostMessage = { type: 'snapshot'; state: StudioState } | { type: 'status'; status: StudioStatus }
-  | { type: 'notifications'; notifications: NotificationState } | { type: 'closeRequested' } | { type: 'diagnosticsChanged' } | { type: 'recordingsChanged' }
+  | { type: 'notifications'; notifications: NotificationState } | { type: 'closeRequested' } | { type: 'diagnosticsChanged' } | { type: 'recordingsChanged' } | { type: 'captionsChanged' }
   | { type: 'workspaceEvent'; pluginId: string; eventType: string; payload?: unknown }
   | { type: 'response'; id: string; ok: boolean; result?: any; error?: string };
 const getWebView = () => window.chrome?.webview;
@@ -48,7 +48,7 @@ export class DesktopBridge {
       if (!pending) return;
       window.clearTimeout(pending.timer); this.pending.delete(message.id);
       if (message.ok) pending.resolve(message.result); else pending.reject(new Error(message.error || 'The action could not be completed.'));
-    } else if (message.type === 'snapshot' || message.type === 'status' || message.type === 'notifications' || message.type === 'closeRequested' || message.type === 'diagnosticsChanged' || message.type === 'recordingsChanged' || message.type === 'workspaceEvent') this.listeners.forEach(listener => listener(message));
+    } else if (message.type === 'snapshot' || message.type === 'status' || message.type === 'notifications' || message.type === 'closeRequested' || message.type === 'diagnosticsChanged' || message.type === 'recordingsChanged' || message.type === 'captionsChanged' || message.type === 'workspaceEvent') this.listeners.forEach(listener => listener(message));
   };
   subscribe(listener: (message: HostMessage) => void) {
     this.listeners.add(listener);
@@ -200,6 +200,16 @@ function previewNotification(action: string, args: any) {
     message: args.message, atUtc: new Date().toISOString(), read: !!args.quiet, quiet: !!args.quiet, offersPage: !!args.offersPage });
   return null;
 }
+const previewCaptions = {
+  enabled: false, version: 1, status: 'Off', lines: [], speakers: [],
+  settings: {
+    loopback: false, speechModel: '', language: 'auto', recognition: true, speakerModel: '',
+    visual: 'game', region: { left: 0, top: .62, width: .34, height: .34 }, self: 'suppress',
+    lead: 250, lag: 250, hold: 650, threshold: 68, margin: 10, announce: false, requireIndicator: false,
+    font: 'Segoe UI', size: 24, bold: true, outline: false, accents: false, ink: 'White', background: 'Black',
+    textOpacity: 100, opacity: 85, lines: 3, fade: 6, position: 'bottom', x: 50, y: 80
+  }
+};
 let keepPreviewReports = false;
 async function previewCommand(method: string, args: any): Promise<any> {
   await new Promise(resolve => setTimeout(resolve, 80));
@@ -207,6 +217,17 @@ async function previewCommand(method: string, args: any): Promise<any> {
   const voice = previewState.voice;
   const action = method.split('.')[1];
   if (method === 'app.bootstrap') return structuredClone(previewState);
+  if (method.startsWith('captions.')) {
+    if (action === 'models') return { speech: [{ id: 'local', name: 'Example speech model' }], speakers: [] };
+    if (action === 'import') return null;
+    if (action === 'configure') previewCaptions.settings = args;
+    if (action === 'enable') {
+      previewCaptions.enabled = args.enabled;
+      previewCaptions.status = args.enabled ? 'Preview only' : 'Off';
+    }
+    previewCaptions.version++;
+    return structuredClone(previewCaptions);
+  }
   if (method.startsWith('app.notifications.')) return previewNotification(method.slice(18), args);
   if (method === 'app.narration.choices') return { voices: [{ id: 'windows', label: 'Windows default' }], packInstalled: false, profilesInstalled: false };
   if (method === 'app.narration.configure') {
@@ -300,6 +321,8 @@ async function previewCommand(method: string, args: any): Promise<any> {
     } else if (action === 'stickySave') controller.activeProfile.stickyControls = args.controls;
     else if (action === 'smoothingSave') controller.activeProfile.smoothing = args.settings;
     else if (action === 'feedbackSave') controller.feedback = args.settings;
+    else if (action === 'gameSwitchDetect') throw new Error('Detect a switch in the installed desktop app.');
+    else if (action === 'gameSwitchSave') controller.gameSwitches = args.settings;
     else if (action === 'coPilotSave') controller.coPilot = args.settings;
     else if (action === 'packCreateSetup') {
       const pack = controller.gamePacks?.find((item: any) => item.key === args.key);

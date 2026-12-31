@@ -88,7 +88,8 @@ internal sealed class RemotePlayCapture : IVisionFrameSource
         catch { capture.Dispose(); throw; }
     }
 
-    public void Start(nint hwnd, bool gpuFrames = false, nint adapter = 0, bool useSystemUpdateInterval = false)
+    public void Start(nint hwnd, bool gpuFrames = false, nint adapter = 0, bool useSystemUpdateInterval = false,
+        int sampleIntervalMs = 0)
     {
         Stop();
         lock (_gate)
@@ -103,6 +104,7 @@ internal sealed class RemotePlayCapture : IVisionFrameSource
             {
                 var graphics = new CaptureD3D11(adapter: adapter);
                 resource = new(hwnd, graphics);
+                resource.SampleIntervalMs = sampleIntervalMs;
                 if (gpuFrames) resource.GpuFrames = new GpuCaptureBuffer(graphics);
                 resource.Item = CaptureD3D11.CreateItem(hwnd);
                 resource.Size = resource.Item.Size;
@@ -118,7 +120,7 @@ internal sealed class RemotePlayCapture : IVisionFrameSource
                     && ApiInformation.IsPropertyPresent("Windows.Graphics.Capture.GraphicsCaptureSession", "MinUpdateInterval"))
                 {
                     resource.DefaultMinimumUpdateIntervalMs = resource.Session.MinUpdateInterval.TotalMilliseconds;
-                    if (!useSystemUpdateInterval) resource.Session.MinUpdateInterval = TimeSpan.FromMilliseconds(1);
+                    if (!useSystemUpdateInterval) resource.Session.MinUpdateInterval = TimeSpan.FromMilliseconds(Math.Max(1, sampleIntervalMs));
                     resource.EffectiveMinimumUpdateIntervalMs = resource.Session.MinUpdateInterval.TotalMilliseconds;
                 }
                 resource.Pool.FrameArrived += FrameArrived;
@@ -243,6 +245,10 @@ internal sealed class RemotePlayCapture : IVisionFrameSource
                     }
                     else
                     {
+                        // Caption-only capture on systems without WGC interval support.
+                        if (resource.SampleIntervalMs > 0 && _latestTicks != 0 &&
+                            Stopwatch.GetElapsedTime(_latestTicks, captureTicks).TotalMilliseconds < resource.SampleIntervalMs - 4)
+                            return;
                         long compositorTicks = checked((long)(frame.SystemRelativeTime.Ticks *
                             ((double)Stopwatch.Frequency / TimeSpan.TicksPerSecond)));
                         published = resource.GpuFrames is { } gpu
@@ -350,6 +356,7 @@ internal sealed class RemotePlayCapture : IVisionFrameSource
         internal GraphicsCaptureSession? Session;
         internal SizeInt32 Size;
         internal bool Paused;
+        internal int SampleIntervalMs;
         internal double? DefaultMinimumUpdateIntervalMs, EffectiveMinimumUpdateIntervalMs;
         public void Dispose()
         {

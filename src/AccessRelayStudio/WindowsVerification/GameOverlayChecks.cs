@@ -16,6 +16,30 @@ internal static class GameOverlayChecks
 
     private static void Require(bool condition, string message) { if (!condition) throw new Exception(message); }
 
+    [DllImport("user32.dll")] private static extern nint SendMessageW(nint hwnd, uint msg, nuint w, nint l);
+
+    internal static void CheckCaptions()
+    {
+        foreach (int w in new[] { 380, 1000, 1920, 2560 })
+        foreach (string position in new[] { "bottom", "top", "custom" })
+        {
+            int h = w * 9 / 16;
+            var r = CaptionPlacement.Fit(w, h, new CaptionSettings { Position = position, X = 100, Y = 100 });
+            Require(r.X >= 0 && r.Y >= 0 && r.X + r.Width <= w && r.Y + r.Height <= h, "Caption area clipped.");
+            Require(position != "bottom" || r.X >= w * .34 || r.Y + r.Height <= h * .62, "Caption covers the speaker indicator.");
+        }
+        // Hidden, no activation, no synthetic input to any existing window.
+        nint window = CreateWindowExW(0x08000020, "STATIC", "Caption test", 0, 0, 0, 320, 120, 0, 0, 0, 0);
+        try
+        {
+            CaptionInput.Attach(window);
+            Require(SendMessageW(window, 0x84, 0, 0) == -1 && SendMessageW(window, 0x21, 0, 0) == 3,
+                "Caption window intercepted clicks or requested activation.");
+        }
+        finally { if (window != 0) DestroyWindow(window); }
+        Console.WriteLine("PASS caption layout, hit testing and non-activation.");
+    }
+
     private static void CheckGeometry()
     {
         Require(PictureFit.Center(1000, 1000, 1600, 900) == new PictureFit(0, 218.75, 1000, 562.5), "The picture was not centered.");

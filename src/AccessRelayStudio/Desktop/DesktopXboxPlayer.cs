@@ -251,6 +251,7 @@ public sealed partial class DesktopXboxPlayer : Window
         _closing = true;
         _surfaceNotice?.Destroy();
         _surfaceStats?.Destroy();
+        _captionLayer?.Destroy();
         CancelDrag();
         Unbind();
         Activated -= PlayerActivated;

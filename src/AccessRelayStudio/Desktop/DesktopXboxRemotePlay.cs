@@ -371,6 +371,8 @@ internal sealed partial class DesktopVisionService
                 {
                     ReadStreamOverlay = ReadStreamOverlay,
                     ToggleStreamOverlay = ToggleStreamOverlay,
+                    ToggleCaptions = ToggleCaptionsAsync,
+                    ReadCaptions = () => Captioning,
                     NotificationAppearance = Notifications?.Overlay ?? NotificationOverlay.Default,
                     Narration = PlayerNarration,
                     ReadRegions = GetDetectionRegions,

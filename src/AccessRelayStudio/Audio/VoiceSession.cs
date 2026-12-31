@@ -429,7 +429,7 @@ public sealed class VoiceSession : IDisposable
                 {
                     _output = new WasapiOut(output, AudioClientShareMode.Shared, true, 20);
                     _output.PlaybackStopped += PlaybackStopped;
-                    _output.Init(_signal.ToWaveProvider());
+                    _output.Init(new CaptionAudioMonitor(_signal).ToWaveProvider());
                 }
                 _virtual?.Start(_signal, error => ReportFailure(error, "Virtual microphone playback stopped."));
                 if (_neural is { } worker)

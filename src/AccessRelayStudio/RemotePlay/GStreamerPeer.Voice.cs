@@ -223,7 +223,9 @@ internal sealed partial class GStreamerPeer
             gst_buffer_fill(buffer, 0, in MemoryMarshal.GetReference(bytes), (nuint)bytes.Length);
             XboxStatsCollector.StampBuffer(buffer, (long)_voiceNext);
             _voiceNext += (ulong)samples.Length * 1_000_000_000 / VoiceRate;
-            return gst_app_src_push_buffer(_voice, buffer) == 0; // Takes the buffer in every case.
+            bool sent = gst_app_src_push_buffer(_voice, buffer) == 0; // Takes the buffer in every case.
+            if (sent) Audio.CaptionAudioSession.OfferOutbound(samples);
+            return sent;
         }
     }
 }

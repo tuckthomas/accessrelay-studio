@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
+using AccessRelayStudio.Audio;
 using AccessRelayStudio.Core;
 using AccessRelayStudio.Output;
 using AccessRelayStudio.Vision;
@@ -151,8 +152,32 @@ internal sealed class RustMediaPeer : IXboxMediaPeer, IRustDecodedVideoTrack
             OnTrace = Marshal.GetFunctionPointerForDelegate(_onTrace)
         };
         ThrowIfFailed(ar_media_session_create(in cfg, in cbs, out _handle), "ar_media_session_create");
+        CaptionAudioSession.XboxChanged += UpdateCaptionTap;
+        if (CaptionAudioSession.WantsXbox) UpdateCaptionTap();
         if (compose && ar_media_session_get_swapchain(_handle, out nint sc) == Ok)
             _swapChain = sc;
+    }
+
+    private unsafe void UpdateCaptionTap()
+    {
+        lock (_gate)
+        {
+            if (_disposed || _handle == 0) return;
+            delegate* unmanaged[Cdecl]<short*, nuint, long, void> callback = &OnCaptionAudio;
+            if (ar_media_session_set_caption_tap(_handle, CaptionAudioSession.WantsXbox ? (nint)callback : 0) != Ok)
+                _trace?.Invoke("The Xbox caption audio tap could not be updated.");
+        }
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(System.Runtime.CompilerServices.CallConvCdecl)])]
+    private static unsafe void OnCaptionAudio(short* samples, nuint count, long ticks)
+    {
+        try
+        {
+            if (samples != null && count is > 0 and <= 960)
+                CaptionAudioSession.OfferXbox(new ReadOnlySpan<short>(samples, (int)count), ticks);
+        }
+        catch (Exception) { /* Never unwind managed exceptions into Rust. */ }
     }
 
     private void HandleChannelMessage(nint ctx, ulong gen, uint kind, nint data, nuint len)
@@ -612,7 +637,9 @@ internal sealed class RustMediaPeer : IXboxMediaPeer, IRustDecodedVideoTrack
         lock (_gate)
         {
             if (_disposed || _handle == 0 || samples.IsEmpty) return false;
-            return ar_media_session_send_voice_pcm(_handle, in MemoryMarshal.GetReference(samples), (nuint)samples.Length, leadMilliseconds) == Ok;
+            bool sent = ar_media_session_send_voice_pcm(_handle, in MemoryMarshal.GetReference(samples), (nuint)samples.Length, leadMilliseconds) == Ok;
+            if (sent) CaptionAudioSession.OfferOutbound(samples);
+            return sent;
         }
     }
 
@@ -656,6 +683,7 @@ internal sealed class RustMediaPeer : IXboxMediaPeer, IRustDecodedVideoTrack
             handle = _handle; _handle = 0;
             swapChain = _swapChain; _swapChain = 0;
         }
+        CaptionAudioSession.XboxChanged -= UpdateCaptionTap;
         ended?.Invoke();
         Interlocked.Exchange(ref _diagnostics, null)?.SourceEnded("The Xbox connection ended.");
         Interlocked.Exchange(ref _recorder, null)?.SourceEnded("The Xbox connection ended.");

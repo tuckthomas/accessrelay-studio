@@ -14,6 +14,7 @@ internal interface IControllerInput : IDisposable
     void EndPollingForExit(List<Action> releases) => EndPolling();
     void SelectDevice(string? id);
     void SetVirtualOutputActive(bool active);
+    GameSwitchInput? Switches => null;
     CoPilotSettings CoPilotSettings => new();
     void ConfigureCoPilot(CoPilotSettings settings) => throw new InvalidOperationException("Co-pilot input is unavailable in this host.");
     Action<double>? CreateVibrationSink(long connectionVersion) => null;

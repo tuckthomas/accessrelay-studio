@@ -317,6 +317,10 @@ public sealed partial class DesktopWindow : Window
                 History = _history,
                 XboxCpuConversion = _preferences.LoadXboxCpuConversion(),
                 ReadStreamOverlay = () => _streamOverlay,
+                CaptionsChanged = () =>
+                {
+                    if (_ready && !_closing && _page == "captions" && _clientVisible) Post(new { type = "captionsChanged" });
+                },
                 ToggleStreamOverlay = () =>
                 {
                     SetStreamOverlay(_streamOverlay with { Enabled = !_streamOverlay.Enabled });
@@ -694,6 +698,7 @@ public sealed partial class DesktopWindow : Window
             }
             else if (method.StartsWith("controller.", StringComparison.Ordinal)) result = await _controller!.InvokeAsync(method[11..], parameters);
             else if (method.StartsWith("vision.", StringComparison.Ordinal)) result = await _vision!.InvokeAsync(method[7..], parameters);
+            else if (method.StartsWith("captions.", StringComparison.Ordinal)) result = await _vision!.CaptionCommandAsync(method[9..], parameters);
             else if (method.StartsWith("voice.", StringComparison.Ordinal))
             {
                 // The page can't see where a dropped file is, so the paths come from WebView2.
@@ -707,7 +712,7 @@ public sealed partial class DesktopWindow : Window
             bool sent = Post(new { type = "response", id, ok = true, result }, initial ? "bridge.initial" : "bridge.response");
             // Bootstrap already contains a full snapshot. Start the periodic interval on successful delivery.
             if (initial && sent) _snapshotAt = Stopwatch.GetTimestamp();
-            if (!historyRead && !method.StartsWith("app.diagnostics.", StringComparison.Ordinal) && !method.StartsWith("app.recordings.", StringComparison.Ordinal)
+            if (!historyRead && !method.StartsWith("captions.", StringComparison.Ordinal) && !method.StartsWith("app.diagnostics.", StringComparison.Ordinal) && !method.StartsWith("app.recordings.", StringComparison.Ordinal)
                 && !method.StartsWith("app.models.", StringComparison.Ordinal)
                 && (!method.StartsWith("app.llm.", StringComparison.Ordinal) || method is "app.llm.setActive" or "app.llm.saveProvider" or "app.llm.deleteProvider" or "app.llm.providerAction")
                 && !method.StartsWith("app.notifications.", StringComparison.Ordinal) && !method.StartsWith("workspace.", StringComparison.Ordinal)
@@ -735,7 +740,7 @@ public sealed partial class DesktopWindow : Window
         if (method.StartsWith("app.library.", StringComparison.Ordinal))
             return await PcLibrary.InvokeAsync(method[12..], args);
         if (method.StartsWith("app.models.", StringComparison.Ordinal))
-            return await (_audioModels ??= new(() => _voice?.HoldsModels() == true, () => { _voice?.ModelsChanged(); PublishSnapshot(); },
+            return await (_audioModels ??= new(() => _voice?.HoldsModels() == true || _vision?.Captioning == true, () => { _voice?.ModelsChanged(); PublishSnapshot(); },
                 _voice?.ModelPackages() ?? [], onBeforeRemoveLlm: id => _llm?.UnloadIfLoadedAsync(id) ?? Task.CompletedTask))
                 .InvokeAsync(method[11..], args);
         if (method.StartsWith("app.llm.", StringComparison.Ordinal))
@@ -816,7 +821,7 @@ public sealed partial class DesktopWindow : Window
                 string page = args.Text("page", "dashboard");
                 bool isWorkspacePage = page.StartsWith("workspace:", StringComparison.Ordinal)
                     && _gamePlugins?.FindWorkspacePlugin(page[10..]) is not null;
-                if (!isWorkspacePage && page is not ("dashboard" or "controller" or "scripts" or "vision" or "training" or "voice" or "library" or "plugins" or "marketplace" or "gameAddon" or "settings")) throw new InvalidDataException("Choose an available page.");
+                if (!isWorkspacePage && page is not ("dashboard" or "controller" or "scripts" or "vision" or "training" or "voice" or "captions" or "library" or "plugins" or "marketplace" or "gameAddon" or "settings")) throw new InvalidDataException("Choose an available page.");
                 bool resuming = !_clientVisible || page != _page;
                 _page = page; _clientVisible = args.Flag("visible", true); UpdatePresentation();
                 if (_vision != null) _vision.DisplayedHistoryOwner = page == "gameAddon" ? args.Text("pluginId") : null;
@@ -1237,6 +1242,7 @@ public sealed partial class DesktopWindow : Window
         _narration.Interrupt(pause: true);
         try { _assistant?.Stop(); } catch (Exception error) { failures.Add(error); }
         try { _controller?.StopOutput(); } catch (Exception error) { failures.Add(error); }
+        try { _vision?.StopCaptions(); } catch (Exception error) { failures.Add(error); }
         _vision?.StopGameRecording();
         try { if (_vision is not null) await _vision.InvokeAsync("stop", JsonSerializer.SerializeToElement(new { })); } catch (Exception error) { failures.Add(error); }
         try { if (_voice is not null) await _voice.InvokeAsync("stop", JsonSerializer.SerializeToElement(new { })); } catch (Exception error) { failures.Add(error); }

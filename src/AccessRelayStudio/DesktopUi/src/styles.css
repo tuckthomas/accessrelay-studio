@@ -1244,7 +1244,7 @@ div.ui-toast-message { display: grid; justify-items: start; gap: var(--space-2);
 .voice-hum-field { flex-direction: row; align-items: center; justify-content: space-between; gap: var(--space-3); }
 .voice-hum-field > .ui-select-trigger { width: 132px; flex-shrink: 0; }
 .voice-effect-controls { display: flex; flex-direction: column; gap: var(--space-3); min-width: 0; }
-.voice-eq-heading { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); }
+.voice-eq-heading { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); flex-wrap: wrap; }
 .voice-equalizer { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: var(--space-4); }
 
 .voice-library-intro { display: flex; align-items: center; justify-content: space-between; gap: var(--space-6); flex-wrap: wrap; }

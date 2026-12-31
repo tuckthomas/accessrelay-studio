@@ -471,6 +471,8 @@
                         <local:PlayerOverlayButton x:Name="Advanced" Style="{StaticResource OptionButton}" Content="Advanced settings"
                                 AutomationProperties.Name="Advanced settings"/>
                         <TextBlock Text="Current stream" FontWeight="SemiBold" Margin="0,4,0,0"/>
+                        <local:PlayerOverlayButton x:Name="CaptionsToggle" Style="{StaticResource OptionButton}"
+                                Content="Start live captions" AutomationProperties.Name="Start live captions"/>
                         <local:PlayerOverlayButton x:Name="StreamStatsToggle" Style="{StaticResource OptionButton}"
                                 Content="Show stream statistics" AutomationProperties.Name="Show stream statistics"
                                 ToolTipService.ToolTip="Choose statistics in Studio under Settings → General."/>

@@ -115,6 +115,21 @@ internal sealed class VisionSession : IDisposable
     private readonly List<(VisionCrop Crop, TaskCompletionSource<CapturedCropFrame?> Completion)> _cropRequests = [];
     private readonly List<(IReadOnlyList<VisionAutopilotHudCrop> Crops, TaskCompletionSource<Dictionary<string, CapturedCropFrame>?> Completion)> _multiCropRequests = [];
     internal Func<bool>? IsPriorityOcrBusy { get; set; }
+    private TaskCompletionSource<CapturedVisionFrame?>? _captionRequest;
+
+    // One idle frame, never a backlog. Ownership transfers to the caption thread for
+    // cropping and any GPU readback. Release the lease before starting Windows OCR.
+    internal CapturedCropFrame? CaptureCaptionCrop(VisionCrop region, Func<bool> yield, CancellationToken stop)
+    {
+        var request = new TaskCompletionSource<CapturedVisionFrame?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(stop);
+        timeout.CancelAfter(175);
+        using var registration = timeout.Token.Register(() => request.TrySetResult(null));
+        Interlocked.Exchange(ref _captionRequest, request)?.TrySetResult(null);
+        using var frame = request.Task.GetAwaiter().GetResult();
+        Interlocked.CompareExchange(ref _captionRequest, null, request);
+        return frame == null || stop.IsCancellationRequested || yield() ? null : SliceCrop(frame, region);
+    }
     internal IVisionGuideProvider? GuideProvider { get; set; }
     private volatile VisionGuideFrame? _manualGuides;
     internal VisionGuideFrame? Guides
@@ -830,6 +845,13 @@ internal sealed class VisionSession : IDisposable
                             var lease = frame.Transfer();
                             guides = Task.Run(() => MeasureGuides(lease, provider, cancellation));
                         }
+                        else if (fresh && !hasDecision && sampled.ShotToken == 0 &&
+                            Volatile.Read(ref _captionRequest) != null &&
+                            Interlocked.Exchange(ref _captionRequest, null) is { } captionRequest)
+                        {
+                            var lease = frame.Transfer();
+                            if (!captionRequest.TrySetResult(lease)) lease.Dispose();
+                        }
                     }
                 }
                 else if (!source.IsRunning)
@@ -860,6 +882,7 @@ internal sealed class VisionSession : IDisposable
             }
             lock (_gate)
             {
+                Interlocked.Exchange(ref _captionRequest, null)?.TrySetResult(null);
                 foreach (var pendingCrop in _cropRequests) pendingCrop.Completion.TrySetResult(null);
                 _cropRequests.Clear();
                 foreach (var pendingMulti in _multiCropRequests) pendingMulti.Completion.TrySetResult(null);
@@ -1100,7 +1123,7 @@ internal sealed class VisionSession : IDisposable
         return recorder?.Completion.WaitAsync(cancellation) ?? Task.CompletedTask;
     }
 
-    private static CapturedCropFrame? SliceCrop(CapturedVisionFrame frame, VisionCrop crop)
+    internal static CapturedCropFrame? SliceCrop(CapturedVisionFrame frame, VisionCrop crop)
     {
         if (frame.Width <= 0 || frame.Height <= 0) return null;
         int x0 = Math.Clamp((int)Math.Floor(crop.Left * frame.Width), 0, frame.Width - 1);

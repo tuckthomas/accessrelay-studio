@@ -1,8 +1,8 @@
 import { useState, type ReactNode } from 'react';
-import { Button, Field, OnOffButton, Select, SelectOption, Slider, Tabs } from './ui';
+import { Button, Field, OnOffButton, Select, SelectOption, Slider, StatusText, Tabs } from './ui';
 import { defaultEffects, defaultSettings, type VoiceEffects, type VoiceSettings } from './useLiveVoiceSettings';
 
-type Props = { settings: VoiceSettings; disabled: boolean; update: (change: (current: VoiceSettings) => VoiceSettings) => void };
+type Props = { settings: VoiceSettings; disabled: boolean; recordingPlaying?: boolean; update: (change: (current: VoiceSettings) => VoiceSettings) => void };
 
 const recipes: { name: string; pitch?: number; preset?: string; effects?: Partial<VoiceEffects> }[] = [
   { name: 'Natural' }, { name: 'Warm', preset: 'warm' }, { name: 'Bright', preset: 'bright' }, { name: 'Deep', preset: 'deep' },
@@ -21,12 +21,16 @@ const offLevels: Partial<Record<keyof VoiceEffects, number>> = { gateThresholdDb
 const offLevel = (key: keyof VoiceEffects) => offLevels[key] ?? 0;
 const isOn = (effects: VoiceEffects, key: keyof VoiceEffects) => Number(effects[key]) !== offLevel(key);
 
-export function VoiceEffectsPanel({ settings, disabled, update }: Props) {
+export function VoiceEffectsPanel({ settings, disabled, recordingPlaying, update }: Props) {
   const [category, setCategory] = useState('cleanup');
   const [selectedPreset, setSelectedPreset] = useState('');
   // The level each effect had when it was last on, shown while it is off and restored with it.
   const [lastLevels, setLastLevels] = useState<Partial<Record<keyof VoiceEffects, number>>>({});
   const fx = settings.effects;
+  const inactive = recordingPlaying ? 'Playback uses the effects captured during recording. Use Try this voice or record a new take to hear changes.'
+    : settings.muted ? 'Voice is muted. Unmute to hear changes.'
+    : fx.bypass ? 'Bypass effects is on. Turn it off to hear changes.'
+    : fx.mix === 0 ? 'Effects mix is at 0%. Raise it to hear the effects.' : '';
 
   function set(key: keyof VoiceEffects, value: any) {
     setSelectedPreset('');
@@ -108,6 +112,7 @@ export function VoiceEffectsPanel({ settings, disabled, update }: Props) {
       </Field>
     </div>
 
+    {inactive && <StatusText>{inactive}</StatusText>}
     <Tabs
       ariaLabel="Voice effect categories"
       value={category}
@@ -123,7 +128,7 @@ export function VoiceEffectsPanel({ settings, disabled, update }: Props) {
     {category === 'cleanup' && (
       <div className="voice-effect-grid">
         {effectCard('gateThresholdDb', 'Noise gate', -45, undefined, { label: 'Gate threshold', min: -79, max: -10, step: 1, unit: 'dB' })}
-        {effectCard('compressorThresholdDb', 'Compressor', -18, off => slider('compressorRatio', 'Compression ratio', 1, 12, 0.5, ':1', off),
+        {effectCard('compressorThresholdDb', 'Compressor', -32, off => slider('compressorRatio', 'Compression ratio', 1, 12, 0.5, ':1', off),
           { label: 'Compressor threshold', min: -48, max: -1, step: 1, unit: 'dB' })}
         {effectCard('noiseReduction', 'Noise reduction', 0.5)}
         {effectCard('deEsser', 'De-esser', 0.5)}
@@ -175,18 +180,21 @@ export function VoiceEffectsPanel({ settings, disabled, update }: Props) {
 
     {category === 'eq' && (
       <div className="stack">
-        {(['preEqDb', 'postEqDb'] as const).map(key => (
+        {([['preEqDb', 'bypassPreEq', 'pre'], ['postEqDb', 'bypassPostEq', 'post']] as const).map(([key, bypass, stage]) => (
           <div key={key} className="stack-sm">
             <div className="voice-eq-heading">
               <h3>{key === 'preEqDb' ? 'Before pitch and timbre' : 'After voice effects'}</h3>
-              <Button variant="ghost" disabled={disabled} onClick={() => set(key, Array(10).fill(0))}>
-                Reset {key === 'preEqDb' ? 'pre' : 'post'} EQ
-              </Button>
+              <div className="row">
+                <OnOffButton label={`Bypass ${stage} EQ`} checked={fx[bypass]} disabled={disabled} onChange={on => set(bypass, on)} />
+                <Button variant="ghost" disabled={disabled} onClick={() => set(key, Array(10).fill(0))}>
+                  Reset {stage} EQ
+                </Button>
+              </div>
             </div>
             <div className="voice-equalizer">
               {['31', '62', '125', '250', '500', '1k', '2k', '4k', '8k', '16k'].map((band, index) => (
                 <Field key={band} label={`${band} Hz`} valueText={`${fx[key][index]} dB`}>
-                  <Slider min="-20" max="20" step="1" value={fx[key][index]} disabled={disabled}
+                  <Slider min="-20" max="20" step="1" value={fx[key][index]} disabled={disabled || fx[bypass]}
                     aria-valuetext={`${fx[key][index]} decibels`}
                     onChange={event => {
                       const value = Number(event.target.value);

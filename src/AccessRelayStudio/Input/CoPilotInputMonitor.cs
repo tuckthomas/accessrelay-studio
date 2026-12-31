@@ -13,6 +13,8 @@ internal sealed class CoPilotInputMonitor(EliteInputMonitor primary, Func<GameIn
     private CoPilotSettings _settings = new();
     private long _version = 1, _primaryVersion = -1, _companionVersion = -1;
     private int _reserved;
+    private long _switchVersion;
+    public GameSwitchInput? Switches => primary.Switches;
     private IReadOnlyList<ControllerDevice> _primaryDevices = [], _companionDevices = [], _devices = [];
     private string? _firstSource, _secondSource;
     private string _source = "Co-pilot physical input";
@@ -78,11 +80,16 @@ internal sealed class CoPilotInputMonitor(EliteInputMonitor primary, Func<GameIn
                 _primaryDevices = first.Devices; _companionDevices = secondDevices;
                 _devices = first.Devices.Concat(_companionDevices).DistinctBy(device => device.Id).ToArray();
             }
-            if (!settings.Enabled) return first with { ConnectionVersion = _version, Devices = _devices, PrimaryConnected = first.IsConnected };
+            var switches = Switches?.Sample() ?? default;
+            if (switches.Version != _switchVersion) { _switchVersion = switches.Version; _version++; }
+            if (!settings.Enabled) return CombineSwitches(first with
+            {
+                ConnectionVersion = _version, Devices = _devices, PrimaryConnected = first.IsConnected
+            }, switches.Connected, switches.Mask);
             if (_firstSource != first.Source || _secondSource != second.Source)
             { _firstSource = first.Source; _secondSource = second.Source; _source = "Co-pilot · " + first.Source + " + " + second.Source; }
             var merged = CoPilotInput.Merge(first.State, first.IsConnected, second.State, second.IsConnected, settings);
-            return first with
+            return CombineSwitches(first with
             {
                 IsConnected = first.IsConnected || second.IsConnected, State = merged, ConnectionVersion = _version,
                 Source = _source,
@@ -91,9 +98,19 @@ internal sealed class CoPilotInputMonitor(EliteInputMonitor primary, Func<GameIn
                 CompanionContainer = second.Container,
                 NavigationState = first.NavigationState, NavigationConnected = first.IsConnected,
                 SupportsBackgroundInput = (!first.IsConnected || first.SupportsBackgroundInput) && (!second.IsConnected || second.SupportsBackgroundInput)
-            };
+            }, switches.Connected, switches.Mask);
         }
     }
+
+    internal static ControllerSample CombineSwitches(ControllerSample pad, bool connected, uint mask) =>
+        !connected ? pad : pad with
+        {
+            IsConnected = true,
+            State = GameSwitchInput.Merge(pad.IsConnected ? pad.State : default, mask),
+            SupportsBackgroundInput = !pad.IsConnected || pad.SupportsBackgroundInput,
+            Source = pad.IsConnected ? pad.Source : "Adaptive switches"
+        };
+
     public void SelectDevice(string? id)
     {
         if (CoPilotSettings.Enabled) throw new InvalidOperationException("Turn off co-pilot before changing the primary input selector.");

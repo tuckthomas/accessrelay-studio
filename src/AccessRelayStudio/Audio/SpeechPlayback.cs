@@ -28,7 +28,7 @@ internal static class SpeechPlayback
                 if (args.Exception is { } error) finished.TrySetException(error);
                 else finished.TrySetResult();
             };
-            output.Init(new SpeechModelVoice.Samples(samples, VoiceSignal.SampleRate).ToWaveProvider());
+            output.Init(new CaptionAudioMonitor(new SpeechModelVoice.Samples(samples, VoiceSignal.SampleRate)).ToWaveProvider());
             output.Play();
             await finished.Task.WaitAsync(cancellation).ConfigureAwait(false);
         }

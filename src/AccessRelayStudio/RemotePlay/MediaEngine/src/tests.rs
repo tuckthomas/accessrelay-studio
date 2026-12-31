@@ -302,6 +302,35 @@ fn opus_encode_decode_roundtrip() {
 }
 
 #[test]
+fn captions_receive_unattenuated_mono_at_zero_volume_and_mute() {
+    static PCM: Mutex<Vec<i16>> = Mutex::new(Vec::new());
+    extern "C" fn collect(ptr: *const i16, len: usize, _ticks: i64) {
+        let samples = unsafe { std::slice::from_raw_parts(ptr, len) };
+        PCM.lock().unwrap().extend_from_slice(samples);
+    }
+    let mut encoder = AudioEngine::new(false, false).unwrap();
+    let tone: Vec<_> = (0..5 * OPUS_FRAME_SAMPLES)
+        .map(|i| (i as f32 * 440.0 * std::f32::consts::TAU / SAMPLE_RATE as f32).sin() * 0.5)
+        .collect();
+    encoder.push_voice_pcm(&tone);
+    let packets = encoder.encode_voice_packets();
+    let capture = |percent: i32, muted: bool| {
+        let mut audio = AudioEngine::new(false, false).unwrap();
+        audio.captions.callback = Some(collect);
+        audio.set_volume(percent, muted);
+        for pkt in &packets {
+            audio.decode_opus(pkt);
+        }
+        std::mem::take(&mut *PCM.lock().unwrap())
+    };
+    let normal = capture(100, false);
+    assert_eq!(normal.len(), 1600);
+    assert!(normal.iter().any(|&v| v > 8000));
+    assert_eq!(normal, capture(0, false));
+    assert_eq!(normal, capture(100, true));
+}
+
+#[test]
 fn standalone_decoder_streaming_pts_roundtrip() {
     let fixture = include_bytes!("../../../WindowsVerification/Fixtures/bars-320x180.h264");
     let aus = decode::split_annex_b_aus(fixture);

@@ -15,7 +15,7 @@ use crate::{
     session::MediaSession,
 };
 
-pub const AR_MEDIA_ABI_VERSION: u32 = 4;
+pub const AR_MEDIA_ABI_VERSION: u32 = 5;
 
 pub const AR_OK: i32 = 0;
 pub const AR_ERR_INVALID_ARG: i32 = -1;
@@ -753,6 +753,17 @@ pub extern "C" fn ar_media_session_get_decoder_sequence(
         let session = unsafe { session_ref(handle)? };
         let seq = session.decoder_sequence();
         copy_out_bytes(seq.as_bytes(), buf, cap, out_len)
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn ar_media_session_set_caption_tap(
+    handle: *mut c_void,
+    callback: Option<crate::audio::CaptionCallback>,
+) -> i32 {
+    ffi_guard(|| {
+        let session = unsafe { session_ref(handle)? };
+        session.set_caption_tap(callback)
     })
 }
 

@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
+using AccessRelayStudio.Audio;
 using AccessRelayStudio.Core;
 using AccessRelayStudio.Output;
 using AccessRelayStudio.Vision;
@@ -38,7 +39,9 @@ internal sealed partial class GStreamerPeer : IXboxMediaPeer
     public StreamFrameTiming? TimingAt(long receipt) => _stats.Clock.TimingAt(receipt);
     private readonly MessageHandler _beforeDecode, _afterDecode;
     private readonly MessageHandler? _audioTiming;
-    private nuint _audioHandler;
+    private nuint _audioHandler, _captionHandler;
+    private nint _captionValve, _captionSink;
+    private static readonly SampleHandler CaptionSample = ReadCaptionSample;
     private int _ack;
     private long _acceptedWrites, _rejectedWrites;
     private readonly double[] _writeMs = new double[256];
@@ -125,7 +128,46 @@ internal sealed partial class GStreamerPeer : IXboxMediaPeer
             $"{conversion} ! {caps} ! appsink name=frames max-buffers=1 drop=true sync=false async=false " +
             // Pace only the display. The queue holds what the stream buffer needs without backing up capture.
             $"video. ! queue name=displayQueue leaky=downstream max-size-buffers={queueBuffers} max-size-bytes=0 max-size-time=0 ! videoconvert ! {screen} " +
-            $"rtpopusdepay name=audioInput ! {opus} ! identity name=decodedAudio signal-handoffs=false ! audioconvert ! audioresample ! volume name=playerVolume ! {audio} name=speakers sync=false" + VoicePipeline;
+            $"rtpopusdepay name=audioInput ! {opus} ! " + AudioPlaybackPipeline(audio) + VoicePipeline;
+    }
+
+    internal static string AudioPlaybackPipeline(string audio) =>
+        "identity name=decodedAudio signal-handoffs=false ! tee name=audioTee " +
+        "audioTee. ! valve name=captionValve drop=true drop-mode=forward-sticky-events ! " +
+        "queue leaky=downstream max-size-buffers=4 max-size-time=0 max-size-bytes=0 ! audioconvert ! audioresample ! " +
+        "audio/x-raw,format=S16LE,rate=16000,channels=1 ! appsink name=captionSink emit-signals=true " +
+        "drop=true max-buffers=3 sync=false async=false wait-on-eos=false enable-last-sample=false " +
+        $"audioTee. ! audioconvert ! audioresample ! volume name=playerVolume ! {audio} name=speakers sync=false";
+
+    private void UpdateCaptionTap()
+    {
+        lock (_gate)
+            if (!_disposed && _captionValve != 0)
+                gst_util_set_object_arg(_captionValve, "drop", CaptionAudioSession.WantsXbox ? "false" : "true");
+    }
+
+    // Runs on the dedicated leaky branch. The sample is borrowed only until TryWrite copies it.
+    internal static unsafe int ReadCaptionSample(nint sink, nint state)
+    {
+        long ticks = Stopwatch.GetTimestamp();
+        nint sample = gst_app_sink_try_pull_sample(sink, 0);
+        if (sample == 0) return 0;
+        try
+        {
+            nint buffer = gst_sample_get_buffer(sample);
+            if (buffer != 0 && gst_buffer_map(buffer, out var map, 1) != 0)
+            {
+                try
+                {
+                    if (map.Data != 0 && map.Size is > 0 and <= 4096 && map.Size % 2 == 0)
+                        CaptionAudioSession.OfferXbox(new ReadOnlySpan<short>((void*)map.Data, (int)map.Size / 2), ticks);
+                }
+                finally { gst_buffer_unmap(buffer, ref map); }
+            }
+        }
+        catch (Exception) { /* Never unwind across a native streaming callback. */ }
+        finally { gst_mini_object_unref(sample); }
+        return 0; // GST_FLOW_OK. Captions must never end the player.
     }
 
     internal GStreamerPeer(bool present = true, Action<string>? trace = null) : this(present, trace, 0) { }
@@ -312,6 +354,11 @@ internal sealed partial class GStreamerPeer : IXboxMediaPeer
             _colorRoutes = gst_bin_get_by_name(_pipeline, "colorRoutes");
             _decodedAudio = gst_bin_get_by_name(_pipeline, "decodedAudio");
             _volume = gst_bin_get_by_name(_pipeline, "playerVolume");
+            _captionValve = gst_bin_get_by_name(_pipeline, "captionValve");
+            _captionSink = gst_bin_get_by_name(_pipeline, "captionSink");
+            _captionHandler = ConnectSample(_captionSink, "new-sample", CaptionSample, 0, 0, 0);
+            CaptionAudioSession.XboxChanged += UpdateCaptionTap;
+            UpdateCaptionTap();
             {
                 _audioTiming = (_, buffer, _) =>
                 {
@@ -1142,11 +1189,13 @@ internal sealed partial class GStreamerPeer : IXboxMediaPeer
         if (_padHandler != 0) g_signal_handler_disconnect(_peer, _padHandler);
         if (_beforeHandler != 0) g_signal_handler_disconnect(_before, _beforeHandler);
         if (_afterHandler != 0) g_signal_handler_disconnect(_after, _afterHandler);
+        CaptionAudioSession.XboxChanged -= UpdateCaptionTap;
+        if (_captionHandler != 0) g_signal_handler_disconnect(_captionSink, _captionHandler);
         if (_audioHandler != 0) g_signal_handler_disconnect(_decodedAudio, _audioHandler);
         if (_presentProbe != 0 && _rendererSinkPad != 0) gst_pad_remove_probe(_rendererSinkPad, _presentProbe);
         if (_overrunHandler != 0) g_signal_handler_disconnect(_displayQueue, _overrunHandler);
         if (_handler != 0) g_signal_handler_disconnect(_message, _handler);
-        foreach (var obj in new[] { _rendererSinkPad, _renderer, _displayQueue, _colorRoutes, _videoPad, _audioPad, _before, _after, _decodedPad, _observationValve, _decodedAudio, _volume, _voice, _bus, _control, _input, _message, _chat, _sink, _peer, _pipeline })
+        foreach (var obj in new[] { _rendererSinkPad, _renderer, _displayQueue, _colorRoutes, _videoPad, _audioPad, _before, _after, _decodedPad, _observationValve, _decodedAudio, _captionValve, _captionSink, _volume, _voice, _bus, _control, _input, _message, _chat, _sink, _peer, _pipeline })
             if (obj != 0) gst_object_unref(obj);
         _nv12FallbackBgra = null;
         _observing.Dispose();

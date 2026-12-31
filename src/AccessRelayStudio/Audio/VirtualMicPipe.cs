@@ -87,6 +87,7 @@ internal sealed class VirtualMicPipe : IDisposable
                     _stop.Token.ThrowIfCancellationRequested();
                     Buffer.BlockCopy(samples, 0, bytes, 0, bytes.Length);
                     await destination.WriteAsync(bytes, _stop.Token).ConfigureAwait(false);
+                    CaptionAudioSession.OfferOutbound(samples);
                     wrote = true;
                 }
                 if (wrote)

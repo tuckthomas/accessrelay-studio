@@ -214,6 +214,21 @@ test('notification settings preview all nine positions and preserve the saved ch
   await auditCurrentView(page, 'narrow notification settings');
 });
 
+test('audits the built-in live captions controls at desktop and narrow widths', async ({ page }) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Live captions', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Live captions', exact: true })).toBeVisible();
+  const tabs = page.getByRole('tablist', { name: 'Caption controls' }).getByRole('tab');
+  await expect(tabs).toHaveCount(5);
+  for (const width of [1440, 1000]) {
+    await page.setViewportSize({ width, height: 800 });
+    for (let index = 0; index < 5; index++) {
+      await tabs.nth(index).click();
+      await auditCurrentView(page, 'captions ' + width + ' tab ' + index);
+    }
+  }
+});
+
 test('audits all Studio pages and tabs in light mode (1440x900)', async ({ page }) => {
   const errors: string[] = [];
   page.on('console', msg => { if (msg.type() === 'error') errors.push(msg.text()); });
@@ -223,7 +238,7 @@ test('audits all Studio pages and tabs in light mode (1440x900)', async ({ page 
   await page.goto('/');
   await waitPageReady(page);
 
-  const navPages = ['Dashboard', 'Controls', 'Capture', 'Voice', 'Add-ons', 'Marketplace', 'Settings'];
+  const navPages = ['Dashboard', 'Controls', 'Capture', 'Voice', 'Live captions', 'Add-ons', 'Marketplace', 'Settings'];
   for (const name of navPages) {
     await page.getByRole('button', { name, exact: true }).click();
     await waitPageReady(page);
@@ -267,7 +282,7 @@ test('audits key pages and gallery in dark mode (1440x900)', async ({ page }) =>
   await page.getByRole('button', { name: 'Switch to dark mode' }).click();
   await waitPageReady(page);
 
-  for (const name of ['Dashboard', 'Controls', 'Voice', 'Library', 'Add-ons', 'Marketplace']) {
+  for (const name of ['Dashboard', 'Controls', 'Voice', 'Live captions', 'Library', 'Add-ons', 'Marketplace']) {
     await page.getByRole('button', { name, exact: true }).click();
     await waitPageReady(page);
     await auditCurrentView(page, `dark:${name}`);
@@ -288,7 +303,7 @@ test('audits narrow viewport (1000x800) with zero overflow', async ({ page }) =>
   await page.goto('/');
   await waitPageReady(page);
 
-  for (const name of ['Dashboard', 'Controls', 'Voice', 'Library', 'Add-ons', 'Marketplace']) {
+  for (const name of ['Dashboard', 'Controls', 'Voice', 'Live captions', 'Library', 'Add-ons', 'Marketplace']) {
     await page.getByRole('button', { name, exact: true }).click();
     await waitPageReady(page);
     await auditCurrentView(page, `narrow:${name}`);

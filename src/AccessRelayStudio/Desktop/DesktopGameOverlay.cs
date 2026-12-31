@@ -9,7 +9,7 @@ namespace AccessRelayStudio.Desktop;
 
 /// <summary>Studio's player overlays over a window that belongs to another app, such as the Xbox app or a browser:
 /// boundary boxes, the pose overlay, notifications and the add-on's menu. Runs on the UI thread.</summary>
-internal sealed class DesktopGameOverlay
+internal sealed partial class DesktopGameOverlay
 {
     private static readonly TimeSpan Following = TimeSpan.FromMilliseconds(33), Waiting = TimeSpan.FromMilliseconds(250);
     internal required Func<bool> IsCapturing { private get; init; }
@@ -76,6 +76,7 @@ internal sealed class DesktopGameOverlay
         if (bounds is not { } game)
         {
             _outlines.Hide();
+            _captionLayer?.Conceal();
             if (_notice.IsShown) _notice.Hide();
             if (_menu?.AppWindow is { IsVisible: true } window) window.Hide();
             return;
@@ -88,8 +89,13 @@ internal sealed class DesktopGameOverlay
 
     private void Stack()
     {
-        Span<nint> windows = [_outlines.Window, _notice.Handle, _menu?.Handle ?? 0];
-        _placement.Stack(_menu is null ? windows[..2] : windows);
+        Span<nint> windows = stackalloc nint[4];
+        int count = 0;
+        windows[count++] = _outlines.Window;
+        if (_captionLayer != null) windows[count++] = _captionLayer.Handle;
+        windows[count++] = _notice.Handle;
+        if (_menu != null) windows[count++] = _menu.Handle;
+        _placement.Stack(windows[..count]);
     }
 
     private void Draw(RectInt32 game)
@@ -238,6 +244,7 @@ internal sealed class DesktopGameOverlay
         if (_showPose) PoseOverlayToggled(false);
         _outlines.Dispose();
         _menu?.Destroy();
+        _captionLayer?.Destroy();
         _notice.Destroy();
     }
 

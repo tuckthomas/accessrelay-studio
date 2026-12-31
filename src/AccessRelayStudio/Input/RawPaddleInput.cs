@@ -11,6 +11,8 @@ internal readonly record struct PaddleSample(
 /// <summary>Listens for the four PC Profile keypad mappings on the controller's own USB HID keyboard.</summary>
 internal sealed class RawPaddleInput : IDisposable
 {
+    internal GameSwitchInput Switches { get; } = new();
+    private const uint WmActivate = 0x0006;
     private const uint WmInput = 0x00FF;
     private const uint WmInputDeviceChange = 0x00FE;
     private const uint WmNcDestroy = 0x0082;
@@ -66,6 +68,7 @@ internal sealed class RawPaddleInput : IDisposable
             return;
         }
 
+        Switches.SetEditorActive(GetForegroundWindow() == hwnd);
         FindKeyboard();
     }
 
@@ -83,6 +86,8 @@ internal sealed class RawPaddleInput : IDisposable
     {
         if (message == WmInput)
             HandleKeyboard(lParam);
+        else if (message == WmActivate)
+            Switches.SetEditorActive((wParam & 0xffff) != 0);
         else if (message == WmInputDeviceChange)
             FindKeyboard(wParam == DeviceRemoval ? lParam : 0);
         else if (message == WmNcDestroy)
@@ -104,6 +109,7 @@ internal sealed class RawPaddleInput : IDisposable
 
     internal void ProcessKeyboardEvent(nint device, ushort virtualKey, ushort flags)
     {
+        Switches.KeyEvent(device, GameSwitchInput.KeyIndex(virtualKey, (flags & 2) != 0), (flags & KeyBreak) != 0);
         var button = MappedKey(virtualKey);
         if (button == PaddleButtons.None)
             return;
@@ -126,27 +132,36 @@ internal sealed class RawPaddleInput : IDisposable
 
     private void FindKeyboard(nint removed = 0)
     {
+        var switches = new Dictionary<nint, string>();
         nint keyboard = 0;
+        bool ambiguous = false;
         string source = MissingKeyboard;
         foreach (var device in ReadDeviceList())
         {
             if (device.Type != KeyboardType || device.Handle == removed)
                 continue;
             string? name = ReadDeviceName(device.Handle);
-            if (name is null || !IsControllerKeyboard(name))
+            if (string.IsNullOrEmpty(name)) continue;
+            if (!IsControllerKeyboard(name))
+            {
+                switches[device.Handle] = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+                    Encoding.UTF8.GetBytes(name.ToUpperInvariant())));
                 continue;
+            }
 
-            if (keyboard != 0)
+            if (keyboard != 0 || ambiguous)
             {
                 keyboard = 0;
                 source = "Multiple Elite USB keyboard interfaces found";
-                break;
+                ambiguous = true;
+                continue;
             }
 
             keyboard = device.Handle;
             source = name;
         }
 
+        Switches.SetDevices(switches);
         SetKeyboard(keyboard, source);
     }
 
@@ -222,6 +237,8 @@ internal sealed class RawPaddleInput : IDisposable
             RemoveWindowSubclass(_hwnd, _subclass, 1);
             _hooked = false;
         }
+        Switches.SetEditorActive(false);
+        Switches.SetDevices([]);
         SetKeyboard(0, "Paddle input stopped");
     }
 
@@ -304,6 +321,9 @@ internal sealed class RawPaddleInput : IDisposable
 
     [DllImport("user32.dll", SetLastError = true)]
     private static extern uint GetRawInputData(nint packet, uint command, out RawInputPacket data, ref uint size, uint headerSize);
+
+    [DllImport("user32.dll")]
+    private static extern nint GetForegroundWindow();
 
     [DllImport("user32.dll")]
     private static extern uint GetWindowThreadProcessId(nint hwnd, out uint processId);

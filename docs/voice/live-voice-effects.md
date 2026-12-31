@@ -37,16 +37,29 @@ that moment on; they do not change a finished take.
 A take can be up to 5 minutes long. It stays in memory only, and is replaced by the
 next recording or cleared when Studio closes.
 
+## Compare effects
+
+Use **Try this voice** with headphones. Turn off **Bypass effects** and set
+**Effects mix** to 100% to hear the entire chain. Use the On/Off button on each
+effect to compare it at the same level. The gate closes below its threshold.
+The compressor reduces peaks above its threshold and starts at −32 dB when
+first switched on. A ratio of 1:1 leaves the signal unchanged.
+
+**Bypass pre EQ** and **Bypass post EQ** let you compare each curve separately
+while keeping the other effects active. Speech often has little energy at 31 Hz
+or 16 kHz. Try cutting 1 kHz by 12 dB while speaking, then switch bypass on
+and off for that EQ. Reset clears the curve.
+
 ## Controls
 
 | Area | Implemented controls |
 | --- | --- |
 | Voice character | Pitch ±12 semitones; independent timbre/envelope shift; timbre strength; wet/dry mix; output gain; bypass |
-| EQ | Ten bands each before pitch/timbre and after effects, ±20 dB, with separate resets |
-| Cleanup | Low cut; 50/60 Hz hum and second-harmonic filtering; noise gate; compressor threshold/ratio; broadband de-esser; adaptive spectral noise reduction |
-| Character effects | Robot/ring modulation, harmony interval/mix, detune, growl, nasal, breathy, monotone, expressive pitch variation, delayed animal-style modulation |
+| EQ | Ten bands each before pitch/timbre and after effects, ±20 dB, with independent bypass and reset |
+| Cleanup | Low cut, 50/60 Hz hum and second-harmonic filtering, noise gate, peak compressor, high-frequency de-esser, adaptive spectral noise reduction |
+| Character effects | Robot/ring modulation, harmony interval/mix, detune, growl, nasal, breathy, monotone, expressive pitch variation, delayed animal-style pitch modulation |
 | Modulation | Chorus rate/mix, phaser, vibrato, tremolo rate/depth, gapper rate/depth, underwater filtering |
-| Distortion and space | Drive/distortion, diode and octave-up mode, bit depth, sample-rate reduction, echo delay/feedback/mix, reverb size/mix |
+| Distortion and space | Level-tracking distortion and bit depth, diode and octave-up mode, sample-rate reduction, echo delay/feedback/mix, diffuse reverb with adjustable decay and mix |
 | Starting voices | Natural, Warm, Bright, Deep, Radio, Giant, Small character, Robot, Alien, Telephone, Broadcast, Cavern, Underwater |
 
 The same effects are available after AI reference conversion. Pre EQ means before

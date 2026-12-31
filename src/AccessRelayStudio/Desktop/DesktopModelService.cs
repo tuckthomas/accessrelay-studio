@@ -85,7 +85,10 @@ internal sealed class DesktopModelService(Func<bool> voiceBusy, Action changed, 
 
     private static ModelSite Site(JsonElement args) => ModelSite.Find(args.Text("site", AudioModelFile.HuggingFace));
 
-    private IVoiceModelPackage? Package(string id) => packages.FirstOrDefault(package => package.Id == id);
+    private IEnumerable<IVoiceModelPackage> Packages() => packages.Concat(AudioModelCatalog.SpeakerDownloads
+        .Select(model => new CaptionSpeakerPackage(model, _installed, Client)));
+
+    private IVoiceModelPackage? Package(string id) => Packages().FirstOrDefault(package => package.Id == id);
 
     private static PcHardware ReadHardware()
     {
@@ -109,13 +112,15 @@ internal sealed class DesktopModelService(Func<bool> voiceBusy, Action changed, 
             bool installed = script || download is not null;
             return Item(listing.ToInstall() with { File = download?.File ?? listing.File }, listing.Summary, installed, removable: installed && !script, pc, listing.Origin);
         });
-        var community = downloaded.Where(model => AudioModelCatalog.Listings.All(listing => listing.Id != model.Id))
-            .Select(model => Item(model, $"Added from {ModelSite.All.FirstOrDefault(site => site.Id == model.File.Site)?.Name ?? "another site"}. AccessRelay hasn’t checked this upload.", installed: true, removable: true, pc));
+        var community = downloaded.Where(model => AudioModelCatalog.Listings.All(listing => listing.Id != model.Id)
+                && AudioModelCatalog.SpeakerDownloads.All(listing => listing.Id != model.Id))
+            .Select(model => Item(model, model.Family == AudioModelCatalog.SpeakerFamilyId ? "Custom speaker recognition model for live captions."
+                : $"Added from {ModelSite.All.FirstOrDefault(site => site.Id == model.File.Site)?.Name ?? "another site"}. AccessRelay hasn't checked this upload.", installed: true, removable: true, pc));
         return new
         {
             hardware = new { pc.GpuName, pc.GpuBytes, pc.MemoryBytes, pc.FreeDiskBytes, pc.HasVulkan },
             families = AudioModelCatalog.Families.Select(family => new { family.Name, family.Purpose }).ToArray(),
-            models = listed.Concat(packages.Select(package => PackageItem(package, pc))).Concat(community).ToArray(),
+            models = listed.Concat(Packages().Select(package => PackageItem(package, pc))).Concat(community).ToArray(),
             job = _job is { } job ? new { job.Id, job.Name, job.Stage, bytes = Interlocked.Read(ref job.Bytes), total = Interlocked.Read(ref job.Total), job.Running, job.Error } : null
         };
     }
@@ -126,14 +131,16 @@ internal sealed class DesktopModelService(Func<bool> voiceBusy, Action changed, 
         package.Installed, removable = package.CanRemove, testable = false, fit = package.Rate(pc)
     };
 
-    private bool EngineReady(string family) => AudioModelCatalog.IsLanguageModel(family) ? _installed.HasLlmEngine : _installed.HasEngine;
+    private bool EngineReady(string family) => AudioModelCatalog.IsLanguageModel(family) ? _installed.HasLlmEngine :
+        family == AudioModelCatalog.SpeakerFamilyId || _installed.HasEngine;
 
     private object Item(InstalledAudioModel model, string? summary, bool installed, bool removable, PcHardware pc, ModelOrigin? origin = null)
     {
         var family = AudioModelCatalog.Family(model.Family)!;
         return new
         {
-            model.Id, model.Name, summary, purpose = family.Purpose, model.License, model.File.Site, model.File.Repository, file = model.File.Path, bytes = model.TotalBytes,
+            model.Id, model.Name, summary, purpose = family.Purpose, model.License, model.File.Site,
+            repository = model.File.Site == "local" ? null : model.File.Repository, file = model.File.Path, bytes = model.TotalBytes,
             installed, removable, testable = installed && family.Purpose == AudioModelCatalog.LiveVoice,
             published = origin?.Published, original = origin is not null && origin.Repository != model.File.Repository,
             clip = AudioModelCatalog.ClipFor(model)?.Text,

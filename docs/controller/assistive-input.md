@@ -1,5 +1,18 @@
 # Switch access and Narrator
 
+## Play with keyboard switches
+
+In **Controls > Accessibility > Alternative inputs**, connect a switch interface, pedal or sip-and-puff device configured as a Windows keyboard. A gamepad is optional. If the device presents as a gamepad, use the controller selector or Co-pilot controllers instead.
+
+1. Choose **Detect switch** and press the switch within ten seconds while Studio has focus. Supported keys are Space, Enter, number pad Enter, arrows and F13 through F24. Windows also passes these keys to the active app, so prefer an unused key.
+2. Choose the controller action. Repeat detection for additional keys on the same device. Remove all assignments to change devices.
+3. Select **Enable gameplay switches** and **Save switch assignments**. Release the controls, choose **Start controller** if needed, and focus the game or Remote Play window. Switch presses in the Studio editor stay out of gameplay.
+4. To hold a button between presses, select that action under **Sticky buttons**. Press F9 to stop output.
+
+A switch shares its button with the physical controllers. Opposite D-pad directions cancel. Triggers reach full pressure. Merged presses can activate mappings and appear in recordings. Editing active assignments pauses scripts and disables vision assistance. A device disconnect clears its input. Release held switches before pressing again after a stop or reconnect.
+
+Studio saves the assignments and a hash of the keyboard device path locally across profiles. Enable switches each launch. If Windows assigns a different device path, remove the old assignments and detect the device again. Detection ignores letters, digits and recovery shortcuts. For editor scanning, use the separate navigation settings below.
+
 ## Choose a switch
 
 Open **Settings** and select **Switch navigation**. Choose **Keyboard switches** for a device that emits keystrokes, or **Primary physical controller** for a controller button, trigger or paddle. Studio can use Space, Enter, number pad Enter, Tab and F13 through F24. Keep the key your device emits separate from shortcuts you need while scanning.

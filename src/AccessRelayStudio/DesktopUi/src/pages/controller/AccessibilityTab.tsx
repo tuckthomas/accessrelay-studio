@@ -1,11 +1,13 @@
 import { useMemo, useState } from 'react';
 import { Button, Card, DirtyFormFooter, Disclosure, Field, Slider, Toggle, type PageProps } from '../../ui';
 import { useDraftSettings } from '../../hooks/useDraftSettings';
+import { AlternativeInputs } from './AlternativeInputs';
 import { CoPilotInput } from '../../CoPilotInput';
 
 export function AccessibilityTab({ state, status, command }: PageProps) {
   const profileId = state.activeProfile?.id || 'default';
   return <div className="page-stack">
+    <AlternativeInputs state={state} status={status} command={command} />
     <StickyInput key={'sticky-' + profileId} state={state} status={status} command={command} />
     <SmoothingInput key={'smoothing-' + profileId} state={state} status={status} command={command} />
     <FeedbackInput state={state} status={status} command={command} />

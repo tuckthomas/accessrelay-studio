@@ -289,7 +289,7 @@ export function VoicePage({ initialTab = 'live', state = {}, status: liveStatus,
           <Icon name="save" size={17} />Save voice settings
         </Button>
       }>
-        <VoiceEffectsPanel settings={settings} disabled={blocked} update={live.update} />
+        <VoiceEffectsPanel settings={settings} disabled={blocked} recordingPlaying={status.recordingPlaying} update={live.update} />
       </Card>
     </>}
 

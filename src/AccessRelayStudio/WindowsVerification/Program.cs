@@ -21,6 +21,12 @@ for (int i = 0; i < args.Length; i++)
 }
 args = filteredArgs.ToArray();
 
+if (args is ["--caption-fusion"]) { CaptionFusionChecks.Run(); GameOverlayChecks.CheckCaptions(); return; }
+if (args is ["--caption-audio"]) { CaptionAudioChecks.Run(); return; }
+if (args is ["--caption-models-check"]) { await CaptionModelChecks.RunAsync(); return; }
+if (args is ["--caption-models-vulkan"]) { await CaptionModelChecks.RunAsync(vulkan: true); return; }
+if (args is ["--caption-models-probe"]) { CaptionModelChecks.Probe(); return; }
+if (args is ["--caption-visuals", .. var cropFiles]) { CaptionVisualChecks.Run(cropFiles); return; }
 if (args is ["--rtmo-checks"])
 {
     RtmoChecks.Verify();
@@ -220,6 +226,7 @@ if (args is ["--direct-stream"])
 }
 
 if (args is ["--input-lifetime"]) { InputLifetimeChecks.Run(); SdlGamepadChecks.Run(); await OutputRouteChecks.RunAsync(); return; }
+if (args is ["--game-switches"]) { RuntimeAccessibilityChecks.GameSwitches(); return; }
 if (args is ["--idle-wake"]) { RuntimeAccessibilityChecks.CheckIdleWake(); return; }
 if (args is ["--shot-trainer"]) { RuntimeShotTrainerChecks.Run(); return; }
 if (args is ["--profile-save-checks"]) { ProfileSaveChecks.Run(); return; }

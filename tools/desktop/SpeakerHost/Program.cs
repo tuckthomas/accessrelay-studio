@@ -2,16 +2,18 @@ using System.Runtime.InteropServices;
 using System.Text;
 using SherpaOnnx;
 
-// One private request per process: 16 kHz mono PCM in, "who spoke when" out.
-// Models load from the working directory. No device, network or caller-supplied paths.
+// Private redirected pipes only. Offline detection uses the bundled models.
 // Studio accepts an hour of recordings and adds a short gap after each one.
 const int SampleRate = 16_000, MaxSamples = 62 * 60 * SampleRate;
 const int Progress = 1, Result = 2;
-if (args is not ["--studio-speakers-v1"] || !Console.IsInputRedirected || !Console.IsOutputRedirected) return 2;
+if (!Console.IsInputRedirected || !Console.IsOutputRedirected) return 2;
 try
 {
     using var input = new BinaryReader(Console.OpenStandardInput(), Encoding.UTF8);
     using var output = new BinaryWriter(Console.OpenStandardOutput(), Encoding.UTF8);
+    if (args is ["--studio-speaker-embed-v1", var path])
+        return LiveEmbedding.Serve(input, output, path);
+    if (args is not ["--studio-speakers-v1"]) return 2;
     int count = input.ReadInt32();
     if (count is < SampleRate or > MaxSamples) return 2;
     var pcm = new short[count];

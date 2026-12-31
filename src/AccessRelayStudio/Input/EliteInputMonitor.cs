@@ -44,6 +44,7 @@ public sealed class EliteInputMonitor : IControllerInput
     private const ushort GuideButtonBit = 0x0400;
     private static readonly XInputGetStateExDelegate? ReadXInputEx = LoadXInputEx();
     private readonly RawPaddleInput? _paddles;
+    internal GameSwitchInput? Switches => _paddles?.Switches;
     private readonly PaddleSourceSelector _paddleSource = new();
     private readonly XboxDriverPaddles? _driverPaddles;
     private bool _profileActive;

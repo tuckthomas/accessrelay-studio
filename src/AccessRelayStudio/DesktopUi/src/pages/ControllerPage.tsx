@@ -32,7 +32,7 @@ export function ControllerPage({ state, status, command }: PageProps) {
 
   const stopReason = live.outputStatus && !/\boff\.?$/i.test(live.outputStatus) ? live.outputStatus : '';
   const deviceStatus: { text: string; tone: 'muted' | 'success' | 'warning' } =
-    !(live.selectedDeviceId || state.selectedDeviceId) ? { text: 'Choose the controller you play with.', tone: 'muted' }
+    !live.switchesConnected && !(live.selectedDeviceId || state.selectedDeviceId) ? { text: 'Choose the controller you play with.', tone: 'muted' }
       : !live.connected ? { text: 'Controller disconnected', tone: 'warning' }
         : live.outputActive ? { text: live.outputStatus || 'Running', tone: 'success' }
           : connectingOutput ? { text: 'Starting…', tone: 'muted' }
@@ -92,7 +92,7 @@ export function ControllerPage({ state, status, command }: PageProps) {
         <div className="controller-device-copy">
           <div className="controller-device-row">
             <Select value={live.selectedDeviceId ?? state.selectedDeviceId ?? ''} disabled={!!live.coPilot?.enabled} aria-label="Input controller" onValueChange={selectionValue => perform('deviceSelect', { id: selectionValue })}>
-              <SelectOption value="">Choose a controller</SelectOption>
+              <SelectOption value="">{live.switchesConnected ? 'Adaptive switches' : 'Choose a controller'}</SelectOption>
               {live.coPilot?.enabled && !devices.some((device: any) => device.id === live.selectedDeviceId) && (
                 <SelectOption value={live.selectedDeviceId}>Primary controller unavailable</SelectOption>
               )}

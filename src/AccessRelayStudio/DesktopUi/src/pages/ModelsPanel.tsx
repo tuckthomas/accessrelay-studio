@@ -72,7 +72,7 @@ function ScanStatus({ details, file, site }: { details?: Details; file?: string;
 const stages = { engine: 'Downloading the voice engine for', llmEngine: 'Downloading the llama.cpp runtime for', model: 'Downloading', setup: 'Setting up', test: 'Testing the speed of' };
 const licenses: Record<string, string> = { mit: 'MIT', 'MIT License': 'MIT', other: 'Custom license', unknown: 'License not stated' };
 const license = (value: string) => !value ? 'License not stated' : licenses[value] ?? value;
-const icons: Record<string, string> = { 'Live voice': 'mic', 'Voice training': 'book', 'Text to speech': 'audio', 'Speech to text': 'list', 'Language model': 'code' };
+const icons: Record<string, string> = { 'Live voice': 'mic', 'Voice training': 'book', 'Text to speech': 'audio', 'Speech to text': 'list', 'Speaker recognition': 'audio', 'Language model': 'code' };
 const reason = (error: unknown) => error instanceof Error ? error.message : String(error);
 export const size = (bytes: number) => bytes >= 2 ** 30 ? (bytes / 2 ** 30).toFixed(1).replace('.0', '') + ' GB' : Math.round(bytes / 2 ** 20) + ' MB';
 
@@ -249,7 +249,7 @@ export function ModelsPanel({ command, openVoice, query: filter = '', group = 'v
           badge={model.installed ? <Badge tone="success">Installed</Badge> : undefined} description={model.summary}
           meta={[model.purpose, size(model.bytes) + (model.installedBytes && model.installedBytes > model.bytes ? ` (${size(model.installedBytes)} installed)` : ''),
             license(model.license), dated(model)].filter(Boolean).join(' · ')}
-          source={{ label: `Source of ${model.name}` + (model.packaged ? '' : ` on ${siteName(model.site)}`),
+          source={!model.repository && !model.packaged ? undefined : { label: `Source of ${model.name}` + (model.packaged ? '' : ` on ${siteName(model.site)}`),
             open: () => model.packaged ? void run('sourceOpen', { id: model.id }) : source(model.repository!, model.site) }}
           status={<>
             {model.clip && <StatusText>{`Voice clip: ${model.clip}`}</StatusText>}
@@ -267,7 +267,9 @@ export function ModelsPanel({ command, openVoice, query: filter = '', group = 'v
           </>} />)}
       </div>
       {!models.length && <EmptyState icon={words.icon} title={`No matching ${words.many}`} description={suitable ? 'Clear the search or the filter for this PC to see them all.' : 'Change the search, or look on a model website below.'} />}
-      <p className="subtle">{id === 'llm' ? 'Your first language model also downloads the llama.cpp runtime (~30 MB). ' : 'Your first model also downloads a 29 MB voice engine. '}{words.privacy}</p>
+      <p className="subtle">{id === 'llm' ? 'Your first language model also downloads the llama.cpp runtime (~30 MB). '
+        : id === 'voice' ? 'Your first voice conversion model also downloads a 29 MB voice engine. Speaker recognition uses the built-in engine. Choose a speaker model in Live captions. '
+        : 'Your first model also downloads a 29 MB voice engine. '}{words.privacy}</p>
       {id !== 'llm' && openVoice && state.models.some(model => model.installed && groupOf(model) === id && (id !== 'voice' || model.testable))
         && <div className="row"><Button onClick={openVoice}><Icon name="audio" size={17} />{id === 'transcription' ? 'Open Voice' : 'Choose a model in Voice'}</Button></div>}
     </section>)}

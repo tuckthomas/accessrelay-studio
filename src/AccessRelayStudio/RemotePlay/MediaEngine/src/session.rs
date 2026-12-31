@@ -36,6 +36,7 @@ enum Command {
     SendText { channel_kind: u32, text: String },
     SendController(Vec<u8>),
     SetVolume { percent: i32, muted: bool },
+    CaptionTap(Option<crate::audio::CaptionCallback>),
     AllowVoice(bool),
     CreateVoiceOffer(SyncSender<Result<String, (i32, String)>>),
     RequestKeyframe,
@@ -208,6 +209,10 @@ impl MediaSession {
 
     pub fn set_volume(&self, percent: i32, muted: bool) -> Result<(), (i32, String)> {
         self.enqueue(Command::SetVolume { percent, muted })
+    }
+
+    pub fn set_caption_tap(&self, tap: Option<crate::audio::CaptionCallback>) -> Result<(), (i32, String)> {
+        self.enqueue(Command::CaptionTap(tap))
     }
 
     pub fn allow_voice(&self, accepted: bool) -> Result<(), (i32, String)> {
@@ -394,6 +399,12 @@ fn run_loop(
                 Command::SetVolume { percent, muted } => {
                     if let Some(a) = audio.as_mut() {
                         a.set_volume(percent, muted);
+                    }
+                }
+                Command::CaptionTap(tap) => {
+                    if let Some(a) = audio.as_mut() {
+                        a.captions = Default::default();
+                        a.captions.callback = tap;
                     }
                 }
                 Command::AllowVoice(accepted) => {

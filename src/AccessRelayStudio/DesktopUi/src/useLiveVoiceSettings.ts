@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 
 export const defaultEffects = {
   bypass: false, mix: 1, formantSemitones: 0, formantStrength: 1, preEqDb: Array(10).fill(0) as number[], postEqDb: Array(10).fill(0) as number[],
+  bypassPreEq: false, bypassPostEq: false,
   lowCutHz: 0, humHz: 0, gateThresholdDb: -80, compressorThresholdDb: 0, compressorRatio: 3, deEsser: 0, noiseReduction: 0,
   robot: 0, robotHz: 80, distortion: 0, drive: 4, bitDepth: 16, downsampleHz: 48000, chorus: 0, chorusHz: 1.2, phaser: 0,
   vibrato: 0, tremolo: 0, tremoloHz: 5, gapper: 0, gapperHz: 8, growl: 0, nasal: 0, breathy: 0, underwater: 0,
