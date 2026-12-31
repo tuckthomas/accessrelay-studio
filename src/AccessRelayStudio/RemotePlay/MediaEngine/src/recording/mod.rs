@@ -6,7 +6,9 @@ mod evidence;
 mod game;
 mod gst;
 mod tap;
+mod training;
 mod video;
+use crate::control::practice;
 use crate::{
     abi::ffi_guard,
     control::bus::Port,
@@ -37,6 +39,7 @@ pub(crate) use tap::Taps;
 const GAME: u32 = 1;
 const IMAGES: u32 = 2;
 const CLIPS: u32 = 3;
+const TRAINING: u32 = 4;
 const RESERVE: u64 = 5 << 30;
 const IMAGE_LIMIT: u64 = 1 << 30;
 const DISK_LIMIT: &str = "Recording stopped to keep 5 GiB free.";
@@ -136,9 +139,11 @@ impl Config {
     }
     fn valid(&self) -> bool {
         self.ticket > 0
-            && (GAME..=CLIPS).contains(&self.mode)
+            && (GAME..=TRAINING).contains(&self.mode)
             && self.id.starts_with(if self.mode == GAME {
                 "game-"
+            } else if self.mode == TRAINING {
+                "take-"
             } else {
                 "diagnostic-"
             })
@@ -151,7 +156,8 @@ impl Config {
                 || self.hwnd != 0 && self.pid != 0 && window::valid(self.hwnd, self.pid))
             && self.bytes <= 4u64 << 30
             && self.duration_ms <= 24 * 60 * 60 * 1000
-            && (self.mode == IMAGES || self.gst.is_absolute())
+            && (matches!(self.mode, IMAGES | TRAINING) || self.gst.is_absolute())
+            && (self.mode != TRAINING || self.duration_ms == 10000 && self.bytes != 0)
     }
 }
 #[derive(Default, Clone, Copy)]
@@ -188,6 +194,7 @@ struct Counters {
 }
 struct Job {
     cfg: Config,
+    manual: Option<practice::Lease>,
     start: i64,
     port: Arc<Port>,
     source: Option<Arc<State>>,
@@ -213,6 +220,7 @@ impl Job {
             return Some(SAVED);
         }
         if !self.port.alive()
+            || self.manual.as_ref().is_some_and(|s| !s.0.active())
             || self.capture.as_ref().is_some_and(|c| !c.running())
             || self.source.as_ref().is_some_and(|s| s.ended.load(Acquire))
         {
@@ -225,7 +233,10 @@ impl Job {
         None
     }
     fn pause(&self) {
-        self.stop.store(true, Release)
+        self.stop.store(true, Release);
+        if let Some(s) = &self.manual {
+            s.finish()
+        }
     }
     fn idr(&self) {
         if let Some(s) = &self.source {
@@ -260,7 +271,7 @@ pub(crate) struct Manager {
 fn index(mode: u32) -> Result<usize, crate::engine::Error> {
     match mode {
         GAME => Ok(0),
-        IMAGES | CLIPS => Ok(1),
+        IMAGES | CLIPS | TRAINING => Ok(1),
         _ => Err(invalid("recorder mode")),
     }
 }
@@ -276,6 +287,7 @@ fn run(job: &Job, rx: tap::Inlet) -> io::Result<()> {
     };
     let result = match job.cfg.mode {
         GAME => game::write(job, rx, &mut s),
+        TRAINING => training::write(job, rx, &mut s),
         _ => diagnostic::write(job, rx, &mut s),
     };
     job.pause();
@@ -341,7 +353,7 @@ pub unsafe extern "C" fn ar_engine_record_v1(
                     })?,
             )
         };
-        let source = if cfg.hwnd == 0 && cfg.mode != IMAGES {
+        let source = if cfg.hwnd == 0 && matches!(cfg.mode, GAME | CLIPS) {
             Some(
                 e.source
                     .as_ref()
@@ -356,9 +368,16 @@ pub unsafe extern "C" fn ar_engine_record_v1(
         if available(&cfg.root).unwrap_or_default() <= RESERVE + (64 << 20) {
             return Err(state("Recording needs more than 5 GiB of free space"));
         }
+        let manual = if cfg.mode == TRAINING {
+            training::validate(&cfg)?;
+            Some(practice::Lease::claim(e.port(), practice::TRAINING, None)?)
+        } else {
+            None
+        };
         fs::create_dir(cfg.folder()).map_err(|_| state("Cannot create a new recording folder"))?;
         let job = Arc::new(Job {
             start: qpc_now(),
+            manual,
             cfg,
             port: e.port().clone(),
             source,

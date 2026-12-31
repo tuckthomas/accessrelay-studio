@@ -175,6 +175,7 @@ struct Control {
     scripts: Option<super::scripts::Bridge>,
     motion: Movement,
     manual: Manual,
+    capture: Option<Arc<super::practice::Slot>>,
     settings: Settings,
     navigation: Option<Navigation>,
     menu: Menu,
@@ -246,6 +247,7 @@ impl Control {
             scripts,
             motion: Movement::default(),
             manual: Manual::default(),
+            capture: None,
             settings: cfg.manual,
             navigation: cfg.navigation,
             menu: Menu::default(),
@@ -283,6 +285,9 @@ impl Control {
         (i128::from(at.saturating_sub(self.origin)) * 1000 / i128::from(self.hz)) as i64
     }
     fn cancel(&mut self, now: i64, wireless: bool) {
+        if let Some(s) = self.capture.take() {
+            s.cancel();
+        }
         if !wireless {
             self.arbiter.arm(false);
             self.motion.stop();
@@ -348,7 +353,50 @@ impl Control {
             return;
         }
         let stale = now - msg.at > self.hz / 4;
+        if self.capture.is_some()
+            && matches!(
+                msg.command,
+                Command::Arm(true)
+                    | Command::Scripts(true)
+                    | Command::StartMotion(_)
+                    | Command::Move(_)
+                    | Command::Prediction(_)
+            )
+        {
+            return;
+        }
         match msg.command {
+            Command::Manual(key) => {
+                let slot = self
+                    .port
+                    .practice
+                    .try_lock()
+                    .ok()
+                    .and_then(|w| w.upgrade())
+                    .filter(|s| s.key == key);
+                if let Some(s) = slot {
+                    if stale
+                        || self.capture.is_some()
+                        || self.stalled
+                        || self.navigation.is_some()
+                        || self.editor
+                        || self.in_menu
+                        || self.frame.raw.connected == 0
+                        || self.route_epoch == 0
+                        || !self.neutral
+                        || self.arbiter.armed()
+                        || self.motion.owner().is_some()
+                        || self.scripts.as_ref().is_some_and(|s| s.enabled)
+                    {
+                        s.cancel();
+                    } else {
+                        self.cancel(now, false);
+                        if s.grant() {
+                            self.capture = Some(s);
+                        }
+                    }
+                }
+            }
             Command::Arm(true)
                 if !stale
                     && self.ready
@@ -549,6 +597,18 @@ impl Control {
                 self.arbiter.armed(),
                 self.route_epoch != 0,
             );
+        if let Some(s) = &self.capture {
+            if suppressed || f.raw.connected == 0 || !s.active() {
+                self.cancel(now, false);
+            } else {
+                s.sample(f.raw);
+                self.neutral = false;
+                self.composed = f.raw.pad;
+                self.history.sample(f, self.composed, self.hz);
+                self.submit(f.raw.pad, now, false);
+            }
+            return;
+        }
         let mut filtered = f.raw;
         let mut cfg = self.settings;
         if self.arbiter.armed() && self.arbiter.cfg.assigned() {
@@ -673,10 +733,17 @@ impl Control {
             return;
         }
         let at = if deadline { now } else { self.frame.raw.at };
+        let before = qpc_now();
         let accepted = self.route.send(self.route_epoch, pad, at);
-        self.port
-            .recordings
-            .input(self.frame.raw, pad, accepted, deadline);
+        let live = self.route_epoch != 0 && self.route.live();
+        self.port.recordings.input(
+            self.frame.raw,
+            pad,
+            live && accepted,
+            deadline,
+            before,
+            live,
+        );
         self.arbiter.submitted(pad, now, accepted);
         self.status.output = if accepted { pad } else { Pad::default() };
         if !accepted && self.route_epoch != 0 {
@@ -707,7 +774,9 @@ impl Control {
             | u32::from(self.editor) << 5
             | u32::from(self.stalled) << 6
             | u32::from(self.ready) << 7
-            | u32::from(self.navigation.is_some()) << 8;
+            | u32::from(self.navigation.is_some()) << 8
+            | u32::from(self.capture.is_some()) << 9
+            | u32::from(self.scripts.as_ref().is_some_and(|s| s.enabled)) << 10;
         s.route_epoch = self.route_epoch;
         s.menu = self.menu.mode;
         s.nav_epoch = self.navigation.as_ref().map_or(0, |n| n.generation);
@@ -769,6 +838,9 @@ impl Control {
             let epoch = self.port.epoch.load(Acquire);
             if epoch != self.epoch {
                 self.epoch = epoch;
+                self.cancel(now, false);
+            }
+            if self.capture.as_ref().is_some_and(|s| !s.active()) {
                 self.cancel(now, false);
             }
             let route = self.route.epoch(now, self.hz);

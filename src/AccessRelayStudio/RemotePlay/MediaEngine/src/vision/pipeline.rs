@@ -86,6 +86,11 @@ struct Providers {
     policy: Option<Provider>,
 }
 impl Manager {
+    pub(crate) fn grading(&self) -> bool {
+        self.active
+            .as_ref()
+            .is_some_and(|s| s.state.grading && s.state.capture.running())
+    }
     pub(crate) fn recording(&self, hwnd: isize, pid: u32) -> Option<Arc<Capture>> {
         let s = &self.active.as_ref()?.state;
         (s.source == (hwnd, pid) && s.capture.running()).then(|| s.capture.clone())
@@ -93,6 +98,7 @@ impl Manager {
 }
 struct State {
     source: (isize, u32),
+    grading: bool,
     display: Arc<Display>,
     stops: Vec<Arc<Stop>>,
     capture: Arc<Capture>,
@@ -145,6 +151,7 @@ impl Session {
             Capture::new(port, colors, gpu, cpu).ok_or_else(|| state("Frame event unavailable"))?;
         let shared = Arc::new(State {
             source: (opts.hwnd, opts.pid),
+            grading: providers.policy.is_some(),
             display: Display::new(&providers.models),
             stops: providers.models.stops(),
             capture,
@@ -541,6 +548,8 @@ fn process(shared: &State, opts: Source, mut providers: Providers) -> Result<(),
                 &frame,
                 &input,
                 &reply,
+                tracked.as_ref(),
+                &analysis.court,
                 completed,
                 micros,
                 false,
@@ -550,7 +559,8 @@ fn process(shared: &State, opts: Source, mut providers: Providers) -> Result<(),
             publish(shared, &mut status);
             continue;
         }
-        let ready = reply.flags & CAN_ARM != 0
+        let ready = !port.recordings.training()
+            && reply.flags & CAN_ARM != 0
             && providers.tracker.is_none()
             && opts.flags & 8 == 0
             && (opts.flags & 2 == 0 || cap.gpu)
@@ -578,6 +588,8 @@ fn process(shared: &State, opts: Source, mut providers: Providers) -> Result<(),
             &frame,
             &input,
             &reply,
+            tracked.as_ref(),
+            &analysis.court,
             completed,
             micros,
             true,

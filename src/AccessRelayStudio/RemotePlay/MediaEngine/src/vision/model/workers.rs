@@ -463,6 +463,7 @@ impl Body {
 }
 
 pub(crate) struct Analysis {
+    pub court: Vec<Point>,
     display: Arc<Display>,
     poses: Option<Worker>,
     objects: Option<Worker>,
@@ -556,6 +557,7 @@ impl Analysis {
             acquisition,
             grading,
             probe,
+            court: Vec::with_capacity(MAX_POLYGON),
             ocr: models.ocr.take(),
             lines: Vec::with_capacity(64),
             hz,
@@ -795,6 +797,8 @@ impl Analysis {
         observation.pixels = image.pixels;
         observation.mask = &frame.mask;
         let view = provider.observe(&observation)?;
+        self.court.clear();
+        self.court.extend_from_slice(view.polygon);
         Ok(view.reply)
     }
 }

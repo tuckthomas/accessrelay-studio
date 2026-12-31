@@ -88,6 +88,8 @@ pub(super) struct Input {
     pub output: Pad,
     pub accepted: bool,
     pub deadline: bool,
+    pub before: i64,
+    pub live: bool,
 }
 pub(super) struct Observation {
     pub meta: Metadata,
@@ -98,6 +100,7 @@ pub(super) struct Observation {
     pub requested: Option<Snapshot>,
     pub previous: Option<Receipt>,
     pub result: Reply,
+    pub court: Vec<crate::live_v3::Point>,
     pub fresh: bool,
     pub submitted: bool,
     pub queued: bool,
@@ -208,7 +211,10 @@ impl Taps {
         Ok(g)
     }
     pub fn pixels(&self) -> bool {
-        self.0[1].mode.load(Acquire) == u64::from(IMAGES)
+        self.0[1].mode.load(Acquire) == u64::from(IMAGES) || self.training()
+    }
+    pub fn training(&self) -> bool {
+        self.0[1].mode.load(Acquire) == u64::from(TRAINING)
     }
     pub fn packet(&self, picture: &Arc<Picture>, serial: u64) {
         for link in &self.0 {
@@ -226,11 +232,25 @@ impl Taps {
             }
         }
     }
-    pub fn input(&self, raw: Sample, output: Pad, accepted: bool, deadline: bool) {
-        if let Some(s) = self.0[0].get() {
+    pub fn input(
+        &self,
+        raw: Sample,
+        output: Pad,
+        accepted: bool,
+        deadline: bool,
+        before: i64,
+        live: bool,
+    ) {
+        for (i, link) in self.0.iter().enumerate() {
+            if i == 1 && !self.training() {
+                continue;
+            }
+            let Some(s) = link.get() else { continue };
             let sent = qpc_now();
             let input = Input {
                 raw,
+                before,
+                live,
                 sent,
                 output,
                 accepted,
@@ -287,6 +307,8 @@ impl Taps {
         frame: &Arc<Frame>,
         input: &Evidence,
         reply: &Reply,
+        tracker: Option<&Reply>,
+        court: &[crate::live_v3::Point],
         at: i64,
         micros: u64,
         fresh: bool,
@@ -306,7 +328,7 @@ impl Taps {
         }
         let counts = &s.job.counts;
         counts.frames.fetch_add(1, Relaxed);
-        let image = s.job.cfg.mode == IMAGES || s.job.cfg.hwnd != 0;
+        let image = matches!(s.job.cfg.mode, IMAGES | TRAINING) || s.job.cfg.hwnd != 0;
         let cost = if image {
             (m.stride() * m.height) as u64
         } else {
@@ -325,7 +347,16 @@ impl Taps {
             context: input.context,
             requested: c.port.latest.try_lock().ok().map(|v| *v),
             previous: input.receipt,
-            result: *reply,
+            result: if s.job.cfg.mode == TRAINING {
+                *tracker.unwrap_or(reply)
+            } else {
+                *reply
+            },
+            court: if s.job.cfg.mode == TRAINING {
+                court.to_vec()
+            } else {
+                Vec::new()
+            },
             fresh,
             submitted,
             queued,

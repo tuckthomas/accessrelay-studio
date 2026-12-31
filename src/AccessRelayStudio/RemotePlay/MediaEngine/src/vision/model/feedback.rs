@@ -338,13 +338,26 @@ impl Reader {
         if self.pending.is_none() && armed && job.context.held_since == 0 && at >= self.next_env {
             return self.environment(job, c, d);
         }
-        if at < self.next_read {
+        let manual = self
+            .port
+            .practice
+            .try_lock()
+            .ok()
+            .and_then(|x| x.upgrade())
+            .filter(|x| x.active());
+        let stroke = manual.as_ref().map_or(0, |s| s.pending.load(Acquire));
+        if stroke > 0 && self.pending.is_some() {
+            self.finish("A manual stroke was started.")?;
+        }
+        if at < self.next_read || stroke > at {
             return Ok(());
         }
         if self.pending.is_some_and(|a| a.receipt.cancelled) && job.context.held_since != 0 {
             self.after = at;
         }
-        let elapsed = if self.pending.is_none() {
+        let elapsed = if stroke > 0 {
+            elapsed_ms(at, stroke, self.hz)
+        } else if self.pending.is_none() {
             -1.
         } else if self.first {
             0.
@@ -372,7 +385,7 @@ impl Reader {
         {
             return Ok(());
         }
-        let token = self.pending.map_or(0, |a| a.receipt.token as i64);
+        let token = self.pending.map_or(stroke, |a| a.receipt.token as i64);
         let cleared = self.probe.at.load(Acquire);
         let out = self.provider.policy(
             PolicyInput {
@@ -393,6 +406,30 @@ impl Reader {
         {
             h.set(image, region, out.heading);
         }
+        if stroke > 0
+            && out.flags & RESULT != 0
+            && out.started > stroke
+            && out.started <= at
+            && job.current(c, d)
+            && let Some(slot) = manual.filter(|s| s.pending.load(Acquire) == stroke)
+        {
+            let verdict = self.provider.policy(
+                PolicyInput {
+                    op: STROKE_GRADE,
+                    token: stroke,
+                    capture: at,
+                    ..Default::default()
+                },
+                &[],
+                &[],
+                &mut [],
+            )?;
+            slot.verdict(
+                stroke,
+                verdict.flags & STROKE_ACCEPTED != 0,
+                verdict.message.read()?,
+            );
+        }
         if out.flags & RESULT != 0
             && out.started > self.after
             && out.started <= at
@@ -403,8 +440,15 @@ impl Reader {
             a.processing = elapsed_ms(qpc_now(), start, self.hz);
             self.evaluate(a, false, "")?;
         }
-        self.next_read =
-            qpc_now() + ms_ticks(if self.pending.is_some() { 10. } else { 90. }, self.hz);
+        self.next_read = qpc_now()
+            + ms_ticks(
+                if self.pending.is_some() || stroke > 0 {
+                    10.
+                } else {
+                    90.
+                },
+                self.hz,
+            );
         Ok(())
     }
     fn crop(&mut self, image: Image<'_>, r: Region) -> Result<()> {

@@ -55,6 +55,7 @@ pub struct Options {
 pub(crate) struct Engine {
     id: u64,
     pub control: Runtime,
+    pub practice: Mutex<Option<crate::control::practice::Session>>,
     pub vision: Mutex<crate::vision::pipeline::Manager>,
     pub recordings: Mutex<crate::recording::Manager>,
     pub source: Option<Arc<video::State>>,
@@ -220,6 +221,7 @@ pub unsafe extern "C" fn ar_engine_open_v2(
         *lock = Some(Arc::new(Engine {
             id,
             control,
+            practice: Default::default(),
             vision: Default::default(),
             recordings: Default::default(),
             source: media.map(|s| s.video.clone()),

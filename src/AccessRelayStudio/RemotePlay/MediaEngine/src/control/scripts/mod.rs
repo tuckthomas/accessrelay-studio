@@ -1,7 +1,7 @@
 //! Script programs are compiled when a profile is loaded, off the output thread.
 //! The same state machine handles hardware samples and device-free rehearsal.
 mod program;
-mod recording;
+pub(crate) mod recording;
 mod worker;
 use super::{CONTROLS, Pad, input::Sample};
 use crate::engine::{Error, invalid};

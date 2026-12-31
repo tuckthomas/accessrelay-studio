@@ -9,7 +9,7 @@ using static AccessRelayStudio.RemotePlay.RustMediaEngineNative;
 
 namespace AccessRelayStudio.RemotePlay;
 
-internal enum EngineRecordingMode : uint { Game = 1, Images, Clips }
+internal enum EngineRecordingMode : uint { Game = 1, Images, Clips, Training }
 
 internal static partial class RustMediaEngineNative
 {
@@ -75,6 +75,12 @@ internal sealed class EngineRecording(ulong engine, ulong ticket, EngineRecordin
             (long)s.Missed, (int)s.Width, (int)s.Height, (long)s.Free);
     }
 
+    internal VisionTrainingStatus Training(bool acquisitionOnly)
+    {
+        var (s, message) = Read();
+        return new(true, s.Phase == 1, s.Phase >= 3, s.Phase == 3, folder, (long)s.Saved, (long)s.Missed, message, acquisitionOnly);
+    }
+
     internal VisionDiagnosticStatus Diagnostic()
     {
         var (s, message) = Read();
@@ -113,7 +119,7 @@ internal sealed partial class RustEngineSession
         if (!Enum.IsDefined(mode) || duration is { } d && (d <= TimeSpan.Zero || d > TimeSpan.FromDays(1))
             || byteLimit is <= 0 or > DiagnosticRecording.MaximumBytes)
             throw new ArgumentOutOfRangeException(nameof(mode));
-        if (mode != EngineRecordingMode.Images && byteLimit != null)
+        if (mode is not (EngineRecordingMode.Images or EngineRecordingMode.Training) && byteLimit != null)
             throw new ArgumentException("The image limit applies only to frame diagnostics.", nameof(byteLimit));
         root = Path.GetFullPath(root);
         if (root.StartsWith(@"C:\", StringComparison.OrdinalIgnoreCase) || root.StartsWith(@"\\", StringComparison.Ordinal))
@@ -131,15 +137,20 @@ internal sealed partial class RustEngineSession
                 var key = Guid.NewGuid();
                 string suffix = key.ToString("N");
                 ulong ticket = BitConverter.ToUInt64(key.ToByteArray()) | 1UL;
-                string id = slot == 0 ? $"game-{date}-{suffix[..6]}" : $"diagnostic-{date}-{suffix[..8]}";
+                string id = mode switch
+                {
+                    EngineRecordingMode.Game => $"game-{date}-{suffix[..6]}",
+                    EngineRecordingMode.Training => $"take-{date}-{suffix[..8]}",
+                    _ => $"diagnostic-{date}-{suffix[..8]}"
+                };
                 string folder = Path.Combine(root, id);
-                using var review = slot == 1 ? typeof(DiagnosticRecording).Assembly.GetManifestResourceStream("VisionDiagnosticReview.html")
+                using var review = mode is EngineRecordingMode.Images or EngineRecordingMode.Clips ? typeof(DiagnosticRecording).Assembly.GetManifestResourceStream("VisionDiagnosticReview.html")
                     ?? throw new IOException("The diagnostic viewer is missing.") : null;
                 var config = JsonSerializer.SerializeToUtf8Bytes(new
                 {
                     mode, ticket, root, id, created, hwnd = (long)window, pid, source.Title, source.Encoding, plugin = source.PluginId,
                     source.Context, durationMs = duration is null ? 0 : (uint)Math.Ceiling(duration.Value.TotalMilliseconds),
-                    bytes = byteLimit ?? 0, gst = mode == EngineRecordingMode.Images ? "" : GStreamerNative.RecordingBin
+                    bytes = byteLimit ?? 0, gst = mode is EngineRecordingMode.Images or EngineRecordingMode.Training ? "" : GStreamerNative.RecordingBin
                 }, RecordingJson);
                 Directory.CreateDirectory(root);
                 cancellation.ThrowIfCancellationRequested();
