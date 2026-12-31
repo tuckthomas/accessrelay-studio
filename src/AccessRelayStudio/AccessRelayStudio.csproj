@@ -180,7 +180,7 @@
     <_StudioVerifyAfter Condition="'$(_IsPublishing)' == 'true'">Publish</_StudioVerifyAfter>
     <_StudioGuardOnly Condition="'$(StudioLocalStage)' == 'true' Or '$(StudioPlaybackFixture)' == 'true' Or '$(ContinuousIntegrationBuild)' == 'true' Or '$(CI)' == 'true'">-GuardOnly</_StudioGuardOnly>
   </PropertyGroup>
-  <Target Name="ProbeLocalStudio" BeforeTargets="PrepareForBuild;PrepareForPublish;ValidateDesktopInterface" Condition="'$(_StudioGate)' != ''">
+  <Target Name="ProbeLocalStudio" BeforeTargets="PrepareForBuild;PrepareForPublish;ValidateDesktopInterface" Condition="'$(_StudioGate)' != '' And '$(_StudioChannel)' != 'Release'">
     <Exec Command="pwsh -NoProfile -File &quot;$(_StudioGate)&quot; -ProbeOnly $(_StudioGuardOnly)" ConsoleToMSBuild="true">
       <Output TaskParameter="ConsoleOutput" ItemName="_StudioProbeOutput" />
     </Exec>
