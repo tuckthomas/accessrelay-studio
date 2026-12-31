@@ -1,0 +1,795 @@
+//! Deterministic arbiter. A deadline is another input to the poll owner, never another writer.
+use super::{CONTROLS, Pad, elapsed_ms, input::Sample, ms_ticks};
+
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub struct Config {
+    pub generation: u64,
+    pub frequency: i64,
+    // 0 = button, 1 = stick; a zero stick mask uses physical right-down.
+    pub kind: u32,
+    pub trigger: u32,
+    pub curve: u32,
+    pub tap: u32,
+    pub threshold: i32,
+    pub direction: u32,
+    /// 1 = require every selected paddle, 2 = virtual source only, 4 = allow virtual input.
+    pub trigger_flags: u32,
+    pub confidence: f64,
+    pub uncertainty_ms: f64,
+    pub age_ms: f64,
+    pub max_late_ms: f64,
+    pub max_attempt_ms: f64,
+    pub video_ms: f64,
+    pub input_ms: f64,
+    pub correction_ms: f64,
+    pub tempo_ms: f64,
+    pub hold_ms: f64,
+    pub duration_ms: f64,
+    pub anchor: f64,
+    pub end_ms: f64,
+}
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            generation: 1,
+            frequency: 10_000_000,
+            kind: 0,
+            trigger: 0x4000,
+            curve: 0,
+            tap: 0,
+            threshold: 16000,
+            direction: 0,
+            trigger_flags: 0,
+            confidence: 0.9,
+            uncertainty_ms: 5.0,
+            age_ms: 80.0,
+            max_late_ms: 5.0,
+            max_attempt_ms: 5000.0,
+            video_ms: 0.0,
+            input_ms: 0.0,
+            correction_ms: 0.0,
+            tempo_ms: 0.0,
+            hold_ms: 0.0,
+            duration_ms: 80.0,
+            anchor: 0.5,
+            end_ms: 48.0,
+        }
+    }
+}
+impl Config {
+    pub fn valid(&self) -> bool {
+        self.generation != 0
+            && (1000..=1_000_000_000).contains(&self.frequency)
+            && self.kind <= 1
+            && self.curve <= 4
+            && self.tap <= 1
+            && self.direction <= 8
+            && self.trigger_flags & !7 == 0
+            && (self.trigger_flags & 1 == 0
+                || self.trigger != 0 && self.trigger & !super::PADDLES == 0)
+            && self.trigger & !CONTROLS == 0
+            && (self.direction == 0 || self.trigger == 0)
+            && (self.kind != 0 || self.trigger.count_ones() == 1 && self.trigger <= 0x8000)
+            && (self.tap == 0 || self.assigned() || self.kind == 0)
+            && (4000..=30000).contains(&self.threshold)
+            && (0.0..=1.0).contains(&self.confidence)
+            && (0.0..=1000.0).contains(&self.uncertainty_ms)
+            && (1.0..=1000.0).contains(&self.age_ms)
+            && (0.0..=100.0).contains(&self.max_late_ms)
+            && (1.0..=10000.0).contains(&self.max_attempt_ms)
+            && (0.0..=1000.0).contains(&self.video_ms)
+            && (0.0..=1000.0).contains(&self.input_ms)
+            && (-1000.0..=1000.0).contains(&self.correction_ms)
+            && (-200.0..=200.0).contains(&self.tempo_ms)
+            && (0.0..=500.0).contains(&self.hold_ms)
+            && (8.0..=500.0).contains(&self.duration_ms)
+            && (0.0..=1.0).contains(&self.anchor)
+            && (0.0..=500.0).contains(&self.end_ms)
+    }
+    pub fn assigned(&self) -> bool {
+        self.kind == 1 && (self.trigger != 0 || self.direction != 0 || self.trigger_flags & 6 != 0)
+    }
+    fn axis(&self, p: Pad) -> i32 {
+        let [lx, ly, rx, ry] = [p.lx, p.ly, p.rx, p.ry].map(i32::from);
+        match self.direction {
+            1 => ly,
+            2 => -ly,
+            3 => -lx,
+            4 => lx,
+            5 => ry,
+            6 => -ry,
+            7 => -rx,
+            8 => rx,
+            _ => 0,
+        }
+    }
+    pub fn consume(&self, p: &mut Pad) {
+        if self.assigned() {
+            p.consume(self.trigger);
+            if self.axis(*p) > 0 {
+                match self.direction {
+                    5 | 6 => p.ry = 0,
+                    7 | 8 => p.rx = 0,
+                    _ => {}
+                }
+            }
+        }
+    }
+    fn held(&self, raw: Sample, previous: bool) -> bool {
+        if raw.connected == 0 || self.trigger_flags & 2 != 0 {
+            return false;
+        }
+        if self.trigger != 0 {
+            let held = raw.pad.mask(raw.held) & self.trigger;
+            return if self.trigger_flags & 1 != 0 {
+                held == self.trigger
+            } else {
+                held != 0
+            };
+        }
+        if self.direction != 0 {
+            return self.axis(raw.pad)
+                >= if self.tap != 0 && previous {
+                    4000
+                } else {
+                    self.threshold
+                };
+        }
+        i32::from(raw.pad.ry) <= -self.threshold && i32::from(raw.pad.rx).abs() < self.threshold
+    }
+}
+
+fn curve(kind: u32, t: f64) -> f64 {
+    let t = t.clamp(0.0, 1.0);
+    if t == 0.0 || t == 1.0 {
+        return t;
+    }
+    match kind {
+        1 => t * t * (3.0 - 2.0 * t),
+        2 if t < 0.5 => 4.0 * t * t * t,
+        2 => 1.0 - (2.0 - 2.0 * t).powi(3) * 0.5,
+        3 => {
+            let (mut a, mut b) = (0.0, 1.0);
+            for _ in 0..24 {
+                let u = (a + b) * 0.5;
+                let v = 1.0 - u;
+                if 3.0 * v * v * u * 0.42 + 3.0 * v * u * u * 0.22 + u * u * u < t {
+                    a = u;
+                } else {
+                    b = u;
+                }
+            }
+            let u = (a + b) * 0.5;
+            3.0 * (1.0 - u) * u * u + u * u * u
+        }
+        4 => t * t * t * (t * (6.0 * t - 15.0) + 10.0),
+        _ => t,
+    }
+}
+fn inverse(kind: u32, target: f64) -> f64 {
+    if kind == 0 || target == 0.0 || target == 1.0 {
+        return target;
+    }
+    let (mut a, mut b) = (0.0, 1.0);
+    for _ in 0..28 {
+        let mid = (a + b) * 0.5;
+        if curve(kind, mid) < target {
+            a = mid;
+        } else {
+            b = mid;
+        }
+    }
+    (a + b) * 0.5
+}
+
+pub const TRACKED: u32 = 1;
+pub const WITHDRAW: u32 = 2;
+pub const CONTINUE: u32 = 4;
+pub const BACKUP: u32 = 8;
+pub const FAILURE: u32 = 16;
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Prediction {
+    pub generation: u64,
+    pub token: u64,
+    pub sequence: u64,
+    pub capture: i64,
+    pub completed: i64,
+    pub backup: i64,
+    pub release_ms: f64,
+    pub confidence: f64,
+    pub uncertainty_ms: f64,
+    pub duration_ms: f64,
+    pub flags: u32,
+    pub reserved: u32,
+}
+
+#[derive(Default, Debug, Clone, Copy)]
+pub struct Delay {
+    pub recovery_ms: f64,
+    pub adjustment_ms: f64,
+    pub extra_uncertainty_ms: f64,
+    pub blocked: bool,
+}
+
+#[derive(Default, Debug, Clone, Copy)]
+pub struct Receipt {
+    pub generation: u64,
+    pub token: u64,
+    pub scheduled: i64,
+    pub actual: i64,
+    pub accepted: bool,
+    pub backup: bool,
+    pub cancelled: bool,
+    pub eligible: bool,
+}
+
+#[derive(Default, Debug, Clone, Copy)]
+struct Attempt {
+    token: u64,
+    pressed: i64,
+    frame: Option<u64>,
+    captured: i64,
+    start: i64,
+    anchor: i64,
+    next: Option<i64>,
+    duration: f64,
+    backup: bool,
+    in_motion: bool,
+    submitted: bool,
+    endpoint: Option<i64>,
+    delay: f64,
+    actual: i64,
+}
+
+pub struct Arbiter {
+    pub cfg: Config,
+    armed: bool,
+    eligible: bool,
+    held: bool,
+    needs_release: bool,
+    blocked_button: u16,
+    blocked_axis: bool,
+    holding_cancelled: bool,
+    pressed: Option<i64>,
+    sampled: i64,
+    composed: Pad,
+    next_id: u64,
+    attempt: Option<Attempt>,
+    stick: Option<i16>,
+    transition: Option<i64>,
+    returning: Option<(i64, i16)>,
+    anchor_time: f64,
+    pub receipt: Option<Receipt>,
+    pub missed: u64,
+    pub rejected: u64,
+    pub accepted: u64,
+    pub cancelled: u64,
+}
+
+impl Arbiter {
+    pub fn new(cfg: Config) -> Option<Self> {
+        if !cfg.valid() {
+            return None;
+        }
+        Some(Self {
+            cfg,
+            armed: false,
+            eligible: false,
+            held: false,
+            needs_release: true,
+            blocked_button: 0,
+            blocked_axis: false,
+            holding_cancelled: false,
+            pressed: None,
+            sampled: 0,
+            composed: Pad::default(),
+            next_id: 0,
+            attempt: None,
+            stick: None,
+            transition: None,
+            returning: None,
+            anchor_time: inverse(cfg.curve, cfg.anchor),
+            receipt: None,
+            missed: 0,
+            rejected: 0,
+            accepted: 0,
+            cancelled: 0,
+        })
+    }
+    pub fn token(&self) -> u64 {
+        self.attempt.map_or(0, |a| a.token)
+    }
+    pub fn started(&self) -> i64 {
+        self.attempt.map_or(0, |a| a.pressed)
+    }
+    pub fn deadline(&self) -> Option<i64> {
+        match (self.attempt.and_then(|a| a.next), self.transition) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        }
+    }
+    pub fn anchor(&self) -> Option<i64> {
+        self.attempt.filter(|a| a.anchor > 0).map(|a| a.anchor)
+    }
+    pub fn armed(&self) -> bool {
+        self.armed
+    }
+    pub fn arm(&mut self, enabled: bool) {
+        if self.armed == enabled {
+            return;
+        }
+        self.armed = enabled;
+        self.reset();
+    }
+    pub fn reset(&mut self) {
+        self.cancel(false);
+        self.eligible = false;
+        self.held = false;
+        self.needs_release = true;
+        self.blocked_button = 0;
+        self.blocked_axis = false;
+        self.stick = None;
+        self.pressed = None;
+        self.transition = None;
+        self.returning = None;
+        self.holding_cancelled = false;
+        self.composed = Pad::default();
+    }
+    fn cancel(&mut self, keep_down: bool) {
+        if let Some(a) = self.attempt.take() {
+            self.cancelled += 1;
+            self.receipt = Some(Receipt {
+                generation: self.cfg.generation,
+                token: a.token,
+                scheduled: a.anchor,
+                actual: a.actual,
+                cancelled: true,
+                backup: a.backup,
+                ..Default::default()
+            });
+            self.blocked_axis |= a.in_motion;
+            self.holding_cancelled =
+                keep_down && self.cfg.assigned() && self.held && !a.in_motion && self.cfg.tap == 0;
+            self.stick = self.holding_cancelled.then_some(i16::MIN);
+            self.needs_release = self.cfg.tap == 0 || self.held;
+            if self.cfg.tap != 0 && self.held && self.cfg.kind == 0 {
+                self.blocked_button |= self.cfg.trigger as u16;
+            }
+            self.transition = None;
+        }
+    }
+    fn ms(&self, now: i64, then: i64) -> f64 {
+        elapsed_ms(now, then, self.cfg.frequency)
+    }
+    fn ticks(&self, ms: f64) -> i64 {
+        (ms * self.cfg.frequency as f64 / 1000.0).round_ties_even() as i64
+    }
+    pub fn output(&self) -> Pad {
+        let mut p = self.composed;
+        if self.attempt.is_some() && self.cfg.tap != 0 && self.cfg.kind == 0 {
+            p.press(self.cfg.trigger);
+        }
+        p.buttons &= !self.blocked_button;
+        if let Some(y) = self.stick {
+            p.rx = 0;
+            p.ry = y;
+        } else if self.blocked_axis {
+            p.rx = 0;
+            p.ry = 0;
+        }
+        p
+    }
+    pub fn sample(
+        &mut self,
+        raw: Sample,
+        mut composed: Pad,
+        eligible: bool,
+        virtual_hold: bool,
+        now: i64,
+        delay: Delay,
+    ) -> Pad {
+        if now <= 0
+            || raw.at <= 0
+            || raw.at > now
+            || raw.at < self.sampled
+            || !eligible
+            || self.ms(now, raw.at) > 50.0
+        {
+            self.reset();
+            if !eligible
+                && raw.connected == 1
+                && now >= raw.at
+                && raw.at > 0
+                && self.ms(now, raw.at) <= 50.0
+            {
+                self.composed = composed;
+            }
+            return self.composed;
+        }
+        self.eligible = true;
+        self.sampled = raw.at;
+        if self.armed {
+            self.cfg.consume(&mut composed);
+        }
+        self.composed = composed;
+        if !self.armed {
+            return composed;
+        }
+        self.blocked_button &= raw.pad.buttons;
+        let held =
+            (virtual_hold && self.cfg.trigger_flags & 6 != 0) || self.cfg.held(raw, self.held);
+        let pulse = self.cfg.tap != 0
+            && raw.connected != 0
+            && raw.pad.mask(raw.taps) & self.cfg.trigger & super::PADDLES != 0;
+        let rising = !self.held && (held || pulse);
+        let neutral = raw.pad.rx.unsigned_abs() < 4000 && raw.pad.ry.unsigned_abs() < 4000;
+        if neutral && !held {
+            self.blocked_axis = false;
+        }
+        if rising && self.attempt.is_none() {
+            self.pressed = Some(raw.at);
+        }
+        self.held = held;
+        if !held && !(self.cfg.tap != 0 && (rising || self.attempt.is_some())) {
+            let from = self.stick;
+            self.cancel(false);
+            self.holding_cancelled = false;
+            if self.returning.is_none() {
+                self.stick = None;
+                self.transition = None;
+                if self.cfg.curve != 0
+                    && let Some(y) = from
+                    && y != 0
+                {
+                    self.begin_return(now, y);
+                }
+            }
+            if self.cfg.kind == 0 || neutral {
+                self.needs_release = false;
+            }
+            self.pressed = None;
+            if self.returning.is_some() {
+                self.transition = Some(now);
+            }
+            self.advance(now);
+            return self.output();
+        }
+        if self.holding_cancelled {
+            if self
+                .pressed
+                .is_none_or(|t| self.ms(now, t) > self.cfg.max_attempt_ms)
+            {
+                self.holding_cancelled = false;
+                self.stick = None;
+                self.blocked_axis = true;
+            }
+            return self.output();
+        }
+        let ready = !self.needs_release && !self.blocked_axis && self.blocked_button == 0;
+        if let Some(pressed) = self.pressed
+            && ready
+            && self.attempt.is_none()
+        {
+            if self.cfg.assigned() && (rising || self.returning.is_some()) {
+                self.returning = None;
+                self.stick = Some(i16::MIN);
+                self.transition = None;
+                if self.cfg.curve != 0 {
+                    self.transition = Some(now);
+                }
+            }
+            if self.cfg.tap != 0 || self.ms(now, pressed) >= self.cfg.hold_ms {
+                self.next_id = self.next_id.wrapping_add(1).max(1);
+                self.attempt = Some(Attempt {
+                    token: self.next_id,
+                    pressed,
+                    duration: (self.cfg.duration_ms + self.cfg.tempo_ms).clamp(8.0, 500.0),
+                    delay: (self.cfg.video_ms - delay.recovery_ms + delay.adjustment_ms).max(0.0),
+                    ..Default::default()
+                });
+            }
+        }
+        if self
+            .attempt
+            .is_some_and(|a| self.ms(now, a.pressed) > self.cfg.max_attempt_ms)
+        {
+            self.cancel(false);
+        }
+        if self.transition.is_some() {
+            self.transition = Some(now);
+        }
+        self.advance(now);
+        self.output()
+    }
+
+    pub fn submit(&mut self, p: Prediction, now: i64, delay: Delay) -> bool {
+        let ok = self.predict(p, now, delay);
+        if ok {
+            self.accepted += 1;
+        } else {
+            self.rejected += 1;
+        }
+        ok
+    }
+    fn predict(&mut self, p: Prediction, now: i64, delay: Delay) -> bool {
+        let Some(mut a) = self.attempt else {
+            return false;
+        };
+        if !self.armed
+            || !self.eligible
+            || p.token != a.token
+            || p.generation != self.cfg.generation
+            || a.frame.is_some_and(|seq| p.sequence <= seq)
+            || p.flags & !31 != 0
+            || p.reserved != 0
+        {
+            return false;
+        }
+        if a.backup && (a.in_motion || a.next.is_some_and(|d| now >= d)) {
+            return false;
+        }
+        a.frame = Some(p.sequence);
+        self.attempt = Some(a);
+        let tracked = p.flags & TRACKED != 0;
+        let age = self.ms(now, p.capture);
+        let fresh = p.capture >= a.pressed
+            && p.capture <= p.completed
+            && p.completed <= now
+            && now >= self.sampled
+            && age <= self.cfg.age_ms
+            && self.ms(now, self.sampled) <= 50.0;
+        if p.flags & CONTINUE != 0 {
+            if fresh
+                && a.in_motion
+                && p.flags & (FAILURE | WITHDRAW | BACKUP) == 0
+                && p.release_ms == 0.0
+                && ((!tracked && a.submitted) || p.capture >= a.anchor)
+            {
+                return true;
+            }
+            self.cancel(false);
+            return false;
+        }
+        let backup = p.flags & BACKUP != 0;
+        if !fresh
+            || !tracked
+            || p.flags & FAILURE != 0
+            || delay.blocked
+            || !(0.0..=self.cfg.max_attempt_ms).contains(&p.release_ms)
+            || !(self.cfg.confidence..=1.0).contains(&p.confidence)
+            || !p.uncertainty_ms.is_finite()
+            || p.uncertainty_ms < 0.0
+            || !delay.extra_uncertainty_ms.is_finite()
+            || !backup
+                && p.uncertainty_ms.hypot(delay.extra_uncertainty_ms) > self.cfg.uncertainty_ms
+        {
+            if !(a.backup && tracked && p.flags & FAILURE == 0) {
+                self.cancel(true);
+            }
+            return false;
+        }
+        if p.flags & WITHDRAW != 0 {
+            if self.cfg.kind == 0 || a.in_motion || a.next.is_none() || backup {
+                return false;
+            }
+            a.next = None;
+            a.start = 0;
+            a.anchor = 0;
+            a.backup = false;
+            self.attempt = Some(a);
+            return true;
+        }
+        if a.in_motion {
+            return !backup;
+        }
+        if backup {
+            if !self.cfg.assigned()
+                || a.next.is_some() && !a.backup
+                || p.backup <= now
+                || self.ms(p.backup, a.pressed) > self.cfg.max_attempt_ms
+                || p.release_ms != 0.0
+            {
+                return false;
+            }
+            a.anchor = p.backup;
+        } else {
+            if (8.0..=500.0).contains(&p.duration_ms) {
+                a.duration = (p.duration_ms + self.cfg.tempo_ms).clamp(8.0, 500.0);
+            }
+            let wait = p.release_ms - age - a.delay - self.cfg.input_ms + self.cfg.correction_ms;
+            if self.cfg.kind == 1
+                && (wait <= 0.0 || wait < self.anchor_time * a.duration - self.cfg.max_late_ms)
+            {
+                return false;
+            }
+            if !wait.is_finite() || wait < -self.cfg.max_late_ms {
+                self.missed += 1;
+                self.cancel(true);
+                return false;
+            }
+            let Some(anchor) = now.checked_add(self.ticks(wait)) else {
+                return false;
+            };
+            a.anchor = anchor;
+        }
+        a.start = a.anchor;
+        if self.cfg.kind == 1 {
+            a.start = a
+                .anchor
+                .saturating_sub(self.ticks(self.anchor_time * a.duration));
+            if a.anchor <= now
+                || backup && a.start < a.pressed
+                || self.ms(now, a.start) > self.cfg.max_late_ms
+            {
+                return false;
+            }
+            if self.stick.is_none() {
+                self.stick = Some(i16::MIN);
+            }
+        }
+        if self.transition.is_some() && self.returning.is_none() {
+            self.transition = Some(now);
+            self.transition(now);
+        }
+        a.captured = p.capture;
+        a.next = Some(a.start);
+        a.backup = backup;
+        self.attempt = Some(a);
+        true
+    }
+
+    fn begin_return(&mut self, now: i64, from: i16) {
+        self.returning = Some((now, from));
+        self.stick = Some(from);
+        self.transition = Some(now.saturating_add(ms_ticks(2.0, self.cfg.frequency)));
+    }
+    fn transition(&mut self, now: i64) -> bool {
+        if self.transition.is_none_or(|due| now < due) {
+            return false;
+        }
+        let (start, duration) = if let Some((start, from)) = self.returning {
+            let u = (self.ms(now, start) / 24.0).clamp(0.0, 1.0);
+            if u >= 1.0 {
+                self.returning = None;
+                self.transition = None;
+                self.stick = None;
+                return true;
+            }
+            let end = 7.0 * (-6.0_f64).exp();
+            let decay = ((1.0 + 6.0 * u) * (-6.0 * u).exp() - end) / (1.0 - end);
+            self.stick = Some((f64::from(from) * decay).round_ties_even() as i16);
+            (start, 24.0)
+        } else if let Some(start) = self.pressed {
+            let u = self.ms(now, start) / 20.0;
+            self.stick = Some((-32768.0 * curve(self.cfg.curve, u)).round_ties_even() as i16);
+            if u >= 1.0 {
+                self.transition = None;
+                return true;
+            }
+            (start, 20.0)
+        } else {
+            self.transition = None;
+            return false;
+        };
+        self.transition = Some(
+            now.saturating_add(ms_ticks(2.0, self.cfg.frequency))
+                .min(start.saturating_add(ms_ticks(duration, self.cfg.frequency))),
+        );
+        true
+    }
+    pub fn advance(&mut self, now: i64) -> bool {
+        let changed = self.transition(now);
+        let Some(mut a) = self.attempt else {
+            return changed;
+        };
+        let Some(due) = a.next else {
+            return changed;
+        };
+        if now < due {
+            return changed;
+        }
+        if !self.eligible
+            || !self.armed
+            || !self.held && self.cfg.tap == 0
+            || now < self.sampled
+            || self.ms(now, due) > self.cfg.max_late_ms
+            || self.ms(now, self.sampled) > 50.0
+            || !a.in_motion && self.ms(now, a.captured) > self.cfg.age_ms
+            || self.ms(now, a.pressed) > self.cfg.max_attempt_ms
+        {
+            self.missed += 1;
+            self.cancel(true);
+            return self.cfg.kind == 1;
+        }
+        let elapsed = self.ms(now, a.start);
+        if self.cfg.kind == 0 || a.endpoint.is_some() {
+            self.needs_release = self.cfg.tap == 0 || self.held;
+            if self.cfg.kind == 0 {
+                if self.needs_release {
+                    self.blocked_button |= self.cfg.trigger as u16;
+                }
+            } else {
+                self.blocked_axis = self.needs_release
+                    || self.composed.rx.unsigned_abs() >= 4000
+                    || self.composed.ry.unsigned_abs() >= 4000;
+                if self.cfg.curve != 0 {
+                    self.begin_return(now, i16::MAX);
+                } else {
+                    self.stick = None;
+                }
+            }
+            self.receipt = Some(Receipt {
+                generation: self.cfg.generation,
+                token: a.token,
+                scheduled: a.anchor,
+                actual: a.actual,
+                accepted: a.actual > 0,
+                backup: a.backup,
+                cancelled: false,
+                eligible: !a.backup
+                    && a.actual > 0
+                    && self.ms(a.actual, a.anchor).abs() <= self.cfg.max_late_ms,
+            });
+            self.attempt = None;
+            return true;
+        }
+        a.in_motion = true;
+        self.transition = None;
+        let phase = curve(self.cfg.curve, elapsed / a.duration);
+        let target = (65535.0 * self.cfg.anchor).ceil() as i32;
+        let units = (phase * 65535.0).round_ties_even() as i32;
+        let units = if now < a.anchor {
+            units.min((target - 1).max(0))
+        } else {
+            units.max(target)
+        };
+        self.stick = Some((units - 32768) as i16);
+        if phase >= 1.0 {
+            a.endpoint = Some(now);
+            a.next =
+                Some(now.saturating_add(ms_ticks(self.cfg.end_ms.max(2.0), self.cfg.frequency)));
+        } else {
+            let next = a.start.saturating_add(ms_ticks(
+                (elapsed + 2.0).min(a.duration),
+                self.cfg.frequency,
+            ));
+            a.next = Some(if now < a.anchor {
+                next.min(a.anchor)
+            } else {
+                next
+            });
+        }
+        self.attempt = Some(a);
+        true
+    }
+    pub fn submitted(&mut self, pad: Pad, now: i64, accepted: bool) {
+        if !accepted {
+            self.reset();
+            return;
+        }
+        if let Some(a) = &mut self.attempt
+            && a.in_motion
+            && self.stick == Some(pad.ry)
+        {
+            a.submitted |= pad.ry > i16::MIN;
+            if a.actual == 0
+                && now >= a.anchor
+                && (i32::from(pad.ry) + 32768) as f64 >= (65535.0 * self.cfg.anchor).ceil()
+            {
+                a.actual = now;
+            }
+        } else if self.cfg.kind == 0
+            && let Some(r) = &mut self.receipt
+            && !r.cancelled
+            && !r.accepted
+            && pad.buttons & self.cfg.trigger as u16 == 0
+        {
+            r.actual = now;
+            r.accepted = true;
+            r.eligible =
+                elapsed_ms(now, r.scheduled, self.cfg.frequency).abs() <= self.cfg.max_late_ms;
+        }
+    }
+}

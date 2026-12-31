@@ -30,6 +30,7 @@
     <Compile Include="XboxTextureChecks.cs" />
     <Compile Include="XboxD3D12Nv12Checks.cs" />
     <Compile Include="XboxRustEngineChecks.cs" />
+    <Compile Include="RustControlChecks.cs" />
     <Compile Include="XboxAbBenchmark.cs" />
     <Compile Include="../Diagnostics/SystemPerformanceMonitor.cs" Link="Diagnostics/SystemPerformanceMonitor.cs" />
     <Compile Include="DirectStreamChecks.cs" />

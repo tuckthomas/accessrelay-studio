@@ -159,6 +159,10 @@ pub struct ArMediaTelemetry {
     pub video_bytes_rx: u64,
     pub recording_lost: u64,
     pub stale_observations: u64,
+    pub state_changes: u64,
+    pub stale_reports: u64,
+    pub controller_handoffs: u64,
+    pub max_handoff_us: u64,
 }
 
 thread_local! {
@@ -401,10 +405,54 @@ pub extern "C" fn ar_media_session_send_controller(
 ) -> i32 {
     ffi_guard(|| {
         let session = unsafe { session_ref(handle)? };
-        if bytes.is_null() || len == 0 {
-            return Err((AR_ERR_INVALID_ARG, "controller report is empty".into()));
+        if bytes.is_null() || !matches!(len, 15 | 38) {
+            return Err((AR_ERR_INVALID_ARG, "invalid controller packet length".into()));
         }
         session.send_controller(unsafe { slice::from_raw_parts(bytes, len) })
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn ar_media_controller_attach(handle: *mut c_void, out: *mut u64) -> i32 {
+    ffi_guard(|| {
+        let session = unsafe { session_ref(handle)? };
+        if out.is_null() || !out.is_aligned() { return Err((AR_ERR_INVALID_ARG, "missing lease".into())); }
+        if session.telemetry().channel_open_mask & AR_CHANNEL_INPUT == 0 {
+            return Err((AR_ERR_NOT_READY, "input channel closed".into()));
+        }
+        let id = session.controller.attach().ok_or((AR_ERR_STATE, "input already owned".into()))?;
+        unsafe { *out = id; }
+        session.wake();
+        Ok(())
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn ar_media_controller_detach(handle: *mut c_void, id: u64) -> i32 {
+    ffi_guard(|| {
+        let session = unsafe { session_ref(handle)? };
+        session.controller.detach(id);
+        session.wake();
+        Ok(())
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn ar_media_controller_current(handle: *mut c_void, id: u64) -> i32 {
+    ffi_guard(|| {
+        if unsafe { session_ref(handle)? }.controller.current(id) { Ok(()) }
+        else { Err((AR_ERR_STATE, "input lease revoked".into())) }
+    })
+}
+
+/// Success denotes a queue handoff. Transport acceptance is counted by the only SCTP writer.
+#[unsafe(no_mangle)]
+pub extern "C" fn ar_media_controller_write(handle: *mut c_void, id: u64, pad: crate::control::Pad, at: i64) -> i32 {
+    ffi_guard(|| {
+        let session = unsafe { session_ref(handle)? };
+        let accepted = session.controller.submit(id, pad, at);
+        session.wake();
+        if accepted { Ok(()) } else { Err((AR_ERR_QUEUE_FULL, "controller queue unavailable".into())) }
     })
 }
 

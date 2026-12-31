@@ -138,6 +138,10 @@ internal static partial class RustMediaEngineNative
         public ulong VideoBytesRx;
         public ulong RecordingLost;
         public ulong StaleObservations;
+        public ulong StateChanges;
+        public ulong StaleReports;
+        public ulong ControllerHandoffs;
+        public ulong MaxHandoffUs;
     }
 
     private static int _resolverRegistered;
@@ -225,6 +229,29 @@ internal static partial class RustMediaEngineNative
     [LibraryImport(Library)] internal static partial int ar_media_session_accept_answer(nint handle, in byte sdp, nuint len);
     [LibraryImport(Library)] internal static partial int ar_media_session_add_remote_ice(nint handle, in byte lines, nuint len, in byte configuredCsv, nuint cfgLen);
     [LibraryImport(Library)] internal static partial int ar_media_session_send_channel_text(nint handle, uint channelKind, in byte text, nuint len);
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct Pad
+    {
+        public ushort Buttons;
+        public byte LeftTrigger, RightTrigger;
+        public short LeftX, LeftY, RightX, RightY;
+        public Pad(Core.ControllerState value)
+        {
+            Buttons = value.Buttons;
+            LeftTrigger = value.LeftTrigger;
+            RightTrigger = value.RightTrigger;
+            LeftX = value.LeftX;
+            LeftY = value.LeftY;
+            RightX = value.RightX;
+            RightY = value.RightY;
+        }
+        public readonly Core.ControllerState Value => new(Buttons, LeftTrigger, RightTrigger, LeftX, LeftY, RightX, RightY);
+    }
+
+    [LibraryImport(Library)] internal static partial int ar_media_controller_attach(nint handle, out ulong id);
+    [LibraryImport(Library)] internal static partial int ar_media_controller_detach(nint handle, ulong id);
+    [LibraryImport(Library)] internal static partial int ar_media_controller_current(nint handle, ulong id);
+    [LibraryImport(Library)] internal static partial int ar_media_controller_write(nint handle, ulong id, Pad pad, long at);
     [LibraryImport(Library)] internal static partial int ar_media_session_send_controller(nint handle, in byte bytes, nuint len);
     [LibraryImport(Library)] internal static partial int ar_media_session_get_swapchain(nint handle, out nint outSwapChain);
     [LibraryImport(Library)] internal static partial int ar_media_session_resize_swapchain(nint handle, uint width, uint height);

@@ -69,7 +69,24 @@ internal sealed class RustMediaPeer : IXboxMediaPeer, IRustDecodedVideoTrack
     private bool _handshakeSent, _authorized;
     private int _ack;
     private XboxTitleInfo? _title;
-    private XboxStreamControllerOutput? _writer;
+    private ulong _lease;
+    private bool WriterReady => !_disposed && _handle != 0 && _lease != 0 && ar_media_controller_current(_handle, _lease) == Ok;
+    private bool AcquireWriter() => WriterReady || (_handle != 0 && !_disposed &&
+        ar_media_controller_attach(_handle, out _lease) == Ok);
+    private void ReleaseWriter()
+    {
+        if (_handle != 0 && _lease != 0) _ = ar_media_controller_detach(_handle, _lease);
+        _lease = 0;
+    }
+    private bool WritePad(ControllerState pad, long sampledAt)
+    {
+        if (_disposed || _handle == 0 || _lease == 0) return false;
+        long start = Stopwatch.GetTimestamp();
+        if (ar_media_controller_write(_handle, _lease, new Pad(pad), sampledAt > 0 ? sampledAt : start) != Ok)
+            return false;
+        _sendMs[_sends++ % _sendMs.Length] = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+        return true;
+    }
     private OutputLease? _output;
     private bool _guideDown;
     private readonly XboxStatsCollector _stats = new();
@@ -262,7 +279,7 @@ internal sealed class RustMediaPeer : IXboxMediaPeer, IRustDecodedVideoTrack
     }
 
     public bool IsConnected => ReadNativeTelemetry().PeerState == 2;
-    public bool HasControllerOutput { get { lock (_gate) return _output is not null && _writer?.IsAvailable == true; } }
+    public bool HasControllerOutput { get { lock (_gate) return _output is not null && WriterReady; } }
     public bool IsOpen => (ReadNativeTelemetry().ChannelOpenMask & ChannelInput) != 0;
 
     public (int Width, int Height) CompositionSize(bool waitForFrame = false) =>
@@ -379,7 +396,8 @@ internal sealed class RustMediaPeer : IXboxMediaPeer, IRustDecodedVideoTrack
             SendText(ChannelControl, JsonSerializer.Serialize(video, json.VideoPreference));
         if (_video.Update is { } update)
             SendText(ChannelControl, JsonSerializer.Serialize(update, json.ResolutionUpdate));
-        _writer = new XboxStreamControllerOutput(this);
+        lock (_gate)
+            if (!AcquireWriter()) throw new XboxPlaybackFault("connectionLost", "The controller channel could not be acquired.");
         _authorized = true;
         return true;
     }
@@ -598,7 +616,7 @@ internal sealed class RustMediaPeer : IXboxMediaPeer, IRustDecodedVideoTrack
             ColorConversion = "D3D12 GPU",
             VideoMemory = "D3D12",
             ControllerWrites = XboxTransportStats.Handoff((long)t.AcceptedWrites, (long)t.RejectedWrites, timings),
-            ControllerStateChanges = _writer?.StateChanges ?? 0
+            ControllerStateChanges = (long)t.StateChanges
         };
         foreach (var gap in stats.Gaps) _trace?.Invoke(XboxStatsCollector.DescribeGap(gap));
         Volatile.Write(ref _latest, stats.Reading);
@@ -638,16 +656,17 @@ internal sealed class RustMediaPeer : IXboxMediaPeer, IRustDecodedVideoTrack
     {
         lock (_gate)
         {
-            if (_disposed || _guideDown || !_authorized || _writer is null) return false;
+            if (_disposed || _guideDown || !_authorized || !AcquireWriter()) return false;
             _guideDown = true;
-            if (!_writer.TryWrite(new ControllerState { Buttons = 0x0400 })) { _guideDown = false; return false; }
+            if (!WritePad(new ControllerState { Buttons = 0x0400 }, 0)) { _guideDown = false; return false; }
         }
         await Task.Delay(100).ConfigureAwait(false);
         lock (_gate)
         {
             _guideDown = false;
-            _writer?.Neutralize();
-            return !_disposed && _writer?.IsAvailable == true;
+            bool released = WritePad(default, 0);
+            if (_output is null) ReleaseWriter();
+            return released;
         }
     }
 
@@ -655,20 +674,24 @@ internal sealed class RustMediaPeer : IXboxMediaPeer, IRustDecodedVideoTrack
     {
         lock (_gate)
         {
-            if (_disposed || !_authorized || _output is not null || _writer?.PrepareAttachment() != true)
+            if (_disposed || !_authorized || _output is not null || !AcquireWriter())
                 throw new InvalidOperationException("The Rust controller channel is unavailable.");
             return _output = new OutputLease(this);
         }
     }
 
-    private sealed class OutputLease(RustMediaPeer owner) : IXboxStreamOutput
+    private sealed class OutputLease(RustMediaPeer owner) : IXboxStreamOutput, ISampledStreamOutput
     {
         public bool UsesVirtualDevice => false;
         public string Status => IsAvailable ? "Direct Xbox controller connected." : "Direct Xbox controller disconnected.";
-        public bool IsAvailable { get { lock (owner._gate) return owner._output == this && owner._writer?.IsAvailable == true; } }
-        public bool TryWrite(ControllerState state) { lock (owner._gate) return owner._output == this && (owner._guideDown || owner._writer!.TryWrite(state)); }
-        public void Neutralize() { lock (owner._gate) { if (owner._output == this) owner._writer?.Neutralize(); } }
-        public void Dispose() { lock (owner._gate) { if (owner._output == this) { owner._output = null; owner._writer?.Neutralize(); } } }
+        public bool IsAvailable { get { lock (owner._gate) return owner._output == this && owner.WriterReady; } }
+        public bool TryWrite(ControllerState state) => TryWriteSampled(state, 0);
+        public bool TryWriteSampled(ControllerState state, long sample)
+        {
+            lock (owner._gate) return owner._output == this && (owner._guideDown || owner.WritePad(state, sample));
+        }
+        public void Neutralize() { lock (owner._gate) { if (owner._output == this) owner.WritePad(default, 0); } }
+        public void Dispose() { lock (owner._gate) { if (owner._output == this) { owner._output = null; owner.ReleaseWriter(); } } }
     }
 
     public string CreateVoiceOffer(CancellationToken ct)
@@ -774,6 +797,7 @@ internal sealed class RustMediaPeer : IXboxMediaPeer, IRustDecodedVideoTrack
         {
             if (_disposed) return;
             _output?.Dispose();
+            ReleaseWriter();
             _disposed = true;
             _observing.Set();
             ended = _ended; _frame = null; _onTexture = null; _ended = null;

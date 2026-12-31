@@ -1,0 +1,77 @@
+using AccessRelayStudio.Core;
+using static AccessRelayStudio.RemotePlay.RustMediaEngineNative;
+
+// Both sides receive the same synthetic QPC events. Neither can open a physical device or a channel.
+internal static class RustControlChecks
+{
+    internal static void Run()
+    {
+        foreach (var curve in Enum.GetValues<VisionStrokeCurve>())
+        {
+            Compare(new VisionControllerAction {
+                Kind = VisionActionKind.RightStickStroke, TriggerControl = ControlId.X,
+                StrokeDurationMs = 48, EndHoldMs = 4, Curve = curve
+            }, 0);
+        }
+        Compare(new VisionControllerAction(), 0);
+        Compare(new VisionControllerAction(), 7);
+    }
+
+    private static void Compare(VisionControllerAction action, int late)
+    {
+        const long hz = 10_000_000, ms = hz / 1000;
+        var reference = new ControllerOutputArbiter(hz);
+        var settings = VisionSettings.Default;
+        reference.Configure(settings, action);
+        reference.BeginSession();
+        reference.Sample(default, default, true, true, false, ms);
+        if (!reference.SetArmed(true)) throw new InvalidOperationException(reference.Status.Message);
+        var config = ReplayConfig.From(reference.Status.SessionGeneration, hz, settings, action);
+        List<ReplayInput> events = [new() { Now = ms, Action = 5 }];
+        List<(int Index, ControllerState State, long Deadline, long Token)> expected = [];
+        void Step(ReplayInput e)
+        {
+            events.Add(e);
+            expected.Add((events.Count - 1, reference.Output, reference.ScheduledRelease?.Timestamp ?? 0,
+                reference.Status.ShotToken));
+        }
+        void Poll(long at, ControllerState physical)
+        {
+            var composed = action.WithoutAssignedTrigger(physical);
+            reference.Sample(physical, composed, true, true, false, at, at);
+            Step(new() { Now = at, Flags = 1, Sample = new() { At = at, Connected = 1, Pad = new(physical) },
+                Composed = new(composed) });
+        }
+        var down = new ControllerState { Buttons = (ushort)ControlId.X };
+        Poll(2 * ms, default);
+        Poll(10 * ms, down);
+        var p = new VisionPrediction(reference.Status.SessionGeneration, reference.Status.ShotToken, 1,
+            11 * ms, 12 * ms, 55, 1, 0, true);
+        if (!reference.Submit(p, 12 * ms)) throw new InvalidOperationException(reference.Status.Message);
+        Step(new() { Now = 12 * ms, Action = 1, Prediction = Prediction.From(p) });
+        long nextPoll = 14 * ms;
+        for (int i = 0; i < 300 && nextPoll < 160 * ms; i++)
+        {
+            if (reference.ScheduledRelease is { } release && release.Timestamp <= nextPoll)
+            {
+                long wake = release.Timestamp + late * ms;
+                reference.TryAdvanceDeadline(wake);
+                Step(new() { Now = wake, Action = 2 });
+                reference.RecordOutputSubmitted(reference.Output, wake);
+                events.Add(new() { Now = wake, Action = 3, Flags = 4, Composed = new(reference.Output) });
+                nextPoll = Math.Max(nextPoll, wake);
+            }
+            else { Poll(nextPoll, nextPoll < 130 * ms ? down : default); nextPoll += 4 * ms; }
+        }
+        var results = Replay(config, events.ToArray());
+        foreach (var item in expected)
+        {
+            var actual = results[item.Index];
+            if (actual.Pad.Value != item.State || actual.Deadline != item.Deadline || actual.Token != (ulong)item.Token)
+                throw new InvalidDataException($"Controller divergence at event {item.Index}, {action.Kind}/{action.Curve}, late {late} ms. " +
+                    $"Managed {item.State} due {item.Deadline}, Rust {actual.Pad.Value} due {actual.Deadline}.");
+        }
+        if (results[^1].Missed != (ulong)reference.Status.MissedDeadlines)
+            throw new InvalidDataException("Missed-deadline counts differ.");
+    }
+}

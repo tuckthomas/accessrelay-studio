@@ -29,6 +29,7 @@ use crate::{
     d3d12::{self, D3D12Presenter, ExportedD3D12Frame},
     decode::DecodeTier,
     video::{self, Pipeline},
+    control::wire,
 };
 
 enum Command {
@@ -57,6 +58,7 @@ pub struct MediaSession {
     presenter: Arc<Mutex<Option<D3D12Presenter>>>,
     latest_frame: FrameSlot,
     pub(crate) video: Arc<video::State>,
+    pub(crate) controller: wire::Sender,
     worker: Option<JoinHandle<()>>,
 }
 
@@ -124,6 +126,7 @@ impl MediaSession {
             width: cfg.width, height: cfg.height,
         })?;
 
+        let (controller, writer) = wire::channel();
         let worker = thread::Builder::new()
             .name("ar-media-session".to_string())
             .spawn(move || {
@@ -135,6 +138,7 @@ impl MediaSession {
                     worker_stopping,
                     worker_telemetry,
                     pipeline,
+                    writer,
                     cbs,
                     generation,
                     present_audio,
@@ -153,6 +157,7 @@ impl MediaSession {
             presenter: presenter_arc,
             latest_frame,
             video,
+            controller,
             worker: Some(worker),
         })
     }
@@ -174,10 +179,14 @@ impl MediaSession {
             return Err((AR_ERR_STATE, "media session is stopping".into()));
         }
         match self.tx.try_send(cmd) {
-            Ok(()) => Ok(()),
+            Ok(()) => { self.wake(); Ok(()) },
             Err(TrySendError::Full(_)) => Err((AR_ERR_QUEUE_FULL, "media session command queue is full".into())),
             Err(TrySendError::Disconnected(_)) => Err((AR_ERR_STATE, "media session worker has exited".into())),
         }
+    }
+
+    pub fn wake(&self) {
+        if let Some(handle) = &self.worker { handle.thread().unpark(); }
     }
 
     pub fn accept_answer(&self, text: &str) -> Result<(), (i32, String)> {
@@ -201,6 +210,13 @@ impl MediaSession {
     }
 
     pub fn send_controller(&self, report: &[u8]) -> Result<(), (i32, String)> {
+        if !matches!(report, [8,0,..] if report.len() == 15)
+            && !matches!(report, [2,0,..] if report.len() == 38) {
+            return Err((AR_ERR_INVALID_ARG, "invalid controller packet".into()));
+        }
+        if !self.controller.allow_raw() {
+            return Err((AR_ERR_STATE, "typed writer already owns this session".into()));
+        }
         self.enqueue(Command::SendController(report.to_vec()))
     }
 
@@ -278,6 +294,8 @@ impl MediaSession {
     pub fn telemetry(&self) -> ArMediaTelemetry {
         let mut snap = self.telemetry.lock().map(|g| *g).unwrap_or_default();
         snap.timestamp_qpc = d3d12::qpc_now();
+        [snap.state_changes, snap.stale_reports, snap.controller_handoffs, snap.max_handoff_us] =
+            self.controller.counters();
         snap.dropped_frames = self.video.decode_lost.load(Ordering::Relaxed);
         snap.recording_lost = self.video.recording_lost.load(Ordering::Relaxed);
         snap.stale_observations = self.video.stale_observations.load(Ordering::Relaxed);
@@ -294,6 +312,7 @@ impl MediaSession {
     pub fn stop(&self) {
         if !self.stopping.swap(true, Ordering::AcqRel) {
             let _ = self.tx.try_send(Command::Stop);
+            self.wake();
             self.latest_frame.1.notify_all();
         }
     }
@@ -347,6 +366,7 @@ fn run_loop(
     stopping: Arc<AtomicBool>,
     telemetry: Arc<Mutex<ArMediaTelemetry>>,
     mut video: Pipeline,
+    mut writer: wire::Writer,
     cbs: ArSessionCallbacks,
     generation: u64,
     present_audio: bool,
@@ -365,8 +385,8 @@ fn run_loop(
         if stopping.load(Ordering::Acquire) { break; }
         if video.failed() {
             trace_cb(&cbs, generation, "Video worker stopped. Reconnect to recreate the media device.");
-            if let Ok(mut t) = telemetry.lock() { t.peer_state = 4; t.channel_open_mask = 0; }
-            return;
+            peer_state = 4;
+            break;
         }
         let now = Instant::now();
         if last_pli.is_none_or(|at| now.saturating_duration_since(at) >= Duration::from_millis(250))
@@ -450,6 +470,8 @@ fn run_loop(
             break 'outer;
         }
 
+        writer.drain(channel_open_mask & AR_CHANNEL_INPUT != 0,
+            |packet| matches!(transport.controller(packet), Ok(true)));
         let mut next_deadline: Option<Instant> = None;
         let mut drained_any = false;
         for _ in 0..64 {
@@ -494,12 +516,7 @@ fn run_loop(
             )
         };
         last_deadline = Some(next_deadline);
-        if peer_state == 4 {
-            if let Ok(mut t) = telemetry.lock() {
-                t.peer_state = 4;
-            }
-            return;
-        }
+        if peer_state == 4 { break; }
 
         if let Ok(mut t) = telemetry.lock() {
             t.peer_state = peer_state;
@@ -532,12 +549,21 @@ fn run_loop(
             .saturating_duration_since(Instant::now())
             .min(Duration::from_millis(2));
         if !wait.is_zero() {
-            thread::sleep(wait);
+            thread::park_timeout(wait);
         }
     }
 
+    // Stop must not depend on the managed queue draining. Flush a final neutral report when possible.
+    writer.close(|packet| matches!(transport.controller(packet), Ok(true)));
+    for _ in 0..64 {
+        match transport.poll(Instant::now()) {
+            Ok(Action::Network(Output::Transmit(tx))) => { let _ = socket.send_to(&tx.contents, tx.destination); }
+            Ok(Action::Network(Output::Timeout(_))) | Err(_) => break,
+            _ => {}
+        }
+    }
     if let Ok(mut t) = telemetry.lock() {
-        t.peer_state = 5;
+        t.peer_state = if peer_state == 4 { 4 } else { 5 };
         t.channel_open_mask = 0;
     }
 }
