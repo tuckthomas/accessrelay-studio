@@ -22,3 +22,9 @@ The caller lends one complete immutable BGRA surface with positive stride and op
 ## Rollout
 
 Use both migration branches. Build the plugin into isolated artifacts and install only into Experimental after validation is authorized. Keep the enrolled package and its profile data separate. Record both candidate revisions with the replay results. Check forecasts, absence, identity, ordering, prior poses, deadlines, cancellation, malformed lengths and incompatible providers. The source comparison cannot establish what an already-built DLL exports. Runtime negotiation is mandatory even for a package staged with `--skip-build`.
+
+## Feedback and environment
+
+Revision 3.2 adds a separately negotiated policy table. It accepts a scoped run, profile and action identity during setup. The policy worker uses its own monotonic sequence. The host samples a heading between OCR reads, then submits only recognized lines with normalized local bounds for a grade. Environment checks borrow tightly packed BGRA from the requested crop. Confirmation counts apply to a single control and option pair. A new source clears candidates.
+
+A grade belongs to one completed attempt and must start after completion. The provider can propose separate corrections. The controller validates each against the active generation, accepted output, current values and stream stability. A timed-out request cannot change the next attempt. Reviews reference the last completed attempt in the same session and use current values. Only the commit call can return a history document, bounded at 256 KiB. The host echoes the actual decision and correction. A 32-entry queue separates the reader from profile writes and reports overflow. A session-only decision never updates stored preferences.

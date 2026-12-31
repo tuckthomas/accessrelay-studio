@@ -211,6 +211,8 @@ pub struct Delay {
     pub adjustment_ms: f64,
     pub extra_uncertainty_ms: f64,
     pub blocked: bool,
+    pub can_adapt: bool,
+    pub changing: bool,
 }
 
 #[derive(Default, Debug, Clone, Copy)]
@@ -223,6 +225,35 @@ pub struct Receipt {
     pub backup: bool,
     pub cancelled: bool,
     pub eligible: bool,
+    pub press: i64,
+    pub start: i64,
+    pub actual_start: i64,
+    pub completed: i64,
+    pub target: i64,
+    pub duration_ms: f64,
+    pub fraction: f64,
+    pub correction_ms: f64,
+    pub tempo_ms: f64,
+    pub recovery_ms: f64,
+    pub adjustment_ms: f64,
+    pub end_ms: f64,
+    pub curve: u32,
+    pub gap: bool,
+    pub assigned: bool,
+    pub can_adapt: bool,
+    pub changing: bool,
+}
+
+#[derive(Default, Debug, Clone, Copy)]
+pub struct Tune {
+    pub token: u64,
+    pub capture: i64,
+    pub current: f64,
+    pub current_tempo: f64,
+    pub timing: f64,
+    pub tempo: f64,
+    pub review: bool,
+    pub keyed: bool,
 }
 
 #[derive(Default, Debug, Clone, Copy)]
@@ -243,6 +274,11 @@ struct Attempt {
     delay: f64,
     adjustment: f64,
     actual: i64,
+    actual_start: i64,
+    target: i64,
+    recovery: f64,
+    changing: bool,
+    can_adapt: bool,
 }
 
 pub struct Arbiter {
@@ -265,6 +301,8 @@ pub struct Arbiter {
     returning: Option<(i64, i16)>,
     anchor_time: f64,
     pub receipt: Option<Receipt>,
+    last_completed: Option<Receipt>,
+    next_timing: Option<(f64, f64)>,
     pub missed: u64,
     pub rejected: u64,
     pub accepted: u64,
@@ -296,6 +334,8 @@ impl Arbiter {
             returning: None,
             anchor_time: inverse(cfg.curve, cfg.anchor),
             receipt: None,
+            last_completed: None,
+            next_timing: None,
             missed: 0,
             rejected: 0,
             accepted: 0,
@@ -353,8 +393,98 @@ impl Arbiter {
         self.armed = enabled;
         self.reset();
     }
+    pub fn can_stage(&self, t: Tune, now: i64, delay: Delay) -> bool {
+        let Some(r) = self.last_completed else {
+            return false;
+        };
+        if !self.armed
+            || self.paused
+            || !self.eligible
+            || !r.assigned
+            || !r.accepted
+            || !r.eligible
+            || r.cancelled
+            || !r.can_adapt
+            || r.changing
+            || delay.blocked
+            || !delay.can_adapt
+            || delay.changing
+            || self.next_timing.is_some()
+            || r.generation != self.cfg.generation
+            || t.token != r.token
+            || r.token == 0
+            || t.capture < r.completed
+            || r.completed <= 0
+            || t.capture > now
+            || now < self.sampled
+            || self.ms(now, self.sampled) > 50.
+            || !t.review
+                && (self.next_id != r.token
+                    || self.ms(now, t.capture) > 1000.
+                    || r.correction_ms != t.current
+                    || r.tempo_ms != t.current_tempo)
+            || self.cfg.correction_ms != t.current
+            || self.cfg.tempo_ms != t.current_tempo
+            || !(-200.0..=200.0).contains(&t.tempo)
+            || !t.timing.is_finite()
+            || t.timing.abs() * self.cfg.frequency as f64 / 1000. >= i64::MAX as f64
+            || !t.keyed && t.timing.abs() > 1000.
+        {
+            return false;
+        }
+        true
+    }
+    pub fn stage(&mut self, t: Tune) {
+        self.next_timing = Some((t.timing, t.tempo));
+        self.apply_timing();
+    }
+    fn apply_timing(&mut self) {
+        if !self.held
+            && self.attempt.is_none()
+            && !self.holding_cancelled
+            && let Some((timing, tempo)) = self.next_timing.take()
+        {
+            self.cfg.correction_ms = timing;
+            self.cfg.tempo_ms = tempo;
+        }
+    }
+    fn snapshot(&self, a: Attempt, completed: i64, cancelled: bool) -> Receipt {
+        Receipt {
+            generation: self.cfg.generation,
+            token: a.token,
+            scheduled: a.anchor,
+            actual: a.actual,
+            press: a.pressed,
+            start: a.start,
+            actual_start: a.actual_start,
+            completed,
+            target: a.target,
+            duration_ms: a.duration,
+            fraction: self.cfg.anchor,
+            correction_ms: self.cfg.correction_ms,
+            tempo_ms: self.cfg.tempo_ms,
+            recovery_ms: a.recovery,
+            adjustment_ms: a.adjustment,
+            curve: self.cfg.curve,
+            end_ms: self.cfg.end_ms,
+            assigned: self.cfg.assigned(),
+            gap: a.gap,
+            backup: a.backup,
+            can_adapt: a.can_adapt,
+            changing: a.changing,
+            accepted: !cancelled && a.actual > 0,
+            cancelled,
+            eligible: !cancelled
+                && !a.gap
+                && !a.backup
+                && a.actual > 0
+                && self.ms(a.actual, a.anchor).abs() <= self.cfg.max_late_ms,
+        }
+    }
     pub fn reset(&mut self) {
         self.cancel(false);
+        self.last_completed = None;
+        self.next_timing = None;
         self.eligible = false;
         self.paused = false;
         self.held = false;
@@ -371,15 +501,7 @@ impl Arbiter {
     fn cancel(&mut self, keep_down: bool) {
         if let Some(a) = self.attempt.take() {
             self.cancelled += 1;
-            self.receipt = Some(Receipt {
-                generation: self.cfg.generation,
-                token: a.token,
-                scheduled: a.anchor,
-                actual: a.actual,
-                cancelled: true,
-                backup: a.backup,
-                ..Default::default()
-            });
+            self.receipt = Some(self.snapshot(a, self.sampled.max(a.pressed), true));
             self.blocked_axis |= a.in_motion;
             self.holding_cancelled =
                 keep_down && self.cfg.assigned() && self.held && !a.in_motion && self.cfg.tap == 0;
@@ -441,6 +563,11 @@ impl Arbiter {
         }
         self.eligible = true;
         self.sampled = raw.at;
+        self.apply_timing();
+        if let Some(a) = &mut self.attempt {
+            a.changing |= delay.changing;
+            a.can_adapt &= delay.can_adapt;
+        }
         if self.armed {
             self.cfg.consume(&mut composed);
         }
@@ -520,6 +647,9 @@ impl Arbiter {
                     duration: (self.cfg.duration_ms + self.cfg.tempo_ms).clamp(8.0, 500.0),
                     delay: (self.cfg.video_ms - delay.recovery_ms + delay.adjustment_ms).max(0.0),
                     adjustment: delay.adjustment_ms,
+                    recovery: delay.recovery_ms,
+                    changing: delay.changing,
+                    can_adapt: delay.can_adapt,
                     ..Default::default()
                 });
             }
@@ -682,6 +812,7 @@ impl Arbiter {
             if (8.0..=500.0).contains(&p.duration_ms) {
                 a.duration = (p.duration_ms + self.cfg.tempo_ms).clamp(8.0, 500.0);
             }
+            a.target = p.capture.saturating_add(self.ticks(p.release_ms));
             let wait = p.release_ms - age - a.delay - self.cfg.input_ms + self.cfg.correction_ms;
             if self.cfg.kind == 1
                 && (wait <= 0.0 || wait < self.anchor_time * a.duration - self.cfg.max_late_ms)
@@ -804,19 +935,7 @@ impl Arbiter {
                     self.stick = None;
                 }
             }
-            self.receipt = Some(Receipt {
-                generation: self.cfg.generation,
-                token: a.token,
-                scheduled: a.anchor,
-                actual: a.actual,
-                accepted: a.actual > 0,
-                backup: a.backup,
-                cancelled: false,
-                eligible: !a.gap
-                    && !a.backup
-                    && a.actual > 0
-                    && self.ms(a.actual, a.anchor).abs() <= self.cfg.max_late_ms,
-            });
+            self.receipt = Some(self.snapshot(a, now, false));
             self.attempt = None;
             return true;
         }
@@ -862,6 +981,9 @@ impl Arbiter {
             && a.in_motion
             && self.stick == Some(pad.ry)
         {
+            if a.actual_start == 0 {
+                a.actual_start = now;
+            }
             a.submitted |= pad.ry > i16::MIN;
             if a.actual == 0
                 && now >= a.anchor
@@ -875,10 +997,136 @@ impl Arbiter {
             && !r.accepted
             && pad.buttons & self.cfg.trigger as u16 == 0
         {
+            r.actual_start = now;
             r.actual = now;
             r.accepted = true;
-            r.eligible = !r.backup
+            r.eligible = !r.gap
+                && !r.backup
                 && elapsed_ms(now, r.scheduled, self.cfg.frequency).abs() <= self.cfg.max_late_ms;
         }
+        if let Some(r) = self.receipt
+            && r.accepted
+            && !r.cancelled
+            && r.token == self.next_id
+            && r.completed == now
+        {
+            self.last_completed = Some(r);
+        }
+    }
+}
+
+#[cfg(test)]
+mod timing_tests {
+    use super::*;
+    fn completed() -> (Arbiter, Tune, Delay) {
+        let mut control = Arbiter::new(Config {
+            kind: 1,
+            frequency: 1_000_000,
+            ..Default::default()
+        })
+        .unwrap();
+        control.next_id = 7;
+        control.sampled = 1_200_000;
+        control.eligible = true;
+        control.armed = true;
+        control.last_completed = Some(Receipt {
+            generation: 1,
+            token: 7,
+            completed: 1_000_000,
+            assigned: true,
+            accepted: true,
+            eligible: true,
+            can_adapt: true,
+            ..Default::default()
+        });
+        (
+            control,
+            Tune {
+                token: 7,
+                capture: 1_150_000,
+                timing: 15.,
+                tempo: -5.,
+                ..Default::default()
+            },
+            Delay {
+                can_adapt: true,
+                ..Default::default()
+            },
+        )
+    }
+    #[test]
+    fn grades_match_the_attempt_capture_time_and_independent_limits() {
+        let (control, t, d) = completed();
+        assert!(control.can_stage(t, 1_200_000, d));
+        for other in [
+            Tune { token: 6, ..t },
+            Tune {
+                capture: 999_999,
+                ..t
+            },
+            Tune {
+                capture: 1_200_001,
+                ..t
+            },
+            Tune {
+                current_tempo: 2.,
+                ..t
+            },
+            Tune { tempo: 200.1, ..t },
+            Tune { timing: 1001., ..t },
+            Tune {
+                timing: f64::NAN,
+                keyed: true,
+                ..t
+            },
+        ] {
+            assert!(!control.can_stage(other, 1_200_000, d));
+        }
+        assert!(control.can_stage(
+            Tune {
+                timing: 1001.,
+                keyed: true,
+                ..t
+            },
+            1_200_000,
+            d
+        ));
+        assert!(!control.can_stage(
+            t,
+            1_200_000,
+            Delay {
+                changing: true,
+                ..d
+            }
+        ));
+    }
+    #[test]
+    fn held_values_are_immutable_and_reviews_cannot_cross_reset() {
+        let (mut c, t, d) = completed();
+        c.held = true;
+        c.stage(t);
+        assert_eq!(c.cfg.correction_ms, 0.);
+        assert!(!c.can_stage(t, 1_200_000, d));
+        c.held = false;
+        c.apply_timing();
+        assert_eq!((c.cfg.correction_ms, c.cfg.tempo_ms), (15., -5.));
+        c.next_id += 1;
+        let review = Tune {
+            review: true,
+            current: 15.,
+            current_tempo: -5.,
+            ..t
+        };
+        assert!(c.can_stage(review, 1_200_000, d));
+        assert!(!c.can_stage(
+            Tune {
+                review: false,
+                ..review
+            },
+            1_200_000,
+            d
+        ));
+        c.reset();
+        assert!(!c.can_stage(review, 1_200_000, d));
     }
 }

@@ -8,7 +8,7 @@ using static AccessRelayStudio.RemotePlay.RustMediaEngineNative;
 namespace AccessRelayStudio.RemotePlay;
 
 internal enum EngineRoute : uint { Observe, Local, Remote }
-internal enum EngineCommand : uint { Arm = 1, Suppress, Menu, CancelMovement, OfflineMovement, HoldMovement, PreviewCue, ProfileChanged }
+internal enum EngineCommand : uint { Arm = 1, Suppress, Menu, CancelMovement, OfflineMovement, HoldMovement, PreviewCue, ProfileChanged, Review }
 
 internal sealed record EngineSettings(long Generation, StudioProfile Profile, VisionSettings Vision,
     VisionControllerAction Action, StickDeadzone Deadzone, FeedbackSettings Feedback,
@@ -295,7 +295,11 @@ internal sealed partial class RustEngineSession : IAsyncDisposable
         {
             _ = ar_engine_stop_v1(id);
             await _visionTransaction.WaitAsync().ConfigureAwait(false);
-            try { await Task.Run(() => ThrowIfFailed(ar_engine_close_v1(id), nameof(ar_engine_close_v1))).ConfigureAwait(false); }
+            try
+            {
+                try { await EndCaptureAsync(id).ConfigureAwait(false); }
+                finally { await Task.Run(() => ThrowIfFailed(ar_engine_close_v1(id), nameof(ar_engine_close_v1))).ConfigureAwait(false); }
+            }
             finally { _visionTransaction.Release(); }
         }
         finally

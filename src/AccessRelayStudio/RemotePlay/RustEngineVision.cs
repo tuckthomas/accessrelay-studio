@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Text.Json;
 using System.Runtime.InteropServices;
 using AccessRelayStudio.Core;
 using static AccessRelayStudio.RemotePlay.RustMediaEngineNative;
@@ -68,6 +69,19 @@ internal sealed partial class RustEngineSession
         profile.OpenNative(_settings.Vision, (resolve, root, bytes) =>
         {
             if (bytes.Length == 0) throw new InvalidDataException("Empty native profile.");
+            if (kind == 128)
+            {
+                using var json = JsonDocument.Parse(bytes);
+                var owner = (IVisionCaptureProfile)profile;
+                var idValue = json.RootElement.GetProperty("id");
+                if (idValue.GetGuid() != owner.Id) throw new InvalidDataException("Incorrect native profile.");
+                bytes = JsonSerializer.SerializeToUtf8Bytes(new
+                {
+                    id = idValue, settings = json.RootElement.GetProperty("settings"),
+                    engine = new { runId = RunId, profileId = idValue, profileName = owner.Name,
+                        actionKey = _settings.Action.ConfigurationKey ?? "" }
+                });
+            }
             ThrowIfFailed(ar_engine_bind_vision_v1(id, _generation, kind, resolve, root, in bytes[0], (nuint)bytes.Length),
                 nameof(ar_engine_bind_vision_v1));
             return true;
@@ -109,6 +123,12 @@ internal sealed partial class RustEngineSession
                     cancellation.ThrowIfCancellationRequested();
                     if (descriptor is not null) Bind(id, native!, 1);
                     if (tracking) Bind(id, native!, 2);
+                    if (plan.Feedback)
+                    {
+                        if (tracking || !live || native is null || plan.OnHistory is null)
+                            throw new InvalidOperationException("Feedback requires a live native profile and a history destination.");
+                        Bind(id, native, 128);
+                    }
                     if (live && descriptor is null)
                     {
                         if (string.IsNullOrWhiteSpace(settings.ModelManifestPath))
@@ -122,6 +142,7 @@ internal sealed partial class RustEngineSession
                     ThrowIfFailed(ar_engine_start_vision_v1(id, _generation, in options,
                         (nuint)Marshal.SizeOf<CaptureOptions>(), (nuint)Marshal.SizeOf<VisionSnapshot>()), nameof(ar_engine_start_vision_v1));
                     cancellation.ThrowIfCancellationRequested();
+                    if (plan.Feedback) StartHistory(id, profile!.Id, plan.OnHistory!);
                     _visionActive = true;
                 }
                 catch
@@ -148,7 +169,7 @@ internal sealed partial class RustEngineSession
         {
             if (!_visionActive) return;
             ulong id = Id;
-            await Task.Run(() => ThrowIfFailed(ar_engine_stop_vision_v1(id), nameof(ar_engine_stop_vision_v1))).ConfigureAwait(false);
+            await EndCaptureAsync(id).ConfigureAwait(false);
             _visionActive = false;
         }
         finally { _visionTransaction.Release(); }

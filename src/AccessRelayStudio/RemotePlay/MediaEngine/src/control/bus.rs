@@ -4,7 +4,7 @@ use super::{
     Pad,
     devices::Frame,
     input::{Intent, MotionMode, Sample},
-    scheduler::{Arbiter, Delay, Prediction, Receipt},
+    scheduler::{Arbiter, Delay, Prediction, Receipt, Tune},
 };
 use crate::{
     live_v3::{self as live, Context, MAX_POLLS, Poll},
@@ -28,6 +28,7 @@ pub(crate) enum Command {
     StartMotion(MotionMode),
     Move(Intent),
     Prediction(Prediction),
+    Tune(u64, Tune),
     PreviewCue,
     Profile(u64),
     Gap { token: u64, anchor: i64 },
@@ -116,6 +117,8 @@ pub struct Evidence {
     pub history: Vec<Poll>,
     pub movement: u64,
     pub receipt: Option<Receipt>,
+    pub timing: f64,
+    pub tempo: f64,
     pub epoch: u64,
 }
 impl Default for Evidence {
@@ -125,6 +128,8 @@ impl Default for Evidence {
             history: Vec::with_capacity(MAX_POLLS),
             movement: 0,
             receipt: None,
+            timing: 0.,
+            tempo: 0.,
             epoch: 0,
         }
     }
@@ -134,6 +139,8 @@ impl Evidence {
         self.context = other.context;
         self.movement = other.movement;
         self.receipt = other.receipt;
+        self.timing = other.timing;
+        self.tempo = other.tempo;
         self.epoch = other.epoch;
         self.history.clone_from(&other.history);
     }
@@ -240,6 +247,8 @@ impl History {
         h.context = c;
         h.movement = motion;
         h.receipt = arbiter.receipt;
+        h.timing = arbiter.cfg.correction_ms;
+        h.tempo = arbiter.cfg.tempo_ms;
         h.epoch = epoch;
         h
     }
@@ -256,6 +265,11 @@ pub(crate) struct Port {
     pub lost: AtomicU64,
     pub events_lost: AtomicU64,
     sequence: AtomicU64,
+    pub reviews: AtomicU64,
+    pub journal: crate::journal::Journal,
+    ticket: AtomicU64,
+    decision: AtomicU64,
+    ack: Handle,
     tx: SyncSender<Envelope>,
     pub latest: Mutex<Snapshot>,
     pub events: Mutex<VecDeque<Event>>,
@@ -276,6 +290,11 @@ impl Port {
                 lost: AtomicU64::new(0),
                 events_lost: AtomicU64::new(0),
                 sequence: AtomicU64::new(0),
+                reviews: AtomicU64::new(0),
+                journal: Default::default(),
+                ticket: AtomicU64::new(1),
+                decision: AtomicU64::new(0),
+                ack: Handle::event(false)?,
                 tx,
                 latest: Mutex::new(Snapshot {
                     generation,
@@ -309,6 +328,61 @@ impl Port {
         }
         self.wake.signal();
         ok
+    }
+    /// The OCR worker owns a single outstanding request. A timed-out request is
+    /// withdrawn by ticket before the controller can claim it. Only the worker waits.
+    pub fn tune(&self, epoch: u64, at: i64, value: Tune) -> bool {
+        let id = self.ticket.fetch_add(1, Relaxed) << 2;
+        if id == 0
+            || self
+                .decision
+                .compare_exchange(0, id, AcqRel, Acquire)
+                .is_err()
+        {
+            return false;
+        }
+        if !self.send(epoch, at, Command::Tune(id, value)) {
+            let _ = self.decision.compare_exchange(id, 0, AcqRel, Acquire);
+            return false;
+        }
+        let start = std::time::Instant::now();
+        loop {
+            let state = self.decision.load(Acquire);
+            if state >> 2 != id >> 2 {
+                return false;
+            }
+            if state & 2 != 0 {
+                self.decision.store(0, Release);
+                return state == (id | 2);
+            }
+            if start.elapsed().as_millis() >= 250
+                || !self.alive()
+                || self.epoch.load(Acquire) != epoch
+            {
+                if self
+                    .decision
+                    .compare_exchange(id, 0, AcqRel, Acquire)
+                    .is_ok()
+                {
+                    return false;
+                }
+            }
+            self.ack.wait(10);
+        }
+    }
+    /// The CAS is the linearization point. If the worker withdrew the request nothing
+    /// changes. Only the controller may act on a successful positive decision.
+    pub fn decide(&self, id: u64, accepted: bool) -> bool {
+        let value = if accepted { id | 2 } else { id | 3 };
+        if self
+            .decision
+            .compare_exchange(id, value, AcqRel, Acquire)
+            .is_err()
+        {
+            return false;
+        }
+        self.ack.signal();
+        accepted
     }
     pub fn publish(&self, s: Snapshot, e: &Evidence) {
         if let Ok(mut lock) = self.evidence.try_lock() {

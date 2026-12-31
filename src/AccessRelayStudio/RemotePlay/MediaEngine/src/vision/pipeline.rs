@@ -83,6 +83,7 @@ struct Providers {
     predictor: Option<Provider>,
     tracker: Option<Provider>,
     scene: Option<Provider>,
+    policy: Option<Provider>,
 }
 struct State {
     display: Arc<Display>,
@@ -398,6 +399,7 @@ fn process(shared: &State, opts: Source, mut providers: Providers) -> Result<(),
         shared.display.clone(),
         &mut providers.models,
         providers.scene.take(),
+        providers.policy.take(),
         providers.tracker.is_some(),
         opts.flags & 4 != 0,
     )?;
@@ -607,6 +609,7 @@ pub unsafe extern "C" fn ar_engine_bind_vision_v1(
             PREDICT => &mut manager.staged.predictor,
             TRACK => &mut manager.staged.tracker,
             SCENE => &mut manager.staged.scene,
+            POLICY => &mut manager.staged.policy,
             _ => return Err(invalid("provider role")),
         };
         if target.is_some() {
@@ -650,6 +653,8 @@ pub unsafe extern "C" fn ar_engine_start_vision_v1(
         let predictors =
             u8::from(staged.predictor.is_some()) + u8::from(staged.models.temporal.is_some());
         if manager.active.is_some()
+            || staged.policy.is_some()
+                && (staged.tracker.is_some() || predictors != 1 || !staged.models.has_ocr())
             || predictors > 1
             || predictors == 0 && staged.tracker.is_none() && opts.flags & 8 == 0
             || staged.tracker.is_some() && staged.predictor.is_some()

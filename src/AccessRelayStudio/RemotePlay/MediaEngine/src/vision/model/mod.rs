@@ -121,6 +121,9 @@ impl Models {
     pub fn gpu(&self) -> bool {
         self.temporal.as_ref().is_some_and(|t| t.device())
     }
+    pub fn has_ocr(&self) -> bool {
+        self.ocr.is_some()
+    }
     pub fn auxiliary_pixels(&self) -> bool {
         self.primary.is_some() || self.objects.is_some() || self.ocr.is_some()
     }

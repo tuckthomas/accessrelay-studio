@@ -249,6 +249,11 @@ pub extern "C" fn ar_engine_command_v1(
             }
             7 if value == 0 => Command::PreviewCue,
             8 if value != 0 => Command::Profile(value),
+            9 if value == 0 => {
+                port.reviews
+                    .store(epoch, std::sync::atomic::Ordering::Release);
+                return Ok(());
+            }
             _ => return Err(invalid("controller command")),
         };
         if !port.send(epoch, qpc_now(), command) {

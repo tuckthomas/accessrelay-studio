@@ -8,6 +8,7 @@ pub mod audio;
 pub mod clock;
 pub mod control;
 mod engine;
+mod journal;
 pub mod live_v3;
 mod platform;
 pub mod vision;

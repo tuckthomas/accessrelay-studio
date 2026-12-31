@@ -308,17 +308,19 @@ impl Control {
                 self.stream_at = reading.at;
                 self.stream.observe(reading);
             }
-            self.delay = self
-                .stream
-                .assess(
-                    self.arbiter.started(),
-                    now,
-                    self.arbiter.cfg.uncertainty_ms,
-                    self.enabled,
-                    self.adaptive,
-                    self.saved,
-                )
-                .delay;
+            let assessment = self.stream.assess(
+                self.arbiter.started(),
+                now,
+                self.arbiter.cfg.uncertainty_ms,
+                self.enabled,
+                self.adaptive,
+                self.saved,
+            );
+            self.delay = assessment.delay;
+            self.delay.can_adapt = assessment.can_adapt;
+            self.delay.changing = assessment.changing;
+        } else {
+            self.delay.can_adapt = !self.enabled;
         }
     }
     fn handle(&mut self, msg: Envelope, now: i64) {
@@ -410,6 +412,21 @@ impl Control {
                 }
                 if before != self.arbiter.output() {
                     self.submit(self.arbiter.output(), now, true);
+                }
+            }
+            Command::Tune(id, t) => {
+                let valid = !stale
+                    && self.ready
+                    && !self.stalled
+                    && !self.editor
+                    && !self.in_menu
+                    && self.route_epoch != 0
+                    && self.port.alive()
+                    && self.port.epoch.load(Acquire) == msg.epoch
+                    && self.port.fresh_until.load(Acquire) >= now
+                    && self.arbiter.can_stage(t, now, self.delay);
+                if self.port.decide(id, valid) {
+                    self.arbiter.stage(t);
                 }
             }
             Command::PreviewCue if !stale => {
@@ -588,6 +605,9 @@ impl Control {
             if self.receipt != Some(key) {
                 s.receipt(r);
                 self.receipt = Some(key);
+                if r.accepted || r.cancelled {
+                    self.port.journal.receipt(self.epoch, r);
+                }
                 self.port
                     .emit(now, bus::RECEIPT, s.outcome, self.epoch, r.token);
                 if let Some(f) = &mut self.feedback {

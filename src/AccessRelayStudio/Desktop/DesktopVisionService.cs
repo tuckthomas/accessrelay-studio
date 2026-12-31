@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using AccessRelayStudio.Core;
+using AccessRelayStudio.RemotePlay;
 using AccessRelayStudio.Vision;
 using Microsoft.UI;
 using Microsoft.Windows.Storage.Pickers;
@@ -1739,22 +1740,33 @@ internal sealed partial class DesktopVisionService : IDesktopModule
         });
     }
 
-    private void QueueEnvironmentUpdate(VisionEnvironmentUpdate update)
+    private void QueueEnvironmentUpdate(VisionEnvironmentUpdate update) => QueueEnvironmentUpdate(update, null, 0);
+
+    private void QueueEnvironmentUpdate(VisionEnvironmentUpdate update, RustEngineSession? owner, ulong epoch)
     {
         if (_disposed) return;
         if (_dispatcher is { } dispatcher)
-            dispatcher.TryEnqueue(() => _ = ApplyEnvironmentUpdateAsync(update));
+            dispatcher.TryEnqueue(() => _ = ApplyEnvironmentUpdateAsync(update, owner, epoch));
         else
-            _ = Task.Run(() => ApplyEnvironmentUpdateAsync(update));
+            _ = Task.Run(() => ApplyEnvironmentUpdateAsync(update, owner, epoch));
     }
 
-    private async Task ApplyEnvironmentUpdateAsync(VisionEnvironmentUpdate update)
+    private async Task ApplyEnvironmentUpdateAsync(VisionEnvironmentUpdate update, RustEngineSession? owner, ulong epoch)
     {
-        if (_disposed || _session?.Status.Running != true || Volatile.Read(ref _busy) != 0) return;
-        var runtime = _runtime();
-        if (runtime is null || !runtime.VisionStatus.Armed || runtime.VisionStatus.ShotToken != 0) return;
+        if (_disposed || Volatile.Read(ref _busy) != 0) return;
         try
         {
+            if (owner is null)
+            {
+                var runtime = _runtime();
+                if (_session?.Status.Running != true || runtime is null || !runtime.VisionStatus.Armed || runtime.VisionStatus.ShotToken != 0) return;
+            }
+            else
+            {
+                if (!ReferenceEquals(owner, _nativeVision)) return;
+                var current = owner.Read(0, [], out _);
+                if (current.Epoch != epoch || !current.Armed || current.Token != 0) return;
+            }
             await InvokeAsync("playerControlSet", JsonSerializer.SerializeToElement(new
             {
                 controlId = update.ControlId,

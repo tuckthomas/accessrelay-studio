@@ -14,7 +14,9 @@ internal sealed record EngineVisionPlan(EngineVisionMode Mode = EngineVisionMode
     string? PrimaryId = null, string? MovementId = null, string? Root = null,
     VisionCaptureModelSet? Models = null, RtmoPolicy? Pose = null,
     VisionObjectPolicy? Objects = null, bool Overlay = false, bool Text = false,
-    bool EnablePose = true, bool TrackPlayer = false);
+    bool EnablePose = true, bool TrackPlayer = false, bool Feedback = false,
+    Action<EngineHistory>? OnHistory = null, VisionCaptureModelSet? FeedbackModels = null,
+    string? FeedbackRoot = null);
 
 internal static partial class RustMediaEngineNative
 {
@@ -154,11 +156,11 @@ internal sealed partial class RustEngineSession
     {
         var body = descriptor as IVisionPosePredictor;
         bool detect = body?.PoseDetectionEnabled ?? plan.EnablePose;
-        var models = body?.PoseModels ?? plan.Models ?? profile?.PoseModels;
+        var models = body?.PoseModels ?? plan.Models ?? profile?.PoseModels ?? plan.FeedbackModels;
         bool useBody = models is not null && (detect || plan.MovementId is not null || tracking);
         if (models is null)
         {
-            if (plan.Text || plan.MovementId is not null) throw new InvalidOperationException("Missing capture model set.");
+            if (plan.Feedback || plan.Text || plan.MovementId is not null) throw new InvalidOperationException("Missing capture model set.");
             return;
         }
         if (models.Id.Length == 0 || models.Id.Any(c => !char.IsAsciiLetterOrDigit(c) && c != '-'))
@@ -183,10 +185,13 @@ internal sealed partial class RustEngineSession
             if (!tracking && profile is INativeLiveProfile scene)
                 Bind(id, scene, 4);
         }
-        if (plan.Text || tracking && !string.IsNullOrWhiteSpace(models.TextDetectorSha256))
+        if (plan.Feedback || plan.Text || tracking && !string.IsNullOrWhiteSpace(models.TextDetectorSha256))
         {
-            Stage(id, stop, "detector", Path.Combine(root, "text-det.onnx"), models.TextDetectorSha256, provider);
-            Stage(id, stop, "recognizer", Path.Combine(root, "text-rec.onnx"), models.TextRecognizerSha256, provider);
+            var text = plan.FeedbackModels ?? models;
+            var textRoot = Path.GetFullPath(plan.FeedbackRoot ?? root);
+            var textProvider = plan.Feedback ? VisionExecutionProvider.Cpu : provider;
+            Stage(id, stop, "detector", Path.Combine(textRoot, "text-det.onnx"), text.TextDetectorSha256, textProvider);
+            Stage(id, stop, "recognizer", Path.Combine(textRoot, "text-rec.onnx"), text.TextRecognizerSha256, textProvider);
         }
         if (!tracking && useBody) StageObjects(id, stop, plan);
     }

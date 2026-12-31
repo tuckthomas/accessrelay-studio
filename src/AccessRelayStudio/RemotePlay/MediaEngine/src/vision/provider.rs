@@ -22,6 +22,9 @@ pub struct Provider {
     handle: *mut c_void,
     _module: Module,
     call: Call,
+    policy: Option<PolicyCall>,
+    sequence: i64,
+    pub keyed: bool,
     close: Close,
     generation: i64,
     capabilities: u32,
@@ -92,13 +95,26 @@ impl Provider {
         if root.is_null() || generation <= 0 || !(1..=4_194_304).contains(&config.len()) {
             return Err(INVALID);
         }
-        let required = RESET
-            | match kind {
-                PREDICT => PREDICT | GAP,
-                TRACK => TRACK | PLAN | SEARCH,
-                SCENE => SCENE,
-                _ => return Err(INVALID),
-            };
+        let required = if kind == POLICY {
+            POLICY
+        } else {
+            RESET
+                | match kind {
+                    PREDICT => PREDICT | GAP,
+                    TRACK => TRACK | PLAN | SEARCH,
+                    SCENE => SCENE,
+                    _ => return Err(INVALID),
+                }
+        };
+        let keyed = if kind == POLICY {
+            let spec: serde_json::Value = serde_json::from_slice(config).map_err(|_| INVALID)?;
+            !spec["engine"]["actionKey"]
+                .as_str()
+                .ok_or(INVALID)?
+                .is_empty()
+        } else {
+            false
+        };
         let mut module = 0;
         const FROM_ADDRESS: u32 = 4;
         if unsafe {
@@ -117,6 +133,7 @@ impl Provider {
         if unsafe { resolve(&layout, size_of::<Layout>(), &mut api) } != 0
             || api.layout != layout
             || api.reserved != 0
+            || kind == POLICY && api.policy.is_none()
             || api.capabilities & required != required
         {
             return Err(INCOMPATIBLE);
@@ -147,6 +164,9 @@ impl Provider {
             handle,
             _module: module,
             call,
+            policy: api.policy,
+            sequence: 0,
+            keyed,
             close,
             generation,
             capabilities: required,
@@ -154,6 +174,40 @@ impl Provider {
             tracks,
             vertices,
         })
+    }
+    pub fn policy(
+        &mut self,
+        mut q: PolicyInput,
+        lines: &[Line],
+        pixels: &[u8],
+        record: &mut [u8],
+    ) -> Result<PolicyResult, i32> {
+        if self.stopped || self.capabilities != POLICY {
+            return Err(INCOMPATIBLE);
+        }
+        if q.op == COMMIT && record.len() != MAX_RECORD || q.op != COMMIT && !record.is_empty() {
+            return Err(CAPACITY);
+        }
+        let call = self.policy.ok_or(INCOMPATIBLE)?;
+        self.sequence = self.sequence.checked_add(1).ok_or(STALE)?;
+        q.sequence = self.sequence;
+        q.generation = self.generation;
+        q.pixels = Span::of(pixels);
+        q.lines = Span::of(lines);
+        unsafe {
+            q.view()?;
+        }
+        let mut out = PolicyResult::default();
+        let rc = unsafe { call(self.handle, &q, &mut out, record.as_mut_ptr(), record.len()) };
+        if rc != 0 {
+            self.stopped = rc != STALE;
+            return Err(rc);
+        }
+        if let Err(code) = out.validate(&q, record.len()) {
+            self.stopped = true;
+            return Err(code);
+        }
+        Ok(out)
     }
     pub fn observe(&mut self, obs: &Observation<'_>) -> Result<ResultView<'_>, i32> {
         if self.stopped {

@@ -5,7 +5,7 @@
 use std::ffi::c_void;
 use std::{mem::size_of, slice, str};
 
-pub const VERSION: u32 = 0x0003_0001;
+pub const VERSION: u32 = 0x0003_0002;
 pub const PREDICT: u32 = 1;
 pub const TRACK: u32 = 2;
 pub const SCENE: u32 = 4;
@@ -13,6 +13,7 @@ pub const GAP: u32 = 8;
 pub const PLAN: u32 = 16;
 pub const SEARCH: u32 = 32;
 pub const RESET: u32 = 64;
+pub const POLICY: u32 = 128;
 pub const INVALID: i32 = -1;
 pub const INCOMPATIBLE: i32 = -2;
 pub const STALE: i32 = -3;
@@ -595,6 +596,8 @@ pub struct Buffers {
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
 pub struct Layout {
     pub version: u32,
+    pub policy_input: u32,
+    pub policy_result: u32,
     pub api: u32,
     pub request: u32,
     pub reply: u32,
@@ -610,6 +613,8 @@ pub struct Layout {
 impl Layout {
     pub const CURRENT: Self = Self {
         version: VERSION,
+        policy_input: size_of::<PolicyInput>() as u32,
+        policy_result: size_of::<PolicyResult>() as u32,
         api: size_of::<Api>() as u32,
         request: size_of::<Request>() as u32,
         reply: size_of::<Reply>() as u32,
@@ -638,5 +643,212 @@ pub struct Api {
     pub open: Option<Open>,
     pub call: Option<Call>,
     pub close: Option<Close>,
+    pub policy: Option<PolicyCall>,
 }
 pub type Resolve = unsafe extern "C" fn(*const Layout, usize, *mut Api) -> i32;
+
+// The policy handle is separate from prediction. Acknowledging a completed
+// decision is the only operation that can produce a persistence document.
+pub const GRADE_SEARCH: u32 = 1;
+pub const GRADE_READ: u32 = 2;
+pub const ENV_SEARCH: u32 = 3;
+pub const ENV_READ: u32 = 4;
+pub const EVALUATE: u32 = 5;
+pub const REVIEW: u32 = 6;
+pub const COMMIT: u32 = 7;
+pub const GRADE_RESET: u32 = 8;
+pub const STROKE_GRADE: u32 = 9;
+pub const MAX_RECORD: usize = 262_144;
+
+pub const COMPLETED: u32 = 1;
+pub const ELIGIBLE: u32 = 2;
+pub const CAN_ADAPT: u32 = 4;
+pub const CHANGING: u32 = 8;
+pub const USED_GAP: u32 = 16;
+pub const USED_BACKUP: u32 = 32;
+pub const CURRENT: u32 = 64;
+pub const ASSIGNED: u32 = 128;
+pub const ACTIVE: u32 = 256;
+pub const REVIEWED: u32 = 512;
+pub const ACCEPTED: u32 = 1024;
+pub const RECOGNIZED: u32 = 2048;
+
+pub const GRADING: u32 = 1;
+pub const OCR_NEEDED: u32 = 2;
+pub const HEADING: u32 = 4;
+pub const RESULT: u32 = 8;
+pub const ENV_CHANGE: u32 = 16;
+pub const TIMING: u32 = 32;
+pub const TEMPO: u32 = 64;
+pub const SESSION_ONLY: u32 = 128;
+pub const STROKE_ACCEPTED: u32 = 256;
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct PolicyInput {
+    pub op: u32,
+    pub flags: u32,
+    pub generation: i64,
+    pub sequence: i64,
+    pub capture: i64,
+    pub cleared: i64,
+    pub elapsed_ms: f64,
+    pub region: Region,
+    pub width: u32,
+    pub height: u32,
+    pub pixels: Span<u8>,
+    pub lines: Span<Line>,
+    pub token: i64,
+    pub decision: u64,
+    pub press: i64,
+    pub start: i64,
+    pub anchor: i64,
+    pub completed: i64,
+    pub actual_start: i64,
+    pub actual_anchor: i64,
+    pub target: i64,
+    pub duration_ms: f64,
+    pub fraction: f64,
+    pub lateness_ms: f64,
+    pub recovery_ms: f64,
+    pub adjustment_ms: f64,
+    pub correction_ms: f64,
+    pub tempo_ms: f64,
+    pub current_ms: f64,
+    pub current_tempo_ms: f64,
+    pub applied: f64,
+    pub processing_ms: f64,
+    pub timing_jitter_ms: f64,
+    pub tempo_jitter_ms: f64,
+    pub drift: f64,
+    pub load: f64,
+    pub end_ms: f64,
+    pub curve: u32,
+    pub outlier: u32,
+    pub disposition: Text<512>,
+}
+impl PolicyInput {
+    /// # Safety
+    /// The host owns immutable UTF-8 and pixel buffers for this call only.
+    pub unsafe fn view(&self) -> Result<(&[u8], &[Line]), i32> {
+        if !(GRADE_SEARCH..=STROKE_GRADE).contains(&self.op)
+            || self.flags & !4095 != 0
+            || self.sequence <= 0
+            || self.generation <= 0
+            || self.capture < 0
+            || self.cleared < 0
+            || self.token < 0
+            || self.width > 4096
+            || self.height > 4096
+            || self.outlier > 1
+            || self.curve > 4
+            || ![
+                self.elapsed_ms,
+                self.duration_ms,
+                self.lateness_ms,
+                self.recovery_ms,
+                self.adjustment_ms,
+                self.correction_ms,
+                self.tempo_ms,
+                self.current_ms,
+                self.current_tempo_ms,
+                self.applied,
+                self.processing_ms,
+                self.timing_jitter_ms,
+                self.tempo_jitter_ms,
+                self.drift,
+                self.end_ms,
+            ]
+            .iter()
+            .all(|x| x.is_finite())
+            || !unit(self.load)
+            || !unit(self.fraction)
+            || matches!(self.op, GRADE_READ | ENV_READ)
+                && (!self.region.valid() || self.capture <= 0)
+            || (self.op == ENV_READ
+                && (self.width == 0
+                    || self.height == 0
+                    || self.pixels.len != (self.width * self.height * 4) as usize))
+            || self.op != ENV_READ && self.pixels.len != 0
+            || !matches!(self.op, GRADE_READ | ENV_READ) && self.lines.len != 0
+            || matches!(self.op, EVALUATE | REVIEW | COMMIT)
+                && (self.token == 0 || self.completed <= 0)
+            || self.op == COMMIT && self.decision == 0
+        {
+            return Err(INVALID);
+        }
+        self.disposition.read()?;
+        let pixels = unsafe { self.pixels.get(64 << 20)? };
+        let lines = unsafe { self.lines.get(MAX_LINES)? };
+        for l in lines {
+            if !l.bounds.valid() || !unit(l.confidence) {
+                return Err(INVALID);
+            }
+            l.text.read()?;
+        }
+        Ok((pixels, lines))
+    }
+}
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct PolicyResult {
+    pub generation: i64,
+    pub sequence: i64,
+    pub token: i64,
+    pub decision: u64,
+    pub flags: u32,
+    pub confirmations: u32,
+    pub region: Region,
+    pub heading: Region,
+    pub started: i64,
+    pub window_ms: f64,
+    pub interval_ms: f64,
+    pub timing_ms: f64,
+    pub tempo_ms: f64,
+    pub control: Text<128>,
+    pub option: Text<128>,
+    pub message: Text<2048>,
+    pub bytes: usize,
+}
+impl PolicyResult {
+    pub fn validate(&self, q: &PolicyInput, capacity: usize) -> Result<(), i32> {
+        if (self.generation, self.sequence, self.token) != (q.generation, q.sequence, q.token) {
+            return Err(STALE);
+        }
+        let allowed = match q.op {
+            GRADE_SEARCH => GRADING,
+            ENV_SEARCH => OCR_NEEDED,
+            GRADE_READ => HEADING | RESULT,
+            ENV_READ => ENV_CHANGE,
+            EVALUATE | REVIEW => TIMING | TEMPO | SESSION_ONLY,
+            COMMIT | GRADE_RESET => 0,
+            STROKE_GRADE => STROKE_ACCEPTED,
+            _ => return Err(INVALID),
+        };
+        if self.flags & !allowed != 0
+            || self.bytes > capacity.min(MAX_RECORD)
+            || q.op != COMMIT && self.bytes != 0
+            || matches!(q.op, GRADE_SEARCH | ENV_SEARCH) && !self.region.valid()
+            || self.flags & HEADING != 0 && !self.heading.valid()
+            || self.flags & RESULT != 0 && (self.started <= 0 || self.started > q.capture)
+            || self.flags & ENV_CHANGE != 0
+                && (!(1..=32).contains(&self.confirmations)
+                    || self.control.count == 0
+                    || self.option.count == 0)
+            || self.flags & (TIMING | TEMPO) != 0 && self.decision == 0
+            || q.op == COMMIT && self.decision != q.decision
+            || !(0.0..=60000.).contains(&self.window_ms)
+            || !(0.0..=600000.).contains(&self.interval_ms)
+            || !self.timing_ms.is_finite()
+            || !self.tempo_ms.is_finite()
+        {
+            return Err(INVALID);
+        }
+        self.control.read()?;
+        self.option.read()?;
+        self.message.read()?;
+        Ok(())
+    }
+}
+pub type PolicyCall =
+    unsafe extern "C" fn(*mut c_void, *const PolicyInput, *mut PolicyResult, *mut u8, usize) -> i32;

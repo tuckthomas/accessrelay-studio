@@ -26,6 +26,9 @@ use std::{
     thread::{self, JoinHandle},
 };
 
+#[path = "feedback.rs"]
+mod feedback;
+
 type Result<T> = std::result::Result<T, i32>;
 #[derive(Clone, Copy, Default)]
 struct Tag {
@@ -463,6 +466,8 @@ pub(crate) struct Analysis {
     display: Arc<Display>,
     poses: Option<Worker>,
     objects: Option<Worker>,
+    grading: Option<Worker>,
+    probe: Arc<feedback::Probe>,
     acquisition: Option<Pose>,
     ocr: Option<Ocr>,
     lines: Vec<Line>,
@@ -483,6 +488,7 @@ impl Analysis {
         display: Arc<Display>,
         models: &mut Models,
         scene: Option<Provider>,
+        policy: Option<Provider>,
         tracking: bool,
         overlay: bool,
     ) -> Result<Self> {
@@ -490,6 +496,18 @@ impl Analysis {
         let has_scene = scene.is_some();
         let objects = if let Some(model) = models.objects.take() {
             Some(object_worker(cap.clone(), display.clone(), model)?)
+        } else {
+            None
+        };
+        let probe = Arc::new(feedback::Probe::default());
+        let grading = if let Some(provider) = policy {
+            Some(feedback::start(
+                cap.clone(),
+                display.clone(),
+                provider,
+                models.ocr.take().ok_or(INVALID)?,
+                probe.clone(),
+            )?)
         } else {
             None
         };
@@ -536,6 +554,8 @@ impl Analysis {
             poses,
             objects,
             acquisition,
+            grading,
+            probe,
             ocr: models.ocr.take(),
             lines: Vec::with_capacity(64),
             hz,
@@ -553,9 +573,13 @@ impl Analysis {
     pub fn reset(&mut self) {
         self.display.revision.fetch_add(1, AcqRel);
         self.display.priority.store(0, Release);
-        for worker in [&self.poses, &self.objects].into_iter().flatten() {
+        for worker in [&self.poses, &self.objects, &self.grading]
+            .into_iter()
+            .flatten()
+        {
             worker.queue.take();
         }
+        self.probe.reset();
         self.last_used = 0;
         self.last_token = 0;
         self.last_shot = 0;
@@ -615,6 +639,23 @@ impl Analysis {
         let now = qpc_now();
         let mut aligned = false;
         let movement = input.movement != 0;
+        self.display.priority.store(token, Release);
+        if let Some(w) = &self.grading
+            && !frame.pixels.is_empty()
+        {
+            self.probe.sample(Image::from(frame.as_ref()), at);
+            if token == 0 {
+                w.queue.offer(Job {
+                    tag,
+                    frame: frame.clone(),
+                    context,
+                    focus: Focus::default(),
+                    until: at + ms_ticks(500., self.hz),
+                    movement: false,
+                    shot: false,
+                });
+            }
+        }
         if r.flags & REQUEST_FOCUS != 0 {
             self.last_focus = Some((r.estimate.focus, at));
         }
@@ -703,7 +744,7 @@ impl Analysis {
     }
     pub fn drops(&self) -> u64 {
         self.display.rejected.load(Relaxed)
-            + [&self.poses, &self.objects]
+            + [&self.poses, &self.objects, &self.grading]
                 .into_iter()
                 .flatten()
                 .map(|w| w.queue.lost.load(Relaxed))
