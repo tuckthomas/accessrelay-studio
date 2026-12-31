@@ -304,7 +304,11 @@ internal sealed partial class RustEngineSession : IAsyncDisposable
             await _visionTransaction.WaitAsync().ConfigureAwait(false);
             try
             {
-                try { await EndCaptureAsync(id).ConfigureAwait(false); }
+                try
+                {
+                    await EndCaptureAsync(id).ConfigureAwait(false);
+                    await FinishRecordingsAsync(all: true).ConfigureAwait(false);
+                }
                 finally { await Task.Run(() => ThrowIfFailed(ar_engine_close_v1(id), nameof(ar_engine_close_v1))).ConfigureAwait(false); }
             }
             finally { _visionTransaction.Release(); }

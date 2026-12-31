@@ -15,6 +15,7 @@ opus-rs = "0.1.42"
 mlua = { version = "0.11.6", default-features = false, features = ["lua54", "vendored", "send"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+flate2 = "1"
 # API declarations only. Use the exact runtime packaged with Studio.
 ort-sys = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "api-31", "disable-linking"] }
 windows = { version = "0.62", features = [

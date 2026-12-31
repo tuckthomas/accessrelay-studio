@@ -1,6 +1,6 @@
-mod capture;
-mod model;
+pub(crate) mod capture;
 pub(crate) mod frame;
+pub(crate) mod model;
 pub(crate) mod pipeline;
 pub mod provider;
-mod window;
+pub(crate) mod window;

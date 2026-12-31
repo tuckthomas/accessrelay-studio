@@ -85,7 +85,14 @@ struct Providers {
     scene: Option<Provider>,
     policy: Option<Provider>,
 }
+impl Manager {
+    pub(crate) fn recording(&self, hwnd: isize, pid: u32) -> Option<Arc<Capture>> {
+        let s = &self.active.as_ref()?.state;
+        (s.source == (hwnd, pid) && s.capture.running()).then(|| s.capture.clone())
+    }
+}
 struct State {
+    source: (isize, u32),
     display: Arc<Display>,
     stops: Vec<Arc<Stop>>,
     capture: Arc<Capture>,
@@ -137,6 +144,7 @@ impl Session {
         let capture =
             Capture::new(port, colors, gpu, cpu).ok_or_else(|| state("Frame event unavailable"))?;
         let shared = Arc::new(State {
+            source: (opts.hwnd, opts.pid),
             display: Display::new(&providers.models),
             stops: providers.models.stops(),
             capture,
@@ -527,6 +535,18 @@ fn process(shared: &State, opts: Source, mut providers: Providers) -> Result<(),
         if input.epoch != port.epoch.load(Acquire) || !fresh(cap, m, completed, age, hz, false) {
             status.expired += 1;
             status.ready = 0;
+            port.recordings.frame(
+                cap,
+                &shared.display,
+                &frame,
+                &input,
+                &reply,
+                completed,
+                micros,
+                false,
+                false,
+                false,
+            );
             publish(shared, &mut status);
             continue;
         }
@@ -542,14 +562,28 @@ fn process(shared: &State, opts: Source, mut providers: Providers) -> Result<(),
             0
         };
         port.fresh_until.store(until, Release);
+        let (mut submitted, mut queued) = (false, false);
         if ready
             && input.context.flags & ARMED != 0
             && let Some(p) = prediction(&reply, completed, m.sequence)
         {
             status.decisions += 1;
-            port.send(input.epoch, completed, Command::Prediction(p));
+            submitted = true;
+            queued = port.send(input.epoch, completed, Command::Prediction(p));
         }
         port.wake.signal();
+        port.recordings.frame(
+            cap,
+            &shared.display,
+            &frame,
+            &input,
+            &reply,
+            completed,
+            micros,
+            true,
+            submitted,
+            queued,
+        );
         analysis.schedule(&frame, &input, &reply);
         shared.missed.store(analysis.drops(), Relaxed);
         publish(shared, &mut status);

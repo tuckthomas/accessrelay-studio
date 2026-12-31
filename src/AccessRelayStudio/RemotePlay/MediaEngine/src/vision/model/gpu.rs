@@ -23,9 +23,9 @@ fn error(e: windows::core::Error) -> Error {
     (crate::abi::AR_ERR_GPU, e.to_string())
 }
 pub(crate) struct Surface {
-    device: ID3D11Device,
+    pub(crate) device: ID3D11Device,
     context: Immediate,
-    texture: ID3D11Texture2D,
+    pub(crate) texture: ID3D11Texture2D,
     view: ID3D11ShaderResourceView,
     width: u32,
     height: u32,

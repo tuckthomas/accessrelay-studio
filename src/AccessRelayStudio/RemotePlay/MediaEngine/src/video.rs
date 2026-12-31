@@ -50,7 +50,8 @@ impl State {
 #[derive(Default)]
 pub struct State {
     native: Mutex<std::sync::Weak<Reader>>,
-    ended: AtomicBool,
+    pub(crate) ended: AtomicBool,
+    pub(crate) recordings: crate::recording::Taps,
     pub history: Mutex<History>,
     pub measurements: crate::stream::Feed,
     pub last_request: AtomicI64,
@@ -63,9 +64,9 @@ pub struct State {
     failed: AtomicBool,
 }
 
-struct Picture {
-    au: AccessUnit,
-    timing: FrameTiming,
+pub(crate) struct Picture {
+    pub au: AccessUnit,
+    pub timing: FrameTiming,
 }
 
 struct Export {
@@ -189,6 +190,7 @@ impl Pipeline {
         }
         let timing = self.clock.sample(&au);
         let picture = Arc::new(Picture { au, timing });
+        state.recordings.packet(&picture, self.serial);
         if let Some(tx) = &self.export
             && recording != 0
         {

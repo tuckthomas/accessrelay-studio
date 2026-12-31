@@ -56,6 +56,7 @@ pub(crate) struct Engine {
     id: u64,
     pub control: Runtime,
     pub vision: Mutex<crate::vision::pipeline::Manager>,
+    pub recordings: Mutex<crate::recording::Manager>,
     pub source: Option<Arc<video::State>>,
 }
 impl Engine {
@@ -220,6 +221,7 @@ pub unsafe extern "C" fn ar_engine_open_v2(
             id,
             control,
             vision: Default::default(),
+            recordings: Default::default(),
             source: media.map(|s| s.video.clone()),
         }));
         unsafe {

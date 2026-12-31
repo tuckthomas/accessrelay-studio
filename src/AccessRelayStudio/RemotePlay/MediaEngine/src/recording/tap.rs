@@ -1,0 +1,339 @@
+//! Queues reserve before cloning a frame. File ownership never reaches a producer.
+use super::*;
+use crate::{
+    control::{
+        Pad,
+        bus::{Evidence, Snapshot},
+        input::Sample,
+        scheduler::Receipt,
+    },
+    live_v3::{Context, Poll, Reply},
+    video::Picture,
+    vision::{
+        frame::{Frame, Metadata},
+        model::{
+            Display,
+            workers::{Detections, Scene},
+        },
+    },
+};
+use std::sync::{
+    Weak,
+    mpsc::{self, Receiver, SyncSender},
+};
+const BUDGET: u64 = 96 << 20;
+const CAPACITY: u64 = 1024;
+
+#[derive(Default)]
+struct Link {
+    mode: AtomicU64,
+    listener: Mutex<Weak<Sink>>,
+}
+impl Link {
+    fn get(&self) -> Option<Arc<Sink>> {
+        if self.mode.load(Acquire) == 0 {
+            return None;
+        }
+        let sink = self.listener.try_lock().ok()?.upgrade()?;
+        if sink.job.stop.load(Acquire) {
+            None
+        } else {
+            Some(sink)
+        }
+    }
+}
+#[derive(Default)]
+pub(crate) struct Taps([Arc<Link>; 2]);
+pub(super) struct Guard {
+    links: Vec<Arc<Link>>,
+    sink: Arc<Sink>,
+}
+impl Guard {
+    pub fn link(
+        &mut self,
+        taps: &Taps,
+        index: usize,
+        sink: &Arc<Sink>,
+    ) -> Result<(), crate::engine::Error> {
+        let link = &taps.0[index];
+        let mut weak = link
+            .listener
+            .lock()
+            .map_err(|_| state("Recorder listener unavailable"))?;
+        if weak.upgrade().is_some() {
+            return Err(state("This recording source already has a listener"));
+        }
+        *weak = Arc::downgrade(sink);
+        self.links.push(link.clone());
+        link.mode.store(u64::from(sink.job.cfg.mode), Release);
+        Ok(())
+    }
+}
+impl Drop for Guard {
+    fn drop(&mut self) {
+        for link in &self.links {
+            if let Ok(mut weak) = link.listener.lock()
+                && weak.ptr_eq(&Arc::downgrade(&self.sink))
+            {
+                link.mode.store(0, Release);
+                *weak = Weak::new();
+            }
+        }
+    }
+}
+#[derive(Clone, Copy)]
+pub(super) struct Input {
+    pub raw: Sample,
+    pub sent: i64,
+    pub output: Pad,
+    pub accepted: bool,
+    pub deadline: bool,
+}
+pub(super) struct Observation {
+    pub meta: Metadata,
+    pub owner: u64,
+    pub at: i64,
+    pub micros: u64,
+    pub context: Context,
+    pub requested: Option<Snapshot>,
+    pub previous: Option<Receipt>,
+    pub result: Reply,
+    pub fresh: bool,
+    pub submitted: bool,
+    pub queued: bool,
+    pub scene: Option<Arc<Scene>>,
+    pub objects: Option<Arc<Detections>>,
+}
+pub(super) struct Trigger {
+    pub owner: u64,
+    pub context: Context,
+    pub history: Vec<Poll>,
+}
+pub(super) enum Item {
+    Packet(Arc<Picture>, u64),
+    Input(Input),
+    Frame(Box<Observation>, Option<Arc<Frame>>),
+    Trigger(Trigger),
+    Decision(i64, bool),
+    Receipt(u64, Receipt),
+    Feedback(crate::journal::Header, Vec<u8>),
+}
+pub(super) struct Ticket {
+    counts: Arc<Counters>,
+    bytes: u64,
+    image: bool,
+}
+impl Drop for Ticket {
+    fn drop(&mut self) {
+        self.counts.queued.fetch_sub(1, Relaxed);
+        self.counts.memory.fetch_sub(self.bytes, Relaxed);
+        if self.image {
+            self.counts.images.fetch_sub(1, Relaxed);
+        }
+    }
+}
+pub(super) struct Queued {
+    pub item: Item,
+    pub at: i64,
+    pub _ticket: Ticket,
+}
+pub(super) struct Sink {
+    job: Arc<Job>,
+    tx: SyncSender<Queued>,
+}
+pub(super) type Inlet = Receiver<Queued>;
+pub(super) fn open(job: &Arc<Job>) -> (Arc<Sink>, Inlet) {
+    let (tx, rx) = mpsc::sync_channel(CAPACITY as usize);
+    (
+        Arc::new(Sink {
+            job: job.clone(),
+            tx,
+        }),
+        rx,
+    )
+}
+impl Sink {
+    fn reserve(&self, bytes: u64, image: bool) -> Option<Ticket> {
+        let c = &self.job.counts;
+        c.queued
+            .fetch_update(Relaxed, Relaxed, |n| (n < CAPACITY).then_some(n + 1))
+            .ok()?;
+        let mut t = Ticket {
+            counts: c.clone(),
+            bytes: 0,
+            image: false,
+        };
+        c.memory
+            .fetch_update(Relaxed, Relaxed, |n| {
+                (n + bytes <= BUDGET).then_some(n + bytes)
+            })
+            .ok()?;
+        t.bytes = bytes;
+        if image {
+            c.images
+                .fetch_update(Relaxed, Relaxed, |n| (n < 2).then_some(n + 1))
+                .ok()?;
+            t.image = true;
+        }
+        Some(t)
+    }
+    fn send(&self, t: Ticket, item: Item) -> bool {
+        !self.job.stop.load(Acquire)
+            && self
+                .tx
+                .try_send(Queued {
+                    item,
+                    at: qpc_now(),
+                    _ticket: t,
+                })
+                .is_ok()
+    }
+    fn event(&self, value: Item) {
+        if !self.reserve(0, false).is_some_and(|t| self.send(t, value)) {
+            self.job.counts.events.fetch_add(1, Relaxed);
+        }
+    }
+}
+impl Taps {
+    pub(super) fn attach(
+        &self,
+        index: usize,
+        sink: &Arc<Sink>,
+    ) -> Result<Guard, crate::engine::Error> {
+        let mut g = Guard {
+            links: Vec::with_capacity(2),
+            sink: sink.clone(),
+        };
+        g.link(self, index, sink)?;
+        Ok(g)
+    }
+    pub fn pixels(&self) -> bool {
+        self.0[1].mode.load(Acquire) == u64::from(IMAGES)
+    }
+    pub fn packet(&self, picture: &Arc<Picture>, serial: u64) {
+        for link in &self.0 {
+            if let Some(s) = link.get() {
+                if picture.timing.exit_qpc < s.job.start {
+                    continue;
+                }
+                if !s
+                    .reserve(picture.au.annex_b.len() as u64, false)
+                    .is_some_and(|t| s.send(t, Item::Packet(picture.clone(), serial)))
+                {
+                    s.job.counts.packets.fetch_add(1, Relaxed);
+                    s.job.counts.idr.store(true, Release);
+                }
+            }
+        }
+    }
+    pub fn input(&self, raw: Sample, output: Pad, accepted: bool, deadline: bool) {
+        if let Some(s) = self.0[0].get() {
+            let sent = qpc_now();
+            let input = Input {
+                raw,
+                sent,
+                output,
+                accepted,
+                deadline,
+            };
+            if !s
+                .reserve(0, false)
+                .is_some_and(|t| s.send(t, Item::Input(input)))
+            {
+                s.job.counts.inputs.fetch_add(1, Relaxed);
+            }
+        }
+    }
+    pub fn decision(&self, at: i64, accepted: bool) {
+        if let Some(s) = self.0[1].get() {
+            s.event(Item::Decision(at, accepted));
+        }
+    }
+    pub fn trigger(&self, e: &Evidence) {
+        let at = e.context.trigger_at;
+        if at <= 0 || self.0[1].mode.load(Acquire) != u64::from(CLIPS) {
+            return;
+        }
+        if let Some(s) = self.0[1].get()
+            && at >= s.job.start
+            && at > s.job.counts.press.fetch_max(at, Relaxed)
+        {
+            s.event(Item::Trigger(Trigger {
+                owner: e.epoch,
+                context: e.context,
+                history: e.history.clone(),
+            }));
+        }
+    }
+    pub fn receipt(&self, owner: u64, r: Receipt) {
+        if self.0[1].mode.load(Acquire) == u64::from(CLIPS)
+            && let Some(s) = self.0[1].get()
+        {
+            s.event(Item::Receipt(owner, r));
+        }
+    }
+    pub fn feedback(&self, h: crate::journal::Header, body: &[u8]) {
+        if self.0[1].mode.load(Acquire) == u64::from(CLIPS)
+            && let Some(s) = self.0[1].get()
+        {
+            s.event(Item::Feedback(h, body.to_vec()));
+        }
+    }
+    #[allow(clippy::too_many_arguments)]
+    pub fn frame(
+        &self,
+        c: &Capture,
+        d: &Display,
+        frame: &Arc<Frame>,
+        input: &Evidence,
+        reply: &Reply,
+        at: i64,
+        micros: u64,
+        fresh: bool,
+        submitted: bool,
+        queued: bool,
+    ) {
+        let Some(s) = self.0[1].get() else { return };
+        let m = frame.meta;
+        if m.capture < s.job.start
+            || !s
+                .job
+                .capture
+                .as_ref()
+                .is_some_and(|v| std::ptr::eq(c, v.as_ref()))
+        {
+            return;
+        }
+        let counts = &s.job.counts;
+        counts.frames.fetch_add(1, Relaxed);
+        let image = s.job.cfg.mode == IMAGES || s.job.cfg.hwnd != 0;
+        let cost = if image {
+            (m.stride() * m.height) as u64
+        } else {
+            0
+        };
+        let Some(ticket) = s.reserve(cost, image).or_else(|| s.reserve(0, false)) else {
+            counts.events.fetch_add(1, Relaxed);
+            return;
+        };
+        let pixels = ticket.image.then(|| frame.clone());
+        let entry = Observation {
+            meta: m,
+            owner: input.epoch,
+            at,
+            micros,
+            context: input.context,
+            requested: c.port.latest.try_lock().ok().map(|v| *v),
+            previous: input.receipt,
+            result: *reply,
+            fresh,
+            submitted,
+            queued,
+            scene: d.scene.try_lock().ok().and_then(|v| v.clone()),
+            objects: d.objects.try_lock().ok().and_then(|v| v.back().cloned()),
+        };
+        if !s.send(ticket, Item::Frame(Box::new(entry), pixels)) {
+            counts.events.fetch_add(1, Relaxed);
+        }
+    }
+}

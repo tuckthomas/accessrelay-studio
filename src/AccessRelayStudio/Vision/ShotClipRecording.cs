@@ -331,7 +331,7 @@ internal sealed class ShotClipRecording : DiagnosticRecording
         string? video = null;
         if (samples.Length > 0)
         {
-            if (new DriveInfo(DriveRoot).AvailableFreeSpace < MinimumFreeDiskBytes + samples.Sum(s => (long)s.Length))
+            if (new DriveInfo(DriveRoot).AvailableFreeSpace < DiskReserve + samples.Sum(s => (long)s.Length))
                 throw new IOException("Insufficient disk space for the next shot clip.");
             video = name + ".mp4";
             string path = Path.Combine(DirectoryPath, video);

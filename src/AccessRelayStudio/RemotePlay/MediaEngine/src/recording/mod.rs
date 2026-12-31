@@ -1,0 +1,455 @@
+//! Consent-scoped native recorders. Only the writer owns files and codecs.
+//! The game and diagnostic slots can stop in either order.
+mod clips;
+mod diagnostic;
+mod evidence;
+mod game;
+mod gst;
+mod tap;
+mod video;
+use crate::{
+    abi::ffi_guard,
+    control::bus::Port,
+    d3d12::{qpc_frequency, qpc_now},
+    engine::{engine, invalid, state},
+    platform::wide,
+    video::State,
+    vision::{
+        capture::{Capture, Target},
+        window,
+    },
+};
+use serde::Deserialize;
+use serde_json::Value;
+use std::{
+    fs::{self, File},
+    io::{self, BufWriter, Write},
+    os::windows::fs::MetadataExt,
+    path::{Component, Path, PathBuf, Prefix},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering::*},
+    },
+    thread::{self, JoinHandle},
+    time::{Duration, Instant},
+};
+pub(crate) use tap::Taps;
+const GAME: u32 = 1;
+const IMAGES: u32 = 2;
+const CLIPS: u32 = 3;
+const RESERVE: u64 = 5 << 30;
+const IMAGE_LIMIT: u64 = 1 << 30;
+const DISK_LIMIT: &str = "Recording stopped to keep 5 GiB free.";
+const LIMIT: &str = "The recording limit was reached.";
+const ENDED: &str = "The source closed. Saved the available recording.";
+const SAVED: &str = "Recording saved.";
+fn ms(ticks: i64) -> f64 {
+    ticks as f64 * (1000. / qpc_frequency() as f64)
+}
+fn ns(ticks: i64) -> u64 {
+    (i128::from(ticks.max(0)) * 1_000_000_000 / i128::from(qpc_frequency())) as u64
+}
+
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    fn GetDiskFreeSpaceExW(
+        path: *const u16,
+        available: *mut u64,
+        total: *mut u64,
+        free: *mut u64,
+    ) -> i32;
+    fn GetCurrentThread() -> isize;
+    fn SetThreadPriority(thread: isize, priority: i32) -> i32;
+}
+fn available(path: &Path) -> io::Result<u64> {
+    let mut bytes = 0;
+    if unsafe {
+        GetDiskFreeSpaceExW(
+            wide(path).as_ptr(),
+            &mut bytes,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+        )
+    } == 0
+    {
+        Err(io::Error::last_os_error())
+    } else {
+        Ok(bytes)
+    }
+}
+fn directory(path: &Path) -> io::Result<()> {
+    let mut current = PathBuf::new();
+    let mut parts = path.components();
+    if !matches!(parts.next(),Some(Component::Prefix(p)) if matches!(p.kind(),Prefix::Disk(d) if !d.eq_ignore_ascii_case(&b'C')))
+        || !path.is_absolute()
+    {
+        return Err(io::Error::other(
+            "Choose an absolute non-system recording drive",
+        ));
+    }
+    for part in path.components() {
+        match part {
+            Component::Prefix(_) | Component::RootDir => current.push(part),
+            Component::Normal(name) if !name.to_string_lossy().contains([':', '\0']) => {
+                current.push(part);
+                let attr = fs::symlink_metadata(&current)?;
+                if !attr.is_dir() || attr.file_attributes() & 0x400 != 0 {
+                    return Err(io::Error::other(
+                        "Linked recording directories are unsupported",
+                    ));
+                }
+            }
+            _ => return Err(io::Error::other("Invalid recording directory")),
+        }
+    }
+    Ok(())
+}
+fn atomic(path: &Path, body: &impl serde::Serialize) -> io::Result<()> {
+    let tmp = path.with_extension("json.tmp");
+    let mut file = BufWriter::new(File::create_new(&tmp)?);
+    serde_json::to_writer(&mut file, body)?;
+    file.flush()?;
+    drop(file);
+    fs::rename(tmp, path)
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Config {
+    ticket: u64,
+    mode: u32,
+    id: String,
+    root: PathBuf,
+    created: String,
+    gst: PathBuf,
+    hwnd: isize,
+    pid: u32,
+    title: String,
+    encoding: String,
+    plugin: Option<String>,
+    context: Value,
+    duration_ms: u32,
+    bytes: u64,
+}
+impl Config {
+    fn folder(&self) -> PathBuf {
+        self.root.join(&self.id)
+    }
+    fn valid(&self) -> bool {
+        self.ticket > 0
+            && (GAME..=CLIPS).contains(&self.mode)
+            && self.id.starts_with(if self.mode == GAME {
+                "game-"
+            } else {
+                "diagnostic-"
+            })
+            && (22..=64).contains(&self.id.len())
+            && self
+                .id
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || c == b'-')
+            && (self.hwnd == 0 && self.pid == 0
+                || self.hwnd != 0 && self.pid != 0 && window::valid(self.hwnd, self.pid))
+            && self.bytes <= 4u64 << 30
+            && self.duration_ms <= 24 * 60 * 60 * 1000
+            && (self.mode == IMAGES || self.gst.is_absolute())
+    }
+}
+#[derive(Default, Clone, Copy)]
+#[repr(C)]
+pub struct Status {
+    phase: u32,
+    mode: u32,
+    started: i64,
+    first: i64,
+    last: i64,
+    observed: u64,
+    saved: u64,
+    missed: u64,
+    inputs_lost: u64,
+    metadata_lost: u64,
+    bytes: u64,
+    free: u64,
+    width: u32,
+    height: u32,
+    clips: u32,
+    depth: u32,
+}
+#[derive(Default)]
+struct Counters {
+    packets: AtomicU64,
+    inputs: AtomicU64,
+    events: AtomicU64,
+    frames: AtomicU64,
+    queued: AtomicU64,
+    memory: AtomicU64,
+    images: AtomicU64,
+    press: AtomicI64,
+    idr: AtomicBool,
+}
+struct Job {
+    cfg: Config,
+    start: i64,
+    port: Arc<Port>,
+    source: Option<Arc<State>>,
+    capture: Option<Arc<Capture>>,
+    stop: AtomicBool,
+    counts: Arc<Counters>,
+    status: Mutex<(Status, String)>,
+}
+impl Job {
+    fn publish(&self, mut s: Status, phase: u32, reason: &str) {
+        s.phase = phase;
+        s.mode = self.cfg.mode;
+        s.started = self.start;
+        s.inputs_lost = self.counts.inputs.load(Relaxed);
+        s.metadata_lost = self.counts.events.load(Relaxed);
+        s.depth = self.counts.queued.load(Relaxed) as u32;
+        if let Ok(mut cell) = self.status.lock() {
+            *cell = (s, reason.into());
+        }
+    }
+    fn reason(&self) -> Option<&'static str> {
+        if self.stop.load(Acquire) {
+            return Some(SAVED);
+        }
+        if !self.port.alive()
+            || self.capture.as_ref().is_some_and(|c| !c.running())
+            || self.source.as_ref().is_some_and(|s| s.ended.load(Acquire))
+        {
+            return Some(ENDED);
+        }
+        if self.cfg.duration_ms > 0 && ms(qpc_now() - self.start) >= f64::from(self.cfg.duration_ms)
+        {
+            return Some(LIMIT);
+        }
+        None
+    }
+    fn pause(&self) {
+        self.stop.store(true, Release)
+    }
+    fn idr(&self) {
+        if let Some(s) = &self.source {
+            s.request_idr.store(true, Release);
+        }
+    }
+}
+struct Session {
+    job: Arc<Job>,
+    writer: Option<JoinHandle<()>>,
+}
+impl Drop for Session {
+    fn drop(&mut self) {
+        self.job.pause();
+        if let Some(h) = self.writer.take() {
+            // A failed network drive must never prevent controller shutdown. The detached
+            // writer continues to own its isolated folder and any unfinished snapshots.
+            let start = Instant::now();
+            while !h.is_finished() && start.elapsed() < Duration::from_secs(2) {
+                thread::sleep(Duration::from_millis(10));
+            }
+            if h.is_finished() {
+                let _ = h.join();
+            }
+        }
+    }
+}
+#[derive(Default)]
+pub(crate) struct Manager {
+    slots: [Option<Session>; 2],
+}
+fn index(mode: u32) -> Result<usize, crate::engine::Error> {
+    match mode {
+        GAME => Ok(0),
+        IMAGES | CLIPS => Ok(1),
+        _ => Err(invalid("recorder mode")),
+    }
+}
+fn run(job: &Job, rx: tap::Inlet) -> io::Result<()> {
+    unsafe {
+        SetThreadPriority(GetCurrentThread(), -1);
+    }
+    let _apartment = crate::platform::Apartment::mta()
+        .ok_or_else(|| io::Error::other("Recorder COM initialization failed"))?;
+    let mut s = Status {
+        free: available(&job.cfg.root)?,
+        ..Default::default()
+    };
+    let result = match job.cfg.mode {
+        GAME => game::write(job, rx, &mut s),
+        _ => diagnostic::write(job, rx, &mut s),
+    };
+    job.pause();
+    match result {
+        Ok(message) => job.publish(s, 3, message),
+        Err(err) => {
+            job.publish(s, 4, &err.to_string());
+        }
+    }
+    Ok(())
+}
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ar_engine_record_v1(
+    id: u64,
+    generation: u64,
+    config: *const u8,
+    len: usize,
+    size: usize,
+) -> i32 {
+    ffi_guard(|| {
+        if config.is_null() || !(1..=4 << 20).contains(&len) || size != size_of::<Status>() {
+            return Err(invalid("recording options"));
+        }
+        let cfg: Config =
+            serde_json::from_slice(unsafe { std::slice::from_raw_parts(config, len) })
+                .map_err(|_| invalid("recording options"))?;
+        let slot = index(cfg.mode)?;
+        if !cfg.valid() {
+            return Err(invalid("recording source"));
+        }
+        let e = engine(id)?;
+        if !e.port().alive() || generation != e.port().generation {
+            return Err(state("Recording owner expired"));
+        }
+        let mut manager = e
+            .recordings
+            .lock()
+            .map_err(|_| state("Recording owner unavailable"))?;
+        if manager.slots[slot]
+            .as_ref()
+            .and_then(|s| s.writer.as_ref())
+            .is_some_and(|t| !t.is_finished())
+        {
+            return Err(state("The previous recording is still running or saving"));
+        }
+        let capture = if cfg.mode == GAME {
+            if cfg.hwnd != 0 {
+                Some(
+                    Capture::observer(e.port().clone())
+                        .ok_or_else(|| state("Cannot allocate a recording window"))?,
+                )
+            } else {
+                None
+            }
+        } else {
+            Some(
+                e.vision
+                    .lock()
+                    .map_err(|_| state("Vision owner unavailable"))?
+                    .recording(cfg.hwnd, cfg.pid)
+                    .ok_or_else(|| {
+                        state("Start the requested vision source before recording diagnostics")
+                    })?,
+            )
+        };
+        let source = if cfg.hwnd == 0 && cfg.mode != IMAGES {
+            Some(
+                e.source
+                    .as_ref()
+                    .filter(|s| !s.ended.load(Acquire))
+                    .cloned()
+                    .ok_or_else(|| state("No active video stream"))?,
+            )
+        } else {
+            None
+        };
+        directory(&cfg.root).map_err(|e| state(&e.to_string()))?;
+        if available(&cfg.root).unwrap_or_default() <= RESERVE + (64 << 20) {
+            return Err(state("Recording needs more than 5 GiB of free space"));
+        }
+        fs::create_dir(cfg.folder()).map_err(|_| state("Cannot create a new recording folder"))?;
+        let job = Arc::new(Job {
+            start: qpc_now(),
+            cfg,
+            port: e.port().clone(),
+            source,
+            capture,
+            stop: AtomicBool::new(false),
+            counts: Default::default(),
+            status: Default::default(),
+        });
+        job.publish(Status::default(), 1, "Waiting for the first picture.");
+        let (sink, rx) = tap::open(&job);
+        let mut guard = job.port.recordings.attach(slot, &sink)?;
+        if let Some(source) = &job.source {
+            guard.link(&source.recordings, slot, &sink)?;
+            job.idr();
+        }
+        let worker = job.clone();
+        let writer=thread::Builder::new().name(format!("ar-record-{slot}")).stack_size(4<<20).spawn(move||{
+            let _guard=guard;
+            let result=std::panic::catch_unwind(std::panic::AssertUnwindSafe(||run(&worker,rx)));
+            worker.pause();
+            if !matches!(result,Ok(Ok(()))){
+                let last=worker.status.lock().map(|s|s.0).unwrap_or_default();
+                worker.publish(last,4,"Recording stopped unexpectedly. The folder may contain an incomplete recording.");
+            }
+        }).map_err(|_|state("Cannot start recording worker"))?;
+        manager.slots[slot] = Some(Session {
+            job,
+            writer: Some(writer),
+        });
+        Ok(())
+    })
+}
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ar_engine_record_status_v1(
+    id: u64,
+    mode: u32,
+    ticket: u64,
+    out: *mut Status,
+    size: usize,
+    msg: *mut u8,
+    cap: usize,
+) -> i32 {
+    ffi_guard(|| {
+        let e = engine(id)?;
+        if out.is_null()
+            || !out.is_aligned()
+            || size != size_of::<Status>()
+            || msg.is_null()
+            || !(2..=4096).contains(&cap)
+        {
+            return Err(invalid("recording status"));
+        }
+        let manager = e
+            .recordings
+            .lock()
+            .map_err(|_| state("Recording owner unavailable"))?;
+        let job = &manager.slots[index(mode)?]
+            .as_ref()
+            .filter(|s| s.job.cfg.mode == mode && s.job.cfg.ticket == ticket)
+            .ok_or_else(|| state("No such recording"))?
+            .job;
+        let cell = job
+            .status
+            .lock()
+            .map_err(|_| state("Recording status unavailable"))?;
+        let mut n = cell.1.len().min(cap - 1);
+        while !cell.1.is_char_boundary(n) {
+            n -= 1;
+        }
+        unsafe {
+            out.write(cell.0);
+            msg.copy_from_nonoverlapping(cell.1.as_ptr(), n);
+            msg.add(n).write(0);
+        }
+        Ok(())
+    })
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn ar_engine_end_record_v1(id: u64, mode: u32, ticket: u64) -> i32 {
+    ffi_guard(|| {
+        let e = engine(id)?;
+        let manager = e
+            .recordings
+            .lock()
+            .map_err(|_| state("Recording owner unavailable"))?;
+        if let Some(s) = &manager.slots[index(mode)?]
+            && s.job.cfg.mode == mode
+            && s.job.cfg.ticket == ticket
+        {
+            s.job.pause();
+        }
+        Ok(())
+    })
+}

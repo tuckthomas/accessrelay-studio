@@ -300,6 +300,9 @@ impl Reader {
         }
         q.disposition.put(&message[..n])?;
         let doc = self.provider.policy(q, &[], &[], &mut self.record)?;
+        self.port
+            .recordings
+            .feedback(header, &self.record[..doc.bytes]);
         self.port.journal.post(header, &self.record[..doc.bytes]);
         Ok(())
     }

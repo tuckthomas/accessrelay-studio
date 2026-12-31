@@ -425,6 +425,7 @@ impl Control {
                 let before = self.arbiter.output();
                 let tracked = p.flags & super::scheduler::TRACKED != 0;
                 let accepted = self.arbiter.submit(p, now, self.delay);
+                self.port.recordings.decision(p.capture, accepted);
                 if accepted
                     && tracked
                     && let Some(f) = self.feedback.as_mut()
@@ -673,6 +674,9 @@ impl Control {
         }
         let at = if deadline { now } else { self.frame.raw.at };
         let accepted = self.route.send(self.route_epoch, pad, at);
+        self.port
+            .recordings
+            .input(self.frame.raw, pad, accepted, deadline);
         self.arbiter.submitted(pad, now, accepted);
         self.status.output = if accepted { pad } else { Pad::default() };
         if !accepted && self.route_epoch != 0 {
@@ -718,6 +722,7 @@ impl Control {
                 s.receipt(r);
                 self.receipt = Some(key);
                 if r.accepted || r.cancelled {
+                    self.port.recordings.receipt(self.epoch, r);
                     self.port.journal.receipt(self.epoch, r);
                 }
                 self.port
@@ -753,6 +758,7 @@ impl Control {
         {
             *current = bridge.status;
         }
+        self.port.recordings.trigger(proof);
         self.port.publish(*s, proof);
     }
     fn run(&mut self, rx: Receiver<Envelope>) -> Option<()> {

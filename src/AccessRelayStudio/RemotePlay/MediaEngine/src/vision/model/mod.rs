@@ -8,7 +8,7 @@ pub(crate) mod ocr;
 mod ort;
 mod pose;
 mod temporal;
-mod workers;
+pub(crate) mod workers;
 use crate::{
     engine::{Error, invalid, state},
     live_v3::Region,

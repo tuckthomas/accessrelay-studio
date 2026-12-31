@@ -77,17 +77,17 @@ struct Device {
     staging: Option<(ID3D11Texture2D, usize, usize)>,
 }
 impl Device {
-    fn new(gpu: bool) -> Result<Self, Error> {
+    fn new(gpu: bool, observer: bool) -> Result<Self, Error> {
         unsafe {
             let (mut device, mut context) = (None, None);
-            let adapter = if gpu {
+            let adapter = if gpu && !observer {
                 Some(super::model::cuda::adapter()?)
             } else {
                 None
             };
             D3D11CreateDevice(
                 adapter.as_ref(),
-                if gpu {
+                if adapter.is_some() {
                     windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_UNKNOWN
                 } else {
                     D3D_DRIVER_TYPE_HARDWARE
@@ -103,6 +103,11 @@ impl Device {
             .map_err(error)?;
             let device = device.ok_or_else(|| state("No D3D11 device for window capture"))?;
             let context = context.ok_or_else(|| state("No D3D11 context for window capture"))?;
+            // The recorder's wrapped GStreamer device may submit commands on another thread.
+            if gpu {
+                let shared: ID3D11Multithread = context.cast().map_err(error)?;
+                let _ = shared.SetMultithreadProtected(true);
+            }
             let dxgi: IDXGIDevice = device.cast().map_err(error)?;
             let interop = CreateDirect3D11DeviceFromDXGIDevice(&dxgi)
                 .map_err(error)?
@@ -390,7 +395,9 @@ fn stream(
             ..Default::default()
         };
         let colors = writer.capture.colors;
-        let cpu = writer.capture.cpu || writer.capture.requested_until.load(Acquire) >= capture;
+        let cpu = writer.capture.cpu
+            || writer.capture.requested_until.load(Acquire) >= capture
+            || (!writer.capture.observer && writer.capture.port.recordings.pixels());
         writer.publish(meta, |out, info| {
             if !device.copy(&frame.0, out, info, cpu)? || !valid(hwnd, pid) || !visible(hwnd) {
                 return Ok(false);
@@ -415,7 +422,7 @@ pub(super) fn run(writer: &mut Writer<'_>, hwnd: isize, pid: u32) -> Result<(), 
         if !writer.capture.running() || !valid(hwnd, pid) {
             return Ok(());
         }
-        let mut device = Device::new(writer.capture.gpu)?;
+        let mut device = Device::new(writer.capture.gpu, writer.capture.observer)?;
         match stream(writer, hwnd, pid, &mut device) {
             Err(_) if attempt < 2 && unsafe { device.device.GetDeviceRemovedReason() }.is_err() => {
                 writer.reset();

@@ -15,6 +15,11 @@ internal static partial class GStreamerNative
         WindowsMediaRuntime.FindBin(Path.Combine(AppContext.BaseDirectory, "RemotePlay", "GStreamer"))
             ?? throw new InvalidOperationException(MissingRuntime));
 
+    internal static string RecordingBin
+    {
+        get { Initialize(); return WindowsBin.Value; }
+    }
+
     internal static void CheckInstallation()
     {
         if (OperatingSystem.IsWindows()) _ = WindowsBin.Value;

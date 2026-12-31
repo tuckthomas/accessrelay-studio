@@ -29,11 +29,25 @@ pub(crate) struct Capture {
     pub colors: Option<Colors>,
     pub gpu: bool,
     pub cpu: bool,
+    pub observer: bool,
     pub requested_until: AtomicI64,
 }
 impl Capture {
     pub fn new(port: Arc<Port>, colors: Option<Colors>, gpu: bool, cpu: bool) -> Option<Arc<Self>> {
+        Self::create(port, colors, gpu, cpu, false)
+    }
+    pub fn observer(port: Arc<Port>) -> Option<Arc<Self>> {
+        Self::create(port, None, true, false, true)
+    }
+    fn create(
+        port: Arc<Port>,
+        colors: Option<Colors>,
+        gpu: bool,
+        cpu: bool,
+        observer: bool,
+    ) -> Option<Arc<Self>> {
         Some(Arc::new(Self {
+            observer,
             frames: Latest::new()?,
             port,
             dropped: AtomicU64::new(0),
@@ -59,7 +73,7 @@ impl Capture {
                         Target::Window { hwnd, pid } => super::window::run(&mut writer, hwnd, pid),
                     }
                 }));
-                if cap.running() && !matches!(result, Ok(Ok(()))) {
+                if !cap.observer && cap.running() && !matches!(result, Ok(Ok(()))) {
                     cap.port.emit(
                         qpc_now(),
                         crate::control::bus::FAILURE,
@@ -78,6 +92,9 @@ impl Capture {
     pub fn invalidate(&self) {
         self.changed.store(0, Release);
         self.source.store(0, Release);
+        if self.observer {
+            return;
+        }
         self.port.fresh_until.store(-1, Release);
         self.port.revoke();
     }

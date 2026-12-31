@@ -19,6 +19,11 @@ internal abstract class DiagnosticRecording : IDisposable
     internal const long MaximumBytes = 4L * 1024 * 1024 * 1024;
     internal const long MinimumFreeDiskBytes = 512L * 1024 * 1024;
     internal const int MaximumFrames = 36000;
+    internal const long ExperimentalImageLimit = 1L << 30;
+    protected static bool Experimental => AppContext.TryGetSwitch("AccessRelayStudio.Experimental", out bool active) && active;
+    protected static long DiskReserve => Experimental ? GameRecorder.ReservedDiskBytes : MinimumFreeDiskBytes;
+    private protected static long? ImageBudget(long? limit) =>
+        Experimental ? Math.Min(limit ?? ExperimentalImageLimit, ExperimentalImageLimit) : limit;
     protected static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
     { WriteIndented = true, NumberHandling = JsonNumberHandling.AllowNamedFloatingPointLiterals };
     internal sealed record FrameEntry(long Sequence, long CaptureTicks, long? CompositorTicks, long SourceGeneration,
@@ -64,7 +69,8 @@ internal abstract class DiagnosticRecording : IDisposable
         parent = Path.GetFullPath(parent);
         Directory.CreateDirectory(parent);
         DriveRoot = Path.GetPathRoot(parent)!;
-        if (new DriveInfo(DriveRoot).AvailableFreeSpace < (byteLimit ?? MinimumFreeDiskBytes) + 64L * 1024 * 1024)
+        long required = Experimental ? DiskReserve : byteLimit ?? MinimumFreeDiskBytes;
+        if (new DriveInfo(DriveRoot).AvailableFreeSpace < required + 64L * 1024 * 1024)
             throw new IOException("Diagnostic recording needs more free disk space in its destination.");
         DirectoryPath = Path.Combine(parent, "diagnostic-" + DateTime.UtcNow.ToString("yyyyMMdd-HHmmss") + "-" + Guid.NewGuid().ToString("N")[..8]);
         Directory.CreateDirectory(DirectoryPath);
@@ -102,7 +108,7 @@ internal sealed class VisionDiagnosticRecorder : DiagnosticRecording
     private readonly Func<string, Stream> _createStream;
     private readonly long? _byteLimit;
     private long _stored, _dropped, _bytes;
-    private bool _stopped, _finalized, _failed;
+    private bool _stopped, _finalized, _failed, _atLimit;
     private string? _stopReason;
     private string _message;
     internal override bool AcceptingFrames => !Volatile.Read(ref _stopped);
@@ -116,12 +122,14 @@ internal sealed class VisionDiagnosticRecorder : DiagnosticRecording
         TimeSpan? duration = null, long? byteLimit = null) : base(parent, context, duration, byteLimit)
     {
         _duration = duration;
-        _byteLimit = byteLimit;
+        _byteLimit = ImageBudget(byteLimit);
         _createStream = createStream ?? (path => new FileStream(path, FileMode.CreateNew, FileAccess.Write,
             FileShare.Read, 65536, FileOptions.SequentialScan));
         _message = duration is null
             ? "Recording diagnostics. Stop recording when finished."
             : $"Recording diagnostics for up to {duration.Value.TotalSeconds:0.#} seconds.";
+        if (Experimental)
+            _message += $" Image budget {_byteLimit / (1024 * 1024)} MiB. Keeps 5 GiB free.";
         WriteManifest();
         _writer = Task.Run(WriteFrames);
         if (duration is { } limit)
@@ -133,7 +141,7 @@ internal sealed class VisionDiagnosticRecorder : DiagnosticRecording
         lock (_gate)
         {
             if (_stopped) return;
-            if (_duration is not null && _frames.Count >= MaximumFrames) { Stop("The diagnostic frame limit was reached."); return; }
+            if ((_duration is not null || Experimental) && _frames.Count >= MaximumFrames) { Stop("The diagnostic frame limit was reached."); return; }
             _frames.Add(entry);
             if (!_slots.Wait(0)) { entry.ImageStatus = "writerQueueFull"; _dropped++; return; }
             byte[]? pixels = null;
@@ -179,7 +187,14 @@ internal sealed class VisionDiagnosticRecorder : DiagnosticRecording
                 {
                     var entry = pending.Entry;
                     if (_failed) { entry.ImageStatus = "writerFailed"; lock (_gate) _dropped++; continue; }
-                    if (_byteLimit is { } limitBefore && _bytes >= limitBefore) { entry.ImageStatus = "sizeLimit"; lock (_gate) _dropped++; continue; }
+                    if (_atLimit || _byteLimit is { } limitBefore && _bytes >= limitBefore) { entry.ImageStatus = "sizeLimit"; lock (_gate) _dropped++; continue; }
+                    if (Experimental && new DriveInfo(DriveRoot).AvailableFreeSpace <= DiskReserve + pending.Length + (64L << 20))
+                    {
+                        entry.ImageStatus = "diskReserve";
+                        lock (_gate) _dropped++;
+                        Stop("Recording stopped to keep 5 GiB free.");
+                        continue;
+                    }
                     long began = Stopwatch.GetTimestamp();
                     entry.QueueMs = Stopwatch.GetElapsedTime(pending.QueuedAt, began).TotalMilliseconds;
                     string name = $"frame-{entry.Sequence:D8}.bgra.gz";
@@ -188,6 +203,15 @@ internal sealed class VisionDiagnosticRecorder : DiagnosticRecording
                         using (var gzip = new GZipStream(file, CompressionLevel.Fastest, leaveOpen: true))
                             gzip.Write(pending.Pixels, 0, pending.Length);
                         entry.CompressedBytes = file.Position;
+                    }
+                    if (Experimental && _byteLimit is { } budget && entry.CompressedBytes > budget - _bytes)
+                    {
+                        File.Delete(Path.Combine(DirectoryPath, name));
+                        entry.CompressedBytes = 0;
+                        entry.ImageStatus = "sizeLimit";
+                        lock (_gate) { _dropped++; _atLimit = true; }
+                        Stop("The diagnostic image budget was reached.");
+                        continue;
                     }
                     entry.File = name; entry.ImageStatus = "saved";
                     entry.WriteMs = Stopwatch.GetElapsedTime(began).TotalMilliseconds;
@@ -216,6 +240,7 @@ internal sealed class VisionDiagnosticRecorder : DiagnosticRecording
                 {
                     if (!_failed) _message = _stored == 0 ? "No frames were recorded. Start another diagnostic recording while the preview is running."
                         : $"Diagnostic recording saved: {_stored} images, {_dropped} images skipped. Detection details retained for all {_frames.Count} observed frames.";
+                    if (Experimental && !_failed && _stopReason is not null) _message = _stopReason + " " + _message;
                     _finalized = true;
                     WriteManifest();
                 }
@@ -231,7 +256,7 @@ internal sealed class VisionDiagnosticRecorder : DiagnosticRecording
             version = 1, createdAtUtc = CreatedAt, stopwatchFrequency = Stopwatch.Frequency, startedTicks = Started,
             finalized = _finalized, failed = _failed, message = _message, stopReason = _stopReason, context = Context,
             scope = "Diagnostic observations, not training labels. Exact native-resolution BGRA8 images are individually gzip-compressed; row layout is given per frame. Controller states are sampled with each processed frame, not a complete output-delivery trace. Capture timestamps are local PC receipt, not Xbox render time. Recording adds copying/compression/disk work; skipped images and copy/queue/write times are explicit.",
-            limits = new { durationSeconds = _duration?.TotalSeconds, compressedBytes = _byteLimit, sizeLimitMayExceedByOneImage = true, pendingImages = 3, maximumFrames = _duration is null && _byteLimit is null ? (int?)null : MaximumFrames },
+            limits = new { durationSeconds = _duration?.TotalSeconds, compressedBytes = _byteLimit, sizeLimitMayExceedByOneImage = !Experimental, pendingImages = 3, maximumFrames = _duration is null && _byteLimit is null ? (int?)null : MaximumFrames },
             observedFrames = _frames.Count, storedFrames = _stored, droppedFrames = _dropped, compressedBytes = _bytes, frames = _frames
         }, Json));
         File.Move(temporary, path, true);

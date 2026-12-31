@@ -11,6 +11,7 @@ mod engine;
 mod journal;
 pub mod live_v3;
 mod platform;
+mod recording;
 pub mod vision;
 mod video;
 pub mod d3d12;

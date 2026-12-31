@@ -171,6 +171,7 @@ internal sealed partial class RustEngineSession
             if (!_visionActive) return;
             ulong id = Id;
             await EndCaptureAsync(id).ConfigureAwait(false);
+            await FinishRecordingsAsync(all: false).ConfigureAwait(false);
             _visionActive = false;
         }
         finally { _visionTransaction.Release(); }
