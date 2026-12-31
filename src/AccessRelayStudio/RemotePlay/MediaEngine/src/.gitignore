@@ -1,0 +1,4 @@
+# Cargo standalone speech worker. Keep generated .NET bin output ignored.
+!/bin/
+/bin/*
+!/bin/accessrelay_speech_host.rs

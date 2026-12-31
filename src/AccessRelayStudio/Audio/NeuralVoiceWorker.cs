@@ -19,7 +19,7 @@ internal sealed record VoiceModelOption(string Name, string Description, string?
 
     /// <summary>Models that people add from Marketplace.</summary>
     internal static InstalledAudioModels Downloads { get; } = new(Path.Combine(AppContext.BaseDirectory, "NeuralVoice"));
-    private const string DownloadHost = "AccessRelay.VoiceHost.exe";
+    private static string DownloadHost => RemotePlay.RustEngineSpeech.Enabled ? "accessrelay_speech_host.exe" : "AccessRelay.VoiceHost.exe";
 
     private static readonly VoiceModelOption[] Catalog =
     [

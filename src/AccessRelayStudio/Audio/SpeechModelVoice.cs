@@ -6,12 +6,12 @@ using NAudio.Wave.SampleProviders;
 
 namespace AccessRelayStudio.Audio;
 
-/// <summary>Speaks typed text with one downloaded model. AccessRelay.VoiceHost.exe holds the model, so it stays loaded between messages.</summary>
+/// <summary>Speaks typed text with one downloaded model. The local speaker worker can retain the model between messages.</summary>
 internal sealed class SpeechModelVoice : IDisposable
 {
     internal const int MaxText = 1000;
     private const int MaxSeconds = 300, MaxError = 16 * 1024;
-    private const string Host = "AccessRelay.VoiceHost.exe";
+    private static string Host => RemotePlay.RustEngineSpeech.Enabled ? "accessrelay_speech_host.exe" : "AccessRelay.VoiceHost.exe";
     private readonly Process _process;
     private readonly BinaryWriter _input;
     private readonly BinaryReader _output;

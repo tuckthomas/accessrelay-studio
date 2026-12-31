@@ -15,7 +15,10 @@ internal sealed class NeuralNarrationVoice : INarrationVoice
     private readonly Stream _input, _output;
 
     internal static bool IsInstalled(string directory) =>
-        File.Exists(Path.Combine(directory, Host)) && File.Exists(Path.Combine(directory, "English", "model.fp32.onnx"))
+        (RemotePlay.RustEngineSpeech.Enabled
+            ? File.Exists(RemotePlay.RustEngineSpeech.Host) && File.Exists(Path.Combine(directory, "sherpa-onnx-c-api.dll"))
+                && File.Exists(Path.Combine(directory, "onnxruntime.dll"))
+            : File.Exists(Path.Combine(directory, Host))) && File.Exists(Path.Combine(directory, "English", "model.fp32.onnx"))
         && File.Exists(Path.Combine(directory, "English", "lexicon-en-us.txt"));
 
     internal static bool HasProfiles(string directory) =>

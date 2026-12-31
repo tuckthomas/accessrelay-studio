@@ -29,7 +29,7 @@ internal sealed partial class DesktopVoiceService
             {
                 profiles = _board.Profiles, activeProfileId = _board.Active,
                 sounds = _board.Sounds.Select(s => new { s.Id, s.Name, s.DurationMs, s.Binding, s.ProfileId, builtIn = s.Id == Soundboard.Duck }),
-                bindings = Soundboard.Bindings.Keys, destination = _boardRoute, enabled = _boardTimer?.IsRunning == true,
+                bindings = Soundboard.Bindings.Keys, destination = _boardRoute, enabled = BoardEnabled,
                 clip = _boardWave is null ? null : new { name = _boardDownloadTitle ?? Path.GetFileNameWithoutExtension(_boardSource),
                     durationMs = (int)_boardWave.Duration.TotalMilliseconds, waveform = _boardWave.Bins }
             };
@@ -66,15 +66,15 @@ internal sealed partial class DesktopVoiceService
                 EnableBoard(enabled);
                 break;
             case "soundRoute":
-                StopBoard(); _boardRoute = SpeechDestination(args); break;
+                StopBoard(); _boardRoute = SpeechDestination(args); ConfigureEngineBoard(BoardEnabled); break;
             case "soundBind":
                 string binding = args.Text("binding");
                 _board.Bind(args.Id(), binding);
-                EnableBoard(binding != "" || _boardTimer?.IsRunning == true);
+                EnableBoard(binding != "" || BoardEnabled);
                 break;
             case "soundRemove":
                 StopBoard(); _board.Remove(args.Id());
-                if (_boardTimer?.IsRunning == true) EnableBoard(true);
+                if (_engineBoard is not null || BoardEnabled) EnableBoard(BoardEnabled);
                 break;
             case "soundPlay": PlayBoard(_board.Find(args.Id())); break;
             case "soundFetch":
@@ -98,6 +98,7 @@ internal sealed partial class DesktopVoiceService
                         VoiceSignal.SampleRate, token, soundboard: true), token));
                 if (action == "soundPreview") { PlayBoard(null, samples); break; }
                 _board.Add(ValidName(args.Text("name")), samples, _board.Active);
+                ConfigureEngineBoard(BoardEnabled);
                 goto case "soundClear";
             case "soundClear":
                 StopBoard(); ClearBoardClip(); break;
@@ -115,6 +116,7 @@ internal sealed partial class DesktopVoiceService
         _boardSource = path;
         _boardDownloadTitle = downloadTitle;
         _boardWave = wave;
+        SyncEngineBoard();
     }
 
     private void ClearBoardClip()
@@ -122,6 +124,7 @@ internal sealed partial class DesktopVoiceService
         if (_boardDownloadTitle != null) _sourceFiles.Discard(_boardSource);
         _boardDownloadTitle = _boardSource = null;
         _boardWave = null;
+        SyncEngineBoard();
     }
 
     internal void PlayScriptSound(Guid id)
@@ -143,6 +146,7 @@ internal sealed partial class DesktopVoiceService
 
     private void StopBoard()
     {
+        _engineBoard?.Stop();
         _scriptSounds = null;
         _boardStop?.Cancel();
         _boardPlaying = null;
@@ -153,6 +157,13 @@ internal sealed partial class DesktopVoiceService
         string destination = preview is null ? _boardRoute : "headphones";
         if (SpeechActive) throw new InvalidOperationException("Stop text to speech before playing a sound.");
         RequireSpeechRoute(destination);
+        if (_engineBoard is not null)
+        {
+            SyncEngineBoard();
+            _engineBoard.Play(sound?.Id ?? Guid.Empty, preview, scripted);
+            _boardError = "";
+            return;
+        }
         var audio = preview ?? _board.Read(sound!);
         StopBoard();
         var stop = _boardStop = new CancellationTokenSource();
@@ -206,6 +217,11 @@ internal sealed partial class DesktopVoiceService
 
     private void EnableBoard(bool enabled)
     {
+        if (_engineBoard is not null)
+        {
+            ConfigureEngineBoard(enabled);
+            return;
+        }
         _boardTimer?.Stop();
         _board.Reset();
         if (!enabled || !_board.Sounds.Any(s => s.Binding != "")) return;

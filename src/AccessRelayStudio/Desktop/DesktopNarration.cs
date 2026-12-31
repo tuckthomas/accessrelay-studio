@@ -1,5 +1,6 @@
 using System.Text.Json;
 using AccessRelayStudio.Audio;
+using AccessRelayStudio.RemotePlay;
 
 namespace AccessRelayStudio.Desktop;
 
@@ -11,6 +12,7 @@ internal sealed class DesktopNarration : IAsyncDisposable
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AccessRelayStudio", "Preferences"));
     private readonly string _pack = Path.Combine(AppContext.BaseDirectory, "Narration");
     private NarrationSession? _session;
+    private RustEngineSpeech.Narrator? _native;
     private NarrationVoices? _voices;
     private NarrationSettings _settings;
     private Task _retiring = Task.CompletedTask;
@@ -24,8 +26,8 @@ internal sealed class DesktopNarration : IAsyncDisposable
     private NarrationVoices Voices => _voices ??= new(
         new VoiceProfiles(DesktopEnvironment.DataDirectory("VoiceProfiles")), _pack);
 
-    internal object Snapshot() => new { settings = _settings, status = _session?.Status };
-    internal NarrationStatus? Status => _session?.Status;
+    internal object Snapshot() => new { settings = _settings, status = Status };
+    internal NarrationStatus? Status => _native?.Status ?? _session?.Status;
 
     private void Apply(NarrationSettings settings, bool resume = false)
     {
@@ -34,6 +36,14 @@ internal sealed class DesktopNarration : IAsyncDisposable
         {
             if (_session != null) _retiring = Task.WhenAll(_retiring, _session.DisposeAsync().AsTask());
             _session = null;
+            if (_native != null) _retiring = Task.WhenAll(_retiring, _native.DisposeAsync().AsTask());
+            _native = null;
+            return;
+        }
+        if (RustEngineSpeech.Enabled)
+        {
+            _native ??= new(new VoiceProfiles(DesktopEnvironment.DataDirectory("VoiceProfiles")).DirectoryPath);
+            _native.Configure(settings, resume);
             return;
         }
         if (_session == null)
@@ -49,9 +59,18 @@ internal sealed class DesktopNarration : IAsyncDisposable
         _session.Configure(settings, resume);
     }
 
-    internal void Announce(string message) => _session?.Say(NarrationCue.Status, message);
-    internal void Focus(string label) => _session?.Say(NarrationCue.Focus, label);
-    internal void Interrupt(bool pause = false) => _session?.Interrupt(pause);
+    private void Say(NarrationCue cue, string text)
+    {
+        if (_native is not null) _native.Say(cue, text);
+        else _session?.Say(cue, text);
+    }
+    internal void Announce(string message) => Say(NarrationCue.Status, message);
+    internal void Focus(string label) => Say(NarrationCue.Focus, label);
+    internal void Interrupt(bool pause = false)
+    {
+        _native?.Interrupt(pause);
+        _session?.Interrupt(pause);
+    }
     internal void ProfileRemoved(Guid id)
     {
         if (_settings.ProfileId != id) return;
@@ -82,7 +101,7 @@ internal sealed class DesktopNarration : IAsyncDisposable
                 Apply(settings);
                 return Snapshot();
             case "preview":
-                if (presenting) _session?.Say(NarrationCue.Preview, "Welcome to Access Relay Studio. This is your narration voice.");
+                if (presenting) Say(NarrationCue.Preview, "Welcome to Access Relay Studio. This is your narration voice.");
                 return null;
             case "pause":
                 Interrupt(pause: true);
@@ -94,10 +113,10 @@ internal sealed class DesktopNarration : IAsyncDisposable
                 Interrupt();
                 return null;
             case "speak":
-                if (!presenting || _session == null) return null;
+                if (!presenting || (_session == null && _native == null)) return null;
                 var message = args.Text("text");
                 if (message.Length > 240) return null;
-                if (args.Text("kind") == "focus") _session.Say(NarrationCue.Focus, message);
+                if (args.Text("kind") == "focus") Focus(message);
                 else if (args.Text("kind") == "status") Announce(message);
                 return null;
             default: throw new InvalidDataException("Unknown narration command.");
@@ -106,6 +125,7 @@ internal sealed class DesktopNarration : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
+        if (_native != null) await _native.DisposeAsync();
         if (_session != null) await _session.DisposeAsync();
         await _retiring;
     }

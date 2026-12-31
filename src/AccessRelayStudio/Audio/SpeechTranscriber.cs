@@ -4,10 +4,10 @@ using AccessRelayStudio.Core;
 
 namespace AccessRelayStudio.Audio;
 
-/// <summary>Writes down the words in a saved voice's clip with a downloaded speech to text model. AccessRelay.VoiceHost.exe runs it and then closes.</summary>
+/// <summary>Writes down the words in a saved voice's clip with a downloaded speech to text model. The selected build's local speech worker transcribes the clip and exits.</summary>
 internal static class SpeechTranscriber
 {
-    private const string Host = "AccessRelay.VoiceHost.exe";
+    private static string Host => RemotePlay.RustEngineSpeech.Enabled ? "accessrelay_speech_host.exe" : "AccessRelay.VoiceHost.exe";
 
     /// <summary>The model to use. The largest installed one hears best.</summary>
     internal static InstalledAudioModel? Installed() =>
@@ -28,6 +28,7 @@ internal static class SpeechTranscriber
         start.UseShellExecute = false;
         start.CreateNoWindow = true;
         start.RedirectStandardOutput = start.RedirectStandardError = true;
+        start.RedirectStandardInput = RemotePlay.RustEngineSpeech.Enabled;
         start.StandardOutputEncoding = start.StandardErrorEncoding = Encoding.UTF8;
         using var process = Process.Start(start) ?? throw new InvalidOperationException("Windows could not start the voice host.");
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation);

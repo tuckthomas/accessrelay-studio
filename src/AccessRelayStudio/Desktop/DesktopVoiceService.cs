@@ -38,13 +38,16 @@ internal sealed partial class DesktopVoiceService : IDesktopModule
     private VoiceCommandSettings _commandSettings = new();
     private Guid _commandProfile;
     private VoiceCommandSession? _commandSession;
+    private RustEngineSpeech.Listener? _nativeCommands;
+    private CancellationTokenSource? _commandStartup;
+    private VoiceRecognitionStatus? CommandRecognition => _nativeCommands?.Read().Recognition ?? _commandSession?.Status;
     private CancellationTokenSource? _commandLearning;
     private long _commandGeneration;
     private Task _commandRetiring = Task.CompletedTask;
     private bool _commandStarting;
     private string? _commandLoadError;
     internal bool AssistantVoiceActive => _session.Status.IsRunning || _operation is not null;
-    internal bool AssistantCommandsActive => _commandSession?.Status.Running == true || _commandLearning is not null || _commandStarting;
+    internal bool AssistantCommandsActive => CommandRecognition?.Running == true || _commandLearning is not null || _commandStarting;
 
     private void RefreshCommandProfile()
     {
@@ -57,7 +60,9 @@ internal sealed partial class DesktopVoiceService : IDesktopModule
     }
     private void StopCommands()
     {
-        _runtime()?.StopVoiceCommands(); _commandLearning?.Cancel();
+        _runtime()?.StopVoiceCommands(); _commandLearning?.Cancel(); _commandStartup?.Cancel();
+        var native = Interlocked.Exchange(ref _nativeCommands, null);
+        if (native is not null) { native.Dispose(); _commandRetiring = native.Retirement; }
         var previous = Interlocked.Exchange(ref _commandSession, null);
         if (previous is not null) { previous.Dispose(); _commandRetiring = previous.Completion; }
     }
@@ -85,7 +90,7 @@ internal sealed partial class DesktopVoiceService : IDesktopModule
         _runtime = runtime;
         _owner = owner;
         _activeAiProvider = activeAiProvider ?? (() => null);
-        try { if (_board.ResumeShortcuts) EnableBoard(true); }
+        try { if (_engineBoard is not null || _board.ResumeShortcuts) EnableBoard(_board.ResumeShortcuts); }
         catch (Exception error) { _boardError = error.Message; }
     }
 
@@ -147,12 +152,13 @@ internal sealed partial class DesktopVoiceService : IDesktopModule
     {
         var status = _session.Status;
         var xbox = _xbox.State;
-        if (_commandLearning is null && _commandSession is { Status.Running: false } && _runtime() is { } runtime
-            && runtime.VoiceCommandStatus is { Enabled: true } output && output.Generation == _commandGeneration)
-            runtime.StopVoiceCommands();
+        var command = _nativeCommands?.Read();
+        var recognition = command?.Recognition ?? _commandSession?.Status;
+        if (_commandLearning is null && recognition is { Running: false })
+            _runtime()?.StopVoiceCommands(_commandGeneration);
         return new
         {
-            commands = new { recognition = _commandSession?.Status, output = _runtime()?.VoiceCommandStatus, error = _commandLoadError },
+            commands = new { recognition, output = command?.Output ?? _runtime()?.VoiceCommandStatus, error = _commandLoadError },
             status.IsRunning, isStarting = _operationName is "start" or "switch",
             busy = _operation is not null, operation = _operationName,
             message = status.Error ?? (status.IsPlayingRecording && _operation is null ? "Playing your recording." : _operation is not null || !status.IsRunning ? _message
@@ -165,7 +171,7 @@ internal sealed partial class DesktopVoiceService : IDesktopModule
             clipPositionMs = (_clipPreview?.Position.TotalMilliseconds ?? 0) + _previewOffsetMs,
             clipError = _clipPreview?.ErrorMessage,
             training = TrainingStatus(), speech = SpeechStatus(),
-            soundboard = new { playing = _boardPlaying, error = _boardError },
+            soundboard = BoardStatus(),
             playingSpeaker = _datasetPreview?.IsPlaying == true ? _playingSpeaker : null,
             datasetPiece = _datasetPreview?.IsPlaying == true ? _datasetPiece : null, datasetError = _datasetPreview?.ErrorMessage
         };
@@ -193,6 +199,7 @@ internal sealed partial class DesktopVoiceService : IDesktopModule
                     if (destination == "headphones" && !_devices.Outputs.Any(item => item.Id == output))
                         throw new InvalidDataException("Choose your headphones or speakers.");
                     _microphoneId = microphone; _outputId = output; _destination = destination;
+                    ConfigureEngineBoard(BoardEnabled);
                     _message = "Voice route saved. Nothing is recording or transmitting until you start it.";
                     return null;
                 case "modelSelect":
@@ -234,10 +241,22 @@ internal sealed partial class DesktopVoiceService : IDesktopModule
                     var runtime = _runtime() ?? throw new InvalidOperationException("Controller runtime is unavailable.");
                     if (_commandSettings.Bindings.Length == 0 || _commandSettings.Bindings.Any(binding => binding.Phrase.Length == 0 && binding.Templates.Length == 0))
                         throw new InvalidOperationException("Each command needs a phrase or at least one recorded personal sound.");
-                    long generation = runtime.ActivateVoiceCommands(_commandSettings); _commandGeneration = generation;
                     _commandStarting = true;
+                    using var startup = new CancellationTokenSource();
+                    _commandStartup = startup;
                     try
                     {
+                        var owner = RustEngineSpeech.Enabled ? await runtime.RequireNativeEngineAsync(startup.Token) : null;
+                        startup.Token.ThrowIfCancellationRequested();
+                        long generation = runtime.ActivateVoiceCommands(_commandSettings); _commandGeneration = generation;
+                        if (owner is not null)
+                        {
+                            var listener = new RustEngineSpeech.Listener(owner, args.Text("microphoneId"), _commandSettings, generation, false);
+                            runtime.StartNativeVoiceCommands(owner, listener, generation);
+                            _nativeCommands = listener;
+                            await listener.WaitAsync(false, startup.Token);
+                            return null;
+                        }
                         var session = new VoiceCommandSession(args.Text("microphoneId"), _commandSettings,
                             () => runtime.VoiceCommandStatus is { Enabled: true } output && output.Generation == generation,
                             observation => runtime.EnqueueVoiceCommand(generation, observation), onStopped: () => runtime.StopVoiceCommands(generation));
@@ -245,7 +264,7 @@ internal sealed partial class DesktopVoiceService : IDesktopModule
                         await session.Ready.WaitAsync(TimeSpan.FromSeconds(10));
                     }
                     catch { StopCommands(); throw; }
-                    finally { _commandStarting = false; }
+                    finally { _commandStartup = null; _commandStarting = false; }
                     return null;
                 }
                 case "commandsStop": StopCommands(); return null;
@@ -259,10 +278,22 @@ internal sealed partial class DesktopVoiceService : IDesktopModule
                     using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(10)); _commandLearning = cancellation;
                     try
                     {
-                        using var session = new VoiceCommandSession(args.Text("microphoneId"), _commandSettings,
-                            () => _runtime()?.ActiveProfileId == recordingProfile && !cancellation.IsCancellationRequested, null, learning: true);
-                        _commandSession = session;
-                        var template = await session.Learned.WaitAsync(cancellation.Token);
+                        AcousticTemplate template;
+                        if (RustEngineSpeech.Enabled)
+                        {
+                            var listener = new RustEngineSpeech.Listener(null, args.Text("microphoneId"), _commandSettings, 0, true);
+                            _nativeCommands = listener;
+                            listener.Start();
+                            template = await listener.WaitAsync(true, cancellation.Token, () => _runtime()?.ActiveProfileId == recordingProfile)
+                                ?? throw new InvalidDataException("No personal sound was recorded.");
+                        }
+                        else
+                        {
+                            using var session = new VoiceCommandSession(args.Text("microphoneId"), _commandSettings,
+                                () => _runtime()?.ActiveProfileId == recordingProfile && !cancellation.IsCancellationRequested, null, learning: true);
+                            _commandSession = session;
+                            template = await session.Learned.WaitAsync(cancellation.Token);
+                        }
                         cancellation.Token.ThrowIfCancellationRequested();
                         if (_runtime()?.ActiveProfileId != recordingProfile) throw new InvalidOperationException("Controller setup changed during recording; template discarded.");
                         var settings = _commandSettings with { Bindings = [.. _commandSettings.Bindings.Select(binding => binding.Id == id
@@ -270,7 +301,12 @@ internal sealed partial class DesktopVoiceService : IDesktopModule
                         _commandStore.Save(recordingProfile, settings); _commandSettings = settings;
                         return new { message = "Personal sound saved locally. Test with background speech before enabling gameplay." };
                     }
-                    finally { _commandLearning = null; _commandSession = null; }
+                    finally
+                    {
+                        _commandLearning = null; _commandSession = null;
+                        var listener = Interlocked.Exchange(ref _nativeCommands, null);
+                        if (listener is not null) { listener.Dispose(); _commandRetiring = listener.Retirement; }
+                    }
                 }
                 case "stop":
                     StopCommands(); StopSpeech(); EnableBoard(false); StopBoard();
@@ -405,7 +441,8 @@ internal sealed partial class DesktopVoiceService : IDesktopModule
     {
         _devices = VoiceSession.Discover(); _models = InstalledModels();
         _microphoneId = Pick(_devices.Microphones, _microphoneId)?.Id;
-        _outputId = Pick(_devices.Outputs, _outputId)?.Id;
+        var output = Pick(_devices.Outputs, _outputId)?.Id;
+        if (_outputId != output) { _outputId = output; ConfigureEngineBoard(BoardEnabled); }
         ReloadProfiles();
     }
 
@@ -533,6 +570,7 @@ internal sealed partial class DesktopVoiceService : IDesktopModule
         _operation = operation; _operationName = name; _message = message;
         try
         {
+            SyncEngineBoard();
             T result = await action(operation.Token);
             if ((operation.IsCancellationRequested || _disposed) && result is IDisposable disposable)
             {
@@ -546,7 +584,7 @@ internal sealed partial class DesktopVoiceService : IDesktopModule
         }
         finally
         {
-            if (ReferenceEquals(_operation, operation)) { _operation = null; _operationName = null; }
+            if (ReferenceEquals(_operation, operation)) { _operation = null; _operationName = null; SyncEngineBoard(); }
         }
     }
 
@@ -576,7 +614,7 @@ internal sealed partial class DesktopVoiceService : IDesktopModule
         ObjectDisposedException.ThrowIf(_disposed, this);
         if (_operation is not null) throw new InvalidOperationException("Finish or cancel the current voice operation first.");
     }
-    internal bool BusyForUpdates => _operation is not null || _session.Status.IsRunning || _boardStop is not null;
+    internal bool BusyForUpdates => _operation is not null || _session.Status.IsRunning || _boardStop is not null || _engineBoard?.Status()?.Busy == true;
     private void RequireStopped()
     {
         RequireIdle();
@@ -673,9 +711,11 @@ internal sealed partial class DesktopVoiceService : IDesktopModule
         if (_disposed) return;
         _disposed = true;
         EnableBoard(false); StopBoard();
+        _engineBoard?.Dispose();
         _trainingStop?.Cancel();
         _speechIdleStop?.Cancel();
         StopSpeech();
+        _engineSpeaker?.Dispose();
         if (!SpeechActive) UnloadSpeech();
         StopCommands();
         try { _operation?.Cancel(); }

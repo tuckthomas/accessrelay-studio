@@ -1,6 +1,7 @@
 using System.Text.Json;
 using AccessRelayStudio.Audio;
 using AccessRelayStudio.Core;
+using AccessRelayStudio.RemotePlay;
 using Microsoft.Windows.Storage.Pickers;
 using NAudio.Wave;
 using NAudio.Wave.SampleProviders;
@@ -15,6 +16,7 @@ internal sealed partial class DesktopVoiceService
     private const string SpeechFile = "speech.json";
     private SpeechChoice? _speechChoice;
     private SpeechModelVoice? _speechVoice;
+    private readonly RustEngineSpeech.Speaker? _engineSpeaker = RustEngineSpeech.Enabled ? new() : null;
     private string? _speechKey;
     private CancellationTokenSource? _speechStop, _speechIdleStop;
     private Task _speechTask = Task.CompletedTask;
@@ -62,8 +64,13 @@ internal sealed partial class DesktopVoiceService
         };
     }
 
-    private object SpeechStatus() => new { stage = _speechStage, error = _speechError, hasAudio = _speechAudio is not null,
-        durationMs = ((_speechAudio?.Length ?? 0) * 1000L + VoiceSignal.SampleRate - 1) / VoiceSignal.SampleRate };
+    private object SpeechStatus()
+    {
+        var native = _engineSpeaker?.Status();
+        int count = native?.Samples ?? _speechAudio?.Length ?? 0;
+        return new { stage = native?.Stage ?? _speechStage, error = _speechError, hasAudio = count != 0,
+            durationMs = (count * 1000L + VoiceSignal.SampleRate - 1) / VoiceSignal.SampleRate };
+    }
 
     private async Task<object?> SpeechAsync(string action, JsonElement args)
     {
@@ -100,7 +107,7 @@ internal sealed partial class DesktopVoiceService
                         byte[] wav = await rp.Offload.SynthesizeSpeechWavAsync(
                             new(remoteModel.Id, text, remoteProfile?.ReferencePath, remoteTranscript), token).ConfigureAwait(false);
                         float[] audio = DecodeRemoteSpeechWav(wav);
-                        _speechAudio = audio;
+                        if (_engineSpeaker is null) _speechAudio = audio;
                         await PlaySpeechAsync(audio, destination, remoteOutput, token).ConfigureAwait(false);
                     });
                     return null;
@@ -127,6 +134,14 @@ internal sealed partial class DesktopVoiceService
                         transcript = await SpeechTranscriber.ReadAsync(SpeechTranscriber.HostCommand(writer, profile!.ReferencePath!), token).ConfigureAwait(false);
                         _profiles.SaveTranscript(profile.Id, transcript);
                     }
+                    if (_engineSpeaker is not null)
+                    {
+                        if (SpeechNeedsLiveVoiceOff(destination))
+                            throw new InvalidOperationException("Live voice started, so the message was not sent.");
+                        await _engineSpeaker.SayAsync(SpeechModelVoice.HostCommand(model, profile?.ReferencePath, transcript),
+                            text, destination, output, token).ConfigureAwait(false);
+                        return;
+                    }
                     string key = string.Join('\n', model.Id, profile?.Id, transcript);
                     if (_speechVoice is null || _speechVoice.Exited || _speechKey != key)
                     {
@@ -144,18 +159,27 @@ internal sealed partial class DesktopVoiceService
             }
             case "speechReplay":
             {
-                float[] audio = _speechAudio ?? throw new InvalidOperationException("Speak a message first.");
                 string destination = SpeechDestination(args);
                 RequireSpeechRoute(destination);
                 string? output = _outputId;
-                RunSpeech(token => PlaySpeechAsync(audio, destination, output, token));
+                if (_engineSpeaker is not null)
+                {
+                    if (_engineSpeaker.Status().Samples == 0) throw new InvalidOperationException("Speak a message first.");
+                    RunSpeech(token => _engineSpeaker.SendAsync(null, destination, output, token));
+                }
+                else
+                {
+                    float[] audio = _speechAudio ?? throw new InvalidOperationException("Speak a message first.");
+                    RunSpeech(token => PlaySpeechAsync(audio, destination, output, token));
+                }
                 return null;
             }
             case "speechStop": StopSpeech(); return null;
             case "speechSaveSound":
             {
                 if (SpeechActive) throw new InvalidOperationException("Wait for speech to finish or stop it first.");
-                float[] audio = _speechAudio ?? throw new InvalidOperationException("Speak a message first.");
+                float[] audio = _engineSpeaker is { } speaker ? await Task.Run(speaker.Snapshot) :
+                    _speechAudio ?? throw new InvalidOperationException("Speak a message first.");
                 if (audio.Length > 30 * VoiceSignal.SampleRate)
                 {
                     int start = args.Number("startMs"), end = args.Number("endMs");
@@ -164,11 +188,13 @@ internal sealed partial class DesktopVoiceService
                     audio = audio[(start * 48)..Math.Min(end * 48, audio.Length)];
                 }
                 _board.Add(ValidName(args.Text("name")), audio, BoardProfile(args));
+                ConfigureEngineBoard(BoardEnabled);
                 return new { message = "Speech saved to Soundboard." };
             }
             case "speechSave":
             {
-                float[] audio = _speechAudio ?? throw new InvalidOperationException("Speak a message first.");
+                float[] audio = _engineSpeaker is { } speaker ? await Task.Run(speaker.Snapshot) :
+                    _speechAudio ?? throw new InvalidOperationException("Speak a message first.");
                 var picker = new FileSavePicker(_owner) { SuggestedStartLocation = PickerLocationId.MusicLibrary, SuggestedFileName = "AccessRelay speech" };
                 picker.FileTypeChoices.Add("WAV audio", [".wav"]);
                 if (await picker.PickSaveFileAsync() is not { } file) return null;
@@ -265,6 +291,7 @@ internal sealed partial class DesktopVoiceService
     {
         _speechStage = "speaking";
         if (SpeechNeedsLiveVoiceOff(destination)) throw new InvalidOperationException("Live voice started, so the message was not sent.");
+        if (_engineSpeaker is not null) { await _engineSpeaker.SendAsync(audio, destination, output, token).ConfigureAwait(false); return; }
         await (destination switch
         {
             "xbox" => SpeechPlayback.SendToXboxAsync(audio, _xbox, token),
@@ -279,6 +306,7 @@ internal sealed partial class DesktopVoiceService
         if (SpeechActive) throw new InvalidOperationException("Wait for the current message to finish, or stop it.");
         using var stop = new CancellationTokenSource();
         _speechStop = stop; _speechError = null; _speechStage = "loading";
+        SyncEngineBoard();
         _speechIdleStop?.Cancel();
         try
         {
@@ -288,8 +316,9 @@ internal sealed partial class DesktopVoiceService
         }
         catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
         catch (Exception error) { _speechError = error.Message; }
-        finally { _speechStop = null; _speechStage = "idle"; }
+        finally { _speechStop = null; _speechStage = "idle"; SyncEngineBoard(); }
         if (_disposed) { UnloadSpeech(); return; }
+        if (_engineSpeaker is not null) return; // Native idle eviction owns the model cache.
         using var idle = new CancellationTokenSource();
         _speechIdleStop = idle;
         try { await Task.Delay(SpeechIdle, idle.Token); if (!SpeechActive) UnloadSpeech(); }
@@ -301,6 +330,7 @@ internal sealed partial class DesktopVoiceService
 
     private void UnloadSpeech()
     {
+        _engineSpeaker?.Unload();
         _speechKey = null;
         Interlocked.Exchange(ref _speechVoice, null)?.Dispose();
     }
