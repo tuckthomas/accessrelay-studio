@@ -74,7 +74,8 @@ static AssemblyShape Read(string path, string expectedName)
     var metadata = pe.GetMetadataReader();
     Require(metadata.GetString(metadata.GetAssemblyDefinition().Name) == expectedName, "Unexpected assembly identity: " + path);
     // Inspect every type, including linked sources outside the normal Studio namespaces.
-    // A host may reference these SDK interfaces but only a separately installed assembly implements them.
+    // The engine can forward SDK calls to installed native libraries. Game implementations
+    // still belong in separate packages, including when linked from another source tree.
     foreach (var typeHandle in metadata.TypeDefinitions)
     {
         var type = metadata.GetTypeDefinition(typeHandle);
@@ -94,6 +95,8 @@ static AssemblyShape Read(string path, string expectedName)
                 HandleKind.TypeReference => metadata.GetString(metadata.GetTypeReference((TypeReferenceHandle)contract).Name),
                 _ => null
             };
+            if (expectedName == "AccessRelayStudio.Engine" && contract.Kind == HandleKind.TypeDefinition &&
+                NativeAdapter(metadata, type, (TypeDefinitionHandle)contract, service)) continue;
             Require(service is not ("IGamePluginFactory" or "IVisionGamePlugin" or "IGameControllerPlugin"
                 or "IVisionFeedbackSession" or "IReplayPractice" or "IVisionCaptureProfile"
                 or "IVisionRegionTracker" or "IVisionLivePredictor" or "IVisionClassifiedPredictor"
@@ -110,6 +113,35 @@ static AssemblyShape Read(string path, string expectedName)
     Require(types.Length != 0, "Expected implementation types were not found: " + path);
     return new(references, types, typeReferences);
 }
+// Match the native adapters in check_game_ownership.py by their exact CLR identities
+// and contracts. In particular, "Profile" is private to NativeVisionPlugin.
+static bool NativeAdapter(MetadataReader metadata, TypeDefinition type, TypeDefinitionHandle contract, string? service)
+{
+    const string core = "AccessRelayStudio.Core";
+    if (!metadata.StringComparer.Equals(metadata.GetTypeDefinition(contract).Namespace, core) ||
+        (type.Attributes & TypeAttributes.Sealed) == 0) return false;
+
+    var name = metadata.GetString(type.Name);
+    var visibility = type.Attributes & TypeAttributes.VisibilityMask;
+    if (visibility == TypeAttributes.NestedPrivate && name == "Profile" && service == "IVisionCaptureProfile")
+    {
+        var owner = metadata.GetTypeDefinition(type.GetDeclaringType());
+        return metadata.StringComparer.Equals(owner.Namespace, core) &&
+            metadata.StringComparer.Equals(owner.Name, "NativeVisionPlugin") && !owner.IsNested;
+    }
+    if (visibility != TypeAttributes.NotPublic || !metadata.StringComparer.Equals(type.Namespace, core)) return false;
+    return name switch
+    {
+        "NativeVisionRuntime" => service == "IGamePluginFactory",
+        "NativeVisionPlugin" => service is "IVisionGamePlugin" or "IGameControllerPlugin",
+        "NativePredictor" => service is "IVisionLivePredictor" or "IVisionClassifiedPredictor"
+            or "IVisionPosePredictor" or "IVisionCaptureGapTiming",
+        "NativeFeedback" => service == "IVisionFeedbackSession",
+        "NativeTracker" => service == "IVisionRegionTracker",
+        _ => false
+    };
+}
+
 static void Require(bool condition, string message) { if (!condition) throw new InvalidDataException(message); }
 sealed record TypeShape(string Namespace, string Name);
 sealed record AssemblyShape(HashSet<string> References, TypeShape[] Types, TypeShape[] TypeReferences);
