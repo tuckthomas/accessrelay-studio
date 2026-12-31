@@ -39,6 +39,13 @@ internal sealed class StreamStages
     private long _lastDecode, _lastPresent, _audioPts = -1, _videoPts = -1;
     private int _collections = GC.CollectionCount(0);
     private TimeSpan _pause = GC.GetTotalPauseDuration();
+    internal void ResetSource()
+    {
+        Interlocked.Exchange(ref _lastDecode, 0);
+        Interlocked.Exchange(ref _lastPresent, 0);
+        Volatile.Write(ref _audioPts, -1);
+        Volatile.Write(ref _videoPts, -1);
+    }
     internal void Audio(long pts) => Volatile.Write(ref _audioPts, pts);
     internal void Video(long pts, long at)
     {

@@ -13,6 +13,7 @@ pub struct Packet {
 pub struct AccessUnit {
     pub timestamp: u32,
     pub first_packet: Instant,
+    pub marker_received: Instant,
     pub completed: Instant,
     pub annex_b: Vec<u8>,
     pub idr: bool,
@@ -138,6 +139,7 @@ impl Depay {
             Some(AccessUnit {
                 timestamp: p.timestamp,
                 first_packet: first,
+                marker_received: p.received,
                 completed: now,
                 annex_b: std::mem::take(&mut self.bytes),
                 idr: self.idr,

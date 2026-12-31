@@ -23,11 +23,12 @@ use crate::{
     abi::{
         AR_CHANNEL_CONTROL, AR_CHANNEL_INPUT, AR_CHANNEL_MESSAGE, AR_ERR_GPU, AR_ERR_INVALID_ARG,
         AR_ERR_QUEUE_FULL, AR_ERR_STATE, AR_ERR_TRANSPORT, ArMediaTelemetry, ArSessionCallbacks,
-        ArSessionConfig, export_frame,
+        ArSessionConfig,
     },
     audio::AudioEngine,
     d3d12::{self, D3D12Presenter, ExportedD3D12Frame},
-    decode::{DecodeTier, H264Decoder},
+    decode::DecodeTier,
+    video::{self, Pipeline},
 };
 
 enum Command {
@@ -44,7 +45,7 @@ enum Command {
     Stop,
 }
 
-type FrameSlot = Arc<(Mutex<Option<(ExportedD3D12Frame, u32)>>, Condvar)>;
+pub(crate) type FrameSlot = Arc<(Mutex<Option<(ExportedD3D12Frame, u32)>>, Condvar)>;
 
 pub struct MediaSession {
     offer_sdp: String,
@@ -55,6 +56,7 @@ pub struct MediaSession {
     decoder_sequence: Arc<Mutex<String>>,
     presenter: Arc<Mutex<Option<D3D12Presenter>>>,
     latest_frame: FrameSlot,
+    pub(crate) video: Arc<video::State>,
     worker: Option<JoinHandle<()>>,
 }
 
@@ -97,8 +99,8 @@ impl MediaSession {
             generation: cfg.generation,
             timestamp_qpc: d3d12::qpc_now(),
             qpc_frequency: d3d12::qpc_frequency(),
-            width: cfg.width,
-            height: cfg.height,
+            width: 0,
+            height: 0,
             decode_tier: decode_tier as u32,
             volume_percent: 100,
             ..Default::default()
@@ -110,16 +112,17 @@ impl MediaSession {
 
         let worker_stopping = Arc::clone(&stopping);
         let worker_telemetry = Arc::clone(&telemetry_arc);
-        let worker_seq = Arc::clone(&decoder_sequence);
-        let worker_presenter = Arc::clone(&presenter_arc);
-        let worker_frame = Arc::clone(&latest_frame);
         let generation = cfg.generation;
         let present_audio = cfg.present != 0;
         let smooth_audio = cfg.audio_buffer_mode != 0;
-        let force_sw = cfg.decoder_preference == 2;
-        let compose = cfg.compose != 0;
-        let hint_w = cfg.width;
-        let hint_h = cfg.height;
+        let video = Arc::new(video::State::default());
+        let pipeline = Pipeline::start(video::Workers {
+            stopping: stopping.clone(), telemetry: telemetry_arc.clone(),
+            sequence: decoder_sequence.clone(), presenter: presenter_arc.clone(),
+            frames: latest_frame.clone(), state: video.clone(), callbacks: cbs, generation,
+            mode: cfg.decoder_preference.min(2), compose: cfg.compose != 0,
+            width: cfg.width, height: cfg.height,
+        })?;
 
         let worker = thread::Builder::new()
             .name("ar-media-session".to_string())
@@ -131,18 +134,11 @@ impl MediaSession {
                     rx,
                     worker_stopping,
                     worker_telemetry,
-                    worker_seq,
-                    worker_presenter,
-                    worker_frame,
+                    pipeline,
                     cbs,
                     generation,
-                    decode_tier,
                     present_audio,
                     smooth_audio,
-                    force_sw,
-                    compose,
-                    hint_w,
-                    hint_h,
                 );
             })
             .map_err(|e| (AR_ERR_STATE, format!("failed to spawn media session thread: {e}")))?;
@@ -156,6 +152,7 @@ impl MediaSession {
             decoder_sequence,
             presenter: presenter_arc,
             latest_frame,
+            video,
             worker: Some(worker),
         })
     }
@@ -249,7 +246,13 @@ impl MediaSession {
             let (g, _) = cv.wait_timeout(guard, timeout).ok()?;
             guard = g;
         }
-        guard.take()
+        if self.stopping.load(Ordering::Acquire) { return None; }
+        let item = guard.take()?;
+        if !video::fresh(&item.0) {
+            self.video.stale_observations.fetch_add(1, Ordering::Relaxed);
+            return None;
+        }
+        Some(item)
     }
 
     pub fn clone_swapchain_raw(&self) -> *mut c_void {
@@ -267,6 +270,7 @@ impl MediaSession {
             .map_err(|_| (AR_ERR_GPU, "presenter mutex poisoned".into()))?;
         if let Some(p) = guard.as_mut() {
             p.resize(width, height)?;
+            if let Ok(mut slot) = self.latest_frame.0.lock() { *slot = None; }
         }
         Ok(())
     }
@@ -274,7 +278,10 @@ impl MediaSession {
     pub fn telemetry(&self) -> ArMediaTelemetry {
         let mut snap = self.telemetry.lock().map(|g| *g).unwrap_or_default();
         snap.timestamp_qpc = d3d12::qpc_now();
-        if let Ok(guard) = self.presenter.lock()
+        snap.dropped_frames = self.video.decode_lost.load(Ordering::Relaxed);
+        snap.recording_lost = self.video.recording_lost.load(Ordering::Relaxed);
+        snap.stale_observations = self.video.stale_observations.load(Ordering::Relaxed);
+        if let Ok(guard) = self.presenter.try_lock()
             && let Some(p) = guard.as_ref()
             && let Some((count, sync_qpc)) = p.frame_statistics_qpc()
         {
@@ -339,36 +346,37 @@ fn run_loop(
     rx: mpsc::Receiver<Command>,
     stopping: Arc<AtomicBool>,
     telemetry: Arc<Mutex<ArMediaTelemetry>>,
-    decoder_sequence: Arc<Mutex<String>>,
-    presenter: Arc<Mutex<Option<D3D12Presenter>>>,
-    latest_frame: FrameSlot,
+    mut video: Pipeline,
     cbs: ArSessionCallbacks,
     generation: u64,
-    initial_tier: DecodeTier,
     present_audio: bool,
     smooth_audio: bool,
-    force_sw: bool,
-    compose: bool,
-    hint_width: u32,
-    hint_height: u32,
 ) {
-    let mut decoder: Option<H264Decoder> = None; // lazy init on first AU to keep create/offer fast
     let mut audio = AudioEngine::new(present_audio, smooth_audio).ok();
     let mut buf = [0u8; 2048];
     let mut channel_open_mask = 0u32;
     let mut peer_state = 1u32;
-    let mut rendered_frames = 0u64;
-    let mut video_width = 0u32;
-    let mut video_height = 0u32;
-    let mut active_tier = initial_tier as u32;
     let mut last_deadline: Option<Instant> = None;
     let mut voice_rtp_time: u32 = 0;
     let mut voice_accepted = false;
-    let mut last_decode_us = 0u64;
-    let mut sps_patched = false;
+    let mut last_pli = None;
 
     'outer: loop {
-        while let Ok(cmd) = rx.try_recv() {
+        if stopping.load(Ordering::Acquire) { break; }
+        if video.failed() {
+            trace_cb(&cbs, generation, "Video worker stopped. Reconnect to recreate the media device.");
+            if let Ok(mut t) = telemetry.lock() { t.peer_state = 4; t.channel_open_mask = 0; }
+            return;
+        }
+        let now = Instant::now();
+        if last_pli.is_none_or(|at| now.saturating_duration_since(at) >= Duration::from_millis(250))
+            && video.needs_keyframe()
+        {
+            let _ = transport.request_keyframe(now);
+            last_pli = Some(now);
+        }
+        for _ in 0..32 {
+            let Ok(cmd) = rx.try_recv() else { break };
             match cmd {
                 Command::AcceptAnswer(sdp) => {
                     if let Err(e) = transport.answer(&sdp) {
@@ -442,10 +450,11 @@ fn run_loop(
             break 'outer;
         }
 
-        let now = Instant::now();
         let mut next_deadline: Option<Instant> = None;
         let mut drained_any = false;
-        while let Ok((n, from)) = socket.recv_from(&mut buf) {
+        for _ in 0..64 {
+            let Ok((n, from)) = socket.recv_from(&mut buf) else { break };
+            let now = Instant::now();
             if let Ok(contents) = buf[..n].try_into() {
                 let recv = Receive { proto: Protocol::Udp, source: from, destination: local_addr, contents };
                 let _ = transport.handle(Input::Receive(now, recv));
@@ -454,25 +463,12 @@ fn run_loop(
                 next_deadline = Some(drain_transport(
                     &socket,
                     &mut transport,
-                    &mut decoder,
-                    &decoder_sequence,
+                    &mut video,
                     &mut audio,
-                    &presenter,
-                    &latest_frame,
                     &cbs,
                     generation,
-                    force_sw,
-                    compose,
-                    hint_width,
-                    hint_height,
                     &mut channel_open_mask,
                     &mut peer_state,
-                    &mut rendered_frames,
-                    &mut video_width,
-                    &mut video_height,
-                    &mut active_tier,
-                    &mut last_decode_us,
-                    &mut sps_patched,
                 ));
             }
         }
@@ -489,25 +485,12 @@ fn run_loop(
             drain_transport(
                 &socket,
                 &mut transport,
-                &mut decoder,
-                &decoder_sequence,
+                &mut video,
                 &mut audio,
-                &presenter,
-                &latest_frame,
                 &cbs,
                 generation,
-                force_sw,
-                compose,
-                hint_width,
-                hint_height,
                 &mut channel_open_mask,
                 &mut peer_state,
-                &mut rendered_frames,
-                &mut video_width,
-                &mut video_height,
-                &mut active_tier,
-                &mut last_decode_us,
-                &mut sps_patched,
             )
         };
         last_deadline = Some(next_deadline);
@@ -521,13 +504,7 @@ fn run_loop(
         if let Ok(mut t) = telemetry.lock() {
             t.peer_state = peer_state;
             t.channel_open_mask = channel_open_mask;
-            t.width = video_width;
-            t.height = video_height;
-            t.decode_tier = active_tier;
             t.video_packets = transport.metrics.video_packets;
-            t.video_access_units = decoder.as_ref().map_or(0, |d| d.access_units);
-            t.dropped_frames = decoder.as_ref().map_or(0, |d| d.dropped_corrupt);
-            t.rendered_frames = rendered_frames;
             t.accepted_writes = transport.metrics.accepted;
             t.rejected_writes = transport.metrics.rejected;
             t.nacks = transport.metrics.nacks;
@@ -537,10 +514,8 @@ fn run_loop(
             t.max_send_ns = transport.metrics.max_send.as_nanos() as u64;
             t.voice_packets_sent = transport.metrics.voice_packets_sent;
             t.jitter_budget_ms = transport.metrics.jitter_budget_ms as u32;
-            t.sps_patched = u8::from(sps_patched);
             t.packets_lost = transport.metrics.packets_lost;
             t.packets_late = transport.metrics.packets_late;
-            t.last_decode_us = last_decode_us;
             t.rtt_us = transport.metrics.rtt_us;
             t.jitter_us = transport.metrics.jitter_us;
             t.video_bytes_rx = transport.metrics.video_bytes_rx;
@@ -571,74 +546,16 @@ fn run_loop(
 fn drain_transport(
     socket: &UdpSocket,
     transport: &mut Transport,
-    decoder: &mut Option<H264Decoder>,
-    decoder_sequence: &Arc<Mutex<String>>,
+    video: &mut Pipeline,
     audio: &mut Option<AudioEngine>,
-    presenter: &Arc<Mutex<Option<D3D12Presenter>>>,
-    latest_frame: &FrameSlot,
     cbs: &ArSessionCallbacks,
     generation: u64,
-    force_sw: bool,
-    compose: bool,
-    hint_width: u32,
-    hint_height: u32,
     channel_open_mask: &mut u32,
     peer_state: &mut u32,
-    rendered_frames: &mut u64,
-    video_width: &mut u32,
-    video_height: &mut u32,
-    active_tier: &mut u32,
-    last_decode_us: &mut u64,
-    sps_patched: &mut bool,
 ) -> Instant {
     loop {
         match transport.poll(Instant::now()) {
-            Ok(Action::Video(au)) => {
-                let qpc = d3d12::qpc_now();
-                if let Some(cb) = cbs.on_compressed_video {
-                    let flags = (u32::from(au.idr)) | (u32::from(au.discontinuity) << 1);
-                    cb(cbs.ctx, generation, au.timestamp, qpc, flags, au.annex_b.as_ptr(), au.annex_b.len());
-                }
-                if decoder.is_none() {
-                    match H264Decoder::new_with_hint(force_sw, hint_width, hint_height) {
-                        Ok(d) => {
-                            *active_tier = d.tier as u32;
-                            *decoder = Some(d);
-                        }
-                        Err(e) => trace_cb(cbs, generation, &format!("H264Decoder init failed: {e}")),
-                    }
-                }
-                if let Some(dec) = decoder.as_mut() {
-                    let dec_start = Instant::now();
-                    let decoded = dec.decode_au(&au.annex_b, au.timestamp, au.idr, au.discontinuity, qpc);
-                    *last_decode_us = dec_start.elapsed().as_micros() as u64;
-                    *active_tier = dec.tier as u32;
-                    *sps_patched = dec.sps_patched;
-                    if let Ok(mut seq) = decoder_sequence.lock() && *seq != dec.sps_description {
-                        *seq = dec.sps_description.clone();
-                    }
-                    if let Ok(frames) = decoded
-                        && !frames.is_empty()
-                        && let Ok(mut pg) = presenter.lock()
-                        && let Some(p) = pg.as_mut()
-                    {
-                        for frame in frames {
-                            if let Ok(exported) = export_frame(dec, p, frame) {
-                                *video_width = exported.width;
-                                *video_height = exported.height;
-                                if compose {
-                                    let _ = p.present_nv12(&exported);
-                                }
-                                *rendered_frames += 1;
-                                if let Ok(mut slot) = latest_frame.0.lock() {
-                                    *slot = Some((exported, *active_tier));
-                                    latest_frame.1.notify_one();
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+            Ok(Action::Video(au)) => video.offer(au),
             Ok(Action::Network(Output::Transmit(tx))) => {
                 let _ = socket.send_to(&tx.contents, tx.destination);
             }

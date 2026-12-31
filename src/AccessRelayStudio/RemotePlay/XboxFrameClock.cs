@@ -135,6 +135,27 @@ internal sealed class XboxFrameClock : IDisposable
         }
     }
 
+    internal void NativeDeparture(long pts, long first, long marker, long exit)
+    {
+        if (marker <= 0 || marker > exit) return;
+        lock (_gate)
+        {
+            if (_departures.Count >= 128) _departures.Clear();
+            _departures[pts] = (marker, exit, first);
+        }
+    }
+
+    internal void ResetNative()
+    {
+        lock (_gate)
+        {
+            _departures.Clear();
+            Array.Clear(_ring);
+            _position = _matched = _frames = 0;
+            Stages.ResetSource();
+        }
+    }
+
     internal void Decoded(long pts, long input, long output)
     {
         lock (_gate)

@@ -5,6 +5,8 @@
 
 pub mod abi;
 pub mod audio;
+pub mod clock;
+mod video;
 pub mod d3d12;
 pub mod d3d12_video;
 pub mod decode;

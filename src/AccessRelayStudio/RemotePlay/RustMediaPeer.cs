@@ -75,6 +75,12 @@ internal sealed class RustMediaPeer : IXboxMediaPeer, IRustDecodedVideoTrack
     private readonly XboxStatsCollector _stats = new();
     private readonly XboxPresentationStats.DxgiPresentTracker _presentTracker = new();
     private IStreamRecorder? _recorder, _diagnostics;
+    private ulong _recordingToken, _lastTiming, _recordingLost, _lastEpoch;
+    private readonly NativeTiming[] _timings = new NativeTiming[240];
+    private static readonly nuint TimingSize = (nuint)Marshal.SizeOf<NativeTiming>();
+    private readonly ManualResetEventSlim _observing = new(false);
+    private readonly object _pullGate = new();
+    private long _subscriptionStart, _recordingStart, _diagnosticStart;
     private DirectStreamMetrics? _latest;
     private Action<DecodedBgraFrame>? _frame;
     private TryPublishTexture? _onTexture;
@@ -201,18 +207,20 @@ internal sealed class RustMediaPeer : IXboxMediaPeer, IRustDecodedVideoTrack
         catch (Exception) { /* Never unwind managed exceptions into Rust. */ }
     }
 
-    private void HandleCompressedVideo(nint ctx, ulong gen, uint pts90kHz, long qpcTicks, uint flags, nint data, nuint len)
+    private void HandleCompressedVideo(nint ctx, ulong gen, ulong recording, long ptsNs, long qpcTicks, uint flags, nint data, nuint len)
     {
         if (gen != _generation || data == 0 || len == 0 || len > 8 * 1024 * 1024) return;
         try
         {
-            long ptsNs = (long)pts90kHz * 100_000L / 9L;
             bool isKey = (flags & 1u) != 0;
             long arrival = qpcTicks > 0 ? qpcTicks : Stopwatch.GetTimestamp();
-            _stats.FrameAt(ptsNs, decoded: false, arrival, Volatile.Read(ref _spsPatched));
-
-            var rec = Volatile.Read(ref _recorder);
-            var diag = Volatile.Read(ref _diagnostics);
+            IStreamRecorder? rec, diag;
+            lock (_gate)
+            {
+                if (_disposed || _recordingToken != recording) return;
+                rec = arrival >= _recordingStart ? _recorder : null;
+                diag = arrival >= _diagnosticStart ? _diagnostics : null;
+            }
             if (rec is null && diag is null) return;
             int cw = Volatile.Read(ref _actualWidth);
             int ch = Volatile.Read(ref _actualHeight);
@@ -227,8 +235,9 @@ internal sealed class RustMediaPeer : IXboxMediaPeer, IRustDecodedVideoTrack
             }
             if ((rec?.TakeKeyframeRequest() == true) || (diag?.TakeKeyframeRequest() == true))
             {
-                nint h = Volatile.Read(ref _handle);
-                if (h != 0) _ = ar_media_session_request_keyframe(h);
+                lock (_gate)
+                    if (!_disposed && _handle != 0 && recording == _recordingToken)
+                        _ = ar_media_session_request_keyframe(_handle);
             }
         }
         catch (Exception) { /* Never unwind managed exceptions into Rust. */ }
@@ -414,7 +423,7 @@ internal sealed class RustMediaPeer : IXboxMediaPeer, IRustDecodedVideoTrack
     public void UseLoopbackOnly() { }
     public bool WaitForObservation(CancellationToken ct)
     {
-        ct.WaitHandle.WaitOne(20);
+        _observing.Wait(ct);
         return !ct.IsCancellationRequested && !Volatile.Read(ref _disposed);
     }
     public bool TryReadRustFrame(nint token, out nint resource, out nint fence, out ulong fenceValue, out long ptsNs)
@@ -438,20 +447,27 @@ internal sealed class RustMediaPeer : IXboxMediaPeer, IRustDecodedVideoTrack
     {
         uint timeoutMs = (uint)Math.Clamp(timeoutNs / 1_000_000, 1, 500);
         var frame = new VideoFrame { StructSize = (uint)Marshal.SizeOf<VideoFrame>() };
-        nint handle;
-        lock (_gate) { if (_disposed || _handle == 0) return; handle = _handle; }
-        if (ar_media_session_pull_frame(handle, timeoutMs, ref frame) != Ok) return;
+        // Keep destruction out of a pending pull without holding the command gate while waiting.
+        lock (_pullGate)
+        {
+            nint handle;
+            lock (_gate) { if (_disposed || _handle == 0 || _frame is null) return; handle = _handle; }
+            if (ar_media_session_pull_frame(handle, timeoutMs, ref frame) != Ok) return;
+        }
         try
         {
             if (frame.D3D12Resource == 0 || frame.Width == 0 || frame.Height == 0) return;
             Action<DecodedBgraFrame>? callback;
             TryPublishTexture? onTexture;
-            lock (_gate) { callback = _frame; onTexture = _onTexture; }
+            lock (_gate)
+            {
+                if (_disposed || frame.DecodedQpc < _subscriptionStart) return;
+                callback = _frame;
+                onTexture = _onTexture;
+            }
             if (callback is null && onTexture is null) return;
             long now = Stopwatch.GetTimestamp();
             long decodedQpc = frame.DecodedQpc > 0 ? frame.DecodedQpc : now;
-            _stats.FrameAt(frame.PtsNs, decoded: true, decodedQpc, Volatile.Read(ref _spsPatched));
-            _stats.Dimensions((int)frame.Width, (int)frame.Height);
             Volatile.Write(ref _actualWidth, (int)frame.Width);
             Volatile.Write(ref _actualHeight, (int)frame.Height);
             if (_swapChain != 0) _presentTracker.OnDisplayBuffer(_swapChain, decodedQpc, _stats.Clock.Stages);
@@ -495,9 +511,51 @@ internal sealed class RustMediaPeer : IXboxMediaPeer, IRustDecodedVideoTrack
         }
     }
 
+    private void ReadTimings(Telemetry snapshot)
+    {
+        // One bounded transfer per statistics interval, independent of preview subscriptions.
+        nuint count;
+        lock (_gate)
+        {
+            if (_disposed || _handle == 0 || ar_media_session_timings(_handle, _lastTiming, 0,
+                ref _timings[0], (nuint)_timings.Length, TimingSize, out count) != Ok || count > (nuint)_timings.Length) return;
+        }
+        if (snapshot.RecordingLost > _recordingLost)
+        {
+            _trace?.Invoke($"Recording queue dropped {snapshot.RecordingLost - _recordingLost} pictures. Resuming at a keyframe.");
+            _recordingLost = snapshot.RecordingLost;
+        }
+        if (snapshot.Width > 0 && snapshot.Height > 0)
+        {
+            Volatile.Write(ref _actualWidth, (int)snapshot.Width);
+            Volatile.Write(ref _actualHeight, (int)snapshot.Height);
+            _stats.Dimensions((int)snapshot.Width, (int)snapshot.Height);
+        }
+        for (int i = 0; i < (int)count; i++)
+        {
+            var row = _timings[i];
+            if (row.Sequence <= _lastTiming || row.Output <= 0) continue;
+            if (row.Sequence != _lastTiming + 1 || _lastEpoch != row.Epoch)
+            {
+                if (row.Sequence > _lastTiming + 1)
+                    _trace?.Invoke($"Skipped {row.Sequence - _lastTiming - 1} timing samples.");
+                _stats.ResetNativeTimeline();
+            }
+            _lastTiming = row.Sequence;
+            _lastEpoch = row.Epoch;
+            if (row.Input > 0 && row.Input <= row.Output)
+            {
+                _stats.Clock.NativeDeparture(row.PtsNs, row.First, row.Marker, row.Exit);
+                _stats.FrameAt(row.PtsNs, false, row.Input, snapshot.SpsPatched != 0);
+            }
+            _stats.FrameAt(row.PtsNs, true, row.Output, snapshot.SpsPatched != 0, native: true);
+        }
+    }
+
     public XboxTransportStats ReadStats(CancellationToken ct)
     {
         var t = ReadNativeTelemetry();
+        ReadTimings(t);
         double[] timings;
         lock (_gate) timings = _sendMs[..(int)Math.Min(_sendMs.Length, _sends)];
         if (_swapChain != 0) _presentTracker.Poll(_swapChain, _stats.Clock.Stages);
@@ -645,13 +703,47 @@ internal sealed class RustMediaPeer : IXboxMediaPeer, IRustDecodedVideoTrack
         }
     }
 
-    public void Record(IStreamRecorder recorder) => Volatile.Write(ref _recorder, recorder);
-    public void StopRecording(IStreamRecorder recorder) => Interlocked.CompareExchange(ref _recorder, null, recorder);
-    public void AttachDiagnostics(IStreamRecorder recorder) => Volatile.Write(ref _diagnostics, recorder);
-    public void DetachDiagnostics(IStreamRecorder recorder) => Interlocked.CompareExchange(ref _diagnostics, null, recorder);
+    private void ChangeRecorder(IStreamRecorder recorder, bool diagnostics, bool attach)
+    {
+        lock (_gate)
+        {
+            if (_disposed || _handle == 0) return;
+            ref var destination = ref (diagnostics ? ref _diagnostics : ref _recorder);
+            if (attach ? ReferenceEquals(destination, recorder) : !ReferenceEquals(destination, recorder)) return;
+            bool wasEmpty = _recorder is null && _diagnostics is null;
+            if (attach)
+            {
+                if (diagnostics) _diagnosticStart = Stopwatch.GetTimestamp();
+                else _recordingStart = Stopwatch.GetTimestamp();
+                if (wasEmpty && ++_recordingToken == 0) ++_recordingToken;
+                // Adding shot diagnostics must not interrupt an existing whole-game stream.
+                ThrowIfFailed(ar_media_session_recording(_handle, _recordingToken), "ar_media_session_recording");
+            }
+            destination = attach ? recorder : null;
+            if (_recorder is null && _diagnostics is null)
+                ThrowIfFailed(ar_media_session_recording(_handle, 0), "ar_media_session_recording");
+        }
+    }
+
+    public void Record(IStreamRecorder recorder) => ChangeRecorder(recorder, false, true);
+    public void StopRecording(IStreamRecorder recorder) => ChangeRecorder(recorder, false, false);
+    public void AttachDiagnostics(IStreamRecorder recorder) => ChangeRecorder(recorder, true, true);
+    public void DetachDiagnostics(IStreamRecorder recorder) => ChangeRecorder(recorder, true, false);
     public void RecordVisionTiming(long decoded, long decision, double readbackMs) =>
         _stats.Clock.Stages.Vision(decoded, decision, readbackMs);
-    public StreamFrameTiming? TimingAt(long receipt) => _stats.Clock.TimingAt(receipt);
+    public StreamFrameTiming? TimingAt(long receipt)
+    {
+        if (receipt <= 0) return null;
+        NativeTiming t = default;
+        lock (_gate)
+        {
+            if (_disposed || _handle == 0 || ar_media_session_timings(_handle, 0, receipt,
+                ref t, 1, TimingSize, out nuint n) != Ok || n != 1 || t.Output != receipt || t.Input <= 0)
+                return null;
+        }
+        return new StreamFrameTiming(t.Marker > 0 ? t.Marker : null, t.Exit > 0 ? t.Exit : null, t.Input, t.Output)
+            { FirstPacketTicks = t.First > 0 ? t.First : null };
+    }
 
     public IDisposable Subscribe(Action<DecodedBgraFrame> frame, Action ended) => SubscribeCore(frame, ended, null);
     public IDisposable SubscribeTextures(Action<DecodedBgraFrame> frame, Action ended, TryPublishTexture onTexture) => SubscribeCore(frame, ended, onTexture);
@@ -661,15 +753,17 @@ internal sealed class RustMediaPeer : IXboxMediaPeer, IRustDecodedVideoTrack
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
             if (_frame is not null) throw new InvalidOperationException("An Xbox observation is already active.");
+            _subscriptionStart = Stopwatch.GetTimestamp();
             _frame = frame;
             _onTexture = onTexture;
             _ended = ended;
+            _observing.Set();
             return new Subscription(this, frame);
         }
     }
     private sealed class Subscription(RustMediaPeer owner, Action<DecodedBgraFrame> frame) : IDisposable
     {
-        public void Dispose() { lock (owner._gate) if (owner._frame == frame) { owner._frame = null; owner._onTexture = null; owner._ended = null; } }
+        public void Dispose() { lock (owner._gate) if (owner._frame == frame) { owner._frame = null; owner._onTexture = null; owner._ended = null; owner._observing.Reset(); } }
     }
 
     public void Dispose()
@@ -679,21 +773,23 @@ internal sealed class RustMediaPeer : IXboxMediaPeer, IRustDecodedVideoTrack
         lock (_gate)
         {
             if (_disposed) return;
-            _disposed = true;
             _output?.Dispose();
+            _disposed = true;
+            _observing.Set();
             ended = _ended; _frame = null; _onTexture = null; _ended = null;
             handle = _handle; _handle = 0;
             swapChain = _swapChain; _swapChain = 0;
         }
         CaptionAudioSession.XboxChanged -= UpdateCaptionTap;
-        ended?.Invoke();
-        Interlocked.Exchange(ref _diagnostics, null)?.SourceEnded("The Xbox connection ended.");
-        Interlocked.Exchange(ref _recorder, null)?.SourceEnded("The Xbox connection ended.");
         if (handle != 0)
         {
             _ = ar_media_session_stop(handle);
-            _ = ar_media_session_destroy(handle);
+            lock (_pullGate) _ = ar_media_session_destroy(handle);
         }
         if (swapChain != 0) Marshal.Release(swapChain);
+        GC.KeepAlive(this);
+        ended?.Invoke();
+        Interlocked.Exchange(ref _diagnostics, null)?.SourceEnded("The Xbox connection ended.");
+        Interlocked.Exchange(ref _recorder, null)?.SourceEnded("The Xbox connection ended.");
     }
 }

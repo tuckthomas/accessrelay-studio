@@ -15,7 +15,7 @@ use crate::{
     session::MediaSession,
 };
 
-pub const AR_MEDIA_ABI_VERSION: u32 = 5;
+pub const AR_MEDIA_ABI_VERSION: u32 = 6;
 
 pub const AR_OK: i32 = 0;
 pub const AR_ERR_INVALID_ARG: i32 = -1;
@@ -89,7 +89,8 @@ pub type OnCompressedVideoFn = Option<
     extern "C" fn(
         ctx: *mut c_void,
         generation: u64,
-        pts_90khz: u32,
+        recording: u64,
+        pts_ns: i64,
         qpc_ticks: i64,
         flags: u32,
         data: *const u8,
@@ -156,6 +157,8 @@ pub struct ArMediaTelemetry {
     pub rtt_us: u64,
     pub jitter_us: u64,
     pub video_bytes_rx: u64,
+    pub recording_lost: u64,
+    pub stale_observations: u64,
 }
 
 thread_local! {
@@ -429,6 +432,43 @@ pub extern "C" fn ar_media_session_resize_swapchain(
     ffi_guard(|| {
         let session = unsafe { session_ref(handle)? };
         session.resize_swapchain(width, height)
+    })
+}
+
+/// A zero token immediately revokes recording consent. A new token invalidates queued exports.
+#[unsafe(no_mangle)]
+pub extern "C" fn ar_media_session_recording(handle: *mut c_void, token: u64) -> i32 {
+    ffi_guard(|| {
+        let session = unsafe { session_ref(handle)? };
+        session.video.recording.store(token, std::sync::atomic::Ordering::Release);
+        if token != 0 {
+            session.video.request_idr.store(true, std::sync::atomic::Ordering::Release);
+        }
+        Ok(())
+    })
+}
+
+/// Read up to 240 frame timings after a sequence, or look up a single decoder output by QPC.
+#[unsafe(no_mangle)]
+pub extern "C" fn ar_media_session_timings(
+    handle: *mut c_void, after: u64, ticks: i64, output: *mut crate::clock::FrameTiming,
+    capacity: usize, stride: usize, written: *mut usize,
+) -> i32 {
+    ffi_guard(|| {
+        let session = unsafe { session_ref(handle)? };
+        if written.is_null() || !written.is_aligned() || output.is_null() || !output.is_aligned()
+            || stride != size_of::<crate::clock::FrameTiming>() || !(1..=240).contains(&capacity)
+            || ticks < 0 {
+            return Err((AR_ERR_INVALID_ARG, "invalid timing buffer".into()));
+        }
+        // Callers initialize the destination and lend it exclusively for this call.
+        let dest = unsafe { slice::from_raw_parts_mut(output, capacity) };
+        let history = session.video.history.lock().map_err(|_| (AR_ERR_STATE, "clock closed".into()))?;
+        let count = if ticks == 0 { history.read(after, dest) }
+            else if let Some(row) = history.find(ticks) { dest[0] = row; 1 }
+            else { 0 };
+        unsafe { *written = count; }
+        Ok(())
     })
 }
 

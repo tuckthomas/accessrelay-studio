@@ -265,9 +265,24 @@ internal sealed class XboxStatsCollector
             matched.Ordinal > 0 && ordered && _lastInputAt >= matched.At ? _inputOrdinal - matched.Ordinal : null);
     }
 
-    internal void FrameAt(long pts, bool decoded, long now, bool reserved = false)
+    internal void ResetNativeTimeline()
     {
-        OutputThreadSample worker = decoded ? OutputThreadSample.Capture() : default;
+        lock (_gate)
+        {
+            _decoderInput.Clear();
+            _decoderOutput.Clear();
+            _previousInputOrdinal = _lastDecodedAt = _lastInputAt = 0;
+            _inputBoundaryKnown = false;
+            _intervalFreeze = null;
+            Volatile.Write(ref _freeze, null);
+            Clock.ResetNative();
+        }
+    }
+
+    internal void FrameAt(long pts, bool decoded, long now, bool reserved = false, bool native = false)
+    {
+        // A delayed statistics reader is not the thread that decoded the frame.
+        OutputThreadSample worker = decoded && !native ? OutputThreadSample.Capture() : default;
         lock (_gate)
         {
             (long At, long Ordinal) input = default;

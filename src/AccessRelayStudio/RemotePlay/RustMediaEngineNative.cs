@@ -7,7 +7,7 @@ namespace AccessRelayStudio.RemotePlay;
 internal static partial class RustMediaEngineNative
 {
     private const string Library = "relay:mediaengine";
-    internal const uint AbiVersion = 5;
+    internal const uint AbiVersion = 6;
 
     internal const int Ok = 0;
     internal const int ErrInvalidArg = -1;
@@ -76,7 +76,7 @@ internal static partial class RustMediaEngineNative
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     internal delegate void OnChannelMessageFn(nint ctx, ulong generation, uint channelKind, nint data, nuint len);
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-    internal delegate void OnCompressedVideoFn(nint ctx, ulong generation, uint pts90kHz, long qpcTicks, uint flags, nint data, nuint len);
+    internal delegate void OnCompressedVideoFn(nint ctx, ulong generation, ulong recording, long ptsNs, long qpcTicks, uint flags, nint data, nuint len);
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     internal delegate void OnTraceFn(nint ctx, ulong generation, nint data, nuint len);
 
@@ -136,6 +136,8 @@ internal static partial class RustMediaEngineNative
         public ulong RttUs;
         public ulong JitterUs;
         public ulong VideoBytesRx;
+        public ulong RecordingLost;
+        public ulong StaleObservations;
     }
 
     private static int _resolverRegistered;
@@ -226,6 +228,16 @@ internal static partial class RustMediaEngineNative
     [LibraryImport(Library)] internal static partial int ar_media_session_send_controller(nint handle, in byte bytes, nuint len);
     [LibraryImport(Library)] internal static partial int ar_media_session_get_swapchain(nint handle, out nint outSwapChain);
     [LibraryImport(Library)] internal static partial int ar_media_session_resize_swapchain(nint handle, uint width, uint height);
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct NativeTiming
+    {
+        public ulong Sequence, Epoch;
+        public long PtsNs, First, Marker, Exit, Input, Output, Submitted;
+    }
+
+    [LibraryImport(Library)] internal static partial int ar_media_session_recording(nint handle, ulong token);
+    [LibraryImport(Library)] internal static partial int ar_media_session_timings(nint handle, ulong after, long ticks,
+        ref NativeTiming output, nuint capacity, nuint stride, out nuint written);
     [LibraryImport(Library)] internal static partial int ar_media_session_pull_frame(nint handle, uint timeoutMs, ref VideoFrame outFrame);
     [LibraryImport(Library)] internal static partial int ar_media_decode_annex_b_test(in byte annexB, nuint len, byte forceSoftware, ref VideoFrame outFrame);
     [LibraryImport(Library)] internal static partial int ar_media_decode_annex_b_test_tier(in byte annexB, nuint len, uint mode, ref VideoFrame outFrame);
