@@ -18,7 +18,7 @@ public sealed partial class DesktopGameNoticeWindow : Window
     private int _request;
     private bool _closing;
     internal nint Handle { get; }
-    internal bool IsShown => !_closing && Notice.IsShown;
+    internal bool IsShown => !_closing && (Notice.IsShown || StreamHud.Visibility == Visibility.Visible);
 
     // Let the underlying game show through the XAML brush, including the rounded corners.
     private sealed partial class ClearBackdrop : SystemBackdrop
@@ -60,6 +60,7 @@ public sealed partial class DesktopGameNoticeWindow : Window
         EnableTransparentClient();
         // Text can only be measured reliably once it is on screen.
         Notice.SizeChanged += (_, _) => Fit();
+        StreamHud.SizeChanged += (_, _) => Fit();
     }
 
     // Both XAML and the desktop compositor must preserve the background alpha.
@@ -100,11 +101,29 @@ public sealed partial class DesktopGameNoticeWindow : Window
         if (!_closing && request == _request) Hide();
     }
 
+    // On the HWND video path a dedicated, non-activating instance stays above the
+    // opaque child window. It has no notification timeout or live announcement.
+    private readonly StreamReadingStrip _strip = new();
+    internal void ShowStatistics(StreamReading[] readings, RectInt32 game)
+    {
+        if (_closing || game.Width <= 0 || game.Height <= 0) return;
+        if (!AppWindow.IsVisible) AppWindow.Move(new(game.X + game.Width / 2, game.Y + game.Height / 2));
+        double scale = Math.Max(96u, GetDpiForWindow(Handle)) / 96d;
+        bool layoutChanged = _strip.Update(StreamReadings, readings,
+            game.Width / scale - StreamHud.Padding.Left - StreamHud.Padding.Right);
+        if (!layoutChanged && IsShown && _game.Equals(game)) return;
+        _game = game;
+        StreamHud.Visibility = Visibility.Visible;
+        Fit();
+        if (!AppWindow.IsVisible) AppWindow.Show(false);
+    }
+
     internal void Hide()
     {
         if (_closing) return;
         _request++;
         Notice.Hide();
+        StreamHud.Visibility = Visibility.Collapsed;
         AppWindow.Hide();
     }
 
@@ -112,22 +131,25 @@ public sealed partial class DesktopGameNoticeWindow : Window
     {
         if (_closing || _game.Equals(game)) return;
         _game = game;
-        if (Notice.IsShown) Fit();
+        if (IsShown) Fit();
     }
 
     private void Fit()
     {
-        if (_closing || !Notice.IsShown || _game.Width <= 0 || _game.Height <= 0) return;
+        if (!IsShown || _game.Width <= 0 || _game.Height <= 0) return;
         // Move to the game's display first, so the text is measured at that display's scale.
-        if (!AppWindow.IsVisible) AppWindow.Move(new(_game.X + _game.Width / 2, _game.Y + _game.Height / 2));
+        if (!AppWindow.IsVisible && Notice.IsShown)
+            AppWindow.Move(new(_game.X + _game.Width / 2, _game.Y + _game.Height / 2));
         double scale = Math.Max(96u, GetDpiForWindow(Handle)) / 96d;
         int mx = (int)Math.Round(14 * scale), my = (int)Math.Round(16 * scale);
-        int limit = Math.Max(1, _game.Width - 2 * mx);
-        Notice.Measure(new Size(limit / scale, double.PositiveInfinity));
-        int width = Math.Clamp((int)Math.Ceiling(Notice.DesiredSize.Width * scale) + 2, 1, limit);
-        int height = Math.Clamp((int)Math.Ceiling(Notice.DesiredSize.Height * scale) + 2, 1, _game.Height);
-        int x = NotificationOverlay.Offset(_game.Width, width, mx, _appearance.Column);
-        int y = NotificationOverlay.Offset(_game.Height, height, my, _appearance.Row);
+        bool statistics = StreamHud.Visibility == Visibility.Visible;
+        int limit = statistics ? _game.Width : Math.Max(1, _game.Width - 2 * mx);
+        FrameworkElement panel = statistics ? StreamHud : Notice;
+        panel.Measure(new Size(limit / scale, double.PositiveInfinity));
+        int width = Math.Clamp((int)Math.Ceiling(panel.DesiredSize.Width * scale) + 2, 1, limit);
+        int height = Math.Clamp((int)Math.Ceiling(panel.DesiredSize.Height * scale) + 2, 1, _game.Height);
+        int x = statistics ? _game.Width - width : NotificationOverlay.Offset(_game.Width, width, mx, _appearance.Column);
+        int y = statistics ? 0 : NotificationOverlay.Offset(_game.Height, height, my, _appearance.Row);
         AppWindow.MoveAndResize(new(_game.X + x, _game.Y + y, width, height));
     }
 

@@ -13,6 +13,8 @@
                         <SolidColorBrush x:Key="OptionBrush" Color="#202A34"/>
                         <SolidColorBrush x:Key="LeaveBrush" Color="#8F3C22"/>
                         <SolidColorBrush x:Key="PlayerInk" Color="#EDF3F8"/>
+                        <SolidColorBrush x:Key="PlayerStatsInk" Color="#FFFFFF"/>
+                        <SolidColorBrush x:Key="PlayerStatsBackground" Color="#B3000000"/>
                         <SolidColorBrush x:Key="SubjectOutline" Color="#87DFB8"/>
                         <SolidColorBrush x:Key="SignalOutline" Color="#F0CD80"/>
                         <SolidColorBrush x:Key="FeedbackOutline" Color="#C4A3DF"/>
@@ -30,6 +32,8 @@
                         <SolidColorBrush x:Key="OptionBrush" Color="{ThemeResource SystemColorButtonFaceColor}"/>
                         <SolidColorBrush x:Key="LeaveBrush" Color="{ThemeResource SystemColorButtonFaceColor}"/>
                         <SolidColorBrush x:Key="PlayerInk" Color="{ThemeResource SystemColorButtonTextColor}"/>
+                        <SolidColorBrush x:Key="PlayerStatsInk" Color="{ThemeResource SystemColorWindowTextColor}"/>
+                        <SolidColorBrush x:Key="PlayerStatsBackground" Color="{ThemeResource SystemColorWindowColor}"/>
                         <SolidColorBrush x:Key="SubjectOutline" Color="{ThemeResource SystemColorButtonTextColor}"/>
                         <SolidColorBrush x:Key="SignalOutline" Color="{ThemeResource SystemColorButtonTextColor}"/>
                         <SolidColorBrush x:Key="FeedbackOutline" Color="{ThemeResource SystemColorButtonTextColor}"/>
@@ -190,6 +194,19 @@
                     HorizontalAlignment="Left" VerticalAlignment="Top"/>
             <Canvas x:Name="PoseCanvas" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" Visibility="Collapsed"/>
         </Grid>
+        <Border x:Name="StreamHud" Background="{ThemeResource PlayerStatsBackground}" Padding="12,7"
+                IsHitTestVisible="False" HorizontalAlignment="Right" VerticalAlignment="Top" Visibility="Collapsed">
+            <StackPanel x:Name="StreamReadings" Spacing="2">
+                <StackPanel.Resources>
+                    <Style x:Key="ReadingText" TargetType="TextBlock">
+                        <Setter Property="FontSize" Value="14"/>
+                        <Setter Property="FontWeight" Value="SemiBold"/>
+                        <Setter Property="Foreground" Value="{ThemeResource PlayerStatsInk}"/>
+                        <Setter Property="Typography.NumeralAlignment" Value="Tabular"/>
+                    </Style>
+                </StackPanel.Resources>
+            </StackPanel>
+        </Border>
         <local:PlayerNotification x:Name="PluginNotice" Style="{StaticResource NotificationPanel}" IsHitTestVisible="False" Visibility="Collapsed">
             <TextBlock Style="{StaticResource NotificationText}"/>
         </local:PlayerNotification>
@@ -454,6 +471,9 @@
                         <local:PlayerOverlayButton x:Name="Advanced" Style="{StaticResource OptionButton}" Content="Advanced settings"
                                 AutomationProperties.Name="Advanced settings"/>
                         <TextBlock Text="Current stream" FontWeight="SemiBold" Margin="0,4,0,0"/>
+                        <local:PlayerOverlayButton x:Name="StreamStatsToggle" Style="{StaticResource OptionButton}"
+                                Content="Show stream statistics" AutomationProperties.Name="Show stream statistics"
+                                ToolTipService.ToolTip="Choose statistics in Studio under Settings → General."/>
                         <Grid ColumnDefinitions="*,1.4*" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto" RowSpacing="5" ColumnSpacing="10">
                             <TextBlock Grid.Row="0" Text="Received resolution" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
                             <TextBlock x:Name="StreamSize" Grid.Row="0" Grid.Column="1" TextWrapping="Wrap" TextAlignment="Right"/>

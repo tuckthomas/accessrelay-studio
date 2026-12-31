@@ -19,9 +19,11 @@ function resolveHex(map, key) {
 const cssLines = (map) => Object.entries(map).map(([k, v]) => `  --${k}: ${v};`).join('\n');
 
 function generateTokensCss() {
+  const stats = tokens.native.playerStatsBackground;
   return `/* Generated from tools/ui/tokens.json — run: node tools/ui/generate-tokens.mjs --write */
 :root {
   color-scheme: light;
+  --player-stats-background: #${stats.slice(3)}${stats.slice(1, 3)};
 ${cssLines(tokens.scales)}
 ${cssLines(tokens.light)}
 }
@@ -92,6 +94,8 @@ function generatePlayerBrushes() {
                         <SolidColorBrush x:Key="OptionBrush" Color="${resolveHex(dark, 'surface').toUpperCase()}"/>
                         <SolidColorBrush x:Key="LeaveBrush" Color="${tokens.native.playerLeaveBrush.toUpperCase()}"/>
                         <SolidColorBrush x:Key="PlayerInk" Color="${resolveHex(dark, 'ink').toUpperCase()}"/>
+                        <SolidColorBrush x:Key="PlayerStatsInk" Color="${resolveHex(dark, 'on-media').toUpperCase()}"/>
+                        <SolidColorBrush x:Key="PlayerStatsBackground" Color="${tokens.native.playerStatsBackground.toUpperCase()}"/>
                         <SolidColorBrush x:Key="SubjectOutline" Color="${resolveHex(dark, 'roi-meter').toUpperCase()}"/>
                         <SolidColorBrush x:Key="SignalOutline" Color="${resolveHex(dark, 'roi-feedback').toUpperCase()}"/>
                         <SolidColorBrush x:Key="FeedbackOutline" Color="${resolveHex(dark, 'roi-identity').toUpperCase()}"/>

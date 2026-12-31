@@ -60,6 +60,9 @@ internal sealed partial class DesktopVisionService
         catch (Exception e) { _notice = "Stop All reported an error. " + e.Message; }
     }
     internal bool XboxCpuConversion { get; set; }
+    internal Func<StreamOverlaySettings>? ReadStreamOverlay { private get; init; }
+    internal Action? ToggleStreamOverlay { private get; init; }
+    internal void RefreshStreamOverlay() => _xboxPlayer?.RefreshStreamOverlay();
     private bool _direct, _signedIn;
     private string _windowSelection = "", _consoleMessage = "";
 
@@ -366,6 +369,8 @@ internal sealed partial class DesktopVisionService
             {
                 window = new DesktopXboxPlayer(_owner)
                 {
+                    ReadStreamOverlay = ReadStreamOverlay,
+                    ToggleStreamOverlay = ToggleStreamOverlay,
                     NotificationAppearance = Notifications?.Overlay ?? NotificationOverlay.Default,
                     Narration = PlayerNarration,
                     ReadRegions = GetDetectionRegions,

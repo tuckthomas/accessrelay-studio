@@ -57,12 +57,17 @@ internal static class ResourceMonitorChecks
         Check(!preferences.LoadXboxCpuConversion(), "A legacy installation did not default to automatic color conversion.");
         preferences.SaveXboxCpuConversion(true);
         Check(!preferences.LoadResourceMonitoring(), "Changing conversion enabled resource monitoring.");
+        var overlay = new StreamOverlaySettings(Enabled: false, Fps: false, JitterBuffer: true, Codec: true);
+        preferences.SaveStreamOverlay(overlay);
+        Check(!preferences.LoadResourceMonitoring() && preferences.LoadXboxCpuConversion(), "Overlay changed other desktop preferences.");
         preferences.SaveResourceMonitoring(true);
         Check(new DesktopPreferenceStore(directory).LoadXboxCpuConversion(), "CPU conversion did not persist independently.");
         preferences.SaveXboxCpuConversion(false);
+        Check(new DesktopPreferenceStore(directory).LoadStreamOverlay() == overlay, "Statistics choices did not survive other settings and restart.");
         Check(new DesktopPreferenceStore(directory).LoadResourceMonitoring(), "On did not persist across launches.");
         File.WriteAllText(Path.Combine(directory, "desktop-preferences.json"), "invalid");
         Check(!preferences.LoadResourceMonitoring(), "A damaged preference enabled sampling.");
+        Check(preferences.LoadStreamOverlay() == new StreamOverlaySettings(), "Damaged preferences did not reset overlay defaults.");
         Check(SystemPerformanceMonitor.ProcessPercent(TimeSpan.Zero, TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(1), 4) == 50,
             "Host CPU was not normalized to the whole machine.");
         Check(SystemPerformanceMonitor.ProcessPercent(TimeSpan.FromSeconds(2), TimeSpan.Zero, TimeSpan.FromSeconds(1), 4) is null

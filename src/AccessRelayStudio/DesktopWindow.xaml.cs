@@ -50,6 +50,7 @@ public sealed partial class DesktopWindow : Window
     private DesktopGameplayWindow? _gameplayWindow;
     private readonly SystemPerformanceMonitor _performance;
     private readonly DesktopPreferenceStore _preferences;
+    private StreamOverlaySettings _streamOverlay;
     private DesktopPcLibrary? _pcLibrary;
     private DesktopPcLibrary PcLibrary => _pcLibrary ??= new(AppWindow.Id, DesktopEnvironment.DataDirectory("Preferences"));
     private bool _libraryPreloadQueued;
@@ -93,6 +94,7 @@ public sealed partial class DesktopWindow : Window
         using (BenchmarkTrace.Measure("service.preferences")) _preferences = new(DesktopEnvironment.DataDirectory("Preferences"));
         using (BenchmarkTrace.Measure("desktop.xaml")) InitializeComponent();
         _resourceMonitoringEnabled = _preferences.LoadResourceMonitoring();
+        _streamOverlay = _preferences.LoadStreamOverlay();
         _notifications = new(Path.Combine(DesktopEnvironment.DataDirectory("Preferences") ?? Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AccessRelayStudio", "Preferences"), "notifications.json"));
         _notifications.Changed += QueueNotifications;
@@ -297,6 +299,13 @@ public sealed partial class DesktopWindow : Window
         };
     }
 
+    private void SetStreamOverlay(StreamOverlaySettings settings)
+    {
+        _preferences.SaveStreamOverlay(settings);
+        _streamOverlay = settings;
+        _vision?.RefreshStreamOverlay();
+    }
+
     private void PrepareVision()
     {
         var gamePlugins = _gamePlugins!;
@@ -307,6 +316,12 @@ public sealed partial class DesktopWindow : Window
                 Notifications = _notifications,
                 History = _history,
                 XboxCpuConversion = _preferences.LoadXboxCpuConversion(),
+                ReadStreamOverlay = () => _streamOverlay,
+                ToggleStreamOverlay = () =>
+                {
+                    SetStreamOverlay(_streamOverlay with { Enabled = !_streamOverlay.Enabled });
+                    if (_ready && !_closing) PublishSnapshot();
+                },
                 StopAllFromPlayer = StopAllAsync,
                 HasPendingEdits = () => _hasUnsavedChanges,
                 ShowPluginWorkspace = () => _nativeHome?.Visible == true ? OpenStudioAsync() : Task.CompletedTask,
@@ -849,6 +864,9 @@ public sealed partial class DesktopWindow : Window
             case "app.objectRemove":
             case "app.objectBenchmark":
                 return await _vision!.ObjectCommandAsync(method, args);
+            case "app.streamOverlaySet":
+                SetStreamOverlay(args.Read<StreamOverlaySettings>());
+                return _streamOverlay;
             case "app.xboxColorConversionSet":
                 bool forceCpu = args.GetProperty("forceCpu").GetBoolean();
                 _preferences.SaveXboxCpuConversion(forceCpu);
@@ -997,6 +1015,7 @@ public sealed partial class DesktopWindow : Window
             library = openingLibrary ? new { xbox = _vision.CachedXboxLibrary, pc = _pcLibrary?.CachedLibrary } : null,
             workspacePlugins = _gamePlugins!.WorkspacePresentations,
             settings = new { xboxCpuConversion = _vision!.XboxCpuConversion, driverAvailable = VirtualMicDriver.IsAvailable, buildFolder = AppContext.BaseDirectory, appDirectory = AppContext.BaseDirectory,
+                streamOverlay = _streamOverlay,
                 narration = _narration.Snapshot(),
                 profileDirectory = _controller!.ProfileDirectory,
                 engine = "C# / .NET", interfaceTechnology = "React / WebView2 · local bundled files", platform = "Windows x64",

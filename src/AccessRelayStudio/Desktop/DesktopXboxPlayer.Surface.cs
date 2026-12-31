@@ -119,6 +119,7 @@ public sealed partial class DesktopXboxPlayer
             PluginMenu.Margin = new Thickness(menuLeft, 68, 14, 0);
         }
         Details.Width = Math.Clamp(width - 28, 1, _panel == Panel.Feedback ? 520 : 385);
+        LayoutStreamOverlay();
         if (_videoWidth != size.Width || _videoHeight != size.Height)
         {
             _videoWidth = size.Width; _videoHeight = size.Height;

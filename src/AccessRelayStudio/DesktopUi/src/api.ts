@@ -130,7 +130,9 @@ export const previewState: StudioState = {
     dataset: { analysisId: '', maxMinutes: 60, referenceMs: 30_000, trainingMs: 600_000, maxTrainingMs: 1_800_000, recordings: [], pieces: null },
     training: { installed: false, minimumMs: 60_000, goalMs: 600_000, gpu: { supported: true, name: 'Example GPU', reason: null } },
     status: { isRunning: false, isStarting: false, busy: false, message: 'Voice processing is off.', inputPeak: 0, outputPeak: 0, bufferedMilliseconds: 0 } },
-  settings: { driverAvailable: true, profileDirectory: 'Local profile storage', appDirectory: 'Installed application folder', platform: 'Windows x64', resourceMonitoringEnabled: true }
+  settings: { driverAvailable: true, profileDirectory: 'Local profile storage', appDirectory: 'Installed application folder', platform: 'Windows x64', resourceMonitoringEnabled: true,
+    streamOverlay: { enabled: true, roundTrip: true, jitter: true, packetLoss: true, packetsLost: false, jitterBuffer: false,
+      resolution: true, fps: true, bitrate: true, decode: false, framesDropped: false, codec: false, decoder: false } }
 };
 const gigabyte = 2 ** 30;
 const previewModel = (id: string, name: string, bytes: number, summary: string, fit = { level: 'good', reason: 'Needs about 0.7 GB of your 12 GB of video memory.' }) =>
@@ -234,6 +236,7 @@ async function previewCommand(method: string, args: any): Promise<any> {
   if (method === 'app.draftState') return null;
   if (method === 'app.themeSet') return null;
   if (method === 'app.resourceMonitoringSet') { previewState.settings.resourceMonitoringEnabled = args.enabled === true; return null; }
+  if (method === 'app.streamOverlaySet') { previewState.settings.streamOverlay = { ...args }; return previewState.settings.streamOverlay; }
   if (method.startsWith('app.assistant')) {
     const assistant = previewState.settings.assistant ||= { access: { enabled: false, drafts: false, offline: false }, bridgeAvailable: false,
       drafts: [], jobs: [], canUndo: false, registration: { inputs: [], interpreterRegistered: false, workspaceRegistered: false }, clientConfiguration: 'Design preview — no MCP server is running.' };

@@ -1333,6 +1333,25 @@ div.ui-toast-message { display: grid; justify-items: start; gap: var(--space-2);
 .overlay-anchors .ui-selectable-card span { width: 16px; height: 5px; background: currentColor; border-radius: var(--radius-pill); }
 .overlay-anchors .selected span { background: var(--accent); }
 .overlay-example { display: grid; gap: var(--space-3); min-width: 0; }
+.stream-stat-options {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 166px), 1fr));
+  column-gap: var(--space-3); margin-top: var(--space-2);
+}
+.overlay-viewport.stream-stat-preview {
+  align-items: flex-start; justify-content: flex-end; aspect-ratio: auto; min-height: 112px;
+  padding: 0; border-radius: 0;
+}
+.stream-stat-strip {
+  display: flex; flex-wrap: wrap; justify-content: flex-end; column-gap: 1em; padding: 7px 12px;
+  color: var(--on-media); background: var(--player-stats-background);
+  font-size: var(--text-sm); font-weight: var(--weight-semibold); font-variant-numeric: tabular-nums;
+}
+.stream-stat-strip span { white-space: nowrap; }
+.stream-stat-strip b { display: inline-block; font-weight: inherit; text-align: right; }
+.stream-stat-strip b::before { content: attr(data-template); display: block; visibility: hidden; height: 0; }
+@media (forced-colors: active) {
+  .stream-stat-strip { background: Canvas; color: CanvasText; }
+}
 .overlay-viewport {
   display: flex; isolation: isolate; position: relative; aspect-ratio: 16 / 9; min-height: 180px;
   border-radius: var(--radius-lg); padding: 16px 14px; overflow: hidden;

@@ -1,6 +1,7 @@
 /* Generated from tools/ui/tokens.json — run: node tools/ui/generate-tokens.mjs --write */
 :root {
   color-scheme: light;
+  --player-stats-background: #000000B3;
   --radius-sm: 6px;
   --radius-md: 10px;
   --radius-lg: 14px;

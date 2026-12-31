@@ -86,17 +86,7 @@ public sealed partial class DesktopXboxPlayer
         StreamFps.Text = stats?.DecodedFps is double fps ? $"{fps:0.00} FPS" : missing;
         StreamBitrate.Text = stats?.VideoMbps is double rate ? $"{rate:0.00} Mbps" : missing;
         StreamCodec.Text = stats?.VideoCodec ?? missing;
-        StreamDecoder.Text = stats?.VideoDecoder switch
-        {
-            null or "" => missing,
-            string name when name.StartsWith("d3d12h264", StringComparison.Ordinal) => "D3D12 hardware",
-            string name when name.StartsWith("d3d11h264", StringComparison.Ordinal) => "D3D11 hardware",
-            "avdec_h264" => "FFmpeg software",
-            "openh264dec" => "OpenH264 software",
-            "nvh264dec" or "nvh264sldec" => "NVIDIA hardware",
-            "qsvh264dec" => "Intel hardware",
-            string name => name
-        };
+        StreamDecoder.Text = StreamStatistics.DecoderName(stats?.VideoDecoder);
         StreamDecodeTime.Text = stats?.DecodeMs is double decode ? $"{decode:0.00} ms" : missing;
         StreamRoundTrip.Text = stats?.RttMs is double roundTrip ? $"{roundTrip:0.##} ms" : missing;
     }

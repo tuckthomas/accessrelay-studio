@@ -9,6 +9,7 @@ import { AssistantPanel } from './AssistantPanel';
 import { AiProvidersSettings } from './settings/AiProvidersSettings';
 import { NarrationPanel } from './NarrationPanel';
 import { AppearanceSettings } from './settings/AppearanceSettings';
+import { StreamOverlaySettings } from './settings/StreamOverlaySettings';
 import { NotificationSettings } from './settings/NotificationSettings';
 import { ChangeLog } from './settings/ChangeLog';
 
@@ -39,6 +40,7 @@ export function SettingsPage({ state, command, llmCommand, tab, onTab, openSwitc
     {tab === 'notifications' && state.notifications && <NotificationSettings notifications={state.notifications} command={command} />}
     {tab === 'general' && <>
       <AppearanceSettings themes={state.themes} openThemes={openThemes} />
+      <StreamOverlaySettings value={state.streamOverlay} command={command} />
       <NarrationPanel initial={state.narration} live={state.narrationStatus} command={command} />
       <div className="split-grid">
         <Card title="Switch and controller navigation" description="Navigate Studio with one or two switches. F8 starts or stops scanning; Escape stops it.">

@@ -13,6 +13,8 @@
                         <SolidColorBrush x:Key="OptionBrush" Color="#202A34"/>
                         <SolidColorBrush x:Key="LeaveBrush" Color="#8F3C22"/>
                         <SolidColorBrush x:Key="PlayerInk" Color="#EDF3F8"/>
+                        <SolidColorBrush x:Key="PlayerStatsInk" Color="#FFFFFF"/>
+                        <SolidColorBrush x:Key="PlayerStatsBackground" Color="#B3000000"/>
                         <SolidColorBrush x:Key="SubjectOutline" Color="#87DFB8"/>
                         <SolidColorBrush x:Key="SignalOutline" Color="#F0CD80"/>
                         <SolidColorBrush x:Key="FeedbackOutline" Color="#C4A3DF"/>
@@ -30,6 +32,8 @@
                         <SolidColorBrush x:Key="OptionBrush" Color="{ThemeResource SystemColorButtonFaceColor}"/>
                         <SolidColorBrush x:Key="LeaveBrush" Color="{ThemeResource SystemColorButtonFaceColor}"/>
                         <SolidColorBrush x:Key="PlayerInk" Color="{ThemeResource SystemColorButtonTextColor}"/>
+                        <SolidColorBrush x:Key="PlayerStatsInk" Color="{ThemeResource SystemColorWindowTextColor}"/>
+                        <SolidColorBrush x:Key="PlayerStatsBackground" Color="{ThemeResource SystemColorWindowColor}"/>
                         <SolidColorBrush x:Key="SubjectOutline" Color="{ThemeResource SystemColorButtonTextColor}"/>
                         <SolidColorBrush x:Key="SignalOutline" Color="{ThemeResource SystemColorButtonTextColor}"/>
                         <SolidColorBrush x:Key="FeedbackOutline" Color="{ThemeResource SystemColorButtonTextColor}"/>
@@ -58,6 +62,19 @@
                 </Style>
             </ResourceDictionary>
         </Grid.Resources>
+        <Border x:Name="StreamHud" Background="{ThemeResource PlayerStatsBackground}" Padding="12,7"
+                IsHitTestVisible="False" HorizontalAlignment="Right" VerticalAlignment="Top" Visibility="Collapsed">
+            <StackPanel x:Name="StreamReadings" Spacing="2">
+                <StackPanel.Resources>
+                    <Style x:Key="ReadingText" TargetType="TextBlock">
+                        <Setter Property="FontSize" Value="14"/>
+                        <Setter Property="FontWeight" Value="SemiBold"/>
+                        <Setter Property="Foreground" Value="{ThemeResource PlayerStatsInk}"/>
+                        <Setter Property="Typography.NumeralAlignment" Value="Tabular"/>
+                    </Style>
+                </StackPanel.Resources>
+            </StackPanel>
+        </Border>
         <local:PlayerNotification x:Name="Notice" Style="{StaticResource NotificationPanel}" VerticalAlignment="Center"
                 IsHitTestVisible="False" Visibility="Collapsed">
             <TextBlock Style="{StaticResource NotificationText}"/>

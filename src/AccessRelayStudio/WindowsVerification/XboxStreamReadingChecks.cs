@@ -1,10 +1,12 @@
 using System.Diagnostics;
+using AccessRelayStudio.Desktop;
 using AccessRelayStudio.RemotePlay;
 
 internal static class XboxStreamReadingChecks
 {
     internal static void Run()
     {
+        CheckOverlay();
         var stats = new XboxStatsCollector();
         long second = Stopwatch.Frequency;
         if (stats.SampleVideoBytes(false, 100, 0) != null ||
@@ -123,6 +125,35 @@ internal static class XboxStreamReadingChecks
             && result.Video == video, "Session totals are wrong.");
         Check(result.LongestGapMs == new XboxMetricSummary(20, 10.5, 19, 20), "A high-is-worse summary is wrong.");
         Check(result.Fps == new XboxMetricSummary(20, 50.5, 42, 41), "A low frame rate must be the worst one.");
+    }
+
+    private static void CheckOverlay()
+    {
+        long now = Stopwatch.GetTimestamp();
+        var sample = new XboxTransportStats(now, 17, 2, 3, 60, 1920, 1080, 8, 12, 4, 0, "ICE")
+            { VideoMbps = 22, VideoCodec = "H.264", VideoDecoder = "d3d12h264dec" };
+        var none = new StreamOverlaySettings(RoundTrip: false, Jitter: false, PacketLoss: false,
+            Resolution: false, Fps: false, Bitrate: false);
+        StreamReading[] Read(StreamOverlaySettings settings) => StreamStatistics.Format(settings, sample, now);
+        Check(!none.HasSelection && Read(none).Length == 0 && Read(new(Enabled: false)).Length == 0,
+            "Disabled or empty statistics left an overlay.");
+        Check(Read(none with { Fps = true }) is [{ Value: "60.0", Unit: "FPS" }],
+            "One selection should produce just one reading.");
+        var all = new StreamOverlaySettings(PacketsLost: true, JitterBuffer: true, Decode: true,
+            FramesDropped: true, Codec: true, Decoder: true);
+        var baseline = Read(all);
+        Check(baseline.Select(field => field.Value).SequenceEqual(new[] { "17.0", "2.0", "0.00",
+            "12", "8.0", "1920×1080", "60.0", "22.0", "3.0", "4", "H.264", "D3D12 hardware" }),
+            "Stream readout precision or order changed.");
+        Check(StreamStatistics.Format(all, null, now).Length == 0 &&
+            StreamStatistics.Format(all, sample, now + Stopwatch.Frequency * 4).Length == 0, "Stale statistics remained visible.");
+        var changed = StreamStatistics.Format(all, sample with { RttMs = null, JitterMs = 109.5,
+            DecodedFps = 9.86, VideoMbps = 100.23, PacketLossPercent = 0.11, Width = 640, Height = 480,
+            FramesDropped = 100234, VideoCodec = null, VideoDecoder = null }, now);
+        Check(changed[0].Value == "—" && changed[2].Value == "0.11" && changed[6].Value == "9.9" &&
+            changed[7].Value == "100.2", "Missing or fractional values lost precision.");
+        Check(baseline.Select(field => field with { Value = "" }).SequenceEqual(
+            changed.Select(field => field with { Value = "" })), "New readings changed the column layout.");
     }
 
     private static void CheckVideoChoices()

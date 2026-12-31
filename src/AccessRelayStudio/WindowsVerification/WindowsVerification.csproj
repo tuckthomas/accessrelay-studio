@@ -36,6 +36,8 @@
     <Compile Include="../Desktop/DesktopGameOverlayPlacement.cs;../Desktop/DesktopGameOutlineWindow.cs" Link="Desktop/%(Filename)%(Extension)" />
     <Compile Include="XboxDecoderSelectionChecks.cs" />
     <Compile Include="XboxStreamReadingChecks.cs" />
+    <Compile Include="../Desktop/DesktopPreferenceStore.cs;../Desktop/DesktopProtocol.cs;../Desktop/StreamStatistics.cs"
+             Link="Desktop/%(Filename)%(Extension)" />
     <Compile Include="CaptureCadenceChecks.cs" />
     <Compile Include="DiagnosticRecordingChecks.cs" />
     <Compile Include="ShotClipChecks.cs" />

@@ -118,6 +118,7 @@ public sealed partial class DesktopXboxPlayer
 
     private void Unbind()
     {
+        HideStreamOverlay();
         RestoreGuideCursor();
         _refresh?.Stop();
         _splashTimer?.Stop();
@@ -144,7 +145,7 @@ public sealed partial class DesktopXboxPlayer
         Guide.LostFocus += (_, _) => RestoreGuideCursor();
         foreach (var button in new[] { Grip, PluginButton, PluginQuickButton, PluginQuickDropdown, CompanionButton, MovementButton, PluginMenuClose, More, Guide, Dismiss, Sound, Expand, Overlays, PoseOverlays, Settings, Feedback,
             Disconnect, Return, Quieter, Louder, ResolutionPicker, RatePicker, DecoderPicker,
-            Advanced, StreamBufferPicker, AudioBufferPicker,
+            Advanced, StreamStatsToggle, StreamBufferPicker, AudioBufferPicker,
             Choice0, Choice1, Choice2, Choice3, Controller, ConnectController, Minimize, Stop, Draft, Save,
             PoseModalCancel, PoseModalEnable, CloseDisconnected, ReconnectPlayer })
         {
@@ -190,7 +191,7 @@ public sealed partial class DesktopXboxPlayer
         Panel.Rail => [More, Guide, Grip, PluginButton, PluginQuickButton, PluginQuickDropdown, CompanionButton, MovementButton, ConnectController],
         Panel.Options => [Dismiss, Sound, Expand, Settings, Feedback, Disconnect],
         Panel.PluginMenu => [PluginButton, PluginQuickButton, PluginQuickDropdown, CompanionButton, MovementButton, Grip, PluginMenuClose, Overlays, PoseOverlays, .. PluginMenuFocusTargets()],
-        Panel.Settings => [Return, Quieter, Louder, ResolutionPicker, RatePicker, DecoderPicker, Advanced, Controller, Minimize, Stop],
+        Panel.Settings => [Return, Quieter, Louder, ResolutionPicker, RatePicker, DecoderPicker, Advanced, StreamStatsToggle, Controller, Minimize, Stop],
         Panel.Advanced => [Return, StreamBufferPicker, AudioBufferPicker],
         Panel.VideoChoices => [Return, .. ChoiceButtons],
         Panel.Feedback => [Return, Draft, Save],
@@ -441,6 +442,7 @@ public sealed partial class DesktopXboxPlayer
                 finally { _reconnecting = false; }
             }
             else if (button == Settings) ShowPanel(Panel.Settings, keyboard);
+            else if (button == StreamStatsToggle) ToggleStreamOverlay?.Invoke();
             else if (button == Advanced) ShowPanel(Panel.Advanced, keyboard);
             else if (button == Feedback) ShowPanel(Panel.Feedback, keyboard);
             else if (button == Disconnect) CloseRequested?.Invoke();
@@ -583,6 +585,7 @@ public sealed partial class DesktopXboxPlayer
                 {
                     SplashOverlay.Visibility = Visibility.Collapsed;
                     _splashTimer?.Stop();
+                    RefreshStreamOverlay();
                     QueueClip();
                     return;
                 }
@@ -630,6 +633,7 @@ public sealed partial class DesktopXboxPlayer
     {
         SyncGuides();
         RefreshPluginMenuState();
+        RefreshStreamOverlay();
         var input = _runtime?.Latest?.Input;
         var state = new XboxPlayerControllerState(_connection is { Stopping: false, Peer: not null },
             input?.IsConnected == true, _connection?.ControllerAttached == true);
