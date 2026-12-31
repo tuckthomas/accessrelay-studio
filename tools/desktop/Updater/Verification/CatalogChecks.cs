@@ -66,8 +66,11 @@ internal sealed class CatalogChecks(GamePackLibrary library) : IMarketplaceInsta
         store._installed.Add(template with { Manifest = template.Manifest with { Id = "ahead", Version = "2.4.0" } });
         var offer = Listing(template.Manifest.Id, "1.0.10");
         const string catalog = MarketplaceClient.CatalogUrl;
-        // The theme list is optional, and this feed has none.
-        bool OnlyLists(string url) => url is catalog or MarketplaceClient.ContentUrl + MarketplaceClient.ThemesFile;
+        // Both the API and raw fallback may serve release notes. A refresh must
+        // still reject every package manifest, binary and cover request.
+        const string rawNotes = MarketplaceClient.ContentUrl + MarketplaceClient.ChangelogsFile;
+        bool OnlyLists(string url) => url is catalog or MarketplaceClient.ContentUrl + MarketplaceClient.ThemesFile
+            or MarketplaceClient.ChangelogsUrl or rawNotes;
         await Throws<HttpRequestException>(() => service.CheckInstalledAsync(default));
         Require(Snapshot().GetProperty("retryPending").GetBoolean(), "Offline failure was hidden.");
         Require(store._imports == 0 && feed.Requests.SequenceEqual([catalog, MarketplaceClient.ContentUrl + "catalog.json"]),
@@ -76,12 +79,22 @@ internal sealed class CatalogChecks(GamePackLibrary library) : IMarketplaceInsta
         feed.Data[catalog] = JsonSerializer.SerializeToUtf8Bytes(new MarketplaceCatalog(1, [
             Listing(template.Manifest.Id, "1.0.9"), offer, Listing("second", "1.2.0"),
             Listing("ahead", "2.0.0"), Listing("new", "1.0.0")]), GamePackDefinition.Json);
+        // Omit the API response so the raw fallback must supply the notes.
+        feed.Data[rawNotes] = JsonSerializer.SerializeToUtf8Bytes(new MarketplaceChangelogCatalog(1, new()
+        {
+            [offer.Id] = [new(offer.Version, "2026-12-30", "Sample update")]
+        }), GamePackDefinition.Json);
         await service.CheckInstalledAsync(default);
         await Command("refresh", new { });
         var pending = Snapshot().GetProperty("entries").EnumerateArray().Where(e => e.GetProperty("updateAvailable").GetBoolean()).ToArray();
         Require(pending.Length == 2 && pending[0].GetProperty("version").GetString() == offer.Version &&
             !Snapshot().GetProperty("retryPending").GetBoolean(), "Wrong package update set.");
-        Require(store._imports == 0 && feed.Requests.All(OnlyLists), "A refresh downloaded code or auto-installed.");
+        Require(feed.Requests.Contains(MarketplaceClient.ChangelogsUrl) && feed.Requests.Contains(rawNotes)
+            && pending.Single(e => e.GetProperty("id").GetString() == offer.Id).GetProperty("updateChangelog")
+                .EnumerateArray().Single().GetProperty("notes").GetString() == "Sample update",
+            "The catalog did not show the selected update's fallback release notes.");
+        Require(store._imports == 0, "A refresh installed a package.");
+        Require(feed.Requests.All(OnlyLists), "A refresh requested a non-metadata asset.");
         await Throws<InvalidOperationException>(() => Command("install", new { offer.Id, offer.Version, manifestSha256 = "changed" }));
         var confirmed = new { offer.Id, offer.Version, offer.ManifestSha256 };
         busy = true;
