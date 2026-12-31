@@ -1,0 +1,378 @@
+//! A message-only window on the native input thread. Discard everything except configured
+//! switch controls and the four controller keypad buttons. No text conversion or key log.
+use crate::platform::wide;
+use std::mem::size_of;
+const KEYBOARD: u32 = 1;
+#[repr(C)]
+#[derive(Default, Clone, Copy)]
+struct Registration {
+    page: u16,
+    usage: u16,
+    flags: u32,
+    target: isize,
+}
+#[repr(C)]
+#[derive(Default, Clone, Copy)]
+struct Device {
+    handle: isize,
+    kind: u32,
+}
+#[repr(C)]
+#[derive(Default)]
+struct Header {
+    kind: u32,
+    size: u32,
+    device: isize,
+    code: usize,
+}
+#[repr(C)]
+#[derive(Default)]
+struct Packet {
+    header: Header,
+    scan: u16,
+    flags: u16,
+    reserved: u16,
+    key: u16,
+    message: u32,
+    extra: u32,
+}
+#[repr(C)]
+#[derive(Default)]
+struct Message {
+    window: isize,
+    kind: u32,
+    wparam: usize,
+    lparam: isize,
+    time: u32,
+    x: i32,
+    y: i32,
+    private: u32,
+}
+#[link(name = "bcrypt")]
+unsafe extern "system" {
+    fn BCryptOpenAlgorithmProvider(
+        out: *mut isize,
+        name: *const u16,
+        provider: usize,
+        flags: u32,
+    ) -> i32;
+    fn BCryptHash(
+        algorithm: isize,
+        secret: usize,
+        secret_len: u32,
+        input: *const u8,
+        len: u32,
+        out: *mut u8,
+        capacity: u32,
+    ) -> i32;
+    fn BCryptCloseAlgorithmProvider(handle: isize, flags: u32) -> i32;
+}
+// Match GameSwitchInput's saved per-device SHA-256. Never expose keyboard paths in telemetry.
+fn configured(path: &str, id: &str) -> bool {
+    if id.len() != 64 || !id.bytes().all(|x| x.is_ascii_hexdigit()) {
+        return false;
+    }
+    let name = path.to_uppercase();
+    let mut h = 0;
+    let mut result = [0u8; 32];
+    unsafe {
+        if BCryptOpenAlgorithmProvider(&mut h, wide("SHA256").as_ptr(), 0, 0) < 0 {
+            return false;
+        }
+        let status = BCryptHash(
+            h,
+            0,
+            0,
+            name.as_ptr(),
+            name.len() as u32,
+            result.as_mut_ptr(),
+            32,
+        );
+        BCryptCloseAlgorithmProvider(h, 0);
+        status >= 0
+            && result
+                .iter()
+                .enumerate()
+                .all(|(i, &b)| u8::from_str_radix(&id[2 * i..2 * i + 2], 16) == Ok(b))
+    }
+}
+#[link(name = "user32")]
+unsafe extern "system" {
+    fn CreateWindowExW(
+        style: u32,
+        class: *const u16,
+        name: usize,
+        flags: u32,
+        x: i32,
+        y: i32,
+        w: i32,
+        h: i32,
+        parent: isize,
+        menu: usize,
+        instance: usize,
+        param: usize,
+    ) -> isize;
+    fn DestroyWindow(window: isize) -> i32;
+    fn PeekMessageW(m: *mut Message, window: isize, min: u32, max: u32, remove: u32) -> i32;
+    fn DispatchMessageW(m: *const Message) -> isize;
+    fn GetRegisteredRawInputDevices(buf: *mut Registration, count: *mut u32, size: u32) -> u32;
+    fn RegisterRawInputDevices(buf: *const Registration, count: u32, size: u32) -> i32;
+    fn GetRawInputDeviceList(buf: *mut Device, count: *mut u32, size: u32) -> u32;
+    fn GetRawInputDeviceInfoW(device: isize, command: u32, buffer: *mut u16, size: *mut u32)
+    -> u32;
+    fn GetRawInputData(
+        handle: isize,
+        command: u32,
+        buffer: *mut Packet,
+        size: *mut u32,
+        header: u32,
+    ) -> u32;
+}
+pub(super) struct Keyboard {
+    window: isize,
+    keypad_enabled: bool,
+    switch_id: String,
+    targets: [u32; 19],
+    device: isize,
+    switch: isize,
+    down: u8,
+    taps: u8,
+    held: u32,
+    pressed: u32,
+    blocked: u32,
+    suppressed: bool,
+    pub revision: u64,
+    pub changed: bool,
+}
+fn index(key: u16, extended: bool) -> Option<usize> {
+    Some(match key {
+        0x20 => 0,
+        0x0d => {
+            if extended {
+                2
+            } else {
+                1
+            }
+        }
+        0x25..=0x28 => 3 + usize::from(key - 0x25),
+        0x7c..=0x87 => 7 + usize::from(key - 0x7c),
+        _ => return None,
+    })
+}
+impl Keyboard {
+    pub fn open(keypad: bool, path: String, targets: [u32; 19]) -> Option<Self> {
+        if !keypad && path.is_empty() {
+            return None;
+        }
+        // Registration is per process. A managed owner has to detach first.
+        let size = size_of::<Registration>() as u32;
+        let mut items = [Registration::default(); 64];
+        let mut len = items.len() as u32;
+        let n = unsafe { GetRegisteredRawInputDevices(items.as_mut_ptr(), &mut len, size) };
+        if n > len
+            || n > 64
+            || items[..n as usize]
+                .iter()
+                .any(|k| k.page == 1 && k.usage == 6)
+        {
+            return None;
+        }
+        let window =
+            unsafe { CreateWindowExW(0, wide("STATIC").as_ptr(), 0, 0, 0, 0, 0, 0, -3, 0, 0, 0) };
+        if window == 0 {
+            return None;
+        }
+        let registration = Registration {
+            page: 1,
+            usage: 6,
+            flags: 0x2100,
+            target: window,
+        };
+        if unsafe { RegisterRawInputDevices(&registration, 1, size) } == 0 {
+            unsafe {
+                DestroyWindow(window);
+            }
+            return None;
+        }
+        let mut k = Self {
+            window,
+            keypad_enabled: keypad,
+            switch_id: path,
+            targets,
+            device: 0,
+            switch: 0,
+            down: 0,
+            taps: 0,
+            held: 0,
+            pressed: 0,
+            blocked: 0,
+            suppressed: false,
+            revision: 0,
+            changed: false,
+        };
+        k.scan(0);
+        Some(k)
+    }
+    fn scan(&mut self, removed: isize) {
+        let mut list = [Device::default(); 256];
+        let mut len = 256;
+        let count = unsafe {
+            GetRawInputDeviceList(list.as_mut_ptr(), &mut len, size_of::<Device>() as u32)
+        };
+        let (mut pad, mut switch) = (0, 0);
+        let (mut repeated, mut ambiguous) = (false, false);
+        if count <= 256 {
+            for entry in &list[..count as usize] {
+                if entry.kind != KEYBOARD || entry.handle == removed {
+                    continue;
+                }
+                let mut text = [0u16; 1024];
+                let mut capacity = 1024;
+                let n = unsafe {
+                    GetRawInputDeviceInfoW(
+                        entry.handle,
+                        0x20000007,
+                        text.as_mut_ptr(),
+                        &mut capacity,
+                    )
+                };
+                if n == 0 || n > 1024 {
+                    continue;
+                }
+                let name = String::from_utf16_lossy(&text[..n as usize]);
+                let name = name.trim_end_matches('\0');
+                if name
+                    .to_ascii_uppercase()
+                    .starts_with(r"\\?\HID#VID_045E&PID_0B02&IG_00#")
+                {
+                    if self.keypad_enabled {
+                        repeated |= pad != 0;
+                        pad = entry.handle;
+                    }
+                } else if !self.switch_id.is_empty() && configured(name, &self.switch_id) {
+                    ambiguous |= switch != 0;
+                    switch = entry.handle;
+                }
+            }
+        }
+        if repeated {
+            pad = 0;
+        }
+        if ambiguous {
+            switch = 0;
+        }
+        if pad != self.device || switch != self.switch {
+            self.down = 0;
+            self.taps = 0;
+            self.held = 0;
+            self.pressed = 0;
+            self.blocked = 0;
+            self.revision = self.revision.wrapping_add(1);
+            self.device = pad;
+            self.switch = switch;
+        }
+    }
+    fn process(&mut self, event: &Packet) {
+        let id = event.header.device;
+        if id == 0 || event.header.kind != KEYBOARD {
+            return;
+        }
+        let up = event.flags & 1 != 0;
+        if id == self.device {
+            let paddle = match event.key {
+                0x6f => 1,
+                0x6a => 2,
+                0x6d => 4,
+                0x6b => 8,
+                _ => return,
+            };
+            if up {
+                self.down &= !paddle;
+            } else if self.down & paddle == 0 {
+                self.down |= paddle;
+                if !self.suppressed {
+                    self.taps |= paddle;
+                }
+            }
+        } else if id == self.switch
+            && let Some(i) = index(event.key, event.flags & 2 != 0)
+            && self.targets[i] != 0
+        {
+            let bit = 1u32 << i;
+            if up {
+                self.held &= !bit;
+                self.blocked &= !bit;
+            } else if self.held & bit == 0 {
+                self.held |= bit;
+                if self.suppressed {
+                    self.blocked |= bit;
+                } else if self.blocked & bit == 0 {
+                    self.pressed |= bit;
+                }
+            }
+        }
+    }
+    pub fn sample(&mut self, suppressed: bool) -> (u8, u8, bool, u32) {
+        if suppressed != self.suppressed {
+            self.suppressed = suppressed;
+            self.pressed = 0;
+            self.taps = 0;
+            self.blocked |= self.held;
+        }
+        let mut msg = Message::default();
+        self.changed = false;
+        for _ in 0..128 {
+            if unsafe { PeekMessageW(&mut msg, self.window, 0, 0, 1) } == 0 {
+                break;
+            }
+            if msg.kind == 0xfe {
+                self.scan(if msg.wparam == 2 { msg.lparam } else { 0 });
+                self.changed = true;
+            } else if msg.kind == 0xff {
+                let mut packet = Packet::default();
+                let mut size = size_of::<Packet>() as u32;
+                if unsafe {
+                    GetRawInputData(
+                        msg.lparam,
+                        0x10000003,
+                        &mut packet,
+                        &mut size,
+                        size_of::<Header>() as u32,
+                    )
+                } == size_of::<Packet>() as u32
+                {
+                    self.process(&packet);
+                }
+            }
+            unsafe {
+                DispatchMessageW(&msg);
+            }
+        }
+        let mut keys = (self.held | std::mem::take(&mut self.pressed)) & !self.blocked;
+        let mut controls = 0;
+        while keys != 0 {
+            controls |= self.targets[keys.trailing_zeros() as usize];
+            keys &= keys - 1;
+        }
+        (
+            self.down,
+            std::mem::take(&mut self.taps),
+            self.switch != 0,
+            if suppressed { 0 } else { controls },
+        )
+    }
+}
+impl Drop for Keyboard {
+    fn drop(&mut self) {
+        let reg = Registration {
+            page: 1,
+            usage: 6,
+            flags: 1,
+            target: 0,
+        };
+        unsafe {
+            RegisterRawInputDevices(&reg, 1, size_of::<Registration>() as u32);
+            DestroyWindow(self.window);
+        }
+    }
+}

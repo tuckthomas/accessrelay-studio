@@ -1,4 +1,5 @@
 //! Single-writer control plane. The same pad layout is used for replay, USB/IP and Remote Play.
+pub mod devices;
 pub mod input;
 pub mod replay;
 pub mod scheduler;

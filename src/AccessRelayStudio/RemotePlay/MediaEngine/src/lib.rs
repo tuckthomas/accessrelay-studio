@@ -8,6 +8,7 @@ pub mod audio;
 pub mod clock;
 pub mod control;
 pub mod live_v3;
+mod platform;
 pub mod vision;
 mod video;
 pub mod d3d12;
