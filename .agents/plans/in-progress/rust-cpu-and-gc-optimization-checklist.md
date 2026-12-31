@@ -19,7 +19,7 @@ A checked source task means its implementation is present. This does not establi
 | Phase | Owner | Current state |
 | --- | --- | --- |
 | 0 | Codex | Paired branches pushed. Recheck the recorded baselines at measurement time. |
-| 1 | Codex, Claude for GC-1 only | Replay selected and counters added. Collection deferred. |
+| 1 | Codex, Claude for GC-1 only | Replay selected. Counters and offline correlation added. Collection deferred. |
 | 2 | Codex | Native transport, controller, Lua, movement and offline decision code in place. Desktop handoff in progress. |
 | 3 | Codex | Typed provider and policy contracts implemented in both repos. Package execution and comparison pending. |
 | 4–5 | Codex | Model workers, GPU path, feedback, clips and manual recording implemented. UI integration and profiling pending. |
@@ -27,7 +27,9 @@ A checked source task means its implementation is present. This does not establi
 | 7 | Codex | Startup, previews, history, desktop lifecycle and packaging in progress. |
 | 8 | Codex | All builds, test runs and benchmark measurements deferred. |
 
-### Claude assignment GC-1 · Reserved for Claude · Extra reasoning
+### Claude assignment GC-1 · Source received and reviewed · Extra reasoning
+
+GC-1 is complete for this pass. Codex integrated the helper into `stream_ab.py --correlate`. No additional Claude work is assigned. Test execution and replay evidence remain open.
 
 **Scope** One offline helper for the Phase 1 GC correlation task, used again in Phase 8. Work in the Studio migration checkout on `feature/rust-realtime-engine`. Codex owns all other work, including trace capture, benchmark integration and review. Keep this to one implementation pass. Stop after handing back the diff and any open questions.
 

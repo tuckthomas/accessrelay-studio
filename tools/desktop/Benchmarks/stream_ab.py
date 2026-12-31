@@ -14,7 +14,7 @@ from pathlib import Path
 from statistics import median
 
 PROFILES = ("lan", "single-0.1", "single-1", "burst", "jitter")
-WORKLOADS = ("idle", "active", "recording", "pose")
+WORKLOADS = ("idle", "active", "recording", "pose", "controller-only", "direct", "window", "combined")
 GROUPS = (
     ("Vision", ("vision_ms",)),
     ("Controller to screen", ("physical_to_photon_ms",)),
@@ -23,6 +23,10 @@ GROUPS = (
     ("Load", ("cpu_pct", "system_cpu_pct", "gpu_pct", "delivered_frames")),
     ("Process GC", ("process_pause_ms", "process_gen0", "process_gen1", "process_gen2",
                     "process_private_mib", "process_bytes_per_frame")),
+    ("Engine", ("decode_interval_ms", "predict_interval_ms", "input_interval_ms", "handoff_ms",
+                "deadline_late_ms", "missed_deadlines", "queue_depth", "dropped_frames",
+                "process_gen2_loh_mib", "native_allocated_mib", "engine_cpu_pct", "webview_cpu_pct",
+                "speech_cpu_pct", "speaker_cpu_pct", "narration_cpu_pct", "audio_gaps")),
     ("Memory", ("working_set_mib", "vram_mib", "allocated_mib_sec")),
     ("Connection", ("first_decode_ms",)),
     ("Recording", ("vision_delta_ms", "skipped_pct")),
@@ -113,7 +117,7 @@ def report(rows):
                 delta = per_pass([[y-x for x, y in zip(left, right)] for left, right in trials])
                 status = "Under 3 pairs" if len(trials) < 3 else "Review"
                 # A lone crash cannot disappear into a median across runs.
-                if index == 9:
+                if title == "Reliability":
                     if key == "soak_hours":
                         if any(v[0] < 2 for group in groups for v in group):
                             status = "Short soak"
@@ -124,9 +128,48 @@ def report(rows):
                     status = "Regression" if any(x > 0 for x in delta[1:]) else "Tails match or improve"
                 lines.append(f"| {index}. {title} / {key} | {fixture}, {profile}, {work} | {len(trials)} | "
                              f"{fmt(a)} | {fmt(b)} | {fmt(delta)} | {status} |")
-    lines += ["", "**HOLD** until joint review of all nine metrics, repeated matched workloads, two-hour soaks,",
+    lines += ["", "**HOLD** until joint review of all metric groups, repeated matched workloads, two-hour soaks,",
               "physical trials, voice, reconnects, adapter changes, GPU validation, WARP and cross-vendor evidence."]
     return "\n".join(lines) + "\n"
+
+
+def correlate_trace(document):
+    """One process lifetime and QPC timeline. Preserve unobserved intervals."""
+    if __package__:
+        from .gc_overlap import correlate
+    else:
+        from gc_overlap import correlate
+    identity = {key: document[key] for key in ("pid", "process_start", "frequency")}
+    if any(type(n) is not int or n < 0 for n in identity.values()) or not identity["pid"]:
+        raise ValueError("invalid process or clock identity")
+    intervals, trace = document["intervals"], document.get("trace")
+    if not isinstance(intervals, list):
+        raise ValueError("intervals must be an array")
+    pauses = None
+    if trace is not None:
+        if any(type(trace[key]) is not int or trace[key] != n for key, n in identity.items()):
+            raise ValueError("GC trace belongs to another process lifetime or QPC clock")
+        start, end, pauses = trace["start"], trace["end"], trace["pauses"]
+        if (type(start) is not int or type(end) is not int or end < start
+                or not isinstance(pauses, list)):
+            raise ValueError("invalid pause coverage")
+    rows = correlate(intervals, pauses, identity["frequency"])
+    groups = {}
+    for row in rows:
+        if row["start"] < identity["process_start"] or not row["stage"].strip():
+            raise ValueError("interval outside process lifetime or missing stage")
+        if any(key in row and (type(row[key]) is not int or row[key] != n) for key, n in identity.items()):
+            raise ValueError("mixed process lifetimes or clocks")
+        if trace is not None and not (start <= row["start"] <= row["end"] <= end):
+            row["gc_overlap_ms"] = None
+        overlap = row["gc_overlap_ms"]
+        category = "unobserved" if overlap is None else "overlap" if overlap else "no_overlap"
+        group = groups.setdefault(row["stage"], {}).setdefault(category, [])
+        group.append(row["duration_ms"])
+    stats = {name: {key: dict(count=len(values), duration_ms=dict(
+        zip(("p50", "p95", "p99"), summary(values)))) for key, values in buckets.items()}
+        for name, buckets in groups.items()}
+    return {**identity, "intervals": rows, "by_stage": stats}
 
 
 def main():
@@ -136,6 +179,7 @@ def main():
     action = parser.add_mutually_exclusive_group(required=True)
     action.add_argument("--profiles", type=Path)
     action.add_argument("--compare", type=Path)
+    action.add_argument("--correlate", type=Path)
     action.add_argument("--schema", action="store_true")
     args = parser.parse_args()
     if args.profiles:
@@ -145,6 +189,9 @@ def main():
                 writer = csv.writer(f)
                 writer.writerow(["ordinal", "drop", "delay_ms"])
                 writer.writerows(schedule(p, args.packets, args.seed))
+    elif args.correlate:
+        document = json.loads(args.correlate.read_text(encoding="utf-8-sig"))
+        print(json.dumps(correlate_trace(document), allow_nan=False))
     elif args.compare:
         print(report(json.loads(s) for s in args.compare.read_text(encoding="utf-8-sig").splitlines() if s.strip()))
     else:

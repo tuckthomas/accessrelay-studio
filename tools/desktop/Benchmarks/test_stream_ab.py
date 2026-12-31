@@ -1,8 +1,23 @@
 import unittest
-from stream_ab import compare, report, schedule, summary
+from stream_ab import compare, correlate_trace, report, schedule, summary
 
 
 class Tests(unittest.TestCase):
+    def test_single_lifetime_gc_coverage(self):
+        identity = dict(pid=18, process_start=1000, frequency=1000)
+        capture = dict(identity, start=1010, end=1050, pauses=[[1020, 1040]])
+        stages = [dict(stage="input", start=i, end=i + 10) for i in range(1000, 1051, 10)]
+        data = dict(identity, intervals=stages, trace=capture)
+        report_data = correlate_trace(data)
+        self.assertEqual([x["gc_overlap_ms"] for x in report_data["intervals"]], [None, 0, 10, 10, 0, None])
+        self.assertEqual(report_data["by_stage"]["input"]["overlap"]["count"], 2)
+        self.assertNotIn("gc_overlap_ms", stages[0])
+        missing = correlate_trace(dict(data, trace=None))
+        self.assertEqual(missing["by_stage"]["input"]["unobserved"]["count"], 6)
+        for key in identity:
+            with self.assertRaises(ValueError):
+                correlate_trace(dict(data, trace={**capture, key: 42}))
+
     def test_profiles(self):
         for profile, losses in zip(("lan", "single-0.1", "single-1", "burst", "jitter"), (0, 10, 100, 99, 0)):
             packets = list(schedule(profile, 10000, 23))
