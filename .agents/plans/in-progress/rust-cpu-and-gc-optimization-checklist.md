@@ -1,0 +1,134 @@
+# End-to-end Rust real-time engine checklist
+
+**Status** - Planned, 31 December 2026. Implementation and validation are pending.
+
+**Architecture decision** - Rust owns the entire real-time path from media reception and physical input through presentation, vision, audio processing, output arbitration, deadline scheduling and controller transmission. C# manages the Studio UI, configuration, accounts and session lifecycle through asynchronous commands and telemetry. No frame, audio block, input sample or controller deadline may require managed execution.
+
+**Goal** - Reduce CPU saturation and isolate real-time processing from .NET garbage collection (GC) pauses while preserving stream cadence, vision accuracy, controller timing and audio quality. Profiling guides migration order and implementation choices within the Rust engine.
+
+**Scope** - The engine owns work that must run on a frame, packet, audio, input or deadline schedule. It can use native libraries, device drivers and GPU runtimes directly. Studio retains setup, editor and display logic, authentication, profile storage, history queries, model installation, offline training, MCP and export. These services exchange commands, immutable snapshots or completed data with the engine.
+
+Source paths below are relative to `src/AccessRelayStudio` unless stated otherwise. The Engine and Runtime project files link source from this directory. Live dependencies also exist in `Desktop` and in the repository's `tools/desktop` helper processes.
+
+## 1. Establish a reproducible baseline
+
+The reported symptom is stream lag at 99% system CPU usage with 16-21 GB of 32 GB RAM in use. Studio's share of that CPU load remains unknown. At 60 FPS, the interval between frames is 16.67 ms.
+
+Previous shot recordings contain the following process-wide GC pause totals per approximately one-second telemetry window. Each distinct capture timestamp counts once, even when multiple frames contain the same telemetry.
+
+| Studio build | Recording | Windows | Median pause total | Maximum pause total |
+| --- | --- | ---: | ---: | ---: |
+| beta.83 | `diagnostic-20261231-002015-d5e48108` | 108 | 16.13 ms | 166.60 ms |
+| beta.84 | `diagnostic-20261231-040728-c6108f10` | 15 | 2.28 ms | 8.65 ms |
+| beta.85 | `diagnostic-20261231-051727-7711a102` | 38 | 0.00 ms | 7.66 ms |
+
+These samples cover different builds and gameplay modes. They cannot establish the effect of a code change. Beta.85 also had slow presentation intervals in windows with zero recorded GC pause time.
+
+- [ ] Choose a fixed 1440p60 replay with representative quiet periods, active predictions, pose analysis and diagnostic capture. Preserve input events and timestamps. Record the build, plugin versions, hardware, model settings and execution providers.
+- [ ] Establish separate runs with diagnostics off and on. Hold the replay, enabled features, warm-up period and measurement duration constant between baseline and candidate runs.
+- [ ] Capture system CPU and Studio process CPU separately using `SystemPerformanceMonitor.cs`. Measure the engine, WebView and voice, speaker and narration helpers separately to catch work shifted between processes. Profile CPU time by thread and call stack across capture, decoding, presentation, vision, inference, controller output, audio, UI and recording.
+- [ ] Record managed allocation rate in MiB/s, bytes per frame, allocation stacks, Gen 0/1/2 collections, large object heap allocations and individual GC pause durations. Distinguish process-wide totals from capture-thread measurements in `VisionSession.cs` and `VisionPerformance.cs`.
+- [ ] Align GC events with decode, presentation, prediction and controller timestamps. Record p50, p95 and p99 intervals, dropped frames, queue depth and missed deadlines. Investigate stalls without GC separately, including CPU scheduling delays, GPU waits and network gaps.
+- [ ] Reuse `XboxAbBenchmark.cs`, `StreamPressure.cs` and `GStreamerStages.cs` where applicable. Measure profiling overhead and record normal run-to-run variation before setting acceptance thresholds.
+- [ ] Add test cases for controller-only operation, direct Remote Play, external window capture and simultaneous vision, captions, voice effects and recording. Record which backend actually ran. Measure inactive, steady-state and peak load separately.
+
+## 2. Transfer real-time ownership to Rust
+
+- [ ] Trace both the GStreamer and Rust media backends from reception through decode and presentation. Map every managed callback, lock, queue and GPU resource that the engine must take over.
+- [ ] Move media scheduling, frame queues, GPU surface lifetimes and presentation into Rust. Keep rendering and controller delivery independent of slow inference, diagnostic writes and UI updates.
+- [ ] Move physical and accessible input sampling, prediction submission, output arbitration, release scheduling and controller transmission into Rust. Use `StudioRuntime.SubmitVisionPrediction`, `ControllerOutputArbiter.cs` and `ReleaseScheduler.cs` as behavioral references.
+- [ ] Preserve physical input priority, accessibility controls, cancellation, stale-session rejection, release deadlines and disconnect behavior. Ensure exactly one component can issue live output.
+- [ ] Replay identical controller events through the existing and Rust schedulers with live output disabled. Compare output sequences and deadline errors before transferring control to Rust.
+- [ ] Define asynchronous configuration and session commands from Studio. Publish bounded telemetry snapshots that the UI can consume at its own rate. Keep managed locks, synchronous callbacks and acknowledgments out of the real-time loop.
+
+### Media transport, capture and clocks
+
+- [ ] Make Rust the production media owner. `XboxMediaBackendSelection` in `RemotePlay/RustMediaPeer.cs` currently defaults to GStreamer. Remove the managed default and override dependency at cutover. Route any retained codec or software fallback through Rust.
+- [ ] Reuse the existing Rust `RemotePlay/MediaEngine` and transport code. Move the observation pump in `XboxRemoteConnection.cs` and the texture, CPU frame, compressed video, caption audio and channel callbacks in `RustMediaPeer.cs` into the engine. Verify each path with subscribers enabled.
+- [ ] Preserve packet ordering, jitter buffering, loss recovery, keyframe requests, audio synchronization, channel readiness and stall detection. Separate media recovery from Studio's account renewal and session keepalive work. Test reconnects and voice renegotiation without duplicate outputs.
+- [ ] Cover both direct decode and external Windows Graphics Capture. Port the live work in `DecodedStreamCapture.cs`, `RemotePlayCapture.cs`, `CaptureD3D11*.cs` and `LatestFrameBuffer.cs`. Handle resize, minimize, source closure, adapter changes and device loss without reusing stale frames.
+- [ ] Preserve D3D11 and D3D12 texture ownership, fences, CUDA interop, NV12 conversion, CPU readback and software decode. Keep swap-chain attachment and window layout in Studio. Verify that presentation continues when the UI dispatcher is busy.
+- [ ] Move frame correlation, timing windows and delay compensation from `XboxFrameClock.cs`, `StreamTelemetry.cs`, `StreamDelayTracker.cs` and `XboxStreamTelemetryReader.cs` into Rust. Map source timestamps to one monotonic clock for audio, frames, input, deadlines and recordings. Distinguish missing samples from zero and reset timing on source changes.
+
+### Controller devices, accessibility and output routes
+
+- [ ] Port `StudioRuntime.Poll` and the live readers under `Input/`. Preserve GameInput, raw HID, SDL, driver and keyboard paddle selection, foreground and background operation, device identity, hot-plug, wireless wake and idle waits. Exclude virtual devices from physical selection.
+- [ ] Receive raw paddle and switch events independently of the managed window message pump. Preserve brief taps between polls, editor suppression, held versus pressed edges and Co-Pilot ownership of buttons, triggers and axes. Test device changes during a hold.
+- [ ] Reproduce the ordering of deadzones, smoothing, sticky buttons, reserved triggers, voice actions and manual overrides. Move switch navigation, player-menu input capture and neutral-state gating to Rust. Keep focus rendering in the UI and preserve the generation and sequence rules used by `switch-scanner.ts`.
+- [ ] Transfer active route selection, retry timing and neutralization from `ControllerOutputRouter.cs` and desktop timers. Cover local USB/IP output through the existing Rust virtual Xbox host and ordered Remote Play reports through `XboxStreamControllerOutput.cs`. Verify report layout, sample timestamps, backpressure and exactly one active destination.
+- [ ] Preserve controller isolation across route changes and crashes. Coordinate HidHide setup and restoration with Studio outside the polling loop. Verify disconnect, stop and shutdown release held controls and detach readers before device handles are freed.
+- [ ] Port lock, release and profile feedback dispatch from `AccessibilityFeedback.cs` and `WindowsFeedbackOutput.cs`. Bound cue queues, cancel stale audio and vibration on device or profile changes and keep driver calls off the deadline thread.
+
+### Script execution, movement and controller policies
+
+- [ ] Move `MacroEngine.Tick` and live `LuaControllerScript.cs` execution off MoonSharp in the managed poll loop. Host Lua from Rust and preserve the restricted API, instruction budget, waits, cancellation, tuning, script state and reset rules, replay, sound and plugin actions. Measure script VM pauses separately from .NET GC.
+- [ ] Verify saved scripts, built-in sequences, moved add-on actions, pose signals, practice inputs and calibration trials against the same timestamped inputs. Keep the editor and MCP offline rehearsal synchronized with live semantics by running shared cases against `src/AccessRelayStudio.Application/LuaSimulation.cs` and the native runtime.
+- [ ] Move live `VisionMovement`, `VisionAutopilot`, `AutopilotActions` and goal selection into Rust. Preserve per-axis manual priority, hold ownership, offline-only restrictions, stop on manual input, stale evidence rejection and cancellation when a script starts. Discard delayed worker results after ownership changes.
+- [ ] Replace the shared managed lock and timer dependency in polling and scheduled releases. Preserve high-resolution wakes, late-wake freshness checks, cancellation and the single report writer for polling and deadline events. Verify the wireless sleep exception only under its existing Remote Play conditions.
+
+## 3. Move vision plugin calls into the Rust engine
+
+Studio already shares pixels and classification masks with Rust. The current C# host still serializes requests and parses JSON responses for each observation. The Rust engine will invoke prediction, scene analysis and tracking directly.
+
+- [ ] Measure call frequency, payload sizes, allocations and CPU time in `NativeVisionSessions.cs`, `NativeVisionRuntime.cs` and the Marketplace plugin's `native/src/abi.rs` to establish the cost of the existing path.
+- [ ] Replace the per-frame C# round trip with typed Rust calls inside the engine. Use a versioned native interface where separately loaded plugins require one. Reserve JSON for configuration, persistence and infrequent operations.
+- [ ] Define buffer ownership, lifetimes, capacities and error handling for pixels, masks, pose samples, movement history, tracked objects and prediction results. Specify field widths, layout and optional values across the plugin boundary.
+- [ ] Reuse per-session storage and shared frame buffers. Prevent borrowed pointers from surviving a call. Keep allocation and deallocation on the same side of the interface.
+- [ ] Preserve sequence and timestamp checks, finite-number validation, prediction deadlines, cancellation and session isolation. Test malformed lengths, missing fields, oversized responses and incompatible plugin versions.
+- [ ] Verify prediction, scene and tracking results against the existing implementation on identical recorded inputs. Remove the managed per-frame dispatch and JSON paths after parity checks pass.
+- [ ] Keep the shared engine contract game-neutral in Studio. Keep game-specific Rust implementations and their tests in the Marketplace repository.
+- [ ] Inventory active managed and native plugin entry points in `InstalledGamePlugins.cs`. Cover region tracking, environment monitoring, pose signals, guides, movement, actions, feedback and history events. Coordinate the native contract and package rollout before removing managed live dispatch. Reject an incompatible live plugin before arming output.
+
+## 4. Migrate vision processing and diagnostic capture
+
+- [ ] Port both predictor and direct model modes from `VisionSession.cs`. Include acquisition, calibration crops, temporal RGB history, region tracking and CPU or CUDA inference in `VisionModel.cs`. Reset history on capture gaps and generation changes. Preserve readiness and arming checks.
+- [ ] Port the live model preparation and result handling in `VisionAnalysisModels.cs` to Rust. Reuse scratch storage for keypoints, detections, sorting and duplicate filtering.
+- [ ] Replace per-inference task creation and filtering in `VisionPoseWorker.cs` with persistent Rust workers. Preserve cancellation, pose selection and frame freshness.
+- [ ] Move the live work in `VisionObjectWorker.cs` and `VisionObjectModel.cs` into Rust. Reuse frame storage, scene fingerprints and model output buffers. Protect snapshots held by concurrent readers.
+- [ ] Preserve primary and movement model selection, per-add-on overrides, shared object inference and result freshness. Distinguish a valid empty detection from missing or late evidence. Keep optional overlay and object jobs from delaying active predictions.
+- [ ] Move feedback heading detection, OCR scheduling and live environment monitoring into Rust. Preserve the priority of time-sensitive decisions and feedback over background HUD reads. Port the validation and timing updates in `DesktopVisionService.cs` (`HandleOcrFeedback`) without making decisions depend on UI dispatch or profile writes.
+- [ ] Validate feedback against the current session, action, profile and receipt. Preserve independent timing and tempo limits, review behavior and pending updates for the next attempt. Prevent stale or paused sessions from changing live settings.
+
+### Recording and synchronized evidence
+
+- [ ] Move frame metadata capture and clip buffering from `VisionDiagnosticRecorder.cs` and `ShotClipRecording.cs` into bounded native queues. Hand off completed snapshots for asynchronous export without blocking capture.
+- [ ] Confirm that disabling recording removes diagnostic work from the frame loop. Verify saved clips, timestamps and diagnostic fields remain complete under queue pressure.
+- [ ] Cover full-game recording separately from shot clips. Transfer the live paths in `GameRecorder.cs`, `WindowGameVideo.cs`, `CompressedShotRing.cs` and `GpuShotPool.cs` to Rust. Preserve keyframe recovery, segment boundaries, capture timestamps and alignment with `frames.csv` and `controller.csv`. Closing the preview must leave whole-game recording running.
+- [ ] Move physical input recording, stroke capture, training frame capture, `GameInputLog` and `VisionTrainingTrace` producers into Rust. Preserve raw input before scripts, actual output acceptance and separate poll and deadline timestamps. Keep training interlocks and recording limits intact.
+- [ ] Bound recording queues by memory and age. Verify slow storage, disk exhaustion, encoder failure and interrupted shutdown produce visible loss or failure information without delaying gameplay. Keep file indexing, dataset preparation and exports outside real-time workers.
+
+## 5. Optimize processing within the Rust engine
+
+- [ ] Benchmark Rust SIMD and GPU paths for pose image resizing, channel conversion and normalization against the C# baseline. Include transfer and synchronization costs.
+- [ ] Benchmark Rust pose and object postprocessing for filtering, sorting, keypoint extraction and duplicate suppression. Check detection ordering, confidence thresholds and coordinates against reference outputs.
+- [ ] Share native scene tracking and pose history across workers with explicit ownership and bounded retention.
+- [ ] Move live OCR preprocessing and connected-component analysis into Rust. Compare CPU cost and recognition accuracy with the baseline.
+- [ ] Measure native allocations, process memory and CPU alongside managed GC metrics. Use the results to tune buffer sizes, worker counts and CPU or GPU execution.
+
+## 6. Migrate live audio, voice commands and captions
+
+- [ ] Move real-time audio routing and voice effects into Rust. Preserve buffer reuse from `VoiceEffectsProcessor.cs` and check audio quality, latency and missed deadlines across representative effects and block sizes.
+- [ ] Move WASAPI capture, resampling, block pacing, playback, microphone monitoring and voice recording into Rust. Cover `VoiceSignal.cs`, `VirtualMicPipe.cs`, `XboxVoiceRoute.cs` and the existing Rust virtual microphone host. Test device changes, mute, underflow, route changes and recovery without overlapping writers.
+- [ ] Take ownership of live voice conversion, speech and speaker model queues in Rust. Port the streaming work in `NeuralVoiceWorker.cs`, `CaptionModelPipe.cs` and the live modes of `VoiceHost`, `SpeakerHost` and `NarrationHost` under `tools/desktop`. Keep the existing C++ and trained voice model workers behind native queues. Use bounded, cancellable requests for isolated model workers and test slow, failed and restarted workers.
+- [ ] Port voice command capture, acoustic matching, recognition and intent arbitration. Preserve configured phrase restrictions, confidence checks, command expiration, generation checks and manual input priority. A delayed recognition result must never replay after a stall.
+- [ ] Move soundboard key and controller polling out of the 20 ms dispatcher timer in `DesktopVoiceSoundboard.cs`. Preserve keyboard, XInput and script triggers, destination selection, speech playback and cue cancellation. Keep UI narration requests asynchronous.
+- [ ] Replace the managed PCM copies in `CaptionAudioSession.cs` with bounded native audio buffers. Preserve explicit source selection, voice activity detection, outbound self-speech handling, partial and final transcript ordering and cancellation.
+- [ ] Move speaker indicator crops, OCR, speaker matching and `CaptionFusion.Accept` out of the desktop dispatcher. Align visual and audio evidence by capture time. Keep raw audio and speaker embeddings out of UI snapshots. Test captions with missing visual evidence, overlapping speech, late results and model changes.
+
+## 7. Separate presentation, persistence and engine lifecycle
+
+- [ ] Produce preview frames, pose geometry, guides and detection outlines in Rust. Publish the latest snapshot for the embedded player, detached preview and external overlays. Avoid full-frame copies for hidden previews. Keep WinUI, WebView, switch focus, the controller viewer and display formatting in Studio.
+- [ ] Publish bounded engine counters and event streams for diagnostics, the statistics overlay, stream history and `PluginHistoryChannel`. Preserve timestamps, session IDs, loss counters and recording consent. Keep SQLite writes, reports and notifications off frame and input threads. Test slow consumers and a closed UI.
+- [ ] Define startup, readiness, configuration changes, disarm, cancellation and teardown across the engine boundary. Reject stale commands after reconnects. On engine or host failure, neutralize output and release devices, threads and GPU resources without requiring a UI acknowledgment.
+- [ ] Update project boundaries, plugin SDK documentation and packaging checks for the engine and its native dependencies. Verify clean installs and updates include required binaries, notices and model runtime libraries. Exercise missing or mismatched components before output can start.
+- [ ] Use existing controller, Lua, accessibility, movement, caption, voice, recording, GPU and Xbox verification fixtures as regression references. Port checks tied to retired managed classes to the native implementation. Preserve end-to-end coverage through Studio's public commands.
+
+## 8. Validate the end-to-end engine
+
+- [ ] Trace a complete session and verify that media, vision, audio, input and output continue without per-frame or per-sample calls into C#. Check that no temporary managed bridge remains in the real-time path.
+- [ ] Exercise UI stalls, delayed telemetry consumption and managed GC pauses in a controlled test. Verify that the engine continues to present frames, deliver audio and meet controller deadlines.
+- [ ] Repeat the same replay for baseline and candidate builds. Report process CPU, allocation rate, bytes per frame, GC frequency and pauses, native memory, frame intervals and controller latency side by side.
+- [ ] Verify prediction decisions, timing corrections, pose and object results, controller actions, audio continuity and recorded evidence. Document numerical tolerances before comparing outputs.
+- [ ] Exercise cancellation, reconnects, resolution changes, plugin unload, recording start and stop, and prolonged concurrent workloads. Check for memory growth, stale frames, leaked buffers and queue buildup.
+- [ ] Confirm improvements during a separate live session under representative CPU pressure. Record whether lag persists when GC pauses are absent.
+- [ ] Compare CPU usage, allocation rates and timing against baseline variation. Document regressions and correct them before sign-off. Require verified Rust ownership of the full real-time path, behavioral parity and repeatable performance gains.
