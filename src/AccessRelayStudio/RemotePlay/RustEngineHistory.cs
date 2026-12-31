@@ -44,7 +44,7 @@ internal sealed partial class RustEngineSession
     private long _lostHistory;
     internal long LostHistory => Interlocked.Read(ref _lostHistory);
 
-    private void StartHistory(ulong id, Guid profile, Action<EngineHistory> deliver)
+    private void StartHistory(ulong id, Guid profile, Action<EngineHistory>? deliver, INativePolicySession? persistence)
     {
         var stop = new CancellationTokenSource();
         _historyStop = stop;
@@ -71,8 +71,17 @@ internal sealed partial class RustEngineSession
                         try
                         {
                             if (h.Bytes > bytes.Length || h.Generation != _generation || h.Reserved != 0 ||
-                                h.Kind is < 1 or > 3 || ((uint)h.Flags & ~31u) != 0)
+                                h.Kind is < 1 or > 4 || ((uint)h.Flags & ~31u) != 0)
                                 throw new InvalidDataException("Invalid history header.");
+                            if (h.Kind == 4)
+                            {
+                                if (persistence is null || h.Flags != 0 || h.Token == 0 ||
+                                    h.Captured <= 0 || h.Captured > h.At || h.Bytes > 1024)
+                                    throw new InvalidDataException("Invalid policy event.");
+                                persistence.AcceptPolicyEvent(h.Token, h.Captured, bytes.AsSpan(0, (int)h.Bytes));
+                                continue;
+                            }
+                            if (deliver is null) throw new InvalidDataException("Unexpected feedback.");
                             using var doc = JsonDocument.Parse(bytes.AsMemory(0, (int)h.Bytes));
                             var body = doc.RootElement;
                             string key = _settings.Action.ConfigurationKey ?? "";
@@ -90,7 +99,7 @@ internal sealed partial class RustEngineSession
                         catch (Exception error)
                         {
                             Interlocked.Increment(ref _lostHistory);
-                            Trace.TraceWarning("Feedback entry rejected. {0}", error.GetType().Name);
+                            Trace.TraceWarning("History entry rejected. {0}", error.GetType().Name);
                         }
                     }
                     if (!stop.IsCancellationRequested) await Task.Delay(90, stop.Token).ConfigureAwait(false);

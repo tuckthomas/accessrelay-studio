@@ -328,6 +328,20 @@ impl Lane {
                         now,
                         Command::Move(Intent::new(&decision, roles)),
                     ) {
+                        if decision.event.count != 0 {
+                            c.port.journal.post(
+                                crate::journal::Header {
+                                    generation: c.port.generation,
+                                    epoch: decision.epoch,
+                                    token: decision.owner,
+                                    captured: decision.capture,
+                                    at: now,
+                                    kind: crate::journal::POLICY_EVENT,
+                                    ..Default::default()
+                                },
+                                &decision.event.bytes[..decision.event.count as usize],
+                            );
+                        }
                         *c.port.policy_result.lock().map_err(|_| FAULT)? = Some(decision);
                     }
                 } else {

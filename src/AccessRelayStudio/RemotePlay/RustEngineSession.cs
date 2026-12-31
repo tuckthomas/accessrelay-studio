@@ -182,6 +182,8 @@ internal sealed partial class RustEngineSession : IAsyncDisposable
         _usb = usb;
     }
 
+    internal ulong NativeId => Id;
+    internal ulong Generation => _generation;
     private ulong Id
     {
         get

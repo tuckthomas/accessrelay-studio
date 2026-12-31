@@ -105,7 +105,9 @@ internal sealed partial class RustEngineSession
                     ?? Path.Combine(AppContext.BaseDirectory, "CaptureModels", set.Id);
                 Stage(engine, stop, "hudDetector", Path.Combine(root, "text-det.onnx"), set.TextDetectorSha256, VisionExecutionProvider.Cpu);
                 Stage(engine, stop, "hudRecognizer", Path.Combine(root, "text-rec.onnx"), set.TextRecognizerSha256, VisionExecutionProvider.Cpu);
-                BindPolicy(movement.Plugin, 2, movement.Settings, null,
+                if (pilot is not INativePolicySession native)
+                    throw new InvalidOperationException("Install the matching native offline policy package.");
+                BindPolicy(movement.Plugin, 2, native.ExportNativeSettings(), null,
                     pilot is IAutopilotActionSession action ? Actions(installed, action) : []);
             }
             else

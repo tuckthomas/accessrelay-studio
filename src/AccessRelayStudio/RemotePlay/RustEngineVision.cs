@@ -145,7 +145,9 @@ internal sealed partial class RustEngineSession
                     ThrowIfFailed(ar_engine_start_vision_v1(id, _generation, in options,
                         (nuint)Marshal.SizeOf<CaptureOptions>(), (nuint)Marshal.SizeOf<VisionSnapshot>()), nameof(ar_engine_start_vision_v1));
                     cancellation.ThrowIfCancellationRequested();
-                    if (plan.Feedback) StartHistory(id, profile!.Id, plan.OnHistory!);
+                    var persistence = plan.Movement?.Pilot as INativePolicySession;
+                    if (plan.Feedback || persistence is not null)
+                        StartHistory(id, profile?.Id ?? Guid.Empty, plan.OnHistory, persistence);
                     _visionActive = true;
                 }
                 catch

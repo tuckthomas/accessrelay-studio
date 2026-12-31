@@ -8,6 +8,14 @@ public interface IProfiledAutopilot
     void SelectControllerProfile(Guid profileId);
 }
 
+// Contract 40. Setup and background persistence for a verified native policy.
+// The buffer belongs to Studio and expires when the call returns.
+public interface INativePolicySession
+{
+    System.Text.Json.JsonElement ExportNativeSettings();
+    void AcceptPolicyEvent(ulong owner, long captureTicks, ReadOnlySpan<byte> record);
+}
+
 // Sessions declare a finite set of installed actions. Only Studio resolves source and timings.
 // Synthetic input is visible to Lua alone and never passes through to the controller.
 public sealed record AutopilotActionSpec(string Key, string PluginId, string ActionId,

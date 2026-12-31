@@ -10,6 +10,33 @@
 
 Source paths below are relative to `src/AccessRelayStudio` unless stated otherwise. The Engine and Runtime project files link source from this directory. Live dependencies also exist in `Desktop` and in the repository's `tools/desktop` helper processes.
 
+## Ownership and implementation status
+
+The working copies are under `M:\Elite_Script_Padforge_Instructions\RustEngine`. Use the paired migration branches. Stable runs from the existing enrolled installation. Experimental has its own application and data directories. No production cutover or live measurement is authorized while the active session is in use.
+
+A checked source task means its implementation is present. This does not establish runtime parity. Tasks that combine implementation with measurement, integration or execution stay open until all parts finish. See the [inventory](../../../docs/development/rust-engine-progress.md) for file locations and remaining checks.
+
+| Phase | Owner | Current state |
+| --- | --- | --- |
+| 0 | Codex | Paired branches pushed. Recheck the recorded baselines at measurement time. |
+| 1 | Codex, Claude for GC-1 only | Replay selected and counters added. Collection deferred. |
+| 2 | Codex | Native transport, controller, Lua, movement and offline decision code in place. Desktop handoff in progress. |
+| 3 | Codex | Typed provider and policy contracts implemented in both repos. Package execution and comparison pending. |
+| 4–5 | Codex | Model workers, GPU path, feedback, clips and manual recording implemented. UI integration and profiling pending. |
+| 6 | Codex audio, speech and caption agents | Three parallel implementation assignments. |
+| 7 | Codex | Startup, previews, history, desktop lifecycle and packaging in progress. |
+| 8 | Codex | All builds, test runs and benchmark measurements deferred. |
+
+### Claude assignment GC-1 · Reserved for Claude · Extra reasoning
+
+**Scope** One offline helper for the Phase 1 GC correlation task, used again in Phase 8. Work in the Studio migration checkout on `feature/rust-realtime-engine`. Codex owns all other work, including trace capture, benchmark integration and review. Keep this to one implementation pass. Stop after handing back the diff and any open questions.
+
+**Write only** `tools/desktop/Benchmarks/gc_overlap.py` and `tools/desktop/Benchmarks/test_gc_overlap.py`. Use the Python standard library. Read `docs/development/rust-replay.md` and `tools/desktop/Benchmarks/stream_ab.py` for context. No builds, test execution, installs, Git operations, benchmark runs, live capture, private recordings or changes to Studio, Marketplace, the checklist or existing benchmark files.
+
+**Deliverable** Implement `correlate(intervals, pauses, frequency)` for one process and one QPC timeline. Each interval is a dictionary with integer `start` and `end` ticks and a `stage` string. Pauses are pairs of integer ticks, or `None` for an unavailable trace. Return the interval dictionaries in original order with `duration_ms` and `gc_overlap_ms` appended. Use half-open ranges. Merge overlapping or duplicate pauses once, handle unsorted inputs, reject reversed intervals and nonpositive frequencies, and avoid a full scan of all pauses per interval. Missing trace data yields `None`, an observed empty trace yields zero. Report overlap without inferring causation.
+
+**Acceptance** Supply unexecuted `unittest` cases for edge contact, containment, partial overlap, duplicates, a pause spanning adjacent stages, large tick values, missing versus empty data, and invalid input. Codex owns integration. Verification waits for authorization.
+
 ## 0. Set up matching migration branches
 
 - [x] Verify that `AccessRelayStudio-Source` and `AccessRelayMarketplace-Source` both have clean working trees. Preserve any pending work before switching branches.
@@ -38,7 +65,7 @@ These samples cover different builds and gameplay modes. They cannot establish t
 - [ ] Establish separate runs with diagnostics off and on. Hold the replay, enabled features, warm-up period and measurement duration constant between baseline and candidate runs.
 - [ ] Capture system CPU and Studio process CPU separately using `SystemPerformanceMonitor.cs`. Measure the engine, WebView and voice, speaker and narration helpers separately to catch work shifted between processes. Profile CPU time by thread and call stack across capture, decoding, presentation, vision, inference, controller output, audio, UI and recording.
 - [ ] Record managed allocation rate in MiB/s, bytes per frame, allocation stacks, Gen 0/1/2 collections, large object heap allocations and individual GC pause durations. Distinguish process-wide totals from capture-thread measurements in `VisionSession.cs` and `VisionPerformance.cs`.
-- [ ] Align GC events with decode, presentation, prediction and controller timestamps. Record p50, p95 and p99 intervals, dropped frames, queue depth and missed deadlines. Investigate stalls without GC separately, including CPU scheduling delays, GPU waits and network gaps.
+- [ ] **GC-1 helper assigned to Claude. Codex owns measurements.** Align GC events with decode, presentation, prediction and controller timestamps. Record p50, p95 and p99 intervals, dropped frames, queue depth and missed deadlines. Investigate stalls without GC separately, including CPU scheduling delays, GPU waits and network gaps.
 - [ ] Reuse `XboxAbBenchmark.cs`, `StreamPressure.cs` and `GStreamerStages.cs` where applicable. Measure profiling overhead and record normal run-to-run variation before setting acceptance thresholds.
 - [ ] Add test cases for controller-only operation, direct Remote Play, external window capture and simultaneous vision, captions, voice effects and recording. Record which backend actually ran. Measure inactive, steady-state and peak load separately.
 
@@ -49,7 +76,7 @@ These samples cover different builds and gameplay modes. They cannot establish t
 - [ ] Move physical and accessible input sampling, prediction submission, output arbitration, release scheduling and controller transmission into Rust. Use `StudioRuntime.SubmitVisionPrediction`, `ControllerOutputArbiter.cs` and `ReleaseScheduler.cs` as behavioral references.
 - [ ] Preserve physical input priority, accessibility controls, cancellation, stale-session rejection, release deadlines and disconnect behavior. Ensure exactly one component can issue live output.
 - [ ] Replay identical controller events through the existing and Rust schedulers with live output disabled. Compare output sequences and deadline errors before transferring control to Rust.
-- [ ] Define asynchronous configuration and session commands from Studio. Publish bounded telemetry snapshots that the UI can consume at its own rate. Keep managed locks, synchronous callbacks and acknowledgments out of the real-time loop.
+- [x] **Source implemented** Define asynchronous configuration and session commands from Studio. Publish bounded telemetry snapshots that the UI can consume at its own rate. Keep managed locks, synchronous callbacks and acknowledgments out of the real-time loop.
 
 ### Media transport, capture and clocks
 
@@ -81,27 +108,27 @@ These samples cover different builds and gameplay modes. They cannot establish t
 Studio already shares pixels and classification masks with Rust. The current C# host still serializes requests and parses JSON responses for each observation. The Rust engine will invoke prediction, scene analysis and tracking directly.
 
 - [ ] Measure call frequency, payload sizes, allocations and CPU time in `NativeVisionSessions.cs`, `NativeVisionRuntime.cs` and the Marketplace plugin's `native/src/abi.rs` to establish the cost of the existing path.
-- [ ] Replace the per-frame C# round trip with typed Rust calls inside the engine. Use a versioned native interface where separately loaded plugins require one. Reserve JSON for configuration, persistence and infrequent operations.
-- [ ] Define buffer ownership, lifetimes, capacities and error handling for pixels, masks, pose samples, movement history, tracked objects and prediction results. Specify field widths, layout and optional values across the plugin boundary.
-- [ ] Reuse per-session storage and shared frame buffers. Prevent borrowed pointers from surviving a call. Keep allocation and deallocation on the same side of the interface.
+- [x] **Source implemented** Replace the per-frame C# round trip with typed Rust calls inside the engine. Use a versioned native interface where separately loaded plugins require one. Reserve JSON for configuration, persistence and infrequent operations.
+- [x] **Source implemented** Define buffer ownership, lifetimes, capacities and error handling for pixels, masks, pose samples, movement history, tracked objects and prediction results. Specify field widths, layout and optional values across the plugin boundary.
+- [x] **Source implemented** Reuse per-session storage and shared frame buffers. Prevent borrowed pointers from surviving a call. Keep allocation and deallocation on the same side of the interface.
 - [ ] Preserve sequence and timestamp checks, finite-number validation, prediction deadlines, cancellation and session isolation. Test malformed lengths, missing fields, oversized responses and incompatible plugin versions.
 - [ ] Verify prediction, scene and tracking results against the existing implementation on identical recorded inputs. Remove the managed per-frame dispatch and JSON paths after parity checks pass.
-- [ ] Keep the shared engine contract game-neutral in Studio. Keep game-specific Rust implementations and their tests in the Marketplace repository.
+- [x] **Source implemented** Keep the shared engine contract game-neutral in Studio. Keep game-specific Rust implementations and their tests in the Marketplace repository.
 - [ ] Inventory active managed and native plugin entry points in `InstalledGamePlugins.cs`. Cover region tracking, environment monitoring, pose signals, guides, movement, actions, feedback and history events. Coordinate the native contract and package rollout before removing managed live dispatch. Reject an incompatible live plugin before arming output.
 
 ## 4. Migrate vision processing and diagnostic capture
 
 - [ ] Port both predictor and direct model modes from `VisionSession.cs`. Include acquisition, calibration crops, temporal RGB history, region tracking and CPU or CUDA inference in `VisionModel.cs`. Reset history on capture gaps and generation changes. Preserve readiness and arming checks.
-- [ ] Port the live model preparation and result handling in `VisionAnalysisModels.cs` to Rust. Reuse scratch storage for keypoints, detections, sorting and duplicate filtering.
-- [ ] Replace per-inference task creation and filtering in `VisionPoseWorker.cs` with persistent Rust workers. Preserve cancellation, pose selection and frame freshness.
-- [ ] Move the live work in `VisionObjectWorker.cs` and `VisionObjectModel.cs` into Rust. Reuse frame storage, scene fingerprints and model output buffers. Protect snapshots held by concurrent readers.
+- [x] **Source implemented** Port the live model preparation and result handling in `VisionAnalysisModels.cs` to Rust. Reuse scratch storage for keypoints, detections, sorting and duplicate filtering.
+- [x] **Source implemented** Replace per-inference task creation and filtering in `VisionPoseWorker.cs` with persistent Rust workers. Preserve cancellation, pose selection and frame freshness.
+- [x] **Source implemented** Move the live work in `VisionObjectWorker.cs` and `VisionObjectModel.cs` into Rust. Reuse frame storage, scene fingerprints and model output buffers. Protect snapshots held by concurrent readers.
 - [ ] Preserve primary and movement model selection, per-add-on overrides, shared object inference and result freshness. Distinguish a valid empty detection from missing or late evidence. Keep optional overlay and object jobs from delaying active predictions.
-- [ ] Move feedback heading detection, OCR scheduling and live environment monitoring into Rust. Preserve the priority of time-sensitive decisions and feedback over background HUD reads. Port the validation and timing updates in `DesktopVisionService.cs` (`HandleOcrFeedback`) without making decisions depend on UI dispatch or profile writes.
-- [ ] Validate feedback against the current session, action, profile and receipt. Preserve independent timing and tempo limits, review behavior and pending updates for the next attempt. Prevent stale or paused sessions from changing live settings.
+- [x] **Source implemented** Move feedback heading detection, OCR scheduling and live environment monitoring into Rust. Preserve the priority of time-sensitive decisions and feedback over background HUD reads. Port the validation and timing updates in `DesktopVisionService.cs` (`HandleOcrFeedback`) without making decisions depend on UI dispatch or profile writes.
+- [x] **Source implemented** Validate feedback against the current session, action, profile and receipt. Preserve independent timing and tempo limits, review behavior and pending updates for the next attempt. Prevent stale or paused sessions from changing live settings.
 
 ### Recording and synchronized evidence
 
-- [ ] Move frame metadata capture and clip buffering from `VisionDiagnosticRecorder.cs` and `ShotClipRecording.cs` into bounded native queues. Hand off completed snapshots for asynchronous export without blocking capture.
+- [x] **Source implemented** Move frame metadata capture and clip buffering from `VisionDiagnosticRecorder.cs` and `ShotClipRecording.cs` into bounded native queues. Hand off completed snapshots for asynchronous export without blocking capture.
 - [ ] Confirm that disabling recording removes diagnostic work from the frame loop. Verify saved clips, timestamps and diagnostic fields remain complete under queue pressure.
 - [ ] Cover full-game recording separately from shot clips. Transfer the live paths in `GameRecorder.cs`, `WindowGameVideo.cs`, `CompressedShotRing.cs` and `GpuShotPool.cs` to Rust. Preserve keyframe recovery, segment boundaries, capture timestamps and alignment with `frames.csv` and `controller.csv`. Closing the preview must leave whole-game recording running.
 - [ ] Move physical input recording, stroke capture, training frame capture, `GameInputLog` and `VisionTrainingTrace` producers into Rust. Preserve raw input before scripts, actual output acceptance and separate poll and deadline timestamps. Keep training interlocks and recording limits intact.
@@ -111,7 +138,7 @@ Studio already shares pixels and classification masks with Rust. The current C# 
 
 - [ ] Benchmark Rust SIMD and GPU paths for pose image resizing, channel conversion and normalization against the C# baseline. Include transfer and synchronization costs.
 - [ ] Benchmark Rust pose and object postprocessing for filtering, sorting, keypoint extraction and duplicate suppression. Check detection ordering, confidence thresholds and coordinates against reference outputs.
-- [ ] Share native scene tracking and pose history across workers with explicit ownership and bounded retention.
+- [x] **Source implemented** Share native scene tracking and pose history across workers with explicit ownership and bounded retention.
 - [ ] Move live OCR preprocessing and connected-component analysis into Rust. Compare CPU cost and recognition accuracy with the baseline.
 - [ ] Measure native allocations, process memory and CPU alongside managed GC metrics. Use the results to tune buffer sizes, worker counts and CPU or GPU execution.
 

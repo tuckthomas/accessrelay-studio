@@ -3,7 +3,7 @@
 use crate::live_v3::{INVALID, MAX_LINES, Point, Region, Request, SCENE, Text, View};
 use std::ffi::c_void;
 
-pub const VERSION: u32 = 0x00010000;
+pub const VERSION: u32 = 0x00010001;
 pub const HOLD: u32 = 1;
 pub const PILOT: u32 = 2;
 pub const SIGNAL: u32 = 4;
@@ -143,6 +143,22 @@ pub struct Segment {
     pub style: u32,
     pub reserved: u32,
 }
+/// Opaque, versioned storage event. Only the owning managed package decodes it.
+/// Never a controller command or an allocation crossing the ABI.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct Record {
+    pub count: u32,
+    pub bytes: [u8; 1024],
+}
+impl Default for Record {
+    fn default() -> Self {
+        Self {
+            count: 0,
+            bytes: [0; 1024],
+        }
+    }
+}
 #[repr(C)]
 #[derive(Clone, Copy, Default, Debug)]
 pub struct Decision {
@@ -174,6 +190,7 @@ pub struct Decision {
     pub progress: [u32; 4],
     pub segments: u32,
     pub guides: [Segment; 32],
+    pub event: Record,
 }
 impl Decision {
     pub fn stamp(&mut self, q: &Input) {
@@ -231,6 +248,8 @@ impl Decision {
             && (self.flags & HAS_TARGET == 0 || self.target.valid())
             && self.message.read().is_ok()
             && self.goal.read().is_ok()
+            && self.event.count as usize <= self.event.bytes.len()
+            && (self.event.count == 0 || q.owner.role == PILOT)
             && self.segments <= 32
             && self.guides[..self.segments as usize]
                 .iter()
