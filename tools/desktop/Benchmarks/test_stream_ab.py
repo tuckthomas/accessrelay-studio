@@ -18,6 +18,38 @@ class Tests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 correlate_trace(dict(data, trace={**capture, key: 42}))
 
+    def test_restart_markers_and_loss_windows(self):
+        identity = dict(pid=18, process_start=1000, frequency=1000)
+        trace = dict(identity, start=1000, end=1100, pauses=[[1015, 1020, 1030], [1015, 1020, 1030]],
+                     gaps=[[1055, 1060], [1040, 1060], [1050, 1052]], lost_events=2)
+        intervals = [dict(stage="output", start=i, end=i + 10) for i in range(1010, 1070, 10)]
+        report_data = correlate_trace(dict(identity, intervals=intervals, trace=trace))
+        rows = report_data["intervals"]
+        self.assertEqual([r["gc_overlap_low_ms"] for r in rows], [5, 0, 0, None, None, 0])
+        self.assertEqual([r["gc_overlap_high_ms"] for r in rows], [10, 10, 0, None, None, 0])
+        self.assertEqual([r["gc_overlap_ms"] for r in rows], [None, None, 0, None, None, 0])
+        self.assertEqual(report_data["by_stage_low"]["output"]["overlap"]["count"], 1)
+        self.assertEqual(report_data["by_stage_high"]["output"]["overlap"]["count"], 2)
+        self.assertEqual(report_data["excluded"], 2)
+        self.assertEqual(report_data["observed"], 4)
+        self.assertEqual(rows[3]["gc_coverage"], "trace_gap")
+        self.assertNotIn("gc_coverage", intervals[0])
+
+    def test_unlocated_loss_and_partial_coverage(self):
+        identity = dict(pid=3, process_start=0, frequency=1000)
+        trace = dict(identity, start=10, end=80, pauses=[], lost_events=1)
+        steps = [dict(stage="decode", start=a, end=b) for a, b in
+                 [(5, 15), (10, 30), (25, 45), (30, 30), (40, 40), (40, 80), (75, 81)]]
+        data = dict(identity, intervals=steps, trace=trace)
+        self.assertEqual(correlate_trace(data)["observed"], 0)
+        trace["gaps"] = [[30, 40]]
+        rows = correlate_trace(data)["intervals"]
+        self.assertEqual([r["gc_overlap_ms"] for r in rows], [None, 0, None, None, 0, 0, None])
+        for bad in (dict(gaps=[[42, 41]]), dict(gaps=[[0, 1]]), dict(lost_events=-1),
+                    dict(pauses=[[15, 25, 20]]), dict(pauses=[[15, None, 24]])):
+            with self.assertRaises(ValueError):
+                correlate_trace(dict(data, trace={**trace, **bad}))
+
     def test_profiles(self):
         for profile, losses in zip(("lan", "single-0.1", "single-1", "burst", "jitter"), (0, 10, 100, 99, 0)):
             packets = list(schedule(profile, 10000, 23))

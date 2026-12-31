@@ -29,7 +29,7 @@ A checked source task means its implementation is present. This does not establi
 
 ### Claude assignment GC-1 · Source received and reviewed · Extra reasoning
 
-GC-1 is complete for this pass. Codex integrated the helper into `stream_ab.py --correlate`. No additional Claude work is assigned. Test execution and replay evidence remain open.
+GC-1 is complete for this pass. Codex integrated the helper into `stream_ab.py --correlate`. One invocation now compares the earlier and later restart markers and excludes incomplete coverage before correlation. See [trace fields](../../../docs/development/rust-replay.md#offline-gc-correlation). No additional Claude work is assigned. Test execution and replay evidence remain open.
 
 **Scope** One offline helper for the Phase 1 GC correlation task, used again in Phase 8. Work in the Studio migration checkout on `feature/rust-realtime-engine`. Codex owns all other work, including trace capture, benchmark integration and review. Keep this to one implementation pass. Stop after handing back the diff and any open questions.
 

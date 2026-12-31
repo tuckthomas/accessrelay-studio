@@ -6,6 +6,7 @@ game, resolution, controller profile and input trace. Put raw observations (arra
 in metrics. Never supply zeros for unavailable measurements. Run --schema for keys.
 """
 import argparse
+from bisect import bisect_left, bisect_right
 import csv
 import json
 import math
@@ -133,8 +134,72 @@ def report(rows):
     return "\n".join(lines) + "\n"
 
 
+def _trace_bounds(trace, identity):
+    """Parse paired restart markers and return a coverage classifier."""
+    if any(type(trace[key]) is not int or trace[key] != n for key, n in identity.items()):
+        raise ValueError("GC trace belongs to another process lifetime or QPC clock")
+    start, end, pauses = trace["start"], trace["end"], trace["pauses"]
+    gaps, lost = trace.get("gaps", []), trace.get("lost_events", 0)
+    if (type(start) is not int or type(end) is not int or end <= start
+            or not isinstance(pauses, list) or not isinstance(gaps, list)
+            or type(lost) is not int or lost < 0):
+        raise ValueError("invalid pause coverage")
+    # A loss count alone cannot locate any safe interval.
+    missing = []
+    for pair in gaps:
+        if (not isinstance(pair, (tuple, list)) or len(pair) != 2
+                or any(type(t) is not int for t in pair) or not start <= pair[0] < pair[1] <= end):
+            raise ValueError("invalid missing trace range")
+        missing.append(tuple(pair))
+    if lost and not missing:
+        missing.append((start, end))
+    # Prefix maximum covers overlapping, nested and unsorted loss windows.
+    starts, ends = [], []
+    for left, right in sorted(missing):
+        starts.append(left)
+        ends.append(max(right, ends[-1]) if ends else right)
+
+    def coverage(row):
+        left, right = row["start"], row["end"]
+        if left < start or right > end or left >= end:
+            return "outside_trace"
+        i = bisect_left(starts, right) - 1 if left < right else bisect_right(starts, left) - 1
+        if i >= 0 and ends[i] > left:
+            return "trace_gap"
+        return "observed"
+
+    early, late = [], []
+    for pause in pauses:
+        if (not isinstance(pause, (tuple, list)) or len(pause) not in (2, 3)
+                or any(type(t) is not int for t in pause)):
+            raise ValueError("expected [pause_start, resume] or [pause_start, restart_begin, restart_end]")
+        begin, restart, resumed = pause[0], pause[1], pause[-1]
+        if not begin <= restart <= resumed:
+            raise ValueError("invalid pause or restart order")
+        early.append((begin, restart))
+        late.append((begin, resumed))
+    return early, late, coverage
+
+
+def _overlap_summary(rows, key):
+    groups = {}
+    for row in rows:
+        overlap = row[key]
+        if row["gc_coverage"] != "observed":
+            category = "unobserved"
+        elif overlap is None:
+            category = "endpoint_sensitive"
+        else:
+            category = "overlap" if overlap else "no_overlap"
+        group = groups.setdefault(row["stage"], {}).setdefault(category, [])
+        group.append(row["duration_ms"])
+    return {name: {key: dict(count=len(values), duration_ms=dict(
+        zip(("p50", "p95", "p99"), summary(values)))) for key, values in buckets.items()}
+        for name, buckets in groups.items()}
+
+
 def correlate_trace(document):
-    """One process lifetime and QPC timeline. Preserve unobserved intervals."""
+    """One process and QPC timeline. Exclude gaps before both overlap passes."""
     if __package__:
         from .gc_overlap import correlate
     else:
@@ -145,31 +210,33 @@ def correlate_trace(document):
     intervals, trace = document["intervals"], document.get("trace")
     if not isinstance(intervals, list):
         raise ValueError("intervals must be an array")
-    pauses = None
+    # Validate every interval, including unobserved rows, without inferring zero.
+    frequency = identity["frequency"]
+    rows = correlate(intervals, None, frequency)
     if trace is not None:
-        if any(type(trace[key]) is not int or trace[key] != n for key, n in identity.items()):
-            raise ValueError("GC trace belongs to another process lifetime or QPC clock")
-        start, end, pauses = trace["start"], trace["end"], trace["pauses"]
-        if (type(start) is not int or type(end) is not int or end < start
-                or not isinstance(pauses, list)):
-            raise ValueError("invalid pause coverage")
-    rows = correlate(intervals, pauses, identity["frequency"])
-    groups = {}
+        early, late, coverage = _trace_bounds(trace, identity)
+    observed = []
     for row in rows:
         if row["start"] < identity["process_start"] or not row["stage"].strip():
             raise ValueError("interval outside process lifetime or missing stage")
         if any(key in row and (type(row[key]) is not int or row[key] != n) for key, n in identity.items()):
             raise ValueError("mixed process lifetimes or clocks")
-        if trace is not None and not (start <= row["start"] <= row["end"] <= end):
-            row["gc_overlap_ms"] = None
-        overlap = row["gc_overlap_ms"]
-        category = "unobserved" if overlap is None else "overlap" if overlap else "no_overlap"
-        group = groups.setdefault(row["stage"], {}).setdefault(category, [])
-        group.append(row["duration_ms"])
-    stats = {name: {key: dict(count=len(values), duration_ms=dict(
-        zip(("p50", "p95", "p99"), summary(values)))) for key, values in buckets.items()}
-        for name, buckets in groups.items()}
-    return {**identity, "intervals": rows, "by_stage": stats}
+        row["gc_coverage"] = "missing_trace" if trace is None else coverage(row)
+        row["gc_overlap_low_ms"] = row["gc_overlap_high_ms"] = None
+        if row["gc_coverage"] == "observed":
+            observed.append(row)
+    if observed:
+        low = correlate(observed, early, frequency)
+        high = low if early == late else correlate(observed, late, frequency)
+        for row, a, b in zip(observed, low, high):
+            row["gc_overlap_low_ms"] = a["gc_overlap_ms"]
+            row["gc_overlap_high_ms"] = b["gc_overlap_ms"]
+            if a["gc_overlap_ms"] == b["gc_overlap_ms"]:
+                row["gc_overlap_ms"] = a["gc_overlap_ms"]
+    return {**identity, "intervals": rows, "observed": len(observed), "excluded": len(rows) - len(observed),
+            "by_stage": _overlap_summary(rows, "gc_overlap_ms"),
+            "by_stage_low": _overlap_summary(rows, "gc_overlap_low_ms"),
+            "by_stage_high": _overlap_summary(rows, "gc_overlap_high_ms")}
 
 
 def main():
