@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using AccessRelayStudio.Core;
+using AccessRelayStudio.Diagnostics;
 using AccessRelayStudio.RemotePlay;
 using AccessRelayStudio.Vision;
 using static AccessRelayStudio.RemotePlay.GStreamerNative;
@@ -159,6 +160,9 @@ internal static partial class XboxAbBenchmark
     {
         using var proc = Process.GetCurrentProcess();
         var cpuBefore = proc.TotalProcessorTime;
+        var systemBefore = SystemPerformanceMonitor.ReadCpuTimes();
+        var pauseBefore = GC.GetTotalPauseDuration();
+        int gen0 = GC.CollectionCount(0), gen1 = GC.CollectionCount(1), gen2 = GC.CollectionCount(2);
         long allocBefore = GC.GetTotalAllocatedBytes(precise: false);
         gpuCounter.BeginSample();
         long wallStart = Stopwatch.GetTimestamp();
@@ -181,12 +185,20 @@ internal static partial class XboxAbBenchmark
             ring.SourceEnded("Benchmark pass complete.");
         }
 
-        double wallSec = Math.Max(0.001, Stopwatch.GetElapsedTime(wallStart).TotalSeconds);
+        // These counters span the entire pass including setup and warm-up. Only vision_ms excludes warm-up.
+        long endTicks = Stopwatch.GetTimestamp();
+        long allocated = Math.Max(0L, GC.GetTotalAllocatedBytes(precise: false) - allocBefore);
+        double pauseMs = (GC.GetTotalPauseDuration() - pauseBefore).TotalMilliseconds;
+        gen0 = GC.CollectionCount(0) - gen0;
+        gen1 = GC.CollectionCount(1) - gen1;
+        gen2 = GC.CollectionCount(2) - gen2;
+        var systemAfter = SystemPerformanceMonitor.ReadCpuTimes();
+        double wallSec = Math.Max(0.001, Stopwatch.GetElapsedTime(wallStart, endTicks).TotalSeconds);
         double cpuPct = Math.Max(0.0, (proc.TotalProcessorTime - cpuBefore).TotalSeconds / wallSec * 100.0 / Environment.ProcessorCount);
         double? gpuPct = gpuCounter.EndSample();
         double workingSetMiB = proc.WorkingSet64 / (1024.0 * 1024.0);
         double? vramMiB = TryReadLocalVramMiB();
-        double allocMiBSec = Math.Max(0.0, (GC.GetTotalAllocatedBytes(precise: false) - allocBefore) / (1024.0 * 1024.0) / wallSec);
+        double allocMiBSec = allocated / (1024.0 * 1024.0) / wallSec;
         int expectedTimed = FrameCount - Warmup;
         double skippedPct = Math.Max(0.0, (expectedTimed - visionMs.Count) * 100.0 / expectedTimed);
 
@@ -201,7 +213,12 @@ internal static partial class XboxAbBenchmark
 
         var metrics = new Dictionary<string, object>
         {
-            ["vision_ms"] = visionMs,
+            ["process_pause_ms"] = new[] { pauseMs },
+            ["process_gen0"] = new[] { gen0 },
+            ["process_gen1"] = new[] { gen1 },
+            ["process_gen2"] = new[] { gen2 },
+            ["process_private_mib"] = new[] { proc.PrivateMemorySize64 / 1048576.0 },
+            ["delivered_frames"] = new[] { delivered },
             ["first_decode_ms"] = new[] { Math.Round(firstDecodeMs, 4) },
             ["cpu_pct"] = new[] { Math.Round(cpuPct, 3) },
             ["working_set_mib"] = new[] { Math.Round(workingSetMiB, 2) },
@@ -209,6 +226,11 @@ internal static partial class XboxAbBenchmark
             ["skipped_pct"] = new[] { Math.Round(skippedPct, 3) },
             ["crashes"] = new[] { 0 }
         };
+        if (visionMs.Count != 0) metrics["vision_ms"] = visionMs;
+        if (delivered > 0) metrics["process_bytes_per_frame"] = new[] { (double)allocated / delivered };
+        if (systemBefore is { } before && systemAfter is { } after &&
+            SystemPerformanceMonitor.BusyPercent(before, after) is { } busy)
+            metrics["system_cpu_pct"] = new[] { busy };
         if (gpuPct is { } g && double.IsFinite(g) && g >= 0)
             metrics["gpu_pct"] = new[] { Math.Round(g, 3) };
         if (vramMiB is { } v && double.IsFinite(v) && v >= 0)
@@ -216,7 +238,8 @@ internal static partial class XboxAbBenchmark
         if (baselineMedianMs is { } baseMed && visionMs.Count > 0)
             metrics["vision_delta_ms"] = visionMs.Select(ms => Math.Round(ms - baseMed, 4)).ToArray();
 
-        string row = JsonSerializer.Serialize(new { backend, pair, fixture = FixtureId, profile, workload, metrics });
+        string row = JsonSerializer.Serialize(new { backend, pair, fixture = FixtureId, profile, workload, metrics,
+            startTicks = wallStart, endTicks, qpcFrequency = Stopwatch.Frequency, warmupFrames = Warmup });
         return (row, medianMs);
     }
 

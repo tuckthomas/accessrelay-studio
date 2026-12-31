@@ -213,6 +213,8 @@ internal sealed unsafe class NativeVisionRuntime : System.Runtime.ConstrainedExe
                 if (hasImage && (width is <= 0 or > 16384 || height is <= 0 or > 16384 ||
                     stride < width * 4 || (classified is null && pixels.Length < checked(stride * height))))
                     throw new InvalidDataException("Invalid plugin frame.");
+                long started = hasImage && BenchmarkTrace.Enabled ? Stopwatch.GetTimestamp() : 0;
+                long allocated = started == 0 ? 0 : GC.GetAllocatedBytesForCurrentThread();
                 _buffer.ResetWrittenCount();
                 _writer.Reset(_buffer);
                 if (parameters is null) { _writer.WriteStartObject(); _writer.WriteEndObject(); }
@@ -276,6 +278,12 @@ internal sealed unsafe class NativeVisionRuntime : System.Runtime.ConstrainedExe
                     _readError = null;
                     if (result.Data != null) _runtime._free(result.Data, result.Length);
                     if (result.Session != 0) _runtime._close(result.Session);
+                    if (started != 0)
+                    {
+                        // No user data, images or JSON fields cross into the trace. Aggregate before I/O.
+                        NativeCallWindow.Add(op, started, _buffer.WrittenCount, (long)result.Length,
+                            GC.GetAllocatedBytesForCurrentThread() - allocated);
+                    }
                     GC.KeepAlive(this);
                 }
             }

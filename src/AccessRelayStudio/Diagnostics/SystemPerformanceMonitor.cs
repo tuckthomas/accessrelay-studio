@@ -144,7 +144,7 @@ internal sealed class SystemPerformanceMonitor : IDisposable
             bool trace = Core.BenchmarkTrace.Enabled;
             long started = trace ? Stopwatch.GetTimestamp() : 0;
             long allocationStart = trace ? GC.GetAllocatedBytesForCurrentThread() : 0;
-            CpuTimes? current = GetSystemTimes(out var idle, out var kernel, out var user) ? new(idle, kernel, user) : null;
+            CpuTimes? current = ReadCpuTimes();
             double? cpu = current is { } after && _cpu is { } before ? BusyPercent(before, after) : null;
             _cpu = current;
             var memory = new MemoryStatus { Length = (uint)Marshal.SizeOf<MemoryStatus>() };
@@ -195,6 +195,9 @@ internal sealed class SystemPerformanceMonitor : IDisposable
     internal static double? ProcessPercent(TimeSpan before, TimeSpan after, TimeSpan elapsed, int processors) =>
         elapsed > TimeSpan.Zero && processors > 0 && after >= before
             ? Math.Clamp(100 * (after - before).TotalSeconds / (elapsed.TotalSeconds * processors), 0, 100) : null;
+
+    internal static CpuTimes? ReadCpuTimes() =>
+        GetSystemTimes(out var idle, out var kernel, out var user) ? new(idle, kernel, user) : null;
 
     internal readonly record struct CpuTimes(ulong Idle, ulong Kernel, ulong User);
 
