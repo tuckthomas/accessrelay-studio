@@ -1,5 +1,5 @@
 //! Windows Graphics Capture is scoped to the exact window and PID chosen by the user.
-//! Callbacks only signal the capture worker. The D3D11 immediate context has one owner.
+//! Callbacks only signal capture. The optional model and capture serialize immediate commands.
 use super::{
     capture::Writer,
     frame::{Frame, Metadata},
@@ -71,17 +71,27 @@ fn error(e: windows::core::Error) -> Error {
 }
 struct Device {
     device: ID3D11Device,
-    context: ID3D11DeviceContext,
+    context: super::model::gpu::Immediate,
+    gpu: bool,
     interop: IDirect3DDevice,
     staging: Option<(ID3D11Texture2D, usize, usize)>,
 }
 impl Device {
-    fn new() -> Result<Self, Error> {
+    fn new(gpu: bool) -> Result<Self, Error> {
         unsafe {
             let (mut device, mut context) = (None, None);
+            let adapter = if gpu {
+                Some(super::model::cuda::adapter()?)
+            } else {
+                None
+            };
             D3D11CreateDevice(
-                None,
-                D3D_DRIVER_TYPE_HARDWARE,
+                adapter.as_ref(),
+                if gpu {
+                    windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_UNKNOWN
+                } else {
+                    D3D_DRIVER_TYPE_HARDWARE
+                },
                 HMODULE::default(),
                 D3D11_CREATE_DEVICE_BGRA_SUPPORT,
                 None,
@@ -100,7 +110,8 @@ impl Device {
                 .map_err(error)?;
             Ok(Self {
                 device,
-                context,
+                context: Arc::new(std::sync::Mutex::new(context)),
+                gpu,
                 interop,
                 staging: None,
             })
@@ -111,6 +122,7 @@ impl Device {
         source: &Direct3D11CaptureFrame,
         dest: &mut Frame,
         m: Metadata,
+        cpu: bool,
     ) -> Result<bool, Error> {
         let access: IDirect3DDxgiInterfaceAccess =
             source.Surface().map_err(error)?.cast().map_err(error)?;
@@ -125,6 +137,22 @@ impl Device {
                 || desc.Format != DXGI_FORMAT_B8G8R8A8_UNORM
             {
                 return Ok(false);
+            }
+            if self.gpu {
+                super::model::gpu::Surface::copy(
+                    &mut dest.gpu,
+                    &self.device,
+                    &self.context,
+                    &input,
+                    width,
+                    height,
+                )?;
+                if !cpu {
+                    dest.meta = m;
+                    dest.pixels.clear();
+                    dest.mask.clear();
+                    return Ok(true);
+                }
             }
             if self
                 .staging
@@ -162,16 +190,19 @@ impl Device {
                 back: 1,
                 ..Default::default()
             };
-            self.context
-                .CopySubresourceRegion(tex, 0, 0, 0, 0, &input, 0, Some(&bounds));
-            self.context.Flush();
+            let context = self
+                .context
+                .lock()
+                .map_err(|_| state("Capture context unavailable"))?;
+            context.CopySubresourceRegion(tex, 0, 0, 0, 0, &input, 0, Some(&bounds));
+            context.Flush();
             if !dest.resize(m, false) {
                 return Err(state("Window capture exceeds allocation limit"));
             }
             let started = Instant::now();
             let mut map = D3D11_MAPPED_SUBRESOURCE::default();
             loop {
-                match self.context.Map(
+                match context.Map(
                     tex,
                     0,
                     D3D11_MAP_READ,
@@ -197,7 +228,7 @@ impl Device {
                     std::ptr::copy_nonoverlapping(src, row.as_mut_ptr(), row.len());
                 }
             }
-            self.context.Unmap(tex, 0);
+            context.Unmap(tex, 0);
             Ok(valid)
         }
     }
@@ -359,8 +390,9 @@ fn stream(
             ..Default::default()
         };
         let colors = writer.capture.colors;
+        let cpu = writer.capture.cpu || writer.capture.requested_until.load(Acquire) >= capture;
         writer.publish(meta, |out, info| {
-            if !device.copy(&frame.0, out, info)? || !valid(hwnd, pid) || !visible(hwnd) {
+            if !device.copy(&frame.0, out, info, cpu)? || !valid(hwnd, pid) || !visible(hwnd) {
                 return Ok(false);
             }
             if let Some(c) = colors {
@@ -383,7 +415,7 @@ pub(super) fn run(writer: &mut Writer<'_>, hwnd: isize, pid: u32) -> Result<(), 
         if !writer.capture.running() || !valid(hwnd, pid) {
             return Ok(());
         }
-        let mut device = Device::new()?;
+        let mut device = Device::new(writer.capture.gpu)?;
         match stream(writer, hwnd, pid, &mut device) {
             Err(_) if attempt < 2 && unsafe { device.device.GetDeviceRemovedReason() }.is_err() => {
                 writer.reset();

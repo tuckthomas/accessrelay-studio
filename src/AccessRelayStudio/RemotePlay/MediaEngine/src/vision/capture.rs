@@ -27,9 +27,12 @@ pub(crate) struct Capture {
     pub changed: AtomicI64,
     pub source: AtomicU64,
     pub colors: Option<Colors>,
+    pub gpu: bool,
+    pub cpu: bool,
+    pub requested_until: AtomicI64,
 }
 impl Capture {
-    pub fn new(port: Arc<Port>, colors: Option<Colors>) -> Option<Arc<Self>> {
+    pub fn new(port: Arc<Port>, colors: Option<Colors>, gpu: bool, cpu: bool) -> Option<Arc<Self>> {
         Some(Arc::new(Self {
             frames: Latest::new()?,
             port,
@@ -39,6 +42,9 @@ impl Capture {
             changed: AtomicI64::new(0),
             source: AtomicU64::new(0),
             colors,
+            gpu,
+            cpu,
+            requested_until: AtomicI64::new(0),
         }))
     }
     pub fn spawn(self: &Arc<Self>, target: Target) -> Result<JoinHandle<()>, Error> {
@@ -138,10 +144,12 @@ impl<'a> Writer<'a> {
         if !c.running() {
             return Ok(());
         }
-        let stamp = fingerprint(dest);
-        if self.fingerprint != Some(stamp) {
-            self.fingerprint = Some(stamp);
-            c.changed.store(meta.capture, Release);
+        if !c.gpu {
+            let stamp = fingerprint(dest);
+            if self.fingerprint != Some(stamp) {
+                self.fingerprint = Some(stamp);
+                c.changed.store(meta.capture, Release);
+            }
         }
         c.source.store(self.epoch, Release);
         c.readback_us.store(

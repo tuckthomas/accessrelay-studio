@@ -12,6 +12,7 @@ use std::sync::Arc;
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct Contract {
+    gpu: bool,
     input_name: String,
     output_name: String,
     input_width: usize,
@@ -39,6 +40,8 @@ fn valid(values: &[f32], horizon: f64) -> Result<()> {
 }
 pub(crate) struct Temporal {
     runner: Runner,
+    gpu: Option<super::gpu::Gpu>,
+    stamp: Option<(u64, u64)>,
     contract: Contract,
     shape: [i64; 5],
     length: usize,
@@ -88,13 +91,28 @@ impl Temporal {
         {
             return Err(invalid("temporal model signature"));
         }
-        runner.prepare(&shape)?.fill(0.);
+        let gpu = if c.gpu {
+            let gpu = super::gpu::Gpu::new(
+                c.input_width,
+                c.input_height,
+                c.history_length,
+                c.rgb_mean,
+                c.rgb_standard_deviation,
+            )?;
+            runner.bind_gpu(&shape, gpu.memory.clone())?;
+            Some(gpu)
+        } else {
+            runner.prepare(&shape)?.fill(0.);
+            None
+        };
         for _ in 0..3 {
             runner.run()?;
             valid(runner.output(0)?.1, c.maximum_prediction_horizon_ms)?;
         }
         Ok(Self {
             runner,
+            gpu,
+            stamp: None,
             contract: c,
             shape,
             length,
@@ -109,6 +127,9 @@ impl Temporal {
             frozen: false,
         })
     }
+    pub fn device(&self) -> bool {
+        self.gpu.is_some()
+    }
     pub fn stop(&self) -> Arc<Stop> {
         self.runner.stop.clone()
     }
@@ -119,6 +140,9 @@ impl Temporal {
         self.lost = false;
         self.frozen = false;
         self.changed = 0;
+        if let Some(gpu) = &mut self.gpu {
+            gpu.reset();
+        }
     }
     pub fn observe(
         &mut self,
@@ -126,6 +150,7 @@ impl Temporal {
         r: &Request,
         tracked: Option<Region>,
         hz: i64,
+        capture: &crate::vision::capture::Capture,
     ) -> Result<Reply> {
         let mut response = Reply::for_request(r);
         let c = &self.contract;
@@ -159,27 +184,53 @@ impl Temporal {
             }
         }
         let now = qpc_now();
-        let data = self.runner.prepare(&self.shape)?;
-        if self.have == c.history_length {
-            data.copy_within(self.length.., 0);
+        let shift = self.have == c.history_length;
+        if shift {
             self.have -= 1;
         }
-        let at = self.have * self.length;
-        let size = [c.input_width, c.input_height];
-        let current = &mut data[at..at + self.length];
-        self.sampler.fill(
-            Image::from(frame),
-            crop,
-            size,
-            size,
-            Normalize::Temporal(c.rgb_mean, c.rgb_standard_deviation),
-            current,
-        )?;
-        if self.changed == 0 || current != self.previous.as_slice() {
-            self.previous.copy_from_slice(current);
+        let changed = if let Some(gpu) = &mut self.gpu {
+            let texture = frame
+                .gpu
+                .as_ref()
+                .ok_or_else(|| invalid("missing D3D11 sample"))?;
+            let (changed, stamp) = gpu.prepare(texture, crop, self.have, shift, self.frozen)?;
+            if self.stamp != Some((m.epoch, stamp))
+                && capture.source.load(std::sync::atomic::Ordering::Acquire) == m.epoch
+            {
+                self.stamp = Some((m.epoch, stamp));
+                capture
+                    .changed
+                    .store(m.capture, std::sync::atomic::Ordering::Release);
+            }
+            changed
+        } else {
+            let data = self.runner.prepare(&self.shape)?;
+            if shift {
+                data.copy_within(self.length.., 0);
+            }
+            let at = self.have * self.length;
+            let size = [c.input_width, c.input_height];
+            let current = &mut data[at..at + self.length];
+            self.sampler.fill(
+                Image::from(frame),
+                crop,
+                size,
+                size,
+                Normalize::Temporal(c.rgb_mean, c.rgb_standard_deviation),
+                current,
+            )?;
+            let changed = self.changed == 0 || current != self.previous.as_slice();
+            if changed {
+                self.previous.copy_from_slice(current);
+                if self.frozen {
+                    data.copy_within(at..at + self.length, 0);
+                }
+            }
+            changed
+        };
+        if changed {
             self.changed = m.capture;
             if self.frozen {
-                data.copy_within(at..at + self.length, 0);
                 self.have = 0;
                 self.frozen = false;
             }

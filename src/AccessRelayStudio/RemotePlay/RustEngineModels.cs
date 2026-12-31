@@ -68,7 +68,8 @@ internal sealed partial class RustEngineSession
             {
                 manifest.InputName, manifest.OutputName, manifest.InputWidth, manifest.InputHeight, manifest.HistoryLength,
                 manifest.HistoryIntervalMs, manifest.MaximumPredictionHorizonMs, manifest.RgbMean, manifest.RgbStandardDeviation,
-                settings.MinimumConfidence, settings.MaximumFrameAgeMs, crop = Region(settings.Crop), validated
+                settings.MinimumConfidence, settings.MaximumFrameAgeMs, crop = Region(settings.Crop), validated,
+                gpu = settings.PreprocessingBackend == VisionPreprocessingBackend.D3D11Cuda
             });
     }
 

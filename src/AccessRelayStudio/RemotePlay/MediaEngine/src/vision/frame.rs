@@ -95,6 +95,7 @@ impl Metadata {
 }
 #[derive(Default)]
 pub(crate) struct Frame {
+    pub gpu: Option<super::model::gpu::Surface>,
     pub meta: Metadata,
     pub pixels: Vec<u8>,
     pub mask: Vec<u32>,

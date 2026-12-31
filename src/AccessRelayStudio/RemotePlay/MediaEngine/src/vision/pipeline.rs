@@ -126,7 +126,15 @@ impl Session {
         {
             return Err(invalid("vision source configuration"));
         }
-        let capture = Capture::new(port, colors).ok_or_else(|| state("Frame event unavailable"))?;
+        let gpu = providers.models.gpu();
+        if gpu && (opts.flags & 2 == 0 || opts.hwnd == 0 || colors.is_some())
+            || !gpu && opts.flags & 2 != 0 && providers.models.temporal.is_some()
+        {
+            return Err(invalid("GPU preprocessing source or model"));
+        }
+        let cpu = !gpu || providers.models.auxiliary_pixels();
+        let capture =
+            Capture::new(port, colors, gpu, cpu).ok_or_else(|| state("Frame event unavailable"))?;
         let shared = Arc::new(State {
             display: Display::new(&providers.models),
             stops: providers.models.stops(),
@@ -339,12 +347,11 @@ fn publish(shared: &State, status: &mut Status) {
         *lock = *status;
     }
 }
-fn fresh(c: &Capture, m: Metadata, now: i64, age: i64, hz: i64) -> bool {
+fn fresh(c: &Capture, m: Metadata, now: i64, age: i64, hz: i64, before: bool) -> bool {
     let changed = c.changed.load(Acquire);
     c.running()
         && m.epoch == c.source.load(Acquire)
-        && changed > 0
-        && now.saturating_sub(changed) < hz / 2
+        && (before && c.gpu || changed > 0 && now.saturating_sub(changed) < hz / 2)
         && m.capture <= now
         && now - m.capture <= age
         && m.compositor.is_none_or(|t| now.saturating_sub(t) <= age)
@@ -440,7 +447,7 @@ fn process(shared: &State, opts: Source, mut providers: Providers) -> Result<(),
             cursor.epoch = m.epoch;
             cursor.owner = input.epoch;
         }
-        let is_fresh = fresh(cap, m, now, age, hz);
+        let is_fresh = fresh(cap, m, now, age, hz, true);
         if !is_fresh || cursor.last > 0 && m.capture - cursor.last > cursor.limit {
             if !cursor.paused {
                 cursor.gap(&mut providers, &input, port, m.capture, &mut status)?;
@@ -481,7 +488,7 @@ fn process(shared: &State, opts: Source, mut providers: Providers) -> Result<(),
                 t
             } else {
                 model
-                    .observe(&frame, &req, tracked.map(|t| t.region), hz)
+                    .observe(&frame, &req, tracked.map(|t| t.region), hz, cap)
                     .map_err(|_| FAULT)?
             }
         } else {
@@ -514,7 +521,7 @@ fn process(shared: &State, opts: Source, mut providers: Providers) -> Result<(),
         status.confidence = estimate.confidence;
         status.time_ms = estimate.time_ms;
         status.uncertainty_ms = estimate.uncertainty_ms;
-        if input.epoch != port.epoch.load(Acquire) || !fresh(cap, m, completed, age, hz) {
+        if input.epoch != port.epoch.load(Acquire) || !fresh(cap, m, completed, age, hz, false) {
             status.expired += 1;
             status.ready = 0;
             publish(shared, &mut status);
@@ -522,7 +529,8 @@ fn process(shared: &State, opts: Source, mut providers: Providers) -> Result<(),
         }
         let ready = reply.flags & CAN_ARM != 0
             && providers.tracker.is_none()
-            && opts.flags & 10 == 0
+            && opts.flags & 8 == 0
+            && (opts.flags & 2 == 0 || cap.gpu)
             && completed < m.capture + cursor.limit;
         status.ready = u32::from(ready);
         let until = if ready {

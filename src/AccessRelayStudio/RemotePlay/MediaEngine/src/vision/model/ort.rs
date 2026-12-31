@@ -387,7 +387,14 @@ fn floats(value: &Owned<OrtValue>) -> Result<*mut f32> {
     }
     Ok(data)
 }
+struct DeviceInput {
+    // The external allocation must be freed after the binding and the tensor.
+    binding: Owned<OrtIoBinding>,
+    _value: Owned<OrtValue>,
+    _allocation: Arc<super::cuda::Memory>,
+}
 pub(super) struct Runner {
+    device: Option<DeviceInput>,
     input: Option<Owned<OrtValue>>,
     input_shape: Vec<i64>,
     outputs: Vec<Output>,
@@ -396,7 +403,7 @@ pub(super) struct Runner {
     session: Owned<OrtSession>,
     valid: bool,
 }
-// Runners move to one dedicated worker before use. ORT owns every tensor allocation.
+// Each runner moves to one worker. CPU tensors are owned by ORT. DeviceInput owns CUDA storage.
 unsafe impl Send for Runner {}
 impl Runner {
     pub fn open(rt: &Arc<Runtime>, path: &Path, cuda: bool, release: bool) -> Result<Self> {
@@ -440,6 +447,7 @@ impl Runner {
             stop,
             input_node,
             input: None,
+            device: None,
             input_shape: Vec::with_capacity(8),
             outputs,
             valid: false,
@@ -465,6 +473,9 @@ impl Runner {
     }
     pub fn prepare(&mut self, shape: &[i64]) -> Result<&mut [f32]> {
         self.valid = false;
+        if self.device.is_some() {
+            return Err(invalid("CPU input on a CUDA-bound model"));
+        }
         let n = count(shape, false)?;
         if self.input.is_none() || self.input_shape != shape {
             let expected = &self.input_node.shape;
@@ -485,7 +496,84 @@ impl Runner {
         let p = floats(self.input.as_ref().unwrap())?;
         Ok(unsafe { std::slice::from_raw_parts_mut(p, n) })
     }
+    pub fn bind_gpu(&mut self, shape: &[i64], memory: Arc<super::cuda::Memory>) -> Result<()> {
+        if self.device.is_some()
+            || self.input.is_some()
+            || self.input_node.shape != shape
+            || count(shape, false)? * 4 != memory.bytes
+            || self.outputs.len() != 1
+        {
+            return Err(invalid("device input binding"));
+        }
+        let output = self.outputs[0]
+            .value
+            .as_ref()
+            .ok_or_else(|| invalid("dynamic temporal output"))?;
+        let rt = &self.session.runtime;
+        let api = rt.api();
+        unsafe {
+            let location = rt.create(api.ReleaseMemoryInfo, |p| {
+                (api.CreateMemoryInfo)(
+                    c"Cuda".as_ptr(),
+                    OrtAllocatorType::OrtDeviceAllocator,
+                    0,
+                    OrtMemType::OrtMemTypeDefault,
+                    p,
+                )
+            })?;
+            let value = rt.create(api.ReleaseValue, |p| {
+                (api.CreateTensorWithDataAsOrtValue)(
+                    location.ptr(),
+                    memory.input as *mut _,
+                    memory.bytes,
+                    shape.as_ptr(),
+                    shape.len(),
+                    FLOAT,
+                    p,
+                )
+            })?;
+            let binding = rt.create(api.ReleaseIoBinding, |p| {
+                (api.CreateIoBinding)(self.session.ptr(), p)
+            })?;
+            check(
+                api,
+                (api.BindInput)(binding.ptr(), self.input_node.name.as_ptr(), value.ptr()),
+            )?;
+            check(
+                api,
+                (api.BindOutput)(
+                    binding.ptr(),
+                    self.outputs[0].node.name.as_ptr(),
+                    output.ptr(),
+                ),
+            )?;
+            self.device = Some(DeviceInput {
+                binding,
+                _value: value,
+                _allocation: memory,
+            });
+        }
+        Ok(())
+    }
     pub fn run(&mut self) -> Result<()> {
+        if let Some(device) = &self.device {
+            self.valid = false;
+            let api = self.session.runtime.api();
+            unsafe {
+                check(
+                    api,
+                    (api.RunWithBinding)(
+                        self.session.ptr(),
+                        self.stop.0.ptr(),
+                        device.binding.ptr(),
+                    ),
+                )?;
+                check(api, (api.SynchronizeBoundOutputs)(device.binding.ptr()))?;
+            }
+            self.outputs[0].finish()?;
+            self.valid = true;
+            return Ok(());
+        }
         let input = self
             .input
             .as_ref()

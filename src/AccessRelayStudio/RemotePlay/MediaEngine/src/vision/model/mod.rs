@@ -1,5 +1,7 @@
 //! The host verifies model identities and keeps each file read-locked while
 //! staging. JSON is configuration only. All live tensors stay in this module.
+pub(crate) mod cuda;
+pub(crate) mod gpu;
 pub(crate) mod image;
 mod objects;
 pub(crate) mod ocr;
@@ -116,10 +118,17 @@ impl Models {
         }
         Ok(())
     }
+    pub fn gpu(&self) -> bool {
+        self.temporal.as_ref().is_some_and(|t| t.device())
+    }
+    pub fn auxiliary_pixels(&self) -> bool {
+        self.primary.is_some() || self.objects.is_some() || self.ocr.is_some()
+    }
     pub fn validate(&self, tracking: bool) -> Result<()> {
         if self.detector.is_some()
             || self.primary.is_none() && (self.hands.is_some() || self.movement.is_some())
-            || tracking && self.movement.is_some()
+            || tracking && (self.movement.is_some() || self.gpu())
+            || self.gpu() && !self.release_cuda
         {
             return Err(state("Incomplete model set or incompatible tracking mode"));
         }
@@ -139,6 +148,7 @@ impl Models {
             self.release_cuda,
             self.objects_cuda,
             self.ocr_cuda,
+            self.gpu(),
         ];
         flags
             .into_iter()

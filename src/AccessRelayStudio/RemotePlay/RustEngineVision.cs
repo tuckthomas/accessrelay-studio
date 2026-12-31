@@ -113,8 +113,8 @@ internal sealed partial class RustEngineSession
                     {
                         if (string.IsNullOrWhiteSpace(settings.ModelManifestPath))
                             throw new InvalidOperationException("Select a model or a configured live predictor.");
-                        if (settings.PreprocessingBackend != VisionPreprocessingBackend.Cpu)
-                            throw new InvalidOperationException("This direct model needs its configured GPU preprocessing path.");
+                        if (settings.PreprocessingBackend == VisionPreprocessingBackend.D3D11Cuda && (window == 0 || tracking))
+                            throw new InvalidOperationException("D3D11/CUDA requires a fixed crop and a selected window.");
                         StageTemporal(id, cancellation);
                     }
                     StageAnalysis(id, cancellation, plan, profile, descriptor, tracking);
