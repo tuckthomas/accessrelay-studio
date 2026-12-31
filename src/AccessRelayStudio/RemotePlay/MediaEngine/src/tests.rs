@@ -591,3 +591,9 @@ fn h264_tier1_d3d12_video_decode() {
         drop(IUnknown::from_raw(frame.d3d12_fence));
     }
 }
+
+#[test]
+fn message_open_is_independent_of_controller_channels(){
+    assert_eq!(AR_OPEN_MESSAGE & (AR_CHANNEL_CONTROL|AR_CHANNEL_INPUT),0);
+    assert_eq!(AR_CHANNEL_MESSAGE,3);
+}

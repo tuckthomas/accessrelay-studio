@@ -185,6 +185,11 @@ impl MediaSession {
         }
     }
 
+    pub(crate) fn controller_endpoint(&self)->Option<crate::control::route::Remote>{
+        let worker=self.worker.as_ref()?;
+        Some(crate::control::route::Remote::new(self.controller.clone(),worker.thread().clone(),self.stopping.clone()))
+    }
+
     pub fn wake(&self) {
         if let Some(handle) = &self.worker { handle.thread().unpark(); }
     }
@@ -602,12 +607,12 @@ fn drain_transport(
                 Event::ChannelOpen(id, _label) => {
                     if id == transport.control { *channel_open_mask |= AR_CHANNEL_CONTROL; }
                     else if id == transport.input { *channel_open_mask |= AR_CHANNEL_INPUT; }
-                    else if id == transport.message { *channel_open_mask |= AR_CHANNEL_MESSAGE; }
+                    else if id == transport.message { *channel_open_mask |= crate::abi::AR_OPEN_MESSAGE; }
                 }
                 Event::ChannelClose(id) => {
                     if id == transport.control { *channel_open_mask &= !AR_CHANNEL_CONTROL; }
                     else if id == transport.input { *channel_open_mask &= !AR_CHANNEL_INPUT; }
-                    else if id == transport.message { *channel_open_mask &= !AR_CHANNEL_MESSAGE; }
+                    else if id == transport.message { *channel_open_mask &= !crate::abi::AR_OPEN_MESSAGE; }
                 }
                 Event::ChannelData(cd) => {
                     let kind = if cd.id == transport.control { AR_CHANNEL_CONTROL }

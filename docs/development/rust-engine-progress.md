@@ -1,0 +1,29 @@
+# Real-time engine migration inventory
+
+[Plan](../../.agents/plans/in-progress/rust-cpu-and-gc-optimization-checklist.md) · [Baseline and replay](rust-replay.md) · [Publishing the two builds](experimental.md) · [Live provider contract](../extensions/live-vision-v3.md)
+
+This is an implementation map for the two `feature/rust-realtime-engine` branches. A source change alone cannot establish behavior, CPU savings or a safe production cutover. Measurements and execution are deferred. Stable stays on the enrolled installation. The Experimental publisher keeps one replaceable App and persistent Data in its own checkout.
+
+## Reference path and replacement ownership
+
+| Work | Current reference | Experimental source and remaining checks |
+| --- | --- | --- |
+| Transport and video | GStreamerPeer, GStreamerNative, GStreamerMessages, GStreamerRecovery and GStreamerRecording manage the pipeline, samples, bus, data channel and recording. RustMediaPeer bridges the native session. | Rust session owns the transport thread, channel writer, packet delivery and wakeups. The video worker owns decoder scheduling, backlog recovery and presentation. The compressed export worker has separate byte, item and age limits. Exercise both decoders, stalls, voice renegotiation and reconnects. |
+| Textures and frame observation | XboxRemoteConnection starts an observation worker plus telemetry. The peer exposes CPU or D3D frames and subscriber callbacks. D3D12ClassifiedSurface reads back analysis regions. | The presenter publishes independent NV12 resources protected by GPU fences and reader tickets. A pull retains its lease until the consumer finishes. Keep direct observation separate from presentation. Verify slow readers, resize, device removal and GPU fallback. |
+| Timing | XboxFrameClock, GStreamerTiming, XboxStreamTelemetryReader, StreamDelayTracker and StreamTelemetryWindow correlate the stream with controller activity. | Native clock, stream and video modules retain packet, decoder and presentation timestamps. Compare missing, delayed and zero samples on the same QPC timeline. |
+| Physical devices | StudioRuntime.Poll acquires the managed runtime lock. EliteInputMonitor and CoPilotInputMonitor merge readers and process managed window input. | Native device workers monitor container identity, exclude virtual inputs and combine GameInput, HID, SDL, driver and configured key events. Exercise mixed controllers, sleep, brief taps and hot-plug. |
+| Output | ControllerOutputRouter, ControllerOutputArbiter, ReleaseScheduler and XboxStreamControllerOutput own routing and timing. | Native control modules implement pad composition, deterministic schedules and ordered Remote Play delivery under a revocable writer lease. Compare controller-only replay before enabling live replacement. |
+| Live providers | InstalledGamePlugins discovers managed integrations. NativeVisionPlugin and NativeVisionRuntime validate signed native packs and own the reference sessions. | The versioned interface borrows bounded regions and typed slices. Marketplace owns prediction, tracking, scene, search, planning and gap decisions. The verified configuration creates an isolated native provider. Compare both interfaces before retiring reference calls. |
+| Cost attribution | A process-wide pause total or a busy system alone cannot locate a bottleneck. | The A/B counters separate system and process work. Opt-in NativeCallWindow counters account for reference call and payload costs. Include helper processes, native memory, queue drops and idle windows in paired runs. |
+
+## Rollout
+
+Keep the recorded baseline pair available. Run offline parity with live destinations disabled first. Use an independently configured Experimental profile for hardware exercises. Require a current provider, proven controller exclusivity, neutralization on stop or failure, matching output order and documented performance results before changing Stable. Preserve the reference path until those checks are complete. Treat a disabled feature or a missing model as missing coverage.
+
+## Controller ownership
+
+`RustEngineSession` opens the versioned engine interface on a worker. Each configuration belongs to one generation. Replace it by closing the old session and creating a new one. A device selection names its hardware and physical Windows container. An active USB/IP reservation excludes the managed local host. The stream peer releases its own writer before the native session acquires it. A running managed player, input registration or output lease must be detached by its owner first. Observation mode has no destination or haptic output. No normal startup path automatically grants live ownership.
+
+The device worker delivers bounded samples to a single arbiter. Input loss, route changes, stale observations, changes of controller identity and disarm cancel outstanding work. A disarm bypasses the command queue. The deadline owner uses a waitable timer, checks freshness on wake and shares the same report sender as the input poll. The USB/IP supervisor reaps its own child before retry. The control worker stops independently of the UI. Studio restores the recorded HidHide changes on failure and after teardown.
+
+The controller viewer reads snapshots. Events carry a monotonically increasing sequence, timestamp and owner. Switch events include their navigation generation and an independent sequence. Consumers must reset on changed generation, detect gaps and ignore already-seen events. Counters distinguish a full queue from a missed snapshot, late release, rejected prediction or failed output. An accepted queue submission measures host acceptance only. It does not measure console receipt.

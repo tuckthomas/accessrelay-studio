@@ -26,14 +26,20 @@ pub const OPUS_FRAME_SAMPLES: usize = 960; // 20 ms @ 48 kHz
 const MAX_QUEUED_VOICE_SAMPLES: usize = SAMPLE_RATE / 2;
 const MAX_PLAYBACK_SAMPLES: usize = SAMPLE_RATE * 2 / 4; // 250 ms stereo float
 
-struct WasapiOutput {
+pub(crate) struct WasapiOutput {
     stop: Arc<AtomicBool>,
     queue: Arc<Mutex<VecDeque<f32>>>,
     thread: Option<JoinHandle<()>>,
 }
 
 impl WasapiOutput {
-    fn start(smooth: bool) -> Self {
+    pub(crate) fn enqueue_stereo(&self, pcm:&[f32])->bool{
+        if !self.thread.as_ref().is_some_and(|t|!t.is_finished())||pcm.len()%2!=0{return false;}
+        let Ok(mut queue)=self.queue.lock()else{return false;};
+        if queue.len()+pcm.len()>MAX_PLAYBACK_SAMPLES{return false;}
+        queue.extend(pcm.iter().copied());true
+    }
+    pub(crate) fn start(smooth: bool) -> Self {
         let stop = Arc::new(AtomicBool::new(false));
         let queue = Arc::new(Mutex::new(VecDeque::with_capacity(SAMPLE_RATE / 2)));
         let t_stop = Arc::clone(&stop);

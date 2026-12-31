@@ -71,7 +71,8 @@ internal sealed class RustMediaPeer : IXboxMediaPeer, IRustDecodedVideoTrack
     private XboxTitleInfo? _title;
     private ulong _lease;
     private bool WriterReady => !_disposed && _handle != 0 && _lease != 0 && ar_media_controller_current(_handle, _lease) == Ok;
-    private bool AcquireWriter() => WriterReady || (_handle != 0 && !_disposed &&
+    private ulong _engine;
+    private bool AcquireWriter() => WriterReady || (_engine == 0 && _handle != 0 && !_disposed &&
         ar_media_controller_attach(_handle, out _lease) == Ok);
     private void ReleaseWriter()
     {
@@ -379,7 +380,7 @@ internal sealed class RustMediaPeer : IXboxMediaPeer, IRustDecodedVideoTrack
     {
         if (_authorized) return true;
         var tel = ReadNativeTelemetry();
-        if ((tel.ChannelOpenMask & ChannelMessage) == 0 || (tel.ChannelOpenMask & ChannelControl) == 0 || (tel.ChannelOpenMask & ChannelInput) == 0)
+        if ((tel.ChannelOpenMask & MessageOpen) == 0 || (tel.ChannelOpenMask & ChannelControl) == 0 || (tel.ChannelOpenMask & ChannelInput) == 0)
             return false;
         if (!_handshakeSent)
         {
@@ -645,7 +646,7 @@ internal sealed class RustMediaPeer : IXboxMediaPeer, IRustDecodedVideoTrack
     public string ChannelStatesDescription()
     {
         uint mask = ReadNativeTelemetry().ChannelOpenMask;
-        return $"channels control={((mask & ChannelControl) != 0 ? "open" : "closed")}, input={((mask & ChannelInput) != 0 ? "open" : "closed")}, message={((mask & ChannelMessage) != 0 ? "open" : "closed")}";
+        return $"channels control={((mask & ChannelControl) != 0 ? "open" : "closed")}, input={((mask & ChannelInput) != 0 ? "open" : "closed")}, message={((mask & MessageOpen) != 0 ? "open" : "closed")}";
     }
 
     public bool SetPlaybackVolume(int percent, bool muted)
@@ -672,6 +673,37 @@ internal sealed class RustMediaPeer : IXboxMediaPeer, IRustDecodedVideoTrack
             bool released = WritePad(default, 0);
             if (_output is null) ReleaseWriter();
             return released;
+        }
+    }
+
+    internal ulong OpenEngine(EngineOptions options)
+    {
+        lock (_gate)
+        {
+            ObjectDisposedException.ThrowIf(_disposed || _handle == 0, this);
+            if (_engine != 0 || !_authorized || _guideDown || _output is not null)
+                throw new InvalidOperationException("Detach the current output before starting a native controller session.");
+            bool transfer = options.Route == (uint)EngineRoute.Remote;
+            if (transfer) ReleaseWriter();
+            try
+            {
+                ulong id = OpenRuntime(_handle, options);
+                if (transfer) _engine = id;
+                return id;
+            }
+            catch
+            {
+                if (transfer) AcquireWriter();
+                throw;
+            }
+        }
+    }
+
+    internal void EngineClosed(ulong id)
+    {
+        lock (_gate)
+        {
+            if (_engine == id) _engine = 0;
         }
     }
 
@@ -802,6 +834,7 @@ internal sealed class RustMediaPeer : IXboxMediaPeer, IRustDecodedVideoTrack
         {
             if (_disposed) return;
             _output?.Dispose();
+            if (_engine != 0) _ = ar_engine_stop_v1(_engine);
             ReleaseWriter();
             _disposed = true;
             _observing.Set();

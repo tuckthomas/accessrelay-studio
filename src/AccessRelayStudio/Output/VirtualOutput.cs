@@ -54,6 +54,22 @@ public static class VirtualOutput
         }
     }
 
+    internal static async Task<IDisposable> ReserveNativeAsync(CancellationToken cancellation)
+    {
+        if (GetBlocker() is { } blocker) throw new InvalidOperationException(blocker);
+        await SessionGate.WaitAsync(cancellation).ConfigureAwait(false);
+        return new Reservation();
+    }
+
+    private sealed class Reservation : IDisposable
+    {
+        private int _released;
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _released, 1) == 0) SessionGate.Release();
+        }
+    }
+
     private static string? GetBlocker()
     {
         if (!OperatingSystem.IsWindows() || RuntimeInformation.OSArchitecture != Architecture.X64 ||

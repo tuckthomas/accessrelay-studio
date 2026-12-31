@@ -1,6 +1,6 @@
 # End-to-end Rust real-time engine checklist
 
-**Status** - In development on paired migration branches. [Frozen replay inputs and validation protocol](../../../docs/development/rust-replay.md). Live measurement, builds, test execution and production cutover are deferred during active use.
+**Status** - In development on paired migration branches. [Implementation inventory](../../../docs/development/rust-engine-progress.md) and [frozen replay protocol](../../../docs/development/rust-replay.md). Live measurement, builds, test execution and production cutover are deferred during active use.
 
 **Architecture decision** - Rust owns the entire real-time path from media reception and physical input through presentation, vision, audio processing, output arbitration, deadline scheduling and controller transmission. C# manages the Studio UI, configuration, accounts and session lifecycle through asynchronous commands and telemetry. No frame, audio block, input sample or controller deadline may require managed execution.
 

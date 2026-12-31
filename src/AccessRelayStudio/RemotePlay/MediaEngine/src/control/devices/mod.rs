@@ -5,6 +5,8 @@ mod hid;
 mod inventory;
 mod keys;
 mod sdl;
+mod windows_input;
+use windows_input::{Guide, WindowsPad};
 
 use super::{
     Pad,
@@ -250,6 +252,7 @@ impl Drop for Inventory {
 }
 #[derive(Default)]
 struct Slot {
+    fallback: Option<WindowsPad>,
     presence: Presence,
     raw: Option<Hid>,
 }
@@ -307,6 +310,21 @@ impl Slot {
             paddles,
             token,
             kind: 2,
+        })
+        .or_else(|| {
+            if !self.presence.unique {
+                return None;
+            }
+            let target = self.fallback.as_ref()?;
+            let Some(pad) = target.read() else {
+                self.fallback = None;
+                return None;
+            };
+            Some(Reading {
+                pad,
+                kind: 4,
+                ..Default::default()
+            })
         })
     }
 }
@@ -404,6 +422,8 @@ impl Feed {
         let hz = qpc_frequency();
         let timer = Timer::new(hz)?;
         let has_pad = cfg.devices[0].enabled();
+        let apartment = crate::platform::Apartment::mta();
+        let guide = cfg.devices[0].xbox().then(Guide::new).flatten();
         let scanner = if has_pad {
             Some(Inventory::new(cfg.devices, self.wake.clone())?)
         } else {
@@ -445,6 +465,7 @@ impl Feed {
                 // Until the physical inventory confirms the replacement, no ID-only binding is safe.
                 for slot in &mut slots {
                     slot.presence.unique = false;
+                    slot.fallback = None;
                 }
             }
             if let Some(s) = sdl.as_ref() {
@@ -456,6 +477,14 @@ impl Feed {
                         for (i, raw) in found.raw.into_iter().enumerate() {
                             let slot = &mut slots[i];
                             slot.presence = found.presence[i];
+                            if !slot.presence.unique {
+                                slot.fallback = None;
+                            } else if apartment.is_some()
+                                && slot.fallback.is_none()
+                                && cfg.devices[i].xbox()
+                            {
+                                slot.fallback = WindowsPad::find(cfg.devices[i].id);
+                            }
                             if !slot.presence.present {
                                 slot.raw = None;
                                 if let Some(s) = sdl.as_mut() {
@@ -491,9 +520,14 @@ impl Feed {
             } else {
                 driver = None;
             }
-            let readings = std::array::from_fn(|i| {
+            let mut readings = std::array::from_fn(|i| {
                 slots[i].read(i, cfg.devices[i], game.as_ref(), sdl.as_mut())
             });
+            if let Some(r) = &mut readings[0]
+                && guide.as_ref().is_some_and(Guide::down)
+            {
+                r.pad.buttons |= 0x400;
+            }
             let paddles = driver.as_mut().and_then(|d| d.sample(cfg.devices[0].id));
             let before = composition.epoch;
             let mut frame = composition.compose(
@@ -504,17 +538,26 @@ impl Feed {
                 paddles,
                 qpc_now(),
             );
-            if let Some(s) = sdl.as_mut() {
-                if before != composition.epoch {
+            if before != composition.epoch {
+                if let Some(s) = sdl.as_mut() {
                     s.vibrate(0, 0);
                 }
-                for cue in self.cues.try_iter().take(4) {
-                    if cue.epoch == composition.epoch
-                        && (cue.strength == 0 || cue.until > frame.raw.at)
-                    {
-                        let duration =
-                            (cue.until.saturating_sub(frame.raw.at).saturating_mul(1000) / hz)
-                                .clamp(0, 5000);
+                if let Some(w) = slots[0].fallback.as_mut() {
+                    w.expire(i64::MAX);
+                }
+            }
+            if let Some(w) = slots[0].fallback.as_mut() {
+                w.expire(frame.raw.at);
+            }
+            for cue in self.cues.try_iter().take(4) {
+                if cue.epoch == composition.epoch && (cue.strength == 0 || cue.until > frame.raw.at)
+                {
+                    let duration = (cue.until.saturating_sub(frame.raw.at).saturating_mul(1000)
+                        / hz)
+                        .clamp(0, 5000);
+                    if let Some(w) = slots[0].fallback.as_mut() {
+                        w.set(cue.strength, cue.until);
+                    } else if let Some(s) = sdl.as_mut() {
                         s.vibrate(cue.strength, duration as u32);
                     }
                 }

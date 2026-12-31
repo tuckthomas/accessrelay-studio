@@ -23,6 +23,7 @@ internal static partial class RustMediaEngineNative
     internal const uint ChannelControl = 1;
     internal const uint ChannelInput = 2;
     internal const uint ChannelMessage = 3;
+    internal const uint MessageOpen = 1u << 2;
 
     internal const uint CapD3D12Available = 1u << 0;
     internal const uint CapD3D12VideoDecode = 1u << 1;

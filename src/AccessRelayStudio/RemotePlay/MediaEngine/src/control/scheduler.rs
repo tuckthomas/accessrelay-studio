@@ -240,6 +240,7 @@ struct Attempt {
     submitted: bool,
     endpoint: Option<i64>,
     delay: f64,
+    adjustment: f64,
     actual: i64,
 }
 
@@ -312,6 +313,32 @@ impl Arbiter {
     }
     pub fn anchor(&self) -> Option<i64> {
         self.attempt.filter(|a| a.anchor > 0).map(|a| a.anchor)
+    }
+    pub fn held_since(&self) -> i64 {
+        if self.held {
+            self.pressed.unwrap_or_default()
+        } else {
+            0
+        }
+    }
+    pub fn stroke_anchor(&self) -> i64 {
+        self.attempt.filter(|a| a.in_motion).map_or(0, |a| a.anchor)
+    }
+    pub fn adjustment(&self) -> f64 {
+        self.attempt.map_or(0., |a| a.adjustment)
+    }
+    pub fn lead(&self) -> f64 {
+        let video = self.attempt.map_or(self.cfg.video_ms, |a| a.delay);
+        let stroke = if self.cfg.kind == 1 {
+            self.anchor_time
+                * self.attempt.map_or(
+                    (self.cfg.duration_ms + self.cfg.tempo_ms).clamp(8., 500.),
+                    |a| a.duration,
+                )
+        } else {
+            0.
+        };
+        video + self.cfg.input_ms - self.cfg.correction_ms + stroke - self.cfg.max_late_ms
     }
     pub fn armed(&self) -> bool {
         self.armed
@@ -487,6 +514,7 @@ impl Arbiter {
                     pressed,
                     duration: (self.cfg.duration_ms + self.cfg.tempo_ms).clamp(8.0, 500.0),
                     delay: (self.cfg.video_ms - delay.recovery_ms + delay.adjustment_ms).max(0.0),
+                    adjustment: delay.adjustment_ms,
                     ..Default::default()
                 });
             }
@@ -766,6 +794,10 @@ impl Arbiter {
     }
     pub fn submitted(&mut self, pad: Pad, now: i64, accepted: bool) {
         if !accepted {
+            if let Some(r) = self.receipt.as_mut().filter(|r| !r.accepted) {
+                r.cancelled = true;
+                r.eligible = false;
+            }
             self.reset();
             return;
         }
@@ -788,8 +820,8 @@ impl Arbiter {
         {
             r.actual = now;
             r.accepted = true;
-            r.eligible =
-                elapsed_ms(now, r.scheduled, self.cfg.frequency).abs() <= self.cfg.max_late_ms;
+            r.eligible = !r.backup
+                && elapsed_ms(now, r.scheduled, self.cfg.frequency).abs() <= self.cfg.max_late_ms;
         }
     }
 }

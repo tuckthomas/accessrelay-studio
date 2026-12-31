@@ -13,6 +13,7 @@ crate-type = ["cdylib", "rlib"]
 access-relay-transport = { path = "transport" }
 opus-rs = "0.1.42"
 windows = { version = "0.62", features = [
+    "Gaming_Input",
     "Win32_Foundation",
     "Win32_Graphics_Direct3D",
     "Win32_Graphics_Direct3D11",

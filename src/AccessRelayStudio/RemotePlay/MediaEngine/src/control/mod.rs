@@ -1,7 +1,12 @@
 //! Single-writer control plane. The same pad layout is used for replay, USB/IP and Remote Play.
+pub(crate) mod bus;
 pub mod devices;
+mod feedback;
 pub mod input;
+mod menu;
 pub mod replay;
+pub(crate) mod route;
+pub(crate) mod runtime;
 pub mod scheduler;
 pub mod wire;
 

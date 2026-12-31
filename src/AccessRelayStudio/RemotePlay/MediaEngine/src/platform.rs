@@ -128,3 +128,35 @@ impl Timer {
         }
     }
 }
+
+impl Library {
+    /// # Safety
+    /// The ordinal and type must match the specific system library and edition.
+    pub unsafe fn ordinal<T: Copy>(&self, ordinal: u16) -> Option<T> {
+        let ptr = unsafe { GetProcAddress(self.0, usize::from(ordinal) as *const i8) };
+        if ptr.is_null() || size_of::<T>() != size_of::<usize>() {
+            return None;
+        }
+        Some(unsafe { std::mem::transmute_copy(&ptr) })
+    }
+}
+
+#[link(name = "runtimeobject")]
+unsafe extern "system" {
+    fn RoInitialize(kind: u32) -> i32;
+    fn RoUninitialize();
+}
+/// Initialize a dedicated worker thread. Release WinRT objects before leaving the apartment.
+pub struct Apartment(std::marker::PhantomData<*mut ()>);
+impl Apartment {
+    pub fn mta() -> Option<Self> {
+        (unsafe { RoInitialize(1) } >= 0).then(|| Self(std::marker::PhantomData))
+    }
+}
+impl Drop for Apartment {
+    fn drop(&mut self) {
+        unsafe {
+            RoUninitialize();
+        }
+    }
+}

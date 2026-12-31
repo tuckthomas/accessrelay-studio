@@ -31,6 +31,8 @@ pub const AR_ERR_PANIC: i32 = -99;
 pub const AR_CHANNEL_CONTROL: u32 = 1;
 pub const AR_CHANNEL_INPUT: u32 = 2;
 pub const AR_CHANNEL_MESSAGE: u32 = 3;
+/// Channel IDs are not bit flags. Message must never imply input and control readiness.
+pub const AR_OPEN_MESSAGE: u32 = 1 << 2;
 
 pub const AR_CAP_D3D12_AVAILABLE: u32 = 1 << 0;
 pub const AR_CAP_D3D12_VIDEO_DECODE: u32 = 1 << 1;

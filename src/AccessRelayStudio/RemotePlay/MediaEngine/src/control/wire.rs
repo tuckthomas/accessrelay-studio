@@ -9,6 +9,7 @@ use std::sync::{
 #[derive(Default)]
 struct Shared {
     // Zero means detached. Retiring an epoch invalidates even reports already in the channel.
+    online: std::sync::atomic::AtomicBool,
     active: AtomicU64,
     next: AtomicU64,
     mode: AtomicU8,
@@ -64,6 +65,9 @@ pub fn channel() -> (Sender, Writer) {
 }
 
 impl Sender {
+    pub fn online(&self) -> bool {
+        self.shared.online.load(Acquire)
+    }
     pub fn allow_raw(&self) -> bool {
         matches!(
             self.shared.mode.compare_exchange(0, 1, AcqRel, Acquire),
@@ -173,6 +177,7 @@ impl Writer {
         true
     }
     pub fn drain(&mut self, open: bool, mut send: impl FnMut(&[u8]) -> bool) {
+        self.shared.online.store(open, Release);
         if !open {
             self.shared.active.store(0, Release);
             self.revoke();
@@ -228,6 +233,7 @@ impl Writer {
     }
 
     pub fn close(&mut self, mut send: impl FnMut(&[u8]) -> bool) {
+        self.shared.online.store(false, Release);
         self.shared.active.store(0, Release);
         self.revoke();
         if self.neutral_pending && self.initialized {
