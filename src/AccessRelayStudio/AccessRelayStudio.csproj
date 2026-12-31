@@ -33,6 +33,11 @@
     <_VirtualMicSourceDirectory>$(MSBuildProjectDirectory)\Audio\VirtualMicHost\</_VirtualMicSourceDirectory>
     <RequireVirtualMicrophone Condition="'$(RequireVirtualMicrophone)' == '' And Exists('$(_VirtualMicSourceDirectory)$(_VirtualMicIdentityFile)')">true</RequireVirtualMicrophone>
   </PropertyGroup>
+  <PropertyGroup Condition="'$(StudioExperimental)' == 'true'">
+    <DefineConstants>$(DefineConstants);STUDIO_EXPERIMENTAL</DefineConstants>
+    <Product>AccessRelay Studio Experimental</Product>
+    <AssemblyTitle>AccessRelay Studio Experimental</AssemblyTitle>
+  </PropertyGroup>
   <PropertyGroup Condition="'$(StudioPlaybackFixture)' == 'true'">
     <DefineConstants>$(DefineConstants);STUDIO_PLAYBACK_FIXTURE</DefineConstants>
   </PropertyGroup>
@@ -143,7 +148,7 @@
     <Error Condition="!Exists('$(PublishDir)Microsoft.Data.Sqlite.dll') Or !Exists('$(PublishDir)e_sqlite3.dll') Or !Exists('$(PublishDir)SQLitePCLRaw.batteries_v2.dll') Or !Exists('$(PublishDir)SQLitePCLRaw.provider.e_sqlite3.dll') Or !Exists('$(PublishDir)SQLitePCLRaw.core.dll')"
            Text="The Windows history provider or its native SQLite dependency is missing from the package." />
   </Target>
-  <Target Name="PublishUpdateWorker" AfterTargets="Publish" Condition="'$(StudioPlaybackFixture)' != 'true'">
+  <Target Name="PublishUpdateWorker" AfterTargets="Publish" Condition="'$(StudioPlaybackFixture)' != 'true' And '$(StudioExperimental)' != 'true'">
     <MSBuild Projects="../../tools/desktop/Updater/AccessRelayUpdater.csproj" Targets="Restore;Build"
              RemoveProperties="RuntimeIdentifier;SelfContained;PublishReadyToRun;TargetFramework;WindowsAppSDKSelfContained"
              Properties="Configuration=$(Configuration);OutputPath=$([System.IO.Path]::GetFullPath('$(PublishDir)'));AppendTargetFrameworkToOutputPath=false;AppendRuntimeIdentifierToOutputPath=false" />
@@ -180,7 +185,13 @@
     <_StudioVerifyAfter Condition="'$(_IsPublishing)' == 'true'">Publish</_StudioVerifyAfter>
     <_StudioGuardOnly Condition="'$(StudioLocalStage)' == 'true' Or '$(StudioPlaybackFixture)' == 'true' Or '$(ContinuousIntegrationBuild)' == 'true' Or '$(CI)' == 'true'">-GuardOnly</_StudioGuardOnly>
   </PropertyGroup>
-  <Target Name="ProbeLocalStudio" BeforeTargets="PrepareForBuild;PrepareForPublish;ValidateDesktopInterface" Condition="'$(_StudioGate)' != '' And '$(_StudioChannel)' != 'Release'">
+  <Target Name="GuardExperimentalStudio" BeforeTargets="PrepareForBuild;PrepareForPublish;ValidateDesktopInterface;BuildRustMediaEngine"
+          Condition="'$(StudioExperimental)' == 'true'">
+    <Error Condition="'$(StudioPlaybackFixture)' == 'true' Or '$(SkipRustMediaEngine)' == 'true' Or '$(Configuration)' != 'Release'"
+           Text="Experimental Studio requires the Release configuration and its own Rust engine." />
+    <Exec Command="pwsh -NoProfile -File &quot;$(MSBuildProjectDirectory)\..\..\scripts\Publish-Experimental.ps1&quot; -GuardOnly -BuildOutput &quot;$([MSBuild]::EnsureTrailingSlash('$(OutDir)')).&quot; -PublishOutput &quot;$([MSBuild]::EnsureTrailingSlash('$(PublishDir)')).&quot;" />
+  </Target>
+  <Target Name="ProbeLocalStudio" BeforeTargets="PrepareForBuild;PrepareForPublish;ValidateDesktopInterface" Condition="'$(_StudioGate)' != '' And '$(_StudioChannel)' != 'Release' And '$(StudioExperimental)' != 'true'">
     <Exec Command="pwsh -NoProfile -File &quot;$(_StudioGate)&quot; -ProbeOnly $(_StudioGuardOnly)" ConsoleToMSBuild="true">
       <Output TaskParameter="ConsoleOutput" ItemName="_StudioProbeOutput" />
     </Exec>
@@ -188,7 +199,7 @@
       <_StudioChannel Condition="'%(_StudioProbeOutput.Identity)' == 'Local'">Local</_StudioChannel>
     </PropertyGroup>
   </Target>
-  <Target Name="SyncLocalStudio" AfterTargets="ProbeLocalStudio" Condition="'$(_StudioChannel)' == 'Local'">
+  <Target Name="SyncLocalStudio" AfterTargets="ProbeLocalStudio" Condition="'$(StudioExperimental)' != 'true' And '$(_StudioChannel)' == 'Local'">
     <Exec Command="pwsh -NoProfile -File &quot;$(_StudioGate)&quot; $(_StudioGuardOnly) -BuildOutput &quot;$([MSBuild]::EnsureTrailingSlash('$(OutDir)')).&quot; -PublishOutput &quot;$([MSBuild]::EnsureTrailingSlash('$(PublishDir)')).&quot;" />
     <!-- The nested publish may have changed every Vite chunk name since project evaluation. -->
     <ItemGroup Condition="'$(_StudioGuardOnly)' == ''">
@@ -198,7 +209,7 @@
                CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     </ItemGroup>
   </Target>
-  <Target Name="VerifyLocalStudio" AfterTargets="$(_StudioVerifyAfter)" Condition="'$(_StudioChannel)' == 'Local' And '$(_StudioGuardOnly)' == ''">
+  <Target Name="VerifyLocalStudio" AfterTargets="$(_StudioVerifyAfter)" Condition="'$(StudioExperimental)' != 'true' And '$(_StudioChannel)' == 'Local' And '$(_StudioGuardOnly)' == ''">
     <PropertyGroup>
       <_StudioOutput>$(OutDir)</_StudioOutput>
       <_StudioOutput Condition="'$(_StudioVerifyAfter)' == 'Publish'">$(PublishDir)</_StudioOutput>

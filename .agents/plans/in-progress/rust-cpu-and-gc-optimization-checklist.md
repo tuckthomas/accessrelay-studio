@@ -1,6 +1,6 @@
 # End-to-end Rust real-time engine checklist
 
-**Status** - Planned, 31 December 2026. Implementation and validation are pending.
+**Status** - In development on paired migration branches. [Frozen replay inputs and validation protocol](../../../docs/development/rust-replay.md). Live measurement, builds, test execution and production cutover are deferred during active use.
 
 **Architecture decision** - Rust owns the entire real-time path from media reception and physical input through presentation, vision, audio processing, output arbitration, deadline scheduling and controller transmission. C# manages the Studio UI, configuration, accounts and session lifecycle through asynchronous commands and telemetry. No frame, audio block, input sample or controller deadline may require managed execution.
 
@@ -12,11 +12,11 @@ Source paths below are relative to `src/AccessRelayStudio` unless stated otherwi
 
 ## 0. Set up matching migration branches
 
-- [ ] Verify that `AccessRelayStudio-Source` and `AccessRelayMarketplace-Source` both have clean working trees. Preserve any pending work before switching branches.
-- [ ] In each repository, fetch from `origin` and fast-forward `main` to `origin/main`. Resolve any divergence before branching.
-- [ ] Record each repository's full `main` commit SHA alongside the Phase 1 measurements. Use this pair as the baseline for benchmarking and rollback.
-- [ ] Create `feature/rust-realtime-engine` in each repository from its recorded commit. Push both branches and verify that each tracks its own `origin/feature/rust-realtime-engine`.
-- [ ] Verify both checkouts still match the recorded commits before measuring the baseline. Begin implementation only after Phase 1 is complete.
+- [x] Verify that `AccessRelayStudio-Source` and `AccessRelayMarketplace-Source` both have clean working trees. Preserve any pending work before switching branches.
+- [x] In each repository, fetch from `origin` and fast-forward `main` to `origin/main`. Resolve any divergence before branching.
+- [x] Record each repository's full `main` commit SHA alongside the Phase 1 measurements. Use this pair as the baseline for benchmarking and rollback.
+- [x] Create `feature/rust-realtime-engine` in each repository from its recorded commit. Push both branches and verify that each tracks its own `origin/feature/rust-realtime-engine`.
+- [ ] Verify both checkouts still match the recorded commits before measuring the baseline. Keep both baseline revisions available while developing Experimental. Require completed Phase 1 measurements before enabling production cutover.
 
 Keep migration work on these branches. Continue regular fixes and beta releases on `main` and periodically merge each repository's `main` into its migration branch.
 

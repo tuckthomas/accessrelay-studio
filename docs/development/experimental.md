@@ -1,0 +1,9 @@
+# Stable and Experimental
+
+Stable is the current enrolled Studio installation. Its normal build still uses the enrolled checkout and `scripts/Publish-Beta.ps1 -Local`. The desktop and taskbar shortcuts stay there.
+
+Experimental belongs to the separate Rust worktree. When builds are permitted and Studio is closed, publish from the Studio migration checkout with `pwsh -NoProfile -File scripts/Publish-Experimental.ps1`. Use a complete checkout, including model files, licensed dependencies and driver payloads. The publisher requires the normal Windows toolchain, pnpm, Cargo and the driver signature tools. Publishing runs the virtual-device checks. It never enrolls or restarts either app. Launch `artifacts/Experimental/App/AccessRelayStudio.exe` directly. Its title says Experimental. Close one build before launching the other because Windows devices and drivers are shared.
+
+Experimental selects the Rust media backend. Its desktop data root is `artifacts/Experimental/Data`, outside the replaceable application. Preferences, controller profiles, vision settings, installed packs, WebView cache, history and default recording folders start independently. Do not copy account tokens or driver recovery files between builds. Configure optional machine-specific components separately. Automatic Studio updates are disabled. Development code that has not cleared replay checks must not drive a second live writer.
+
+Publish stages under the same Experimental root and validates the package before replacing App. Failed replacement restores the previous directory. An interrupted rename is recovered on the next publish. Temporary output is removed after each invocation. Keep this worktree and Data directory when cleaning build artifacts. Never copy Experimental over the enrolled app or point the existing shortcuts at it.

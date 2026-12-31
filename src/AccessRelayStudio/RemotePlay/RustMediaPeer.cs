@@ -18,6 +18,8 @@ internal static class XboxMediaBackendSelection
     {
         get
         {
+            if (AppContext.TryGetSwitch("AccessRelayStudio.Experimental", out bool experimental) && experimental)
+                return XboxMediaBackend.Rust;
             if (Override is { } explicitChoice) return explicitChoice;
             string? env = Environment.GetEnvironmentVariable("ACCESSRELAY_MEDIA_BACKEND");
             return string.Equals(env, "rust", StringComparison.OrdinalIgnoreCase)

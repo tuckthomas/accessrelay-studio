@@ -6,8 +6,11 @@ namespace AccessRelayStudio.Desktop;
 
 internal static class DesktopEnvironment
 {
-    private static readonly string? IsolatedRoot = FindVerificationRoot();
-    internal static bool IsVerification => IsolatedRoot is not null;
+    private static readonly string? VerificationRoot = FindVerificationRoot();
+    private static readonly string? IsolatedRoot = VerificationRoot ?? (BuildInfo.Experimental
+        ? Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "Data")) : null);
+    internal static bool IsVerification => VerificationRoot is not null;
+    internal static bool DisableUpdates => IsVerification || BuildInfo.Experimental;
     private static readonly bool BackgroundTest = IsVerification &&
         !Environment.GetCommandLineArgs().Contains("--ui-interactive", StringComparer.Ordinal);
 

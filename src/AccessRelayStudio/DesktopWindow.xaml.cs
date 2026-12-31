@@ -1098,8 +1098,8 @@ public sealed partial class DesktopWindow : Window
     {
         if (_studioUpdates is not null || _marketplace is null) return;
         _studioUpdates = new StudioUpdateService(AppContext.BaseDirectory, BuildInfo.Version,
-            DesktopEnvironment.IsVerification, PublishSnapshot);
-        if (DesktopEnvironment.IsVerification) return;
+            DesktopEnvironment.DisableUpdates, PublishSnapshot);
+        if (DesktopEnvironment.DisableUpdates) return;
 
         var dispatcher = DispatcherQueue;
         _studioUpdates.WatchLocalPublisher(() => dispatcher.TryEnqueue(async () =>
