@@ -14,6 +14,17 @@ const maximumToasts = 3, toastMs = 10_000;
 const send = (action: string, args: object = {}) => { void desktop.command('app.notifications.' + action, args).catch(() => {}); };
 /** Keep an error that is already on screen, so it can be read again later. */
 export const recordError = (message: string) => send('post', { tone: 'danger', message, quiet: true });
+/** Post a notification to Studio's global notification center and pop-up toast queue. */
+export const postNotification = (
+  message: string,
+  options: { tone?: NotificationTone; title?: string; key?: string; quiet?: boolean } = {},
+) => send('post', {
+  tone: options.tone ?? 'info',
+  message,
+  ...(options.title ? { title: options.title } : {}),
+  ...(options.key ? { key: options.key } : {}),
+  ...(options.quiet ? { quiet: true } : {}),
+});
 
 const add = (id: string) => (ids: ReadonlySet<string>) => new Set(ids).add(id);
 const none: ReadonlySet<string> = new Set();

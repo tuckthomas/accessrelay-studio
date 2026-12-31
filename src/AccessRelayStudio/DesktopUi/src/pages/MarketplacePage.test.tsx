@@ -1,9 +1,13 @@
 // @vitest-environment jsdom
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MarketplacePage } from './MarketplacePage';
 import { selectValue } from '../select-test-helper';
 
+const postNotification = vi.fn();
+vi.mock('../NotificationCenter', () => ({ postNotification: (...args: any[]) => postNotification(...args) }));
+
+beforeEach(() => { postNotification.mockClear(); });
 afterEach(cleanup);
 const entries = [
   { id: 'pulse', name: 'Pulse script', description: 'A script', author: 'Example author', version: '1.0.0', kind: 'script', license: '0BSD', tags: ['switch'], installed: false },
@@ -17,7 +21,7 @@ it('loads Marketplace on opening and requests only the chosen package for instal
   expect(command).toHaveBeenCalledWith('refresh', undefined);
   fireEvent.click(screen.getByRole('button', { name: 'Install' }));
   await waitFor(() => expect(command).toHaveBeenCalledWith('install', { id: 'pulse', version: '1.0.0' }));
-  await screen.findByText(/Package installed. Open Controls/);
+  await waitFor(() => expect(postNotification).toHaveBeenCalledWith(expect.stringMatching(/Package installed\. Open Controls/), { tone: 'success', title: 'Marketplace' }));
   expect(command.mock.calls.some(([action]) => ['outputStart', 'scriptsSet', 'profileCreate'].includes(action))).toBe(false);
 });
 
@@ -52,7 +56,7 @@ it('opens a validated installed game while the catalog is loading and after an o
   const game = screen.getByRole('button', { name: 'Open Example Game' });
   expect((game as HTMLButtonElement).disabled).toBe(false);
   fail();
-  await screen.findByText('Catalog offline');
+  await waitFor(() => expect(postNotification).toHaveBeenCalledWith('Catalog offline', { tone: 'danger', title: 'Marketplace' }));
   fireEvent.click(game);
   await waitFor(() => expect(openGameAddon).toHaveBeenCalledWith(expect.objectContaining({ pluginId: local.id })));
   expect(screen.queryByRole('button', { name: 'Install' })).toBeNull();
@@ -151,7 +155,7 @@ it('discovers updates without permission to install and applies only checked man
   expect(screen.getAllByRole('checkbox', { name: /Select all updates|Pulse script|Switch plugin/ })).toHaveLength(3);
   fireEvent.click(screen.getByRole('checkbox', { name: /Switch plugin/ }));
   fireEvent.click(screen.getByRole('button', { name: 'Update selected (1)' }));
-  await screen.findByText('Updated Switch plugin.');
+  await waitFor(() => expect(postNotification).toHaveBeenCalledWith('Updated Switch plugin.', { tone: 'success', title: 'Marketplace' }));
   expect(command.mock.calls.slice(1)).toEqual([['install', { id: 'switch-kit', version: '1.0.1', manifestSha256: 'b'.repeat(64) }]]);
 });
 
@@ -160,8 +164,8 @@ it('updates several packages serially, reports a partial failure and leaves the 
   render(<MarketplacePage state={{ loaded: true, entries: offers }} command={command} />);
   fireEvent.click(screen.getByRole('checkbox', { name: 'Select all updates' }));
   fireEvent.click(screen.getByRole('button', { name: 'Update selected (2)' }));
-  await screen.findByText(/Could not update Pulse script.*Busy/);
-  expect(screen.getByText('Updated Switch plugin.')).toBeTruthy();
+  await waitFor(() => expect(postNotification).toHaveBeenCalledWith(expect.stringMatching(/Could not update Pulse script.*Busy/), { tone: 'danger', title: 'Marketplace' }));
+  expect(postNotification).toHaveBeenCalledWith('Updated Switch plugin.', { tone: 'success', title: 'Marketplace' });
   expect(screen.getByRole('button', { name: 'Update to 1.0.1' })).toHaveProperty('disabled', false);
   expect(command.mock.calls.map(call => call[1].id)).toEqual(['pulse', 'switch-kit']);
 });
@@ -235,7 +239,7 @@ it('prompts to install missing prerequisites in dependency order and cancels cle
       { id: 'mid-c', version: '1.0.0', manifestSha256: h('c') },
     ],
   }));
-  await screen.findByText(/Installed Core B, Mid C, Top D/);
+  await waitFor(() => expect(postNotification).toHaveBeenCalledWith(expect.stringMatching(/Installed Core B, Mid C, Top D/), { tone: 'success', title: 'Marketplace' }));
 });
 
 it('installs directly without modal when all prerequisites are already installed', async () => {

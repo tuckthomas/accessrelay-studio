@@ -8,6 +8,7 @@ import { ThemePicture, UseThemeButton } from '../components/ThemePicture';
 import type { InstalledTheme } from '../theme';
 import { ModelsPanel, type ModelGroup } from './ModelsPanel';
 import { ReleaseNotes } from './settings/ChangeLog';
+import { postNotification } from '../NotificationCenter';
 
 type ReleaseNote = {
   version: string;
@@ -133,9 +134,8 @@ export function MarketplacePage({
   const [modelMatches, setModelMatches] = useState(0);
   const [game, setGame] = useState('all');
   const [busy, setBusy] = useState('');
-  const [error, setError] = useState('');
-  const [message, setMessage] = useState('');
   const requested = useRef(false);
+  const lastStatusMessage = useRef('');
   const [selected, setSelected] = useState<string[]>([]);
   const [progress, setProgress] = useState('');
   const [pendingInstall, setPendingInstall] = useState<{ entry: Entry; missing: Entry[] } | null>(null);
@@ -143,10 +143,18 @@ export function MarketplacePage({
   const singleUpdate = updates.length === 1 ? updates[0] : null;
   const chosen = updates.filter(entry => selected.includes(offerKey(entry)));
 
+  useEffect(() => {
+    const statusMessage = typeof catalog?.statusMessage === 'string' ? catalog.statusMessage.trim() : '';
+    if (statusMessage && statusMessage !== lastStatusMessage.current) {
+      lastStatusMessage.current = statusMessage;
+      postNotification(statusMessage, { tone: 'success', title: 'Marketplace' });
+    }
+  }, [catalog?.statusMessage]);
+
   // Capture the reviewed set. A refresh cannot silently substitute a different manifest.
   async function updateSelected() {
     if (busy || !chosen.length) return;
-    setBusy('updates'); setError(''); setMessage('');
+    setBusy('updates');
     const updated: string[] = [], failures: string[] = [];
     try {
       for (const [index, entry] of chosen.entries()) {
@@ -160,8 +168,8 @@ export function MarketplacePage({
           failures.push(entry.name + ' — ' + (reason instanceof Error ? reason.message : String(reason)));
         }
       }
-      if (updated.length) setMessage('Updated ' + updated.join(', ') + '.');
-      if (failures.length) setError('Could not update ' + failures.join('. '));
+      if (updated.length) postNotification('Updated ' + updated.join(', ') + '.', { tone: 'success', title: 'Marketplace' });
+      if (failures.length) postNotification('Could not update ' + failures.join('. '), { tone: 'danger', title: 'Marketplace' });
     } finally {
       setBusy(''); setProgress('');
     }
@@ -172,13 +180,12 @@ export function MarketplacePage({
   }, [state]);
 
   const openSource = (entry?: Entry) => {
-    void command('sourceOpen', entry ? { id: entry.id, version: entry.version } : {}).catch(reason => setError(String(reason)));
+    void command('sourceOpen', entry ? { id: entry.id, version: entry.version } : {})
+      .catch(reason => postNotification(String(reason), { tone: 'danger', title: 'Marketplace' }));
   };
 
   async function run(action: string, args?: any) {
     setBusy(action === 'install' ? args.id : action);
-    setError('');
-    setMessage('');
     try {
       const result = await command(action, args);
       if (result?.entries) setCatalog(result);
@@ -188,17 +195,17 @@ export function MarketplacePage({
           ? args.prerequisites.map((req: { id: string }) => result?.entries?.find((item: Entry) => item.id === req.id)?.name ?? req.id)
           : [];
         if (prereqNames.length) {
-          setMessage('Installed ' + [...prereqNames, entry?.name ?? args.id].join(', ') + '. Open Controls → Add-ons or the Add-ons page to use it.');
+          postNotification('Installed ' + [...prereqNames, entry?.name ?? args.id].join(', ') + '. Open Controls → Add-ons or the Add-ons page to use it.', { tone: 'success', title: 'Marketplace' });
         } else {
-          setMessage(updates.some(item => item.id === args.id) ? 'Updated ' + (entry?.name ?? args.id) + '.' : entry?.kind === 'training-plugin'
+          postNotification(updates.some(item => item.id === args.id) ? 'Updated ' + (entry?.name ?? args.id) + '.' : entry?.kind === 'training-plugin'
             ? 'Add-on installed. Open it from Add-ons or the game card below.'
             : entry?.suppliesAudio ? 'Installed. Create a voice on the Voice page to use it.'
             : entry?.kind === 'theme' ? 'Theme installed. Choose Use theme to switch to it.'
-            : 'Package installed. Open Controls → Add-ons or the Add-ons page to use it.');
+            : 'Package installed. Open Controls → Add-ons or the Add-ons page to use it.', { tone: 'success', title: 'Marketplace' });
         }
       }
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      postNotification(reason instanceof Error ? reason.message : String(reason), { tone: 'danger', title: 'Marketplace' });
     } finally {
       setBusy('');
     }
@@ -207,10 +214,8 @@ export function MarketplacePage({
   async function launchGame(gameId: string, pluginId: string, title: string) {
     if (!openGameAddon) return;
     setBusy(`open:${gameId}`);
-    setError('');
-    setMessage('');
     try { await openGameAddon({ gameId, pluginId, title }); }
-    catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); }
+    catch (reason) { postNotification(reason instanceof Error ? reason.message : String(reason), { tone: 'danger', title: 'Marketplace' }); }
     finally { setBusy(''); }
   }
 
@@ -392,9 +397,6 @@ export function MarketplacePage({
         </Select>
       </Field>}
     </div>
-
-    {error && <Notice tone="danger">{error}</Notice>}
-    {(message || catalog?.statusMessage) && <Notice tone="success">{message || catalog?.statusMessage}</Notice>}
 
     {busy === 'refresh' && !catalog?.loaded && !allEntries.length ? (
       <Card><p>Loading add-ons…</p></Card>
