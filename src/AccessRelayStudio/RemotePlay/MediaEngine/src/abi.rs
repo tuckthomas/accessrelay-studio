@@ -126,7 +126,7 @@ pub struct ArMediaTelemetry {
     pub height: u32,
     pub decode_tier: u32,
     pub channel_open_mask: u32,
-    pub _pad0: u32,
+    pub timing_flags: u32,
     pub video_packets: u64,
     pub video_access_units: u64,
     pub audio_packets: u64,

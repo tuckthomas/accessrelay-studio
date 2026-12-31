@@ -14,6 +14,7 @@ pub mod d3d12;
 pub mod d3d12_video;
 pub mod decode;
 pub mod session;
+pub mod stream;
 pub mod sps;
 
 pub use abi::*;

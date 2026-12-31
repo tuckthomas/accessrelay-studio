@@ -536,6 +536,11 @@ fn run_loop(
             t.packets_late = transport.metrics.packets_late;
             t.rtt_us = transport.metrics.rtt_us;
             t.jitter_us = transport.metrics.jitter_us;
+            let current = |at: Option<Instant>| at.is_some_and(|s| s.elapsed() <= Duration::from_secs(3));
+            t.timing_flags = if current(transport.metrics.rtt_at) { transport.metrics.rtt_kind } else { 0 };
+            if current(transport.metrics.jitter_at) { t.timing_flags |= 4; }
+            if t.rendered_frames > 0 { t.timing_flags |= 8; }
+            video.measure(&t, writer.totals());
             t.video_bytes_rx = transport.metrics.video_bytes_rx;
             if let Some(a) = audio.as_ref() {
                 t.audio_packets = a.inbound_opus_packets;

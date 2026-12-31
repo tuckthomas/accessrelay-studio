@@ -582,16 +582,19 @@ internal sealed class RustMediaPeer : IXboxMediaPeer, IRustDecodedVideoTrack
         Volatile.Write(ref _spsPatched, t.SpsPatched != 0);
         long now = t.TimestampQpc > 0 ? t.TimestampQpc : Stopwatch.GetTimestamp();
         var gaps = _stats.ReadGaps(now);
-        double? rttMs = t.RttUs > 0 ? t.RttUs / 1000.0 : null;
-        double? jitterMs = t.JitterUs > 0 ? t.JitterUs / 1000.0 : null;
-        double? decodeMs = t.LastDecodeUs > 0 ? t.LastDecodeUs / 1000.0 : null;
+        double? rttMs = (t.TimingFlags & 3) != 0 ? t.RttUs / 1000.0 : null;
+        double? jitterMs = (t.TimingFlags & 4) != 0 ? t.JitterUs / 1000.0 : null;
+        double? decodeMs = (t.TimingFlags & 8) != 0 ? t.LastDecodeUs / 1000.0 : null;
         double? videoMbps = _stats.SampleVideoBytes(sameStream: true, t.VideoBytesRx > 0 ? t.VideoBytesRx : null, now);
         double? decodedFps = null;
         if (_prevStatsTicks > 0 && now > _prevStatsTicks && t.RenderedFrames >= _prevRendered)
             decodedFps = (t.RenderedFrames - _prevRendered) / Stopwatch.GetElapsedTime(_prevStatsTicks, now).TotalSeconds;
         _prevRendered = t.RenderedFrames;
         _prevStatsTicks = now;
-        string rttSource = t.RttUs > 0 ? "Rust str0m ICE/RTCP" : "Rust MediaEngine";
+        string rttSource = (t.TimingFlags & 3) switch
+        {
+            1 => "Rust str0m video RTCP", 2 => "Rust str0m peer", 3 => "Rust str0m ICE", _ => "Rust MediaEngine"
+        };
         string decoderName = t.DecodeTier switch
         {
             1 => "rust-d3d12video",

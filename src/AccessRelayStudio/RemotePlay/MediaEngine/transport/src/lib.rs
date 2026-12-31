@@ -31,6 +31,9 @@ pub struct Metrics {
     pub packets_lost: u64,
     pub packets_late: u64,
     pub rtt_us: u64,
+    pub rtt_at: Option<Instant>,
+    pub jitter_at: Option<Instant>,
+    pub rtt_kind: u32,
     pub jitter_us: u64,
     pub video_bytes_rx: u64,
 }
@@ -285,8 +288,11 @@ impl Transport {
                     self.prev_nacks = s.nacks;
                     self.metrics.nacks = s.nacks;
                     self.metrics.plis = s.plis;
+                    self.metrics.jitter_at = Some(now);
                     self.metrics.jitter_us = (u64::from(s.jitter) * 1_000_000) / 90_000;
                     if let Some(rtt) = s.rtt {
+                        self.metrics.rtt_kind = 1;
+                        self.metrics.rtt_at = Some(now);
                         self.metrics.rtt_us = rtt.as_micros().min(u64::MAX as u128) as u64;
                     }
                     // Adaptive jitter budget: step up on active loss/repair, step down after 15 clean intervals.
@@ -326,6 +332,8 @@ impl Transport {
                         .rtt
                         .or_else(|| ps.selected_candidate_pair.as_ref().and_then(|p| p.current_round_trip_time))
                     {
+                        self.metrics.rtt_kind = if ps.rtt.is_some() { 2 } else { 3 };
+                        self.metrics.rtt_at = Some(now);
                         self.metrics.rtt_us = rtt.as_micros().min(u64::MAX as u128) as u64;
                     }
                     return Ok(Action::Network(Output::Event(Event::PeerStats(ps))));

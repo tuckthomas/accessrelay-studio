@@ -24,6 +24,7 @@ const EXPORT_AGE: Duration = Duration::from_millis(500);
 #[derive(Default)]
 pub struct State {
     pub history: Mutex<History>,
+    pub measurements: crate::stream::Feed,
     pub last_request: AtomicI64,
     pub recording: AtomicU64,
     pub recording_lost: AtomicU64,
@@ -72,6 +73,7 @@ pub(crate) struct Workers {
 pub(crate) struct Pipeline {
     ctx: Arc<Workers>,
     clock: SourceClock,
+    meter: crate::stream::Meter,
     decode: Option<SyncSender<(Arc<Picture>, bool)>>,
     export: Option<SyncSender<Export>>,
     workers: Vec<JoinHandle<()>>,
@@ -85,6 +87,7 @@ impl Pipeline {
         let mut pipe = Self {
             ctx: ctx.clone(),
             clock: SourceClock::new(),
+            meter: Default::default(),
             decode: None,
             export: None,
             workers: Vec::with_capacity(2),
@@ -111,6 +114,27 @@ impl Pipeline {
             pipe.export = Some(tx);
         }
         Ok(pipe)
+    }
+
+    pub fn measure(&mut self, t: &ArMediaTelemetry, (handed, elapsed): (u64, u64)) {
+        let now = qpc_now();
+        let hz = t.qpc_frequency;
+        if hz <= 0 || !self.meter.due(now, hz) {
+            return;
+        }
+        let mut frames = [FrameTiming::default(); 240];
+        let Ok(history) = self.ctx.state.history.try_lock() else {
+            return;
+        };
+        let count = history.read(0, &mut frames);
+        drop(history);
+        if let Some(m) = self
+            .meter
+            .sample(now, hz, &frames[..count], t, handed, elapsed)
+            && let Ok(mut last) = self.ctx.state.measurements.try_lock()
+        {
+            *last = Some(m);
+        }
     }
 
     pub fn failed(&self) -> bool {

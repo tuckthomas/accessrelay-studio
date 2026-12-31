@@ -103,7 +103,7 @@ internal static partial class RustMediaEngineNative
         public uint Height;
         public uint DecodeTier;
         public uint ChannelOpenMask;
-        public uint Pad0;
+        public uint TimingFlags;
         public ulong VideoPackets;
         public ulong VideoAccessUnits;
         public ulong AudioPackets;

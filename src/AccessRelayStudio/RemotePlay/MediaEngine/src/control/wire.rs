@@ -16,6 +16,7 @@ struct Shared {
     pub stale: AtomicU64,
     pub handoffs: AtomicU64,
     pub max_handoff_us: AtomicU64,
+    pub total_handoff_us: AtomicU64,
 }
 
 struct Sample {
@@ -144,6 +145,12 @@ pub fn report(pad: Pad, seq: u32, elapsed: f64) -> [u8; 38] {
 }
 
 impl Writer {
+    pub fn totals(&self) -> (u64, u64) {
+        (
+            self.shared.handoffs.load(Relaxed),
+            self.shared.total_handoff_us.load(Relaxed),
+        )
+    }
     fn revoke(&mut self) {
         let _ = self
             .shared
@@ -211,6 +218,9 @@ impl Writer {
                 break;
             }
             self.shared.handoffs.fetch_add(1, Relaxed);
+            self.shared
+                .total_handoff_us
+                .fetch_add(((now - s.at) as u64) * 1_000_000 / self.hz as u64, Relaxed);
             self.shared
                 .max_handoff_us
                 .fetch_max(((now - s.at) as u64) * 1_000_000 / self.hz as u64, Relaxed);
