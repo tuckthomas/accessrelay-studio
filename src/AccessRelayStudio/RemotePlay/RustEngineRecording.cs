@@ -75,6 +75,14 @@ internal sealed class EngineRecording(ulong engine, ulong ticket, EngineRecordin
             (long)s.Missed, (int)s.Width, (int)s.Height, (long)s.Free);
     }
 
+    // A game ticket outlives preview and controller owners. Only its desktop
+    // recording lease, explicit stop or video source teardown ends the game.
+    internal void RequestGameStop()
+    {
+        if (mode != EngineRecordingMode.Game) throw new InvalidOperationException("Expected a whole-game recording.");
+        ThrowIfFailed(ar_engine_end_record_v1(engine, mode, ticket), "Stop game recording");
+    }
+
     internal VisionTrainingStatus Training(bool acquisitionOnly)
     {
         var (s, message) = Read();
@@ -113,7 +121,8 @@ internal sealed partial class RustEngineSession
     private readonly EngineRecording?[] _recordings = new EngineRecording?[2];
 
     internal async Task<EngineRecording> RecordAsync(EngineRecordingMode mode, string root, GameRecordingSource source,
-        nint window, uint pid, CancellationToken cancellation, TimeSpan? duration = null, long? byteLimit = null)
+        nint window, uint pid, CancellationToken cancellation, TimeSpan? duration = null, long? byteLimit = null,
+        Action<string>? openingGame = null)
     {
         int slot = mode == EngineRecordingMode.Game ? 0 : 1;
         if (!Enum.IsDefined(mode) || duration is { } d && (d <= TimeSpan.Zero || d > TimeSpan.FromDays(1))
@@ -144,6 +153,7 @@ internal sealed partial class RustEngineSession
                     _ => $"diagnostic-{date}-{suffix[..8]}"
                 };
                 string folder = Path.Combine(root, id);
+                if (mode == EngineRecordingMode.Game) openingGame?.Invoke(folder);
                 using var review = mode is EngineRecordingMode.Images or EngineRecordingMode.Clips ? typeof(DiagnosticRecording).Assembly.GetManifestResourceStream("VisionDiagnosticReview.html")
                     ?? throw new IOException("The diagnostic viewer is missing.") : null;
                 var config = JsonSerializer.SerializeToUtf8Bytes(new
@@ -163,7 +173,9 @@ internal sealed partial class RustEngineSession
                         using var output = File.Open(Path.Combine(folder, "review.html"), FileMode.CreateNew, FileAccess.Write);
                         review.CopyTo(output);
                     }
-                    cancellation.ThrowIfCancellationRequested();
+                    // A game start that races cancellation must return its
+                    // ticket so the desktop lease can wait for finalization.
+                    if (mode != EngineRecordingMode.Game) cancellation.ThrowIfCancellationRequested();
                     return new EngineRecording(engine, ticket, mode, id, folder, created);
                 }
                 catch
@@ -172,7 +184,9 @@ internal sealed partial class RustEngineSession
                     throw;
                 }
             }, cancellation).ConfigureAwait(false);
-            _recordings[slot] = result;
+            // Game ownership belongs to the desktop recording lease. A
+            // controller restart retires only capture-scoped recordings.
+            if (mode != EngineRecordingMode.Game) _recordings[slot] = result;
             return result;
         }
         finally { _recordingTransaction.Release(); }

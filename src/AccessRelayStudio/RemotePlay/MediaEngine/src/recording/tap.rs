@@ -24,10 +24,20 @@ use std::sync::{
 const BUDGET: u64 = 96 << 20;
 const CAPACITY: u64 = 1024;
 
-#[derive(Default)]
 struct Link {
+    serial: u64,
     mode: AtomicU64,
     listener: Mutex<Weak<Sink>>,
+}
+impl Default for Link {
+    fn default() -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        Self {
+            serial: NEXT.fetch_add(1, Relaxed),
+            mode: AtomicU64::new(0),
+            listener: Mutex::new(Weak::new()),
+        }
+    }
 }
 impl Link {
     fn get(&self) -> Option<Arc<Sink>> {
@@ -49,6 +59,26 @@ pub(super) struct Guard {
     sink: Arc<Sink>,
 }
 impl Guard {
+    // A new controller owner can replace only the input link. Keep the media
+    // link pinned to the exact source chosen when the recording started.
+    pub fn replace_input(&mut self, taps: &Taps) -> Result<(), crate::engine::Error> {
+        let Some(old) = self.links.first() else {
+            return Err(state("Missing game input link"));
+        };
+        if Arc::ptr_eq(old, &taps.0[0]) || self.sink.job.stop.load(Acquire) {
+            return Ok(());
+        }
+        let sink = self.sink.clone();
+        self.link(taps, 0, &sink)?;
+        let previous = self.links.swap_remove(0);
+        if let Ok(mut weak) = previous.listener.lock()
+            && weak.ptr_eq(&Arc::downgrade(&sink))
+        {
+            previous.mode.store(0, Release);
+            *weak = Weak::new();
+        }
+        Ok(())
+    }
     pub fn link(
         &mut self,
         taps: &Taps,
@@ -83,6 +113,7 @@ impl Drop for Guard {
 }
 #[derive(Clone, Copy)]
 pub(super) struct Input {
+    pub controller: u64,
     pub raw: Sample,
     pub sent: i64,
     pub output: Pad,
@@ -248,6 +279,7 @@ impl Taps {
             let Some(s) = link.get() else { continue };
             let sent = qpc_now();
             let input = Input {
+                controller: link.serial,
                 raw,
                 before,
                 live,

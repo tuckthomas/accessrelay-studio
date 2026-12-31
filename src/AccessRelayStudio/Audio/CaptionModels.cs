@@ -3,6 +3,7 @@ using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using AccessRelayStudio.Core;
+using AccessRelayStudio.RemotePlay;
 
 namespace AccessRelayStudio.Audio;
 
@@ -34,8 +35,11 @@ internal sealed class CaptionModels(string speechModelId, string language, strin
 {
     private static InstalledAudioModels Store => VoiceModelOption.Downloads;
     private static string Assets => Path.Combine(AppContext.BaseDirectory, "Assets", "SpeakerDetection");
-    private static string VoiceHost => Path.Combine(AppContext.BaseDirectory, "AccessRelay.VoiceHost.exe");
-    private static string SpeakerHost => Path.Combine(AppContext.BaseDirectory, "SpeakerHost", "AccessRelay.SpeakerHost.exe");
+    private static string NativeHost => Path.Combine(AppContext.BaseDirectory, "accessrelay_speech_host.exe");
+    private static string ManagedSpeechHost => Path.Combine(AppContext.BaseDirectory, "AccessRelay.VoiceHost.exe");
+    private static string VoiceHost => RustEngineCaptions.Experimental ? NativeHost : ManagedSpeechHost;
+    private static string SpeakerHost => RustEngineCaptions.Experimental ? NativeHost
+        : Path.Combine(AppContext.BaseDirectory, "SpeakerHost", "AccessRelay.SpeakerHost.exe");
     private readonly CaptionModelPipe _speech = new(() => SpeechCommand(speechModelId, language, benchmarkVulkan));
     private readonly CaptionModelPipe _speaker = new(() => SpeakerCommand(speakerModelId));
 
@@ -98,14 +102,14 @@ internal sealed class CaptionModels(string speechModelId, string language, strin
         finally { File.Delete(partial); }
     }
 
-    private static ProcessStartInfo SpeechCommand(string id, string language, bool benchmarkVulkan)
+    internal static ProcessStartInfo SpeechCommand(string id, string language, bool benchmarkVulkan)
     {
         var model = Speech().FirstOrDefault(item => string.IsNullOrEmpty(id) || item.Id == id)
             ?? throw new InvalidOperationException("Install a speech to text model in Marketplace and select it for captions.");
         if (string.IsNullOrWhiteSpace(language)) language = "auto";
         if (language.Length > 32 || !language.All(c => char.IsAsciiLetterOrDigit(c) || c == '-'))
             throw new InvalidDataException("Choose a supported language.");
-        var start = new ProcessStartInfo(VoiceHost)
+        var start = new ProcessStartInfo(benchmarkVulkan ? ManagedSpeechHost : VoiceHost)
         {
             ArgumentList = { "--studio-transcribe-v1", "--engine", Store.EngineDirectory, "--family", model.Family,
                 "--model", Store.WeightsPath(model), "--language", language }
@@ -114,23 +118,38 @@ internal sealed class CaptionModels(string speechModelId, string language, strin
         return start;
     }
 
-    private static ProcessStartInfo SpeakerCommand(string id)
+    internal static ProcessStartInfo SpeakerCommand(string id, List<FileStream>? verified = null)
     {
         if (string.IsNullOrEmpty(id)) id = AudioModelCatalog.BundledSpeaker.Id;
         var model = Speakers().FirstOrDefault(item => item.Id == id)
             ?? throw new InvalidOperationException("Choose an installed speaker recognition model.");
         string path = model == AudioModelCatalog.BundledSpeaker ? Path.Combine(Assets, model.File.Path) : Store.WeightsPath(model);
-        Verify(path, model.File.Sha256);
-        string segmentation = Path.Combine(Assets, "segmentation.onnx");
-        if (File.Exists(segmentation)) Verify(segmentation, AudioModelCatalog.SegmentationSha256);
+        Verify(path, model.File.Sha256, verified);
+        if (verified == null) VerifySegmentation(null);
         return SpeakerStart(path);
     }
 
-    private static void Verify(string path, string sha256)
+    internal static string? VerifySegmentation(List<FileStream>? verified)
     {
-        using var file = File.OpenRead(path);
-        if (Convert.ToHexStringLower(SHA256.HashData(file)) != sha256)
-            throw new InvalidDataException("The speaker model failed verification. Reinstall it before use.");
+        string path = Path.Combine(Assets, "segmentation.onnx");
+        if (!File.Exists(path)) return null;
+        Verify(path, AudioModelCatalog.SegmentationSha256, verified);
+        return path;
+    }
+
+    // Keep the verified files read-locked while the native workers can open
+    // or reopen a resident model, including after their idle timeout.
+    private static void Verify(string path, string sha256, List<FileStream>? verified)
+    {
+        var file = File.OpenRead(path);
+        try
+        {
+            if (Convert.ToHexStringLower(SHA256.HashData(file)) != sha256)
+                throw new InvalidDataException("The speaker model failed verification. Reinstall it before use.");
+            if (verified != null) { verified.Add(file); return; }
+        }
+        catch { file.Dispose(); throw; }
+        file.Dispose();
     }
 
     private static ProcessStartInfo SpeakerStart(string path) => new(SpeakerHost)

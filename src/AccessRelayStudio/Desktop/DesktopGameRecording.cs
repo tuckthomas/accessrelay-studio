@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using AccessRelayStudio.Core;
+using AccessRelayStudio.RemotePlay;
 using AccessRelayStudio.Vision;
 using Microsoft.Windows.Storage.Pickers;
 
@@ -16,22 +17,32 @@ internal sealed partial class DesktopVisionService
     private Task _gameRecordingClosed = Task.CompletedTask;
     private bool _gameRecordingStarting, _gameRecordingForDiagnostics;
 
-    internal bool HasActiveGameRecording => _gameRecorder is { Status.IsFinished: false };
+    private GameRecordingStatus? CurrentGameRecording => _nativeGame?.Status ?? _gameRecorder?.Status;
+    internal bool HasActiveGameRecording => _gameRecordingStarting || CurrentGameRecording is { IsFinished: false };
     /// <summary>Completes once the last recording is playable on disk.</summary>
     internal Task GameRecordingShutdown => _gameRecordingClosed;
-    internal void StopGameRecording() => _gameRecorder?.Stop();
+    internal void StopGameRecording()
+    {
+        _nativeGameOpening?.Cancel();
+        _nativeGame?.Stop();
+        _gameRecorder?.Stop();
+    }
     internal bool Capturing => _session?.Status.Running == true;
     /// <summary>Whether a recording is being moved, or waits for it.</summary>
     internal Func<string, bool>? IsMoving { get; set; }
+    private string? ActiveGameFolder => CurrentGameRecording is { IsFinished: false } game
+        ? game.Folder : Volatile.Read(ref _nativeGameFolder);
     /// <summary>The folders that are being written now.</summary>
-    internal (string? Game, string? Diagnostics) ActiveRecordings => (_gameRecorder?.Status is { IsFinished: false } game ? game.Folder : null,
+    internal (string? Game, string? Diagnostics) ActiveRecordings => (ActiveGameFolder,
         _session?.DiagnosticSnapshot is { IsFinalized: false } diagnostics ? diagnostics.DirectoryPath : null);
 
     private bool CanRecordGame => _direct ? _xbox is { Stopping: false, Peer: not null } : _selectedSourceId.Length != 0;
 
     private object GameRecordingSnapshot()
     {
-        return new { available = CanRecordGame, starting = _gameRecordingStarting, forDiagnostics = _gameRecordingForDiagnostics, current = _gameRecorder?.Status };
+        var current = CurrentGameRecording;
+        return new { available = CanRecordGame || current?.IsRecording == true, starting = _gameRecordingStarting,
+            forDiagnostics = _gameRecordingForDiagnostics, current, backend = _nativeGame != null ? "rust" : _gameRecorder != null ? "managed" : "off" };
     }
 
     private async Task<object?> InvokeGameRecordingAsync(string action, JsonElement args)
@@ -57,7 +68,7 @@ internal sealed partial class DesktopVisionService
             case "gameRecordDelete":
             {
                 string folder = RecordingFolder(args.Text("id"));
-                if (_gameRecorder?.Status is { IsFinished: false } active && SamePath(active.Folder, folder))
+                if (ActiveGameFolder is { } active && SamePath(active, folder))
                     throw new InvalidOperationException("Stop this recording before deleting it.");
                 if (IsMoving?.Invoke(args.Text("id")) == true) throw new InvalidOperationException("This recording is being moved. Stop the move before deleting it.");
                 await Task.Run(() => DeleteRecording(folder));
@@ -84,9 +95,9 @@ internal sealed partial class DesktopVisionService
         }
     }
 
-    private async Task StartGameRecordingAsync(JsonElement args, bool forDiagnostics)
+    private async Task StartGameRecordingAsync(JsonElement args, bool forDiagnostics, CancellationToken cancellation = default)
     {
-        if (_gameRecordingStarting || HasActiveGameRecording) throw new InvalidOperationException("A game recording is already running.");
+        if (HasActiveGameRecording) throw new InvalidOperationException("A game recording is already running.");
         // Only what a plugin chooses to describe, such as the game mode. It is stored beside the video and never interpreted here.
         JsonElement? notes = args.ValueKind == JsonValueKind.Object && args.TryGetProperty("context", out var given) && given.ValueKind == JsonValueKind.Object ? given.Clone() : null;
         if (notes is { } text && text.GetRawText().Length > MaximumContextBytes) throw new InvalidDataException("The recording description is too long.");
@@ -98,10 +109,20 @@ internal sealed partial class DesktopVisionService
         var context = new { profile, notes, titleId = peer?.Title?.Id, game = _plugin?.Name };
         string? plugin = _plugin?.Id;
         var runtime = _runtime();
-        var input = new GameInputLog();
         _gameRecordingStarting = true;
         try
         {
+            if (runtime?.UsesNativeEngine == true)
+            {
+                if (peer != null && peer is not RustMediaPeer)
+                    throw new InvalidOperationException("Connect a native Xbox stream before recording.");
+                var source = new GameRecordingSource(title, window == null ? "copy" : "hardware-h264", plugin, context);
+                await StartNativeGameAsync(runtime, peer as RustMediaPeer, window, source, forDiagnostics, cancellation);
+                return;
+            }
+            if (AppContext.TryGetSwitch("AccessRelayStudio.Experimental", out bool experimental) && experimental)
+                throw new InvalidOperationException("Wait for the native recording engine to start.");
+            var input = new GameInputLog();
             var (recorder, video) = await Task.Run(() =>
             {
                 string root = RecordingRoot();
@@ -124,9 +145,7 @@ internal sealed partial class DesktopVisionService
                 video?.Dispose(); peer?.StopRecording(recorder); runtime?.DetachGameInputLog(input);
                 // Someone playing cannot see the Capture page, so say here how the recording ended.
                 var ended = recorder.Status;
-                CatalogChanged();
-                Notifications?.Post(StudioNotifications.StudioSource, "Studio", new(ended.Message)
-                { Key = "game-recording", Tone = ended.Failed ? NotificationTone.Danger : NotificationTone.Success });
+                ReportGameRecording(ended);
             });
         }
         finally { _gameRecordingStarting = false; }
@@ -216,7 +235,7 @@ internal sealed partial class DesktopVisionService
 
     private Task<object> ListGameRecordingsAsync()
     {
-        var active = _gameRecorder?.Status is { IsFinished: false } running ? running : null;
+        var active = ActiveGameFolder;
         return Task.Run<object>(() =>
         {
             string root = RecordingRoot();
@@ -225,7 +244,7 @@ internal sealed partial class DesktopVisionService
                 .Select(folder =>
                 {
                     var manifest = GameRecorder.ReadManifest(folder.FullName);
-                    bool recording = active is not null && SamePath(active.Folder, folder.FullName);
+                    bool recording = active is not null && SamePath(active, folder.FullName);
                     return new
                     {
                         id = folder.Name, startedUtc = manifest?.StartedUtc ?? folder.CreationTimeUtc, source = manifest?.Source ?? "",
@@ -297,7 +316,8 @@ internal sealed partial class DesktopVisionService
         var names = _plugins().ToDictionary(plugin => plugin.Id, plugin => plugin.Name);
         string Title(string saved, string? plugin) => saved.Length > 0 ? saved : plugin is not null && names.TryGetValue(plugin, out string? name) ? name : "";
         // The program that writes these files may be another copy of Studio, or have only just stopped.
-        static bool Settled(DirectoryInfo folder) => folder.EnumerateFiles().All(file => DateTime.UtcNow - file.LastWriteTimeUtc > TimeSpan.FromMinutes(2));
+        static bool Settled(DirectoryInfo folder) => DateTime.UtcNow - folder.LastWriteTimeUtc > TimeSpan.FromMinutes(2)
+            && folder.EnumerateFiles().All(file => DateTime.UtcNow - file.LastWriteTimeUtc > TimeSpan.FromMinutes(2));
         return Task.Run(() =>
         {
             if (kind == RecordingMover.Diagnostics) return DiagnosticFolders().Where(folder => diagnostics is null || !SamePath(diagnostics, folder.FullName))

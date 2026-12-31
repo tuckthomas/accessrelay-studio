@@ -8,8 +8,8 @@ use crate::{
 };
 use std::{
     sync::{
-        Arc,
-        atomic::{AtomicI64, AtomicU64, Ordering::*},
+        Arc, Mutex, Weak,
+        atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering::*},
     },
     thread::{self, JoinHandle},
 };
@@ -31,6 +31,8 @@ pub(crate) struct Capture {
     pub cpu: bool,
     pub observer: bool,
     pub requested_until: AtomicI64,
+    caption_waiting: AtomicBool,
+    caption: Mutex<Weak<Latest<Arc<Frame>>>>,
 }
 impl Capture {
     pub fn new(port: Arc<Port>, colors: Option<Colors>, gpu: bool, cpu: bool) -> Option<Arc<Self>> {
@@ -59,6 +61,8 @@ impl Capture {
             gpu,
             cpu,
             requested_until: AtomicI64::new(0),
+            caption_waiting: AtomicBool::new(false),
+            caption: Mutex::new(Weak::new()),
         }))
     }
     pub fn spawn(self: &Arc<Self>, target: Target) -> Result<JoinHandle<()>, Error> {
@@ -87,7 +91,26 @@ impl Capture {
             .map_err(|_| state("Cannot start the native video reader"))
     }
     pub fn running(&self) -> bool {
-        self.port.alive() && !self.frames.closed()
+        // A whole-game WGC observer belongs to its recording ticket. Changing
+        // controller owners must leave the selected window capture running.
+        (self.observer || self.port.alive()) && !self.frames.closed()
+    }
+    // Captions request one immutable slot at a time. They never drain the
+    // predictor's queue, retain an idle frame or require a CPU readback here.
+    pub(crate) fn request_caption(&self, target: &Arc<Latest<Arc<Frame>>>) {
+        if let Ok(mut slot) = self.caption.lock() {
+            *slot = Arc::downgrade(target);
+            self.caption_waiting.store(true, Release);
+        }
+    }
+    fn offer_caption(&self, frame: &Arc<Frame>) {
+        if self.caption_waiting.load(Acquire)
+            && let Ok(slot) = self.caption.try_lock()
+            && self.caption_waiting.swap(false, AcqRel)
+            && let Some(target) = slot.upgrade()
+        {
+            target.offer(frame.clone());
+        }
     }
     pub fn invalidate(&self) {
         self.changed.store(0, Release);
@@ -170,11 +193,10 @@ impl<'a> Writer<'a> {
             }
         }
         c.source.store(self.epoch, Release);
-        c.readback_us.store(
-            (elapsed_ms(qpc_now(), start, qpc_frequency()) * 1000.) as u64,
-            Relaxed,
-        );
+        dest.readback_us = (elapsed_ms(qpc_now(), start, qpc_frequency()) * 1000.) as u64;
+        c.readback_us.store(dest.readback_us, Relaxed);
         c.frames.offer(slot.clone());
+        c.offer_caption(slot);
         Ok(())
     }
     fn direct(&mut self, pictures: Arc<Latest<NativePicture>>) -> Result<(), Error> {

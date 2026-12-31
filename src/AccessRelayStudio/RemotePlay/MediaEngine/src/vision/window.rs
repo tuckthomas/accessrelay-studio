@@ -255,6 +255,13 @@ struct Session {
 const FORMAT: DirectXPixelFormat = DirectXPixelFormat::B8G8R8A8UIntNormalized;
 impl Session {
     fn start(device: &Device, hwnd: isize) -> Result<(Self, SizeInt32), Error> {
+        Self::start_at(device, hwnd, 10_000)
+    }
+    fn start_at(
+        device: &Device,
+        hwnd: isize,
+        interval: i64,
+    ) -> Result<(Self, SizeInt32), Error> {
         let interop: IGraphicsCaptureItemInterop =
             factory::<GraphicsCaptureItem, _>().map_err(error)?;
         let item: GraphicsCaptureItem =
@@ -283,7 +290,7 @@ impl Session {
             .map_err(error)?;
         let _ = instance
             .session
-            .SetMinUpdateInterval(TimeSpan { Duration: 10_000 });
+            .SetMinUpdateInterval(TimeSpan { Duration: interval });
         let available = wake.clone();
         let arrived =
             TypedEventHandler::<Direct3D11CaptureFramePool, IInspectable>::new(move |_, _| {
@@ -319,6 +326,109 @@ impl Drop for FrameLease {
         let _ = self.0.Close();
     }
 }
+// With no matching gameplay capture, the indicator worker may sample only
+// the selected window. Keep the WGC lease alive just through cropped staging.
+pub(crate) struct CaptionWindow {
+    session: Session,
+    device: Device,
+    size: SizeInt32,
+    hwnd: isize,
+    pid: u32,
+    sequence: i64,
+}
+impl CaptionWindow {
+    pub(crate) fn available(hwnd: isize, pid: u32, player: bool) -> bool {
+        let mut owner = 0;
+        hwnd != 0
+            && pid != 0
+            && player == (pid == std::process::id())
+            && unsafe { GetWindowThreadProcessId(hwnd, &mut owner) } != 0
+            && owner == pid
+            && visible(hwnd)
+    }
+    pub(crate) fn open(hwnd: isize, pid: u32, player: bool) -> Result<Self, Error> {
+        if !Self::available(hwnd, pid, player) {
+            return Err(state("Selected window unavailable"));
+        }
+        let device = Device::new(false, true)?;
+        let (session, size) = Session::start_at(&device, hwnd, 2_500_000)?;
+        Ok(Self {
+            session,
+            device,
+            size,
+            hwnd,
+            pid,
+            sequence: 0,
+        })
+    }
+    pub(crate) fn current(&self) -> bool {
+        !self.session.closed.load(Acquire)
+            && Self::available(self.hwnd, self.pid, self.pid == std::process::id())
+    }
+    pub(crate) fn read(
+        &mut self,
+        copy: impl FnOnce(
+            Metadata,
+            &ID3D11Device,
+            &super::model::gpu::Immediate,
+            &ID3D11Texture2D,
+        ) -> Result<bool, Error>,
+    ) -> Result<bool, Error> {
+        if !self.current() || !self.session.wake.wait(30) {
+            return Ok(false);
+        }
+        let mut latest = None;
+        for _ in 0..=2 {
+            let Ok(frame) = self.session.pool.TryGetNextFrame() else {
+                break;
+            };
+            latest = Some(FrameLease(frame));
+        }
+        let Some(frame) = latest else {
+            unsafe { self.device.device.GetDeviceRemovedReason() }.map_err(error)?;
+            return Ok(false);
+        };
+        let size = frame.0.ContentSize().map_err(error)?;
+        if !check(size) {
+            return Err(state("Caption window exceeds the capture limit"));
+        }
+        if self.size.Width != size.Width || self.size.Height != size.Height {
+            drop(frame);
+            self.session
+                .pool
+                .Recreate(&self.device.interop, FORMAT, 2, size)
+                .map_err(error)?;
+            self.size = size;
+            return Ok(false);
+        }
+        let now = qpc_now();
+        let hz = qpc_frequency();
+        let capture = frame
+            .0
+            .SystemRelativeTime()
+            .ok()
+            .map(|t| ((i128::from(t.Duration) * i128::from(hz)) / 10_000_000) as i64)
+            .unwrap_or(now);
+        if !(now - hz..=now + hz / 10).contains(&capture) || !self.current() {
+            return Ok(false);
+        }
+        let access: IDirect3DDxgiInterfaceAccess =
+            frame.0.Surface().map_err(error)?.cast().map_err(error)?;
+        let texture: ID3D11Texture2D = unsafe { access.GetInterface() }.map_err(error)?;
+        self.sequence += 1;
+        let meta = Metadata {
+            epoch: 1,
+            sequence: self.sequence,
+            capture,
+            width: size.Width as usize,
+            height: size.Height as usize,
+            backend: 4,
+            ..Default::default()
+        };
+        Ok(copy(meta, &self.device.device, &self.device.context, &texture)? && self.current())
+    }
+}
+
 fn stream(
     writer: &mut Writer<'_>,
     hwnd: isize,

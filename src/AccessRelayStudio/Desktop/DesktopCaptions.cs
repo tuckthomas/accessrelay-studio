@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Text.Json;
 using AccessRelayStudio.Audio;
 using AccessRelayStudio.Core;
+using AccessRelayStudio.RemotePlay;
 using AccessRelayStudio.Vision;
 using Microsoft.Windows.Storage.Pickers;
 using Windows.Security.Cryptography;
@@ -38,9 +39,9 @@ internal sealed partial class DesktopVisionService
         return await service.CommandAsync(action, args);
     }
 
-    // Only the dispatcher mutates session identities, the transcript and overlay state. Decode and
-    // inference callbacks never wait for this dispatcher. Reject callbacks from a cleared session.
-    private sealed class Captions : ILiveCaptionPipeline, IDisposable
+    // Stable owns the managed pipeline. Experimental projects immutable display
+    // updates from a native document. Both paths reject stale generation changes.
+    private sealed partial class Captions : ILiveCaptionPipeline, IDisposable
     {
         private readonly DesktopVisionService _host;
         private readonly CaptionFusion _fusion = new();
@@ -60,8 +61,11 @@ internal sealed partial class DesktopVisionService
         private string _error = "", _lastStatus = "";
         private bool _saving;
         private string ModelKey => _settings.SpeakerModel is "" or "campplus" ? "campplus" : _settings.SpeakerModel;
-        private string Status => _error.Length > 0 ? _error : _pipeline?.Status ?? "Off";
-        public bool Enabled => _pipeline != null;
+        private string Status => _error.Length > 0 ? _error : _engineOn
+            ? _nativeCaptions?.Running == true ? _nativeCaptions.Status : "Preparing captions"
+            : _pipeline?.Status ?? "Off";
+        private IEnumerable<LiveCaption> Lines => _nativeCaptions?.Lines ?? _fusion.Lines();
+        public bool Enabled => _engineOn || _pipeline != null;
         public event Action<LiveCaption>? CaptionChanged;
         internal Task Loaded { get; }
 
@@ -88,13 +92,23 @@ internal sealed partial class DesktopVisionService
                 var bytes = CryptographicBuffer.CreateFromByteArray(await File.ReadAllBytesAsync(FriendsPath));
                 var plain = await new DataProtectionProvider().UnprotectAsync(bytes);
                 CryptographicBuffer.CopyToByteArray(plain, out var decoded);
-                _friends = JsonSerializer.Deserialize<Dictionary<string, CaptionFriend[]>>(decoded) ?? [];
-                Reset();
+                try { _friends = JsonSerializer.Deserialize<Dictionary<string, CaptionFriend[]>>(decoded) ?? []; }
+                finally { System.Security.Cryptography.CryptographicOperations.ZeroMemory(decoded); }
+                if (!_host._disposed) Reset();
             }
             catch (Exception) { _error = "Saved voices could not be read for this Windows account."; _friends = []; }
         }
 
-        private void Reset() => _fusion.Reset(_friends.GetValueOrDefault(ModelKey) ?? []);
+        private void Reset()
+        {
+            var pinned = _friends.GetValueOrDefault(ModelKey) ?? [];
+            if (RustEngineCaptions.Experimental)
+            {
+                if (_nativeCaptions != null) _nativeCaptions.Reset(pinned);
+                else if (pinned.Length > 0) _nativeCaptions = new(pinned);
+            }
+            else _fusion.Reset(pinned);
+        }
         private async Task WriteAsync(string path, byte[] bytes)
         {
             Directory.CreateDirectory(_root);
@@ -110,12 +124,14 @@ internal sealed partial class DesktopVisionService
         private async Task SaveFriendsAsync()
         {
             var next = new Dictionary<string, CaptionFriend[]>(_friends);
-            if (_fusion.Friends is { Length: > 0 } pinned) next[ModelKey] = pinned;
+            if ((_nativeCaptions?.PinnedForStorage() ?? _fusion.Friends) is { Length: > 0 } pinned) next[ModelKey] = pinned;
             else next.Remove(ModelKey);
             if (next.Count == 0) File.Delete(FriendsPath);
             else
             {
-                var encoded = CryptographicBuffer.CreateFromByteArray(JsonSerializer.SerializeToUtf8Bytes(next));
+                var plain = JsonSerializer.SerializeToUtf8Bytes(next);
+                var encoded = CryptographicBuffer.CreateFromByteArray(plain);
+                System.Security.Cryptography.CryptographicOperations.ZeroMemory(plain);
                 var encrypted = await new DataProtectionProvider("LOCAL=user").ProtectAsync(encoded);
                 CryptographicBuffer.CopyToByteArray(encrypted, out var bytes);
                 await WriteAsync(FriendsPath, bytes);
@@ -134,6 +150,12 @@ internal sealed partial class DesktopVisionService
         {
             if (enabled == Enabled) return;
             int generation = ++_generation;
+            if (RustEngineCaptions.Experimental)
+            {
+                SetEngineCaptions(enabled, generation);
+                Refresh(true);
+                return;
+            }
             if (enabled)
             {
                 var s = _settings;
@@ -188,11 +210,12 @@ internal sealed partial class DesktopVisionService
         private void Refresh(bool changed = false)
         {
             var now = Stopwatch.GetTimestamp();
+            if (_nativeCaptions != null) changed |= RefreshEngineCaptions(now, changed);
             bool preview = _previewUntil > now;
             if (!Enabled && !preview) _timer.Stop();
             if (changed || _visible.Any(l => Stopwatch.GetElapsedTime(l.UpdatedTicks, now).TotalSeconds >= _settings.Fade))
             {
-                _visible = Enabled ? _fusion.Lines().Where(l => Stopwatch.GetElapsedTime(l.UpdatedTicks, now).TotalSeconds < _settings.Fade)
+                _visible = Enabled ? Lines.Where(l => Stopwatch.GetElapsedTime(l.UpdatedTicks, now).TotalSeconds < _settings.Fade)
                     .TakeLast(_settings.Lines).ToArray() : [];
             }
             if (changed || Status != _lastStatus)
@@ -201,7 +224,7 @@ internal sealed partial class DesktopVisionService
                 _version++;
                 _host.CaptionsChanged?.Invoke();
             }
-            VisionCrop? region = preview ? _visual?.Region ?? CaptionVisualWorker.RegionFor(_settings.Visual, _settings.Region) : null;
+            VisionCrop? region = preview ? _engineRegion ?? _visual?.Region ?? CaptionVisualWorker.RegionFor(_settings.Visual, _settings.Region) : null;
             try
             {
                 _host._xboxPlayer?.PresentCaptions(_visible, region, _settings);
@@ -214,7 +237,9 @@ internal sealed partial class DesktopVisionService
         }
 
         private object State() => new { game = _host._plugin?.Name, version = _version, settings = _settings, enabled = Enabled, status = Status,
-            speakers = _fusion.Speakers, lines = _fusion.Lines().ToArray() };
+            speakers = _nativeCaptions?.Speakers ?? _fusion.Speakers, lines = Lines.ToArray(),
+            backend = _nativeCaptions?.Running == true ? "rust" : _pipeline != null ? "managed" : "off",
+            queued = _nativeCaptions?.Queued ?? 0, dropped = _nativeCaptions?.Dropped ?? 0 };
 
         internal async Task<object?> CommandAsync(string action, JsonElement args)
         {
@@ -246,6 +271,7 @@ internal sealed partial class DesktopVisionService
                         if (s.SpeakerModel != old.SpeakerModel) Reset();
                         if (s.Visual == "off") _previewUntil = 0;
                         if (_pipeline != null) _pipeline.Options = s;
+                        _nativeCaptions?.Configure(s);
                         if (restart) SetEnabled(true);
                         break;
                     case "import":
@@ -258,16 +284,27 @@ internal sealed partial class DesktopVisionService
                         var save = new FileSavePicker(_host._owner) { SuggestedFileName = "Live captions" };
                         save.FileTypeChoices.Add("Transcript", [".txt"]);
                         if (await save.PickSaveFileAsync() is { } target)
-                            await File.WriteAllLinesAsync(target.Path, _fusion.Lines().Where(l => l.Final)
+                            await File.WriteAllLinesAsync(target.Path, Lines.Where(l => l.Final)
                                 .Select(l => $"[{l.At:HH:mm:ss}] {l.Formatted}").ToArray());
                         break;
                     case "hide": case "rename": case "pin": case "merge":
-                        var before = _fusion.Friends;
-                        _fusion.Manage(action, args.Number("id"), args.Text("name"), args.Number("target"));
-                        if (!before.SequenceEqual(_fusion.Friends))
+                        bool dirty;
+                        if (_nativeCaptions != null)
+                            dirty = _nativeCaptions.Manage(action, args.Number("id"), args.Text("name"), args.Number("target"));
+                        else
+                        {
+                            var before = _fusion.Friends;
+                            _fusion.Manage(action, args.Number("id"), args.Text("name"), args.Number("target"));
+                            dirty = !before.SequenceEqual(_fusion.Friends);
+                        }
+                        if (dirty)
                         {
                             try { await SaveFriendsAsync(); }
-                            catch { Reset(); Refresh(true); throw; }
+                            catch
+                            {
+                                if (!_host._disposed) Clear();
+                                throw;
+                            }
                         }
                         break;
                     default: throw new InvalidDataException("Unknown caption action.");
@@ -284,6 +321,10 @@ internal sealed partial class DesktopVisionService
             _closing.Cancel();
             _closing.Dispose();
             ++_generation;
+            _preparing?.Cancel();
+            _nativeCaptions?.Dispose();
+            _nativeCaptions = null;
+            _engineOn = false;
             _pipeline?.Dispose();
             _pipeline = null;
             _fusion.Reset([]);

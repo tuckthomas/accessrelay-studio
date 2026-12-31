@@ -29,7 +29,7 @@ use std::{
     os::windows::fs::MetadataExt,
     path::{Component, Path, PathBuf, Prefix},
     sync::{
-        Arc, Mutex,
+        Arc, Mutex, Weak,
         atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering::*},
     },
     thread::{self, JoinHandle},
@@ -191,6 +191,8 @@ struct Counters {
     images: AtomicU64,
     press: AtomicI64,
     idr: AtomicBool,
+    last_game_input: AtomicI64,
+    max_game_gap: AtomicI64,
 }
 struct Job {
     cfg: Config,
@@ -201,7 +203,7 @@ struct Job {
     capture: Option<Arc<Capture>>,
     stop: AtomicBool,
     counts: Arc<Counters>,
-    status: Mutex<(Status, String)>,
+    status: Arc<Mutex<(Status, String)>>,
 }
 impl Job {
     fn publish(&self, mut s: Status, phase: u32, reason: &str) {
@@ -212,14 +214,27 @@ impl Job {
         s.metadata_lost = self.counts.events.load(Relaxed);
         s.depth = self.counts.queued.load(Relaxed) as u32;
         if let Ok(mut cell) = self.status.lock() {
-            *cell = (s, reason.into());
+            let mut message = reason.to_owned();
+            if self.cfg.mode == GAME {
+                let last = self.counts.last_game_input.load(Relaxed);
+                let gap = self.counts.max_game_gap.load(Relaxed);
+                if phase == 1 && last > 0 && qpc_now() - last > qpc_frequency() / 4 {
+                    message.push_str(" Controller input is paused. Video recording continues.");
+                } else if gap > 0 {
+                    message.push_str(&format!(
+                        " Controller input had a gap of {:.0} ms.",
+                        ms(gap)
+                    ));
+                }
+            }
+            *cell = (s, message);
         }
     }
     fn reason(&self) -> Option<&'static str> {
         if self.stop.load(Acquire) {
             return Some(SAVED);
         }
-        if !self.port.alive()
+        if (self.cfg.mode != GAME && !self.port.alive())
             || self.manual.as_ref().is_some_and(|s| !s.0.active())
             || self.capture.as_ref().is_some_and(|c| !c.running())
             || self.source.as_ref().is_some_and(|s| s.ended.load(Acquire))
@@ -233,7 +248,14 @@ impl Job {
         None
     }
     fn pause(&self) {
-        self.stop.store(true, Release);
+        if self.stop.swap(true, AcqRel) {
+            return;
+        }
+        if self.cfg.mode == GAME
+            && let Some(capture) = &self.capture
+        {
+            capture.end();
+        }
         if let Some(s) = &self.manual {
             s.finish()
         }
@@ -267,6 +289,46 @@ impl Drop for Session {
 #[derive(Default)]
 pub(crate) struct Manager {
     slots: [Option<Session>; 2],
+}
+// A game belongs to its explicit start/stop ticket. Controller reconfiguration
+// can destroy an Engine while the original video source remains perfectly live.
+// Only the writer owns the active job and its taps. The final status survives
+// their release so Studio can still read the completed result after a restart.
+struct Game {
+    owner: u64,
+    ticket: u64,
+    status: Arc<Mutex<(Status, String)>>,
+    job: Weak<Job>,
+    links: Weak<Mutex<tap::Guard>>,
+    writer: JoinHandle<()>,
+}
+impl Game {
+    fn matches(&self, owner: u64, ticket: u64) -> bool {
+        self.owner == owner && self.ticket == ticket
+    }
+}
+static WHOLE_GAME: Mutex<Option<Game>> = Mutex::new(None);
+static START_GAME: Mutex<()> = Mutex::new(());
+
+// Called on controller publication. Never look up the engine registry here.
+pub(crate) fn resume_game(port: &Arc<Port>) {
+    let Ok(current) = WHOLE_GAME.lock() else {
+        return;
+    };
+    let Some(game) = current.as_ref() else { return };
+    let Some(job) = game.job.upgrade() else {
+        return;
+    };
+    if job.stop.load(Acquire) {
+        return;
+    }
+    if let Some(links) = game.links.upgrade()
+        && let Ok(mut links) = links.lock()
+        && links.replace_input(&port.recordings).is_ok()
+    {
+        return;
+    }
+    job.counts.inputs.fetch_add(1, Relaxed);
 }
 fn index(mode: u32) -> Result<usize, crate::engine::Error> {
     match mode {
@@ -374,7 +436,38 @@ pub unsafe extern "C" fn ar_engine_record_v1(
         } else {
             None
         };
+        let _starting = if cfg.mode == GAME {
+            let opening = START_GAME
+                .try_lock()
+                .map_err(|_| state("A game recording is starting"))?;
+            let current = WHOLE_GAME
+                .lock()
+                .map_err(|_| state("Game recorder unavailable"))?;
+            if current.as_ref().is_some_and(|g| !g.writer.is_finished()) {
+                return Err(state("The previous game is still recording or saving"));
+            }
+            if !e.port().alive() {
+                return Err(state("Recording owner expired"));
+            }
+            Some(opening)
+        } else {
+            None
+        };
         fs::create_dir(cfg.folder()).map_err(|_| state("Cannot create a new recording folder"))?;
+        // No disk operations under the lock taken by controller publication.
+        let mut current = if cfg.mode == GAME {
+            let current = WHOLE_GAME
+                .lock()
+                .map_err(|_| state("Game recorder unavailable"))?;
+            if !e.port().alive() {
+                drop(current);
+                let _ = fs::remove_dir(cfg.folder());
+                return Err(state("Recording owner expired"));
+            }
+            Some(current)
+        } else {
+            None
+        };
         let job = Arc::new(Job {
             start: qpc_now(),
             manual,
@@ -393,20 +486,43 @@ pub unsafe extern "C" fn ar_engine_record_v1(
             guard.link(&source.recordings, slot, &sink)?;
             job.idr();
         }
+        let guard = Arc::new(Mutex::new(guard));
+        let links = Arc::downgrade(&guard);
         let worker = job.clone();
-        let writer=thread::Builder::new().name(format!("ar-record-{slot}")).stack_size(4<<20).spawn(move||{
-            let _guard=guard;
-            let result=std::panic::catch_unwind(std::panic::AssertUnwindSafe(||run(&worker,rx)));
-            worker.pause();
-            if !matches!(result,Ok(Ok(()))){
-                let last=worker.status.lock().map(|s|s.0).unwrap_or_default();
-                worker.publish(last,4,"Recording stopped unexpectedly. The folder may contain an incomplete recording.");
-            }
-        }).map_err(|_|state("Cannot start recording worker"))?;
-        manager.slots[slot] = Some(Session {
-            job,
-            writer: Some(writer),
-        });
+        let writer = thread::Builder::new()
+            .name(format!("ar-record-{slot}"))
+            .stack_size(4 << 20)
+            .spawn(move || {
+                let _guard = guard;
+                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    run(&worker, rx)
+                }));
+                worker.pause();
+                if !matches!(result, Ok(Ok(()))) {
+                    let last = worker.status.lock().map(|s| s.0).unwrap_or_default();
+                    worker.publish(
+                        last,
+                        4,
+                        "Recording stopped unexpectedly. The folder may contain an incomplete recording.",
+                    );
+                }
+            })
+            .map_err(|_| state("Cannot start recording worker"))?;
+        if let Some(current) = current.as_mut() {
+            **current = Some(Game {
+                owner: id,
+                ticket: job.cfg.ticket,
+                status: job.status.clone(),
+                job: Arc::downgrade(&job),
+                links,
+                writer,
+            });
+        } else {
+            manager.slots[slot] = Some(Session {
+                job,
+                writer: Some(writer),
+            });
+        }
         Ok(())
     })
 }
@@ -421,7 +537,6 @@ pub unsafe extern "C" fn ar_engine_record_status_v1(
     cap: usize,
 ) -> i32 {
     ffi_guard(|| {
-        let e = engine(id)?;
         if out.is_null()
             || !out.is_aligned()
             || size != size_of::<Status>()
@@ -430,25 +545,42 @@ pub unsafe extern "C" fn ar_engine_record_status_v1(
         {
             return Err(invalid("recording status"));
         }
-        let manager = e
-            .recordings
-            .lock()
-            .map_err(|_| state("Recording owner unavailable"))?;
-        let job = &manager.slots[index(mode)?]
-            .as_ref()
-            .filter(|s| s.job.cfg.mode == mode && s.job.cfg.ticket == ticket)
-            .ok_or_else(|| state("No such recording"))?
-            .job;
-        let cell = job
-            .status
+        let (status, running) = if mode == GAME {
+            let current = WHOLE_GAME
+                .lock()
+                .map_err(|_| state("Game recorder unavailable"))?;
+            let game = current
+                .as_ref()
+                .filter(|g| g.matches(id, ticket))
+                .ok_or_else(|| state("No such game recording"))?;
+            (game.status.clone(), !game.writer.is_finished())
+        } else {
+            let e = engine(id)?;
+            let manager = e
+                .recordings
+                .lock()
+                .map_err(|_| state("Recording owner unavailable"))?;
+            let recording = manager.slots[index(mode)?]
+                .as_ref()
+                .filter(|s| s.job.cfg.mode == mode && s.job.cfg.ticket == ticket)
+                .ok_or_else(|| state("No such recording"))?;
+            (recording.job.status.clone(), false)
+        };
+        let cell = status
             .lock()
             .map_err(|_| state("Recording status unavailable"))?;
         let mut n = cell.1.len().min(cap - 1);
         while !cell.1.is_char_boundary(n) {
             n -= 1;
         }
+        let mut snapshot = cell.0;
+        // A final status should also mean the writer released its taps, so
+        // immediate restart cannot collide with a previous video listener.
+        if running && snapshot.phase >= 3 {
+            snapshot.phase = 2;
+        }
         unsafe {
-            out.write(cell.0);
+            out.write(snapshot);
             msg.copy_from_nonoverlapping(cell.1.as_ptr(), n);
             msg.add(n).write(0);
         }
@@ -458,6 +590,20 @@ pub unsafe extern "C" fn ar_engine_record_status_v1(
 #[unsafe(no_mangle)]
 pub extern "C" fn ar_engine_end_record_v1(id: u64, mode: u32, ticket: u64) -> i32 {
     ffi_guard(|| {
+        if mode == GAME {
+            let current = WHOLE_GAME
+                .lock()
+                .map_err(|_| state("Game recorder unavailable"))?;
+            let job = current
+                .as_ref()
+                .filter(|g| g.matches(id, ticket))
+                .and_then(|game| game.job.upgrade());
+            drop(current);
+            if let Some(job) = job {
+                job.pause();
+            }
+            return Ok(());
+        }
         let e = engine(id)?;
         let manager = e
             .recordings

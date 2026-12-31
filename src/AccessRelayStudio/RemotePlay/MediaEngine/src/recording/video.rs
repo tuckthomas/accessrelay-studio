@@ -145,6 +145,13 @@ pub(super) struct Window {
     stream: Stream,
 }
 impl Window {
+    pub(super) fn encoding(&self) -> &'static str {
+        if self.alternative {
+            "mfh264enc"
+        } else {
+            "nvd3d11h264enc"
+        }
+    }
     fn open(&mut self, job: &Job, frame: &Frame) -> io::Result<()> {
         let m = frame.meta;
         if self.identity != (m.epoch, m.width, m.height, frame.gpu.is_some()) {

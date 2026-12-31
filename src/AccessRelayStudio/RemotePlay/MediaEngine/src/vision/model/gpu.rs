@@ -24,7 +24,7 @@ fn error(e: windows::core::Error) -> Error {
 }
 pub(crate) struct Surface {
     pub(crate) device: ID3D11Device,
-    context: Immediate,
+    pub(crate) context: Immediate,
     pub(crate) texture: ID3D11Texture2D,
     view: ID3D11ShaderResourceView,
     width: u32,

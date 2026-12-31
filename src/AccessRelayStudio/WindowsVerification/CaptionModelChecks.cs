@@ -4,6 +4,7 @@ using System.Speech.AudioFormat;
 using System.Speech.Synthesis;
 using AccessRelayStudio.Audio;
 using AccessRelayStudio.Core;
+using AccessRelayStudio.RemotePlay;
 
 internal static class CaptionModelChecks
 {
@@ -34,6 +35,7 @@ internal static class CaptionModelChecks
 
     internal static async Task RunAsync(bool vulkan = false)
     {
+        if (RustEngineCaptions.Experimental) VerifyNativeDocument();
         Require(CaptionModels.CleanText("thanks for watching", [23, 25]) == "", "noise");
         Require(CaptionModels.CleanText("cut", [0, 0]) == "", "silence");
         Require(CaptionModels.CleanText("switch left switch left switch left switch left", [234, 256]) == "", "phrase loop");
@@ -68,6 +70,19 @@ internal static class CaptionModelChecks
             Console.WriteLine($"PASS {CaptionModels.SpeechModels()[0].Name} {(vulkan ? "Vulkan" : "CPU")} partial {partial.InferenceMs:F0} ms and final {final.InferenceMs:F0} ms (synthetic, inference only).");
         }
         else Console.WriteLine("SKIP speech model unavailable.");
+    }
+
+    private static void VerifyNativeDocument()
+    {
+        using var doc = new RustEngineCaptions([new("profile-1", "North", [1, 0, 0])]);
+        Require(doc.Speakers is [{ Name: "North", Pinned: true, CanPin: true }], "native speaker import");
+        int id = doc.Speakers.Single().Id;
+        Require(doc.Manage("rename", id, "Player", 0), "native pinned rename");
+        Require(doc.Poll(null) && !doc.Poll(null), "native snapshot revision");
+        Require(doc.PinnedForStorage() is [{ Name: "Player", Vector.Length: 3 }], "native persistence boundary");
+        Require(doc.Manage("pin", id, "", 0) && doc.PinnedForStorage().Length == 0, "native unpin");
+        doc.Reset([]);
+        Require(doc.Speakers.Length == 0 && doc.Lines.Length == 0, "native model reset");
     }
 
     private static async Task CustomImportAsync()

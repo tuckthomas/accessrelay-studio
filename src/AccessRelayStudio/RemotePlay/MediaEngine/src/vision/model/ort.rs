@@ -31,7 +31,7 @@ fn check(api: &OrtApi, status: OrtStatusPtr) -> Result<()> {
     }
 }
 
-pub(super) struct Runtime {
+pub(crate) struct Runtime {
     table: NonNull<OrtApi>,
     env: NonNull<OrtEnv>,
     allocator: NonNull<OrtAllocator>,
@@ -283,7 +283,7 @@ fn dimensions(
     }
     Ok(())
 }
-pub(super) struct Node {
+pub(crate) struct Node {
     pub name: CString,
     pub shape: Vec<i64>,
 }
@@ -393,7 +393,7 @@ struct DeviceInput {
     _value: Owned<OrtValue>,
     _allocation: Arc<super::cuda::Memory>,
 }
-pub(super) struct Runner {
+pub(crate) struct Runner {
     device: Option<DeviceInput>,
     input: Option<Owned<OrtValue>>,
     input_shape: Vec<i64>,
