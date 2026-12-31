@@ -35,3 +35,22 @@ test('keeps a suggestion that Studio refuses to apply during a game', async () =
   expect(screen.getByText(/Finish your game/)).toBeTruthy();
   expect(screen.getByRole('button', { name: 'Apply changes' })).toBeTruthy();
 });
+
+test('supports unlimited access and auto-start on launch', async () => {
+  const command = vi.fn(async (action: string, args?: any) => state({
+    access: { enabled: true, drafts: false, offline: true, unlimited: true, expiresAtUtc: null, autoStart: Boolean(args?.autoStart), minutes: 0 },
+    startup: { autoStart: Boolean(args?.autoStart), drafts: false, offline: true, minutes: 0 },
+  }));
+  render(<AssistantPanel initial={state({
+    access: { enabled: true, drafts: false, offline: true, unlimited: true, expiresAtUtc: null, autoStart: false, minutes: 0 },
+    startup: { autoStart: false, drafts: false, offline: true, minutes: 0 },
+  })} command={command} />);
+
+  expect(screen.getByText(/Active until turned off\./)).toBeTruthy();
+  await act(async () => {
+    fireEvent.click(screen.getByRole('checkbox', { name: /Start automatically when Studio opens/ }));
+  });
+  expect(command).toHaveBeenCalledWith('assistantStartup', { autoStart: true, drafts: false, offline: true, minutes: 0 });
+  await click('Renew assistant access');
+  expect(command).toHaveBeenCalledWith('assistantConfigure', { enabled: true, drafts: false, offline: true, minutes: 0, autoStart: true });
+});

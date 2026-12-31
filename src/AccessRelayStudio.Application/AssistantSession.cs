@@ -2,9 +2,9 @@ using System.Text.Json;
 
 namespace AccessRelayStudio.Application;
 
-public sealed record AssistantPermissions(bool Enabled = false, bool Drafts = false, bool Offline = false, int Minutes = 15);
+public sealed record AssistantPermissions(bool Enabled = false, bool Drafts = false, bool Offline = false, int Minutes = 15, bool AutoStart = false);
 public sealed record AssistantGrant(long Generation, CancellationToken Cancellation, bool Drafts, bool Offline);
-public sealed record AssistantAccessStatus(bool Enabled, bool Drafts, bool Offline, DateTimeOffset? ExpiresAtUtc, long Generation);
+public sealed record AssistantAccessStatus(bool Enabled, bool Drafts, bool Offline, DateTimeOffset? ExpiresAtUtc, long Generation, bool Unlimited = false, bool AutoStart = false, int Minutes = 15);
 public sealed record AssistantBlocker(string Code, string Message, string NextAction);
 
 /// <summary>Application-owned authorization, independent of MCP protocol sessions or client hints.</summary>
@@ -19,27 +19,32 @@ public sealed class AssistantSession : IDisposable
     public AssistantSession(TimeProvider? time = null) => _time = time ?? TimeProvider.System;
     public void Configure(AssistantPermissions permissions)
     {
-        if (permissions.Minutes is < 1 or > 60) throw new AssistantException("invalidDuration", "Choose 1–60 minutes of access.");
+        if (permissions.Minutes is < 0 or > 60) throw new AssistantException("invalidDuration", "Choose 1–60 minutes or unlimited access.");
         CancellationTokenSource previous;
         lock (_gate)
         {
             previous = _epoch; _epoch = new(); _generation++;
             _permissions = permissions; _started = _time.GetTimestamp();
-            _expires = permissions.Enabled ? _time.GetUtcNow().AddMinutes(permissions.Minutes) : null;
-            if (permissions.Enabled) _epoch.CancelAfter(TimeSpan.FromMinutes(permissions.Minutes));
+            if (permissions.Enabled && permissions.Minutes > 0)
+            {
+                _expires = _time.GetUtcNow().AddMinutes(permissions.Minutes);
+                _epoch.CancelAfter(TimeSpan.FromMinutes(permissions.Minutes));
+            }
+            else _expires = null;
         }
         previous.Cancel(); previous.Dispose();
     }
-    private bool Enabled => _permissions.Enabled && !_epoch.IsCancellationRequested && _time.GetElapsedTime(_started) < TimeSpan.FromMinutes(_permissions.Minutes);
+    private bool Enabled => _permissions.Enabled && !_epoch.IsCancellationRequested &&
+        (_permissions.Minutes == 0 || _time.GetElapsedTime(_started) < TimeSpan.FromMinutes(_permissions.Minutes));
     public AssistantAccessStatus Status
-    { get { lock (_gate) { bool on = Enabled; return new(on, on && _permissions.Drafts, on && _permissions.Offline, on ? _expires : null, _generation); } } }
+    { get { lock (_gate) { bool on = Enabled; return new(on, on && _permissions.Drafts, on && _permissions.Offline, on ? _expires : null, _generation, on && _permissions.Minutes == 0, _permissions.AutoStart, _permissions.Minutes); } } }
     public AssistantGrant Require(bool drafts = false, bool offline = false)
     {
         lock (_gate)
         {
-            if (!Enabled) throw new AssistantException("accessDisabled", "Enable time-limited assistant access in Studio Settings.");
+            if (!Enabled) throw new AssistantException("accessDisabled", "Enable assistant access in Studio Settings.");
             if (drafts && !_permissions.Drafts) throw new AssistantException("draftsDisabled", "Allow configuration drafts in Studio Settings.");
-            if (offline && !_permissions.Offline) throw new AssistantException("offlineDisabled", "Allow offline workflows in Studio Settings.");
+            if (offline && !_permissions.Offline) throw new AssistantException("offlineDisabled", "Allow training workflows in Studio Settings.");
             return new(_generation, _epoch.Token, _permissions.Drafts, _permissions.Offline);
         }
     }

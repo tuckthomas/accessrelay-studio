@@ -94,7 +94,7 @@ export function SettingsPage({ state, command, llmCommand, tab, onTab, openSwitc
     {tab === 'diagnostics' && <DiagnosticsSettings command={command} />}
     {tab === 'assistant' && <>
       <AssistantPanel initial={state.assistant} command={command} />
-      <Disclosure title="Offline training jobs"><TrainingJobsPanel initial={state.assistant} command={command} /></Disclosure>
+      <Disclosure title="Training jobs"><TrainingJobsPanel initial={state.assistant} command={command} /></Disclosure>
     </>}
     {tab === 'ai' && llmCommand && <AiProvidersSettings command={llmCommand} openLanguageModels={openLanguageModels} />}
     {tab === 'updates' && <>

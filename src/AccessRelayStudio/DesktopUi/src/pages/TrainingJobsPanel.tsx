@@ -22,7 +22,7 @@ export function TrainingJobsPanel({ initial, command }: { initial: any; command:
     finally { setBusy(''); }
   };
 
-  return <Card className="training-jobs" title="Offline training jobs">
+  return <Card className="training-jobs" title="Training jobs">
     <div className="stack">
       {error && <Notice tone="danger">{error}</Notice>}
       <p className="subtle">Choose reviewed train/validation sessions, a threshold file, a trusted Python executable, and an output workspace. Registrations last until Studio closes.</p>

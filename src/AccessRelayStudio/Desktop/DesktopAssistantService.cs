@@ -26,6 +26,12 @@ internal sealed class DesktopAssistantService : IStudioApplicationContext, ITuna
     private CancellationTokenRegistration _aiComputeExpiryReg;
     private AssistantPipeServer? _pipe;
     private bool _closing;
+    private sealed record SavedAssistantStartup(bool AutoStart = false, bool Drafts = false, bool Offline = false, int Minutes = 15);
+    private readonly string _startupPath = Path.Combine(
+        DesktopEnvironment.DataDirectory("Preferences") ?? Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AccessRelayStudio", "Preferences"),
+        "assistant-access.json");
+    private SavedAssistantStartup _savedStartup = new();
     private readonly string _bridgePath = Path.Combine(AppContext.BaseDirectory, "Mcp", "AccessRelayStudio.Mcp.exe");
     internal StudioAssistantService Service { get; }
     internal DesktopAssistantService(WindowId owner, DispatcherQueue dispatcher, DesktopControllerService controller,
@@ -44,6 +50,41 @@ internal sealed class DesktopAssistantService : IStudioApplicationContext, ITuna
             return await _offline.DispatchAsync(request, cancellation, foreground);
         };
         Service.AiComputeDispatch = DispatchAiComputeAsync;
+        _savedStartup = LoadSavedStartup();
+        if (_savedStartup.AutoStart && File.Exists(_bridgePath))
+        {
+            try
+            {
+                _pipe = new AssistantPipeServer(Service.DispatchAsync);
+                _access.Configure(new(true, _savedStartup.Drafts, _savedStartup.Offline, _savedStartup.Minutes, AutoStart: true));
+            }
+            catch (Exception) { }
+        }
+    }
+
+    private SavedAssistantStartup LoadSavedStartup()
+    {
+        try
+        {
+            if (!File.Exists(_startupPath)) return new();
+            var loaded = JsonSerializer.Deserialize<SavedAssistantStartup>(File.ReadAllBytes(_startupPath), AssistantJson.Options) ?? new();
+            int minutes = loaded.Minutes is >= 0 and <= 60 ? loaded.Minutes : 15;
+            return loaded with { Minutes = minutes };
+        }
+        catch (Exception) { return new(); }
+    }
+
+    private void SaveStartup(SavedAssistantStartup next)
+    {
+        try
+        {
+            string? dir = Path.GetDirectoryName(_startupPath);
+            if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+            string temp = _startupPath + ".tmp";
+            File.WriteAllText(temp, JsonSerializer.Serialize(next, AssistantJson.Options));
+            File.Move(temp, _startupPath, overwrite: true);
+        }
+        catch (Exception) { }
     }
 
     private async Task<object?> DispatchAiComputeAsync(AssistantRequest request, AssistantGrant grant, CancellationToken cancellation)
@@ -142,7 +183,7 @@ internal sealed class DesktopAssistantService : IStudioApplicationContext, ITuna
     }
     internal object UiState() => new
     {
-        access = _access.Status, bridgeAvailable = File.Exists(_bridgePath), drafts = Service.Drafts(),
+        access = _access.Status, startup = _savedStartup, bridgeAvailable = File.Exists(_bridgePath), drafts = Service.Drafts(),
         settingDrafts = Service.SettingDrafts(), lastSettings = Service.LastAppliedSettings,
         canUndo = Service.CanUndoFor(_instance, _controller.ActiveProfile.Id, _controller.AssistantRevision, _runtime()?.Latest?.Input.ConnectionVersion ?? 0),
         registration = _offline.RegistrationState(includePaths: true), jobs = _offline.Jobs(),
@@ -158,7 +199,18 @@ internal sealed class DesktopAssistantService : IStudioApplicationContext, ITuna
                 var permissions = AssistantJson.Read<AssistantPermissions>(args);
                 if (permissions.Enabled && !File.Exists(_bridgePath)) throw new InvalidOperationException("Publish the complete app to include its MCP bridge and rehearsal worker.");
                 if (permissions.Enabled && _pipe is null) _pipe = new AssistantPipeServer(Service.DispatchAsync);
-                _access.Configure(permissions); return UiState();
+                _access.Configure(permissions);
+                _savedStartup = permissions.Enabled
+                    ? new(permissions.AutoStart, permissions.Drafts, permissions.Offline, permissions.Minutes)
+                    : _savedStartup with { AutoStart = permissions.AutoStart };
+                SaveStartup(_savedStartup);
+                return UiState();
+            case "assistantStartup":
+                var startupPrefs = AssistantJson.Read<AssistantPermissions>(args);
+                if (startupPrefs.Minutes is < 0 or > 60) throw new AssistantException("invalidDuration", "Choose 1–60 minutes or unlimited access.");
+                _savedStartup = new(startupPrefs.AutoStart, startupPrefs.Drafts, startupPrefs.Offline, startupPrefs.Minutes);
+                SaveStartup(_savedStartup);
+                return UiState();
             case "assistantReview": return Service.ReviewDraft(args.Id());
             case "assistantApply": await Service.ApplyDraftFromStudioAsync(args.Id(), default); return UiState();
             case "assistantDiscard": Service.DiscardDraft(args.Id()); return UiState();
@@ -180,7 +232,7 @@ internal sealed class DesktopAssistantService : IStudioApplicationContext, ITuna
             default: throw new InvalidOperationException("This assistant interface action is not supported.");
         }
     }
-    internal void Stop() { _access.Configure(new()); _offline.CancelAll(); _ = StopAiComputeSessionAsync(); }
+    internal void Stop() { _access.Configure(new(Enabled: false, Minutes: _savedStartup.Minutes, AutoStart: _savedStartup.AutoStart)); _offline.CancelAll(); _ = StopAiComputeSessionAsync(); }
     internal void BeginClosing() { _closing = true; Stop(); }
     internal void ForegroundCommand() => _offline.CancelAll();
     private sealed record Captured(StudioProfile Profile, long Revision, long InputGeneration, StudioRuntimeFacts Facts);

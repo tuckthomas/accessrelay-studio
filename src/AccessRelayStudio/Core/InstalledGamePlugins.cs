@@ -197,6 +197,11 @@ internal sealed class InstalledGamePlugins(
                     {
                         if (!_loadedAiProviders.TryGetValue(pack.ManifestSha256, out var aiProvider))
                         {
+                            foreach (var superseded in _loadedAiProviders.Where(kv => string.Equals(kv.Value.Pack.Manifest.Id, pack.Manifest.Id, StringComparison.Ordinal)).ToArray())
+                            {
+                                _loadedAiProviders.Remove(superseded.Key);
+                                try { superseded.Value.Provider.Dispose(); } catch (Exception) { }
+                            }
                             aiProvider = new(pack, CreateAiProvider(pack)); _loadedAiProviders.Add(pack.ManifestSha256, aiProvider);
                         }
                         aiProviders.Add(aiProvider);
@@ -230,6 +235,12 @@ internal sealed class InstalledGamePlugins(
         foreach (var previous in _active)
             if (!active.Contains(previous)) previous.History?.SetActive(false);
         foreach (var current in active) current.History?.SetActive(true);
+        var activeAiKeys = aiProviders.Select(item => item.Pack.ManifestSha256).ToHashSet(StringComparer.Ordinal);
+        foreach (var removed in _loadedAiProviders.Where(kv => !activeAiKeys.Contains(kv.Key)).ToArray())
+        {
+            _loadedAiProviders.Remove(removed.Key);
+            try { removed.Value.Provider.Dispose(); } catch (Exception) { }
+        }
         _active = active.ToArray(); _activeSources = sources.ToArray(); _activeWorkspaces = workspaces.ToArray(); _activeAiProviders = aiProviders.ToArray(); Errors = errors.ToArray();
         // Read checked launch metadata once per inventory, never on player refresh.
         Player = new(_active.Select(item => new PlayerPlugin(item.Vision, item.Pack.Manifest.XboxTitleId,

@@ -30,9 +30,17 @@ public static class AssistantWire
         byte[] bytes = new byte[count]; await stream.ReadExactlyAsync(bytes, cancellation);
         using var document = JsonDocument.Parse(bytes, new JsonDocumentOptions { MaxDepth = 32 }); return document.RootElement.Clone();
     }
+    public static TimeSpan RequestTimeout(string operation) => operation switch
+    {
+        "aiComputeStart" or "aiComputeStop" or "aiTrainingPreview" or "aiTrainingSubmit"
+            or "aiTrainingCancel" or "aiTrainingEvaluate" => TimeSpan.FromSeconds(180),
+        "aiComputeStatus" => TimeSpan.FromSeconds(30),
+        _ => TimeSpan.FromSeconds(15),
+    };
     public static async Task<AssistantReply> CallAsync(string operation, object args, CancellationToken cancellation, string? pipeName = null)
     {
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellation); timeout.CancelAfter(TimeSpan.FromSeconds(20));
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+        timeout.CancelAfter(RequestTimeout(operation) + TimeSpan.FromSeconds(5));
         await using var pipe = new NamedPipeClientStream(".", pipeName ?? PipeName, PipeDirection.InOut,
             PipeOptions.Asynchronous | (OperatingSystem.IsWindows() ? PipeOptions.None : PipeOptions.CurrentUserOnly));
         try { await pipe.ConnectAsync(5000, timeout.Token); }
@@ -75,14 +83,17 @@ public sealed class AssistantPipeServer : IAsyncDisposable
             try
             {
                 await _listener.WaitForConnectionAsync(_stop.Token);
-                using var deadline = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token); deadline.CancelAfter(TimeSpan.FromSeconds(15));
+                using var readDeadline = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token); readDeadline.CancelAfter(TimeSpan.FromSeconds(15));
+                CancellationTokenSource? workDeadline = null;
                 AssistantReply reply;
                 try
                 {
-                    var request = AssistantJson.Read<AssistantRequest>(await AssistantWire.ReadAsync(_listener, deadline.Token));
+                    var request = AssistantJson.Read<AssistantRequest>(await AssistantWire.ReadAsync(_listener, readDeadline.Token));
                     if (request.SchemaVersion != 1) throw new AssistantException("protocolVersion", "Update the MCP bridge to match the running Studio installation.");
-                    using var requestStop = CancellationTokenSource.CreateLinkedTokenSource(deadline.Token);
-                    using var probeStop = CancellationTokenSource.CreateLinkedTokenSource(deadline.Token);
+                    workDeadline = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
+                    workDeadline.CancelAfter(AssistantWire.RequestTimeout(request.Operation));
+                    using var requestStop = CancellationTokenSource.CreateLinkedTokenSource(workDeadline.Token);
+                    using var probeStop = CancellationTokenSource.CreateLinkedTokenSource(workDeadline.Token);
                     // A connection carries one request. EOF (or extra bytes) cancels work immediately.
                     var probe = _listener.ReadAsync(new byte[1], probeStop.Token).AsTask();
                     var work = _dispatch(request, requestStop.Token);
@@ -104,9 +115,10 @@ public sealed class AssistantPipeServer : IAsyncDisposable
                 catch (Exception error) when (error is JsonException or ArgumentException or InvalidDataException)
                 { reply = new(false, null, "invalidRequest", "The assistant request is malformed or outside its bounds."); }
                 catch (Exception) { reply = new(false, null, "requestFailed", "The request could not finish. Inspect its state in Studio before retrying."); }
-                await AssistantWire.WriteAsync(_listener, reply, deadline.Token);
+                using var replyDeadline = workDeadline ?? readDeadline;
+                await AssistantWire.WriteAsync(_listener, reply, replyDeadline.Token);
                 var acknowledgement = new byte[1];
-                await _listener.ReadExactlyAsync(acknowledgement, deadline.Token);
+                await _listener.ReadExactlyAsync(acknowledgement, replyDeadline.Token);
                 if (acknowledgement[0] != 0xAC) throw new IOException("The assistant response was not acknowledged.");
             }
             catch (Exception error) when (error is IOException or OperationCanceledException or ObjectDisposedException) { }

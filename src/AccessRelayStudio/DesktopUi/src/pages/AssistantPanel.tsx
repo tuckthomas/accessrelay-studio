@@ -1,17 +1,29 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Button, Card, Disclosure, Field, KeyValueList, Modal, Notice, Select, SelectOption, StatusText, Textarea, Toggle } from '../ui';
 import { isDesignPreview } from '../api';
 import { useAssistantState } from '../hooks/useAssistantState';
 
 export function AssistantPanel({ initial, command }: { initial: any; command: (action: string, args?: any) => Promise<any> }) {
   const [panel, setPanel] = useAssistantState(initial, command);
-  const [drafts, setDrafts] = useState(false);
-  const [offline, setOffline] = useState(false);
-  const [minutes, setMinutes] = useState(15);
+  const hydrated = useRef(Boolean(initial?.startup));
+  const [drafts, setDrafts] = useState(Boolean(initial?.startup?.drafts ?? initial?.access?.drafts));
+  const [offline, setOffline] = useState(Boolean(initial?.startup?.offline ?? initial?.access?.offline));
+  const [minutes, setMinutes] = useState(Number(initial?.startup?.minutes ?? initial?.access?.minutes ?? 15));
+  const [autoStart, setAutoStart] = useState(Boolean(initial?.startup?.autoStart ?? initial?.access?.autoStart));
   const [review, setReview] = useState<any>(null);
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
+
+  useEffect(() => {
+    if (!hydrated.current && panel?.startup) {
+      hydrated.current = true;
+      setDrafts(Boolean(panel.startup.drafts));
+      setOffline(Boolean(panel.startup.offline));
+      setMinutes(Number(panel.startup.minutes ?? 15));
+      setAutoStart(Boolean(panel.startup.autoStart));
+    }
+  }, [panel?.startup]);
 
   const run = async (action: string, args: any = {}) => {
     setBusy(action); setError(''); setMessage('');
@@ -33,29 +45,32 @@ export function AssistantPanel({ initial, command }: { initial: any; command: (a
     <div className="stack">
       {isDesignPreview && <StatusText tone="warning">Design preview: assistant controls are sample data. No MCP bridge is running.</StatusText>}
       {!panel?.bridgeAvailable && <Notice tone="warning">Open the complete published app to include the assistant bridge and rehearsal worker.</Notice>}
-      <p className="subtle">Access starts off each time Studio opens. This connection exposes no raw audio or screenshots and cannot start controllers, capture, speech, or models.</p>
+      <p className="subtle">Choose timed or unlimited access and optionally start automatically when Studio opens. This connection exposes no raw audio or screenshots and cannot start controllers, capture, speech, or models.</p>
       <Toggle label="Allow configuration drafts" description="You review and apply drafts here; the assistant cannot apply them." checked={drafts} onChange={setDrafts} />
-      <Toggle label="Allow offline training workflows" description="Use only datasets and tools you register under Offline training jobs." checked={offline} onChange={setOffline} />
+      <Toggle label="Allow training workflows" description="Lets the assistant run dataset audits, local experiments, and remote Colab training jobs." checked={offline} onChange={setOffline} />
+      <Toggle label="Start automatically when Studio opens" description="Restores these assistant permissions automatically each time Studio launches." checked={autoStart}
+        onChange={next => { setAutoStart(next); void run('assistantStartup', { autoStart: next, drafts, offline, minutes }); }} />
       <div className="form-grid">
         <Field label="Access duration">
           <Select value={minutes} onValueChange={selectionValue => setMinutes(Number(selectionValue))}>
             {[15, 30, 60].map(value => <SelectOption key={value} value={value}>{value} minutes</SelectOption>)}
+            <SelectOption value={0}>Unlimited (until turned off)</SelectOption>
           </Select>
         </Field>
       </div>
       <div className="row">
         <Button active={!!access?.enabled} aria-pressed={undefined} disabled={!panel?.bridgeAvailable} busy={busy === 'assistantConfigure'}
-          onClick={() => void run('assistantConfigure', { enabled: true, drafts, offline, minutes })}>
+          onClick={() => void run('assistantConfigure', { enabled: true, drafts, offline, minutes, autoStart })}>
           {access?.enabled ? 'Renew assistant access' : 'Enable assistant access'}
         </Button>
         <Button variant={access?.enabled ? 'danger' : 'secondary'} disabled={!access?.enabled}
-          onClick={() => void run('assistantConfigure', { enabled: false, minutes: 15 })}>
+          onClick={() => void run('assistantConfigure', { enabled: false, drafts, offline, minutes, autoStart })}>
           Revoke assistant access
         </Button>
       </div>
       {access?.enabled && (
         <StatusText tone="success">
-          Expires {access.expiresAtUtc ? new Date(access.expiresAtUtc).toLocaleTimeString() : 'soon'}. Drafts: {access.drafts ? 'on' : 'off'}. Offline workflows: {access.offline ? 'on' : 'off'}.
+          {access.unlimited || !access.expiresAtUtc ? 'Active until turned off.' : `Expires ${new Date(access.expiresAtUtc).toLocaleTimeString()}.`} Drafts: {access.drafts ? 'on' : 'off'}. Training workflows: {access.offline ? 'on' : 'off'}.
         </StatusText>
       )}
       <p className="subtle">Renewing access or changing permissions cancels pending drafts and jobs. Stop All also revokes access.</p>
