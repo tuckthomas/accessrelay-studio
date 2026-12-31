@@ -110,7 +110,7 @@ internal sealed partial class RustEngineSession
                 using var descriptor = live && !tracking ? profile?.CreateLivePredictor(settings) : null;
                 if (descriptor is not null)
                 {
-                    var actual = ReplayConfig.From(_settings.Generation, Stopwatch.Frequency, settings, descriptor.Action);
+                    var actual = ReplayConfig.From(_settings.Generation, Stopwatch.Frequency, settings, ResolveAction(_settings.Profile, descriptor.Action));
                     var selected = ReplayConfig.From(_settings.Generation, Stopwatch.Frequency, settings, _settings.Action);
                     if (!actual.Equals(selected) || descriptor.Action.ConfigurationKey != _settings.Action.ConfigurationKey ||
                         !StrokeBytes(descriptor.Action.Variation).AsSpan().SequenceEqual(StrokeBytes(_settings.Action.Variation)))

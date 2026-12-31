@@ -121,7 +121,7 @@ impl Config {
         }
     }
     fn held(&self, raw: Sample, previous: bool) -> bool {
-        if raw.connected == 0 || self.trigger_flags & 2 != 0 {
+        if raw.connected == 0 || self.trigger_flags & 2 != 0 && self.trigger == 0 {
             return false;
         }
         if self.trigger != 0 {
@@ -399,6 +399,13 @@ impl Arbiter {
             0.
         };
         video + self.cfg.input_ms - self.cfg.correction_ms + stroke - self.cfg.max_late_ms
+    }
+    pub fn claims(&self, raw: Sample) -> bool {
+        self.armed
+            && (self.attempt.is_some()
+                || self.cfg.held(raw, self.held)
+                || self.cfg.tap != 0
+                    && self.cfg.trigger & (u32::from(raw.taps) << 18) & super::PADDLES != 0)
     }
     pub fn armed(&self) -> bool {
         self.armed

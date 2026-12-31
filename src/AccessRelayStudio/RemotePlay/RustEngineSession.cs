@@ -8,7 +8,7 @@ using static AccessRelayStudio.RemotePlay.RustMediaEngineNative;
 namespace AccessRelayStudio.RemotePlay;
 
 internal enum EngineRoute : uint { Observe, Local, Remote }
-internal enum EngineCommand : uint { Arm = 1, Suppress, Menu, CancelMovement, OfflineMovement, HoldMovement, PreviewCue, ProfileChanged, Review }
+internal enum EngineCommand : uint { Arm = 1, Suppress, Menu, CancelMovement, OfflineMovement, HoldMovement, PreviewCue, ProfileChanged, Review, Scripts }
 
 internal sealed record EngineSettings(long Generation, StudioProfile Profile, VisionSettings Vision,
     VisionControllerAction Action, StickDeadzone Deadzone, FeedbackSettings Feedback,
@@ -137,7 +137,8 @@ internal static partial class RustMediaEngineNative
 
     [LibraryImport(Library)]
     private static partial int ar_engine_open_v2(nint media, in EngineOptions config, nuint configSize,
-        nuint snapshotSize, nuint eventSize, in byte variation, nuint length, ulong seed, out ulong id);
+        nuint snapshotSize, nuint eventSize, in byte variation, nuint length, ulong seed,
+        in byte profile, nuint profileLength, out ulong id);
     [LibraryImport(Library)]
     internal static partial int ar_engine_command_v1(ulong id, ulong generation, ulong epoch, uint op, ulong value);
     [LibraryImport(Library)]
@@ -146,13 +147,13 @@ internal static partial class RustMediaEngineNative
     [LibraryImport(Library)] internal static partial int ar_engine_stop_v1(ulong id);
     [LibraryImport(Library)] internal static partial int ar_engine_close_v1(ulong id);
 
-    internal static unsafe ulong OpenRuntime(nint media, EngineOptions options, VisionStrokeVariation? variation)
+    internal static unsafe ulong OpenRuntime(nint media, EngineOptions options, VisionStrokeVariation? variation, byte[] scripts)
     {
         byte[] bytes = StrokeBytes(variation);
         ulong seed = BitConverter.ToUInt64(System.Security.Cryptography.RandomNumberGenerator.GetBytes(sizeof(ulong)));
         ThrowIfFailed(ar_engine_open_v2(media, in options, (nuint)sizeof(EngineOptions),
             (nuint)sizeof(EngineSnapshot), (nuint)sizeof(EngineEvent), in MemoryMarshal.GetArrayDataReference(bytes),
-            (nuint)bytes.Length, seed, out ulong id), nameof(ar_engine_open_v2));
+            (nuint)bytes.Length, seed, in scripts[0], (nuint)scripts.Length, out ulong id), nameof(ar_engine_open_v2));
         return id;
     }
 }
@@ -208,12 +209,14 @@ internal sealed partial class RustEngineSession : IAsyncDisposable
         ulong id = 0;
         try
         {
+            settings = settings with { Action = ResolveAction(settings.Profile, settings.Action) };
             var options = EngineOptions.From(settings);
             _ = CheckAbi();
             if (settings.Route == EngineRoute.Local)
                 usb = await VirtualOutput.ReserveNativeAsync(cancellation).ConfigureAwait(false);
             id = await Task.Run(() =>
             {
+                var scripts = ScriptProfile(settings.Profile, settings.Action);
                 if (isolation is not null)
                 {
                     if (isolation.NeedsRestore) isolation.Release();
@@ -226,7 +229,8 @@ internal sealed partial class RustEngineSession : IAsyncDisposable
                 }
                 cancellation.ThrowIfCancellationRequested();
                 if (exclusive) options.Flags |= 4u;
-                return peer is null ? OpenRuntime(0, options, settings.Action.Variation) : peer.OpenEngine(options, settings.Action.Variation);
+                return peer is null ? OpenRuntime(0, options, settings.Action.Variation, scripts)
+                    : peer.OpenEngine(options, settings.Action.Variation, scripts);
             }, cancellation).ConfigureAwait(false);
             cancellation.ThrowIfCancellationRequested();
             var session = new RustEngineSession(id, settings, peer, isolation, usb);

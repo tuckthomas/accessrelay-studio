@@ -72,5 +72,6 @@
     <Compile Include="GpuPreprocessingChecks.cs" />
     <Compile Include="CudaPreprocessingProbe.cs" />
     <ProjectReference Include="../../AccessRelayStudio.Runtime/AccessRelayStudio.Runtime.csproj" />
+    <ProjectReference Include="../../AccessRelayStudio.Application/AccessRelayStudio.Application.csproj" />
   </ItemGroup>
 </Project>

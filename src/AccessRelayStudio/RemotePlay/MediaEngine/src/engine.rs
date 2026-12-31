@@ -87,6 +87,7 @@ impl Options {
         self,
         media: Option<&MediaSession>,
         variation: crate::control::variation::Motion,
+        scripts: crate::control::scripts::Scripts,
     ) -> Result<Setup, Error> {
         if self.shot.generation > i64::MAX as u64
             || self.flags & !15 != 0
@@ -154,6 +155,7 @@ impl Options {
             manual,
             shot: self.shot,
             variation,
+            scripts,
             navigation,
             destination,
             feed: media.map(|s| s.video.measurements.clone()),
@@ -176,6 +178,8 @@ pub unsafe extern "C" fn ar_engine_open_v2(
     variation: *const u8,
     length: usize,
     seed: u64,
+    profile: *const u8,
+    profile_length: usize,
     out: *mut u64,
 ) -> i32 {
     ffi_guard(|| {
@@ -202,7 +206,13 @@ pub unsafe extern "C" fn ar_engine_open_v2(
         let motion =
             unsafe { crate::control::variation::Motion::read(&cfg.shot, variation, length, seed) }
                 .ok_or_else(|| invalid("stroke settings"))?;
-        let setup = cfg.setup(media, motion)?;
+        if profile.is_null() || !(1..=64 << 20).contains(&profile_length) {
+            return Err(invalid("script profile size"));
+        }
+        let scripts = crate::control::scripts::Scripts::decode(unsafe {
+            std::slice::from_raw_parts(profile, profile_length)
+        })?;
+        let setup = cfg.setup(media, motion, scripts)?;
         let control = Runtime::start(setup)
             .ok_or_else(|| state("Invalid settings or an active device owner"))?;
         let id = IDS.fetch_add(1, Relaxed);
@@ -266,6 +276,7 @@ pub extern "C" fn ar_engine_command_v1(
                     .store(epoch, std::sync::atomic::Ordering::Release);
                 return Ok(());
             }
+            10 if value <= 1 => Command::Scripts(value != 0),
             _ => return Err(invalid("controller command")),
         };
         if !port.send(epoch, qpc_now(), command) {

@@ -8,6 +8,7 @@ pub mod replay;
 pub(crate) mod route;
 pub(crate) mod runtime;
 pub mod scheduler;
+pub(crate) mod scripts;
 pub(crate) mod variation;
 pub mod wire;
 

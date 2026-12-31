@@ -29,6 +29,7 @@ pub(crate) enum Command {
     Move(Intent),
     Prediction(Prediction),
     Tune(u64, Tune),
+    Scripts(bool),
     PreviewCue,
     Profile(u64),
     Gap { token: u64, anchor: i64 },
@@ -267,6 +268,9 @@ pub(crate) struct Port {
     sequence: AtomicU64,
     pub reviews: AtomicU64,
     pub journal: crate::journal::Journal,
+    pub scripts: Mutex<super::scripts::Telemetry>,
+    pub signals: Mutex<(u64, i64, i64, super::scripts::Inputs)>,
+    pub sounds: Mutex<VecDeque<(u64, i64, [u8; 16])>>,
     ticket: AtomicU64,
     decision: AtomicU64,
     ack: Handle,
@@ -292,6 +296,9 @@ impl Port {
                 sequence: AtomicU64::new(0),
                 reviews: AtomicU64::new(0),
                 journal: Default::default(),
+                scripts: Default::default(),
+                signals: Default::default(),
+                sounds: Mutex::new(VecDeque::with_capacity(16)),
                 ticket: AtomicU64::new(1),
                 decision: AtomicU64::new(0),
                 ack: Handle::event(false)?,
@@ -383,6 +390,15 @@ impl Port {
         }
         self.ack.signal();
         accepted
+    }
+    pub fn play_sound(&self, epoch: u64, at: i64, id: [u8; 16]) {
+        if let Ok(mut q) = self.sounds.try_lock()
+            && q.len() < 16
+        {
+            q.push_back((epoch, at, id));
+        } else {
+            self.events_lost.fetch_add(1, Relaxed);
+        }
     }
     pub fn publish(&self, s: Snapshot, e: &Evidence) {
         if let Ok(mut lock) = self.evidence.try_lock() {

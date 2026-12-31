@@ -42,7 +42,7 @@ if ($GuardOnly) {
 function Assert-ExperimentalPackage([string]$Path) {
     foreach ($relative in 'AccessRelayStudio.exe','AccessRelayStudio.dll','AccessRelay.MediaEngine.dll',
         'DesktopUi/index.html','DesktopUi/preferences.html','Scene/Viewer/viewer.bundle.js','SDL3.dll',
-        'e_sqlite3.dll','onnxruntime.dll','Notices/XalNode-LICENSE.txt',
+        'e_sqlite3.dll','onnxruntime.dll','Notices/XalNode-LICENSE.txt','Notices/Lua-LICENSE.txt',
         'VirtualController/AccessRelay.VirtualXboxHost.exe','VirtualMicrophone/AccessRelay.VirtualMicHost.exe') {
         $file = [IO.Path]::GetFullPath((Join-Path $Path $relative))
         if ((Resolve-StudioPath $file) -ne $file -or !(Test-Path -LiteralPath $file -PathType Leaf) -or

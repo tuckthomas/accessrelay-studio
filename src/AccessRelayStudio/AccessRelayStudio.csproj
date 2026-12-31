@@ -66,6 +66,8 @@
           CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <None Include="RemotePlay\MediaEngine\AccessRelay.MediaEngine.dll" Condition="Exists('RemotePlay\MediaEngine\AccessRelay.MediaEngine.dll')"
           TargetPath="AccessRelay.MediaEngine.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Update="Assets\Lua-LICENSE.txt" TargetPath="Notices\Lua-LICENSE.txt"
+          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <None Update="Assets\XalNode-LICENSE.txt" TargetPath="Notices\XalNode-LICENSE.txt"
           CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <None Update="Assets\XboxPlayer-LICENSE.txt" TargetPath="Notices\XboxPlayer-LICENSE.txt"

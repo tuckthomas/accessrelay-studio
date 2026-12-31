@@ -35,6 +35,7 @@ pub(crate) struct Setup {
     pub manual: Settings,
     pub shot: Config,
     pub variation: super::variation::Motion,
+    pub scripts: super::scripts::Scripts,
     pub navigation: Option<Navigation>,
     pub destination: Destination,
     pub feed: Option<Feed>,
@@ -171,6 +172,7 @@ struct Control {
     feedback: Option<Feedback>,
     reader: Reader,
     arbiter: Arbiter,
+    scripts: Option<super::scripts::Bridge>,
     motion: Movement,
     manual: Manual,
     settings: Settings,
@@ -193,6 +195,7 @@ struct Control {
     stream_at: i64,
     next_meter: i64,
     frame: Frame,
+    deferred: Option<Frame>,
     composed: Pad,
     virtual_hold: bool,
     metrics: Metrics,
@@ -204,6 +207,15 @@ impl Control {
         let hz = qpc_frequency();
         let timer = Timer::new(hz)?;
         let arbiter = Arbiter::configured(cfg.shot, cfg.variation)?;
+        let scripts = if cfg.scripts.empty() {
+            None
+        } else {
+            Some(super::scripts::Bridge::start(
+                cfg.scripts,
+                port.clone(),
+                arbiter.cfg.trigger,
+            )?)
+        };
         let app = cfg.input.app.clone();
         let reader = Reader::start(cfg.input, port.wake.clone())?;
         let route = match cfg.destination {
@@ -231,6 +243,7 @@ impl Control {
             feedback,
             reader,
             arbiter,
+            scripts,
             motion: Movement::default(),
             manual: Manual::default(),
             settings: cfg.manual,
@@ -253,6 +266,7 @@ impl Control {
             stream_at: 0,
             next_meter: 0,
             frame: Frame::default(),
+            deferred: None,
             composed: Pad::default(),
             virtual_hold: false,
             metrics: Metrics {
@@ -274,7 +288,11 @@ impl Control {
             self.motion.stop();
         }
         self.arbiter.reset();
+        self.deferred = None;
         self.manual.reset();
+        if let Some(scripts) = &mut self.scripts {
+            scripts.cancel();
+        }
         self.history.reset();
         self.virtual_hold = false;
         self.composed = Pad::default();
@@ -337,6 +355,12 @@ impl Control {
                     && self.neutral
                     && self.route_epoch != 0
                     && !self.stalled
+                    && (self.arbiter.cfg.kind != 0
+                        || self.settings.sticky & self.arbiter.cfg.trigger == 0
+                            && !self
+                                .scripts
+                                .as_ref()
+                                .is_some_and(|s| s.enabled && s.conflict))
                     && !self.in_menu
                     && !self.editor
                     && self.navigation.is_none()
@@ -391,6 +415,7 @@ impl Control {
             }
             Command::StopMotion => {
                 self.motion.stop();
+                self.deferred = None;
                 self.manual.reset();
                 self.cancel(now, false);
             }
@@ -440,6 +465,14 @@ impl Control {
                         now,
                         self.hz,
                     );
+                }
+            }
+            Command::Scripts(enabled) if !stale => {
+                if self.scripts.as_ref().is_some_and(|s| s.enabled != enabled) {
+                    self.cancel(now, false);
+                    if let Some(s) = &mut self.scripts {
+                        s.enabled = enabled;
+                    }
                 }
             }
             Command::Profile(id) => {
@@ -520,17 +553,94 @@ impl Control {
         if self.arbiter.armed() && self.arbiter.cfg.assigned() {
             self.arbiter.cfg.consume(&mut filtered.pad);
             cfg.reserved |= self.arbiter.cfg.trigger;
+            let reserved = (cfg.reserved >> 18) as u8;
+            filtered.held &= !reserved;
+            filtered.taps &= !reserved;
         }
         let manual = self.manual.sample(filtered, &cfg, self.hz, suppressed);
         self.neutral = !suppressed && (manual.is_some() || sleeping);
         if !self.neutral {
+            if let Some(scripts) = &mut self.scripts {
+                scripts.cancel();
+            }
+            self.virtual_hold = false;
             self.motion.stop();
             self.arbiter.reset();
             self.composed = Pad::default();
             self.submit(Pad::default(), now, false);
             return;
         }
-        let base = cfg.filter(manual.unwrap_or_default());
+        let base = manual.unwrap_or_default();
+        if let Some(scripts) = &mut self.scripts
+            && scripts.enabled
+            && !sleeping
+        {
+            let claim = self.arbiter.claims(f.raw);
+            if let Some(pad) = scripts.direct(filtered, base, claim, self.virtual_hold, 0) {
+                self.compose(
+                    now,
+                    super::scripts::Outcome {
+                        pad,
+                        ..Default::default()
+                    },
+                );
+                return;
+            }
+            let mut tick = super::scripts::Tick {
+                ms,
+                input: filtered,
+                manual: base,
+                ..Default::default()
+            };
+            if let Ok(sig) = self.port.signals.try_lock()
+                && sig.0 == self.epoch
+                && sig.1 <= f.raw.at
+                && sig.2 >= now
+            {
+                tick.signals = sig.3;
+            }
+            if !scripts.request(f.raw.at, tick, self.arbiter.claims(f.raw)) {
+                self.revoke(now);
+            }
+            return;
+        }
+        self.compose(
+            now,
+            super::scripts::Outcome {
+                pad: base,
+                ..Default::default()
+            },
+        );
+    }
+    fn compose(&mut self, now: i64, result: super::scripts::Outcome) {
+        let f = self.frame;
+        if !self.neutral
+            || self.in_menu
+            || self.editor
+            || self.route_epoch == 0
+            || self.stalled
+            || self.port.epoch.load(Acquire) != self.epoch
+            || !self.port.alive()
+        {
+            self.cancel(now, false);
+            return;
+        }
+        if result.review {
+            self.port.reviews.store(self.epoch, Release);
+        }
+        if result.sound != [0; 16] {
+            self.port.play_sound(self.epoch, f.raw.at, result.sound);
+        }
+        if result.completed != 0 {
+            self.port.emit(now, 9, result.completed, self.epoch, 0);
+        }
+        if result.failed != 0 {
+            self.port
+                .emit(now, bus::FAILURE, 28, self.epoch, u64::from(result.failed));
+        }
+        self.virtual_hold = result.virtual_hold;
+        let cfg = self.settings;
+        let base = cfg.filter(result.pad);
         let composed = self.motion.apply(
             f.raw,
             base,
@@ -538,7 +648,7 @@ impl Control {
             now,
             self.hz,
             self.neutral,
-            false,
+            result.control != 0,
             self.arbiter.token() != 0,
             self.route.remote(),
             self.arbiter.armed(),
@@ -638,6 +748,11 @@ impl Control {
         if let Some(f) = &self.feedback {
             (s.cue_count, s.cues_lost) = f.counters();
         }
+        if let Some(bridge) = &self.scripts
+            && let Ok(mut current) = self.port.scripts.try_lock()
+        {
+            *current = bridge.status;
+        }
         self.port.publish(*s, proof);
     }
     fn run(&mut self, rx: Receiver<Envelope>) -> Option<()> {
@@ -692,9 +807,36 @@ impl Control {
                 }
             }
             self.update_delay(now);
+            if let Some(bridge) = &mut self.scripts {
+                match bridge.poll(now, self.hz, self.epoch) {
+                    Ok(Some(outcome)) => self.compose(qpc_now(), outcome),
+                    Ok(None) => {}
+                    Err(()) => {
+                        self.revoke(now);
+                        self.port.emit(now, bus::FAILURE, 29, self.epoch, 0);
+                    }
+                }
+            }
             for _ in 0..16 {
-                match self.reader.rx.try_recv() {
+                match self
+                    .deferred
+                    .take()
+                    .map_or_else(|| self.reader.rx.try_recv(), Ok)
+                {
                     Ok(f) if f.loss == loss && self.reader.overflows.load(Acquire) == loss => {
+                        if let Some(b) = &mut self.scripts
+                            && b.pending.is_some()
+                        {
+                            if f.raw.connected == 0
+                                || f.raw.device_epoch != self.frame.raw.device_epoch
+                                || self.arbiter.claims(f.raw) && !self.virtual_hold
+                            {
+                                b.interrupt();
+                            } else {
+                                self.deferred = Some(f);
+                                break;
+                            }
+                        }
                         self.sample(f, qpc_now())
                     }
                     Ok(_) => continue,
@@ -728,6 +870,9 @@ impl Control {
             }
             self.publish(qpc_now());
             let mut until = at + self.hz / 10;
+            if let Some(at) = self.scripts.as_ref().and_then(|s| s.pending) {
+                until = until.min(at + self.hz / 50);
+            }
             if self.ready {
                 until = until.min(fresh);
             }
