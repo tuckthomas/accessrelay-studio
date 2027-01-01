@@ -51,6 +51,61 @@ impl Tag {
             && tag.meta.height == self.meta.height
     }
 }
+// A recorded press can request one scene sweep whenever the player model
+// has gone idle. Ordinary poses never wait for diagnostic work to finish.
+#[derive(Default)]
+struct Sweep {
+    requested: Option<(u64, i64)>,
+    last: i64,
+    occupied: Arc<()>,
+}
+#[derive(Default, Clone)]
+struct Diagnostic {
+    ticket: u64,
+    wide: bool,
+    occupied: Option<Arc<()>>,
+}
+impl Sweep {
+    fn due(&mut self, ticket: u64, token: i64, requested: bool, at: i64, hz: i64) -> bool {
+        if ticket == 0 || token <= 0 {
+            return false;
+        }
+        if requested {
+            self.requested = Some((ticket, token));
+            return false;
+        }
+        self.requested == Some((ticket, token))
+            && self.idle()
+            && (self.last == 0 || elapsed_ms(at, self.last, hz) >= 100.)
+    }
+    fn idle(&self) -> bool {
+        Arc::strong_count(&self.occupied) == 1
+    }
+    fn region(last_whole: i64, focus: Option<(Focus, i64)>, at: i64, hz: i64) -> Region {
+        // Like the overlay, keep a recent close view between whole-frame
+        // refreshes. A cached subject marker never labels another capture.
+        if last_whole > 0
+            && at > last_whole
+            && elapsed_ms(at, last_whole, hz) < 450.
+            && let Some((recent, when)) = focus
+            && at >= when
+            && elapsed_ms(at, when, hz) < 1500.
+        {
+            recent.region
+        } else {
+            Region::FULL
+        }
+    }
+    fn reserve(&self, ticket: u64, post_anchor: bool, wide: bool) -> Diagnostic {
+        Diagnostic {
+            // A normal provider request may outlive the recording. It only
+            // holds a place so a sweep cannot displace a queued shot sample.
+            ticket: if post_anchor || wide { ticket } else { 0 },
+            wide,
+            occupied: (ticket != 0).then(|| self.occupied.clone()),
+        }
+    }
+}
 #[derive(Clone)]
 struct Job {
     tag: Tag,
@@ -60,7 +115,7 @@ struct Job {
     focus: Focus,
     movement: bool,
     shot: bool,
-    diagnostic: bool,
+    diagnostic: Diagnostic,
     owner: crate::motion_v1::Owner,
     poses: Option<Arc<Poses>>,
     subject: (i64, u32),
@@ -71,7 +126,12 @@ impl Job {
             && self.tag.owner == c.port.epoch.load(Acquire)
             && self.tag.revision == d.revision.load(Acquire)
             && self.tag.meta.epoch == c.source.load(Acquire)
-            && (!self.diagnostic || c.port.recordings.diagnostic(c))
+            && (self.diagnostic.ticket == 0
+                || (d.selection.enabled.load(Acquire)
+                    && self.diagnostic.ticket
+                        == c.port
+                            .recordings
+                            .diagnostic_ticket(c, self.tag.meta.capture)))
             && qpc_now() <= self.until
             && (if self.shot {
                 self.context.token == d.priority.load(Acquire)
@@ -92,7 +152,7 @@ pub(crate) struct Poses {
     pub hand: OnceLock<(Hand, f64)>,
     pub provider: Text<96>,
     pub shot: bool,
-    diagnostic: bool,
+    diagnostic: u64,
     pub region: Region,
 }
 #[derive(Default)]
@@ -450,7 +510,7 @@ impl Body {
         };
         let p = Arc::get_mut(target).ok_or(FAULT)?;
         let image = Image::from(job.frame.as_ref());
-        if runner.pace.due() && !runner.backups.is_empty() {
+        if !job.diagnostic.wide && runner.pace.due() && !runner.backups.is_empty() {
             if let Some(rank) = runner.step_down(self.cuda[slot]) {
                 d.selection.pose_changed(slot, rank);
             }
@@ -461,6 +521,10 @@ impl Body {
         }
         let start = qpc_now();
         if runner.live(image, job.focus.region, &mut p.people).is_err() {
+            if job.diagnostic.wide {
+                d.reject();
+                return Ok(());
+            }
             if cap.running()
                 && let Some(rank) = runner.step_down(self.cuda[slot])
             {
@@ -471,7 +535,9 @@ impl Body {
             return Err(FAULT);
         }
         let ended = qpc_now();
-        runner.pace.sample(elapsed_ms(ended, start, self.hz));
+        if !job.diagnostic.wide {
+            runner.pace.sample(elapsed_ms(ended, start, self.hz));
+        }
         p.tag = job.tag;
         p.at = m.capture;
         p.sequence = m.sequence;
@@ -479,7 +545,7 @@ impl Body {
         p.until = job.until;
         p.elapsed = elapsed_ms(ended, start, self.hz);
         p.shot = job.shot;
-        p.diagnostic = job.diagnostic;
+        p.diagnostic = job.diagnostic.ticket;
         p.region = job.focus.region;
         let _ = p.hand.take();
         p.provider.put(if self.cuda[slot] {
@@ -489,24 +555,48 @@ impl Body {
         })?;
         d.pose_count.fetch_add(1, Relaxed);
         d.pose_us.fetch_add((p.elapsed * 1000.) as u64, Relaxed);
-        if !job.current(cap, d) || job.shot && p.elapsed > 105. {
+        if !job.current(cap, d) || job.shot && !job.diagnostic.wide && p.elapsed > 105. {
             d.reject();
             return Ok(());
         }
         // Give time-sensitive predictions the body immediately. Scene analysis and
         // optional hand inference cannot hold up a pending release.
-        if job.shot && !job.diagnostic {
+        if job.shot && job.diagnostic.ticket == 0 {
             *d.prediction.lock().map_err(|_| FAULT)? = Some(target.clone());
+        }
+        // A diagnostic sweep can be the first pose after a reset. A failing
+        // optional scene provider must not take down the body worker.
+        if self.revision != job.tag.revision
+            && let Some(provider) = &mut self.scene
+        {
+            let reset = Observation::new(Request {
+                op: RESET,
+                generation: cap.port.generation as i64,
+                sequence: m.sequence,
+                capture: m.capture,
+                ..Default::default()
+            });
+            if provider.observe(&reset).is_ok() {
+                self.revision = job.tag.revision;
+            } else {
+                self.scene = None;
+                d.failed.fetch_or(4, Release);
+            }
         }
         let mut scene_result = None;
         if let Some(provider) = &mut self.scene {
             let thumb = runner.thumb.image();
+            let context = if job.diagnostic.wide {
+                Context::default()
+            } else {
+                job.context
+            };
             let mut r = Request {
                 generation: cap.port.generation as i64,
                 op: SCENE,
                 sequence: m.sequence,
                 capture: m.capture,
-                context: job.context,
+                context,
                 source_width: m.width as u32,
                 source_height: m.height as u32,
                 width: thumb.w as u32,
@@ -514,21 +604,11 @@ impl Body {
                 stride: (thumb.w * 4) as u32,
                 region: job.focus.region,
                 pose_capture: m.capture,
-                pose_token: job.context.token,
+                pose_token: context.token,
                 pose_ms: target.elapsed,
                 provider: target.provider,
                 ..Default::default()
             };
-            if self.revision != job.tag.revision {
-                provider.observe(&Observation::new(Request {
-                    op: RESET,
-                    generation: r.generation,
-                    sequence: m.sequence,
-                    capture: m.capture,
-                    ..Default::default()
-                }))?;
-                self.revision = job.tag.revision;
-            }
             r.context.flags |= HAS_POSE;
             if job.focus.has_subject != 0 {
                 r.context.flags |= HAS_SUBJECT;
@@ -562,7 +642,7 @@ impl Body {
             return Ok(());
         }
         let mut pending_hand = false;
-        if !job.movement && self.hands.active() {
+        if !job.movement && !job.diagnostic.wide && self.hands.active() {
             let filtered = &mut self.filtered;
             filtered.clear();
             // Shot requests are already localized to the shooter's crop.
@@ -584,13 +664,13 @@ impl Body {
             } else {
                 &target.people
             };
-            pending_hand = self.hands.offer(image, target, selected);
+            pending_hand = self.hands.offer(image, target, selected, &job.diagnostic);
         }
         if !job.current(cap, d) {
             d.reject();
             return Ok(());
         }
-        if !pending_hand {
+        if !pending_hand && !job.diagnostic.wide {
             d.present(target);
         }
         if !job.shot
@@ -634,6 +714,7 @@ pub(crate) struct Analysis {
     last_used: i64,
     last_shot: i64,
     last_token: i64,
+    sweep: Sweep,
     last_whole: i64,
     last_overlay: i64,
     last_object: i64,
@@ -731,6 +812,7 @@ impl Analysis {
             hz,
             last_used: 0,
             last_token: 0,
+            sweep: Sweep::default(),
             last_shot: 0,
             last_whole: 0,
             last_overlay: 0,
@@ -759,6 +841,8 @@ impl Analysis {
         }
         self.last_used = 0;
         self.last_token = 0;
+        self.sweep.requested = None;
+        self.sweep.last = 0;
         self.last_shot = 0;
         self.last_whole = 0;
         self.last_overlay = 0;
@@ -785,7 +869,7 @@ impl Analysis {
         }
         let p = self.display.prediction.try_lock().ok()?.clone()?;
         if !p.shot
-            || p.diagnostic
+            || p.diagnostic != 0
             || p.token != token
             || p.at <= self.last_used
             || p.at < c.started
@@ -841,8 +925,17 @@ impl Analysis {
         let mut aligned = false;
         let movement = input.movement.id != 0;
         let enabled = self.display.selection.enabled.load(Acquire);
-        let diagnostic =
-            enabled && token > 0 && context.anchor > 0 && cap.port.recordings.diagnostic(cap);
+        let recording = if enabled && token > 0 {
+            cap.port.recordings.diagnostic_ticket(cap, at)
+        } else {
+            0
+        };
+        let requested = r.flags & REQUEST_POSE != 0;
+        let diagnostic = recording != 0 && context.anchor > 0;
+        let wide = recording != 0
+            && self.has_scene
+            && self.display.failed.load(Acquire) & 4 == 0
+            && self.sweep.due(recording, token, requested, at, self.hz);
         let signals = enabled && self.policies.as_ref().is_some_and(|p| p.signals);
         let overlay =
             self.overlay || signals || movement || self.display.demand.load(Acquire) >= now;
@@ -854,8 +947,7 @@ impl Analysis {
         if cap.gpu {
             // A GPU-only frame can precede an enable or demand edge. Request
             // pixels for subsequent captures before considering any CPU jobs.
-            let pose =
-                enabled && (overlay || diagnostic || token > 0 && r.flags & REQUEST_POSE != 0);
+            let pose = enabled && (overlay || diagnostic || wide || token > 0 && requested);
             cap.set_model_demand(movement || pose || detector.is_some(), at, self.hz);
         }
         if movement
@@ -872,7 +964,7 @@ impl Analysis {
                     until: at + ms_ticks(1250., self.hz),
                     movement,
                     shot: false,
-                    diagnostic: false,
+                    diagnostic: Default::default(),
                     owner: input.movement,
                     poses: None,
                     subject: (0, 0),
@@ -912,7 +1004,7 @@ impl Analysis {
                     until: at + ms_ticks(500., self.hz),
                     movement: false,
                     shot: false,
-                    diagnostic: false,
+                    diagnostic: Default::default(),
                 });
             }
         }
@@ -929,9 +1021,8 @@ impl Analysis {
         {
             let decision = r.flags & (FORECAST | INVALIDATE | CONTINUE | WITHDRAW | BACKUP) != 0;
             if token > 0 {
-                // A committed stroke is never reopened by diagnostic poses.
-                // Before the anchor only provider requests may use this lane.
-                let requested = r.flags & REQUEST_POSE != 0;
+                // Only provider-requested body samples can reach prediction.
+                // The scene sweep runs after requests cease on this same press.
                 let mut focus = r.estimate.pose;
                 let prediction = !decision
                     && requested
@@ -944,7 +1035,13 @@ impl Analysis {
                 } else {
                     33.
                 };
-                if diagnostic {
+                if wide {
+                    focus = Focus {
+                        region: Sweep::region(self.last_whole, self.last_focus, at, self.hz),
+                        until: at + ms_ticks(250., self.hz),
+                        ..Default::default()
+                    };
+                } else if diagnostic {
                     if !requested {
                         focus = Focus {
                             region: self.diagnostic_region(tag, token),
@@ -954,10 +1051,11 @@ impl Analysis {
                     focus.until = at + ms_ticks(110., self.hz);
                 }
                 if enabled
-                    && (prediction || diagnostic)
+                    && (prediction || wide || diagnostic && self.sweep.idle())
                     && at >= context.started
                     && now < focus.until
-                    && (self.last_token != token
+                    && (wide
+                        || self.last_token != token
                         || elapsed_ms(at, self.last_shot, self.hz) >= cadence)
                 {
                     aligned = pose.queue.offer(Job {
@@ -971,9 +1069,15 @@ impl Analysis {
                         until: focus.until,
                         movement: false,
                         shot: true,
-                        diagnostic,
+                        diagnostic: self.sweep.reserve(recording, diagnostic, wide),
                     });
-                    if aligned {
+                    if aligned && wide {
+                        self.sweep.last = at;
+                        self.last_overlay = at;
+                        if focus.region == Region::FULL {
+                            self.last_whole = at;
+                        }
+                    } else if aligned {
                         self.last_token = token;
                         self.last_shot = at;
                     }
@@ -1016,7 +1120,7 @@ impl Analysis {
                     until: at + ms_ticks(250., self.hz),
                     movement,
                     shot: false,
-                    diagnostic: false,
+                    diagnostic: Default::default(),
                 });
                 if aligned {
                     self.last_overlay = at;
@@ -1039,7 +1143,7 @@ impl Analysis {
                     until: at + ms_ticks(policy.age, self.hz),
                     movement,
                     shot: false,
-                    diagnostic: false,
+                    diagnostic: Default::default(),
                 })
             {
                 self.last_object = at;
@@ -1113,5 +1217,58 @@ impl Analysis {
         self.court.clear();
         self.court.extend_from_slice(view.polygon);
         Ok(view.reply)
+    }
+}
+
+#[cfg(test)]
+mod sweep_checks {
+    use super::*;
+
+    #[test]
+    fn scene_sweeps_require_a_prior_request_on_the_same_recorded_press_and_idle_worker() {
+        let mut sweep = Sweep::default();
+        assert!(!sweep.due(0, 5, true, 10, 1000));
+        assert!(!sweep.due(9, 5, false, 11, 1000));
+        assert!(!sweep.due(9, 5, true, 12, 1000));
+        let requested = sweep.reserve(9, false, false);
+        assert_eq!(requested.ticket, 0); // actual predictor requests survive recorder stop
+        assert!(!sweep.due(9, 5, false, 13, 1000));
+        let hands = requested.occupied.clone();
+        drop(requested);
+        assert!(!sweep.due(9, 5, false, 14, 1000));
+        drop(hands);
+        assert!(!sweep.due(10, 5, false, 15, 1000));
+        assert!(!sweep.due(9, 6, false, 16, 1000));
+        assert!(sweep.due(9, 5, false, 20, 1000));
+        let scene = sweep.reserve(9, false, true);
+        assert!(scene.wide && scene.ticket == 9);
+        sweep.last = 20;
+        assert!(!sweep.due(9, 5, false, 120, 1000));
+        drop(scene);
+        assert!(!sweep.due(9, 5, false, 119, 1000));
+        assert!(sweep.due(9, 5, false, 120, 1000));
+        assert!(!sweep.due(9, 5, true, 121, 1000));
+    }
+
+    #[test]
+    fn scene_focus_expires_and_periodically_widens() {
+        let region = Region {
+            left: 0.2,
+            top: 0.1,
+            width: 0.4,
+            height: 0.6,
+        };
+        let focus = Some((
+            Focus {
+                region,
+                ..Default::default()
+            },
+            100,
+        ));
+        assert_eq!(Sweep::region(0, focus, 300, 1000), Region::FULL);
+        assert_eq!(Sweep::region(900, focus, 1349, 1000), region);
+        assert_eq!(Sweep::region(900, focus, 1350, 1000), Region::FULL);
+        assert_eq!(Sweep::region(1500, focus, 1600, 1000), Region::FULL);
+        assert_eq!(Sweep::region(1500, None, 1601, 1000), Region::FULL);
     }
 }

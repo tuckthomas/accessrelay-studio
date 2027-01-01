@@ -266,16 +266,22 @@ impl Taps {
     pub fn training(&self) -> bool {
         self.0[1].mode.load(Acquire) == u64::from(TRAINING)
     }
-    pub(crate) fn diagnostic(&self, capture: &Capture) -> bool {
+    pub(crate) fn diagnostic_ticket(&self, capture: &Capture, at: i64) -> u64 {
         let mode = self.0[1].mode.load(Acquire);
-        (mode == u64::from(IMAGES) || mode == u64::from(CLIPS))
-            && self.0[1].get().is_some_and(|s| {
+        if mode != u64::from(IMAGES) && mode != u64::from(CLIPS) {
+            return 0;
+        }
+        self.0[1]
+            .get()
+            .filter(|s| {
                 matches!(s.job.cfg.mode, IMAGES | CLIPS)
+                    && at >= s.job.start
                     && s.job
                         .capture
                         .as_ref()
                         .is_some_and(|c| std::ptr::eq(capture, c.as_ref()))
             })
+            .map_or(0, |s| s.job.cfg.ticket)
     }
     pub fn packet(&self, picture: &Arc<Picture>, serial: u64) {
         for link in &self.0 {
@@ -453,8 +459,8 @@ impl Taps {
             submitted,
             queued,
             pose,
-            scene,
-            objects,
+            scene: scene.filter(|view| view.poses.at >= s.job.start),
+            objects: objects.filter(|view| view.capture >= s.job.start),
         };
         if !s.send(ticket, Item::Frame(Box::new(entry), pixels)) {
             counts.events.fetch_add(1, Relaxed);

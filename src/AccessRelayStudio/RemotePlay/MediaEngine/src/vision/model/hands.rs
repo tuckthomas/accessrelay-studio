@@ -6,6 +6,7 @@ struct Work {
     patch: Arc<HandPatch>,
     pose: Arc<Poses>,
     until: i64,
+    _occupied: Option<Arc<()>>,
 }
 impl Work {
     fn current(&self, cap: &Capture, d: &Display) -> bool {
@@ -18,7 +19,8 @@ impl Work {
             && p.tag.revision == d.revision.load(Acquire)
             && p.tag.meta.epoch == cap.source.load(Acquire)
             && token == d.priority.load(Acquire)
-            && (!p.diagnostic || cap.port.recordings.diagnostic(cap))
+            && (p.diagnostic == 0
+                || cap.port.recordings.diagnostic_ticket(cap, p.at) == p.diagnostic)
             && qpc_now() <= self.until
     }
 }
@@ -94,7 +96,13 @@ impl Lane {
             }
         }
     }
-    pub(super) fn offer(&mut self, image: Image<'_>, pose: &Arc<Poses>, people: &[Person]) -> bool {
+    pub(super) fn offer(
+        &mut self,
+        image: Image<'_>,
+        pose: &Arc<Poses>,
+        people: &[Person],
+        diagnostic: &Diagnostic,
+    ) -> bool {
         let Some(worker) = &self.worker else {
             return false;
         };
@@ -120,6 +128,7 @@ impl Lane {
             patch: slot.clone(),
             pose: pose.clone(),
             until,
+            _occupied: diagnostic.occupied.clone(),
         };
         task.current(&self.cap, &self.display) && worker.queue.offer(task)
     }
@@ -153,6 +162,7 @@ mod checks {
             }),
             patch: Arc::default(),
             until: i64::MAX,
+            _occupied: None,
         };
         assert!(job.current(&cap, &display));
         display.priority.store(6, Release);
@@ -164,9 +174,9 @@ mod checks {
         job.until = 0;
         assert!(!job.current(&cap, &display));
         job.until = i64::MAX;
-        Arc::get_mut(&mut job.pose).unwrap().diagnostic = true;
+        Arc::get_mut(&mut job.pose).unwrap().diagnostic = 4;
         assert!(!job.current(&cap, &display)); // no diagnostic recording
-        Arc::get_mut(&mut job.pose).unwrap().diagnostic = false;
+        Arc::get_mut(&mut job.pose).unwrap().diagnostic = 0;
         cap.port.revoke();
         assert!(!job.current(&cap, &display));
     }
@@ -194,7 +204,7 @@ mod checks {
             tag,
             at: 120,
             shot: true,
-            diagnostic: true,
+            diagnostic: 4,
             token: 4,
             ..Default::default()
         });
