@@ -16,7 +16,7 @@ struct Slot {
     list: ID3D12GraphicsCommandList,
     size: (u32, u32),
     ticket: Arc<()>,
-    source: Option<ID3D12Resource>,
+    source: Option<ExportedD3D12Frame>,
     finished: u64,
 }
 impl Slot {
@@ -61,6 +61,18 @@ impl D3D12Presenter {
         &mut self,
         src: &ExportedD3D12Frame,
     ) -> Result<Option<Publication>, (i32, String)> {
+        self.copy_picture(src).inspect_err(|_| {
+            // An earlier display or copy may already be reading the source.
+            src.invalidate_producer();
+            self.completion.failed.store(true, Ordering::Release);
+        })
+    }
+
+    fn copy_picture(
+        &mut self,
+        src: &ExportedD3D12Frame,
+    ) -> Result<Option<Publication>, (i32, String)> {
+        self.completion.check().map_err(|e| (AR_ERR_GPU, e))?;
         let desc = unsafe { src.resource.GetDesc() };
         if desc.Format != DXGI_FORMAT_NV12
             || desc.DepthOrArraySize != 1
@@ -93,7 +105,7 @@ impl D3D12Presenter {
         if slot.size != size {
             *slot = Slot::new(&self.device, size)?;
         }
-        slot.source = Some(src.resource.clone());
+        slot.source = Some(src.clone());
         let list = &slot.list;
         unsafe {
             slot.allocator.Reset().map_err(gpu_error)?;
@@ -133,18 +145,16 @@ impl D3D12Presenter {
             self.queue
                 .Wait(&src.fence, src.fence_value)
                 .map_err(gpu_error)?;
-            self.queue
-                .ExecuteCommandLists(&[Some(list.cast::<ID3D12CommandList>().map_err(gpu_error)?)]);
-            let finished = self.fence_value + 1;
-            self.queue
-                .Signal(&self.fence, finished)
-                .map_err(gpu_error)?;
-            self.fence_value = finished;
-            slot.finished = finished;
+            let command = list.cast::<ID3D12CommandList>().map_err(gpu_error)?;
+            self.completion
+                .execute(&self.queue, &self.fence, &mut self.fence_value, command)
+                .map_err(|e| (AR_ERR_GPU, e))?;
+            slot.finished = self.fence_value;
         }
         Ok(Some(Publication {
             ticket: slot.ticket.clone(),
             frame: ExportedD3D12Frame {
+                producer: None,
                 resource: slot.texture.clone(),
                 fence: self.fence.clone(),
                 fence_value: slot.finished,

@@ -3,7 +3,7 @@ mod compute;
 pub(crate) mod readback;
 use publication::gpu_error;
 use std::ffi::c_void;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex, atomic::{AtomicBool, Ordering}};
 
 use windows::Win32::{
     Foundation::{CloseHandle, HANDLE, HWND},
@@ -60,10 +60,7 @@ use windows::Win32::{
             IDXGISwapChain3,
         },
     },
-    System::{
-        Performance::{QueryPerformanceCounter, QueryPerformanceFrequency},
-        Threading::{CreateEventW, INFINITE, WaitForSingleObject},
-    },
+    System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency},
 };
 use windows::core::{GUID, IUnknown, Interface, s};
 
@@ -123,8 +120,175 @@ pub fn probe_capabilities() -> (u32, u32) {
     (caps, tier as u32)
 }
 
+// A command list can be in flight even when its following Signal fails. Only
+// advance the published fence after Signal succeeds. A failed queue is never
+// reset, returned to a pool, or trusted to have released its source textures.
+pub(crate) struct QueueFence {
+    event: Option<crate::platform::Handle>,
+    pub(crate) failed: Arc<AtomicBool>,
+    unmarked: bool,
+}
+
+impl QueueFence {
+    pub(crate) fn new() -> Result<Self, String> {
+        let event = crate::platform::Handle::event(false)
+            .ok_or_else(|| "Cannot create GPU completion event".to_owned())?;
+        Ok(Self {
+            event: Some(event),
+            failed: Arc::new(AtomicBool::new(false)),
+            unmarked: false,
+        })
+    }
+
+    pub(crate) fn check(&self) -> Result<(), String> {
+        if self.failed.load(Ordering::Acquire) {
+            return Err("GPU queue is no longer usable".into());
+        }
+        Ok(())
+    }
+
+    pub(crate) fn fail(&self, message: String) -> String {
+        self.failed.store(true, Ordering::Release);
+        message
+    }
+
+    pub(crate) fn wait(&self, fence: &ID3D12Fence, value: u64) -> Result<(), String> {
+        self.check()?;
+        let mut done = unsafe { fence.GetCompletedValue() };
+        if done < value {
+            let event = self.event.as_ref().expect("live queue event");
+            unsafe { fence.SetEventOnCompletion(value, HANDLE(event.0 as *mut c_void)) }
+                .map_err(|e| self.fail(format!("Cannot arm GPU fence: {e}")))?;
+            if !event.wait(250) {
+                return Err(self.fail("GPU fence wait failed or exceeded 250 ms".into()));
+            }
+            done = unsafe { fence.GetCompletedValue() };
+        }
+        if done == u64::MAX || done < value {
+            return Err(self.fail("GPU removed or fence incomplete".into()));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn execute(
+        &mut self,
+        queue: &ID3D12CommandQueue,
+        fence: &ID3D12Fence,
+        value: &mut u64,
+        list: ID3D12CommandList,
+    ) -> Result<(), String> {
+        self.check()?;
+        let next = *value + 1;
+        self.unmarked = true;
+        unsafe {
+            queue.ExecuteCommandLists(&[Some(list)]);
+            queue.Signal(fence, next).map_err(|e| self.fail(format!("GPU signal failed: {e}")))?;
+        }
+        self.unmarked = false;
+        *value = next;
+        Ok(())
+    }
+
+    pub(crate) fn retire(
+        &mut self,
+        queue: &ID3D12CommandQueue,
+        fence: &ID3D12Fence,
+        value: u64,
+        retain: impl FnOnce() -> Box<dyn Send>,
+    ) {
+        if !self.unmarked && self.wait(fence, value).is_ok() {
+            return;
+        }
+        let target = value + u64::from(self.unmarked);
+        if unsafe { fence.GetCompletedValue() } >= target {
+            // Includes UINT64_MAX on device removal. No queue work can resume.
+            return;
+        }
+        let pending = Pending {
+            queue: queue.clone(),
+            fence: fence.clone(),
+            target,
+            retry_signal: self.unmarked,
+            _event: self.event.take().expect("live queue event"),
+            _resources: retain(),
+        };
+        let mut state = RETIRED.lock().unwrap_or_else(|e| e.into_inner());
+        state.jobs.push(pending);
+        state.start();
+    }
+}
+
+struct Pending {
+    queue: ID3D12CommandQueue,
+    fence: ID3D12Fence,
+    target: u64,
+    retry_signal: bool,
+    _event: crate::platform::Handle,
+    _resources: Box<dyn Send>,
+}
+
+impl Pending {
+    fn busy(&mut self) -> bool {
+        if unsafe { self.fence.GetCompletedValue() } >= self.target {
+            return false;
+        }
+        if self.retry_signal && unsafe { self.queue.Signal(&self.fence, self.target) }.is_ok() {
+            self.retry_signal = false;
+        }
+        true
+    }
+}
+
+// A stalled driver must not turn reconnect into an unbounded queue of live
+// command allocators. Retain unfinished work until the fence or device retires.
+// One short-lived worker releases it even when no new playback is requested.
+struct Retirement {
+    jobs: Vec<Pending>,
+    running: bool,
+}
+static RETIRED: Mutex<Retirement> = Mutex::new(Retirement { jobs: Vec::new(), running: false });
+
+impl Retirement {
+    fn start(&mut self) {
+        if self.running || self.jobs.is_empty() {
+            return;
+        }
+        let worker = std::thread::Builder::new().name("ar-gpu-retire".into()).spawn(|| {
+            let mut work = Vec::new();
+            loop {
+                {
+                    let mut state = RETIRED.lock().unwrap_or_else(|e| e.into_inner());
+                    work.append(&mut state.jobs);
+                    if work.is_empty() {
+                        state.running = false;
+                        return;
+                    }
+                }
+                // Poll and release COM references outside the lock used by teardown.
+                work.retain_mut(Pending::busy);
+                if !work.is_empty() {
+                    std::thread::sleep(std::time::Duration::from_millis(100));
+                }
+            }
+        });
+        // If the thread could not start, the jobs remain owned. Retry on open.
+        self.running = worker.is_ok();
+    }
+}
+
+pub(crate) fn check_retirement() -> Result<(), String> {
+    let mut state = RETIRED.lock().unwrap_or_else(|e| e.into_inner());
+    state.start();
+    if state.running || !state.jobs.is_empty() {
+        Err("Previous GPU work is still pending".into())
+    } else {
+        Ok(())
+    }
+}
+
 #[derive(Clone)]
 pub struct ExportedD3D12Frame {
+    pub(crate) producer: Option<Arc<AtomicBool>>,
     pub resource: ID3D12Resource,
     pub fence: ID3D12Fence,
     pub fence_value: u64,
@@ -132,6 +296,14 @@ pub struct ExportedD3D12Frame {
     pub height: u32,
     pub pts_ns: i64,
     pub decoded_qpc: i64,
+}
+
+impl ExportedD3D12Frame {
+    fn invalidate_producer(&self) {
+        if let Some(failed) = &self.producer {
+            failed.store(true, Ordering::Release);
+        }
+    }
 }
 
 unsafe impl Send for ExportedD3D12Frame {}
@@ -227,12 +399,12 @@ pub struct D3D12Presenter {
     frame_idx: usize,
     cmd_list: ID3D12GraphicsCommandList,
     fence: ID3D12Fence,
-    fence_event: HANDLE,
+    completion: QueueFence,
     fence_value: u64,
     swapchain: Option<IDXGISwapChain3>,
     low_latency: bool,
     publication: publication::Pool,
-    in_flight: [Option<ID3D12Resource>; 2],
+    in_flight: [Option<ExportedD3D12Frame>; 2],
     shared_bridge: Option<SharedBridge>,
     cpu_upload: Option<CpuUploadState>,
     present_pipe: Option<PresentPipeline>,
@@ -246,12 +418,34 @@ static HEADLESS_HW_PRESENTER: Mutex<Option<D3D12Presenter>> = Mutex::new(None);
 unsafe impl Send for D3D12Presenter {}
 unsafe impl Sync for D3D12Presenter {}
 
+// Own the same free-threaded D3D objects as the presenter until retirement.
+// Only the retirement worker drops them. It never drives the immediate context.
+struct PresentWork {
+    _allocators: [ID3D12CommandAllocator; 2],
+    _list: ID3D12GraphicsCommandList,
+    _swapchain: Option<IDXGISwapChain3>,
+    _publication: publication::Pool,
+    _sources: [Option<ExportedD3D12Frame>; 2],
+    _bridge: Option<SharedBridge>,
+    _upload: Option<CpuUploadState>,
+    _pipeline: Option<PresentPipeline>,
+}
+unsafe impl Send for PresentWork {}
+
 impl Drop for D3D12Presenter {
     fn drop(&mut self) {
-        self.wait_for_fence(self.fence_value);
-        if !self.fence_event.is_invalid() {
-            unsafe { let _ = CloseHandle(self.fence_event); }
-        }
+        self.completion.retire(&self.queue, &self.fence, self.fence_value, || {
+            Box::new(PresentWork {
+                _allocators: self.allocators.clone(),
+                _list: self.cmd_list.clone(),
+                _swapchain: self.swapchain.take(),
+                _publication: std::mem::take(&mut self.publication),
+                _sources: std::mem::take(&mut self.in_flight),
+                _bridge: self.shared_bridge.take(),
+                _upload: self.cpu_upload.take(),
+                _pipeline: self.present_pipe.take(),
+            })
+        });
     }
 }
 
@@ -259,6 +453,7 @@ impl D3D12Presenter {
     /// Reuses a headless hardware `D3D12Presenter` across sessions/decoders to avoid
     /// paying ~75 ms of `CreateCommandQueue` driver overhead and WDDM queue handle retention.
     pub fn acquire_headless(width: u32, height: u32, low_latency: bool) -> Result<Self, (i32, String)> {
+        check_retirement().map_err(|e| (AR_ERR_GPU, e))?;
         let pooled = HEADLESS_HW_PRESENTER.lock().ok().and_then(|mut g| g.take());
         if let Some(mut p) = pooled && unsafe { p.device.GetDeviceRemovedReason() }.is_ok() {
             p.low_latency = low_latency;
@@ -273,7 +468,7 @@ impl D3D12Presenter {
         if self.warp || self.swapchain.is_some() || unsafe { self.device.GetDeviceRemovedReason() }.is_err() {
             return;
         }
-        self.wait_for_fence(self.fence_value);
+        if self.wait_for_fence(self.fence_value).is_err() { return; }
         if let Ok(mut pool) = HEADLESS_HW_PRESENTER.lock()
             && pool.is_none()
         {
@@ -308,6 +503,7 @@ impl D3D12Presenter {
         low_latency: bool,
         warp: bool,
     ) -> Result<Self, (i32, String)> {
+        check_retirement().map_err(|e| (AR_ERR_GPU, e))?;
         let w = width.max(2);
         let h = height.max(2);
         unsafe {
@@ -388,9 +584,8 @@ impl D3D12Presenter {
                 None
             };
 
-            // Do not allocate a raw handle until both fallible swap-chain paths have finished.
-            let fence_event = CreateEventW(None, false, false, None)
-                .map_err(|e| (AR_ERR_GPU, format!("CreateEventW failed: {e}")))?;
+            // Create the owned auto-reset event only after swap-chain setup.
+            let completion = QueueFence::new().map_err(|e| (AR_ERR_GPU, e))?;
             Ok(Self {
                 device,
                 queue,
@@ -399,7 +594,7 @@ impl D3D12Presenter {
                 frame_idx: 0,
                 cmd_list,
                 fence,
-                fence_event,
+                completion,
                 fence_value: 0,
                 swapchain,
                 low_latency,
@@ -430,25 +625,15 @@ impl D3D12Presenter {
             return Ok(());
         }
         if self.shared_bridge.as_ref().is_none_or(|b| b.width != width || b.height != height || b.source.as_raw() != d3d11_dev.as_raw()) {
-            self.wait_for_fence(self.fence_value);
+            self.wait_for_fence(self.fence_value)?;
             let bridge = self.create_shared_bridge(d3d11_dev, d3d11_ctx, width, height)?;
             self.shared_bridge = Some(bridge);
         }
         Ok(())
     }
 
-    fn wait_for_fence(&self, value: u64) {
-        if value == 0 {
-            return;
-        }
-        unsafe {
-            if self.fence.GetCompletedValue() >= value {
-                return;
-            }
-            if self.fence.SetEventOnCompletion(value, self.fence_event).is_ok() {
-                let _ = WaitForSingleObject(self.fence_event, INFINITE);
-            }
-        }
+    fn wait_for_fence(&self, value: u64) -> Result<(), (i32, String)> {
+        self.completion.wait(&self.fence, value).map_err(|e| (AR_ERR_GPU, e))
     }
 
     /// Zero-copy GPU bridge from D3D11 DXVA NV12 texture array slice to a shared
@@ -466,13 +651,13 @@ impl D3D12Presenter {
         decoded_qpc: i64,
     ) -> Result<ExportedD3D12Frame, (i32, String)> {
         if self.shared_bridge.as_ref().is_none_or(|b| b.width != width || b.height != height || b.source.as_raw() != d3d11_dev.as_raw()) {
-            self.wait_for_fence(self.fence_value);
+            self.wait_for_fence(self.fence_value)?;
             let bridge = self.create_shared_bridge(d3d11_dev, d3d11_ctx, width, height)?;
             self.shared_bridge = Some(bridge);
         }
         let bridge = self.shared_bridge.as_ref().unwrap();
         let slot_idx = bridge.next_slot % bridge.slots.len();
-        self.wait_for_fence(bridge.slots[slot_idx].finished);
+        self.wait_for_fence(bridge.slots[slot_idx].finished)?;
         let bridge = self.shared_bridge.as_mut().unwrap();
         bridge.next_slot = bridge.next_slot.wrapping_add(1);
         let slot = &bridge.slots[slot_idx];
@@ -496,15 +681,16 @@ impl D3D12Presenter {
                 subresource,
                 Some(&bx),
             );
-            bridge.fence_value += 1;
             bridge
                 .d3d11_ctx4
-                .Signal(&bridge.d3d11_fence, bridge.fence_value)
-                .map_err(|e| (AR_ERR_GPU, format!("D3D11 fence Signal failed: {e}")))?;
+                .Signal(&bridge.d3d11_fence, bridge.fence_value + 1)
+                .map_err(|e| (AR_ERR_GPU, self.completion.fail(format!("D3D11 fence Signal failed: {e}"))))?;
+            bridge.fence_value += 1;
             d3d11_ctx.Flush();
         }
 
         Ok(ExportedD3D12Frame {
+            producer: None,
             resource: slot.d3d12_res.clone(),
             fence: bridge.d3d12_fence.clone(),
             fence_value: bridge.fence_value,
@@ -601,7 +787,7 @@ impl D3D12Presenter {
         pts_ns: i64,
         decoded_qpc: i64,
     ) -> Result<ExportedD3D12Frame, (i32, String)> {
-        self.wait_for_fence(self.fence_value);
+        self.wait_for_fence(self.fence_value)?;
         if self.cpu_upload.as_ref().is_none_or(|u| u.width != width || u.height != height) {
             let y_pitch = (width + 255) & !255;
             let y_bytes = u64::from(y_pitch) * u64::from(height);
@@ -634,7 +820,7 @@ impl D3D12Presenter {
         }
         let slot = self.frame_idx & 1;
         self.frame_idx = self.frame_idx.wrapping_add(1);
-        self.wait_for_fence(self.allocator_fences[slot]);
+        self.wait_for_fence(self.allocator_fences[slot])?;
         let up = self.cpu_upload.as_mut().unwrap();
         let w = width as usize;
         let h = height as usize;
@@ -723,15 +909,13 @@ impl D3D12Presenter {
             up.state = D3D12_RESOURCE_STATE_COMMON;
             self.cmd_list.Close().map_err(|e| (AR_ERR_GPU, format!("Close failed: {e}")))?;
 
-            let list: ID3D12CommandList = self.cmd_list.cast().unwrap();
-            self.queue.ExecuteCommandLists(&[Some(list)]);
-            self.queue
-                .Signal(&self.fence, self.fence_value + 1)
-                .map_err(|e| (AR_ERR_GPU, format!("Signal failed: {e}")))?;
-            self.fence_value += 1;
+            let list = self.cmd_list.cast().map_err(gpu_error)?;
+            self.completion.execute(&self.queue, &self.fence, &mut self.fence_value, list)
+                .map_err(|e| (AR_ERR_GPU, e))?;
             self.allocator_fences[slot] = self.fence_value;
 
             Ok(ExportedD3D12Frame {
+                producer: None,
                 resource: up.nv12_res.clone(),
                 fence: self.fence.clone(),
                 fence_value: self.fence_value,
@@ -746,6 +930,15 @@ impl D3D12Presenter {
     /// Presents an exported D3D12 NV12 frame onto the composition swap chain via
     /// a BT.709 NV12→BGRA compute pass (GPU-synchronized with `frame.fence`).
     pub fn present_nv12(&mut self, frame: &ExportedD3D12Frame) -> Result<(), (i32, String)> {
+        self.present_inner(frame).inspect_err(|_| {
+            // finish_picture cannot order decoder reuse on the error path.
+            frame.invalidate_producer();
+            self.completion.failed.store(true, Ordering::Release);
+        })
+    }
+
+    fn present_inner(&mut self, frame: &ExportedD3D12Frame) -> Result<(), (i32, String)> {
+        self.completion.check().map_err(|e| (AR_ERR_GPU, e))?;
         if self.swapchain.is_none() {
             return Ok(());
         }
@@ -764,10 +957,10 @@ impl D3D12Presenter {
         let slot = self.frame_idx & 1;
         self.frame_idx = self.frame_idx.wrapping_add(1);
         // Double-buffered command allocator: wait only on the slot from 2 presents ago.
-        self.wait_for_fence(self.allocator_fences[slot]);
+        self.wait_for_fence(self.allocator_fences[slot])?;
         unsafe {
             let inc = self.device.GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
-            self.in_flight[slot] = Some(frame.resource.clone());
+            self.in_flight[slot] = Some(frame.clone());
             let mut cpu = pipe.heap.GetCPUDescriptorHandleForHeapStart();
             let mut gpu = pipe.heap.GetGPUDescriptorHandleForHeapStart();
             cpu.ptr += 3 * slot * inc as usize;
@@ -825,10 +1018,9 @@ impl D3D12Presenter {
             self.cmd_list.Close().map_err(|e| (AR_ERR_GPU, format!("Close failed: {e}")))?;
 
             self.queue.Wait(&frame.fence, frame.fence_value).map_err(gpu_error)?;
-            let list: ID3D12CommandList = self.cmd_list.cast().unwrap();
-            self.queue.ExecuteCommandLists(&[Some(list)]);
-            self.queue.Signal(&self.fence, self.fence_value + 1).map_err(gpu_error)?;
-            self.fence_value += 1;
+            let list = self.cmd_list.cast().map_err(gpu_error)?;
+            self.completion.execute(&self.queue, &self.fence, &mut self.fence_value, list)
+                .map_err(|e| (AR_ERR_GPU, e))?;
             self.allocator_fences[slot] = self.fence_value;
             sc.Present(if self.low_latency { 0 } else { 1 }, Default::default()).ok().map_err(gpu_error)?;
         }
@@ -899,7 +1091,7 @@ void main(uint3 id : SV_DispatchThreadID) {
             return Ok(());
         }
         if let Some(sc) = &self.swapchain {
-            self.wait_for_fence(self.fence_value);
+            self.wait_for_fence(self.fence_value)?;
             let flags = if self.low_latency {
                 DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT
             } else {

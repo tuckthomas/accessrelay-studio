@@ -11,7 +11,6 @@ use std::{
 };
 
 use windows::Win32::{
-    Foundation::{CloseHandle, HANDLE},
     Graphics::{
         Direct3D12::{
             D3D12_COMMAND_LIST_TYPE, D3D12_COMMAND_LIST_TYPE_VIDEO_DECODE,
@@ -30,7 +29,6 @@ use windows::Win32::{
         },
         Dxgi::Common::{DXGI_FORMAT, DXGI_FORMAT_NV12, DXGI_RATIONAL, DXGI_SAMPLE_DESC},
     },
-    System::Threading::{CreateEventW, INFINITE, WaitForSingleObject},
 };
 use windows::core::{GUID, HRESULT, IUnknown, Interface};
 
@@ -419,7 +417,7 @@ pub struct D3D12VideoDecoder {
     cmd_list: IUnknown,
     cmd_list_exec: ID3D12CommandList,
     fence: ID3D12Fence,
-    fence_event: HANDLE,
+    completion: d3d12::QueueFence,
     fence_value: u64,
     ring: Vec<RingSlot>,
     ring_idx: usize,
@@ -446,9 +444,10 @@ static VIDEO_DECODER_POOL: Mutex<Option<D3D12VideoDecoder>> = Mutex::new(None);
 
 impl D3D12VideoDecoder {
     pub(crate) fn after_present(&self, fence: &ID3D12Fence, value: u64) -> Result<(), (i32, String)> {
+        self.completion.check().map_err(|e| (crate::abi::AR_ERR_GPU, e))?;
         if value != 0 {
             unsafe { self.queue.Wait(fence, value) }
-                .map_err(|e| (crate::abi::AR_ERR_GPU, format!("Decoder queue wait failed: {e}")))?;
+                .map_err(|e| (crate::abi::AR_ERR_GPU, self.completion.fail(format!("Decoder queue wait failed: {e}"))))?;
         }
         Ok(())
     }
@@ -456,6 +455,7 @@ impl D3D12VideoDecoder {
     /// Reuses a pooled `ID3D12VideoDecoder` + heap + DPB textures across sessions to avoid
     /// paying the ~140-160 ms NVDEC heap allocation on every reconnect or benchmark pass.
     pub fn acquire(hint_width: u32, hint_height: u32) -> Result<Self, String> {
+        d3d12::check_retirement()?;
         let pooled = VIDEO_DECODER_POOL.lock().ok().and_then(|mut g| g.take());
         if let Some(mut vdec) = pooled && unsafe { vdec.device.GetDeviceRemovedReason() }.is_ok() {
             if hint_width > 0 && hint_height > 0 {
@@ -472,7 +472,7 @@ impl D3D12VideoDecoder {
 
     pub fn recycle(mut self) {
         if unsafe { self.device.GetDeviceRemovedReason() }.is_err() { return; }
-        self.wait_for_fence(self.fence_value);
+        if self.wait_for_fence(self.fence_value).is_err() { return; }
         self.reset_dpb();
         self.sps_map.clear();
         self.pps_map.clear();
@@ -488,6 +488,7 @@ impl D3D12VideoDecoder {
     }
 
     pub fn new(hint_width: u32, hint_height: u32) -> Result<Self, String> {
+        d3d12::check_retirement()?;
         let device = d3d12::shared_hw_d3d12_device().map_err(|(_, m)| m)?;
         unsafe {
             let mut vdev_ptr: *mut c_void = std::ptr::null_mut();
@@ -583,8 +584,7 @@ impl D3D12VideoDecoder {
             let fence: ID3D12Fence = device
                 .CreateFence(0, D3D12_FENCE_FLAG_NONE)
                 .map_err(|e| format!("CreateFence(VIDEO_DECODE) failed: {e}"))?;
-            let fence_event = CreateEventW(None, false, false, None)
-                .map_err(|e| format!("CreateEventW(VIDEO_DECODE) failed: {e}"))?;
+            let completion = d3d12::QueueFence::new()?;
 
             let mut this = Self {
                 device,
@@ -594,7 +594,7 @@ impl D3D12VideoDecoder {
                 cmd_list,
                 cmd_list_exec,
                 fence,
-                fence_event,
+                completion,
                 fence_value: 0,
                 ring,
                 ring_idx: 0,
@@ -622,18 +622,8 @@ impl D3D12VideoDecoder {
         }
     }
 
-    fn wait_for_fence(&self, value: u64) {
-        if value == 0 {
-            return;
-        }
-        unsafe {
-            if self.fence.GetCompletedValue() >= value {
-                return;
-            }
-            if self.fence.SetEventOnCompletion(value, self.fence_event).is_ok() {
-                let _ = WaitForSingleObject(self.fence_event, INFINITE);
-            }
-        }
+    fn wait_for_fence(&self, value: u64) -> Result<(), D3D12DecodeError> {
+        self.completion.wait(&self.fence, value).map_err(D3D12DecodeError::Fatal)
     }
 
     fn ensure_heap(&mut self, width: u32, height: u32, max_refs: u32) -> Result<(), D3D12DecodeError> {
@@ -689,7 +679,7 @@ impl D3D12VideoDecoder {
             return Ok(());
         }
 
-        self.wait_for_fence(self.fence_value);
+        self.wait_for_fence(self.fence_value)?;
         let pool_size = (refs + 4).clamp(6, 20) as usize;
         let heap_desc = D3D12VideoDecoderHeapDesc {
             node_mask: 0,
@@ -742,6 +732,7 @@ impl D3D12VideoDecoder {
         discontinuity: bool,
         qpc_ticks: i64,
     ) -> Result<Option<ExportedD3D12Frame>, D3D12DecodeError> {
+        self.completion.check().map_err(D3D12DecodeError::Fatal)?;
         if annex_b.is_empty() {
             return Ok(None);
         }
@@ -958,7 +949,7 @@ impl D3D12VideoDecoder {
         let r_idx = self.ring_idx % self.ring.len();
         self.ring_idx = self.ring_idx.wrapping_add(1);
         let wait_val = self.ring[r_idx].fence_value;
-        self.wait_for_fence(wait_val);
+        self.wait_for_fence(wait_val)?;
 
         if self.ring[r_idx].bitstream_cap < bitstream_bytes.len() {
             let new_cap = bitstream_bytes.len().next_power_of_two().max(INITIAL_BITSTREAM_CAP);
@@ -1065,11 +1056,9 @@ impl D3D12VideoDecoder {
             if hr.is_err() {
                 return Err(D3D12DecodeError::Fatal(format!("video cmd_list Close failed: {hr:?}")));
             }
-            self.queue.ExecuteCommandLists(&[Some(self.cmd_list_exec.clone())]);
-            self.fence_value += 1;
-            self.queue
-                .Signal(&self.fence, self.fence_value)
-                .map_err(|e| D3D12DecodeError::Fatal(format!("video Signal failed: {e}")))?;
+            self.completion.execute(
+                &self.queue, &self.fence, &mut self.fence_value, self.cmd_list_exec.clone(),
+            ).map_err(D3D12DecodeError::Fatal)?;
             slot.fence_value = self.fence_value;
         }
 
@@ -1078,6 +1067,7 @@ impl D3D12VideoDecoder {
         self.decoded_frames += 1;
 
         Ok(Some(ExportedD3D12Frame {
+            producer: Some(self.completion.failed.clone()),
             resource: out_tex,
             fence: self.fence.clone(),
             fence_value: self.fence_value,
@@ -1275,12 +1265,26 @@ impl D3D12VideoDecoder {
     }
 }
 
+// Only retain free-threaded D3D12 objects. The worker releases them after
+// retirement and never calls the decoder or resets an allocator.
+struct DecodeWork {
+    _decoder: IUnknown,
+    _list: ID3D12CommandList,
+    _ring: Vec<RingSlot>,
+    _heap: Option<VideoHeapState>,
+}
+unsafe impl Send for DecodeWork {}
+
 impl Drop for D3D12VideoDecoder {
     fn drop(&mut self) {
-        self.wait_for_fence(self.fence_value);
-        if !self.fence_event.is_invalid() {
-            unsafe { let _ = CloseHandle(self.fence_event); }
-        }
+        self.completion.retire(&self.queue, &self.fence, self.fence_value, || {
+            Box::new(DecodeWork {
+                _decoder: self.decoder.clone(),
+                _list: self.cmd_list_exec.clone(),
+                _ring: std::mem::take(&mut self.ring),
+                _heap: self.heap_state.take(),
+            })
+        });
     }
 }
 
