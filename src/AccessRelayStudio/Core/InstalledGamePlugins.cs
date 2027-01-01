@@ -466,7 +466,7 @@ internal sealed class InstalledGamePlugins(
         var pack = item.Pack;
         string path = $"runtime/{pack.Manifest.Id}-motion.dll";
         var asset = pack.Manifest.Assets.SingleOrDefault(a => a.Kind == GamePackAssetKind.Runtime &&
-            a.Path == path && !a.Shared && a.Bytes is > 0 and <= 134217728)
+            a.Path == path && !a.Shared && a.Bytes is > 0 and <= GamePackManifest.MaximumRuntimeBytes)
             ?? throw new InvalidDataException($"Install the matching Experimental version of {plugin.Name}.");
         return NativeVisionRuntime.CheckedImage(pack, asset);
     }

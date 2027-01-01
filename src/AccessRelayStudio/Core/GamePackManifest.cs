@@ -55,6 +55,7 @@ public sealed record GamePackReference(string Id, string Version, string Manifes
 public sealed record GamePackManifest
 {
     internal const int MaximumRuntimeContract = 40;
+    internal const long MaximumRuntimeBytes = 16L * 1024 * 1024;
     // The first contract with packages that supply audio and belong to no game.
     private const int AudioSourceContract = 21;
     // The first contract with non-game plugins that contribute a sidebar workspace page.
@@ -132,7 +133,7 @@ public sealed record GamePackManifest
                 GamePackAssetKind.Model => ("models/", ".onnx", 128L * 1024 * 1024),
                 GamePackAssetKind.VisionManifest => ("models/", ".json", 256L * 1024),
                 GamePackAssetKind.Theme when SchemaVersion == 1 => ("theme/", ".json", 32L * 1024),
-                GamePackAssetKind.Runtime when SchemaVersion == 2 => ("runtime/", ".dll", 16L * 1024 * 1024),
+                GamePackAssetKind.Runtime when SchemaVersion == 2 => ("runtime/", ".dll", MaximumRuntimeBytes),
                 GamePackAssetKind.Ui when SchemaVersion == 2 => ("ui/", ".js", 1024L * 1024),
                 GamePackAssetKind.Workflow when SchemaVersion == 2 => ("training/", ".py", 1024L * 1024),
                 GamePackAssetKind.CaptureModel when SchemaVersion == 2 => ("capture-models/", ".onnx", 128L * 1024 * 1024),
