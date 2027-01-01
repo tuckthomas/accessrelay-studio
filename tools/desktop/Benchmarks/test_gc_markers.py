@@ -11,7 +11,7 @@ from unittest import mock
 
 import gc_markers
 from gc_markers import normalize
-from stream_ab import correlate_trace
+from stream_ab import correlate_trace, include_controller
 
 CREATED = 134432895123456789
 NAMES = ("pause_start", "GCRestartEEBegin", "GCRestartEEEnd")
@@ -34,6 +34,18 @@ def document(markers=(), **changes):
 
 def evidence(markers=(), **changes):
     trace = normalize(document(markers, **changes))["trace"]
+    return trace["pauses"], trace["gaps"]
+
+
+def short(text, **changes):
+    """Coverage is 0 to 100. Write markers as S 5 B 7 E 9."""
+    words = text.split()
+    markers = [[NAMES["SBE".index(letter)], int(tick)] for letter, tick in zip(words[::2], words[1::2])]
+    return document(markers, **{**dict(process_start=0, start=0, end=100, intervals=[]), **changes})
+
+
+def late(text, **changes):
+    trace = normalize(short(text, **changes), exclude_late_restarts=True)["trace"]
     return trace["pauses"], trace["gaps"]
 
 
@@ -228,6 +240,7 @@ class Tests(unittest.TestCase):
                         markers.append([name, tick])
             source = dict(pid=1, process_start=0, frequency=1000, start=10, end=50, lost_events=lost, gaps=gaps,
                           markers=markers, intervals=[stage(t, t + 1) for t in range(10, 50)])
+            self.assertEqual(normalize(source, exclude_late_restarts=True), normalize(source))
             low = {t for begin, restart, _ in suspensions for t in range(begin, restart)}
             high = {t for begin, _, end in suspensions for t in range(begin, end)}
             for row in correlate_trace(normalize(source))["intervals"]:
@@ -241,6 +254,176 @@ class Tests(unittest.TestCase):
                     self.assertIn(row["start"], high, (source, row))
         self.assertGreater(overlapping, 1000)
         self.assertGreater(observed - overlapping, 1000)
+
+    def test_controller_settings_are_copied_when_present(self):
+        for changes in (dict(controller_engine="managed"), dict(controller_engine="rust"),
+                        dict(controller_window=[0, 1]), dict(controller_window=[1026, 2 ** 63]),
+                        dict(controller_engine="rust", controller_window=[1026, 1075])):
+            # The last case loses the whole trace. The settings still apply to the intervals.
+            for loss in (dict(), dict(lost_events=2)):
+                with self.subTest(changes=changes, loss=loss):
+                    source = document(pause(1020, 1025, 1029), unrelated="private", **changes, **loss)
+                    before = copy.deepcopy(source)
+                    result = normalize(source)
+                    self.assertEqual({k: v for k, v in result.items() if k.startswith("controller")}, changes)
+                    self.assertFalse(any(key.startswith("controller") for key in result["trace"]))
+                    self.assertNotIn("unrelated", result)
+                    result.get("controller_window", []).clear()
+                    self.assertEqual(source, before)
+        self.assertFalse(any(key.startswith("controller") for key in normalize(document())))
+
+    def test_invalid_controller_settings_are_rejected(self):
+        for key, values in dict(
+                controller_engine=(None, "", "Rust", "unspecified", True, 1, ["rust"], {}),
+                controller_window=(None, True, 5, "ab", {}, [], [1], [1, 2, 3], (1, 2), [-1, 5], [5, 5], [6, 5],
+                                   [True, 5], [0, True], [1.0, 5], [1, None], ["1", 5])).items():
+            for value in values:
+                for loss in (dict(), dict(lost_events=2)):
+                    with self.subTest(key=key, value=value, loss=loss), self.assertRaisesRegex(ValueError, key):
+                        normalize({**document(**loss), key: value})
+
+    def test_controller_settings_reach_the_report(self):
+        step = dict(Sequence=1, Epoch=1, Sample=1020, Started=1022, Before=1025, Completed=1026, Flags=6)
+        events = [dict(stage="controller.steps", details=dict(
+            pid=42, process_start_filetime=CREATED, frequency=1000, session=1, generation=1, lost=0, engine="rust",
+            steps=[step, dict(step, Sequence=2, Sample=1040, Started=1041, Before=1042, Completed=1043)]))]
+        source = document(pause(1021, 1022, 1025), intervals=[], controller_engine="rust",
+                          controller_window=[1000, 1030])
+        merged, _ = include_controller(normalize(source), events)
+        row, = correlate_trace(merged)["intervals"]
+        self.assertEqual((row["sequence"], row["gc_overlap_low_ms"], row["gc_overlap_high_ms"]), (1, 1, 4))
+        with self.assertRaisesRegex(ValueError, "engine"):
+            include_controller(normalize({**source, "controller_engine": "managed"}), events)
+
+    def test_late_restart_is_excluded_only_on_request(self):
+        source = short("S 5 B 7 E 9  S 20 B 24 S 25 E 26 B 30 E 32  S 50 B 51 E 55", intervals=[
+            stage(*ends) for ends in ((4, 10), (10, 20), (19, 21), (22, 23), (24, 31), (31, 33), (32, 50), (50, 55))])
+        before = copy.deepcopy(source)
+        with self.assertRaisesRegex(ValueError, r"markers\[5\].*cannot follow GCRestartEEBegin"):
+            normalize(source)
+        with self.assertRaises(TypeError):
+            normalize(source, True)
+        result = normalize(source, exclude_late_restarts=True)
+        self.assertEqual(source, before)
+        self.assertEqual((result["trace"]["pauses"], result["trace"]["gaps"]), ([[5, 7, 9], [50, 51, 55]], [[20, 32]]))
+        rows = correlate_trace(result)["intervals"]
+        self.assertEqual([r["gc_coverage"] for r in rows], ["observed"] * 2 + ["trace_gap"] * 4 + ["observed"] * 2)
+        self.assertEqual([(r["gc_overlap_low_ms"], r["gc_overlap_high_ms"]) for r in rows],
+                         [(2, 4), (0, 0)] + [(None, None)] * 4 + [(0, 0), (1, 5)])
+
+    def test_both_late_restart_layouts(self):
+        for layout in ("S 20 B 24 S 25 E 26 B 30 E 32", "S 20 B 24 S 25 B 26 E 30 E 32"):
+            for before, after in (("", ""), ("S 5 B 7 E 9", ""), ("", "S 50 B 51 E 55"),
+                                  ("S 5 B 7 E 20", "S 32 B 33 E 34")):
+                with self.subTest(layout=layout, before=before, after=after):
+                    pauses = [[int(tick) for tick in side.split()[1::2]] for side in (before, after) if side]
+                    self.assertEqual(late(f"{before} {layout} {after}"), (pauses, [[20, 32]]))
+        # Two separate clusters, the second touching the first and ending on the last tick.
+        self.assertEqual(late("S 0 B 4 S 5 E 6 B 7 E 8  S 9 B 9 E 9  S 60 B 61 S 62 B 63 E 64 E 70"
+                              "  S 70 B 80 S 80 E 90 B 90 E 100"), ([[9, 9, 9]], [[0, 8], [60, 100]]))
+
+    def test_other_disorder_is_still_rejected(self):
+        layouts = ("S 20 B 24 S 25 E 26 B 30 E 32", "S 20 B 24 S 25 B 26 E 30 E 32")
+        cases = ["S 20 S 21 B 22 E 23 B 24 E 25", "S 20 S 21 B 22 B 23 E 24 E 25", "S 20 E 21", "S 20 B 21 B 22 E 23",
+                 # Missing markers.
+                 "S 20 B 24 S 25 E 26 B 30", "S 20 B 24 S 25 B 26 E 30", "S 20 B 24 S 25 E 26 E 32",
+                 "S 20 B 24 S 25 E 26", "S 20 B 24 S 25", "B 24 S 25 E 26 B 30 E 32", "S 20 B 24 E 26 B 30 E 32",
+                 # Three suspensions at once.
+                 "S 20 B 21 S 22 E 23 B 24 S 25 E 26 B 27 E 28", "S 20 B 21 S 22 B 23 S 24 E 25 E 26 B 27 E 28",
+                 "S 20 B 21 S 22 B 23 E 24 S 25 E 26 B 27 E 28", "S 20 B 21 S 22 B 23 S 24 B 25 E 26 E 27 E 28",
+                 "S 10 B 11 S 20 B 24 S 25 E 26 B 30 E 32 E 40",
+                 # No duration, and out of chronological order.
+                 "S 20 B 20 S 20 E 20 B 20 E 20", "S 20 B 20 S 20 B 20 E 20 E 20", "S 20 B 24 S 25 E 24 B 30 E 32"]
+        for layout in layouts:
+            cases += [f"{layout} E 40", f"{layout} B 40", f"S 10 {layout}", f"B 10 {layout}", f"S 10 B 12 {layout}"]
+        for text in cases:
+            with self.subTest(text=text), self.assertRaisesRegex(ValueError, r"markers\[\d\]"):
+                late(text)
+            with self.subTest(text=text, default=True), self.assertRaises(ValueError):
+                normalize(short(text))
+
+    def test_partial_suspension_beside_a_late_restart_is_rejected(self):
+        for layout in ("S 20 B 24 S 25 E 26 B 30 E 32", "S 20 B 24 S 25 B 26 E 30 E 32"):
+            for before, after, gap in (("E 9", "", [0, 10]), ("B 7 E 9", "", [0, 10]), ("E 3 S 5 B 7 E 9", "", [0, 4]),
+                                       ("", "S 50", [50, 100]), ("", "S 50 B 55", [50, 100]),
+                                       ("", "S 40 B 41 E 42 S 50", [50, 100])):
+                text = f"{before} {layout} {after}"
+                with self.subTest(text=text):
+                    with self.assertRaisesRegex(ValueError, "partial suspension.*gap"):
+                        late(text)
+                    # The error tells the caller to declare the partial suspension as a gap.
+                    self.assertEqual(late(text, gaps=[gap])[1], sorted([gap, [20, 32]]))
+
+    def test_late_restart_is_never_matched_through_a_loss(self):
+        text = "S 20 B 24 S 25 E 26 B 30 E 32"
+        for gap in ([25, 26], [30, 31], [32, 40]):
+            with self.subTest(gap=gap), self.assertRaisesRegex(ValueError, "cannot follow|partial"):
+                late(text, gaps=[gap], lost_events=1)
+        # The remaining markers on each side are ordinary partial suspensions.
+        self.assertEqual(late(text, gaps=[[24, 31]]), ([], [[20, 32]]))
+        # A region with a loss on one side keeps its own cluster. Silence stays unknown.
+        self.assertEqual(late("S 5  " + text, gaps=[[10, 15], [60, 70]], lost_events=3),
+                         ([], [[5, 15], [20, 32], [60, 100]]))
+
+    def test_loss_without_a_location_ignores_late_restarts(self):
+        for text in ("S 20 B 24 S 25 E 26 B 30 E 32", "S 20 B 24 S 25 E 26"):
+            source = short(text, lost_events=1, intervals=[stage(40, 50)])
+            result = normalize(source, exclude_late_restarts=True)
+            self.assertEqual(result, normalize(source))
+            self.assertEqual((result["trace"]["gaps"], correlate_trace(result)["observed"]), ([], 0))
+
+    def test_late_restarts_match_a_known_timeline(self):
+        rng = random.Random(7)
+        accepted = clusters = rejected = 0
+        for _ in range(2000):
+            suspensions, tick = [], 2
+            for _ in range(rng.randrange(1, 7)):
+                begin = tick + rng.randrange(1, 9)
+                tick = begin + rng.randrange(1, 5)
+                suspensions.append((begin, tick, tick + rng.choice((0, 1, 2, 5, 9))))
+            # Suspensions never overlap. Only the time at which the end was logged can.
+            groups = []
+            for suspension in suspensions:
+                if groups and suspension[0] < max(end for _, _, end in groups[-1]):
+                    groups[-1].append(suspension)
+                else:
+                    groups.append([suspension])
+            markers = sorted((marker for s in suspensions for marker in zip(s, NAMES)), key=lambda marker: marker[0])
+            source = dict(pid=1, process_start=0, frequency=1000, start=0, end=100, lost_events=0, gaps=[],
+                          markers=[[name, tick] for tick, name in markers],
+                          intervals=[stage(t, t + 1) for t in range(100)])
+            if any(len(group) > 2 for group in groups):
+                rejected += 1
+                with self.assertRaises(ValueError):
+                    normalize(source, exclude_late_restarts=True)
+                continue
+            accepted += 1
+            excluded = {t for group in groups if len(group) == 2
+                        for t in range(group[0][0], max(end for _, _, end in group))}
+            clusters += bool(excluded)
+            low = {t for begin, restart, _ in suspensions for t in range(begin, restart)}
+            high = {t for begin, _, end in suspensions for t in range(begin, end)}
+            for row in correlate_trace(normalize(source, exclude_late_restarts=True))["intervals"]:
+                t = row["start"]
+                expected = (None, None) if t in excluded else (t in low, t in high)
+                self.assertEqual((row["gc_overlap_low_ms"], row["gc_overlap_high_ms"]), expected, (source, row))
+        self.assertGreater(min(accepted, clusters, rejected), 200)
+
+    def test_command_can_exclude_late_restarts(self):
+        source = short("S 20 B 24 S 25 E 26 B 30 E 32", controller_engine="rust", statistics=dict(nonGc=1))
+        excluded = normalize(source, exclude_late_restarts=True)
+        for flags, expected in (([], None), (["--exclude-late-restarts"], excluded)):
+            output = io.StringIO()
+            with self.subTest(flags=flags), mock.patch.object(Path, "read_text", return_value=json.dumps(source)), \
+                    contextlib.redirect_stdout(output):
+                if expected is None:
+                    with self.assertRaisesRegex(SystemExit, "gc_markers: markers"):
+                        gc_markers.main(["input.json"])
+                    self.assertEqual(output.getvalue(), "")
+                else:
+                    gc_markers.main([*flags, "input.json"])
+                    self.assertEqual(json.loads(output.getvalue()), expected)
+                    self.assertNotRegex(output.getvalue(), "GCRestart|pause_start|nonGc")
 
     def test_command_prints_only_the_document(self):
         source = document(pause(1020, 1025, 1029))

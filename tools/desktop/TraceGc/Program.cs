@@ -4,18 +4,18 @@ using Microsoft.Diagnostics.Tracing.Parsers.Clr;
 
 // Read a completed verifier nettrace offline. Only timing and aggregate counters
 // leave this process. No process attachment or collection from a live session.
+if (args is ["--self-test"]) { Suspensions.Check(); return; }
 if (args is not [var tracePath, var destination])
     throw new ArgumentException("Supply one WindowsVerification .nettrace and a new private JSON file.");
 
 using var source = new EventPipeEventSource(tracePath);
 long begin = -1, end = -1, birth = 0, processStart = 0, frequency = 0, clockReadTicks = 0;
 int pid = 0;
-var markers = new List<object[]>();
+var suspensions = new Suspensions();
 var generations = new int[3];
 int? runtime = null;
 int allocationSamples = 0, largeSamples = 0, nonGc = 0;
 long allocationBytes = 0, largeBytes = 0;
-bool skipRestart = false;
 
 // TraceEvent recommends relative milliseconds for charts. We must join these
 // edges to integer Stopwatch timestamps without a floating-point round trip.
@@ -57,20 +57,17 @@ source.Dynamic.All += row =>
 source.Clr.GCSuspendEEStart += row =>
 {
     if (!InWindow(row, row.ClrInstanceID)) return;
-    skipRestart = row.Reason is not (GCSuspendEEReason.SuspendForGC or GCSuspendEEReason.SuspendForGCPrep);
-    if (skipRestart) nonGc++;
-    else markers.Add(["pause_start", RawQpc(row)]);
+    bool gc = row.Reason is GCSuspendEEReason.SuspendForGC or GCSuspendEEReason.SuspendForGCPrep;
+    if (!gc) nonGc++;
+    suspensions.Start(RawQpc(row), gc);
 };
 source.Clr.GCRestartEEStart += row =>
 {
-    if (InWindow(row, row.ClrInstanceID) && !skipRestart)
-        markers.Add(["GCRestartEEBegin", RawQpc(row)]);
+    if (InWindow(row, row.ClrInstanceID)) suspensions.Restart(RawQpc(row));
 };
 source.Clr.GCRestartEEStop += row =>
 {
-    if (InWindow(row, row.ClrInstanceID) && !skipRestart)
-        markers.Add(["GCRestartEEEnd", RawQpc(row)]);
-    skipRestart = false;
+    if (InWindow(row, row.ClrInstanceID)) suspensions.Resumed(RawQpc(row));
 };
 source.Clr.GCStart += row =>
 {
@@ -88,10 +85,12 @@ source.Clr.GCAllocationTick += row =>
 source.Process();
 if (begin < 0 || end <= begin || runtime is null || source.EventsLost < 0)
     throw new InvalidDataException("Incomplete trace or no CLR GC events within the coverage markers.");
+suspensions.Finish(begin, end, source.EventsLost);
+var markers = suspensions.Markers;
 var result = new
 {
     pid, process_start = processStart, process_start_filetime = birth, frequency,
-    start = begin, end, lost_events = source.EventsLost, gaps = Array.Empty<long[]>(),
+    start = begin, end, lost_events = source.EventsLost, gaps = suspensions.Gaps,
     markers, intervals = Array.Empty<object>(),
     // gc_markers.py intentionally strips this summary before correlation.
     statistics = new { clockReadTicks, collectionStartsByDepth = generations, nonGc,
