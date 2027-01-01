@@ -84,7 +84,7 @@ function Assert-ExperimentalInputs {
     }
     foreach ($name in $driver) { Assert-ExperimentalFile $project "Audio\VirtualMicDriver\Package\$name" }
     foreach ($name in $models) { Assert-ExperimentalFile $project "Audio\$name" 1MB }
-    foreach ($relative in 'LICENSE','THIRD-PARTY-NOTICES.md','tools\desktop\VoiceTraining\studio_voice.py',
+    foreach ($relative in 'LICENSE','THIRD-PARTY-NOTICES.md','RUST-NOTICES.txt','tools\desktop\VoiceTraining\studio_voice.py',
         'tools\desktop\SpeakerHost\Notices\3D-Speaker.LICENSE.txt','tools\desktop\SpeakerHost\Notices\pyannote-segmentation.LICENSE.txt',
         'tools\desktop\SpeakerHost\Notices\sherpa-onnx.LICENSE.txt','tools\desktop\SpeakerHost\Notices\onnxruntime.LICENSE.txt',
         'tools\desktop\SpeakerHost\Notices\onnxruntime.ThirdPartyNotices.txt') {
@@ -164,7 +164,7 @@ function Assert-ExperimentalPackage([string]$Path) {
         'Scene\Viewer\viewer.bundle.js','SDL3.dll','Assets\SDL3-LICENSE.txt','coreclr.dll','WebView2Loader.dll',
         'Microsoft.UI.Xaml.dll','Microsoft.WindowsAppRuntime.dll','Mcp\AccessRelayStudio.Mcp.exe','e_sqlite3.dll',
         'Microsoft.ML.OnnxRuntime.dll','onnxruntime.dll','onnxruntime_providers_shared.dll','onnxruntime_providers_cuda.dll',
-        'Notices\LICENSE','Notices\THIRD-PARTY-NOTICES.md','Notices\XalNode-LICENSE.txt','Notices\Lua-LICENSE.txt',
+        'Notices\LICENSE','Notices\THIRD-PARTY-NOTICES.md','Notices\RUST-NOTICES.txt','Notices\XalNode-LICENSE.txt','Notices\Lua-LICENSE.txt',
         'Notices\XboxPlayer-LICENSE.txt','DesktopUi\THIRD-PARTY-NOTICES.txt','Scene\Viewer\THIRD-PARTY-NOTICES.md',
         'ControllerIsolation\Package\HidHide_1.5.230_x64.exe','ControllerIsolation\Package\HidHide-LICENSE.txt',
         'ControllerIsolation\HidHide\x64\HidHideCLI.exe','Assets\DialogueSeparation\MRX.LICENSE.txt','Assets\DialogueSeparation\README.md',

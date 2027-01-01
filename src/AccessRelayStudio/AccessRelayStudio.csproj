@@ -134,7 +134,7 @@
           CopyToOutputDirectory="Always" CopyToPublishDirectory="Always" />
     <None Include="$(_ExperimentalRelease)\accessrelay_speech_host.exe" TargetPath="accessrelay_speech_host.exe"
           CopyToOutputDirectory="Always" CopyToPublishDirectory="Always" />
-    <None Include="..\..\LICENSE;..\..\THIRD-PARTY-NOTICES.md" TargetPath="Notices\%(Filename)%(Extension)"
+    <None Include="..\..\LICENSE;..\..\THIRD-PARTY-NOTICES.md;..\..\RUST-NOTICES.txt" TargetPath="Notices\%(Filename)%(Extension)"
           CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
   <Target Name="BuildExperimentalMedia" BeforeTargets="PrepareForBuild" DependsOnTargets="GuardExperimentalStudio" Condition="'$(StudioExperimental)' == 'true'">
