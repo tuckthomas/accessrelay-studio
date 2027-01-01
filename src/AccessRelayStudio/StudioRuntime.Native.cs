@@ -60,6 +60,19 @@ internal sealed partial class StudioRuntime
         if (_nativeChanged.CurrentCount == 0) _nativeChanged.Release();
     }
 
+    private void RetireNativeOwnerLocked(string reason)
+    {
+        // A retiring vision session can no longer release its own binding once
+        // the owner changes. Revoke active and pending movement while it still can.
+        if (_motionStarting || Movement.Current != null || Autopilot.Active != null)
+            StopNativeMovementLocked(reason);
+        _nativeOwner?.Interrupt();
+        Volatile.Write(ref _nativeOwner, null);
+        _nativeState = default;
+        _scriptState = default;
+        _captureState = default;
+    }
+
     private void RestartNativeLocked()
     {
         if (!UsesNativeEngine || _stop.IsCancellationRequested) return;
@@ -70,11 +83,7 @@ internal sealed partial class StudioRuntime
         ResetVoiceCommandsLocked("Controller configuration changed.");
         _nativeReady.TrySetCanceled();
         _nativeReady = NewNativeWaiter();
-        _nativeOwner?.Interrupt();
-        Volatile.Write(ref _nativeOwner, null);
-        _nativeState = default;
-        _scriptState = default;
-        _captureState = default;
+        RetireNativeOwnerLocked("Controller configuration changed.");
         _nativeDetach = false;
         _eventSequence = _navSequence = _navEpoch = 0;
         _navEdges.Clear();
@@ -104,11 +113,20 @@ internal sealed partial class StudioRuntime
         }
     }
 
-    internal void RequestNativeOutput(RustMediaPeer? peer, EngineRoute route)
+    internal readonly record struct NativeOutputRequest(long Generation, long Revision);
+    private NativeOutputRequest CurrentOutputRequestLocked => new(_requestedGeneration, _routeRevision);
+
+    internal bool OwnsNativeOutputRequest(NativeOutputRequest request)
+    {
+        lock (_sync)
+            return !_stop.IsCancellationRequested && _requestedRoute != EngineRoute.Observe && request == CurrentOutputRequestLocked;
+    }
+
+    internal NativeOutputRequest RequestNativeOutput(RustMediaPeer? peer, EngineRoute route)
     {
         lock (_sync)
         {
-            if (!UsesNativeEngine || _stop.IsCancellationRequested) return;
+            if (!UsesNativeEngine || _stop.IsCancellationRequested) return default;
             if (_requestedRoute != route || route == EngineRoute.Observe && _nativeState.Live)
             {
                 _routeRevision++;
@@ -121,25 +139,7 @@ internal sealed partial class StudioRuntime
             if (!ReferenceEquals(_nativePeer, peer)) SelectNativePeer(peer);
             else if (_nativeError is not null && route != EngineRoute.Observe) RestartNativeLocked();
             NotifyNativeLocked();
-        }
-    }
-
-    internal async Task WaitForNativeOutputAsync(CancellationToken cancellation)
-    {
-        long start = Stopwatch.GetTimestamp();
-        while (true)
-        {
-            cancellation.ThrowIfCancellationRequested();
-            lock (_sync)
-            {
-                if (_requestedRoute == EngineRoute.Observe || _stop.IsCancellationRequested)
-                    throw new OperationCanceledException("Controller output was stopped.");
-                if (_nativeError is not null) throw new InvalidOperationException(_nativeError);
-                if (NativeOutputActive) return;
-            }
-            if (Stopwatch.GetElapsedTime(start).TotalSeconds > 12)
-                throw new InvalidOperationException("The selected controller route did not become ready.");
-            await Task.Delay(35, cancellation).ConfigureAwait(false);
+            return CurrentOutputRequestLocked;
         }
     }
 
@@ -289,14 +289,11 @@ internal sealed partial class StudioRuntime
                             CancelNativeTakeLocked();
                             CancelLuaCalibrationLocked("Controller session stopped.");
                             ResetVoiceCommandsLocked("Controller session stopped.");
-                            _nativeState = default;
-                            _scriptState = default;
-                            _captureState = default;
+                            RetireNativeOwnerLocked("Controller session stopped.");
                             _engine.SetEnabled(false);
                             _outputStatus = "Controller stopped. " + error.Message;
                             Volatile.Write(ref _latest, new(default(ControllerSample) with { Devices = Catalog.Devices },
                                 default, false, _outputStatus, default, 0, 0, 0, 0, 0, 0));
-                            Volatile.Write(ref _nativeOwner, null);
                         }
                     }
                     if (current is not null)
@@ -314,13 +311,16 @@ internal sealed partial class StudioRuntime
         catch (Exception error) { _shutdownFailure = error; }
         finally
         {
-            lock (_sync)
+            try
             {
-                _nativeReady.TrySetCanceled();
-                Volatile.Write(ref _nativeOwner, null);
-                _nativeState = default;
-                if (_playerNavigation is not null) _playerNavigation.ViewChanged -= NativeMenuChanged;
+                lock (_sync)
+                {
+                    _nativeReady.TrySetCanceled();
+                    RetireNativeOwnerLocked("Controller session ended.");
+                    if (_playerNavigation is not null) _playerNavigation.ViewChanged -= NativeMenuChanged;
+                }
             }
+            catch (Exception error) { _shutdownFailure ??= error; }
             try { if (current is not null) await current.DisposeAsync().ConfigureAwait(false); }
             catch (Exception error) { _shutdownFailure ??= error; }
             finally { _pollingEnded.TrySetResult(); }

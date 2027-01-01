@@ -167,6 +167,18 @@ impl Metrics {
     }
 }
 
+// During wireless sleep the primary can disappear completely. A companion,
+// a switch-only input or a wired replacement cannot inherit the pilot.
+fn neutral_wireless_change(previous: Frame, next: Frame, settings: &Settings) -> bool {
+    let neutral = |frame: Frame| {
+        let raw = frame.raw;
+        (raw.connected == 0 || raw.wireless != 0 && frame.connected & 3 == 1)
+            && frame.navigation.buttons & 0x400 == 0
+            && !settings.manual(raw.pad, raw.held | raw.taps)
+    };
+    neutral(previous) && neutral(next)
+}
+
 struct Control {
     port: Arc<Port>,
     epoch: u64,
@@ -305,27 +317,18 @@ impl Control {
             voice.cancel();
         }
     }
-    fn cancel(&mut self, now: i64, wireless: bool) {
+    fn reset_physical(&mut self) {
         self.guide_until = 0;
         self.trial.cancel();
         self.stop_voice();
         if let Some(s) = self.capture.take() {
             s.cancel();
         }
-        if !wireless {
-            self.arbiter.arm(false);
-            self.motion.stop();
-        }
-        self.arbiter.reset();
         self.deferred = None;
         self.manual.reset();
         if let Some(scripts) = &mut self.scripts {
             scripts.cancel();
         }
-        self.history.reset();
-        self.virtual_hold = false;
-        self.composed = Pad::default();
-        self.neutral = false;
         if let Some(nav) = &mut self.navigation {
             nav.reset();
             self.nav_published = 0;
@@ -333,15 +336,38 @@ impl Control {
         if let Some(feedback) = &mut self.feedback {
             feedback.cancel();
         }
+    }
+    fn cancel(&mut self, now: i64) {
+        self.reset_physical();
+        self.arbiter.arm(false);
+        self.motion.stop();
+        self.arbiter.reset();
+        self.history.reset();
+        self.virtual_hold = false;
+        self.composed = Pad::default();
+        self.neutral = false;
         self.status.output = Pad::default();
         if self.route_epoch != 0 {
             let _ = self.route.send(self.route_epoch, Pad::default(), now);
         }
     }
+    fn pilot_can_sleep(&self, now: i64) -> bool {
+        self.motion.permits_sleep(
+            self.route.remote(),
+            self.arbiter.armed(),
+            self.ready && self.route_epoch != 0,
+        ) && self.port.alive()
+            && self.port.epoch.load(Acquire) == self.epoch
+            && !self.port.destination.pending()
+            && !self.port.muted.load(Acquire)
+            && !self.port.suppressed.load(Acquire)
+            && self.port.fresh_until.load(Acquire) > now
+            && self.port.policy_until.load(Acquire) > now
+    }
     fn revoke(&mut self, now: i64) {
         self.port.revoke();
         self.epoch = self.port.epoch.load(Acquire);
-        self.cancel(now, false);
+        self.cancel(now);
     }
     fn clear_stream(&mut self, source: u64) {
         self.stream_source = source;
@@ -473,7 +499,7 @@ impl Control {
                     .filter(|s| s.enabled)
                     .map_or(0, |s| s.bound);
                 if available || self.trial.active() {
-                    self.cancel(now, false);
+                    self.cancel(now);
                 }
                 self.trial.begin(value, now, self.hz, available, bound);
             }
@@ -541,7 +567,7 @@ impl Control {
                     {
                         s.cancel();
                     } else {
-                        self.cancel(now, false);
+                        self.cancel(now);
                         if s.grant() {
                             self.capture = Some(s);
                         }
@@ -569,7 +595,7 @@ impl Control {
                 self.arbiter.arm(true);
                 self.next_meter = 0;
             }
-            Command::Arm(false) => self.cancel(now, false),
+            Command::Arm(false) => self.cancel(now),
             Command::Gap { token, anchor } if !stale && token == self.arbiter.token() => {
                 self.motion.gap();
                 self.arbiter.pause_capture(now, token, anchor);
@@ -590,7 +616,7 @@ impl Control {
                     && self.voice.is_none()
                     && self.guide_until == 0 =>
             {
-                self.cancel(now, false);
+                self.cancel(now);
                 self.guide_until = now + self.hz / 10;
                 self.submit(Pad::default(), now, true);
             }
@@ -630,7 +656,7 @@ impl Control {
                 self.motion.stop();
                 self.deferred = None;
                 self.manual.reset();
-                self.cancel(now, false);
+                self.cancel(now);
             }
             Command::Prediction(p)
                 if !stale && self.ready && self.arbiter.armed() && !self.stalled =>
@@ -683,7 +709,7 @@ impl Control {
                 }
             }
             Command::Profile(id) => {
-                self.cancel(now, false);
+                self.cancel(now);
                 if let Some(f) = self.feedback.as_mut() {
                     f.post(Kind::Profile, id, self.frame.raw.device_epoch, now, self.hz);
                 }
@@ -699,17 +725,16 @@ impl Control {
         let ms = self.time_ms(f.raw.at);
         self.metrics.sample(f, self.hz, &mut self.status);
         if f.raw.device_epoch != self.frame.raw.device_epoch {
-            let sleeping = self.motion.permits_sleep(
-                self.route.remote(),
-                self.arbiter.armed(),
-                self.route_epoch != 0,
-            ) && (f.raw.connected == 0 || f.raw.wireless != 0);
-            // Do not apply commands queued for an unplugged controller to
-            // its replacement. A configured wireless sleep is the exception.
-            if self.frame.raw.at != 0 && !sleeping {
+            // Only a live offline pilot may survive the selected adapter sleeping
+            // or waking neutral. Keep its virtual trigger and scheduled shot intact.
+            // Check the actual controls before any menu or trigger consumption.
+            if self.pilot_can_sleep(now) && neutral_wireless_change(self.frame, f, &self.settings) {
+                self.reset_physical();
+                self.virtual_hold = self.motion.virtual_hold();
+            } else if self.frame.raw.at != 0 {
                 self.revoke(now);
             } else {
-                self.cancel(now, sleeping);
+                self.cancel(now);
             }
             self.menu.reset();
             self.port.emit(
@@ -728,7 +753,7 @@ impl Control {
                 .emit(f.raw.at, bus::MENU, action as u32, self.epoch, 0);
         }
         if capture && !self.in_menu {
-            self.cancel(now, false);
+            self.cancel(now);
         }
         self.in_menu = capture;
         if !self.in_menu
@@ -759,15 +784,10 @@ impl Control {
             || self.route_epoch == 0
             || self.port.muted.load(Acquire)
             || self.port.suppressed.load(Acquire);
-        let sleeping = f.raw.connected == 0
-            && self.motion.permits_sleep(
-                self.route.remote(),
-                self.arbiter.armed(),
-                self.route_epoch != 0,
-            );
+        let sleeping = f.raw.connected == 0 && self.pilot_can_sleep(now);
         if let Some(s) = &self.capture {
             if suppressed || f.raw.connected == 0 || !s.active() {
-                self.cancel(now, false);
+                self.cancel(now);
             } else {
                 s.sample(f.raw);
                 self.neutral = false;
@@ -787,12 +807,12 @@ impl Control {
             filtered.taps &= !reserved;
         }
         let Some(trial_trigger) = self.trial.sample(&mut filtered, cfg, now, self.hz) else {
-            self.cancel(now, false);
+            self.cancel(now);
             return;
         };
         if let Some(pad) = self.trial.preparation() {
             if suppressed {
-                self.cancel(now, false);
+                self.cancel(now);
                 return;
             }
             self.submit(pad, now, false);
@@ -877,7 +897,7 @@ impl Control {
             || self.port.epoch.load(Acquire) != self.epoch
             || !self.port.alive()
         {
-            self.cancel(now, false);
+            self.cancel(now);
             return;
         }
         if let Some(voice) = &mut self.voice {
@@ -888,7 +908,7 @@ impl Control {
             voice.external = result.external;
         }
         if !self.trial.observe(&result, now) {
-            self.cancel(now, false);
+            self.cancel(now);
             return;
         }
         if result.review {
@@ -942,7 +962,7 @@ impl Control {
             || !self.port.alive()
             || self.port.destination.pending()
         {
-            self.cancel(now, false);
+            self.cancel(now);
             return;
         }
         let pad = if self.port.muted.load(Acquire) || self.port.suppressed.load(Acquire) {
@@ -1085,16 +1105,16 @@ impl Control {
                 if let Some(bridge) = &mut self.scripts {
                     bridge.enabled = scripts;
                 }
-                self.cancel(now, false);
+                self.cancel(now);
             }
             if self.voice.as_ref().is_some_and(|v| !v.active()) {
                 self.stop_voice();
             }
             if self.capture.as_ref().is_some_and(|s| !s.active()) {
-                self.cancel(now, false);
+                self.cancel(now);
             }
             if self.port.destination.pending() {
-                self.cancel(now, false);
+                self.cancel(now);
                 if !self.port.destination.swap(&mut self.route) {
                     continue;
                 }
@@ -1113,7 +1133,7 @@ impl Control {
                 if was_attached {
                     self.revoke(now);
                 } else {
-                    self.cancel(now, false);
+                    self.cancel(now);
                 }
                 self.port.emit(
                     now,
@@ -1143,7 +1163,7 @@ impl Control {
                         self.motion.stop();
                     }
                     if fresh < 0 {
-                        self.cancel(now, false);
+                        self.cancel(now);
                     } else {
                         self.arbiter.pause_capture(now, self.arbiter.token(), 0);
                     }
@@ -1243,7 +1263,73 @@ impl Control {
 }
 impl Drop for Control {
     fn drop(&mut self) {
-        self.cancel(qpc_now(), false);
+        self.cancel(qpc_now());
         self.reader.shutdown();
+    }
+}
+
+#[cfg(test)]
+mod wireless_cases {
+    use super::*;
+    use crate::control::input::{MotionMode, Sample};
+
+    #[test]
+    fn only_the_active_wireless_pilot_keeps_ownership_on_a_neutral_wake() {
+        let cfg = Settings::default();
+        let asleep = Frame::default();
+        let awake = Frame {
+            raw: Sample {
+                connected: 1,
+                wireless: 1,
+                ..Default::default()
+            },
+            connected: 1,
+            ..Default::default()
+        };
+        let mut pilot = Movement::default();
+        pilot.start(MotionMode::Offline { wireless_remote: true }, 10);
+        assert!(pilot.permits_sleep(true, true, true));
+        assert!(!pilot.permits_sleep(false, true, true));
+        assert!(!pilot.permits_sleep(true, false, true));
+        assert!(!pilot.permits_sleep(true, true, false));
+        assert!(neutral_wireless_change(awake, asleep, &cfg));
+        assert!(neutral_wireless_change(asleep, awake, &cfg));
+
+        let mut other = awake;
+        other.raw.wireless = 0;
+        assert!(!neutral_wireless_change(asleep, other, &cfg));
+        other.connected = 4;
+        assert!(!neutral_wireless_change(asleep, other, &cfg));
+        other = awake;
+        other.connected |= 2;
+        assert!(!neutral_wireless_change(asleep, other, &cfg));
+        pilot.stop();
+        assert!(!pilot.permits_sleep(true, true, true));
+    }
+
+    #[test]
+    fn physical_takeover_is_checked_before_trigger_and_menu_consumption() {
+        let settings = Settings {
+            reserved: 0x1000,
+            ..Default::default()
+        };
+        let mut frame = Frame::default();
+        frame.connected = 1;
+        frame.raw.connected = 1;
+        frame.raw.wireless = 1;
+        for pad in [
+            Pad { buttons: 0x1000, ..Default::default() },
+            Pad { lt: 26, ..Default::default() },
+            Pad { ry: -5001, ..Default::default() },
+        ] {
+            frame.raw.pad = pad;
+            assert!(!neutral_wireless_change(Frame::default(), frame, &settings));
+        }
+        frame.raw.pad = Pad::default();
+        frame.raw.taps = 1;
+        assert!(!neutral_wireless_change(Frame::default(), frame, &settings));
+        frame.raw.taps = 0;
+        frame.navigation.buttons = 0x400;
+        assert!(!neutral_wireless_change(Frame::default(), frame, &settings));
     }
 }

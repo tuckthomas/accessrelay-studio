@@ -9,8 +9,9 @@ internal sealed partial class StudioRuntime
 {
     private EnginePhysicalTake? _nativeTake, _nativeStrokes;
     private StrokeCaptureStatus? _nativeStrokeResults;
-    private bool _startingTake, _takeHasInput;
+    private bool _pendingStrokes, _takeHasInput;
     private CancellationTokenSource? _pendingTake;
+    private bool _startingTake => _pendingTake is not null;
     private int _takeElapsed;
     private long _takeRequest, _takeRefresh;
     private uint _trialId;
@@ -20,25 +21,27 @@ internal sealed partial class StudioRuntime
     internal async Task StartRecordingAsync(RecordingChannels channels, CancellationToken cancellation = default)
     {
         if (!UsesNativeEngine) { StartRecording(channels); return; }
-        await BeginNativeTakeAsync(false, (owner, token) => owner.RecordInputAsync(channels, token), cancellation);
+        await BeginNativeTakeAsync(false, (owner, epoch, token) => owner.RecordInputAsync(channels, epoch, token), cancellation);
     }
 
     internal async Task<object> StartStrokeCaptureAsync(bool verified, int target, int existing,
         int seconds, string profileId, CancellationToken cancellation)
     {
         if (!UsesNativeEngine) return StartStrokeCapture(verified, target, existing, seconds, profileId);
-        await BeginNativeTakeAsync(true, (owner, token) => owner.RecordStrokesAsync(verified, target, existing,
-            seconds, profileId, token), cancellation);
+        await BeginNativeTakeAsync(true, (owner, epoch, token) => owner.RecordStrokesAsync(verified, target, existing,
+            seconds, profileId, epoch, token), cancellation);
         return StrokeCaptureSnapshot();
     }
 
     private async Task BeginNativeTakeAsync(bool strokes,
-        Func<RustEngineSession, CancellationToken, Task<EnginePhysicalTake>> begin, CancellationToken cancellation)
+        Func<RustEngineSession, ulong, CancellationToken, Task<EnginePhysicalTake>> begin, CancellationToken cancellation)
     {
         using var request = CancellationTokenSource.CreateLinkedTokenSource(cancellation, _stop.Token);
-        long ticket;
+        long ticket, route;
+        ulong device;
         lock (_sync)
         {
+            request.Token.ThrowIfCancellationRequested();
             RequireTrainingStoppedLocked("starting manual capture");
             if (RecordingLocked || _voiceCommands.Enabled || _navigation.Enabled || _latest?.Input.IsConnected != true)
                 throw new InvalidOperationException("Connect a controller and finish recording, voice commands and navigation first.");
@@ -46,8 +49,10 @@ internal sealed partial class StudioRuntime
             if (strokes && _nativeState.Armed) throw new InvalidOperationException("Disarm assistance before capturing flicks.");
             InvalidateVisionLocked("Manual recording started. Automatic release is off.");
             ticket = ++_takeRequest;
+            route = _routeRevision;
+            device = _nativeState.Physical.DeviceEpoch;
             _pendingTake = request;
-            _startingTake = true;
+            _pendingStrokes = strokes;
             _takeHasInput = false;
             _takeElapsed = 0;
             _recordingNote = null;
@@ -59,17 +64,31 @@ internal sealed partial class StudioRuntime
             // A revoke cancels any prior automatic action. Wait for the native
             // neutral gate without requiring a dispatcher callback or synthetic sample.
             long began = Stopwatch.GetTimestamp();
-            while (Stopwatch.GetElapsedTime(began).TotalMilliseconds < 500)
+            ulong epoch;
+            while (true)
             {
+                request.Token.ThrowIfCancellationRequested();
+                if (Stopwatch.GetElapsedTime(began).TotalMilliseconds >= 500)
+                    throw new InvalidOperationException("Release the controller controls before starting manual capture.");
                 var state = owner.Read(0, [], out _);
-                if ((state.Status & 8) != 0 && !state.Armed && state.Physical.Connected != 0) break;
+                if (state.Failed || state.Physical.DeviceEpoch != device || state.Physical.Connected == 0)
+                    throw new InvalidOperationException("The physical controller changed while starting manual capture.");
+                if (state.Physical.At > began && (state.Status & 8) != 0 && !state.Armed)
+                {
+                    epoch = state.Epoch;
+                    break;
+                }
                 await Task.Delay(15, request.Token).ConfigureAwait(false);
             }
             request.Token.ThrowIfCancellationRequested();
-            take = await begin(owner, request.Token).ConfigureAwait(false);
+            take = await begin(owner, epoch, request.Token).ConfigureAwait(false);
             lock (_sync)
             {
-                if (ticket != _takeRequest || owner != _nativeOwner) throw new OperationCanceledException("The controller session changed.");
+                request.Token.ThrowIfCancellationRequested();
+                if (ticket != _takeRequest || owner != _nativeOwner || route != _routeRevision
+                    || owner.Read(0, [], out _).Epoch != epoch)
+                    throw new OperationCanceledException("The controller session changed.");
+                _pendingTake = null;
                 if (strokes)
                 {
                     _nativeStrokes = take;
@@ -84,18 +103,30 @@ internal sealed partial class StudioRuntime
         {
             lock (_sync)
             {
-                if (ticket == _takeRequest) { _startingTake = false; _pendingTake = null; }
+                if (ticket == _takeRequest) _pendingTake = null;
             }
-            if (take is not null) _ = take.Read(true);
+            if (take is not null)
+            {
+                try { _ = take.Read(true); }
+                catch (Exception error) { Trace.TraceWarning("Closing superseded capture. {0}", error.GetType().Name); }
+            }
         }
+    }
+
+    // Stop can arrive while the native grant is in flight. Invalidate that
+    // ticket before signalling cancellation, without affecting the other mode.
+    private void CancelPendingTakeLocked(bool? strokes = null)
+    {
+        if (_pendingTake is not { } pending || strokes.HasValue && strokes.Value != _pendingStrokes) return;
+        _takeRequest++;
+        _pendingTake = null;
+        pending.Cancel();
+        _nativeOwner?.RevokeNow();
     }
 
     private void CancelNativeTakeLocked()
     {
-        _takeRequest++;
-        _pendingTake?.Cancel();
-        _pendingTake = null;
-        _startingTake = false;
+        CancelPendingTakeLocked();
         var take = _nativeTake ?? _nativeStrokes;
         if (take is null) return;
         _nativeTake = _nativeStrokes = null;
@@ -111,6 +142,7 @@ internal sealed partial class StudioRuntime
 
     private void FinishNativeInputLocked()
     {
+        CancelPendingTakeLocked(strokes: false);
         if (_nativeTake is not { } take) return;
         _nativeTake = null;
         try
@@ -123,6 +155,7 @@ internal sealed partial class StudioRuntime
 
     private StrokeCaptureStatus NativeStrokesLocked(bool stop = false, bool clear = false)
     {
+        if (stop || clear) CancelPendingTakeLocked(strokes: true);
         if (_nativeStrokes is { } strokes)
         {
             try

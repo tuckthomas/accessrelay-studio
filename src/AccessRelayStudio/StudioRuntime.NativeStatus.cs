@@ -158,20 +158,21 @@ internal sealed partial class StudioRuntime
         return true;
     }
 
-    internal async Task WaitForNativeOutputAsync(CancellationToken cancellation)
+    internal async Task WaitForNativeOutputAsync(CancellationToken cancellation, NativeOutputRequest? requested = null)
     {
         if (!UsesNativeEngine) return;
-        long generation, request;
-        lock (_sync) { generation = _requestedGeneration; request = _routeRevision; }
+        NativeOutputRequest request;
+        lock (_sync) request = requested ?? CurrentOutputRequestLocked;
         long start = Stopwatch.GetTimestamp();
         while (true)
         {
             cancellation.ThrowIfCancellationRequested();
             lock (_sync)
             {
+                if (_stop.IsCancellationRequested || request != CurrentOutputRequestLocked)
+                    throw new OperationCanceledException("The controller output request was superseded.");
                 if (_nativeError is { } error) throw new InvalidOperationException(error);
-                if (_stop.IsCancellationRequested || request != _routeRevision || generation != _requestedGeneration ||
-                    _requestedRoute == EngineRoute.Observe)
+                if (_requestedRoute == EngineRoute.Observe)
                     throw new InvalidOperationException("Connect controller output before enabling assistance.");
                 if (NativeOutputActive) return;
             }

@@ -44,12 +44,20 @@ internal sealed class ControllerOutputRouter(Func<StudioRuntime?> runtime, Func<
         var peer = NativeConsole?.Invoke();
         if (peer is null && ConsoleSelected?.Invoke() == true)
             throw new InvalidOperationException("Connect to the console before enabling controller output.");
-        _route = peer is null ? Route.Computer : Route.Console;
-        owner.RequestNativeOutput(peer, peer is null ? EngineRoute.Local : EngineRoute.Remote);
-        try { await owner.WaitForNativeOutputAsync(cancellation); }
+        var route = peer is null ? Route.Computer : Route.Console;
+        _route = route;
+        var request = owner.RequestNativeOutput(peer, peer is null ? EngineRoute.Local : EngineRoute.Remote);
+        bool StillCurrent() => !cancellation.IsCancellationRequested && _route == route &&
+            ReferenceEquals(runtime(), owner) && owner.OwnsNativeOutputRequest(request);
+        try
+        {
+            await owner.WaitForNativeOutputAsync(cancellation, request);
+            if (!StillCurrent()) throw new OperationCanceledException("The controller destination changed.");
+        }
         catch
         {
-            if (!cancellation.IsCancellationRequested && _route != Route.Off) Stop();
+            // A superseded open must not disable scripts or detach a newer route.
+            if (StillCurrent()) Stop();
             throw;
         }
     }
@@ -70,6 +78,7 @@ internal sealed class ControllerOutputRouter(Func<StudioRuntime?> runtime, Func<
             if (_route == Route.Console)
             {
                 _route = Route.Waiting;
+                if (Opening) _opening?.Cancel();
                 engine.RequestNativeOutput(null, EngineRoute.Observe);
             }
             else engine.SelectNativePeer(null);

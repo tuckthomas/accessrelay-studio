@@ -94,6 +94,20 @@ impl Lease {
         kind: u32,
         tx: Option<SyncSender<Sample>>,
     ) -> Result<Self, Error> {
+        Self::claim_at(port, kind, tx, port.epoch.load(Acquire))
+    }
+
+    // A cancelled manual take must never borrow a replacement controller's
+    // epoch if Stop or a disconnect raced the desktop's neutral check.
+    fn claim_at(
+        port: &Arc<Port>,
+        kind: u32,
+        tx: Option<SyncSender<Sample>>,
+        epoch: u64,
+    ) -> Result<Self, Error> {
+        if !port.alive() || port.epoch.load(Acquire) != epoch {
+            return Err(state("Controller ownership changed before manual capture"));
+        }
         let at = qpc_now();
         let slot = Arc::new(Slot {
             key: at as u64,
@@ -119,9 +133,11 @@ impl Lease {
             }
             *claim = Arc::downgrade(&slot);
         }
-        if !port.send(port.epoch.load(Acquire), at, Command::Manual(slot.key))
+        if !port.send(epoch, at, Command::Manual(slot.key))
             || !slot.ready.wait(500)
             || !slot.active()
+            || !port.alive()
+            || port.epoch.load(Acquire) != epoch
         {
             slot.cancel();
             return Err(state(
@@ -151,10 +167,12 @@ struct Config {
     countdown: u32,
     profile: String,
     ticket: u64,
+    epoch: u64,
 }
 impl Config {
     fn validate(&self) -> bool {
         self.ticket != 0
+            && self.epoch != 0
             && match self.kind {
                 INPUT => self.channels != 0 && self.channels & !super::CONTROLS == 0,
                 STROKE => {
@@ -274,7 +292,7 @@ pub unsafe extern "C" fn ar_engine_take_v1(
             return Err(state("Stop or save the previous recording first"));
         }
         let (tx, rx) = mpsc::sync_channel(1024);
-        let lease = Lease::claim(e.port(), cfg.kind, Some(tx))?;
+        let lease = Lease::claim_at(e.port(), cfg.kind, Some(tx), cfg.epoch)?;
         let slot = lease.0.clone();
         let ticket = cfg.ticket;
         let result = Arc::new(Mutex::new(br#"{"active":true,"finished":false}"#.to_vec()));
@@ -343,4 +361,21 @@ pub unsafe extern "C" fn ar_engine_take_read_v1(
         }
         Ok(())
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_cancelled_start_cannot_request_a_replacement_controller() {
+        let (port, rx) = Port::create(7).unwrap();
+        let observed = port.epoch.load(Acquire);
+        port.revoke();
+        for kind in [INPUT, STROKE] {
+            assert!(Lease::claim_at(&port, kind, None, observed).is_err());
+        }
+        assert!(rx.try_recv().is_err());
+        assert!(port.practice.lock().unwrap().upgrade().is_none());
+    }
 }

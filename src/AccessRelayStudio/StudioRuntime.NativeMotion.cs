@@ -28,9 +28,14 @@ internal sealed partial class StudioRuntime
             lock (_sync)
             {
                 var binding = Autopilot.Active?.Owner;
+                bool asleep = binding?.WirelessRemotePlay == true && _nativeState.Physical.Connected == 0
+                    && _nativeState.Motion != 0 && _nativeState.Armed && NativeOutputActive;
                 return new { id = binding?.Id, active = binding != null,
                     virtualTriggerHeld = binding != null && (_nativeState.Status & VirtualHeld) != 0,
-                    message = _motionMessage, details = binding == null ? null : _motionDetails,
+                    message = asleep
+                        ? "Controller disconnected. Autopilot is still running. Press F9 or use Stop All to stop."
+                        : _motionMessage,
+                    details = binding == null ? null : _motionDetails,
                     terminal = binding == null ? _terminalProgress : null };
             }
         }

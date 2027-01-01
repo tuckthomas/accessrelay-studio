@@ -65,31 +65,34 @@ internal sealed class EnginePhysicalTake(ulong engine, ulong ticket, RecordingCh
 
 internal sealed partial class RustEngineSession
 {
-    internal Task<EnginePhysicalTake> RecordInputAsync(RecordingChannels channels, CancellationToken cancellation)
+    internal Task<EnginePhysicalTake> RecordInputAsync(RecordingChannels channels, ulong epoch, CancellationToken cancellation)
     {
         if (!RecordingFilter.IsValid(channels)) throw new ArgumentException("Select recording channels.", nameof(channels));
-        return PhysicalTakeAsync(channels, false, 1, 0, 0, "", cancellation);
+        return PhysicalTakeAsync(channels, false, 1, 0, 0, "", epoch, cancellation);
     }
 
     internal Task<EnginePhysicalTake> RecordStrokesAsync(bool verified, int target, int existing, int countdown,
-        string profileId, CancellationToken cancellation) =>
-        PhysicalTakeAsync(RecordingChannels.None, verified, target, existing, countdown, profileId, cancellation);
+        string profileId, ulong epoch, CancellationToken cancellation) =>
+        PhysicalTakeAsync(RecordingChannels.None, verified, target, existing, countdown, profileId, epoch, cancellation);
 
     private Task<EnginePhysicalTake> PhysicalTakeAsync(RecordingChannels channels, bool verified,
-        int target, int existing, int countdown, string profile, CancellationToken cancellation) => Task.Run(() =>
+        int target, int existing, int countdown, string profile, ulong epoch, CancellationToken cancellation) => Task.Run(() =>
     {
         ulong id = Id;
         ulong ticket = BitConverter.ToUInt64(Guid.NewGuid().ToByteArray()) | 1UL;
         var config = JsonSerializer.SerializeToUtf8Bytes(new
         {
-            kind = channels == RecordingChannels.None ? 2 : 1, channels, verified, ticket, target, existing, countdown, profile
+            kind = channels == RecordingChannels.None ? 2 : 1, channels, verified, ticket, epoch, target, existing, countdown, profile
         });
         cancellation.ThrowIfCancellationRequested();
-        ThrowIfFailed(ar_engine_take_v1(id, _generation, in config[0], (nuint)config.Length), nameof(ar_engine_take_v1));
+        var result = ar_engine_take_v1(id, _generation, in config[0], (nuint)config.Length);
+        if (result != Ok) cancellation.ThrowIfCancellationRequested();
+        ThrowIfFailed(result, nameof(ar_engine_take_v1));
         var take = new EnginePhysicalTake(id, ticket, channels);
         if (cancellation.IsCancellationRequested)
         {
-            _ = take.Read(true);
+            try { _ = take.Read(true); }
+            catch (Exception error) { Trace.TraceWarning("Closing cancelled capture. {0}", error.GetType().Name); }
             cancellation.ThrowIfCancellationRequested();
         }
         return take;
