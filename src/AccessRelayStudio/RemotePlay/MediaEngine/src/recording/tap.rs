@@ -18,7 +18,7 @@ use crate::{
     },
 };
 use std::sync::{
-    Weak,
+    RwLock, Weak,
     mpsc::{self, Receiver, SyncSender},
 };
 const BUDGET: u64 = 96 << 20;
@@ -27,7 +27,9 @@ const CAPACITY: u64 = 1024;
 struct Link {
     serial: u64,
     mode: AtomicU64,
-    listener: Mutex<Weak<Sink>>,
+    // Capture, input and frame producers may all read concurrently. A pixel
+    // demand check must not prevent a simultaneous poll from being recorded.
+    listener: RwLock<Weak<Sink>>,
 }
 impl Default for Link {
     fn default() -> Self {
@@ -35,7 +37,7 @@ impl Default for Link {
         Self {
             serial: NEXT.fetch_add(1, Relaxed),
             mode: AtomicU64::new(0),
-            listener: Mutex::new(Weak::new()),
+            listener: RwLock::new(Weak::new()),
         }
     }
 }
@@ -44,7 +46,7 @@ impl Link {
         if self.mode.load(Acquire) == 0 {
             return None;
         }
-        let sink = self.listener.try_lock().ok()?.upgrade()?;
+        let sink = self.listener.try_read().ok()?.upgrade()?;
         if sink.job.stop.load(Acquire) {
             None
         } else {
@@ -71,7 +73,7 @@ impl Guard {
         let sink = self.sink.clone();
         self.link(taps, 0, &sink)?;
         let previous = self.links.swap_remove(0);
-        if let Ok(mut weak) = previous.listener.lock()
+        if let Ok(mut weak) = previous.listener.write()
             && weak.ptr_eq(&Arc::downgrade(&sink))
         {
             previous.mode.store(0, Release);
@@ -88,7 +90,7 @@ impl Guard {
         let link = &taps.0[index];
         let mut weak = link
             .listener
-            .lock()
+            .write()
             .map_err(|_| state("Recorder listener unavailable"))?;
         if weak.upgrade().is_some() {
             return Err(state("This recording source already has a listener"));
@@ -102,7 +104,7 @@ impl Guard {
 impl Drop for Guard {
     fn drop(&mut self) {
         for link in &self.links {
-            if let Ok(mut weak) = link.listener.lock()
+            if let Ok(mut weak) = link.listener.write()
                 && weak.ptr_eq(&Arc::downgrade(&self.sink))
             {
                 link.mode.store(0, Release);
@@ -261,7 +263,15 @@ impl Taps {
         Ok(g)
     }
     pub fn pixels(&self) -> bool {
-        self.0[1].mode.load(Acquire) == u64::from(IMAGES) || self.training()
+        let link = &self.0[1];
+        let mode = link.mode.load(Acquire);
+        if mode != u64::from(IMAGES) && mode != u64::from(TRAINING) {
+            return false;
+        }
+        // The writer holds its guard while draining. Stop requesting readback
+        // on pause, but keep the training interlock until the guard is gone.
+        link.get()
+            .is_some_and(|s| matches!(s.job.cfg.mode, IMAGES | TRAINING))
     }
     pub fn training(&self) -> bool {
         self.0[1].mode.load(Acquire) == u64::from(TRAINING)
@@ -313,6 +323,12 @@ impl Taps {
                 continue;
             }
             let Some(s) = link.get() else { continue };
+            if (i == 1 && s.job.cfg.mode != TRAINING)
+                || (raw.at > 0 && raw.at < s.job.start)
+                || (before > 0 && before < s.job.start)
+            {
+                continue;
+            }
             let sent = qpc_now();
             let input = Input {
                 controller: link.serial,
@@ -333,7 +349,10 @@ impl Taps {
         }
     }
     pub fn decision(&self, at: i64, accepted: bool) {
-        if let Some(s) = self.0[1].get() {
+        if let Some(s) = self.0[1].get()
+            && matches!(s.job.cfg.mode, IMAGES | CLIPS)
+            && at >= s.job.start
+        {
             s.event(Item::Decision(at, accepted));
         }
     }
@@ -343,19 +362,29 @@ impl Taps {
             return;
         }
         if let Some(s) = self.0[1].get()
+            && s.job.cfg.mode == CLIPS
             && at >= s.job.start
             && at > s.job.counts.press.fetch_max(at, Relaxed)
         {
             s.event(Item::Trigger(Trigger {
                 owner: e.epoch,
                 context: e.context,
-                history: e.history.clone(),
+                // The controller freezes up to half a second before a press.
+                // A new clip session has no consent for earlier polls.
+                history: e
+                    .history
+                    .iter()
+                    .copied()
+                    .filter(|p| p.at >= s.job.start)
+                    .collect(),
             }));
         }
     }
     pub fn receipt(&self, owner: u64, r: Receipt) {
         if self.0[1].mode.load(Acquire) == u64::from(CLIPS)
             && let Some(s) = self.0[1].get()
+            && s.job.cfg.mode == CLIPS
+            && r.press >= s.job.start
         {
             s.event(Item::Receipt(owner, r));
         }
@@ -363,6 +392,8 @@ impl Taps {
     pub fn feedback(&self, h: crate::journal::Header, body: &[u8]) {
         if self.0[1].mode.load(Acquire) == u64::from(CLIPS)
             && let Some(s) = self.0[1].get()
+            && s.job.cfg.mode == CLIPS
+            && h.captured >= s.job.start
         {
             s.event(Item::Feedback(h, body.to_vec()));
         }
@@ -437,14 +468,30 @@ impl Taps {
                 }
             });
         let pose_at = pose.as_ref().map(|p| p.at);
+        let mut context = input.context;
+        // A fresh frame can still refer to a frozen press or poll from the
+        // previous session. Do not export that historical controller sample.
+        if context.trigger_at < s.job.start {
+            context.trigger_at = 0;
+        }
+        if context.input < s.job.start {
+            context.flags &= !crate::live_v3::CONNECTED;
+            context.paddles = 0;
+        }
         let entry = Observation {
             meta: m,
             owner: input.epoch,
             at,
             micros,
-            context: input.context,
-            requested: c.port.latest.try_lock().ok().map(|v| *v),
-            previous: input.receipt,
+            context,
+            requested: c
+                .port
+                .latest
+                .try_lock()
+                .ok()
+                .map(|v| *v)
+                .filter(|v| v.at >= s.job.start),
+            previous: input.receipt.filter(|r| r.press >= s.job.start),
             result: if s.job.cfg.mode == TRAINING {
                 *tracker.unwrap_or(reply)
             } else {
@@ -467,5 +514,220 @@ impl Taps {
         } else if let Some(at) = pose_at {
             s.last_pose.store(at, Release);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::vision::model::Models;
+
+    const START: i64 = 100;
+
+    fn capture() -> Arc<Capture> {
+        let (port, _commands) = Port::create(1).unwrap();
+        Capture::new(port, None, false, true).unwrap()
+    }
+
+    // Only the producer side, no writer, file, codec or capture thread.
+    fn sink(c: &Arc<Capture>, mode: u32) -> (Arc<Sink>, Inlet) {
+        open(&Arc::new(Job {
+            cfg: Config {
+                ticket: u64::from(mode) + 10,
+                mode,
+                id: "fixture".into(),
+                root: Default::default(),
+                created: String::new(),
+                gst: Default::default(),
+                hwnd: 0,
+                pid: 0,
+                title: String::new(),
+                encoding: String::new(),
+                plugin: None,
+                context: Value::Null,
+                duration_ms: 0,
+                bytes: 0,
+            },
+            start: START,
+            manual: None,
+            port: c.port.clone(),
+            source: None,
+            capture: Some(c.clone()),
+            stop: AtomicBool::new(false),
+            counts: Default::default(),
+            status: Default::default(),
+        }))
+    }
+
+    #[test]
+    fn pressure_rolls_back_reservations_and_retains_metadata() {
+        let c = capture();
+        let (s, rx) = sink(&c, IMAGES);
+        let taps = &c.port.recordings;
+        let _guard = taps.attach(1, &s).unwrap();
+        let counts = &s.job.counts;
+        let mut first = s.reserve(BUDGET - 8, true).unwrap();
+        let second = s.reserve(4, true).unwrap();
+        assert!(s.reserve(4, true).is_none()); // image slots full
+        assert!(first.extend(4));
+        assert!(!first.extend(1));
+        assert!(s.reserve(1, false).is_none()); // bytes full
+        assert_eq!(counts.memory.load(Relaxed), BUDGET);
+        assert_eq!(counts.queued.load(Relaxed), 2);
+
+        let display = Display::new(&mut Models::default(), false, true, false);
+        let frame = Arc::new(Frame {
+            meta: Metadata {
+                capture: START,
+                width: 1,
+                height: 1,
+                ..Default::default()
+            },
+            pixels: vec![0; 4],
+            ..Default::default()
+        });
+        let input = Evidence {
+            context: Context {
+                flags: crate::live_v3::CONNECTED,
+                input: START - 1,
+                trigger_at: START - 1,
+                ..Default::default()
+            },
+            receipt: Some(Receipt {
+                press: START - 1,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        taps.frame(
+            &c,
+            &display,
+            &frame,
+            &input,
+            &Reply::default(),
+            None,
+            &[],
+            START,
+            0,
+            true,
+            false,
+            false,
+        );
+        let Item::Frame(o, None) = rx.try_recv().unwrap().item else {
+            panic!("expected observation without retained pixels");
+        };
+        assert_eq!(o.meta.capture, START);
+        assert_eq!(o.context.trigger_at, 0);
+        assert_eq!(o.context.flags & crate::live_v3::CONNECTED, 0);
+        assert!(o.previous.is_none());
+        assert_eq!(Arc::strong_count(&frame), 1);
+        drop((first, second));
+        assert_eq!(counts.images.load(Relaxed), 0);
+        assert_eq!(counts.memory.load(Relaxed), 0);
+
+        let full: Vec<_> = (0..CAPACITY)
+            .map(|_| s.reserve(0, false).unwrap())
+            .collect();
+        taps.decision(START, true);
+        assert_eq!(counts.events.load(Relaxed), 1);
+        drop(full);
+        assert_eq!(counts.queued.load(Relaxed), 0);
+        drop(rx);
+        taps.decision(START, true);
+        assert_eq!(counts.events.load(Relaxed), 2);
+        assert_eq!(counts.queued.load(Relaxed), 0);
+    }
+
+    #[test]
+    fn only_the_current_capture_and_consented_clip_history_are_recorded() {
+        let c = capture();
+        let taps = &c.port.recordings;
+        let (s, rx) = sink(&c, CLIPS);
+        let guard = taps.attach(1, &s).unwrap();
+        assert!(!taps.pixels());
+        assert_eq!(taps.diagnostic_ticket(&capture(), START), 0);
+        assert_eq!(taps.diagnostic_ticket(&c, START - 1), 0);
+        assert_eq!(taps.diagnostic_ticket(&c, START), s.job.cfg.ticket);
+        let mut e = Evidence::default();
+        e.context.trigger_at = START - 1;
+        e.history.extend([START - 1, START].map(|at| Poll {
+            at,
+            ..Default::default()
+        }));
+        taps.trigger(&e);
+        taps.decision(START - 1, true);
+        taps.receipt(
+            1,
+            Receipt {
+                press: START - 1,
+                ..Default::default()
+            },
+        );
+        taps.feedback(
+            crate::journal::Header {
+                captured: START - 1,
+                ..Default::default()
+            },
+            b"{}",
+        );
+        assert!(rx.try_recv().is_err());
+        e.context.trigger_at = START;
+        taps.trigger(&e);
+        taps.trigger(&e);
+        let Item::Trigger(t) = rx.try_recv().unwrap().item else {
+            panic!("expected trigger")
+        };
+        assert_eq!(t.history.len(), 1);
+        assert_eq!(t.history[0].at, START);
+        let pending = s.reserve(16, false).unwrap();
+        s.job.pause();
+        assert!(!s.send(pending, Item::Decision(START, true)));
+        assert_eq!(s.job.counts.memory.load(Relaxed), 0);
+        assert_eq!(taps.diagnostic_ticket(&c, START), 0);
+        assert!(rx.try_recv().is_err());
+        drop(guard);
+        let (next, _) = sink(&c, IMAGES);
+        let _guard = taps.attach(1, &next).unwrap();
+        assert_eq!(taps.diagnostic_ticket(&c, START), next.job.cfg.ticket);
+        assert!(taps.pixels());
+        next.job.pause();
+        assert!(!taps.pixels());
+        assert_eq!(taps.diagnostic_ticket(&c, START), 0);
+    }
+
+    #[test]
+    fn stopping_a_take_ends_input_and_pixel_demand_before_unlocking_training() {
+        let c = capture();
+        let taps = &c.port.recordings;
+        let (s, rx) = sink(&c, TRAINING);
+        let submit = |at| {
+            taps.input(
+                Sample {
+                    at,
+                    ..Default::default()
+                },
+                Pad::default(),
+                true,
+                false,
+                at,
+                true,
+            )
+        };
+        submit(START);
+        let guard = taps.attach(1, &s).unwrap();
+        assert!(taps.training() && taps.pixels());
+        assert_eq!(taps.diagnostic_ticket(&c, START), 0);
+        submit(START - 1);
+        let reader = taps.0[1].listener.read().unwrap();
+        submit(START);
+        drop(reader);
+        assert!(matches!(rx.try_recv().unwrap().item, Item::Input(i) if i.raw.at == START));
+        s.job.pause();
+        submit(START + 1);
+        assert!(taps.training() && !taps.pixels());
+        drop(guard);
+        assert!(!taps.training() && !taps.pixels());
+        submit(START + 2);
+        assert!(rx.try_recv().is_err());
     }
 }

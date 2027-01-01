@@ -505,6 +505,30 @@ mod tests {
         })
     }
     #[test]
+    fn byte_and_age_pressure_drop_orphaned_frames_until_a_keyframe() {
+        // Reuse one small payload to exercise the byte ceiling without a
+        // large allocation. The packet count stays below its separate cap.
+        let data = Arc::<[u8]>::from(vec![0; MAX_RING / 256]);
+        let mut ring = Ring::default();
+        for i in 1..=257 {
+            let mut p = packet(i, i, 1, i == 1 || i == 4);
+            p.data = data.clone();
+            ring.add(p);
+        }
+        assert_eq!(ring.packets.front().unwrap().at, 4);
+        assert_eq!(ring.size, 254 * data.len());
+        let boundary = 4 + ticks(9000);
+        ring.add(packet(boundary, 258, 1, false));
+        assert_eq!(ring.packets.front().unwrap().at, 4);
+        ring.add(packet(boundary + 1, 259, 1, false));
+        assert!(ring.packets.is_empty());
+        assert_eq!((ring.size, ring.key), (0, 0));
+        ring.add(packet(boundary + 2, 260, 1, false));
+        ring.add(packet(boundary + 3, 261, 1, true));
+        assert_eq!(ring.packets.len(), 1);
+        assert_eq!(ring.key, boundary + 3);
+    }
+    #[test]
     fn cut_preserves_reference_frames_and_never_crosses_recovery() {
         let mut ring = Ring::default();
         for i in 1..=6 {
