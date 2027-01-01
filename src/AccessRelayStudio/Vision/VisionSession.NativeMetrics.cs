@@ -108,7 +108,9 @@ internal sealed partial class VisionSession
                 }
                 _nativeSamples[_metricIndex] = new(item.Sequence, item.Capture, item.Started, item.Completed,
                     item.Compositor > 0 ? item.Compositor : null, item.Token, item.Flags, confidence,
-                    (item.Disposition & 4) != 0, (item.Disposition & 8) != 0, fresh);
+                    (item.Disposition & 4) != 0, (item.Disposition & 8) != 0, fresh,
+                    item.DecoderOutput > 0 ? new StreamFrameTicks(item.DecoderInput, item.DecoderOutput,
+                        item.Submitted, item.ShownDecode, item.Shown) : null);
                 _metricIndex = (_metricIndex + 1) % _nativeSamples.Length;
                 _metricCount = Math.Min(_nativeSamples.Length, _metricCount + 1);
             }
@@ -118,7 +120,9 @@ internal sealed partial class VisionSession
 
     private readonly record struct NativeFrame(long Sequence, long CaptureTicks, long StartedTicks, long CompletedTicks,
         long? CompositorTicks, long Token, uint Flags, double? Confidence, bool PredictionSubmitted,
-        bool PredictionQueued, bool SourceFresh);
+        bool PredictionQueued, bool SourceFresh, StreamFrameTicks? Stream);
+    private readonly record struct StreamFrameTicks(long DecoderInput, long DecoderOutput, long Submitted,
+        long ShownDecode, long Shown);
     private readonly NativeFrame[] _nativeSamples = new NativeFrame[2048];
 
     private object NativeReport(string reason, long fromTimestamp, long throughTimestamp)
@@ -152,6 +156,7 @@ internal sealed partial class VisionSession
             settings = _activeSettings, status, output = _runtime.VisionStatus, frames, streamTelemetry = _runtime.VisionStreamTelemetry, lastAttempt = _runtime.LastVisionAttempt,
             lastAction = _runtime.LastVisionAction, captureTimeBasis = status.CapturePipeline?.CaptureTimeBasis,
             modelManifestHash = manifestHash, sourceEpoch = stats.SourceEpoch, processId = Environment.ProcessId,
+            processStartFileTimeUtc = _diagnosticProcessStart,
             gcScope = "Process GC pauses require ETW correlation. Managed allocation and collection counters are unavailable on native workers.",
             sampleCount = frames.Length, p50Ms = P(.5), p95Ms = P(.95), p99Ms = P(.99), maximumMs = P(1),
             counters = new { stats.Observed, stats.Modes, stats.Backend, stats.Decisions, stats.Expired, stats.Dropped, stats.CaptureDrops, stats.Superseded, stats.Gaps,

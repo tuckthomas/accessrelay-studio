@@ -578,6 +578,11 @@ fn process(shared: &State, opts: Source, mut providers: Providers) -> Result<(),
             prepared: -1,
             inference: -1,
             readback: frame.readback_us,
+            decoder_input: m.timing.input_qpc,
+            decoder_output: m.timing.output_qpc,
+            submitted: m.timing.submitted_qpc,
+            shown_decode: m.timing.shown_decode_qpc,
+            shown: m.timing.shown_qpc,
             ..Default::default()
         };
         let tracked = if let Some(p) = &mut providers.tracker {

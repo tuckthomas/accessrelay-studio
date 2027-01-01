@@ -161,7 +161,24 @@ internal sealed partial class VisionSession : IDisposable
     private volatile bool _directTelemetry;
     internal string StreamTelemetryReaderStatus => _runtime.UsesNativeEngine ? _runtime.VisionStreamTelemetry.Message : _directTelemetry ? "Reading Xbox WebRTC statistics." : _telemetryReader?.Status ?? "Stream statistics reader has not started.";
     private bool _disposed;
-    private readonly record struct FrameMetric(long Sequence, long CaptureTicks, long CompletedTicks,
+    // This value identifies the process lifetime across PID reuse. It is never
+    // used as a clock for frame durations or subtracted from QPC timestamps.
+    private readonly long? _diagnosticProcessStart = ReadDiagnosticProcessStart();
+    private static long? ReadDiagnosticProcessStart()
+    {
+        try
+        {
+            using var process = Process.GetCurrentProcess();
+            return process.StartTime.ToFileTimeUtc();
+        }
+        catch (Exception error) when (error is InvalidOperationException or System.ComponentModel.Win32Exception
+            or NotSupportedException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
+    private readonly record struct FrameMetric(long Sequence, long CaptureTicks, long StartedTicks, long CompletedTicks,
         double ProcessingMs, bool PredictionSubmitted, bool PredictionAccepted, VisionStatusSnapshot Output,
         long AllocatedBytes, int Gen0Collections, int Gen1Collections, int Gen2Collections, long? CompositorTicks,
         VisionSignalObservation? Signal, VisionSignalContext? PhysicalContext, ControllerState? RequestedOutput, bool SourceFresh)
@@ -791,7 +808,7 @@ internal sealed partial class VisionSession : IDisposable
                         }
                         lock (_gate)
                         {
-                            _metrics[_metricIndex] = new(frame.Sequence, frame.CaptureTicks, completed, processingMs,
+                            _metrics[_metricIndex] = new(frame.Sequence, frame.CaptureTicks, started, completed, processingMs,
                                 submitted, accepted, _runtime.VisionStatus, GC.GetAllocatedBytesForCurrentThread() - allocatedAtStart,
                                 GC.CollectionCount(0) - gen0, GC.CollectionCount(1) - gen1, GC.CollectionCount(2) - gen2, frame.CompositorTicks,
                                 predictor is null ? null : _signal, signalContext, _runtime.Latest?.Output, fresh)
@@ -991,7 +1008,8 @@ internal sealed partial class VisionSession : IDisposable
         double Percentile(double quantile) => samples.Length == 0 ? 0 : samples[Math.Max(0, (int)Math.Ceiling(samples.Length * quantile) - 1)];
         var report = new
         {
-            version = 4, exportedAtUtc = DateTimeOffset.UtcNow, stopwatchFrequency = Stopwatch.Frequency,
+            version = 4, engine = "managed", exportedAtUtc = DateTimeOffset.UtcNow, stopwatchFrequency = Stopwatch.Frequency,
+            processId = Environment.ProcessId, processStartFileTimeUtc = _diagnosticProcessStart,
             reason, fromTimestamp, throughTimestamp,
             predictor = _livePredictor is { } predictor ? new { predictor.Name,
                 assembly = predictor.GetType().Assembly.GetName().Name,

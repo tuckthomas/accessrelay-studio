@@ -239,6 +239,86 @@ def correlate_trace(document):
             "by_stage_high": _overlap_summary(rows, "gc_overlap_high_ms")}
 
 
+def correlate_vision(document, diagnostic):
+    """Join one bounded diagnostic window by process lifetime, without copying private settings."""
+    engine = diagnostic.get("engine")
+    if (engine not in ("managed", "rust") or type(diagnostic.get("version")) is not int
+            or diagnostic["version"] != (4 if engine == "managed" else 5)):
+        raise ValueError("expected a managed v4 or Rust v5 frame diagnostic with exact timestamps")
+    for field, name in (("processId", "pid"), ("stopwatchFrequency", "frequency"),
+                        ("processStartFileTimeUtc", "process_start_filetime")):
+        value = diagnostic.get(field)
+        if (type(value) is not int or value <= 0 or type(document.get(name)) is not int
+                or document[name] != value):
+            raise ValueError(f"missing or mismatched {field}")
+    trace = document.get("trace")
+    if trace is not None and "process_start_filetime" in trace:
+        stamp = trace["process_start_filetime"]
+        if type(stamp) is not int or stamp != document["process_start_filetime"]:
+            raise ValueError("GC events belong to another process lifetime")
+    frames, count = diagnostic.get("frames"), diagnostic.get("sampleCount")
+    if (not isinstance(frames, list) or type(count) is not int or count != len(frames)
+            or not 1 <= count <= 2048):
+        raise ValueError("missing, incomplete or oversized frame diagnostic")
+    extra = document.get("intervals", [])
+    if not isinstance(extra, list):
+        raise ValueError("intervals must be an array")
+    intervals = list(extra)
+    generated = {}
+    def add(stage, start, end, **info):
+        if not 0 < start <= end:
+            raise ValueError(f"invalid {stage} timestamps")
+        intervals.append(dict(stage=stage, start=start, end=end, engine=engine, **info))
+        generated[stage] = generated.get(stage, 0) + 1
+
+    # Manual exports use record property names. The automatic writer uses camel case.
+    def field(obj, key):
+        lower = key[0].lower() + key[1:]
+        if not isinstance(obj, dict) or (key in obj and lower in obj):
+            raise ValueError(f"malformed or ambiguous {key}")
+        return obj.get(key, obj.get(lower))
+
+    def tick(obj, key):
+        n = field(obj, key)
+        if type(n) is not int or n < 0:
+            raise ValueError(f"invalid or missing {key}")
+        return n
+
+    last = -1
+    last_shown = 0
+    for frame in frames:
+        seq = tick(frame, "Sequence")
+        if seq <= last:
+            raise ValueError("frame sequences must be strictly increasing")
+        last = seq
+        capture, started, completed = (tick(frame, name) for name in
+                                       ("CaptureTicks", "StartedTicks", "CompletedTicks"))
+        stream = field(frame, "Stream")
+        if stream is not None:
+            entered, decoded, submitted, prior, shown = (tick(stream, name) for name in
+                ("DecoderInput", "DecoderOutput", "Submitted", "ShownDecode", "Shown"))
+            if engine != "rust" or decoded != capture or bool(prior) != bool(shown):
+                raise ValueError("stream timestamp does not identify a complete native frame")
+            if entered:
+                add("decode", entered, decoded, sequence=seq)
+            if submitted:
+                add("decode_to_submit", decoded, submitted, sequence=seq)
+            if shown:
+                if shown <= last_shown:
+                    raise ValueError("duplicate or reordered display acknowledgement")
+                # The display acknowledgement can be for a different picture.
+                add("decode_to_display", prior, shown, reported_on_sequence=seq)
+                last_shown = shown
+        add("vision_wait", capture, started, sequence=seq)
+        add("vision_processing", started, completed, sequence=seq)
+    lost = diagnostic.get("counters", {}).get("lostSamples") if engine == "rust" else None
+    if engine == "rust" and (type(lost) is not int or lost < 0):
+        raise ValueError("missing native sample loss counter")
+    result = correlate_trace({**document, "intervals": intervals})
+    result["vision_window"] = dict(engine=engine, samples=count, lost_samples=lost, stages=generated)
+    return result
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--seed", type=int, default=20261225)
@@ -248,7 +328,10 @@ def main():
     action.add_argument("--compare", type=Path)
     action.add_argument("--correlate", type=Path)
     action.add_argument("--schema", action="store_true")
+    parser.add_argument("--vision", type=Path, help="include a frame diagnostic with --correlate")
     args = parser.parse_args()
+    if args.vision and not args.correlate:
+        parser.error("--vision requires --correlate")
     if args.profiles:
         args.profiles.mkdir(exist_ok=True, parents=True)
         for p in PROFILES:
@@ -258,7 +341,12 @@ def main():
                 writer.writerows(schedule(p, args.packets, args.seed))
     elif args.correlate:
         document = json.loads(args.correlate.read_text(encoding="utf-8-sig"))
-        print(json.dumps(correlate_trace(document), allow_nan=False))
+        if args.vision:
+            diagnostic = json.loads(args.vision.read_text(encoding="utf-8-sig"))
+            result = correlate_vision(document, diagnostic)
+        else:
+            result = correlate_trace(document)
+        print(json.dumps(result, allow_nan=False))
     elif args.compare:
         print(report(json.loads(s) for s in args.compare.read_text(encoding="utf-8-sig").splitlines() if s.strip()))
     else:

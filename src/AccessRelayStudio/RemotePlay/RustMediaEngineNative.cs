@@ -7,7 +7,7 @@ namespace AccessRelayStudio.RemotePlay;
 internal static partial class RustMediaEngineNative
 {
     private const string Library = "relay:mediaengine";
-    internal const uint AbiVersion = 7;
+    internal const uint AbiVersion = 8;
 
     internal const int Ok = 0;
     internal const int ErrInvalidArg = -1;
@@ -213,6 +213,8 @@ internal static partial class RustMediaEngineNative
         uint cbSize = (uint)Marshal.SizeOf<SessionCallbacks>();
         uint telSize = (uint)Marshal.SizeOf<Telemetry>();
         uint frameSize = (uint)Marshal.SizeOf<VideoFrame>();
+        if (Marshal.SizeOf<FrameSample>() != 136)
+            throw new InvalidOperationException("Unexpected Rust frame metric layout.");
         if (info.AbiVersion != AbiVersion ||
             info.StructSizeConfig != cfgSize ||
             info.StructSizeCallbacks != cbSize ||

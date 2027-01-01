@@ -14,6 +14,7 @@ internal static partial class RustMediaEngineNative
         public long Token;
         public double Confidence;
         public uint Flags, Disposition;
+        public long DecoderInput, DecoderOutput, Submitted, ShownDecode, Shown;
     }
 
     [LibraryImport(Library)]

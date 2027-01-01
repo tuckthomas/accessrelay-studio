@@ -15,7 +15,7 @@ use crate::{
     session::MediaSession,
 };
 
-pub const AR_MEDIA_ABI_VERSION: u32 = 7;
+pub const AR_MEDIA_ABI_VERSION: u32 = 8;
 
 pub const AR_OK: i32 = 0;
 pub const AR_ERR_INVALID_ARG: i32 = -1;

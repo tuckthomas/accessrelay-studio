@@ -28,7 +28,16 @@ pub(crate) struct Sample {
     pub confidence: f64,
     pub flags: u32,
     pub disposition: u32,
+    // The current decoder output anchors this frame. An acknowledgement
+    // can refer to an earlier frame, so preserve its own decode timestamp.
+    pub decoder_input: i64,
+    pub decoder_output: i64,
+    pub submitted: i64,
+    pub shown_decode: i64,
+    pub shown: i64,
 }
+// ABI 8, matched by RustMediaEngineNative.FrameSample.
+const _: () = assert!(size_of::<Sample>() == 136);
 const LIMIT: usize = 2048;
 pub(super) struct Metrics {
     queue: Mutex<VecDeque<Sample>>,
@@ -69,6 +78,9 @@ pub unsafe extern "C" fn ar_engine_metrics_v1(
         if out.is_null()
             || count.is_null()
             || lost.is_null()
+            || !out.is_aligned()
+            || !count.is_aligned()
+            || !lost.is_aligned()
             || capacity == 0
             || capacity > 256
             || bytes != size_of::<Sample>()

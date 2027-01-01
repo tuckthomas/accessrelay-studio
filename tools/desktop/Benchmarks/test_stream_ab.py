@@ -1,5 +1,5 @@
 import unittest
-from stream_ab import compare, correlate_trace, report, schedule, summary
+from stream_ab import compare, correlate_trace, correlate_vision, report, schedule, summary
 
 
 class Tests(unittest.TestCase):
@@ -49,6 +49,66 @@ class Tests(unittest.TestCase):
                     dict(pauses=[[15, 25, 20]]), dict(pauses=[[15, None, 24]])):
             with self.assertRaises(ValueError):
                 correlate_trace(dict(data, trace={**trace, **bad}))
+
+    def test_join_direct_frames_and_a_late_display_acknowledgement(self):
+        created = 134432895123456789
+        identity = dict(pid=8, process_start=1000, frequency=1000, process_start_filetime=created)
+        trace = dict(identity, start=1050, end=1200, pauses=[[1122, 1125, 1130]], gaps=[[1090, 1100]])
+        extra = [dict(stage="controller", start=1119, end=1124)]
+        frame = dict(Sequence=18, CaptureTicks=1110, StartedTicks=1120, CompletedTicks=1135,
+                     Stream=dict(DecoderInput=1095, DecoderOutput=1110, Submitted=1114,
+                                 ShownDecode=1050, Shown=1080))
+        window = dict(version=5, engine="rust", processId=8, processStartFileTimeUtc=created,
+                      stopwatchFrequency=1000, sampleCount=1, frames=[frame], counters=dict(lostSamples=2),
+                      settings=dict(private=True))
+        result = correlate_vision(dict(identity, intervals=extra, trace=trace), window)
+        self.assertEqual(result["vision_window"]["lost_samples"], 2)
+        self.assertEqual(result["excluded"], 1)
+        self.assertEqual(len(extra), 1)
+        self.assertNotIn("settings", result)
+        rows = {r["stage"]: r for r in result["intervals"]}
+        self.assertEqual(rows["controller"]["gc_overlap_ms"], 2)
+        self.assertEqual(rows["decode"]["gc_coverage"], "trace_gap")
+        self.assertEqual(rows["decode_to_submit"]["duration_ms"], 4)
+        displayed = rows["decode_to_display"]
+        self.assertEqual((displayed["start"], displayed["end"]), (1050, 1080))
+        self.assertEqual(displayed["reported_on_sequence"], 18)
+        self.assertNotIn("sequence", displayed)
+        self.assertEqual(rows["vision_wait"]["gc_overlap_ms"], 0)
+        processing = rows["vision_processing"]
+        self.assertEqual((processing["gc_overlap_low_ms"], processing["gc_overlap_high_ms"]), (3, 8))
+        self.assertIsNone(processing["gc_overlap_ms"])
+        for stream in (dict(frame["Stream"], DecoderOutput=1111), dict(frame["Stream"], Shown=0)):
+            with self.assertRaises(ValueError):
+                correlate_vision(identity, dict(window, frames=[dict(frame, Stream=stream)]))
+        with self.assertRaises(ValueError):
+            correlate_vision(dict(identity, trace=dict(trace, process_start_filetime=created + 1)), window)
+
+    def test_vision_diagnostic_requires_exact_ticks_and_process_identity(self):
+        identity = dict(pid=8, process_start=1000, frequency=1000, process_start_filetime=123456789)
+        frame = dict(sequence=0, captureTicks=1001, startedTicks=1004, completedTicks=1011)
+        window = dict(version=4, engine="managed", processId=8, processStartFileTimeUtc=123456789,
+                      stopwatchFrequency=1000, sampleCount=1, frames=[frame])
+        result = correlate_vision(identity, window)
+        self.assertEqual(result["excluded"], 2)
+        self.assertEqual(result["vision_window"]["stages"], {"vision_wait": 1, "vision_processing": 1})
+        self.assertIsNone(result["vision_window"]["lost_samples"])
+        self.assertEqual([r["duration_ms"] for r in result["intervals"]], [3, 7])
+        for changed in (dict(processId=7), dict(processStartFileTimeUtc=123456788), dict(stopwatchFrequency=999),
+                        dict(frames=[dict(frame, startedTicks=None)]), dict(frames=[dict(frame, completedTicks=1003)]),
+                        dict(frames=[dict(frame, StartedTicks=1004)]), dict(frames=[frame, frame], sampleCount=2),
+                        dict(sampleCount=2)):
+            with self.assertRaises(ValueError):
+                correlate_vision(identity, {**window, **changed})
+
+    def test_window_or_missing_decode_timestamp_does_not_invent_a_sample(self):
+        identity = dict(pid=8, process_start=1000, frequency=1000, process_start_filetime=123456789)
+        frame = dict(sequence=1, captureTicks=1100, startedTicks=1101, completedTicks=1110, stream=None)
+        window = dict(version=5, engine="rust", processId=8, processStartFileTimeUtc=123456789,
+                      stopwatchFrequency=1000, sampleCount=1, frames=[frame], counters=dict(lostSamples=0))
+        for stream in (None, dict(decoderInput=0, decoderOutput=1100, submitted=0, shownDecode=0, shown=0)):
+            result = correlate_vision(identity, dict(window, frames=[dict(frame, stream=stream)]))
+            self.assertEqual(result["vision_window"]["stages"], {"vision_wait": 1, "vision_processing": 1})
 
     def test_profiles(self):
         for profile, losses in zip(("lan", "single-0.1", "single-1", "burst", "jitter"), (0, 10, 100, 99, 0)):
