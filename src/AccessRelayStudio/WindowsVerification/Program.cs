@@ -43,6 +43,11 @@ if (args is ["--caption-models-check"]) { await CaptionModelChecks.RunAsync(); r
 if (args is ["--caption-models-vulkan"]) { await CaptionModelChecks.RunAsync(vulkan: true); return; }
 if (args is ["--caption-models-probe"]) { CaptionModelChecks.Probe(); return; }
 if (args is ["--caption-visuals", .. var cropFiles]) { CaptionVisualChecks.Run(cropFiles); return; }
+if (args is ["--rust-image-reference", var destination])
+{
+    RustImageReference.Write(destination);
+    return;
+}
 if (args is ["--rtmo-checks"])
 {
     RtmoChecks.Verify();

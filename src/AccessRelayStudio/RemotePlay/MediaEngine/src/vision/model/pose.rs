@@ -26,6 +26,22 @@ fn map(crop: Region, b: Region) -> Region {
         height: b.height * crop.height,
     }
 }
+// Live inference runs in a cropped thumbnail. Acquisition can instead pass a
+// search region directly to the model. Only the former needs this second map.
+fn restore(crop: Region, people: &[Person], output: &mut Vec<Person>) {
+    output.clear();
+    for person in people {
+        let mut p = *person;
+        p.bounds = map(crop, p.bounds);
+        for k in &mut p.keypoints {
+            k.x = crop.left + k.x * crop.width;
+            k.y = crop.top + k.y * crop.height;
+        }
+        if p.valid() {
+            output.push(p);
+        }
+    }
+}
 fn duplicate(a: &Person, b: &Person, aspect: f64) -> bool {
     let scale = a.bounds.height.min(b.bounds.height);
     if scale <= 0. {
@@ -111,18 +127,7 @@ impl Pose {
             Some(Region::FULL),
             &mut self.scratch,
         )?;
-        output.clear();
-        for person in &self.scratch {
-            let mut p = *person;
-            p.bounds = map(crop, p.bounds);
-            for k in &mut p.keypoints {
-                k.x = crop.left + k.x * crop.width;
-                k.y = crop.top + k.y * crop.height;
-            }
-            if p.valid() {
-                output.push(p);
-            }
-        }
+        restore(crop, &self.scratch, output);
         Ok(())
     }
     pub(super) fn acquired(&self) -> &[Person] {
@@ -149,17 +154,13 @@ impl Pose {
         search: Option<Region>,
         output: &mut Vec<Person>,
     ) -> Result<()> {
-        let region = search.unwrap_or(Region::FULL);
-        let (w, h) = (src.w as f64, src.h as f64);
-        let ratio = (size as f64 / (w * region.width)).min(size as f64 / (h * region.height));
-        let rw = ((w * region.width * ratio) as usize).clamp(1, size);
-        let rh = ((h * region.height * ratio) as usize).clamp(1, size);
+        let fit = PoseFit::new([src.w, src.h], size, search);
         let input = runner.prepare(&[1, 3, size as i64, size as i64])?;
         input.fill(114.);
         sampler.fill(
             src,
-            region,
-            [rw, rh],
+            fit.region,
+            fit.content,
             [size, size],
             Normalize::Bgr(1., 0.),
             input,
@@ -167,23 +168,58 @@ impl Pose {
         runner.run()?;
         let det = runner.output(0)?.1;
         let joints = runner.output(1)?.1;
+        fit.decode(det, joints, candidates, output)
+    }
+}
+
+// RTMO pads on the right and bottom. Invert the original continuous scale,
+// not the truncated content dimensions used when filling the input tensor.
+struct PoseFit {
+    region: Region,
+    content: [usize; 2],
+    scale: [f64; 2],
+    aspect: f64,
+    floor: f64,
+}
+impl PoseFit {
+    fn new([w, h]: [usize; 2], size: usize, search: Option<Region>) -> Self {
+        let region = search.unwrap_or(Region::FULL);
+        let (w, h) = (w as f64, h as f64);
+        let ratio = (size as f64 / (w * region.width)).min(size as f64 / (h * region.height));
+        Self {
+            region,
+            content: [
+                ((w * region.width * ratio) as usize).clamp(1, size),
+                ((h * region.height * ratio) as usize).clamp(1, size),
+            ],
+            scale: [ratio * w, ratio * h],
+            aspect: w / h,
+            floor: if search.is_some() { 0.25 } else { 0.45 },
+        }
+    }
+    fn decode(
+        &self,
+        det: &[f32],
+        joints: &[f32],
+        candidates: &mut Vec<usize>,
+        output: &mut Vec<Person>,
+    ) -> Result<()> {
+        candidates.clear();
+        output.clear();
         let n = det.len() / 5;
         if n > 65536 || n * 5 != det.len() || n * 51 != joints.len() {
             return Err(invalid("17-joint pose output"));
         }
-        let floor = if search.is_some() { 0.25 } else { 0.45 };
-        candidates.clear();
         for i in 0..n {
             let v = &det[5 * i..][..5];
-            if (floor..=1.).contains(&(v[4] as f64)) && v[..4].iter().all(|x| x.is_finite()) {
+            if (self.floor..=1.).contains(&(v[4] as f64)) && v[..4].iter().all(|x| x.is_finite()) {
                 candidates.push(i);
             }
         }
         candidates
             .sort_unstable_by(|&a, &b| det[b * 5 + 4].total_cmp(&det[a * 5 + 4]).then(a.cmp(&b)));
-        let x = |v: f32| region.left + v as f64 / (ratio * w);
-        let y = |v: f32| region.top + v as f64 / (ratio * h);
-        output.clear();
+        let x = |v: f32| self.region.left + v as f64 / self.scale[0];
+        let y = |v: f32| self.region.top + v as f64 / self.scale[1];
         for &i in candidates.iter() {
             let v = &det[5 * i..][..5];
             let (left, top) = (x(v[0]).clamp(0., 1.), y(v[1]).clamp(0., 1.));
@@ -211,9 +247,9 @@ impl Pose {
                 };
             }
             if p.valid()
-                && output
-                    .iter()
-                    .all(|q| iou(q.bounds, p.bounds) < 0.45 && !duplicate(&p, q, w / h))
+                && output.iter().all(|q| {
+                    iou(q.bounds, p.bounds, 1e-10) < 0.45 && !duplicate(&p, q, self.aspect)
+                })
             {
                 output.push(p);
                 if output.len() == 40 {
@@ -444,6 +480,211 @@ impl Hand {
                 distance(p.x, p.y)
             })
             .fold(f64::INFINITY, f64::min);
+    }
+}
+
+// Shared by the two opt-in postprocessing measurements. Keep setup, model
+// execution, allocation warmup and printing outside the measured samples.
+#[cfg(test)]
+pub(super) fn measure_decode(name: &str, mut run: impl FnMut()) {
+    for _ in 0..10 {
+        run();
+    }
+    let mut ns = [0; 100];
+    for sample in &mut ns {
+        let start = std::time::Instant::now();
+        run();
+        *sample = start.elapsed().as_nanos();
+    }
+    ns.sort_unstable();
+    eprintln!(
+        "{name} samples=100 p50_ns={} p95_ns={} p99_ns={}",
+        ns[49], ns[94], ns[98]
+    );
+}
+
+#[cfg(test)]
+mod pose_checks {
+    use super::*;
+
+    #[test]
+    fn rtmo_live_thumbnail_and_direct_search_restore_all_seventeen_joints() {
+        let crop = Region {
+            left: 0.25,
+            top: 0.125,
+            width: 0.5,
+            height: 0.5,
+        };
+        let search = PoseFit::new([1280, 720], 640, Some(crop));
+        let live = PoseFit::new([640, 360], 640, Some(Region::FULL));
+        assert_eq!(search.content, [640, 360]);
+        assert_eq!(PoseFit::new([640, 360], 416, None).content, [416, 234]);
+        let det = [64., 36., 320., 180., 0.25];
+        let mut joints = [0.; 51];
+        for (i, k) in joints.chunks_exact_mut(3).enumerate() {
+            k.copy_from_slice(&[40. * i as f32, 22.5 * i as f32, 0.75]);
+        }
+        // The detector may infer a wrist beyond the thumbnail. Only the
+        // box is clipped, never the keypoint.
+        joints[9 * 3] = -16.;
+        let (mut indices, mut direct, mut local, mut mapped) = (vec![], vec![], vec![], vec![]);
+        search
+            .decode(&det, &joints, &mut indices, &mut direct)
+            .unwrap();
+        live.decode(&det, &joints, &mut indices, &mut local)
+            .unwrap();
+        restore(crop, &local, &mut mapped);
+        for people in [&direct, &mapped] {
+            assert_eq!(people.len(), 1);
+            let p = people[0];
+            let b = p.bounds;
+            assert!((b.left - 0.3).abs() < 1e-12 && (b.top - 0.175).abs() < 1e-12);
+            assert!((b.width - 0.2).abs() < 1e-12 && (b.height - 0.2).abs() < 1e-12);
+            for (i, k) in p.keypoints.iter().enumerate() {
+                let x = if i == 9 {
+                    0.2375
+                } else {
+                    0.25 + i as f64 / 32.
+                };
+                assert!((k.x - x).abs() < 1e-12);
+                assert_eq!(k.y, 0.125 + i as f64 / 32.);
+                assert_eq!(k.confidence, 0.75);
+            }
+        }
+        let odd = PoseFit::new([640, 359], 416, Some(Region::FULL));
+        assert_eq!(odd.content, [416, 233]);
+        odd.decode(&det, &joints, &mut indices, &mut local).unwrap();
+        assert!((local[0].bounds.top - 36. / (359. * 0.65)).abs() < 1e-12);
+    }
+
+    #[test]
+    fn scores_sort_stably_and_invalid_boxes_or_joints_cannot_hide_good_poses() {
+        let boxes = [
+            [0., 0., 48., 50., 0.50],
+            [64., 0., 112., 50., 0.75],
+            [128., 0., 176., 50., 0.75],
+            [192., 0., 240., 50., 0.44],
+            [256., 0., 304., 50., 0.25],
+            [320., 0., 368., 50., 0.24],
+            [0., 0., 6., 50., 1.],
+            [0., 0., 48., 15., 1.],
+            [0., 0., 48., 50., f32::NAN],
+            [0., 0., f32::INFINITY, 50., 1.],
+            [0., 0., 48., 50., 1.],
+            [0., 0., 48., 50., 1.],
+        ];
+        let mut joints = vec![0.; boxes.len() * 51];
+        joints[10 * 51 + 49] = f32::NAN;
+        joints[11 * 51 + 50] = 1.1; // live contract requires unit confidence
+        let (mut indices, mut people) = (vec![], vec![]);
+        for (search, expected) in [(None, 3), (Some(Region::FULL), 5)] {
+            let fit = PoseFit::new([640, 640], 640, search);
+            fit.decode(boxes.as_flattened(), &joints, &mut indices, &mut people)
+                .unwrap();
+            assert_eq!(people.len(), expected);
+            assert_eq!(people[0].bounds.left, 0.1);
+            assert_eq!(people[1].bounds.left, 0.2);
+            assert_eq!(people[2].confidence, 0.5);
+            assert!(
+                fit.decode(&boxes[0], &[0.; 50], &mut indices, &mut people)
+                    .is_err()
+            );
+            assert!(people.is_empty());
+            assert!(
+                fit.decode(&boxes[0][..4], &[], &mut indices, &mut people)
+                    .is_err()
+            );
+        }
+    }
+
+    #[test]
+    fn nms_uses_both_overlap_and_skeleton_agreement() {
+        let fit = PoseFit::new([640, 640], 640, None);
+        let det = [
+            [0., 0., 320., 320., 0.9],
+            [0., 0., 144., 320., 0.8], // IoU exactly 0.45 suppresses different joints too
+            [320., 0., 640., 320., 0.7], // disjoint boxes but the same skeleton
+            [320., 0., 640., 320., 0.6], // different torso
+        ];
+        let mut joints = [100., 150., 0.75].repeat(17 * det.len());
+        joints[51] = 200.;
+        joints[3 * 51 + 5 * 3] = 120.;
+        let mut people = vec![];
+        fit.decode(det.as_flattened(), &joints, &mut vec![], &mut people)
+            .unwrap();
+        assert_eq!(people.len(), 2);
+        assert_eq!(people[1].confidence, f64::from(0.6_f32));
+
+        let a = people[0];
+        let mut b = a;
+        for joint in &mut b.keypoints[..5] {
+            joint.confidence = 0.34;
+        }
+        assert!(duplicate(&a, &b, 1.)); // twelve shared, including four torso joints
+        b.keypoints[16].confidence = 0.34;
+        assert!(!duplicate(&a, &b, 1.));
+        b = a;
+        b.keypoints[5].confidence = 0.34;
+        assert!(!duplicate(&a, &b, 1.));
+        b = a;
+        b.keypoints[6].x += 0.01;
+        assert!(duplicate(&a, &b, 1.));
+        assert!(!duplicate(&a, &b, 2.));
+        b = a;
+        b.keypoints[9].x += 0.051;
+        assert!(!duplicate(&a, &b, 1.)); // one wrist exceeds 10% of body height
+        b = a;
+        for joint in &mut b.keypoints {
+            joint.y += 0.014;
+        }
+        assert!(!duplicate(&a, &b, 1.)); // mean exceeds 2.5% of body height
+    }
+
+    fn crowd() -> (Vec<f32>, Vec<f32>) {
+        let (mut boxes, mut joints) = (vec![], vec![]);
+        for i in 0..64 {
+            let x = (i % 8 * 80) as f32;
+            let y = (i / 8 * 80) as f32;
+            boxes.extend([x, y, x + 48., y + 72., 0.5 + (i % 4) as f32 / 8.]);
+            for _ in 0..17 {
+                joints.extend([x + 24., y + 36., 0.75]);
+            }
+        }
+        (boxes, joints)
+    }
+
+    #[test]
+    fn crowded_frame_is_capped_after_ranking_and_reuse_clears_old_people() {
+        let (boxes, joints) = crowd();
+        let fit = PoseFit::new([640, 640], 640, None);
+        let (mut indices, mut people) = (Vec::with_capacity(256), Vec::with_capacity(40));
+        fit.decode(&boxes, &joints, &mut indices, &mut people)
+            .unwrap();
+        assert_eq!(people.len(), 40);
+        assert_eq!(people[0].confidence, 0.875);
+        assert_eq!(people[39].confidence, 0.625);
+        fit.decode(&[], &[], &mut indices, &mut people).unwrap();
+        assert!(indices.is_empty() && people.is_empty());
+    }
+
+    #[test]
+    #[ignore = "Opt-in fixed RTMO decode workload, no model or camera"]
+    fn measure_rtmo_postprocessing() {
+        use std::hint::black_box;
+        let (boxes, joints) = crowd();
+        let fit = PoseFit::new([640, 640], 640, None);
+        let (mut indices, mut people) = (Vec::with_capacity(256), Vec::with_capacity(40));
+        measure_decode("rtmo boxes=64 joints=17", || {
+            fit.decode(
+                black_box(&boxes),
+                black_box(&joints),
+                &mut indices,
+                &mut people,
+            )
+            .unwrap();
+            black_box(people.as_slice());
+        });
+        assert_eq!(people.len(), 40);
     }
 }
 

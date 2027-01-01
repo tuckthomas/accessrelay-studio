@@ -308,7 +308,7 @@ internal sealed class VisionAnalysisModels : IVisionAnalysisModels
         }
         return lines.ToArray();
     }
-    private static void ResizeRgb(ReadOnlySpan<byte> bgra, int width, int height, int stride, VisionCrop crop, int rw, int rh,
+    internal static void ResizeRgb(ReadOnlySpan<byte> bgra, int width, int height, int stride, VisionCrop crop, int rw, int rh,
         Span<float> target, int tw, int th, float scale, float offset)
     {
         for (int y = 0; y < rh; y++) for (int x = 0; x < rw; x++)
@@ -325,7 +325,7 @@ internal sealed class VisionAnalysisModels : IVisionAnalysisModels
             }
         }
     }
-    private static void Resize(ReadOnlySpan<byte> bgra, int width, int height, int stride, VisionCrop crop, int rw, int rh,
+    internal static void Resize(ReadOnlySpan<byte> bgra, int width, int height, int stride, VisionCrop crop, int rw, int rh,
         Span<float> target, int tw, int th, float scale, float offset)
     {
         for (int y = 0; y < rh; y++) for (int x = 0; x < rw; x++)

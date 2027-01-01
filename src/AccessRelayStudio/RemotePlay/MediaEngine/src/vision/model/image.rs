@@ -80,6 +80,23 @@ pub(super) enum Normalize {
     Temporal([f32; 3], [f32; 3]),
 }
 
+impl Normalize {
+    // Bounding the endpoints of this affine transform catches overflow
+    // without rescanning the entire tensor on every frame.
+    pub(super) fn finite(self) -> bool {
+        match self {
+            Self::Temporal(mean, dev) => (0..3).all(|i| {
+                let d = dev[i];
+                d.is_finite()
+                    && d > 0.
+                    && (-mean[i] / d).is_finite()
+                    && ((1. - mean[i]) / d).is_finite()
+            }),
+            Self::Bgr(s, o) | Self::Rgb(s, o) => o.is_finite() && (255. * s + o).is_finite(),
+        }
+    }
+}
+
 #[derive(Default)]
 struct Axis {
     low: Vec<i32>,
@@ -123,6 +140,18 @@ impl Sampler {
         &mut self,
         src: Image<'_>,
         crop: Region,
+        content: [usize; 2],
+        target: [usize; 2],
+        norm: Normalize,
+        dst: &mut [f32],
+    ) -> Result<()> {
+        self.sample::<true>(src, crop, content, target, norm, dst)
+    }
+
+    fn sample<const VECTOR: bool>(
+        &mut self,
+        src: Image<'_>,
+        crop: Region,
         [rw, rh]: [usize; 2],
         [w, h]: [usize; 2],
         norm: Normalize,
@@ -135,6 +164,7 @@ impl Sampler {
             || !(1..=w).contains(&rw)
             || !(1..=h).contains(&rh)
             || dst.len() != w * h * 3
+            || !norm.finite()
         {
             return Err(invalid("RGB plane dimensions"));
         }
@@ -145,13 +175,15 @@ impl Sampler {
             self.y.build(rh, src.h, crop.top, crop.height, grid);
             self.plan = Some(key);
         }
+        #[cfg(target_arch = "x86_64")]
+        let vector = VECTOR && std::arch::is_x86_feature_detected!("avx2");
         for y in 0..rh {
             let top = &src.pixels[self.y.low[y] as usize * src.w * 4..];
             let bottom = &src.pixels[self.y.high[y] as usize * src.w * 4..];
             let dy = self.y.weight[y];
             let mut start = 0;
             #[cfg(target_arch = "x86_64")]
-            if std::arch::is_x86_feature_detected!("avx2") {
+            if vector {
                 // Safety: table entries are clamped to whole pixels, and full eight-wide
                 // stores fit within the content width of each plane.
                 start =
@@ -257,11 +289,14 @@ unsafe fn vector_row(
     }
     end
 }
-pub(super) fn iou(a: Region, b: Region) -> f64 {
+pub(super) fn iou(a: Region, b: Region, min_union: f64) -> f64 {
     let area = ((a.left + a.width).min(b.left + b.width) - a.left.max(b.left)).max(0.)
         * ((a.top + a.height).min(b.top + b.height) - a.top.max(b.top)).max(0.);
-    area / (a.width * a.height + b.width * b.height - area).max(1e-10)
+    area / (a.width * a.height + b.width * b.height - area).max(min_union)
 }
+
+#[cfg(test)]
+mod reference;
 
 #[cfg(test)]
 mod checks {

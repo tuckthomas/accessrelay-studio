@@ -66,10 +66,7 @@ impl Temporal {
             || c.maximum_prediction_horizon_ms == 0.
             || !unit(c.minimum_confidence)
             || !(1.0..=1000.).contains(&c.maximum_frame_age_ms)
-            || c.rgb_mean.iter().any(|v| !v.is_finite())
-            || c.rgb_standard_deviation
-                .iter()
-                .any(|&v| !v.is_finite() || v <= 0.)
+            || !Normalize::Temporal(c.rgb_mean, c.rgb_standard_deviation).finite()
             || c.validated
                 .is_some_and(|s| s.iter().any(|v| !(1..=16384).contains(v)))
         {

@@ -209,27 +209,48 @@ fn axis(
     )?;
     read_view(d, &b, n)
 }
-struct Rgb {
-    registration: Registration,
+// The model captures into CUDA. A test can consume the same D3D11 buffers
+// on WARP without loading a CUDA driver or changing the live readback path.
+pub(super) trait History {
+    type Slot;
+    fn register(&self, buffer: &ID3D11Buffer) -> Result<Self::Slot>;
+    fn store(&self, slot: &Self::Slot, index: usize, shift: bool) -> Result<()>;
+}
+impl History for Memory {
+    type Slot = Registration;
+    fn register(&self, buffer: &ID3D11Buffer) -> Result<Registration> {
+        Memory::register(self, buffer)
+    }
+    fn store(&self, slot: &Registration, index: usize, shift: bool) -> Result<()> {
+        Memory::store(self, slot, index, shift)
+    }
+}
+struct Rgb<R> {
+    registration: R,
     read: ID3D11ShaderResourceView,
     write: ID3D11UnorderedAccessView,
 }
-struct Program {
+struct Program<R> {
     device: ID3D11Device,
     size: [u32; 2],
     crop: Region,
     shader: ID3D11ComputeShader,
     x: ID3D11ShaderResourceView,
     y: ID3D11ShaderResourceView,
-    rgb: [Rgb; 2],
+    rgb: [Rgb<R>; 2],
     flags: ID3D11Buffer,
     write: ID3D11UnorderedAccessView,
     read: ID3D11Buffer,
     settings: ID3D11Buffer,
     previous: usize,
 }
-impl Program {
-    fn create(surface: &Surface, crop: Region, [w, h]: [u32; 2], memory: &Memory) -> Result<Self> {
+impl<R> Program<R> {
+    fn create(
+        surface: &Surface,
+        crop: Region,
+        [w, h]: [u32; 2],
+        memory: &impl History<Slot = R>,
+    ) -> Result<Self> {
         if !crop.valid() || !(32..=512).contains(&w) || !(32..=512).contains(&h) {
             return Err(invalid("GPU sampling plan"));
         }
@@ -264,7 +285,7 @@ impl Program {
         let x = axis(d, w, surface.width, crop.left, crop.width)?;
         let y = axis(d, h, surface.height, crop.top, crop.height)?;
         let uav = D3D11_BIND_UNORDERED_ACCESS.0 as u32;
-        let rgb = || -> Result<Rgb> {
+        let rgb = || -> Result<Rgb<R>> {
             let n = w * h * 3;
             let b = buffer(d, n * 4, uav | D3D11_BIND_SHADER_RESOURCE.0 as u32, 4, None)?;
             Ok(Rgb {
@@ -357,9 +378,9 @@ impl Program {
         }
     }
 }
-pub(super) struct Gpu {
-    program: Option<Program>,
-    pub memory: Arc<Memory>,
+pub(super) struct Gpu<M: History = Memory> {
+    program: Option<Program<M::Slot>>,
+    pub memory: Arc<M>,
     size: [u32; 2],
     mean: [f32; 3],
     std: [f32; 3],
@@ -376,6 +397,8 @@ impl Gpu {
             prior: false,
         })
     }
+}
+impl<M: History> Gpu<M> {
     pub fn reset(&mut self) {
         self.prior = false;
     }
@@ -392,7 +415,7 @@ impl Gpu {
             .as_ref()
             .is_none_or(|p| p.device != s.device || p.size != [s.width, s.height] || p.crop != crop)
         {
-            self.program = Some(Program::create(s, crop, self.size, &self.memory)?);
+            self.program = Some(Program::create(s, crop, self.size, self.memory.as_ref())?);
             self.prior = false;
         }
         let program = self.program.as_mut().unwrap();
@@ -420,3 +443,6 @@ impl Gpu {
         Ok((changed != 0, lo as u64 | ((hi as u64) << 32)))
     }
 }
+
+#[cfg(test)]
+mod checks;
