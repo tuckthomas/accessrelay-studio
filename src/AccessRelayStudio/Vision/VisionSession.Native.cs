@@ -214,8 +214,10 @@ internal sealed partial class VisionSession
             _trainingInhibited = false;
         }
         var models = _captureOwner?.CurrentModels;
-        ActivePoseModel = models?.Primary;
-        MovementPoseModel = models?.Movement;
+        static string? ActiveModel(string? initial, uint rank) =>
+            rank > 0 && rank <= RtmoModel.All.Length ? RtmoModel.All[(int)rank - 1].Id : initial;
+        ActivePoseModel = ActiveModel(models?.Primary, (state.Modes >> 17) & 7);
+        MovementPoseModel = ActiveModel(models?.Movement, (state.Modes >> 20) & 7);
         if (stale) ClearNativeViewLocked();
         else if (display != null)
         {

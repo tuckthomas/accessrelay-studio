@@ -191,9 +191,19 @@ impl Session {
             return Err(invalid("GPU preprocessing source or model"));
         }
         let deferred = opts.flags & 32 != 0;
-        let cpu = !gpu || providers.models.auxiliary_pixels() || deferred;
+        // Only unconditional CPU paths own a permanent readback. Deferred
+        // loading alone does not request pixels. Active pose/object, preview
+        // and recording consumers advertise their demand independently.
+        let cpu = !gpu || providers.tracker.is_some() || providers.models.has_ocr();
         let capture =
             Capture::new(port, colors, gpu, cpu).ok_or_else(|| state("Frame event unavailable"))?;
+        if gpu
+            && providers.models.auxiliary_pixels()
+            && opts.flags & 64 != 0
+            && (opts.flags & 4 != 0 || providers.models.policies.signal())
+        {
+            capture.set_model_demand(true, qpc_now(), qpc_frequency());
+        }
         let shared = Arc::new(State {
             source: (opts.hwnd, opts.pid),
             grading: providers.policy.is_some(),
@@ -703,7 +713,7 @@ fn process(shared: &State, opts: Source, mut providers: Providers) -> Result<(),
             submitted,
             queued,
         );
-        analysis.schedule(&frame, &input, &reply);
+        analysis.schedule(cap, &frame, &input, &reply);
         if input.context.token == 0
             && !shared.display.caption_busy()
             && let Some(overlay) = &shared.overlay

@@ -453,6 +453,13 @@ impl Runner {
             valid: false,
         })
     }
+    pub fn replacement(&self, path: &Path, cuda: bool) -> Result<Self> {
+        let mut next = Self::open(&self.session.runtime, path, cuda, false)?;
+        // Reuse the same cancellation options. There is one inference owner
+        // for this lane, including while a replacement is warmed.
+        next.stop = self.stop.clone();
+        Ok(next)
+    }
     pub fn output_count(&self) -> usize {
         self.outputs.len()
     }

@@ -28,7 +28,8 @@ pub(crate) struct Capture {
     pub source: AtomicU64,
     pub colors: Option<Colors>,
     pub gpu: bool,
-    pub cpu: bool,
+    cpu: bool,
+    model_until: AtomicI64,
     pub observer: bool,
     pub requested_until: AtomicI64,
     caption_waiting: AtomicBool,
@@ -60,6 +61,7 @@ impl Capture {
             colors,
             gpu,
             cpu,
+            model_until: AtomicI64::new(0),
             requested_until: AtomicI64::new(0),
             caption_waiting: AtomicBool::new(false),
             caption: Mutex::new(Weak::new()),
@@ -95,6 +97,18 @@ impl Capture {
         // controller owners must leave the selected window capture running.
         (self.observer || self.port.alive()) && !self.frames.closed()
     }
+    // The analysis thread renews this only for consumers that use full CPU
+    // pixels. A stalled analysis loop cannot leave readback on indefinitely.
+    pub(super) fn set_model_demand(&self, needed: bool, at: i64, hz: i64) {
+        let until = if needed { at.saturating_add(hz) } else { 0 };
+        self.model_until.store(until, Release);
+    }
+    pub(super) fn needs_pixels(&self, at: i64) -> bool {
+        self.cpu
+            || self.model_until.load(Acquire) >= at
+            || self.requested_until.load(Acquire) >= at
+            || (!self.observer && self.port.recordings.pixels())
+    }
     // Captions request one immutable slot at a time. They never drain the
     // predictor's queue, retain an idle frame or require a CPU readback here.
     pub(crate) fn request_caption(&self, target: &Arc<Latest<Arc<Frame>>>) {
@@ -113,6 +127,7 @@ impl Capture {
         }
     }
     pub fn invalidate(&self) {
+        self.model_until.store(0, Release);
         self.changed.store(0, Release);
         self.source.store(0, Release);
         if self.observer {
@@ -242,4 +257,42 @@ fn fingerprint(frame: &Frame) -> u64 {
         }
     }
     value
+}
+
+#[cfg(test)]
+mod checks {
+    use super::*;
+
+    #[test]
+    fn texture_only_capture_keeps_preview_and_model_requests_independent() {
+        let (port, _commands) = Port::create(1).unwrap();
+        let capture = Capture::new(port, None, true, false).unwrap();
+        let caption = Latest::new().unwrap();
+        capture.request_caption(&caption);
+        assert!(!capture.needs_pixels(1));
+        capture.set_model_demand(true, 2, 1000);
+        assert!(capture.needs_pixels(3));
+        capture.requested_until.store(10, Release);
+        capture.set_model_demand(false, 4, 1000);
+        assert!(capture.needs_pixels(10));
+        assert!(!capture.needs_pixels(11));
+        capture.set_model_demand(true, 15, 1000);
+        assert!(capture.needs_pixels(1015));
+        assert!(!capture.needs_pixels(1016));
+        capture.set_model_demand(true, 1020, 1000);
+        capture.invalidate();
+        assert!(!capture.needs_pixels(1021));
+    }
+
+    #[test]
+    fn mandatory_pixels_outlive_optional_analysis() {
+        let (port, _commands) = Port::create(2).unwrap();
+        for gpu in [false, true] {
+            let capture = Capture::new(port.clone(), None, gpu, true).unwrap();
+            capture.set_model_demand(false, 12, 1000);
+            assert!(capture.needs_pixels(5000));
+        }
+        let observer = Capture::observer(port).unwrap();
+        assert!(!observer.needs_pixels(5000));
+    }
 }

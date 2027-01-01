@@ -10,6 +10,8 @@ use crate::{
 
 pub(crate) struct Pose {
     pub(super) runner: Runner,
+    pub(super) backups: std::collections::VecDeque<super::fallback::Backup>,
+    pub(super) pace: super::fallback::Pace,
     pub(super) size: usize,
     pub(super) thumb: Thumbnail,
     sample: Sampler,
@@ -55,14 +57,42 @@ impl Pose {
             return Err(invalid("body model signature"));
         }
         runner.prepare(&[1, 3, size as i64, size as i64])?;
-        Ok(Self {
+        let mut model = Self {
             runner,
+            backups: Default::default(),
+            pace: Default::default(),
             size,
             thumb: Thumbnail::default(),
             sample: Sampler::default(),
             candidates: Vec::with_capacity(256),
             scratch: Vec::with_capacity(40),
-        })
+        };
+        // Compile kernels and exercise dynamic output sizes before publishing this candidate.
+        let blank = vec![0; size * size * 4];
+        model.acquire(
+            Image {
+                pixels: &blank,
+                w: size,
+                h: size,
+            },
+            Some(Region::FULL),
+        )?;
+        model.scratch.clear();
+        Ok(model)
+    }
+    pub(super) fn step_down(&mut self, cuda: bool) -> Option<u32> {
+        while let Some(asset) = self.backups.pop_front() {
+            if let Ok(mut next) = asset
+                .open(&self.runner, cuda)
+                .and_then(|runner| Self::new(runner, asset.size))
+            {
+                next.backups = std::mem::take(&mut self.backups);
+                next.pace.interval = self.pace.interval;
+                *self = next;
+                return Some(asset.rank);
+            }
+        }
+        None
     }
     pub(super) fn live(
         &mut self,

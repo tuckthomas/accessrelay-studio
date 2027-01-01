@@ -143,26 +143,12 @@ impl Device {
             {
                 return Ok(false);
             }
-            if self.gpu {
-                super::model::gpu::Surface::copy(
-                    &mut dest.gpu,
-                    &self.device,
-                    &self.context,
-                    &input,
-                    width,
-                    height,
-                )?;
-                if !cpu {
-                    dest.meta = m;
-                    dest.pixels.clear();
-                    dest.mask.clear();
-                    return Ok(true);
-                }
-            }
-            if self
-                .staging
-                .as_ref()
-                .is_none_or(|(_, w, h)| (*w, *h) != (m.width, m.height))
+            let cpu = cpu || !self.gpu;
+            if cpu
+                && self
+                    .staging
+                    .as_ref()
+                    .is_none_or(|(_, w, h)| (*w, *h) != (m.width, m.height))
             {
                 let desc = D3D11_TEXTURE2D_DESC {
                     Width: width,
@@ -188,32 +174,68 @@ impl Device {
                     m.height,
                 ));
             }
-            let tex = &self.staging.as_ref().unwrap().0;
-            let bounds = D3D11_BOX {
-                right: width,
-                bottom: height,
-                back: 1,
-                ..Default::default()
+            let staging = if cpu {
+                Some(
+                    &self
+                        .staging
+                        .as_ref()
+                        .ok_or_else(|| state("Missing capture staging texture"))?
+                        .0,
+                )
+            } else {
+                None
             };
-            let context = self
-                .context
-                .lock()
-                .map_err(|_| state("Capture context unavailable"))?;
-            context.CopySubresourceRegion(tex, 0, 0, 0, 0, &input, 0, Some(&bounds));
-            context.Flush();
+            if self.gpu {
+                super::model::gpu::Surface::copy(
+                    &mut dest.gpu,
+                    &self.device,
+                    &self.context,
+                    &input,
+                    width,
+                    height,
+                    staging,
+                )?;
+            }
+            let Some(tex) = staging else {
+                dest.meta = m;
+                dest.pixels.clear();
+                dest.mask.clear();
+                return Ok(true);
+            };
+            if !self.gpu {
+                let bounds = D3D11_BOX {
+                    right: width,
+                    bottom: height,
+                    back: 1,
+                    ..Default::default()
+                };
+                let context = self
+                    .context
+                    .lock()
+                    .map_err(|_| state("Capture context unavailable"))?;
+                context.CopySubresourceRegion(tex, 0, 0, 0, 0, &input, 0, Some(&bounds));
+                context.Flush();
+            }
             if !dest.resize(m, false) {
                 return Err(state("Window capture exceeds allocation limit"));
             }
             let started = Instant::now();
             let mut map = D3D11_MAPPED_SUBRESOURCE::default();
             loop {
-                match context.Map(
-                    tex,
-                    0,
-                    D3D11_MAP_READ,
-                    D3D11_MAP_FLAG_DO_NOT_WAIT.0 as u32,
-                    Some(&mut map),
-                ) {
+                let result = self
+                    .context
+                    .lock()
+                    .map_err(|_| state("Capture context unavailable"))?
+                    .Map(
+                        tex,
+                        0,
+                        D3D11_MAP_READ,
+                        D3D11_MAP_FLAG_DO_NOT_WAIT.0 as u32,
+                        Some(&mut map),
+                    );
+                // Drop the context guard before waiting. Temporal inference
+                // and cropped GPU observers use the same immediate context.
+                match result {
                     Ok(()) => break,
                     Err(e) if e.code() == DXGI_ERROR_WAS_STILL_DRAWING => {
                         if started.elapsed() >= Duration::from_millis(16) {
@@ -224,6 +246,8 @@ impl Device {
                     Err(e) => return Err(error(e)),
                 }
             }
+            // Only this capture thread owns the staging texture. Its mapping
+            // remains valid until Unmap while unrelated GPU commands proceed.
             let valid = !map.pData.is_null()
                 && map.RowPitch as usize >= m.stride()
                 && map.RowPitch <= 1_048_576;
@@ -233,6 +257,10 @@ impl Device {
                     std::ptr::copy_nonoverlapping(src, row.as_mut_ptr(), row.len());
                 }
             }
+            let context = self
+                .context
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner());
             context.Unmap(tex, 0);
             Ok(valid)
         }
@@ -505,9 +533,7 @@ fn stream(
             ..Default::default()
         };
         let colors = writer.capture.colors;
-        let cpu = writer.capture.cpu
-            || writer.capture.requested_until.load(Acquire) >= capture
-            || (!writer.capture.observer && writer.capture.port.recordings.pixels());
+        let cpu = writer.capture.needs_pixels(capture);
         writer.publish(meta, |out, info| {
             if !device.copy(&frame.0, out, info, cpu)? || !valid(hwnd, pid) || !visible(hwnd) {
                 return Ok(false);

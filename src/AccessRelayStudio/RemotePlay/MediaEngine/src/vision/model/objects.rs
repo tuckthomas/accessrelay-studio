@@ -9,9 +9,9 @@ use crate::{
     live_v3::{Detection, Region, Text},
 };
 use serde::Deserialize;
-use std::collections::VecDeque;
+use std::{collections::VecDeque, sync::Arc};
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct Contract {
     model_id: String,
@@ -114,16 +114,122 @@ struct Candidate {
     id: usize,
     index: usize,
 }
+// Hold at most eight predecessors, three queued frames, three in inference
+// and the current thumbnail. No queued inference owns a full capture surface.
+pub(super) struct Batch {
+    items: [Option<Arc<Sample>>; 3],
+    size: [usize; 2],
+}
+pub(super) struct Sampler {
+    region: Region,
+    width: usize,
+    height: usize,
+    count: usize,
+    spacing: f64,
+    tolerance: f64,
+    revision: (u64, i64),
+    pool: [Arc<Sample>; 15],
+    history: VecDeque<Arc<Sample>>,
+}
+impl Sampler {
+    fn new(
+        region: Region,
+        width: usize,
+        height: usize,
+        count: usize,
+        spacing: f64,
+        tolerance: f64,
+    ) -> Self {
+        Self {
+            region,
+            width,
+            height,
+            count,
+            spacing,
+            tolerance,
+            revision: (0, 0),
+            pool: std::array::from_fn(|_| Arc::default()),
+            history: VecDeque::with_capacity(8),
+        }
+    }
+    pub fn select(
+        &mut self,
+        src: Image<'_>,
+        capture: i64,
+        hz: i64,
+        revision: (u64, i64),
+    ) -> Result<Option<Batch>> {
+        if self.revision != revision {
+            self.history.clear();
+            self.revision = revision;
+        }
+        if self.history.back().is_some_and(|s| s.capture >= capture) {
+            return Ok(None);
+        }
+        let Some(slot) = self.pool.iter_mut().find(|v| Arc::strong_count(v) == 1) else {
+            return Ok(None);
+        };
+        let current = Arc::get_mut(slot).ok_or_else(|| invalid("detector sample lease"))?;
+        let size = src.fit(self.region, self.width, self.height);
+        current.thumb.copy(src, self.region, size)?;
+        current.capture = capture;
+        let mut frames = Batch {
+            items: Default::default(),
+            size,
+        };
+        if self.count == 1 {
+            frames.items[0] = Some(slot.clone());
+            return Ok(Some(frames));
+        }
+        current.stamp = fingerprint(current.thumb.image());
+        if self
+            .history
+            .back()
+            .is_some_and(|s| cut(&s.stamp, &current.stamp))
+        {
+            self.history.clear();
+        }
+        let mut before = capture;
+        let mut complete = true;
+        for back in 1..self.count {
+            let mut nearest = None;
+            let mut tolerance = self.tolerance;
+            for old in &self.history {
+                if old.capture >= before {
+                    continue;
+                }
+                let off = (elapsed_ms(capture, old.capture, hz) - back as f64 * self.spacing).abs();
+                if off <= tolerance {
+                    nearest = Some(old);
+                    tolerance = off;
+                }
+            }
+            let Some(found) = nearest else {
+                complete = false;
+                break;
+            };
+            before = found.capture;
+            frames.items[self.count - back - 1] = Some(found.clone());
+        }
+        // Selection must run before eviction, even when the batch has a gap.
+        if self.history.len() == 8 {
+            self.history.pop_front();
+        }
+        self.history.push_back(slot.clone());
+        frames.items[self.count - 1] = Some(slot.clone());
+        Ok(complete.then_some(frames))
+    }
+}
+
 pub(super) struct Objects {
     pub runner: Runner,
+    pub cpu_backup: Option<super::fallback::Backup>,
     pub policy: Policy,
     contract: Contract,
     labels: Vec<Text<96>>,
     region: Region,
     shape: [i64; 4],
     levels: [[f32; 256]; 3],
-    history: VecDeque<Sample>,
-    spare: Sample,
     candidates: Vec<Candidate>,
 }
 impl Objects {
@@ -194,8 +300,10 @@ impl Objects {
             return Err(invalid("detector dimensions"));
         }
         runner.prepare(&shape)?;
-        Ok(Self {
+        let [w, h] = [c.width, c.height];
+        let mut model = Self {
             runner,
+            cpu_backup: None,
             policy: Policy {
                 id,
                 modes: Modes::parse(&c.modes).ok_or_else(|| invalid("detector modes"))?,
@@ -208,70 +316,65 @@ impl Objects {
             region,
             shape,
             levels,
-            history: VecDeque::with_capacity(8),
-            spare: Sample::default(),
             candidates: Vec::with_capacity(256),
-        })
-    }
-    pub fn reset(&mut self) {
-        self.history.clear();
-    }
-    pub fn observe(
-        &mut self,
-        src: Image<'_>,
-        capture: i64,
-        hz: i64,
-        output: &mut Vec<Detection>,
-    ) -> Result<bool> {
-        let c = &self.contract;
-        let [rw, rh] = src.fit(self.region, c.width, c.height);
-        if self.history.back().is_some_and(|s| s.capture >= capture) {
-            return Ok(false);
-        }
-        let mut current = if self.history.len() >= 8 {
-            self.history.pop_front().unwrap()
-        } else {
-            std::mem::take(&mut self.spare)
         };
-        current.thumb.copy(src, self.region, [rw, rh])?;
-        current.capture = capture;
-        if c.frames > 1 {
-            current.stamp = fingerprint(current.thumb.image());
-            if self
-                .history
-                .back()
-                .is_some_and(|s| cut(&s.stamp, &current.stamp))
-            {
-                self.history.clear();
-            }
-        }
-        self.history.push_back(current);
-        let last = self.history.len() - 1;
-        let mut indices = [last; 3];
-        for back in 1..c.frames {
-            let mut nearest = None;
-            let mut tolerance = c.tolerance_ms;
-            for (i, old) in self
-                .history
-                .iter()
-                .take(indices[c.frames - back])
-                .enumerate()
-            {
-                let off = (elapsed_ms(capture, old.capture, hz) - back as f64 * c.spacing_ms).abs();
-                if off <= tolerance {
-                    nearest = Some(i);
-                    tolerance = off;
-                }
-            }
-            let Some(index) = nearest else {
-                return Ok(false);
-            };
-            indices[c.frames - back - 1] = index;
-        }
+        // A malformed output or provider failure belongs to candidate selection.
+        // Only a model that completes the actual inference path may consume frames.
+        let mut blank = Sample::default();
+        blank.thumb.copy(
+            Image {
+                pixels: &vec![0; w * h * 4],
+                w,
+                h,
+            },
+            Region::FULL,
+            [w, h],
+        )?;
+        let slot = Arc::new(blank);
+        model.infer(
+            &Batch {
+                items: std::array::from_fn(|_| Some(slot.clone())),
+                size: [w, h],
+            },
+            &mut Vec::new(),
+        )?;
+        Ok(model)
+    }
+    pub fn recover_cpu(&mut self) -> bool {
+        let Some(asset) = self.cpu_backup.take() else {
+            return false;
+        };
+        let Ok(model) = asset
+            .open(&self.runner, false)
+            .and_then(|runner| Self::new(runner, self.contract.clone()))
+        else {
+            return false;
+        };
+        *self = model;
+        true
+    }
+    pub fn sampler(&self) -> Sampler {
+        let c = &self.contract;
+        Sampler::new(
+            self.region,
+            c.width,
+            c.height,
+            c.frames,
+            c.spacing_ms,
+            c.tolerance_ms,
+        )
+    }
+    pub fn infer(&mut self, frames: &Batch, output: &mut Vec<Detection>) -> Result<()> {
+        let c = &self.contract;
+        let [rw, rh] = frames.size;
         let input = self.runner.prepare(&self.shape)?;
         let plane = c.width * c.height;
-        for (i, &idx) in indices[..c.frames].iter().enumerate() {
-            let image = self.history[idx].thumb.image();
+        for (i, sample) in frames.items[..c.frames].iter().enumerate() {
+            let image = sample
+                .as_ref()
+                .ok_or_else(|| invalid("detector history gap"))?
+                .thumb
+                .image();
             if image.w != rw || image.h != rh {
                 return Err(invalid("detector history dimensions"));
             }
@@ -294,9 +397,6 @@ impl Objects {
                     }
                 }
             }
-        }
-        if c.frames == 1 {
-            self.spare = self.history.pop_back().unwrap();
         }
         self.runner.run()?;
         let values = self.runner.output(0)?.1;
@@ -403,12 +503,52 @@ impl Objects {
                 break;
             }
         }
-        Ok(true)
+        Ok(())
     }
 }
 #[cfg(test)]
 mod checks {
     use super::*;
+    #[test]
+    fn selection_keeps_eighth_predecessor_while_an_inference_is_slow() {
+        let mut sampler = Sampler::new(Region::FULL, 32, 32, 3, 40., 2.);
+        let pixels = [0; 32 * 32 * 4];
+        let src = Image {
+            pixels: &pixels,
+            w: 32,
+            h: 32,
+        };
+        for i in 0..8 {
+            assert!(
+                sampler
+                    .select(src, 1000 + 10 * i, 1000, (1, 0))
+                    .unwrap()
+                    .is_none()
+            );
+        }
+        let held = sampler.select(src, 1080, 1000, (1, 0)).unwrap().unwrap();
+        for i in 9..32 {
+            assert!(
+                sampler
+                    .select(src, 1000 + 10 * i, 1000, (1, 0))
+                    .unwrap()
+                    .is_some()
+            );
+        }
+        assert_eq!(held.items.map(|s| s.unwrap().capture), [1000, 1040, 1080]);
+        assert!(sampler.select(src, 1320, 1000, (2, 0)).unwrap().is_none());
+    }
+    #[test]
+    fn midpoint_cannot_supply_two_distinct_frames() {
+        let mut sampler = Sampler::new(Region::FULL, 32, 32, 3, 40., 20.);
+        let src = Image {
+            pixels: &[0; 32 * 32 * 4],
+            w: 32,
+            h: 32,
+        };
+        assert!(sampler.select(src, 1000, 1000, (1, 0)).unwrap().is_none());
+        assert!(sampler.select(src, 1060, 1000, (1, 0)).unwrap().is_none());
+    }
     #[test]
     fn scene_threshold_is_strict() {
         assert!(!cut(&[0; 144], &[38; 144]));

@@ -38,25 +38,60 @@ internal sealed partial class RustEngineSession
         return [crop.Left, crop.Top, crop.Width, crop.Height];
     }
 
+    private sealed record Alternative(string Path, long Bytes, string Hash, int Size = 0, int Rank = 0);
+
+    private sealed class CandidateFiles : IDisposable
+    {
+        private readonly List<FileStream> _opened = new();
+
+        public void Verify(string path, string hash, long limit, long? expected)
+        {
+            if (!string.Equals(Path.GetExtension(path), ".onnx", StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("Expected an ONNX model.");
+            var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+            _opened.Add(stream);
+            if (stream.Length <= 0 || stream.Length > limit || (expected.HasValue && expected.Value != stream.Length))
+                throw new InvalidDataException("Unexpected model size.");
+            if (!string.Equals(hash, Convert.ToHexStringLower(SHA256.HashData(stream)), StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("The installed model does not match its manifest.");
+        }
+
+        public void Dispose()
+        {
+            foreach (var stream in _opened) stream.Dispose();
+        }
+    }
+
     // Keep a read-only share through session creation. No model name, metadata,
     // hash or file access is required while delivering frames to the engine.
     private void Stage(ulong id, CancellationToken stop, string kind, string path, string hash,
         VisionExecutionProvider provider, long limit = 128 * 1024 * 1024, long? expected = null,
-        int? size = null, object? temporal = null, object? objects = null, ulong liveLease = 0)
+        int? size = null, object? temporal = null, object? objects = null, ulong liveLease = 0,
+        Alternative[]? alternatives = null, int budgetMs = 0)
     {
         stop.ThrowIfCancellationRequested();
         path = Path.GetFullPath(path);
-        if (!string.Equals(Path.GetExtension(path), ".onnx", StringComparison.OrdinalIgnoreCase))
-            throw new InvalidDataException("Expected an ONNX model.");
-        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
-        if (stream.Length <= 0 || stream.Length > limit || (expected.HasValue && expected.Value != stream.Length))
-            throw new InvalidDataException("Unexpected model size.");
-        if (!string.Equals(hash, Convert.ToHexStringLower(SHA256.HashData(stream)), StringComparison.OrdinalIgnoreCase))
-            throw new InvalidDataException("The installed model does not match its manifest.");
+        using var handles = new CandidateFiles();
+        handles.Verify(path, hash, limit, expected);
+        var backups = new List<object>(3);
+        foreach (var item in alternatives ?? [])
+        {
+            stop.ThrowIfCancellationRequested();
+            try
+            {
+                var candidate = Path.GetFullPath(item.Path);
+                handles.Verify(candidate, item.Hash, item.Bytes, item.Bytes);
+                backups.Add(new { path = candidate, item.Size, item.Rank });
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException)
+            {
+                Trace.TraceWarning("An optional model fallback is unavailable ({0}).", error.GetType().Name);
+            }
+        }
         bool cuda = provider == VisionExecutionProvider.Cuda;
         if (cuda) VisionModel.PrepareLocalCudaRuntime();
         stop.ThrowIfCancellationRequested();
-        var bytes = JsonSerializer.SerializeToUtf8Bytes(new { kind, path, cuda, size, temporal, objects }, ModelJson);
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(new { kind, path, cuda, size, temporal, objects, budgetMs, backups }, ModelJson);
         if (liveLease == 0)
             ThrowIfFailed(ar_engine_stage_model_v1(id, _generation, in bytes[0], (nuint)bytes.Length), nameof(ar_engine_stage_model_v1));
         else
@@ -87,22 +122,37 @@ internal sealed partial class RustEngineSession
     private string StagePose(ulong id, CancellationToken stop, string kind, VisionCaptureModelSet set, string root, RtmoPlan? plan, ulong lease = 0)
     {
         RtmoModel[] candidates = set.PoseSha256 == RtmoModel.Tiny.Hash && plan is not null ? plan.Candidates : [RtmoModel.Tiny];
+        Alternative FileFor(RtmoModel model)
+        {
+            if (model == RtmoModel.Tiny)
+                return new(SharedPoseStore.ForInference(root, set.PoseSha256), model.Bytes, set.PoseSha256, model.Size, 1);
+            var selected = RtmoModel.Require(model.Id);
+            var library = plan!.Library;
+            var file = library.PathFor(selected);
+            GamePackDefinition.RejectLinks(library.Root, file);
+            return new(file, selected.Bytes, selected.Hash, selected.Size, Array.IndexOf(RtmoModel.All, selected) + 1);
+        }
+
         for (int i = 0; i < candidates.Length; i++)
         {
             try
             {
                 var model = candidates[i];
-                if (model == RtmoModel.Tiny)
-                    Stage(id, stop, kind, SharedPoseStore.ForInference(root, set.PoseSha256), set.PoseSha256,
-                        _settings.Vision.ExecutionProvider, size: model.Size, liveLease: lease);
-                else
+                var asset = FileFor(model);
+                List<Alternative> fallbacks = [];
+                for (int j = i + 1; j < candidates.Length; j++)
                 {
-                    var selected = RtmoModel.Require(model.Id);
-                    var library = plan!.Library;
-                    var file = library.PathFor(selected);
-                    GamePackDefinition.RejectLinks(library.Root, file);
-                    Stage(id, stop, kind, file, selected.Hash, _settings.Vision.ExecutionProvider, selected.Bytes, selected.Bytes, selected.Size, liveLease: lease);
+                    try { fallbacks.Add(FileFor(candidates[j])); }
+                    catch (Exception error) when (error is not OperationCanceledException)
+                    {
+                        Trace.TraceWarning("An optional pose candidate is unavailable ({0}).", error.GetType().Name);
+                    }
                 }
+                bool custom = model == RtmoModel.Tiny && asset.Hash != model.Hash;
+                Stage(id, stop, kind, asset.Path, asset.Hash, _settings.Vision.ExecutionProvider,
+                    custom ? 128 * 1024 * 1024 : asset.Bytes, custom ? null : asset.Bytes,
+                    size: asset.Size, liveLease: lease, alternatives: [.. fallbacks],
+                    budgetMs: plan is { Automatic: true } ? plan.Game.IntervalMs : 0);
                 return model.Id;
             }
             catch (Exception error) when (i + 1 < candidates.Length && error is not OperationCanceledException)
@@ -127,19 +177,27 @@ internal sealed partial class RustEngineSession
             region = Region(input.Region ?? new(0, 0, 1, 1)), output.Layout, output.ScoreThreshold, output.IouThreshold,
             output.MaximumObjects, output.Suppress, manifest.IntervalMs, manifest.MaximumSkewMs, manifest.MaximumAgeMs, modes
         };
-        void Load(VisionObjectWeights weights, bool half, VisionExecutionProvider provider)
+        void Load(VisionObjectWeights weights, bool half, VisionExecutionProvider provider, VisionObjectWeights? backup = null)
         {
             var asset = weights.Asset(half);
             var file = SharedPoseStore.FilePath(detector.Root, asset);
             GamePackDefinition.RejectLinks(detector.Root, file);
-            Stage(id, stop, "objects", file, weights.Sha256, provider, expected: weights.Bytes, objects: contract, liveLease: lease);
+            Alternative[]? alternatives = null;
+            if (backup != null)
+            {
+                var fallback = SharedPoseStore.FilePath(detector.Root, backup.Asset(false));
+                GamePackDefinition.RejectLinks(detector.Root, fallback);
+                alternatives = [new(fallback, backup.Bytes, backup.Sha256)];
+            }
+            Stage(id, stop, "objects", file, weights.Sha256, provider, expected: weights.Bytes, objects: contract,
+                liveLease: lease, alternatives: alternatives);
         }
         bool cpu = detector.CpuP95Ms is double elapsed && elapsed > 0 && elapsed <= manifest.CpuBudgetMs && manifest.Fp32 is not null;
         if (detector.Provider == VisionExecutionProvider.Cuda)
         {
             try
             {
-                Load(manifest.Fp16 ?? manifest.Fp32!, manifest.Fp16 is not null, VisionExecutionProvider.Cuda);
+                Load(manifest.Fp16 ?? manifest.Fp32!, manifest.Fp16 is not null, VisionExecutionProvider.Cuda, cpu ? manifest.Fp32 : null);
                 return;
             }
             catch (Exception error) when (cpu && error is not OperationCanceledException)

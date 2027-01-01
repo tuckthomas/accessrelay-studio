@@ -3,7 +3,7 @@
 use super::{
     Models,
     image::Image,
-    objects::{Objects, Policy},
+    objects::{Batch, Objects, Policy},
     ocr::Ocr,
     pose::{Hand, Hands, Pose},
 };
@@ -210,8 +210,8 @@ impl Display {
         })
     }
 }
-struct Worker {
-    queue: Arc<Latest<Job>>,
+struct Worker<T = Job> {
+    queue: Arc<Latest<T>>,
     thread: Option<JoinHandle<()>>,
 }
 impl Worker {
@@ -220,9 +220,21 @@ impl Worker {
         cap: Arc<Capture>,
         display: Arc<Display>,
         failure: u32,
-        mut work: impl FnMut(&Job, &Capture, &Display) -> Result<()> + Send + 'static,
+        work: impl FnMut(&Job, &Capture, &Display) -> Result<()> + Send + 'static,
     ) -> Result<Self> {
-        let queue = Latest::<Job>::new().ok_or(FAULT)?;
+        Self::spawn(name, cap, display, failure, Job::current, work)
+    }
+}
+impl<T: Send + 'static> Worker<T> {
+    fn spawn(
+        name: &str,
+        cap: Arc<Capture>,
+        display: Arc<Display>,
+        failure: u32,
+        current: fn(&T, &Capture, &Display) -> bool,
+        mut work: impl FnMut(&T, &Capture, &Display) -> Result<()> + Send + 'static,
+    ) -> Result<Self> {
+        let queue = Latest::<T>::new().ok_or(FAULT)?;
         let jobs = queue.clone();
         let thread = thread::Builder::new()
             .name(name.into())
@@ -232,7 +244,7 @@ impl Worker {
                     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<()> {
                         while cap.running() && !jobs.closed() {
                             let Some(job) = jobs.wait(50) else { continue };
-                            if !job.current(&cap, &display) {
+                            if !current(&job, &cap, &display) {
                                 display.reject();
                                 continue;
                             }
@@ -259,7 +271,7 @@ impl Worker {
         })
     }
 }
-impl Drop for Worker {
+impl<T> Drop for Worker<T> {
     fn drop(&mut self) {
         self.queue.close();
         if let Some(t) = self.thread.take() {
@@ -268,8 +280,26 @@ impl Drop for Worker {
     }
 }
 
-fn object_worker(cap: Arc<Capture>, display: Arc<Display>) -> Result<Worker> {
-    let mut revision = (0, 0);
+struct Inference {
+    tag: Tag,
+    until: i64,
+    frames: Batch,
+    detector: Arc<selection::Detector>,
+    model: Text<128>,
+    changed: i64,
+}
+impl Inference {
+    fn current(&self, c: &Capture, d: &Display) -> bool {
+        c.running()
+            && qpc_now() <= self.until
+            && d.priority.load(Acquire) == 0
+            && self.tag.owner == c.port.epoch.load(Acquire)
+            && self.tag.revision == d.revision.load(Acquire)
+            && self.tag.meta.epoch == c.source.load(Acquire)
+            && d.selection.accepts(&self.detector, self.changed)
+    }
+}
+fn object_workers(cap: Arc<Capture>, display: Arc<Display>) -> Result<(Worker, Worker<Inference>)> {
     let mut slots = std::array::from_fn::<_, 11, _>(|_| {
         Arc::new(Detections {
             items: Vec::with_capacity(64),
@@ -277,62 +307,95 @@ fn object_worker(cap: Arc<Capture>, display: Arc<Display>) -> Result<Worker> {
         })
     });
     let hz = qpc_frequency();
-    Worker::start("ar-object", cap, display, 2, move |job, cap, d| {
-        let Some((owner, policy, changed)) = d.selection.work(job.tag.meta.capture) else {
-            return Ok(());
-        };
-        if owner.failed.load(Acquire) {
-            return Ok(());
-        }
-        let mut detector = owner.model.lock().map_err(|_| FAULT)?;
-        if revision != (job.tag.revision, changed) {
-            revision = (job.tag.revision, changed);
-            detector.reset();
-        }
-        let Some(slot) = slots.iter_mut().find(|x| Arc::strong_count(x) == 1) else {
-            d.reject();
-            return Ok(());
-        };
-        let dest = Arc::get_mut(slot).ok_or(FAULT)?;
-        let start = qpc_now();
-        let observation = detector.observe(
-            Image::from(job.frame.as_ref()),
-            job.tag.meta.capture,
-            hz,
-            &mut dest.items,
-        );
-        drop(detector);
-        let Ok(complete) = observation else {
-            // A replaced detector may have had its pending Run cancelled.
-            // Its failure must never take down the replacement.
-            owner.failed.store(true, Release);
-            return Ok(());
-        };
-        if !complete {
-            d.gaps.fetch_add(1, Relaxed);
-            return Ok(());
-        }
-        dest.tag = job.tag;
-        dest.model = policy.id;
-        dest.capture = job.tag.meta.capture;
-        dest.sequence = job.tag.meta.sequence;
-        dest.completed = qpc_now();
-        d.object_count.fetch_add(1, Relaxed);
-        d.object_us.fetch_add(
-            (elapsed_ms(dest.completed, start, hz) * 1000.) as u64,
-            Relaxed,
-        );
-        if !job.current(cap, d) {
-            d.reject();
-            return Ok(());
-        }
-        let mut results = owner.results.lock().map_err(|_| FAULT)?;
-        if results.len() == 8 {
-            results.pop_front();
-        }
-        results.push_back(slot.clone());
-        Ok(())
-    })
+    let inference = Worker::<Inference>::spawn(
+        "ar-object",
+        cap.clone(),
+        display.clone(),
+        2,
+        Inference::current,
+        move |job, cap, d| {
+            let Some(slot) = slots.iter_mut().find(|x| Arc::strong_count(x) == 1) else {
+                d.reject();
+                return Ok(());
+            };
+            let dest = Arc::get_mut(slot).ok_or(FAULT)?;
+            let start = qpc_now();
+            let mut detector = job.detector.model.lock().map_err(|_| FAULT)?;
+            if detector.infer(&job.frames, &mut dest.items).is_err() {
+                if cap.running()
+                    && d.selection.accepts(&job.detector, job.changed)
+                    && detector.recover_cpu()
+                {
+                    d.selection.on_cpu(&job.detector);
+                } else {
+                    // A cancelled or failed old Run cannot poison its replacement.
+                    job.detector.failed.store(true, Release);
+                }
+                return Ok(());
+            }
+            drop(detector);
+            dest.tag = job.tag;
+            dest.model = job.model;
+            dest.capture = job.tag.meta.capture;
+            dest.sequence = job.tag.meta.sequence;
+            dest.completed = qpc_now();
+            d.object_count.fetch_add(1, Relaxed);
+            d.object_us.fetch_add(
+                (elapsed_ms(dest.completed, start, hz) * 1000.) as u64,
+                Relaxed,
+            );
+            if !job.current(cap, d) {
+                d.reject();
+                return Ok(());
+            }
+            let mut results = job.detector.results.lock().map_err(|_| FAULT)?;
+            if results.len() == 8 {
+                results.pop_front();
+            }
+            results.push_back(slot.clone());
+            Ok(())
+        },
+    )?;
+    let queue = inference.queue.clone();
+    let admission = Worker::start(
+        "ar-object-thumbnails",
+        cap,
+        display,
+        2,
+        move |job, cap, d| {
+            let Some((owner, policy, changed)) = d.selection.work(job.tag.meta.capture) else {
+                return Ok(());
+            };
+            if owner.failed.load(Acquire) {
+                return Ok(());
+            }
+            let result = owner.sampler.lock().map_err(|_| FAULT)?.select(
+                Image::from(job.frame.as_ref()),
+                job.tag.meta.capture,
+                hz,
+                (job.tag.revision, changed),
+            );
+            match result {
+                Ok(Some(frames)) if job.current(cap, d) => {
+                    queue.offer(Inference {
+                        tag: job.tag,
+                        until: job.until,
+                        frames,
+                        detector: owner,
+                        model: policy.id,
+                        changed,
+                    });
+                }
+                Ok(None) => {
+                    d.gaps.fetch_add(1, Relaxed);
+                }
+                Ok(_) => d.reject(),
+                Err(_) => owner.failed.store(true, Release),
+            }
+            Ok(())
+        },
+    )?;
+    Ok((admission, inference))
 }
 
 struct Body {
@@ -368,11 +431,28 @@ impl Body {
         };
         let p = Arc::get_mut(target).ok_or(FAULT)?;
         let image = Image::from(job.frame.as_ref());
+        if runner.pace.due() && !runner.backups.is_empty() {
+            if let Some(rank) = runner.step_down(self.cuda[slot]) {
+                d.selection.pose_changed(slot, rank);
+            }
+            if !job.current(cap, d) {
+                d.reject();
+                return Ok(());
+            }
+        }
         let start = qpc_now();
-        runner
-            .live(image, job.focus.region, &mut p.people)
-            .map_err(|_| FAULT)?;
+        if runner.live(image, job.focus.region, &mut p.people).is_err() {
+            if cap.running()
+                && let Some(rank) = runner.step_down(self.cuda[slot])
+            {
+                d.selection.pose_changed(slot, rank);
+                d.reject();
+                return Ok(());
+            }
+            return Err(FAULT);
+        }
         let ended = qpc_now();
+        runner.pace.sample(elapsed_ms(ended, start, self.hz));
         p.tag = job.tag;
         p.at = m.capture;
         p.sequence = m.sequence;
@@ -527,6 +607,7 @@ pub(crate) struct Analysis {
     display: Arc<Display>,
     poses: Option<Worker>,
     objects: Option<Worker>,
+    inference: Option<Worker<Inference>>,
     grading: Option<Worker>,
     policies: Option<motion::Lane>,
     probe: Arc<feedback::Probe>,
@@ -556,10 +637,11 @@ impl Analysis {
     ) -> Result<Self> {
         let hz = qpc_frequency();
         let has_scene = scene.is_some();
-        let objects = if display.selection.supported {
-            Some(object_worker(cap.clone(), display.clone())?)
+        let (objects, inference) = if display.selection.supported {
+            let (admission, worker) = object_workers(cap.clone(), display.clone())?;
+            (Some(admission), Some(worker))
         } else {
-            None
+            (None, None)
         };
         let probe = Arc::new(feedback::Probe::default());
         let grading = if let Some(provider) = policy {
@@ -622,6 +704,7 @@ impl Analysis {
             display,
             poses,
             objects,
+            inference,
             acquisition,
             grading,
             policies,
@@ -649,6 +732,9 @@ impl Analysis {
             .flatten()
         {
             worker.queue.take();
+        }
+        if let Some(inference) = &self.inference {
+            inference.queue.take();
         }
         self.probe.reset();
         self.display.urgent.store(0, Release);
@@ -699,7 +785,7 @@ impl Analysis {
         r.provider = p.provider;
         Some(p)
     }
-    pub fn schedule(&mut self, frame: &Arc<Frame>, input: &Evidence, r: &Reply) {
+    pub fn schedule(&mut self, cap: &Capture, frame: &Arc<Frame>, input: &Evidence, r: &Reply) {
         let m = frame.meta;
         let at = m.capture;
         let context = input.context;
@@ -714,8 +800,22 @@ impl Analysis {
         let movement = input.movement.id != 0;
         let enabled = self.display.selection.enabled.load(Acquire);
         let signals = enabled && self.policies.as_ref().is_some_and(|p| p.signals);
+        let overlay =
+            self.overlay || signals || movement || self.display.demand.load(Acquire) >= now;
+        let detector = if token == 0 && (enabled || movement) && self.objects.is_some() {
+            self.display.selection.scheduled(movement, signals)
+        } else {
+            None
+        };
+        if cap.gpu {
+            // A GPU-only frame can precede an enable or demand edge. Request
+            // pixels for subsequent captures before considering any CPU jobs.
+            let pose = enabled && (overlay || token > 0 && r.flags & REQUEST_POSE != 0);
+            cap.set_model_demand(movement || pose || detector.is_some(), at, self.hz);
+        }
         if movement
             && token == 0
+            && !frame.pixels.is_empty()
             && let Some(p) = &mut self.policies
         {
             p.offer_hud(
@@ -772,6 +872,11 @@ impl Analysis {
         if r.flags & REQUEST_FOCUS != 0 {
             self.last_focus = Some((r.estimate.focus, at));
         }
+        // GPU observers above can read their own regions. Never give the CPU
+        // pose and detector paths a texture-only frame from the prior state.
+        if frame.pixels.is_empty() {
+            return;
+        }
         if (enabled || movement)
             && let Some(pose) = &self.poses
         {
@@ -804,7 +909,7 @@ impl Analysis {
                     }
                 }
             } else if !decision
-                && (self.overlay || signals || movement || self.display.demand.load(Acquire) >= now)
+                && overlay
                 && (self.last_overlay == 0
                     || elapsed_ms(at, self.last_overlay, self.hz)
                         >= if movement { 30. } else { 80. })
@@ -847,10 +952,8 @@ impl Analysis {
                 }
             }
         }
-        if token == 0
-            && (enabled || movement)
-            && let Some(object) = &self.objects
-            && let Some(policy) = self.display.selection.scheduled(movement, signals)
+        if let Some(object) = &self.objects
+            && let Some(policy) = detector
         {
             let gap = if aligned { 8. } else { policy.interval };
             if (self.last_object == 0 || elapsed_ms(at, self.last_object, self.hz) >= gap)
@@ -879,6 +982,10 @@ impl Analysis {
     }
     pub fn drops(&self) -> u64 {
         self.display.rejected.load(Relaxed)
+            + self
+                .inference
+                .as_ref()
+                .map_or(0, |w| w.queue.lost.load(Relaxed))
             + self.policies.as_ref().map_or(0, |p| p.lost())
             + [&self.poses, &self.objects, &self.grading]
                 .into_iter()

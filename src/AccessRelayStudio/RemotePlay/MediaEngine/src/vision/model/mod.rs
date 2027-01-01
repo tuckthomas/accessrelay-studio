@@ -1,6 +1,7 @@
 //! The host verifies model identities and keeps each file read-locked while
 //! staging. JSON is configuration only. All live tensors stay in this module.
 pub(crate) mod cuda;
+mod fallback;
 pub(crate) mod gpu;
 pub(crate) mod image;
 mod objects;
@@ -40,6 +41,10 @@ struct Setup {
     cuda: bool,
     kind: String,
     size: Option<usize>,
+    #[serde(default)]
+    budget_ms: u32,
+    #[serde(default)]
+    backups: Vec<fallback::Asset>,
     temporal: Option<temporal::Contract>,
     objects: Option<objects::Contract>,
 }
@@ -80,6 +85,7 @@ impl Models {
         if self.runtime.is_none() {
             self.runtime = Some(ort::Runtime::load()?);
         }
+        let mut backups = fallback::lock(s.backups, &s.kind, s.cuda)?;
         let open = || {
             ort::Runner::open(
                 self.runtime.as_ref().unwrap(),
@@ -96,21 +102,29 @@ impl Models {
                 )?);
             }
             "pose" if self.primary.is_none() => {
-                self.primary = Some(pose::Pose::new(open()?, s.size.unwrap_or(0))?);
+                let mut model = pose::Pose::new(open()?, s.size.unwrap_or(0))?;
+                model.backups = backups;
+                model.pace.interval = s.budget_ms;
+                self.primary = Some(model);
                 self.cuda[0] = s.cuda;
             }
             "movement" if self.movement.is_none() => {
-                self.movement = Some(pose::Pose::new(open()?, s.size.unwrap_or(0))?);
+                let mut model = pose::Pose::new(open()?, s.size.unwrap_or(0))?;
+                model.backups = backups;
+                model.pace.interval = s.budget_ms;
+                self.movement = Some(model);
                 self.cuda[1] = s.cuda;
             }
             "hand" if self.hands.is_none() => {
                 self.hands = Some(pose::Hands::new(open()?)?);
             }
             "objects" if self.objects.is_none() => {
-                self.objects = Some(objects::Objects::new(
+                let mut detector = objects::Objects::new(
                     open()?,
                     s.objects.ok_or_else(|| invalid("detector contract"))?,
-                )?);
+                )?;
+                detector.cpu_backup = backups.pop_front();
+                self.objects = Some(detector);
             }
             "hudDetector" if self.hud_detector.is_none() && self.hud.is_none() => {
                 self.hud_detector = Some(open()?);

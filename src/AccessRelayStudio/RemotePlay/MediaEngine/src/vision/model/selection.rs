@@ -1,6 +1,9 @@
 //! Models are opened by the configuration caller. The live thread only reads
 //! a small routing snapshot. A late completion belongs to its original detector.
-use super::super::{Stop, objects::Modes};
+use super::super::{
+    Stop,
+    objects::{Modes, Sampler},
+};
 use super::{Body, Detections, Display, Hands, Models, Objects, Policy, Pose};
 use crate::{
     d3d12::qpc_now,
@@ -20,6 +23,7 @@ const HAND: u32 = 1 << 7;
 const CUDA: u32 = 1 << 8;
 const OBJECTS: u32 = 1 << 5;
 const OBJECTS_CUDA: u32 = 1 << 11;
+const FALLBACKS: u32 = 63 << 17;
 
 #[derive(Default)]
 struct Pending {
@@ -30,6 +34,7 @@ struct Pending {
 }
 
 pub(super) struct Detector {
+    pub(super) sampler: Mutex<Sampler>,
     pub(super) model: Mutex<Objects>,
     pub(super) results: Mutex<VecDeque<Arc<Detections>>>,
     pub(super) failed: AtomicBool,
@@ -47,6 +52,7 @@ impl Route {
         let detector = model.map(|m| {
             Arc::new(Detector {
                 stop: m.runner.stop.clone(),
+                sampler: Mutex::new(m.sampler()),
                 model: Mutex::new(m),
                 results: Mutex::new(VecDeque::with_capacity(8)),
                 failed: AtomicBool::new(false),
@@ -88,7 +94,26 @@ impl Selection {
         }
     }
     pub(crate) fn modes(&self, current: u32) -> u32 {
-        current & !(POSE | HAND | CUDA | OBJECTS | OBJECTS_CUDA) | self.flags.load(Acquire)
+        current & !(POSE | HAND | CUDA | OBJECTS | OBJECTS_CUDA | FALLBACKS)
+            | self.flags.load(Acquire)
+    }
+    pub(super) fn pose_changed(&self, slot: usize, rank: u32) {
+        let shift = 17 + 3 * slot;
+        let _ = self
+            .flags
+            .fetch_update(AcqRel, Acquire, |f| Some(f & !(7 << shift) | rank << shift));
+    }
+    pub(super) fn on_cpu(&self, detector: &Arc<Detector>) {
+        if let Ok(mut route) = self.route.lock()
+            && route
+                .detector
+                .as_ref()
+                .is_some_and(|d| Arc::ptr_eq(d, detector))
+        {
+            route.cuda = false;
+            route.changed = qpc_now();
+            self.flags.fetch_and(!OBJECTS_CUDA, Release);
+        }
     }
     pub(crate) fn stop(&self) {
         if let Ok(p) = self.pending.lock() {
@@ -196,6 +221,15 @@ impl Selection {
             return None;
         }
         Some((r.detector.clone()?, r.policy, r.changed))
+    }
+    pub(super) fn accepts(&self, detector: &Arc<Detector>, changed: i64) -> bool {
+        self.route.try_lock().ok().is_some_and(|r| {
+            r.changed == changed
+                && r.detector
+                    .as_ref()
+                    .is_some_and(|d| Arc::ptr_eq(d, detector))
+                && !detector.failed.load(Acquire)
+        })
     }
     pub(super) fn clear(&self) {
         if let Ok(r) = self.route.lock()

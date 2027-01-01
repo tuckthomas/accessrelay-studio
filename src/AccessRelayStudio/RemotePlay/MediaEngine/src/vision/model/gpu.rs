@@ -38,6 +38,7 @@ impl Surface {
         source: &ID3D11Texture2D,
         width: u32,
         height: u32,
+        staging: Option<&ID3D11Texture2D>,
     ) -> Result<()> {
         unsafe {
             if slot
@@ -83,19 +84,25 @@ impl Surface {
                 back: 1,
                 ..Default::default()
             };
-            context
+            let ctx = context
                 .lock()
-                .map_err(|_| state("Capture device unavailable"))?
-                .CopySubresourceRegion(
-                    &slot.as_ref().unwrap().texture,
-                    0,
-                    0,
-                    0,
-                    0,
-                    source,
-                    0,
-                    Some(&bounds),
-                );
+                .map_err(|_| state("Capture device unavailable"))?;
+            ctx.CopySubresourceRegion(
+                &slot.as_ref().unwrap().texture,
+                0,
+                0,
+                0,
+                0,
+                source,
+                0,
+                Some(&bounds),
+            );
+            if let Some(tex) = staging {
+                ctx.CopySubresourceRegion(tex, 0, 0, 0, 0, source, 0, Some(&bounds));
+            }
+            // Submit all copies while the WGC lease is held. The pool may
+            // recycle the source as soon as the capture thread closes the frame.
+            ctx.Flush();
         }
         Ok(())
     }
