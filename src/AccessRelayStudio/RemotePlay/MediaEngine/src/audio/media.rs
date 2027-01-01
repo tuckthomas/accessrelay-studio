@@ -4,7 +4,7 @@ use super::{AudioEngine, CaptionCallback, OPUS_FRAME_SAMPLES as FRAME, capture, 
 use crate::{
     abi::{AR_ERR_INVALID_ARG, AR_ERR_QUEUE_FULL, AR_ERR_STATE, ArMediaTelemetry, ffi_guard},
     d3d12::{qpc_frequency, qpc_now},
-    session::MediaSession,
+    session::{MediaSession, NetworkWake},
 };
 use std::{
     ffi::c_void,
@@ -134,6 +134,8 @@ pub(crate) struct Link {
     tx: Queue<Opus, 12>,
     sequence: AtomicU64,
     next_send: AtomicI64,
+    tx_ready: AtomicU64,
+    tx_consumed: AtomicU64,
     completed: AtomicU64,
     failed_epoch: AtomicU64,
     received: AtomicU64,
@@ -141,7 +143,7 @@ pub(crate) struct Link {
     rejected: AtomicU64,
     dropped: AtomicU64,
     codec: OnceLock<thread::Thread>,
-    network: OnceLock<thread::Thread>,
+    pub(crate) network: Arc<NetworkWake>,
 }
 
 impl Link {
@@ -164,6 +166,8 @@ impl Link {
             tx: Default::default(),
             sequence: 0.into(),
             next_send: 0.into(),
+            tx_ready: 0.into(),
+            tx_consumed: 0.into(),
             completed: 0.into(),
             failed_epoch: 0.into(),
             received: 0.into(),
@@ -171,7 +175,7 @@ impl Link {
             rejected: 0.into(),
             dropped: 0.into(),
             codec: OnceLock::new(),
-            network: OnceLock::new(),
+            network: Arc::new(NetworkWake::new()),
         })
     }
     fn wake(&self) {
@@ -279,8 +283,28 @@ impl Link {
         }
         self.dropped.fetch_add(1, Relaxed);
     }
-    pub(crate) fn transmit(&self, mut send: impl FnMut(&[u8]) -> bool) -> bool {
-        let now = qpc_now();
+    fn queue_packet(&self, packet: Opus) -> bool {
+        let id = packet.stamp.id;
+        if !self.tx.push(packet) {
+            return false;
+        }
+        self.tx_ready.store(id, Release);
+        self.network.signal();
+        true
+    }
+
+    pub(crate) fn send_deadline(&self) -> Option<i64> {
+        // Only a successfully enqueued Opus packet needs a wakeup. A failed
+        // encode can advance completed ahead of an earlier accepted packet.
+        (self.tx_ready.load(Acquire) > self.tx_consumed.load(Relaxed))
+            .then(|| self.next_send.load(Relaxed))
+    }
+
+    pub(crate) fn transmit(&self, send: impl FnMut(&[u8]) -> bool) -> bool {
+        self.transmit_at(qpc_now(), send)
+    }
+
+    fn transmit_at(&self, now: i64, mut send: impl FnMut(&[u8]) -> bool) -> bool {
         let due = self.next_send.load(Relaxed);
         if now < due {
             return false;
@@ -288,8 +312,9 @@ impl Link {
         let mut sent = false;
         for _ in 0..3 {
             let Some(packet) = self.tx.pop() else { break };
+            self.tx_consumed.store(packet.stamp.id, Relaxed);
             if self.valid(packet.stamp.epoch)
-                && qpc_now() - packet.stamp.end < qpc_frequency() / 4
+                && now - packet.stamp.end < qpc_frequency() / 4
                 && send(&packet.bytes[..packet.len])
             {
                 sent = true;
@@ -318,7 +343,6 @@ impl Link {
         t.voice_frames_queued = self.queued.load(Relaxed);
     }
     pub(crate) fn start(self: &Arc<Self>, present: bool, smooth: bool) -> Worker {
-        let _ = self.network.set(thread::current());
         let link = self.clone();
         let worker = thread::Builder::new()
             .name("ar-media-codecs".into())
@@ -383,10 +407,7 @@ impl Link {
                                 audio.encoder.encode(&block.pcm, FRAME, &mut packet.bytes)
                             {
                                 packet.len = n;
-                                if n > 0 && link.valid(stamp.epoch) && link.tx.push(packet) {
-                                    if let Some(network) = link.network.get() {
-                                        network.unpark();
-                                    }
+                                if n > 0 && link.valid(stamp.epoch) && link.queue_packet(packet) {
                                     if stamp.epoch != 0 {
                                         outbound.offer(&block.pcm, stamp.end);
                                     }
@@ -597,6 +618,45 @@ mod tests {
         assert_eq!(queue.pop(), Some(11));
         assert_eq!(queue.pop(), None);
     }
+
+    #[test]
+    fn queued_voice_preempts_coarse_network_waits_without_an_idle_timer() {
+        let link = Link::new(17, Arc::new(AtomicBool::new(false)));
+        link.allow(true);
+        let step = capture::duration(FRAME, super::super::SAMPLE_RATE);
+        let coarse = qpc_frequency() / 64;
+        let start = qpc_frequency();
+        let mut sent = 0;
+        // The loopback fixture submits two 20 ms packets every 40 ms. Two
+        // coarse ~15.6 ms wakes would miss the second packet's RTP deadline.
+        for batch in 0..75 {
+            let now = start + batch * 2 * step;
+            assert_eq!(link.send_deadline(), None);
+            for part in 1..=2 {
+                let stamp = Stamp { epoch: 0, id: (batch * 2 + part) as u64, end: now };
+                assert!(link.queue_packet(Opus::empty(stamp)));
+            }
+            let mut send = |_: &[u8]| {
+                sent += 1;
+                true
+            };
+            assert!(link.transmit_at(now, &mut send));
+            assert!(!link.transmit_at(now + coarse, &mut send));
+            let deadline = link
+                .send_deadline()
+                .expect("queued packet must arm a deadline");
+            // Preserve the existing two millisecond catch-up bound. The first
+            // packet of each batch was queued at now, just after its due time.
+            assert_eq!(deadline, now + step - step / 10);
+            assert!(deadline < now + 2 * coarse);
+            assert!(!link.transmit_at(deadline - 1, &mut send));
+            assert!(link.transmit_at(deadline, send));
+        }
+        assert_eq!(sent, 150);
+        assert_eq!(link.rejected.load(Relaxed), 0);
+        assert_eq!(link.send_deadline(), None);
+    }
+
     #[test]
     fn stale_voice_frames_cannot_cross_mute_or_disconnect() {
         assert_eq!(size_of::<MediaAudioStatus>(), 32);
@@ -610,7 +670,7 @@ mod tests {
         assert!(link.pcm.pop().is_none());
         assert!(pending.push(&link, 1, &[0.25; 480]));
         let stamp = link.pcm.pop().unwrap().stamp;
-        assert!(link.tx.push(Opus::empty(stamp)));
+        assert!(link.queue_packet(Opus::empty(stamp)));
         link.epoch.store(2, Release);
         assert!(!link.transmit(|_| panic!("stale packet sent")));
         assert_eq!(link.rejected.load(Relaxed), 1);
@@ -645,7 +705,7 @@ mod tests {
         assert!(route.push(&[0.25; FRAME + 31]));
         let mut stale = link.pcm.pop().unwrap().stamp;
         stale.end = qpc_now() - qpc_frequency();
-        assert!(link.tx.push(Opus::empty(stale)));
+        assert!(link.queue_packet(Opus::empty(stale)));
         assert!(!link.transmit(|_| panic!("expired frame delivered")));
         assert!(route.drained().is_err());
         assert_eq!(link.failed_epoch.load(Acquire), epoch);

@@ -4,6 +4,7 @@ use super::{Pad, wire};
 use crate::{
     d3d12::{qpc_frequency, qpc_now},
     platform::Handle,
+    session::NetworkWake,
 };
 use std::{
     io::{Read, Write},
@@ -15,22 +16,22 @@ use std::{
         atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering::*},
         mpsc::{self, Receiver, SyncSender},
     },
-    thread::{self, JoinHandle, Thread},
+    thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
 
 pub(crate) struct Remote {
     tx: wire::Sender,
-    thread: Thread,
+    network: Arc<NetworkWake>,
     stop: Arc<AtomicBool>,
     epoch: u64,
     next: i64,
 }
 impl Remote {
-    pub fn new(tx: wire::Sender, thread: Thread, stop: Arc<AtomicBool>) -> Self {
+    pub fn new(tx: wire::Sender, network: Arc<NetworkWake>, stop: Arc<AtomicBool>) -> Self {
         Self {
             tx,
-            thread,
+            network,
             stop,
             epoch: 0,
             next: 0,
@@ -39,7 +40,7 @@ impl Remote {
     fn release(&mut self) {
         if self.epoch != 0 {
             self.tx.detach(std::mem::take(&mut self.epoch));
-            self.thread.unpark();
+            self.network.signal();
         }
     }
     fn poll(&mut self, now: i64, hz: i64) -> u64 {
@@ -55,14 +56,14 @@ impl Remote {
             self.next = now + hz;
             self.epoch = self.tx.attach().unwrap_or_default();
             if self.epoch != 0 {
-                self.thread.unpark();
+                self.network.signal();
             }
         }
         self.epoch
     }
     fn write(&mut self, pad: Pad, sampled: i64) -> bool {
         let ok = self.tx.submit(self.epoch, pad, sampled);
-        self.thread.unpark();
+        self.network.signal();
         ok
     }
 }
@@ -373,7 +374,7 @@ impl Exchange {
 }
 impl Remote {
     pub fn endpoint(&self) -> Self {
-        Self::new(self.tx.clone(), self.thread.clone(), self.stop.clone())
+        Self::new(self.tx.clone(), self.network.clone(), self.stop.clone())
     }
 }
 #[unsafe(no_mangle)]

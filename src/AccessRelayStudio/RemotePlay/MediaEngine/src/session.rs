@@ -2,7 +2,7 @@ use std::{
     ffi::c_void,
     net::{SocketAddr, UdpSocket},
     sync::{
-        Arc, Condvar, Mutex,
+        Arc, Condvar, Mutex, OnceLock,
         atomic::{AtomicBool, Ordering},
         mpsc::{self, SyncSender, TrySendError},
     },
@@ -28,6 +28,7 @@ use crate::{
     audio::media::Link as AudioLink,
     d3d12::{self, D3D12Presenter, publication::Publication},
     decode::DecodeTier,
+    platform::{Handle, Timer},
     video::{self, Pipeline},
     control::wire,
 };
@@ -35,6 +36,44 @@ use crate::{
 #[path = "session/watch.rs"]
 mod watch;
 use watch::{Progress, Watch};
+
+// One event wakes both a normal network wait and a voice deadline. It must be
+// signaled by every producer, including controller reports and shutdown.
+pub(crate) struct NetworkWake {
+    event: Option<Handle>,
+    thread: OnceLock<thread::Thread>,
+}
+
+impl NetworkWake {
+    pub(crate) fn new() -> Self {
+        Self { event: Handle::event(false), thread: OnceLock::new() }
+    }
+
+    pub(crate) fn signal(&self) {
+        if let Some(event) = &self.event {
+            event.signal();
+        } else if let Some(worker) = self.thread.get() {
+            worker.unpark();
+        }
+    }
+
+    fn wait(&self, delay: Duration, voice_due: Option<i64>, timer: Option<&Timer>, hz: i64) {
+        let Some(event) = &self.event else {
+            thread::park_timeout(delay);
+            return;
+        };
+        // Windows' coarse timeout can be longer than half a 20 ms RTP frame.
+        // Arm a precise wait only while a queued packet has a pacing deadline.
+        if let (Some(due), Some(timer)) = (voice_due, timer) {
+            let now = d3d12::qpc_now();
+            let ticks = (delay.as_nanos() * hz as u128).div_ceil(1_000_000_000) as i64;
+            if timer.wait(event, now, due.min(now.saturating_add(ticks))) {
+                return;
+            }
+        }
+        event.wait(delay.as_nanos().div_ceil(1_000_000) as u32);
+    }
+}
 
 enum Command {
     AcceptAnswer(String, SyncSender<Result<(), (i32, String)>>),
@@ -205,12 +244,12 @@ impl MediaSession {
     }
 
     pub(crate) fn controller_endpoint(&self)->Option<crate::control::route::Remote>{
-        let worker=self.worker.as_ref()?;
-        Some(crate::control::route::Remote::new(self.controller.clone(),worker.thread().clone(),self.stopping.clone()))
+        self.worker.as_ref()?;
+        Some(crate::control::route::Remote::new(self.controller.clone(),self.audio.network.clone(),self.stopping.clone()))
     }
 
     pub fn wake(&self) {
-        if let Some(handle) = &self.worker { handle.thread().unpark(); }
+        self.audio.network.signal();
     }
 
     pub fn accept_answer(&self, text: &str) -> Result<(), (i32, String)> {
@@ -405,6 +444,9 @@ fn run_loop(
     present_audio: bool,
     smooth_audio: bool,
 ) {
+    let _ = audio.network.thread.set(thread::current());
+    let hz = d3d12::qpc_frequency();
+    let timer = OnceLock::new();
     let _codecs = audio.start(present_audio, smooth_audio);
     let mut buf = [0u8; 2048];
     let mut channel_open_mask = 0u32;
@@ -580,7 +622,9 @@ fn run_loop(
             .saturating_duration_since(Instant::now())
             .min(Duration::from_millis(2));
         if !wait.is_zero() {
-            thread::park_timeout(wait);
+            let due = audio.send_deadline();
+            let precise = due.and_then(|_| timer.get_or_init(|| Timer::new(hz)).as_ref());
+            audio.network.wait(wait, due, precise, hz);
         }
     }
 
