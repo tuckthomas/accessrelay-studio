@@ -31,6 +31,21 @@ This is an implementation map for the two `feature/rust-realtime-engine` branche
 
 The rollout unit consists of Studio and six matching Marketplace packages. Studio and Marketplace both enforce the manifest's 16 MiB limit on each runtime DLL, including each native companion. Model sizes have separate limits. Auto Green supplies live vision 3.3. Deadeye, Legwork, Dribble Moves, Lockdown Defender and Autopilot supply the five motion companions at `0x00010003`. Validate the installed identity, asset digest, layout, declared roles and settings before granting the requested capability. Missing required packages or unsupported contracts must leave the affected operation unavailable. Rebuild and verify the paired packages in the Experimental catalog before attempting offline replay. Leave the managed reference entry points in place until the comparison is complete.
 
+### Experimental package versions
+
+The migration branches reserve the following source versions for the first isolated rehearsal. They have not been built, cataloged, signed or installed. Keep the published packages unchanged. The manifest contract describes the Studio entry point. The accompanying native tables have independent versions.
+
+| Package | Source version | Manifest contract |
+| --- | --- | ---: |
+| `nba2k27-auto-green` | `3.1.2-experimental.1` | 38 |
+| `nba2k27-autopilot` | `0.3.31-experimental.1` | 40 |
+| `nba2k27-dribble-moves` | `2.1.2-experimental.1` | 36 |
+| `nba2k27-lockdown-defender` | `0.3.13-experimental.1` | 36 |
+| `gta-vi-deadeye` | `0.1.3-experimental.1` | 32 |
+| `gta-vi-legwork` | `0.1.3-experimental.1` | 32 |
+
+`AccessRelayNativeV2` requires contract 38 at both validation and load time. Contract 40 adds profile persistence to the managed Autopilot entry point. The other four managed factories keep their existing interface contracts. Verify the native companion and its table separately for every selected capability.
+
 ## Rollout
 
 Keep the recorded baseline pair available. Run offline parity with live destinations disabled first. Use an independently configured Experimental profile for hardware exercises. Require a current provider, proven controller exclusivity, neutralization on stop or failure, matching output order and documented performance results before changing Stable. Preserve the reference path until those checks are complete. Treat a disabled feature or a missing model as missing coverage.

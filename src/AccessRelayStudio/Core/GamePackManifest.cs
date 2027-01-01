@@ -116,11 +116,11 @@ public sealed record GamePackManifest
             || (TrainingAdapter != "none" && (GameId.Length == 0 || VisionAdapter == "none" || Bindings.IsDefaultOrEmpty == false)))
             throw new InvalidDataException("A training add-on must identify its game and adapter independently of controller bindings.");
         // Checked early, because a newer contract can change the rules below.
-        if (Runtime is { Factory: NativeVisionRuntime.Entry } native &&
-            (native.ContractVersion < 38 || GameId.Length == 0 || native.SidebarPage != null || native.AiProvider))
-            throw new InvalidDataException("Native vision implementations require a game and runtime contract 38.");
         if (Runtime is { ContractVersion: > MaximumRuntimeContract } newer)
             throw new InvalidDataException($"This add-on needs runtime contract {newer.ContractVersion}. This version of Studio supports up to {MaximumRuntimeContract}. Update Studio in Settings, then try again.");
+        if (Runtime is { Factory: NativeVisionRuntime.Entry } native &&
+            (native.ContractVersion != NativeVisionRuntime.RequiredContract || GameId.Length == 0 || native.SidebarPage != null || native.AiProvider))
+            throw new InvalidDataException($"Native vision implementations require a game and runtime contract {NativeVisionRuntime.RequiredContract}.");
         if ((SchemaVersion == 1 && Runtime is not null) || (SchemaVersion == 2 && (Runtime is null || (GameId.Length == 0 && Runtime.ContractVersion < AudioSourceContract))))
             throw new InvalidDataException("An implementation add-on requires schema/API 2, a game identity and a runtime declaration.");
         if (Assets.IsDefault || Assets.Length > 128 || Assets.Any(asset => asset is null) || Assets.Select(asset => asset.Path).Distinct(StringComparer.OrdinalIgnoreCase).Count() != Assets.Length)

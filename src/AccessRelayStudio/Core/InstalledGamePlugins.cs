@@ -143,7 +143,9 @@ internal sealed class InstalledGamePlugins(
             };
         }).ToArray();
     internal static bool Supports(GamePackManifest manifest) => manifest is
-        { SchemaVersion: 2, ApiVersion: 2, Runtime.ContractVersion: >= 1 and <= GamePackManifest.MaximumRuntimeContract };
+        { SchemaVersion: 2, ApiVersion: 2, Runtime.ContractVersion: >= 1 and <= GamePackManifest.MaximumRuntimeContract }
+        && (manifest.Runtime.Factory != NativeVisionRuntime.Entry ||
+            manifest.Runtime.ContractVersion == NativeVisionRuntime.RequiredContract);
     private static string BaseUrl(GamePackDefinition pack) => "https://plugins.accessrelay.test/plugins/" + pack.Manifest.Id + "/" + pack.ManifestSha256 + "/";
     private static GamePackAsset? FindCover(GamePackDefinition pack) => pack.Manifest.GameId.Length != 0 ? null : pack.Manifest.Assets.FirstOrDefault(a =>
         a.Kind == GamePackAssetKind.Data && a.Path is "data/cover.jpg" or "data/cover.jpeg" or "data/cover.png" or "data/cover.webp");
@@ -366,7 +368,7 @@ internal sealed class InstalledGamePlugins(
         if (_factories.TryGetValue(pack.ManifestSha256, out var known)) return (T)known;
         if (pack.Manifest.Runtime!.Factory == NativeVisionRuntime.Entry)
         {
-            if (typeof(T) != typeof(IGamePluginFactory) || pack.Manifest.Runtime.ContractVersion != 38)
+            if (typeof(T) != typeof(IGamePluginFactory) || pack.Manifest.Runtime.ContractVersion != NativeVisionRuntime.RequiredContract)
                 throw new InvalidDataException("Unsupported native game implementation.");
             return (T)(object)new NativeVisionRuntime(pack);
         }

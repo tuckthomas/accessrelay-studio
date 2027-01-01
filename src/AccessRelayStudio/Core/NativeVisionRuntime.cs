@@ -15,6 +15,7 @@ namespace AccessRelayStudio.Core;
 internal sealed unsafe class NativeVisionRuntime : System.Runtime.ConstrainedExecution.CriticalFinalizerObject, IGamePluginFactory
 {
     internal const string Entry = "AccessRelayNativeV2";
+    internal const int RequiredContract = 38;
     [StructLayout(LayoutKind.Sequential)]
     internal struct Frame
     {

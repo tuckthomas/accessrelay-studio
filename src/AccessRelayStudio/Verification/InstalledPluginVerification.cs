@@ -54,6 +54,21 @@ internal static class InstalledPluginVerification
             Check(error.Message.Contains($"contract {futureContract}") && error.Message.Contains($"up to {GamePackManifest.MaximumRuntimeContract}")
                 && error.Message.Contains("Update Studio in Settings"), "A newer runtime did not explain how to update Studio.");
         }
+        if (imported.Manifest.Runtime is { Factory: NativeVisionRuntime.Entry } native)
+        {
+            Check(InstalledGamePlugins.Supports(imported.Manifest), "The native implementation contract was rejected.");
+            foreach (int wrong in new[] { 37, 39, 40 })
+            {
+                var mismatched = imported.Manifest with { Runtime = native with { ContractVersion = wrong } };
+                Check(!InstalledGamePlugins.Supports(mismatched), "An incompatible native contract was offered.");
+                try { mismatched.Validate(); throw new Exception("An incompatible native contract passed validation."); }
+                catch (InvalidDataException error)
+                {
+                    Check(error.Message.Contains($"contract {NativeVisionRuntime.RequiredContract}"),
+                        "The native contract requirement was not explained.");
+                }
+            }
+        }
         foreach (var invalid in new[] {
             imported.Manifest with { Runtime = imported.Manifest.Runtime! with { ContractVersion = 0 } },
             imported.Manifest with { Runtime = imported.Manifest.Runtime! with { AuditEntry = null! } },
