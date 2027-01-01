@@ -243,7 +243,8 @@ internal sealed class RustLuaParityChecks
         var profile = StudioProfile.CreateDefault("Saved timings") with { ScriptsEnabled = true };
         foreach (var variant in Enum.GetValues<ShotVariant>())
             profile = profile.WithTiming(variant, new(4, 7, 8 + (int)variant * 4, 11, 12, 8, 8, 6, 1200, -14000));
-        foreach (var kind in new[] { ScriptKind.Rhythm, ScriptKind.IntentionalMiss, ScriptKind.Moving, ScriptKind.Stepback })
+        foreach (var kind in Enum.GetValues<ScriptKind>().Where(kind =>
+            kind is not (ScriptKind.Passthrough or ScriptKind.Recorded or ScriptKind.Lua or ScriptKind.PluginAction)))
             CompareMigration(kind.ToString(), profile.WithBinding(ControlId.A, new(kind)));
 
         var recording = new MacroRecording(ScriptId, "Saved overlay",

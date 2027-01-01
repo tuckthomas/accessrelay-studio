@@ -351,11 +351,7 @@ fn install(lua: &Lua) -> Result<Table> {
         })?,
     )?;
     api.set("state", state)?;
-    let bootstrap = lua
-        .load(include_str!("environment.lua"))
-        .set_mode(ChunkMode::Text)
-        .eval::<Function>()?;
-    bootstrap.call(api)
+    super::environment::install(lua, api)
 }
 pub struct Program {
     lua: Lua,

@@ -1,6 +1,7 @@
 //! Script programs are compiled when a profile is loaded, off the output thread.
 //! The same state machine handles hardware samples and device-free rehearsal.
 pub(crate) mod actions;
+mod environment;
 #[cfg(test)]
 mod parity;
 mod program;
@@ -12,7 +13,9 @@ use program::Program;
 use recording::Recording;
 use serde::Deserialize;
 use std::collections::HashMap;
-pub(crate) use worker::{Bridge, OutcomeStatus, Telemetry};
+#[cfg(test)]
+use worker::OutcomeStatus;
+pub(crate) use worker::{Bridge, Telemetry};
 
 const KEYS: [(&str, u32); 20] = [
     ("SmallLeft", 0x40000),

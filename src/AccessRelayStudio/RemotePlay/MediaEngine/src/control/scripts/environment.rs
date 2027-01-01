@@ -1,4 +1,15 @@
--- Trusted host bootstrap. Only the returned environment is exposed to scripts.
+//! Trusted VM setup. User programs get the returned table only.
+use mlua::{ChunkMode, Function, Lua, Result, Table};
+
+pub(super) fn install(lua: &Lua, api: Table) -> Result<Table> {
+    let bootstrap = lua
+        .load(BOOTSTRAP)
+        .set_mode(ChunkMode::Text)
+        .eval::<Function>()?;
+    bootstrap.call(api)
+}
+
+const BOOTSTRAP: &str = r##"-- Trusted host bootstrap. Only the returned environment is exposed to scripts.
 local yield, check, pack = coroutine.yield, assert, table.pack
 local floor, tointeger = math.floor, math.tointeger
 local function int(v)
@@ -68,3 +79,4 @@ return function(api)
     api.ipairs, api.pairs, api.next = ipairs, pairs, next
     return api
 end
+"##;
