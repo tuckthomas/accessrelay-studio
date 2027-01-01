@@ -60,6 +60,7 @@ const STATE_VIDEO_DECODE_READ: D3D12_RESOURCE_STATES = D3D12_RESOURCE_STATES(0x1
 const STATE_VIDEO_DECODE_WRITE: D3D12_RESOURCE_STATES = D3D12_RESOURCE_STATES(0x2_0000);
 
 const RING_SLOTS: usize = 4;
+const MAX_DPB_SLOTS: usize = 16 + RING_SLOTS;
 const INITIAL_BITSTREAM_CAP: usize = 512 * 1024;
 
 #[repr(C, packed(1))]
@@ -392,6 +393,82 @@ impl Default for DpbEntry {
     }
 }
 
+// DXVA RefFrameList is compact, but each PicEntry's low seven bits index
+// D3D12_VIDEO_DECODE_REFERENCE_FRAMES directly. CurrPic uses that same slot
+// numbering. Holes must stay null when old references leave the DPB.
+struct ReferenceTable {
+    textures: [*mut c_void; MAX_DPB_SLOTS],
+    subresources: [u32; MAX_DPB_SLOTS],
+    heaps: [*mut c_void; MAX_DPB_SLOTS],
+    slots: usize,
+    reads: [usize; 16],
+    read_count: usize,
+}
+
+impl ReferenceTable {
+    fn build(
+        pic: &mut DxvaPicParamsH264,
+        entries: &[DpbEntry],
+        current: usize,
+        heap: *mut c_void,
+        texture: impl Fn(usize) -> *mut c_void,
+    ) -> Result<Self, D3D12DecodeError> {
+        if entries.len() > MAX_DPB_SLOTS || current >= entries.len() {
+            return Err(D3D12DecodeError::Fatal("Invalid H.264 DPB slot".into()));
+        }
+        let mut table = Self {
+            textures: [std::ptr::null_mut(); MAX_DPB_SLOTS],
+            subresources: [0; MAX_DPB_SLOTS],
+            heaps: [std::ptr::null_mut(); MAX_DPB_SLOTS],
+            slots: entries.len(),
+            reads: [0; 16],
+            read_count: 0,
+        };
+        pic.curr_pic = current as u8;
+        table.textures[current] = texture(current);
+        table.heaps[current] = heap;
+        for (slot, entry) in entries.iter().enumerate() {
+            if slot == current || entry.ref_kind == RefKind::Unused {
+                continue;
+            }
+            let i = table.read_count;
+            if i == table.reads.len() {
+                return Err(D3D12DecodeError::UnsupportedBitstream(
+                    "More than 16 active H.264 reference pictures".into(),
+                ));
+            }
+            let long_term = matches!(entry.ref_kind, RefKind::LongTerm(_));
+            pic.ref_frame_list[i] = slot as u8 | (u8::from(long_term) << 7);
+            pic.frame_num_list[i] = match entry.ref_kind {
+                RefKind::LongTerm(index) => index as u16,
+                _ => entry.frame_num,
+            };
+            pic.field_order_cnt_list[i] = [entry.poc, entry.poc];
+            pic.used_for_reference_flags |= 0b11u32 << (2 * i);
+            table.textures[slot] = texture(slot);
+            table.heaps[slot] = heap;
+            table.reads[i] = slot;
+            table.read_count += 1;
+        }
+        Ok(table)
+    }
+
+    fn read_slots(&self) -> &[usize] {
+        &self.reads[..self.read_count]
+    }
+
+    // The arrays stay on this submission's stack through DecodeFrame. The
+    // heap state owns the underlying resources through fence retirement.
+    fn arguments(&mut self) -> D3D12VideoDecodeReferenceFrames {
+        D3D12VideoDecodeReferenceFrames {
+            num_texture_2ds: self.slots as u32,
+            pp_texture_2ds: self.textures.as_mut_ptr(),
+            p_subresources: self.subresources.as_mut_ptr(),
+            pp_heaps: self.heaps.as_mut_ptr(),
+        }
+    }
+}
+
 struct VideoHeapState {
     coded_width: u32,
     coded_height: u32,
@@ -680,7 +757,7 @@ impl D3D12VideoDecoder {
         }
 
         self.wait_for_fence(self.fence_value)?;
-        let pool_size = (refs + 4).clamp(6, 20) as usize;
+        let pool_size = (refs as usize + RING_SLOTS).clamp(6, MAX_DPB_SLOTS);
         let heap_desc = D3D12VideoDecoderHeapDesc {
             node_mask: 0,
             configuration: config,
@@ -876,7 +953,6 @@ impl D3D12VideoDecoder {
         let mut pic = DxvaPicParamsH264::default();
         pic.w_frame_width_in_mbs_minus1 = (sps.width_mbs.saturating_sub(1)) as u16;
         pic.w_frame_height_in_mbs_minus1 = (sps.height_mbs.saturating_sub(1)) as u16;
-        pic.curr_pic = curr_slot as u8;
         pic.num_ref_frames = sps.max_num_ref_frames.max(1);
         let is_ref = first_hdr.nal_ref_idc != 0;
         let is_intra = first_hdr.slice_type == 2 || is_idr;
@@ -916,29 +992,10 @@ impl D3D12VideoDecoder {
         pic.redundant_pic_cnt_present_flag = u8::from(pps.redundant_pic_cnt_present_flag);
 
         let hs = self.heap_state.as_ref().unwrap();
-        let mut ref_ptrs: [*mut c_void; 16] = [std::ptr::null_mut(); 16];
-        let mut ref_subs: [u32; 16] = [0; 16];
-        let mut ref_heaps: [*mut c_void; 16] = [std::ptr::null_mut(); 16];
-        let mut active_ref_slots: Vec<usize> = Vec::with_capacity(16);
-        let mut ref_idx = 0usize;
-        for (slot_idx, entry) in hs.dpb_meta.iter().enumerate() {
-            if entry.ref_kind == RefKind::Unused || slot_idx == curr_slot || ref_idx >= 16 {
-                continue;
-            }
-            let lt_flag = matches!(entry.ref_kind, RefKind::LongTerm(_));
-            pic.ref_frame_list[ref_idx] = (slot_idx as u8) | (u8::from(lt_flag) << 7);
-            pic.frame_num_list[ref_idx] = match entry.ref_kind {
-                RefKind::LongTerm(lt_idx) => lt_idx as u16,
-                _ => entry.frame_num,
-            };
-            pic.field_order_cnt_list[ref_idx] = [entry.poc, entry.poc];
-            pic.used_for_reference_flags |= 0b11u32 << (2 * ref_idx);
-            ref_ptrs[ref_idx] = hs.dpb_textures[slot_idx].as_raw();
-            ref_subs[ref_idx] = 0;
-            ref_heaps[ref_idx] = hs.heap.as_raw();
-            active_ref_slots.push(slot_idx);
-            ref_idx += 1;
-        }
+        let mut references = ReferenceTable::build(
+            &mut pic, &hs.dpb_meta, curr_slot, hs.heap.as_raw(),
+            |slot| hs.dpb_textures[slot].as_raw(),
+        )?;
 
         let qmatrix = DxvaQmatrixH264 {
             b_scaling_lists_4x4: pps.scaling_list_4x4,
@@ -978,9 +1035,9 @@ impl D3D12VideoDecoder {
                 return Err(D3D12DecodeError::Fatal(format!("video cmd_list Reset failed: {hr:?}")));
             }
 
-            let mut barriers = Vec::with_capacity(1 + active_ref_slots.len());
+            let mut barriers = Vec::with_capacity(1 + references.read_count);
             barriers.push(transition_barrier(&out_tex, D3D12_RESOURCE_STATE_COMMON, STATE_VIDEO_DECODE_WRITE));
-            for &s_idx in &active_ref_slots {
+            for &s_idx in references.read_slots() {
                 barriers.push(transition_barrier(
                     &hs.dpb_textures[s_idx],
                     D3D12_RESOURCE_STATE_COMMON,
@@ -1014,12 +1071,7 @@ impl D3D12VideoDecoder {
             let in_args = D3D12VideoDecodeInputStreamArguments {
                 num_frame_arguments: 3,
                 frame_arguments: frame_args,
-                reference_frames: D3D12VideoDecodeReferenceFrames {
-                    num_texture_2ds: ref_idx as u32,
-                    pp_texture_2ds: if ref_idx > 0 { ref_ptrs.as_mut_ptr() } else { std::ptr::null_mut() },
-                    p_subresources: if ref_idx > 0 { ref_subs.as_mut_ptr() } else { std::ptr::null_mut() },
-                    pp_heaps: if ref_idx > 0 { ref_heaps.as_mut_ptr() } else { std::ptr::null_mut() },
-                },
+                reference_frames: references.arguments(),
                 compressed_bitstream: D3D12VideoDecodeCompressedBitstream {
                     p_buffer: slot.bitstream.as_raw(),
                     offset: 0,
@@ -1040,9 +1092,9 @@ impl D3D12VideoDecoder {
             };
             video_cmd_decode_frame(self.cmd_list.as_raw(), self.decoder.as_raw(), &out_args, &in_args);
 
-            let mut back = Vec::with_capacity(1 + active_ref_slots.len());
+            let mut back = Vec::with_capacity(1 + references.read_count);
             back.push(transition_barrier(&out_tex, STATE_VIDEO_DECODE_WRITE, D3D12_RESOURCE_STATE_COMMON));
-            for &s_idx in &active_ref_slots {
+            for &s_idx in references.read_slots() {
                 back.push(transition_barrier(
                     &hs.dpb_textures[s_idx],
                     STATE_VIDEO_DECODE_READ,
@@ -1372,5 +1424,112 @@ unsafe fn drop_barriers(mut barriers: Vec<D3D12_RESOURCE_BARRIER>) {
     for b in barriers.drain(..) {
         let mut t = unsafe { std::mem::ManuallyDrop::into_inner(b.Anonymous.Transition) };
         let _ = unsafe { std::mem::ManuallyDrop::take(&mut t.pResource) };
+    }
+}
+
+#[cfg(test)]
+mod reference_tests {
+    use super::*;
+
+    fn check(entries: &[DpbEntry], current: usize, reads: &[usize]) -> DxvaPicParamsH264 {
+        // Distinct addresses represent texture identities. No COM calls or
+        // pointer dereferences are required to inspect the submitted table.
+        let textures = [0u8; MAX_DPB_SLOTS];
+        let texture = |i: usize| std::ptr::from_ref(&textures[i]).cast_mut().cast::<c_void>();
+        let heap_token = 0u8;
+        let heap = std::ptr::from_ref(&heap_token).cast_mut().cast::<c_void>();
+        let mut pic = DxvaPicParamsH264::default();
+        let mut table = ReferenceTable::build(&mut pic, entries, current, heap, texture)
+            .ok()
+            .expect("valid DPB");
+        let args = table.arguments();
+        assert_eq!(args.num_texture_2ds as usize, entries.len());
+        assert_eq!(args.pp_texture_2ds, table.textures.as_mut_ptr());
+        assert_eq!(args.pp_heaps, table.heaps.as_mut_ptr());
+        assert_eq!(args.p_subresources, table.subresources.as_mut_ptr());
+        assert_eq!(pic.curr_pic as usize, current);
+        assert_eq!(table.read_slots(), reads);
+        assert!(!table.read_slots().contains(&current));
+        for slot in 0..entries.len() {
+            assert_eq!(table.subresources[slot], 0);
+            if slot == current || reads.contains(&slot) {
+                assert_eq!(table.textures[slot], texture(slot));
+                assert_eq!(table.heaps[slot], heap);
+            } else {
+                assert!(table.textures[slot].is_null());
+                assert!(table.heaps[slot].is_null());
+            }
+        }
+        for (i, &slot) in reads.iter().enumerate() {
+            let index = usize::from(pic.ref_frame_list[i] & 0x7f);
+            assert!(index < args.num_texture_2ds as usize);
+            assert_eq!(table.textures[index], texture(slot));
+        }
+        assert!(pic.ref_frame_list[reads.len()..].iter().all(|&v| v == 0xff));
+        pic
+    }
+
+    #[test]
+    fn one_reference_keeps_its_slot_across_wraparound_and_idr() {
+        let mut entries = [DpbEntry::default(); 6];
+        for frame in 0..24 {
+            let current = (frame + 3) % entries.len();
+            if frame == 0 || frame == 13 {
+                entries.fill(DpbEntry::default());
+                check(&entries, current, &[]);
+            } else {
+                let previous = (current + entries.len() - 1) % entries.len();
+                check(&entries, current, &[previous]);
+            }
+            entries.fill(DpbEntry::default());
+            entries[current].ref_kind = RefKind::ShortTerm;
+        }
+    }
+
+    #[test]
+    fn sparse_short_and_long_term_pictures_keep_compact_metadata() {
+        let mut entries = [DpbEntry::default(); MAX_DPB_SLOTS];
+        entries[4] = DpbEntry {
+            ref_kind: RefKind::ShortTerm,
+            frame_num: 9,
+            poc: 18,
+            order: 5,
+        };
+        entries[19] = DpbEntry {
+            ref_kind: RefKind::LongTerm(3),
+            frame_num: 2,
+            poc: 4,
+            order: 1,
+        };
+        let pic = check(&entries, 2, &[4, 19]);
+        // Copy packed multi-byte fields before taking references to them.
+        let numbers = pic.frame_num_list;
+        let order = pic.field_order_cnt_list;
+        let flags = pic.used_for_reference_flags;
+        assert_eq!(&pic.ref_frame_list[..2], &[4, 0x80 | 19]);
+        assert_eq!(&numbers[..2], &[9, 3]);
+        assert_eq!(&order[..2], &[[18, 18], [4, 4]]);
+        assert_eq!(flags, 0b1111);
+    }
+
+    #[test]
+    fn sixteen_references_fit_even_when_surface_indices_exceed_fifteen() {
+        let mut entries = [DpbEntry::default(); MAX_DPB_SLOTS];
+        for entry in &mut entries[4..] {
+            entry.ref_kind = RefKind::ShortTerm;
+        }
+        let slots = (4..MAX_DPB_SLOTS).collect::<Vec<_>>();
+        let pic = check(&entries, 0, &slots);
+        let flags = pic.used_for_reference_flags;
+        assert_eq!(flags, u32::MAX);
+        entries[1].ref_kind = RefKind::ShortTerm;
+        let result = ReferenceTable::build(
+            &mut DxvaPicParamsH264::default(),
+            &entries,
+            0,
+            std::ptr::null_mut(),
+            |_| std::ptr::null_mut(),
+        );
+        assert!(matches!(result, Err(D3D12DecodeError::UnsupportedBitstream(_))));
     }
 }
