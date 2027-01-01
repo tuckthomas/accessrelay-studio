@@ -109,7 +109,8 @@ internal static partial class XboxAbBenchmark
             ["profile"] = profile, ["workload"] = workload, ["metrics"] = metrics,
             ["pid"] = Environment.ProcessId, ["process_start_filetime"] = BenchmarkProcess.StartFileTimeUtc,
             ["startTicks"] = start, ["endTicks"] = end, ["frequency"] = Stopwatch.Frequency,
-            ["qpcFrequency"] = Stopwatch.Frequency, ["decodeTiers"] = decodeTiers
+            ["qpcFrequency"] = Stopwatch.Frequency, ["decodeTiers"] = decodeTiers,
+            ["trace_enabled"] = TraceFrames
         };
         if (streaming != null)
         {

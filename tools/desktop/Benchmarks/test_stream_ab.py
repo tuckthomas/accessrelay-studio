@@ -245,6 +245,27 @@ class Tests(unittest.TestCase):
         self.assertIn("rust-sw-mft", report(rows))
         self.assertIn("rust-d3d12video", report(rows))
 
+    def test_engine_passes_keep_reference_phase_and_instrumentation_separate(self):
+        a = dict(fixture="device", pair=1, profile="lan", workload="controller-only", backend="managed",
+                 metrics=dict(handoff_ms=[4, 4]), phase="steady", diagnostics=False, trace_enabled=True)
+        b = dict(a, backend="rust", metrics=dict(handoff_ms=[1, 1]))
+        output = report(iter([a, b]))
+        self.assertIn("Rust minus Managed", output)
+        self.assertIn("steady, diagnostics off, trace on", output)
+        self.assertNotIn("GStreamer", output)
+        for changed in (dict(phase="idle"), dict(phase="peak"), dict(diagnostics=True), dict(trace_enabled=False)):
+            self.assertEqual(compare([a, dict(b, **changed)]), ({}, 2))
+            both, missing = compare([a, b, dict(a, **changed), dict(b, **changed)])
+            self.assertEqual((len(both), missing), (2, 0))
+        without = dict(b)
+        del without["trace_enabled"]
+        self.assertEqual(compare([a, without]), ({}, 2))
+        for bad in (dict(phase="unknown"), dict(diagnostics=1), dict(trace_enabled="false")):
+            with self.assertRaises(ValueError):
+                compare([a, dict(b, **bad)])
+        with self.assertRaises(ValueError):
+            report([a, b, dict(a, pair=2, backend="gstreamer")])
+
     def test_profiles(self):
         for profile, losses in zip(("lan", "single-0.1", "single-1", "burst", "jitter"), (0, 10, 100, 99, 0)):
             packets = list(schedule(profile, 10000, 23))

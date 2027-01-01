@@ -1,7 +1,9 @@
 """Reproducible impairment schedules and paired AccessRelay media comparisons.
 
 One JSON object per pass per line. Required keys: backend, pair, fixture, profile,
-workload, metrics. Matching fixture strings must include hardware, adapter/driver,
+workload, metrics. Compare rust with managed for Studio or gstreamer for decoder
+passes. Optional phase, diagnostics and trace_enabled must match within a pair.
+Matching fixture strings must include hardware, adapter/driver,
 game, resolution, controller profile and input trace. Put raw observations (arrays)
 in metrics. Never supply zeros for unavailable measurements. Run --schema for keys.
 """
@@ -15,6 +17,8 @@ from pathlib import Path
 from statistics import median
 
 PROFILES = ("lan", "single-0.1", "single-1", "burst", "jitter")
+PHASES = ("idle", "steady", "peak")
+REFERENCES = {"managed": "Managed", "gstreamer": "GStreamer"}
 WORKLOADS = ("idle", "active", "recording", "pose", "controller-only", "direct", "window", "combined")
 GROUPS = (
     ("Vision", ("vision_ms",)),
@@ -69,7 +73,7 @@ def _decoder_counts(row, key):
         raise ValueError("missing decoder counts")
     for decoder, count in tiers.items():
         if (not isinstance(decoder, str) or type(count) is not int or count <= 0
-                or (row["backend"] == "gstreamer" and decoder != "d3d12h264dec")
+                or (row["backend"] in REFERENCES and decoder != "d3d12h264dec")
                 or (row["backend"] == "rust" and decoder not in ("rust-d3d12video", "rust-dxva-mft", "rust-sw-mft")
                     and not (decoder.startswith("rust-tier-") and decoder[10:].isascii() and decoder[10:].isdigit()))):
             raise ValueError("invalid decoder for this backend")
@@ -89,8 +93,23 @@ def _decoder_label(row):
     return label
 
 
-def compare(rows):
+def _conditions(row):
+    parts = []
+    if "phase" in row:
+        if row["phase"] not in PHASES:
+            raise ValueError("invalid measurement phase")
+        parts.append(row["phase"])
+    for key, label in (("diagnostics", "diagnostics"), ("trace_enabled", "trace")):
+        if key in row:
+            if type(row[key]) is not bool:
+                raise ValueError(f"expected a boolean for {key}")
+            parts.append(label + (" on" if row[key] else " off"))
+    return ", ".join(parts)
+
+
+def _compare(rows):
     pairs, labels = {}, {}
+    reference = None
     for r in rows:
         if r["profile"] not in PROFILES or r["workload"] not in WORKLOADS:
             raise ValueError("unknown workload/profile")
@@ -98,10 +117,14 @@ def compare(rows):
             raise ValueError("specify a consistent single-line fixture ID")
         if type(r["pair"]) not in (int, str) or not str(r["pair"]).strip():
             raise ValueError("missing pair ID")
-        key = (r["fixture"], r["profile"], r["workload"], str(r["pair"]))
+        key = (r["fixture"], r["profile"], r["workload"], _conditions(r), str(r["pair"]))
         backend = r["backend"]
-        if backend not in ("rust", "gstreamer") or backend in pairs.setdefault(key, {}):
-            raise ValueError(f"invalid or duplicate backend {key}")
+        if backend != "rust":
+            if backend not in REFERENCES or reference not in (None, backend):
+                raise ValueError("compare Rust with one reference backend per report")
+            reference = backend
+        if backend in pairs.setdefault(key, {}):
+            raise ValueError(f"duplicate backend {key}")
         if not r["metrics"] or not r["metrics"].keys() <= METRICS:
             raise ValueError("unknown or empty metric set")
         for k, v in r["metrics"].items():
@@ -114,26 +137,33 @@ def compare(rows):
     matched = {}
     missing = 0
     for key, pair in pairs.items():
-        fixture, profile, work, _ = key
+        fixture, profile, work, conditions, _ = key
         if len(pair) != 2:
             missing += 1
             continue
-        a, b = pair["gstreamer"], pair["rust"]
-        left, right = labels[key, "gstreamer"], labels[key, "rust"]
+        a, b = pair[reference], pair["rust"]
+        left, right = labels[key, reference], labels[key, "rust"]
+        if conditions:
+            work += f" ({conditions})"
         if left is not None or right is not None:
             fixture += f" [{left or 'unspecified'} vs {right or 'unspecified'}]"
         missing += len(a.keys() ^ b.keys())
         for k in a.keys() & b.keys():
             matched.setdefault((fixture, profile, work, k), []).append((a[k], b[k]))
-    return matched, missing
+    return matched, missing, REFERENCES.get(reference, "Reference")
+
+
+def compare(rows):
+    return _compare(rows)[:2]
 
 
 def report(rows):
-    matched, missing = compare(rows)
-    lines = ["# Native player comparison", "",
-             "Values are medians of per-pass p50 / p95 / p99. Deltas are paired Rust minus GStreamer.",
-             f"Unpaired passes or unmatched measurements excluded: {missing}.", "",
-             "| Metric | Fixture, profile, workload | Pairs | GStreamer | Rust | Paired delta | Assessment |",
+    matched, missing, reference = _compare(rows)
+    title = "Studio engine comparison" if reference == "Managed" else "Native player comparison"
+    lines = [f"# {title}", "",
+             f"Values are medians of per-pass p50 / p95 / p99. Deltas are paired Rust minus {reference}.",
+             f"Excluded {missing} unpaired passes or unmatched measurements.", "",
+             f"| Metric | Fixture, profile, workload | Pairs | {reference} | Rust | Paired delta | Assessment |",
              "|---|---|---:|---:|---:|---:|---|"]
     def fmt(values):
         return " / ".join(f"{v:.4g}" for v in values)
@@ -544,7 +574,9 @@ def main():
     elif args.compare:
         print(report(json.loads(s) for s in args.compare.read_text(encoding="utf-8-sig").splitlines() if s.strip()))
     else:
-        print(json.dumps(dict(profiles=PROFILES, workloads=WORKLOADS, metrics=GROUPS), indent=2))
+        print(json.dumps(dict(profiles=PROFILES, workloads=WORKLOADS, metrics=GROUPS,
+                              references=list(REFERENCES), phases=PHASES,
+                              switches=["diagnostics", "trace_enabled"]), indent=2))
 
 
 if __name__ == "__main__":
