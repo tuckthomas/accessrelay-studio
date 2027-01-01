@@ -27,8 +27,11 @@ class Tests(unittest.TestCase):
         report_data = correlate_trace(dict(identity, intervals=intervals, trace=trace))
         rows = report_data["intervals"]
         self.assertEqual([r["gc_overlap_low_ms"] for r in rows], [5, 0, 0, None, None, 0])
-        self.assertEqual([r["gc_overlap_high_ms"] for r in rows], [10, 10, 0, None, None, 0])
-        self.assertEqual([r["gc_overlap_ms"] for r in rows], [None, None, 0, None, None, 0])
+        # The first 10 ms step starts 5 ms before suspension. Both endpoints
+        # agree on those 5 ms. Only the next step depends on restart logging.
+        self.assertEqual([r["gc_overlap_high_ms"] for r in rows], [5, 10, 0, None, None, 0])
+        self.assertEqual([r["gc_overlap_ms"] for r in rows], [5, None, 0, None, None, 0])
+        self.assertEqual(report_data["by_stage"]["output"]["endpoint_sensitive"]["count"], 1)
         self.assertEqual(report_data["by_stage_low"]["output"]["overlap"]["count"], 1)
         self.assertEqual(report_data["by_stage_high"]["output"]["overlap"]["count"], 2)
         self.assertEqual(report_data["excluded"], 2)

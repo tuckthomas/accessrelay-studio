@@ -1,6 +1,6 @@
 # End-to-end Rust real-time engine checklist
 
-**Status** - **37 of 79 items checked (47%)** on the paired migration branches. The remaining 42 items need execution, measured evidence or production approval. [Regression guide](../../../docs/development/rust-verification.md). [Implementation inventory](../../../docs/development/rust-engine-progress.md) and [frozen replay protocol](../../../docs/development/rust-replay.md). Live measurement, builds, test execution and production cutover are deferred during active use.
+**Status** - **37 of 79 items checked (47%)** on the paired migration branches. The remaining 42 items need execution, measured evidence or production approval. [Regression guide](../../../docs/development/rust-verification.md). [Implementation inventory](../../../docs/development/rust-engine-progress.md) and [frozen replay protocol](../../../docs/development/rust-replay.md). Builds and tests are authorized. Keep production cutover separate from Experimental verification.
 
 **Architecture decision** - Rust owns the entire real-time path from media reception and physical input through presentation, vision, audio processing, output arbitration, deadline scheduling and controller transmission. C# manages the Studio UI, configuration, accounts and session lifecycle through asynchronous commands and telemetry. No frame, audio block, input sample or controller deadline may require managed execution.
 
@@ -12,32 +12,26 @@ Source paths below are relative to `src/AccessRelayStudio` unless stated otherwi
 
 ## Ownership and implementation status
 
-The working copies are under `M:\Elite_Script_Padforge_Instructions\RustEngine`. Use the paired migration branches. Stable runs from the existing enrolled installation. Experimental has its own application and data directories. No production cutover or live measurement is authorized while the active session is in use.
+The working copies are under `M:\Elite_Script_Padforge_Instructions\RustEngine`. Use the paired migration branches. Stable runs from the existing enrolled installation. Experimental has its own application and data directories. Run isolated checks first. Do not take device ownership from an active session.
 
 A checked source task means its implementation is present. This does not establish runtime parity. Tasks that combine implementation with measurement, integration or execution stay open until all parts finish. See the [inventory](../../../docs/development/rust-engine-progress.md) for file locations and remaining checks.
 
 | Phase | Owner | Current state |
 | --- | --- | --- |
 | 0 | Codex | Paired branches pushed. Recheck the recorded baselines at measurement time. |
-| 1 | Codex, Claude for GC-1 only | Replay selected. GC-1 reviewed and integrated with frame, controller and Xbox timestamps. Collection deferred. |
+| 1 | Codex with Claude on GC tooling | Replay selected. GC-1 integrated. [GC-2 handoff](claude-gc-2.md) covers normalization of exported suspension events. |
 | 2 | Codex | Experimental owns media, input, script execution and output. Device, recovery and controller replay evidence is open. |
 | 3 | Codex | Both checkouts use live vision 3.3 and motion `0x00010003`. Companion package rebuilds and comparisons are pending. |
 | 4–5 | Codex | Capture, model workers, feedback, recording controls, diagnostics and preview are connected. Model fallback and shared detector routing are in source. Accuracy and profiling need measurement. |
 | 6 | Codex audio, speech and caption agents | [Audio](../../../docs/development/rust-audio.md), [speech](../../../docs/development/rust-speech.md) and [caption](../../../docs/development/rust-captions.md) sources integrated. No live checks yet. |
 | 7 | Codex | [Publisher](../../../docs/development/experimental.md), startup guards, history, preview and [regression fixtures](../../../docs/development/rust-verification.md) prepared. Installation and command execution remain open. |
-| 8 | Codex | All builds, test runs and benchmark measurements deferred. |
+| 8 | Codex | Candidate builds, offline checks and benchmark preparation in progress. |
 
-### Claude assignment GC-1 · Source received and reviewed · Extra reasoning
+### Claude assignments
 
-GC-1 is complete for this pass. Codex integrated the helper into `stream_ab.py --correlate`. One invocation now compares the earlier and later restart markers and excludes incomplete coverage before correlation. See [trace fields](../../../docs/development/rust-replay.md#offline-gc-correlation). No additional Claude work is assigned. Test execution and replay evidence remain open.
+**GC-1** is integrated into `stream_ab.py --correlate`. Earlier and later restart markers are measured separately. Steps crossing gaps or coverage boundaries are excluded before correlation. All 28 tests in `test_gc_overlap` and `test_stream_ab` passed together. See [trace fields](../../../docs/development/rust-replay.md#offline-gc-correlation).
 
-**Scope** One offline helper for the Phase 1 GC correlation task, used again in Phase 8. Work in the Studio migration checkout on `feature/rust-realtime-engine`. Codex owns all other work, including trace capture, benchmark integration and review. Keep this to one implementation pass. Stop after handing back the diff and any open questions.
-
-**Write only** `tools/desktop/Benchmarks/gc_overlap.py` and `tools/desktop/Benchmarks/test_gc_overlap.py`. Use the Python standard library. Read `docs/development/rust-replay.md` and `tools/desktop/Benchmarks/stream_ab.py` for context. No builds, test execution, installs, Git operations, benchmark runs, live capture, private recordings or changes to Studio, Marketplace, the checklist or existing benchmark files.
-
-**Deliverable** Implement `correlate(intervals, pauses, frequency)` for one process and one QPC timeline. Each interval is a dictionary with integer `start` and `end` ticks and a `stage` string. Pauses are pairs of integer ticks, or `None` for an unavailable trace. Return the interval dictionaries in original order with `duration_ms` and `gc_overlap_ms` appended. Use half-open ranges. Merge overlapping or duplicate pauses once, handle unsorted inputs, reject reversed intervals and nonpositive frequencies, and avoid a full scan of all pauses per interval. Missing trace data yields `None`, an observed empty trace yields zero. Report overlap without inferring causation.
-
-**Acceptance** Supply unexecuted `unittest` cases for edge contact, containment, partial overlap, duplicates, a pause spanning adjacent stages, large tick values, missing versus empty data, and invalid input. Codex owns integration. Verification waits for authorization.
+**GC-2** is reserved for Claude. Use the [one-pass handoff](claude-gc-2.md) at Extra reasoning. It covers two new Python files only. Codex owns the remaining build, measurement and integration work.
 
 ## 0. Set up matching migration branches
 
