@@ -1,6 +1,6 @@
 # Build a voice from recordings
 
-Open **Voice**, then **Your voices**. Use **Create reference voice** to trim a short sample or **Build from recordings** to let Studio choose the clearest parts and optionally keep extra speech for training.
+Open **Audio & Captions**, then **Your Voices**. Use **Create reference voice** to trim a short sample or **Build from recordings** to let Studio choose the clearest parts and optionally keep extra speech for training.
 
 1. Browse for audio or video, drop files, or paste a YouTube link with the YouTube audio add-on installed. Use up to 50 recordings and 60 minutes in total.
 2. **Isolate dialogue** starts checked. Studio reduces music and background sound, then automatically finds who speaks when. Uncheck it to run speaker detection on the original audio. Changing a recording's checkbox runs detection again.

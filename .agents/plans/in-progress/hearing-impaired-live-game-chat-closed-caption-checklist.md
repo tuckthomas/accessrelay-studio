@@ -32,7 +32,7 @@
 | Low-priority bottom-left visual indicator & OCR | Studio (`AccessRelayStudio-Source`) | Reuse `Vision/VisionHudOcrWorker.cs` atomic crop slicing + `Windows.Media.Ocr`, yielding while a shot is armed |
 | Click-through, non-activating caption overlay | Studio (`AccessRelayStudio-Source`) | `Desktop/DesktopGameNoticeWindow.xaml.cs`, `Desktop/DesktopXboxPlayer.cs`, `Desktop/DesktopCaptionOverlay.cs`, `Desktop/DesktopGameOverlay.cs` |
 | Host contracts (runtime contract 39) | Studio | `Core/GamePackManifest.cs`, `Core/LiveCaptions.cs`, `Core/VisualSpeakers.cs` |
-| Live captions sidebar and UI | Studio | `DesktopUi/src/pages/CaptionsPage.tsx`, `Desktop/DesktopCaptions.cs`, `DesktopWindow.xaml.cs` |
+| Live Captions tab in Audio & Captions | Studio | `DesktopUi/src/pages/voice/CaptionsTab.tsx`, `Desktop/DesktopCaptions.cs`, `DesktopWindow.xaml.cs` |
 | Audio-visual fusion, voiceprints, aliases, generic profiles | Studio | `Core/LiveCaptions.cs`, `Audio/LiveCaptionPipeline.cs`, `Vision/CaptionVisualWorker.cs` |
 
 > **Review · Verify audio mixing on Xbox Remote Play early.** Remote Play delivers one mixed stereo 48 kHz Opus stream containing game audio, commentary/crowd SFX, and voice chat together. Stage 1 must measure how often game commentary triggers false captions so we know whether VAD + hallucination guards suffice or whether optional dialogue isolation (`Assets/DialogueSeparation/mrx.int8.onnx` or a separate PC chat loopback source) should be enabled by default.
@@ -172,7 +172,7 @@
   - [x] Live inbound audio / caption pipeline control and event streaming,
   - [x] Visual speaker indicator providers (allowing game add-ons to provide title-specific regions and roster names),
   - [x] Caption overlay state push.
-- [x] Create the built-in Live captions page in Studio with:
+- [x] Create the built-in Live Captions tab, under Audio & Captions in Studio, with:
   - [x] Master enable/disable toggle + quick toggle in Xbox player controls / optional hotkey.
   - [x] **STT model picker** (linked to Marketplace Speech-to-Text downloads) and language selector.
   - [x] **Speaker recognition** enable toggle + model picker (`Built-in 3D-Speaker CAM++` / downloaded ONNX / `Off`).

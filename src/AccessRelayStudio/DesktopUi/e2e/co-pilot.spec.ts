@@ -24,7 +24,7 @@ test('co-pilot requires different participants, preserves owners and stays off b
   await selectOption(page.getByLabel('A button owner', { exact: true }), 'companion');
   await save.click();
   await expect(page.getByText('Co-pilot saved. Release controls before continuing.', { exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'Voice', exact: true }).click();
+  await page.getByRole('button', { name: 'Audio & Captions', exact: true }).click();
   await page.getByRole('button', { name: 'Controls', exact: true }).click();
   await page.getByRole('tab', { name: 'Accessibility', exact: true }).click();
   await expect(enabled).toBeChecked();

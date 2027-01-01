@@ -1,6 +1,6 @@
 # Local voice commands and personal sounds
 
-Open Voice → Voice commands. Preferences belong to the active **controller setup**,
+Open Audio & Captions → Voice Commands. Preferences belong to the active **controller setup**,
 independently of reference-voice effects. Select a physical command microphone and
 add commands. Each command can briefly press a button/trigger (20–500 ms), or trigger
 the existing sequence/Lua mapping for a control. Enable sequences before listening

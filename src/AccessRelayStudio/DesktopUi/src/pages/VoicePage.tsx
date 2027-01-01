@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { VoiceCommands } from '../VoiceCommands';
 import { VoiceEffectsPanel } from '../VoiceEffectsPanel';
 import { useLiveVoiceSettings } from '../useLiveVoiceSettings';
+import { audioPageName } from '../pageNames';
 import {
   Button, Card, ConfirmDialog, DiscardDialog, Field, Icon, Input, Meter, Modal, Notice,
   SectionHeader, Select, SelectOption, SelectableCard, StatusText, Tabs, Toggle,
@@ -10,6 +11,7 @@ import {
 import { VoiceLibraryTab } from './voice/VoiceLibraryTab';
 import { SpeechTab, emptySpeech } from './voice/SpeechTab';
 import { SoundboardTab } from './voice/SoundboardTab';
+import { CaptionsTab } from './voice/CaptionsTab';
 import { VoiceWordsModal } from './voice/VoiceWordsModal';
 import { VoiceClipModal } from './voice/VoiceClipModal';
 import { clipAdvice } from './voice/clipLength';
@@ -20,7 +22,7 @@ const presetLabels: Record<string, string> = { clean: 'Natural', warm: 'Warm', b
 const level = (peak: number = 0) => peak > 0 ? Math.min(100, Math.max(0, (20 * Math.log10(peak) + 60) / 60 * 100)) : 0;
 const clock = (ms: number = 0) => `${Math.floor(ms / 60_000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, '0')}`;
 
-export function VoicePage({ initialTab = 'live', state = {}, status: liveStatus, command, openModels, openSpeechModels, openTranscriptionModels }: PageProps & { initialTab?: 'live' | 'soundboard'; openModels?: () => void; openSpeechModels?: () => void; openTranscriptionModels?: () => void }) {
+export function VoicePage({ initialTab = 'live', state = {}, status: liveStatus, command, captionsCommand, openModels, openSpeechModels, openTranscriptionModels }: PageProps & { initialTab?: 'live' | 'soundboard'; captionsCommand?: (method: string, args?: any) => Promise<any>; openModels?: () => void; openSpeechModels?: () => void; openTranscriptionModels?: () => void }) {
   const status = liveStatus || state.status || {};
   const [tab, setTab] = useState<string>(initialTab);
   const [error, setError] = useState('');
@@ -128,11 +130,11 @@ export function VoicePage({ initialTab = 'live', state = {}, status: liveStatus,
 
   return <div className="page-stack voice-page">
     <SectionHeader
-      title="Voice"
+      title={audioPageName}
       actions={<Button onClick={() => void run('refreshDevices')} disabled={blocked}><Icon name="refresh" size={17} />Refresh devices</Button>}
     />
     <Tabs
-      ariaLabel="Voice workspace"
+      ariaLabel={audioPageName}
       value={tab}
       onChange={changeTab}
       items={[
@@ -141,6 +143,7 @@ export function VoicePage({ initialTab = 'live', state = {}, status: liveStatus,
         { id: 'soundboard', label: 'Soundboard' },
         { id: 'library', label: 'Your Voices', count: profiles.length },
         { id: 'commands', label: 'Voice Commands' },
+        { id: 'captions', label: 'Live Captions' },
       ]}
     />
     {showPageNotices && error && <Notice tone="danger">{error}</Notice>}
@@ -153,6 +156,7 @@ export function VoicePage({ initialTab = 'live', state = {}, status: liveStatus,
 
     {tab !== 'commands' && <TrainingNotice job={training} onCancel={() => void run('trainCancel')} onDismiss={() => void run('trainDismiss')} />}
 
+    {tab === 'captions' && captionsCommand && <CaptionsTab command={captionsCommand} openModels={openTranscriptionModels} openSpeakers={openModels} />}
     {tab === 'commands' && <VoiceCommands state={state} status={status} command={command} />}
     {tab === 'soundboard' && <SoundboardTab sources={state.audioSources} busy={busy} board={state.soundboard} status={status.soundboard}
       run={run} command={command} blocked={blocked} />}

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import {
   Badge, Button, Card, Checkbox, ConfirmDialog, EmptyState, Field, Icon, Input, MarketplaceCard, Meter, Modal, Notice, Select, SelectOption, StatusText,
 } from '../ui';
+import { audioPageName } from '../pageNames';
 
 type Fit = { level: 'good' | 'tight' | 'no'; reason: string };
 type SiteId = 'huggingface' | 'modelscope';
@@ -268,10 +269,10 @@ export function ModelsPanel({ command, openVoice, query: filter = '', group = 'v
       </div>
       {!models.length && <EmptyState icon={words.icon} title={`No matching ${words.many}`} description={suitable ? 'Clear the search or the filter for this PC to see them all.' : 'Change the search, or look on a model website below.'} />}
       <p className="subtle">{id === 'llm' ? 'Your first language model also downloads the llama.cpp runtime (~30 MB). '
-        : id === 'voice' ? 'Your first voice conversion model also downloads a 29 MB voice engine. Speaker recognition uses the built-in engine. Choose a speaker model in Live captions. '
+        : id === 'voice' ? 'Your first voice conversion model also downloads a 29 MB voice engine. Speaker recognition uses the built-in engine. Choose a speaker model in Live Captions. '
         : 'Your first model also downloads a 29 MB voice engine. '}{words.privacy}</p>
       {id !== 'llm' && openVoice && state.models.some(model => model.installed && groupOf(model) === id && (id !== 'voice' || model.testable))
-        && <div className="row"><Button onClick={openVoice}><Icon name="audio" size={17} />{id === 'transcription' ? 'Open Voice' : 'Choose a model in Voice'}</Button></div>}
+        && <div className="row"><Button onClick={openVoice}><Icon name="audio" size={17} />{id === 'transcription' ? `Open ${audioPageName}` : `Choose a model in ${audioPageName}`}</Button></div>}
     </section>)}
 
     {group && <section className="page-stack" aria-label={`Find more ${words.many}`}>

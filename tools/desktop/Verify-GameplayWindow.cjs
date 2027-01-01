@@ -89,7 +89,7 @@ async function closeActiveSession(main, viewer) {
   await draftClose.waitFor({ state: 'hidden' });
   assert((await mapping.innerText()).includes(scriptName), 'Cancelled close lost draft');
   console.log('PASS native close rejected while mapping was dirty, draft retained');
-  await button('Voice').click();
+  await button('Audio & Captions').click();
   await button('Discard changes').click();
   await main.getByLabel('Voice input microphone').waitFor();
   await command(main, 'voice.clipPlay', { positionMs: 0, isolateDialogue: false });

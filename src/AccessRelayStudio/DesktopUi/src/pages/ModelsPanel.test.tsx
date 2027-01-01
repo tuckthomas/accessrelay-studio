@@ -245,7 +245,7 @@ it('gives speech to text models their own category, and searches again when it c
   rerender(<ModelsPanel command={command} group="transcription" openVoice={() => {}} />);
   await waitFor(() => expect(command).toHaveBeenLastCalledWith('search', expect.objectContaining({ category: 'transcription' })));
   expect(headings('Speech to text models')).toEqual(['Writer']);
-  expect(screen.getByRole('button', { name: 'Open Voice' })).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Open Audio & Captions' })).toBeTruthy();
 });
 
 it('gives language models their own Marketplace category with llama.cpp search', async () => {

@@ -26,7 +26,7 @@ internal sealed partial class DesktopVoiceService
 
     /// <summary>Downloads for this page that Marketplace lists with the voice models.</summary>
     internal IVoiceModelPackage[] ModelPackages() => [
-        new VoiceTrainingPackage(_trainer, DownloadHttp, () => TrainingActive ? "A voice is training. Wait for it to finish or stop it on the Voice page."
+        new VoiceTrainingPackage(_trainer, DownloadHttp, () => TrainingActive ? "A voice is training. Wait for it to finish or stop it in Audio & Captions."
             : BusyForUpdates ? "Stop voice processing first." : null)
     ];
 

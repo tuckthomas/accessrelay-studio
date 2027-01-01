@@ -4,6 +4,7 @@ import {
   Field, Icon, Input, ListRow, Modal, Notice, SectionHeader, Select, SelectOption,
   StatusText, Tabs, useUnsavedChanges, type PageProps,
 } from '../ui';
+import { audioPageName } from '../pageNames';
 import { LuaEditor } from './controller/LuaEditor';
 import { RecordPanel } from './controller/RecordPanel';
 import { buildChainedLua, parseChainedLua, type ChainStep } from './scriptChain';
@@ -435,8 +436,8 @@ export function ScriptBuilderPage({ state, status, command, onOpenController, so
 
                 <p className="script-builder-section-title">Soundboard</p>
                 <p className="subtle">{sounds.length
-                  ? 'Clips play in order through the output selected in Voice → Soundboard. No shortcut is required.'
-                  : 'Save a clip in Voice → Soundboard to use it here.'}</p>
+                  ? `Clips play in order through the output selected in ${audioPageName} → Soundboard. No shortcut is required.`
+                  : `Save a clip in ${audioPageName} → Soundboard to use it here.`}</p>
                 {soundGroups.map(group => (
                   <div key={group.id} className="script-builder-palette-group" role="group" aria-label={group.name}>
                     {(group.id || soundGroups.length > 1) && <span className="script-builder-palette-label">{group.name}</span>}

@@ -69,7 +69,7 @@ async function verifyRecovery(page, home, appDirectory) {
     assert(await page.evaluate(() => document.hasFocus() && !document.hidden), 'Keep verification Studio in front.');
     await page.keyboard.press('F8');
     await target.waitFor();
-    const stepsToVoice = await select('Voice');
+    const stepsToVoice = await select('Audio & Captions');
     const retry = page.getByRole('button', { name: 'Try opening this workspace again' });
     await retry.waitFor();
     assert.equal(await page.getByText('Your microphone', { exact: true }).count(), 0);
@@ -87,7 +87,7 @@ async function verifyRecovery(page, home, appDirectory) {
     await page.evaluate(key => localStorage.removeItem(key), key);
     await page.reload();
     await home.waitFor();
-    await page.getByRole('button', { name: 'Voice', exact: true }).click();
+    await page.getByRole('button', { name: 'Audio & Captions', exact: true }).click();
     await page.getByText('Your microphone', { exact: true }).first().waitFor();
     assert.equal(await confirmation.count(), 0);
     await page.keyboard.press('F8');
@@ -206,7 +206,7 @@ async function verifyRecovery(page, home, appDirectory) {
     await button('Back to Add-ons').click();
     await visit('Capture', () => button('Detach').waitFor());
     await visit('Model Training', () => page.getByText('Training add-on', { exact: true }).first().waitFor());
-    await visit('Voice', () => page.getByText('Your microphone', { exact: true }).first().waitFor());
+    await visit('Audio & Captions', () => page.getByText('Your microphone', { exact: true }).first().waitFor());
     await visit('Settings', () => button('Switch navigation').waitFor());
     await visit('Dashboard', () => home.waitFor());
     console.log(JSON.stringify({ visits }));

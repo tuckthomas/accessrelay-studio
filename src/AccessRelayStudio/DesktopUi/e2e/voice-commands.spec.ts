@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 
 test('voice commands save bounded choices without starting capture and protect unsaved edits', async ({ page }) => {
   await page.goto('/');
-  await page.getByRole('button', { name: 'Voice', exact: true }).click();
+  await page.getByRole('button', { name: 'Audio & Captions', exact: true }).click();
   await page.getByRole('tab', { name: 'Voice Commands', exact: true }).click();
   await expect(page.getByText('Local commands are off.', { exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Start command listening', exact: true })).toBeDisabled();

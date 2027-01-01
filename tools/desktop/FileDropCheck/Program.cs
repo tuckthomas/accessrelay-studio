@@ -29,7 +29,7 @@ try
     nint window = app.MainWindowHandle;
     Native.MoveWindow(window, 200, 0, 1000, 720, true);
     Native.SetForegroundWindow(window);
-    await page.ClickAsync("aside button", "Voice");
+    await page.ClickAsync("aside button", "Audio & Captions");
     await page.ClickAsync("[role=tab]", "Your voices");
     await page.ClickAsync("button", "Create reference voice");
     await page.WaitAsync("document.querySelector('dialog[open]')?.innerText.includes('Browse files')", "the dialog");

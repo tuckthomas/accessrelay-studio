@@ -28,7 +28,7 @@ test('keyboard reaches emergency controls after a workspace load failure in forc
     window.devicePixelRatio, matchMedia('(forced-colors: active)').matches,
     matchMedia('(prefers-reduced-motion: reduce)').matches
   ])).toEqual([2, true, true]);
-  await tabTo(page, 'Voice');
+  await tabTo(page, 'Audio & Captions');
   await page.keyboard.press('Enter');
   await expect(page.getByRole('button', { name: 'Try opening this workspace again' })).toBeVisible();
   await tabTo(page, 'Stop All');

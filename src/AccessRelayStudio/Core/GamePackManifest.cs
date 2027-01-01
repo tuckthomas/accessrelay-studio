@@ -65,7 +65,7 @@ public sealed record GamePackManifest
     internal const int ObjectDetectorContract = 36;
     private static readonly HashSet<string> ReservedPages = new(StringComparer.OrdinalIgnoreCase)
     {
-        "dashboard", "controller", "scripts", "vision", "training", "voice", "captions",
+        "dashboard", "controller", "scripts", "vision", "training", "voice",
         "library", "plugins", "marketplace", "gameAddon", "settings"
     };
 

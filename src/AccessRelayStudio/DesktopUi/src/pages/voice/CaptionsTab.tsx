@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { desktop } from '../api';
-import { Button, Card, Disclosure, Field, Input, OnOffButton, SectionHeader, Select, SelectOption, Slider, StatusText, Tabs } from '../ui';
+import { desktop } from '../../api';
+import { Button, Card, Disclosure, Field, Input, OnOffButton, Select, SelectOption, Slider, StatusText, Tabs } from '../../ui';
 import './captions.css';
 
 type Settings = {
@@ -14,7 +14,7 @@ type Line = { id: number; final: boolean; at: string; speaker: string; text: str
 type Speaker = { id: number; name: string; hidden: boolean; pinned: boolean; canPin: boolean };
 type State = { game?: string; version: number; enabled: boolean; settings: Settings; lines: Line[]; speakers: Speaker[]; status: string };
 type Model = { id: string; name: string; license: string };
-type Props = { command: (method: string, args?: any) => Promise<any>; openModels: () => void; openSpeakers: () => void };
+type Props = { command: (method: string, args?: any) => Promise<any>; openModels?: () => void; openSpeakers?: () => void };
 type Choices = [string, string][];
 const languages: Choices = [['auto', 'Model default'], ...'en es fr de it pt nl da sv fi pl cs ru uk el hu ro bg sk sl hr et lv lt ja ko zh ar hi tr'.split(' ')
   .map(code => [code, new Intl.DisplayNames(['en'], { type: 'language' }).of(code) || code] as [string, string])];
@@ -42,7 +42,7 @@ function SpeakerRow({ speaker, all, run }: { speaker: Speaker; all: Speaker[]; r
   </div>;
 }
 
-export function CaptionsPage({ command, openModels, openSpeakers }: Props) {
+export function CaptionsTab({ command, openModels, openSpeakers }: Props) {
   const [state, setState] = useState<State>();
   const [models, setModels] = useState<{ speech: Model[]; speakers: Model[] }>({ speech: [], speakers: [] });
   const [tab, setTab] = useState('transcript');
@@ -120,13 +120,14 @@ export function CaptionsPage({ command, openModels, openSpeakers }: Props) {
   const lines = state.lines.filter(l => l.formatted.toLowerCase().includes(query.trim().toLowerCase()));
   const time = (line: Line) => new Date(line.at).toLocaleTimeString();
   const available = models.speech.some(m => !s.speechModel || s.speechModel === m.id);
-  return <div className="page-stack">
-    <SectionHeader title="Live captions" eyebrow="Beta testing" description="Transcribe locally. Xbox audio stays available to captions when the player is muted."
+  return <>
+    <Card title="Live captions" description="In beta testing. Speech is transcribed on this PC. Xbox audio stays available to captions when the player is muted."
       actions={<OnOffButton label="Captions" checked={state.enabled} disabled={!available && !state.enabled}
-        onChange={enabled => run('enable', { enabled })} />} />
+        onChange={enabled => run('enable', { enabled })} />}>
       {!available ? <div className="row"><StatusText>Select an installed speech-to-text model to start.</StatusText>
         <Button onClick={openModels}>Browse speech-to-text models</Button></div> :
         <StatusText tone={state.enabled ? 'ink' : 'muted'}>{state.status}</StatusText>}
+    </Card>
     <Tabs ariaLabel="Caption controls" value={tab} onChange={setTab} items={[
       { id: 'transcript', label: 'Transcript' }, { id: 'speakers', label: 'Speakers', count: state.speakers.length },
       { id: 'source', label: 'Audio and Models' }, { id: 'indicator', label: 'Speaker Indicator' }, { id: 'appearance', label: 'Appearance' }
@@ -217,5 +218,5 @@ export function CaptionsPage({ command, openModels, openSpeakers }: Props) {
         {range('lines', 'Maximum lines', 2, 4)}{range('fade', 'Hide after', 2, 30, ' s')}
       </div></Card>
     </div>}
-  </div>;
+  </>;
 }

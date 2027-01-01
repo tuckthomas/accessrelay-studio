@@ -139,7 +139,7 @@ internal sealed partial class DesktopVisionService
                 var s = _settings;
                 var models = CaptionModels.SpeechModels();
                 if (!models.Any(m => s.SpeechModel == "" || m.Id == s.SpeechModel))
-                    throw new InvalidOperationException("Choose an installed speech-to-text model in Live captions.");
+                    throw new InvalidOperationException("Choose an installed speech-to-text model in Live Captions.");
                 _error = "";
                 if (s.Visual != "off")
                 {

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type Ref } from 'react';
 import { Button, Card, Icon, Meter, MetricGrid, MetricTile, Notice, SectionHeader } from '../ui';
 import type { SystemStatus } from '../api';
+import { audioPageName } from '../pageNames';
 
 type Feature = 'controller' | 'vision' | 'voice';
 type Pending = 'start' | 'stop' | null;
@@ -83,11 +84,11 @@ export function DashboardPage({ state, status, command, navigate, onStopAll }: {
       : xbox?.direct
         ? (xbox.connected || xbox.signedIn ? '' : 'Sign in to Xbox in Capture.')
         : (!sourceId ? 'Choose a gameplay window in Capture.' : ''),
-    voice: voiceBusy ? 'Finish the current Voice operation.' : state.voice?.prepared === false ? '' : !microphoneReady ? 'Choose a microphone in Voice.'
-      : voiceModel?.isAvailable === false ? 'Choose an installed voice model in Voice.'
-      : voiceModel?.usesReference && !state.voice?.selectedProfileId ? 'Choose a reference voice in Voice.'
+    voice: voiceBusy ? 'Finish the current voice operation.' : state.voice?.prepared === false ? '' : !microphoneReady ? `Choose a microphone in ${audioPageName}.`
+      : voiceModel?.isAvailable === false ? `Choose an installed voice model in ${audioPageName}.`
+      : voiceModel?.usesReference && !state.voice?.selectedProfileId ? `Choose a reference voice in ${audioPageName}.`
       : state.voice?.destination === 'virtual' && state.voice?.virtualMicIssue ? state.voice.virtualMicIssue
-      : state.voice?.destination === 'headphones' && !state.voice?.devices?.outputs?.some((device: any) => device.id === state.voice?.outputId) ? 'Choose headphones in Voice.' : '',
+      : state.voice?.destination === 'headphones' && !state.voice?.devices?.outputs?.some((device: any) => device.id === state.voice?.outputId) ? `Choose headphones in ${audioPageName}.` : '',
   };
 
   async function toggle(feature: Feature) {
@@ -138,7 +139,7 @@ export function DashboardPage({ state, status, command, navigate, onStopAll }: {
       : unavailable.vision || (xbox?.direct
         ? (xbox.hasSavedConsole || xbox.consoleId ? 'Ready to launch your saved Xbox console.' : 'Ready to launch Xbox Remote Play.')
         : 'Ready to start capture') },
-    { id: 'voice', label: 'Voice', icon: 'mic', detail: voice.isRecording ? 'Recording a voice test' : voice.isRunning ? (voice.destination === 'headphones' ? 'Live preview' : voice.destination === 'xbox' ? voice.message || 'Xbox player' : 'Virtual microphone')
+    { id: 'voice', label: audioPageName, icon: 'mic', detail: voice.isRecording ? 'Recording a voice test' : voice.isRunning ? (voice.destination === 'headphones' ? 'Live preview' : voice.destination === 'xbox' ? voice.message || 'Xbox player' : 'Virtual microphone')
       : commandListening ? 'Voice commands are listening' : engaged.voice ? 'Starting voice…' : unavailable.voice || (state.voice?.prepared === false ? 'Checks microphone when turned on.' : 'Voice processing is off') },
   ];
   return <div className="page-stack">
@@ -194,7 +195,7 @@ export function DashboardPage({ state, status, command, navigate, onStopAll }: {
               <Icon name="camera" size={16} />Setup
             </Button>
           ) : needsVoiceSetup ? (
-            <Button variant="secondary" className="session-power" aria-label="Voice: Setup"
+            <Button variant="secondary" className="session-power" aria-label={`${audioPageName}: Setup`}
               aria-describedby={'dashboard-' + row.id + '-detail'}
               onClick={() => navigate('voice')}>
               <Icon name="mic" size={16} />Setup

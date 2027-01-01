@@ -2,9 +2,9 @@
 
 **In beta testing.** Speaker attribution and latency are still being evaluated in online games.
 
-Open **Live captions** in the Studio sidebar. Choose **Audio and Models** to select an installed speech-to-text model. If none are installed, **Browse speech-to-text models** opens Marketplace. Automatic selection uses the smallest installed model. Offline clip transcription keeps its own model selection.
+Open **Audio & Captions** in the Studio sidebar, then **Live Captions**. Choose **Audio and Models** to select an installed speech-to-text model. If none are installed, **Browse speech-to-text models** opens Marketplace. Automatic selection uses the smallest installed model. Offline clip transcription keeps its own model selection.
 
-Turn **Captions** on in the sidebar or use **Start live captions** in the Xbox player's settings. Captioning starts off. Stop All stops the caption workers.
+Turn **Captions** on there, or use **Start live captions** in the Xbox player's settings. Captioning starts off. Stop All stops the caption workers.
 
 ## Choose an audio source
 

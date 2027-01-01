@@ -118,6 +118,24 @@ describe('opening workspaces on demand', () => {
   });
 });
 
+describe('live captions', () => {
+  it('are a tab of the audio page, with no page or sidebar button of their own', async () => {
+    const captions = { version: 1, enabled: false, status: 'Off', lines: [], speakers: [], settings: {} };
+    harness.command.mockImplementation(async (method: string) => method === 'app.bootstrap' ? structuredClone(state)
+      : method === 'captions.models' ? { speech: [{ id: 'local', name: 'Local' }], speakers: [] }
+      : method.startsWith('captions.') ? captions : null);
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Audio & Captions' }));
+    expect(screen.queryByRole('button', { name: /^(Voice|Live captions)$/i })).toBeNull();
+    await screen.findByRole('heading', { name: 'Audio & Captions' });
+    fireEvent.click(screen.getByRole('tab', { name: 'Live Captions' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Captions' }));
+    await waitFor(() => expect(harness.command).toHaveBeenCalledWith('captions.enable', { enabled: true }));
+    expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1);
+    expect(harness.command.mock.calls.some(([method, args]) => method === 'app.page' && args.page === 'captions')).toBe(false);
+  });
+});
+
 describe('previous desktop settings', () => {
   const switchKey = 'accessrelay-switch-navigation-v1';
   function restore() {
@@ -229,7 +247,7 @@ describe('workspace draft and capture visibility', () => {
   it('keeps unsaved controller changes through status updates and a cancelled navigation', async () => {
     await openStickyDraft();
     emit({ type: 'status', status: { controller: { ...state.controller.status, meanPollMs: 4.2 } } });
-    fireEvent.click(screen.getByRole('button', { name: 'Voice' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Audio & Captions' }));
     expect(screen.getByRole('dialog', { name: 'Discard unsaved changes?' })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Keep editing' }));
     expect((screen.getByLabelText('A button') as HTMLInputElement).checked).toBe(true);

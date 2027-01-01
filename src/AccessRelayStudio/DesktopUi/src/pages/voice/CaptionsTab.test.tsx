@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { desktop } from '../api';
-import { CaptionsPage } from './CaptionsPage';
+import { desktop } from '../../api';
+import { CaptionsTab } from './CaptionsTab';
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
@@ -24,7 +24,7 @@ function mount(installed = true) {
     return { ...state, version: ++state.version };
   });
   const browse = vi.fn();
-  const { container } = render(<CaptionsPage command={command} openModels={browse} openSpeakers={vi.fn()} />);
+  const { container } = render(<CaptionsTab command={command} openModels={browse} openSpeakers={vi.fn()} />);
   return { command, browse, live: () => container.querySelector('[aria-live="polite"]')?.textContent,
     push: (text: string, final: boolean) => { state = { ...state, lines: [line(text, final)] }; notify(); } };
 }

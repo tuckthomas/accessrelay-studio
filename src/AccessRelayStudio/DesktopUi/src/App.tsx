@@ -13,14 +13,14 @@ import { initializeTheme, refreshThemes, saveTheme, useTheme } from './theme';
 import { SwitchNavigation } from './SwitchNavigation';
 import { GamePluginProvider } from './game-plugins/registry';
 import { workspaceModule } from './WorkspaceModule';
+import { audioPageName } from './pageNames';
 import { NotificationCenter, NotificationToasts, recordError, useNotifications, type StandingNotice } from './NotificationCenter';
 import { ProfileMenu, useXboxAccount } from './ProfileMenu';
 
 const ControllerPage = workspaceModule(() => import('./pages/ControllerPage').then(module => module.ControllerPage), 'Controls');
 const ScriptBuilderPage = workspaceModule(() => import('./pages/ScriptBuilderPage').then(module => module.ScriptBuilderPage), 'Script Builder');
 const SettingsPage = workspaceModule(() => import('./pages/SettingsPage').then(module => module.SettingsPage), 'Settings');
-const CaptionsPage = workspaceModule(() => import('./pages/CaptionsPage').then(module => module.CaptionsPage), 'Live captions');
-const VoicePage = workspaceModule(() => import('./pages/VoicePage').then(module => module.VoicePage), 'Voice');
+const VoicePage = workspaceModule(() => import('./pages/VoicePage').then(module => module.VoicePage), audioPageName);
 const VisionPage = workspaceModule({ default: GameplayPage }, 'Capture');
 const LibraryPage = workspaceModule(() => import('./pages/LibraryPage').then(module => module.LibraryPage), 'Library');
 const PluginsPage = workspaceModule(() => import('./pages/PluginsPage').then(module => module.PluginsPage), 'Add-ons');
@@ -28,7 +28,7 @@ const MarketplacePage = workspaceModule(() => import('./pages/MarketplacePage').
 const GameAddonPage = workspaceModule(() => import('./pages/GameAddonPage').then(module => module.GameAddonPage), 'Game add-on');
 const WorkspacePluginPage = workspaceModule(() => import('./pages/WorkspacePluginPage').then(module => module.WorkspacePluginPage), 'Workspace add-on');
 
-type BuiltInPage = 'dashboard' | 'controller' | 'scripts' | 'vision' | 'voice' | 'captions' | 'library' | 'plugins' | 'marketplace' | 'gameAddon' | 'settings';
+type BuiltInPage = 'dashboard' | 'controller' | 'scripts' | 'vision' | 'voice' | 'library' | 'plugins' | 'marketplace' | 'gameAddon' | 'settings';
 type Page = BuiltInPage | `workspace:${string}`;
 function preloadPage(next: Page) {
   if (next.startsWith('workspace:')) { WorkspacePluginPage.preload(); return; }
@@ -36,7 +36,6 @@ function preloadPage(next: Page) {
     case 'controller': ControllerPage.preload(); break;
     case 'scripts': ScriptBuilderPage.preload(); break;
     case 'settings': SettingsPage.preload(); break;
-    case 'captions': CaptionsPage.preload(); break;
     case 'voice': VoicePage.preload(); break;
     case 'library': LibraryPage.preload(); break;
     case 'plugins': PluginsPage.preload(); break;
@@ -50,8 +49,7 @@ const navigation: { id: Page; label: string; icon: string }[] = [
   { id: 'controller', label: 'Controls', icon: 'gamepad' },
   { id: 'scripts', label: 'Script Builder', icon: 'code' },
   { id: 'vision', label: 'Capture', icon: 'camera' },
-  { id: 'voice', label: 'Voice', icon: 'audio' },
-  { id: 'captions', label: 'Live captions', icon: 'captions' },
+  { id: 'voice', label: audioPageName, icon: 'audio' },
   { id: 'library', label: 'Library', icon: 'library' },
   { id: 'plugins', label: 'Add-ons', icon: 'plugins' },
   { id: 'marketplace', label: 'Marketplace', icon: 'store' }
@@ -508,8 +506,7 @@ export function App() {
         {page === 'scripts' && <ScriptBuilderPage sounds={state.voice?.soundboard?.sounds} soundProfiles={state.voice?.soundboard?.profiles} state={state.controller || {}} status={controllerStatus} command={controllerCommand} onOpenController={() => navigate('controller')} />}
         {page === 'vision' && <VisionPage state={state.vision || {}} status={visionStatus} command={visionCommand} captureWindow={captureWindow}
           openRecordingSettings={() => { setSettingsTab('recording'); navigate('settings'); }} />}
-        {page === 'captions' && <CaptionsPage command={invoke} openModels={openTranscriptionModels} openSpeakers={openModels} />}
-        {page === 'voice' && <VoicePage state={state.voice || {}} status={voiceStatus} command={voiceCommand} openModels={openModels} openSpeechModels={openSpeechModels} openTranscriptionModels={openTranscriptionModels} />}
+        {page === 'voice' && <VoicePage state={state.voice || {}} status={voiceStatus} command={voiceCommand} captionsCommand={invoke} openModels={openModels} openSpeechModels={openSpeechModels} openTranscriptionModels={openTranscriptionModels} />}
         {page === 'library' && <LibraryPage key={String(account?.signedIn)} initial={state.library}
           command={visionCommand} pcCommand={pcLibraryCommand} openCapture={() => navigate('vision')} />}
         {page === 'plugins' && <PluginsPage

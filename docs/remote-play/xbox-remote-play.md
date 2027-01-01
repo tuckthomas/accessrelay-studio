@@ -86,7 +86,7 @@ review **Feedback** or **Disconnect**. Settings lets you adjust volume,
 check stream statistics, connect or disconnect controller output,
 minimize the window and choose **Stop All**. Mute affects only game
 audio. The player never opens your microphone by itself. To talk through
-your Xbox, start **Voice** with [Xbox player](../voice/live-voice-effects.md#send-your-voice-to-the-xbox)
+your Xbox, start your voice in **Audio & Captions** with [Xbox player](../voice/live-voice-effects.md#send-your-voice-to-the-xbox)
 as the destination. Feedback shows what would go in the report. You can save it locally or open a draft and add
 a note. You choose whether to send it from your email app.
 

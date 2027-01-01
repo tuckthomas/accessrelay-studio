@@ -319,7 +319,7 @@ public sealed partial class DesktopWindow : Window
                 ReadStreamOverlay = () => _streamOverlay,
                 CaptionsChanged = () =>
                 {
-                    if (_ready && !_closing && _page == "captions" && _clientVisible) Post(new { type = "captionsChanged" });
+                    if (_ready && !_closing && _page == "voice" && _clientVisible) Post(new { type = "captionsChanged" });
                 },
                 ToggleStreamOverlay = () =>
                 {
@@ -821,7 +821,7 @@ public sealed partial class DesktopWindow : Window
                 string page = args.Text("page", "dashboard");
                 bool isWorkspacePage = page.StartsWith("workspace:", StringComparison.Ordinal)
                     && _gamePlugins?.FindWorkspacePlugin(page[10..]) is not null;
-                if (!isWorkspacePage && page is not ("dashboard" or "controller" or "scripts" or "vision" or "training" or "voice" or "captions" or "library" or "plugins" or "marketplace" or "gameAddon" or "settings")) throw new InvalidDataException("Choose an available page.");
+                if (!isWorkspacePage && page is not ("dashboard" or "controller" or "scripts" or "vision" or "training" or "voice" or "library" or "plugins" or "marketplace" or "gameAddon" or "settings")) throw new InvalidDataException("Choose an available page.");
                 bool resuming = !_clientVisible || page != _page;
                 _page = page; _clientVisible = args.Flag("visible", true); UpdatePresentation();
                 if (_vision != null) _vision.DisplayedHistoryOwner = page == "gameAddon" ? args.Text("pluginId") : null;

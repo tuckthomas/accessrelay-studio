@@ -80,7 +80,7 @@ describe('dashboard controls and resource use', () => {
     const props = fixture(); render(<DashboardPage {...props} />);
     fireEvent.click(screen.getByRole('button', { name: 'Open Controls' }));
     fireEvent.click(screen.getByRole('button', { name: 'Open Capture' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Open Voice' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Open Audio & Captions' }));
     expect(props.navigate.mock.calls).toEqual([['controller'], ['vision'], ['voice']]);
   });
   it('shows Stop All only when at least one control or player session is active', () => {
@@ -148,7 +148,7 @@ describe('dashboard controls and resource use', () => {
     render(<DashboardPage {...props} />);
     const connect = screen.getByRole('button', { name: 'Controls: Setup' }) as HTMLButtonElement;
     const captureSetup = screen.getByRole('button', { name: 'Capture: Setup' }) as HTMLButtonElement;
-    const voiceSetup = screen.getByRole('button', { name: 'Voice: Setup' }) as HTMLButtonElement;
+    const voiceSetup = screen.getByRole('button', { name: 'Audio & Captions: Setup' }) as HTMLButtonElement;
     expect(connect.disabled).toBe(false);
     expect(captureSetup.disabled).toBe(false);
     expect(voiceSetup.disabled).toBe(false);
@@ -160,7 +160,7 @@ describe('dashboard controls and resource use', () => {
     expect(props.command).not.toHaveBeenCalled();
     expect(screen.getByText('Connect a gamepad in Controls.')).toBeTruthy();
     expect(screen.getByText('Choose a gameplay window in Capture.')).toBeTruthy();
-    expect(screen.getByText('Choose a microphone in Voice.')).toBeTruthy();
+    expect(screen.getByText('Choose a microphone in Audio & Captions.')).toBeTruthy();
   });
   describe('with a controller plugged in and Xbox Remote Play closed', () => {
     const closedXbox = { direct: true, signedIn: true, hasSavedConsole: true, connected: false, discovering: false };

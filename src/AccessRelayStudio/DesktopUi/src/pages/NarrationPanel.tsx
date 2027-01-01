@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { isDesignPreview } from '../api';
+import { audioPageName } from '../pageNames';
 import { Badge, Button, Card, Disclosure, Field, Icon, Notice, Select, SelectOption, Slider, StatusText, Toggle } from '../ui';
 import { defaultNarration, previewEvent, type NarrationChoices, type NarrationSettings, type NarrationState, type NarrationStatus } from '../narration';
 
@@ -114,7 +115,7 @@ export function NarrationPanel({ initial, live, command }: {
           <Disclosure title="Optional local voice packs">
             {!choices.packInstalled && <p className="subtle">The optional English voice pack adds Jasper and Luna. Extract it beside Studio to add the Narration folder.</p>}
             {choices.packInstalled && !choices.profilesInstalled && <p className="subtle">To use your own reference voice, add the optional saved voices pack.</p>}
-            {choices.profilesInstalled && !choices.voices.some(v => v.id.startsWith('pocket:profile:')) && <p className="subtle">Create a reference voice under Voice → Your voices to use it here.</p>}
+            {choices.profilesInstalled && !choices.voices.some(v => v.id.startsWith('pocket:profile:')) && <p className="subtle">Create a reference voice under {audioPageName} → Your Voices to use it here.</p>}
             {neural && <p className="subtle">English voices run locally on the CPU. For rapid switch scanning, a Windows voice may respond faster.</p>}
             {savedVoice && <p className="subtle">Saved voices can mispronounce short labels. Preview the voice before relying on it.</p>}
           </Disclosure>

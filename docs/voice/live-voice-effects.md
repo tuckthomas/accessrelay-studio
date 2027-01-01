@@ -13,7 +13,7 @@ voice remains explicit. Presets, bypass and reset also update live.
 
 ## Send your voice to the Xbox
 
-Choose **Xbox player** in **Voice** and select **Send voice to Xbox**. Studio sends
+Choose **Xbox player** in **Audio & Captions** and select **Send voice to Xbox**. Studio sends
 the processed voice through its own Xbox player as chat audio, so it needs no virtual
 microphone. You can start Voice before or after the player connects. Studio asks the
 Xbox to open chat audio the first time you talk in a session.

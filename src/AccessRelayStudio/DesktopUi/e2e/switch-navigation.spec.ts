@@ -99,7 +99,7 @@ test('dynamic disabled controls are skipped and keyboard repeat cannot advance r
 test('scanner follows assistive focus and leaves modified key commands alone', async ({ page }) => {
   await configure(page);
   await press(page, 'F8');
-  const voice = page.getByRole('button', { name: 'Voice', exact: true });
+  const voice = page.getByRole('button', { name: 'Audio & Captions', exact: true });
   await voice.focus();
   await expect(voice).toHaveClass(/scan-target/);
   const allowed = await page.evaluate(() => window.dispatchEvent(

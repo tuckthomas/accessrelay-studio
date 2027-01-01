@@ -11,7 +11,7 @@ internal sealed partial class VoiceTrainingPackage(VoiceTraining trainer, HttpCl
     public string Id => "rvc-training";
     public string Name => "RVC voice training";
     public string Purpose => "Voice training";
-    public string Summary => "Trains a model of one voice from your recordings, then uses it live. Start training from the voice's menu on the Voice page.";
+    public string Summary => "Trains a model of one voice from your recordings, then uses it live. Start training from the voice's menu in Audio & Captions.";
     // The code and models are MIT. PyTorch for Windows includes NVIDIA's own libraries.
     public string License => "MIT, with NVIDIA CUDA libraries";
     public string SourceUrl => "https://github.com/RVC-Project/Retrieval-based-Voice-Conversion-WebUI";

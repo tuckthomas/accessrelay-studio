@@ -9,6 +9,7 @@ import type { InstalledTheme } from '../theme';
 import { ModelsPanel, type ModelGroup } from './ModelsPanel';
 import { ReleaseNotes } from './settings/ChangeLog';
 import { postNotification } from '../NotificationCenter';
+import { audioPageName } from '../pageNames';
 
 type ReleaseNote = {
   version: string;
@@ -199,7 +200,7 @@ export function MarketplacePage({
         } else {
           postNotification(updates.some(item => item.id === args.id) ? 'Updated ' + (entry?.name ?? args.id) + '.' : entry?.kind === 'training-plugin'
             ? 'Add-on installed. Open it from Add-ons or the game card below.'
-            : entry?.suppliesAudio ? 'Installed. Create a voice on the Voice page to use it.'
+            : entry?.suppliesAudio ? `Installed. Create a voice in ${audioPageName} to use it.`
             : entry?.kind === 'theme' ? 'Theme installed. Choose Use theme to switch to it.'
             : 'Package installed. Open Controls → Add-ons or the Add-ons page to use it.', { tone: 'success', title: 'Marketplace' });
         }

@@ -4,7 +4,7 @@ AccessRelay Studio includes voice effects and background music removal. You can 
 
 ## Remove background music offline
 
-Open **Voice** → **Your voices** → **Create reference voice**. Browse for a file, drop an audio or video clip, or enter a YouTube link with the YouTube audio add-on installed.
+Open **Audio & Captions** → **Your Voices** → **Create reference voice**. Browse for a file, drop an audio or video clip, or enter a YouTube link with the YouTube audio add-on installed.
 
 **Isolate dialogue** starts checked. Studio uses the bundled MRX model on your CPU before it automatically finds speakers. Uncheck it to skip cleanup. Preview each speaker, choose one, then trim their speech. [Both import workflows](recorded-voices.md) leave the originals unchanged. Cleanup and speaker detection work offline. Getting audio from a link still needs internet access.
 
@@ -12,12 +12,12 @@ Studio ships the [model and MIT license](../../src/AccessRelayStudio/Audio/Dialo
 
 ## Add models in Studio
 
-Open **Marketplace** and set **Category** to **Voice models**, **Text to speech models** or **Speech to text models**. **Voice** also has a button that opens each one. No compiler, Python or website account is needed. Each optional model downloads from its publisher to this PC.
+Open **Marketplace** and set **Category** to **Voice models**, **Text to speech models** or **Speech to text models**. **Audio & Captions** also has a button that opens each one. No compiler, Python or website account is needed. Each optional model downloads from its publisher to this PC.
 
-- **Voice models** lists the models that Studio can run, and other downloads that the Voice page uses, such as voice training tools. **Text to speech models** lists the ones that say what you type, and **Speech to text models** the ones that write down a clip. Each shows its size, license, date, and how well it suits this PC's graphics memory, memory and disk space.
+- **Voice models** lists the models that Studio can run, and other downloads that the Audio & Captions page uses, such as voice training tools. **Text to speech models** lists the ones that say what you type, and **Speech to text models** the ones that write down a clip. Each shows its size, license, date, and how well it suits this PC's graphics memory, memory and disk space.
 - **Find more voice models** searches public models on Hugging Face or ModelScope. Studio reads the start of each upload's model files, then says whether it can run them and why not. File names don't count. **See files** lists the ones you can install. Studio runs GGUF files made for audio.cpp in the families it supports, which the page lists. Each result shows a short description from the publisher's own page, and Hugging Face's scan result. A file that the scan marks as unsafe or suspicious gets a warning, and Studio asks before installing it. **Not scanned** means that there is no result, not that the upload is safe. ModelScope doesn't share scan results. AccessRelay hasn't checked community uploads. Your search words go to the website you choose.
 - **Sort by** orders the models by date. **Published** is the day the maker's own Hugging Face page was created, which can be a little before the public release. **Uploaded** is the day that this copy's page was created, which can be long after the model came out. ModelScope can sort by the latest update, but not by upload date.
-- **Voice clip** appears on models that copy a saved voice. It gives the length that the maker recommends and the most speech the model uses, or says that the maker doesn't recommend a length. For a community upload, Studio reads these from the upload's page and `config.json`, then from those of the original model that it names. **Voice** shows the lengths for your installed models while you trim a clip, and tells you when a saved voice is too short or too long for the model you choose.
+- **Voice clip** appears on models that copy a saved voice. It gives the length that the maker recommends and the most speech the model uses, or says that the maker doesn't recommend a length. For a community upload, Studio reads these from the upload's page and `config.json`, then from those of the original model that it names. **Audio & Captions** shows the lengths for your installed models while you trim a clip, and tells you when a saved voice is too short or too long for the model you choose.
 - **Test speed** runs an installed voice model for a moment. Live voice needs each 160 ms of speech to take less than 160 ms.
 
 A stopped download continues where it left off. Studio accepts a file only if its size and SHA-256 match the listing. Studio keeps optional voice models in `NeuralVoice/Models` across updates, repairs and uninstalls. If you unzip Studio into a new folder by hand, copy `NeuralVoice` across. The first voice model also adds the audio.cpp engine to `NeuralVoice/Engine`. `AccessRelay.VoiceHost.exe` runs each model in its own process.
@@ -28,7 +28,7 @@ Voice models need a graphics driver with Vulkan. The memory figures are estimate
 
 ## Text to speech
 
-Install a **Text to speech** model in Marketplace, then open **Voice** and choose **Text to speech**. Type a message and press Enter. Studio says it in your headphones, in your Xbox game or party chat, or through the virtual microphone. **Say it again** repeats the last message, and **Save as WAV** keeps it.
+Install a **Text to speech** model in Marketplace, then open **Audio & Captions** and choose **Text to Speech**. Type a message and press Enter. Studio says it in your headphones, in your Xbox game or party chat, or through the virtual microphone. **Say it again** repeats the last message, and **Save as WAV** keeps it.
 
 Some models speak in their own voice, some copy a voice from **Your voices**, and some do both. Higgs Audio v3, OmniVoice, Qwen3-TTS and VoxCPM 0.5B copy a voice only when Studio also has the words said in its clip. See **Speech to text** below. Use a voice only with its owner's permission.
 
@@ -70,7 +70,7 @@ Files and SHA-256 values are fixed in `Core/AudioModelCatalog.cs`. XTTS and Phon
 
 ## Speech to text
 
-Install a **Speech to text** model in Marketplace, and Studio writes down the words in a clip when you save a voice in **Voice**, **Your voices**. This works for a single clip and for a voice built from recordings. For a voice you saved earlier, open its menu and choose **Words in the clip**, then **Write them down for me**. The same place lets you read, fix or type the words. If a text to speech model needs words that are missing, Studio writes them down before the first message.
+Install a **Speech to text** model in Marketplace, and Studio writes down the words in a clip when you save a voice in **Audio & Captions**, **Your Voices**. This works for a single clip and for a voice built from recordings. For a voice you saved earlier, open its menu and choose **Words in the clip**, then **Write them down for me**. The same place lets you read, fix or type the words. If a text to speech model needs words that are missing, Studio writes them down before the first message.
 
 It runs on the processor for a few seconds, on this PC, and then closes. With several models installed, Studio uses the largest one.
 

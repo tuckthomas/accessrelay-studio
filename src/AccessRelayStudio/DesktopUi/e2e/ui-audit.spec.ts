@@ -216,7 +216,8 @@ test('notification settings preview all nine positions and preserve the saved ch
 
 test('audits the built-in live captions controls at desktop and narrow widths', async ({ page }) => {
   await page.goto('/');
-  await page.getByRole('button', { name: 'Live captions', exact: true }).click();
+  await page.getByRole('button', { name: 'Audio & Captions', exact: true }).click();
+  await page.getByRole('tab', { name: 'Live Captions', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Live captions', exact: true })).toBeVisible();
   const tabs = page.getByRole('tablist', { name: 'Caption controls' }).getByRole('tab');
   await expect(tabs).toHaveCount(5);
@@ -238,7 +239,7 @@ test('audits all Studio pages and tabs in light mode (1440x900)', async ({ page 
   await page.goto('/');
   await waitPageReady(page);
 
-  const navPages = ['Dashboard', 'Controls', 'Capture', 'Voice', 'Live captions', 'Add-ons', 'Marketplace', 'Settings'];
+  const navPages = ['Dashboard', 'Controls', 'Capture', 'Audio & Captions', 'Add-ons', 'Marketplace', 'Settings'];
   for (const name of navPages) {
     await page.getByRole('button', { name, exact: true }).click();
     await waitPageReady(page);
@@ -282,7 +283,7 @@ test('audits key pages and gallery in dark mode (1440x900)', async ({ page }) =>
   await page.getByRole('button', { name: 'Switch to dark mode' }).click();
   await waitPageReady(page);
 
-  for (const name of ['Dashboard', 'Controls', 'Voice', 'Live captions', 'Library', 'Add-ons', 'Marketplace']) {
+  for (const name of ['Dashboard', 'Controls', 'Audio & Captions', 'Library', 'Add-ons', 'Marketplace']) {
     await page.getByRole('button', { name, exact: true }).click();
     await waitPageReady(page);
     await auditCurrentView(page, `dark:${name}`);
@@ -303,7 +304,7 @@ test('audits narrow viewport (1000x800) with zero overflow', async ({ page }) =>
   await page.goto('/');
   await waitPageReady(page);
 
-  for (const name of ['Dashboard', 'Controls', 'Voice', 'Live captions', 'Library', 'Add-ons', 'Marketplace']) {
+  for (const name of ['Dashboard', 'Controls', 'Audio & Captions', 'Library', 'Add-ons', 'Marketplace']) {
     await page.getByRole('button', { name, exact: true }).click();
     await waitPageReady(page);
     await auditCurrentView(page, `narrow:${name}`);
@@ -315,7 +316,7 @@ test('audits narrow viewport (1000x800) with zero overflow', async ({ page }) =>
   expect(errors).toEqual([]);
 });
 
-test('audits forced-colors mode on Dashboard, Voice, and gallery', async ({ page }) => {
+test('audits forced-colors mode on Dashboard, Audio & Captions, and gallery', async ({ page }) => {
   const errors: string[] = [];
   page.on('console', msg => { if (msg.type() === 'error') errors.push(msg.text()); });
   page.on('pageerror', err => errors.push(String(err)));
@@ -326,9 +327,9 @@ test('audits forced-colors mode on Dashboard, Voice, and gallery', async ({ page
   await waitPageReady(page);
   await auditCurrentView(page, 'forced:Dashboard');
 
-  await page.getByRole('button', { name: 'Voice', exact: true }).click();
+  await page.getByRole('button', { name: 'Audio & Captions', exact: true }).click();
   await waitPageReady(page);
-  await auditCurrentView(page, 'forced:Voice');
+  await auditCurrentView(page, 'forced:Audio & Captions');
 
   await page.goto('/?surface=gallery');
   await waitPageReady(page);
@@ -373,11 +374,11 @@ test('audits mixed Dashboard Controls states and populated Marketplace cards', a
     await desktop.command('app.page', { page: 'dashboard' });
   });
   await waitPageReady(page);
-  const voiceSetup = page.getByRole('button', { name: 'Voice: Setup' });
+  const voiceSetup = page.getByRole('button', { name: 'Audio & Captions: Setup' });
   await expect(voiceSetup).toBeEnabled();
   await voiceSetup.click();
   await waitPageReady(page);
-  await expect(page.getByRole('heading', { name: 'Voice', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Audio & Captions', exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Dashboard', exact: true }).click();
   await waitPageReady(page);
 

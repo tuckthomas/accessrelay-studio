@@ -36,7 +36,7 @@
 - Notifications: anything that pops up goes through `NotificationCenter.tsx`. Report a failed action with `reportError`,
   add a waiting update to `standing` in `App.tsx`, and post everything else to the host's `StudioNotifications`.
   Do not add another banner or fixed-position message. Inline `Notice` stays for guidance about the control beside it.
-- Copy glossary: `Controller profile` (not "setup"), `Dashboard`, `Capture`, `Model Training`,
+- Copy glossary: `Controller profile` (not "setup"), `Dashboard`, `Capture`, `Audio & Captions` (the page with live voice, speech, sounds, voice commands and captions; its name lives in `src/pageNames.ts`), `Model Training`,
   `Add-ons` (the page of installed add-ons; never "plugins" in visible text), `Marketplace`, `Settings`, `Stop All`, `Source`. Use sentence case and plain English.
 - Keep `Disclosure` single-level (zero nested `<details>`). Prefer `StatusText` over
   persistent `Notice` banners, and reserve `Badge` for short status/selection chips.

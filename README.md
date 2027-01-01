@@ -37,7 +37,7 @@ Add-ons from [AccessRelay Marketplace](https://github.com/tuckthomas/accessrelay
 - **Voice commands.** Map [spoken phrases or personal sounds](docs/voice/voice-commands.md) to a button press or script. Recognition runs locally on your PC.
 - **Live voice effects.** Shape [pitch, timbre, EQ, cleanup, modulation and space](docs/voice/live-voice-effects.md), or start with a preset such as Deep, Radio or Robot. Play the result in your headphones or send it to your Xbox through Studio's player. Sending it to other apps needs the [virtual microphone](#current-limitations).
 - **AI voices, speech and training.** Remove background music from reference clips offline with built-in MRX. Download [voice models](docs/voice/voice-models.md) in Studio, speak typed text with a reference voice, [build a voice from recordings](docs/voice/recorded-voices.md), or [train a model of a voice](docs/voice/voice-training.md) on your own NVIDIA graphics card. Use your own voice or one you have permission to use.
-- **Soundboard.** Organize sound profiles, import audio (or supported audio links through add-ons), save generated speech as clips, bind shortcuts, and trigger clips from **Voice → Soundboard** or **Script Builder**.
+- **Soundboard.** Organize sound profiles, import audio (or supported audio links through add-ons), save generated speech as clips, bind shortcuts, and trigger clips from **Audio & Captions → Soundboard** or **Script Builder**.
 
 ### Play, capture and record
 
@@ -149,9 +149,9 @@ pnpm --dir src/AccessRelayStudio/DesktopUi test
 | Stop active processing | Press **F9** for **Stop All**, or use the active controls on **Dashboard**. |
 | Navigate with a switch | Configure **Settings → Switch navigation**, then press **F8** to start or stop scanning. |
 | Adjust a held input | Open **Controls → Accessibility → Sticky buttons** and select the controls to toggle. |
-| Play saved sounds | Open **Voice → Soundboard** to manage profiles and shortcuts, or trigger clips from **Script Builder**. |
-| Talk through your Xbox | Choose **Xbox player** in **Voice**, then select **Send voice to Xbox**. |
-| Route processed speech to another app | Start virtual microphone output in **Voice**, then select **AccessRelay Virtual Microphone** in the receiving app. |
+| Play saved sounds | Open **Audio & Captions → Soundboard** to manage profiles and shortcuts, or trigger clips from **Script Builder**. |
+| Talk through your Xbox | Choose **Xbox player** in **Audio & Captions**, then select **Send voice to Xbox**. |
+| Route processed speech to another app | Start virtual microphone output in **Audio & Captions**, then select **AccessRelay Virtual Microphone** in the receiving app. |
 | Customize game notifications | Open **Settings** to pick one of nine overlay positions, text size, colors and background transparency, or manage alerts from the notification bell. |
 | Manage the Xbox player | Open the upper-left grip and choose **…** for **Full screen**, **Show boundary boxes** or add-on visual guides. Closing the player disconnects Remote Play and leaves Studio open. |
 
