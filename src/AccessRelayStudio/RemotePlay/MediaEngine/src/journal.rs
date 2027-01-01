@@ -16,7 +16,7 @@ use std::{
 
 pub const FEEDBACK: u32 = 1;
 pub const ENVIRONMENT: u32 = 2;
-pub const STROKE: u32 = 3;
+// Event kind 3 is reserved. Stroke recordings use the practice queue.
 pub const POLICY_EVENT: u32 = 4;
 pub const TIMING: u32 = 1;
 pub const TEMPO: u32 = 2;

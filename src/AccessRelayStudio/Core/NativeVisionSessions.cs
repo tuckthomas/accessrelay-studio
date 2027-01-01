@@ -7,6 +7,9 @@ namespace AccessRelayStudio.Core;
 internal sealed class NativePredictor : IVisionClassifiedPredictor, IVisionPosePredictor, IVisionCaptureGapTiming
 {
     private readonly Session _session;
+    // Required prediction fields cannot silently deserialize to zero. Keep the
+    // stricter setting local to this reply, away from profile and settings data.
+    private static readonly JsonSerializerOptions PredictionJson = new(Json) { RespectRequiredConstructorParameters = true };
     private sealed record Descriptor(string Name, VisionControllerAction Action, VisionColorRules ColorRules,
         bool PoseDetectionEnabled, VisionCaptureModelSet PoseModels, double MaximumGapMs, bool CanArm, string Status);
     private readonly Descriptor _info;
@@ -52,17 +55,31 @@ internal sealed class NativePredictor : IVisionClassifiedPredictor, IVisionPoseP
         long started = Stopwatch.GetTimestamp();
         var response = _session.Invoke<JsonElement>("observe", new { sequence, generation, captureTicks, context },
             pixels, width, height, stride, mask);
-        var observed = response.Deserialize<VisionSignalObservation>(Json);
-        if (observed is null || observed.Sequence != sequence || observed.CaptureTimestamp != captureTicks ||
-            !double.IsFinite(observed.Progress) || !double.IsFinite(observed.Confidence) ||
-            observed.TimeToTargetMs is double t && !double.IsFinite(t))
-            throw new InvalidDataException("Invalid native prediction for this frame.");
+        var observed = ReadObservation(response, sequence, captureTicks);
         PoseRequest = response.TryGetProperty("poseRequest", out var pose) ? pose.Deserialize<VisionPoseRequest?>(Json) : null;
         SceneFocus = response.TryGetProperty("sceneFocus", out var focus) ? focus.Deserialize<VisionPoseRequest?>(Json) : null;
         if (response.TryGetProperty("canArm", out var arm)) CanArm = arm.GetBoolean();
         if (response.TryGetProperty("maximumGapMs", out var gap)) MaximumGapMs = gap.GetDouble();
         if (response.TryGetProperty("status", out var status)) Status = status.GetString() ?? "";
         return observed with { ProcessingMs = Stopwatch.GetElapsedTime(started).TotalMilliseconds };
+    }
+    internal static VisionSignalObservation ReadObservation(JsonElement response, long sequence, long captureTicks)
+    {
+        var value = response.Deserialize<VisionSignalObservation>(PredictionJson);
+        if (value is null || value.Sequence != sequence || value.CaptureTimestamp != captureTicks ||
+            value.Message is null || !double.IsFinite(value.Progress) || !double.IsFinite(value.Target) ||
+            !double.IsFinite(value.VelocityPerMs) || value.Confidence is not (>= 0 and <= 1) ||
+            value.ContextLoad is not (>= 0 and <= 1) || value.UncertaintyMs is not (>= 0 and <= 60_000) ||
+            value.TimeToTargetMs is double time && time is not (>= 0 and <= 60_000) ||
+            value.StrokeDurationMs is double duration && duration is not (>= 8 and <= 500) ||
+            value.BackupAnchorTimestamp is <= 0 || value.Acquired && value.Region is null ||
+            (value.TimeToTargetMs.HasValue ? 1 : 0) + (value.BackupAnchorTimestamp.HasValue ? 1 : 0) +
+                (value.ContinueCommittedAction ? 1 : 0) + (value.WithdrawPendingForecast ? 1 : 0) +
+                (value.InvalidateAttempt ? 1 : 0) > 1 ||
+            response.TryGetProperty("maximumGapMs", out var gap) &&
+                (gap.ValueKind != JsonValueKind.Number || !gap.TryGetDouble(out var ms) || ms is not (>= 0 and <= 60_000)))
+            throw new InvalidDataException("Invalid native prediction for this frame.");
+        return value;
     }
 }
 
@@ -134,6 +151,8 @@ internal sealed class NativeScene(Session session) : IVisionSceneAnalyzer
             input.Subject, input.HorizontalFlicks, input.LastRightTriggerPulse, input.Objects },
             input.Pixels, input.Width, input.Height, input.Stride);
         if (view == null) return null;
+        if (view.CaptureTicks != input.Sample.CaptureTicks || view.People is null || view.People.Length > 96)
+            throw new InvalidDataException("Invalid native scene for this frame.");
         var poses = input.Sample.People;
         return new(view.CaptureTicks, view.People.Select(p => new VisionScenePerson(p.Id, p.Role, p.Relevant,
             p.PriorPose ?? ((uint)p.PoseIndex < poses.Length ? poses[p.PoseIndex] :
@@ -170,8 +189,12 @@ internal sealed class NativeTracker(Session session, IVisionAnalysisModels? mode
             var crop = session.Invoke<VisionCrop?>("searchRegion", new { sequence, generation, captureTicks, width, height, text });
             people = models.DetectPeople(bgra, width, height, stride, crop);
         }
-        return session.Invoke<VisionRegionObservation>("track", new { sequence, generation, captureTicks, people, text, executionProvider = models?.ExecutionProvider },
+        var result = session.Invoke<VisionRegionObservation>("track", new { sequence, generation, captureTicks, people, text, executionProvider = models?.ExecutionProvider },
             bgra, width, height, stride);
+        if (result is null || result.Sequence != sequence || result.Court is null || result.Court.Length > 64 ||
+            result.Confidence is not (>= 0 and <= 1) || result.CourtConfidence is not (>= 0 and <= 1))
+            throw new InvalidDataException("Invalid native tracking for this frame.");
+        return result;
     }
     public void RequestStop() => models?.RequestStop();
     public void Dispose() { session.Dispose(); models?.Dispose(); }

@@ -564,6 +564,101 @@ fn observe(
 mod cases {
     use super::*;
 
+    #[test]
+    fn missing_or_mistyped_policy_configuration_fails_before_loading() {
+        // A relative path is deliberately unloadable. Assert the request
+        // error itself so a later loader failure cannot make this test pass.
+        let setup = serde_json::json!({
+            "id":"fixture", "role":PILOT, "path":"unused.dll", "settings":{}, "actions":[]
+        });
+        let mut policies = Policies::default();
+        for field in ["id", "role", "path", "settings", "actions"] {
+            let mut missing = setup.clone();
+            missing.as_object_mut().unwrap().remove(field);
+            let bytes = serde_json::to_vec(&missing).unwrap();
+            assert_eq!(policies.stage(&bytes), Err(invalid("policy request")));
+            assert!(policies.empty());
+        }
+        let mut bad = setup;
+        bad["settings"] = serde_json::Value::Null;
+        let bytes = serde_json::to_vec(&bad).unwrap();
+        assert_eq!(policies.stage(&bytes), Err(invalid("policy declaration")));
+        assert!(policies.empty());
+    }
+
+    #[test]
+    fn pilot_replies_require_current_owner_and_bounded_records_and_guides() {
+        let mut info = Info {
+            roles: PILOT,
+            area: Region::FULL,
+            hud: [Region::FULL; 8],
+            hud_count: 1,
+            ..Default::default()
+        };
+        info.identity.put("fixture").unwrap();
+        let pixels = [0; 4];
+        let input = Input {
+            owner: Owner {
+                id: 14,
+                role: PILOT,
+                since: 100,
+                ..Default::default()
+            },
+            epoch: 7,
+            revision: 3,
+            frequency: 1000,
+            frame: Request {
+                op: SCENE,
+                generation: 9,
+                sequence: 16,
+                capture: 300,
+                width: 1,
+                height: 1,
+                source_width: 1,
+                source_height: 1,
+                stride: 4,
+                pixels: Span::of(&pixels),
+                context: crate::live_v3::Context {
+                    flags: HAS_POSE,
+                    ..Default::default()
+                },
+                pose_capture: 299,
+                region: Region::FULL,
+                ..Default::default()
+            },
+            guide_mask: 1,
+            ..Default::default()
+        };
+        assert!(unsafe { input.validate(&info) }.is_ok());
+        let mut valid = Decision::default();
+        valid.stamp(&input);
+        valid.event.count = valid.event.bytes.len() as u32;
+        valid.guides.count = valid.guides.paths.len() as u32;
+        for (index, path) in valid.guides.paths.iter_mut().enumerate() {
+            path.end = ((index + 1) * 8) as u16;
+        }
+        assert!(valid.valid(&input, &info));
+        for invalid in [
+            Decision { sequence: valid.sequence - 1, ..valid },
+            Decision { capture: valid.capture - 1, ..valid },
+            Decision { owner: valid.owner + 1, ..valid },
+            Decision { revision: valid.revision + 1, ..valid },
+            Decision { epoch: valid.epoch + 1, ..valid },
+            Decision { generation: valid.generation + 1, ..valid },
+        ] {
+            assert!(!invalid.valid(&input, &info));
+        }
+        let mut invalid = valid;
+        invalid.event.count += 1;
+        assert!(!invalid.valid(&input, &info));
+        let mut invalid = valid;
+        invalid.guides.count += 1;
+        assert!(!invalid.valid(&input, &info));
+        let mut invalid = valid;
+        invalid.guides.paths.last_mut().unwrap().end += 1;
+        assert!(!invalid.valid(&input, &info));
+    }
+
     fn pose(at: i64) -> Tag {
         let mut tag = Tag {
             owner: 8,

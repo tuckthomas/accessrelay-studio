@@ -233,6 +233,13 @@ internal sealed unsafe class NativeVisionRuntime : System.Runtime.ConstrainedExe
 
         internal Session Open(string op, object parameters) => Invoke<Session>(op, parameters, open:true);
         internal JsonElement Call(string op, object? parameters = null) => Invoke<JsonElement>(op, parameters);
+        internal static int CheckedReplyLength(nuint length, bool hasData, bool opened, nint session)
+        {
+            if (length > 64 * 1024 * 1024 || (length > 0 && !hasData))
+                throw new InvalidDataException("Invalid native reply length.");
+            if (opened && session == 0) throw new InvalidDataException("Missing native session.");
+            return (int)length;
+        }
         internal T Invoke<T>(string op, object? parameters = null, ReadOnlySpan<byte> pixels = default,
             int width = 0, int height = 0, int stride = 0, IVisionClassifiedFrame? classified = null, bool open = false)
         {
@@ -243,7 +250,7 @@ internal sealed unsafe class NativeVisionRuntime : System.Runtime.ConstrainedExe
                 if (hasImage && (width is <= 0 or > 16384 || height is <= 0 or > 16384 ||
                     stride < width * 4 || (classified is null && pixels.Length < checked(stride * height))))
                     throw new InvalidDataException("Invalid plugin frame.");
-                long started = hasImage && BenchmarkTrace.Enabled ? Stopwatch.GetTimestamp() : 0;
+                long started = BenchmarkTrace.Enabled && (hasImage || NativeCallWindow.Measuring) ? Stopwatch.GetTimestamp() : 0;
                 long allocated = started == 0 ? 0 : GC.GetAllocatedBytesForCurrentThread();
                 _buffer.ResetWrittenCount();
                 _writer.Reset(_buffer);
@@ -287,14 +294,12 @@ internal sealed unsafe class NativeVisionRuntime : System.Runtime.ConstrainedExe
                         status = _runtime._call(_handle, operation, input, (nuint)_buffer.WrittenCount, hasImage ? &image : null, &result);
                     }
                     if (_readError is { } error) throw new InvalidDataException("Native frame read failed.", error);
-                    if (result.Length > 64 * 1024 * 1024 || (result.Length > 0 && result.Data == null))
-                        throw new InvalidDataException("Invalid native reply length.");
-                    var payload = new ReadOnlySpan<byte>(result.Data, (int)result.Length);
+                    int length = CheckedReplyLength(result.Length, result.Data != null, open && status == 0, result.Session);
+                    var payload = new ReadOnlySpan<byte>(result.Data, length);
                     if (status != 0) throw new InvalidOperationException(payload.IsEmpty
                         ? "Native plugin rejected the request." : Encoding.UTF8.GetString(payload));
                     if (open)
                     {
-                        if (result.Session == 0) throw new InvalidDataException("Missing native session.");
                         var child = new Session(_runtime, result.Session);
                         result.Session = 0;
                         return (T)(object)child;

@@ -15,6 +15,7 @@ use crate::{
     live_v3::Region,
 };
 pub(crate) use ort::Stop;
+#[cfg(test)]
 pub(crate) use pose::Hand;
 use serde::Deserialize;
 use std::{path::PathBuf, sync::Arc};

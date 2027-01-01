@@ -268,7 +268,7 @@ impl Heading {
         let p = &src.pixels[4 * (v * src.w + u)..];
         (p[0] as i32 + 2 * p[1] as i32 + p[2] as i32) / 4
     }
-    pub fn set(&mut self, src: Image<'_>, parent: Region, b: Region) {
+    pub(super) fn set(&mut self, src: Image<'_>, parent: Region, b: Region) {
         self.edges.clear();
         self.seen = false;
         self.missing = 0;
@@ -307,7 +307,7 @@ impl Heading {
     pub fn active(&self) -> bool {
         !self.edges.is_empty()
     }
-    pub fn cleared(&mut self, src: Image<'_>, at: i64) -> bool {
+    pub(super) fn cleared(&mut self, src: Image<'_>, at: i64) -> bool {
         if at <= self.last || !self.active() || !src.valid() {
             return false;
         }

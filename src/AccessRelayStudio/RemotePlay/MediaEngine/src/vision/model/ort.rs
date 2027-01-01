@@ -503,7 +503,7 @@ impl Runner {
         let p = floats(self.input.as_ref().unwrap())?;
         Ok(unsafe { std::slice::from_raw_parts_mut(p, n) })
     }
-    pub fn bind_gpu(&mut self, shape: &[i64], memory: Arc<super::cuda::Memory>) -> Result<()> {
+    pub(super) fn bind_gpu(&mut self, shape: &[i64], memory: Arc<super::cuda::Memory>) -> Result<()> {
         if self.device.is_some()
             || self.input.is_some()
             || self.input_node.shape != shape

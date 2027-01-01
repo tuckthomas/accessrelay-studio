@@ -255,6 +255,9 @@ impl Provider {
 }
 
 #[cfg(test)]
+mod checks;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     #[test]
