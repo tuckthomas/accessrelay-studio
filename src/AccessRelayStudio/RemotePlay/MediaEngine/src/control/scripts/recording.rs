@@ -94,10 +94,13 @@ pub struct Recording {
     frames: Vec<Row>,
 }
 impl Recording {
+    // Match InputRecorder.MaxDurationMs and the native practice recorder.
+    pub(super) const MAX_DURATION_MS: i64 = 15_000;
+
     pub fn valid(&self) -> bool {
         self.channels != 0
             && self.channels & !CONTROLS == 0
-            && (1..=10_000).contains(&self.duration)
+            && (1..=Self::MAX_DURATION_MS).contains(&self.duration)
             && (1..=4096).contains(&self.frames.len())
             && self.frames[0].ms == 0
             && self.frames.windows(2).all(|p| p[0].ms < p[1].ms)
@@ -125,7 +128,10 @@ impl Recording {
         )
     }
     pub fn parse(duration: i64, head: &str, data: &str) -> Option<Self> {
-        if !(1..=10_000).contains(&duration) || head.len() > 512 || data.len() > 524288 {
+        if !(1..=Self::MAX_DURATION_MS).contains(&duration)
+            || head.len() > 512
+            || data.len() > 524288
+        {
             return None;
         }
         let mut cols = [0_u32; 20];

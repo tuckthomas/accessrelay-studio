@@ -133,7 +133,11 @@ pub(crate) struct Sounds {
 }
 impl Default for Sounds {
     fn default() -> Self {
-        Self { ids: [[0; 16]; CUE_LIMIT], count: 0, dropped: 0 }
+        Self {
+            ids: [[0; 16]; CUE_LIMIT],
+            count: 0,
+            dropped: 0,
+        }
     }
 }
 impl Sounds {
@@ -460,6 +464,34 @@ mod tests {
             },
             manual: pad,
             ..Default::default()
+        }
+    }
+    #[test]
+    fn inactive_recordings_use_the_full_capture_limit() {
+        let decode = |duration: i64| {
+            let cfg = serde_json::json!({
+                "enabled": false, "bindings": [], "plans": [], "scripts": [], "signals": [],
+                "recordings": [{"duration":duration,"channels":4096,"frames":[
+                    {"ms":0,"buttons":4096,"lt":0,"rt":0,"lx":0,"ly":0,"rx":0,"ry":0}
+                ]}]
+            });
+            Scripts::decode(&serde_json::to_vec(&cfg).unwrap())
+        };
+        assert!(decode(10_001).is_ok());
+        assert!(decode(15_000).is_ok());
+        assert!(decode(15_001).is_err());
+    }
+    #[test]
+    fn replay_can_use_the_last_millisecond_without_extending_wait() {
+        let mut scripts = profile("output.replay(15000,'RightY','0,12\\n14999,-42')");
+        scripts.tick(input(0, false));
+        assert_eq!(scripts.tick(input(4, true)).pad.ry, 12);
+        assert_eq!(scripts.tick(input(15_003, false)).pad.ry, -42);
+        assert_eq!(scripts.tick(input(15_004, false)).completed, 4096);
+        for source in ["output.replay(15001,'RightY','0,1')", "wait(10001)"] {
+            let mut scripts = profile(source);
+            scripts.tick(input(0, false));
+            assert_eq!(scripts.tick(input(4, true)).failed, 4096);
         }
     }
     #[test]

@@ -237,7 +237,7 @@ fn install(lua: &Lua) -> Result<Table> {
         "replay",
         lua.create_function(|l, (ms, h, d): (Value, Value, Value)| {
             let n = number(ms)?;
-            if !(1.0..=10000.).contains(&n) || n.fract() != 0. {
+            if !(1.0..=Recording::MAX_DURATION_MS as f64).contains(&n) || n.fract() != 0. {
                 return Err(fail("Invalid replay duration"));
             }
             let mut s = vm(l);

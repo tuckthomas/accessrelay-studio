@@ -158,7 +158,7 @@ internal sealed class LuaControllerProgram
         {
             double duration = Number(args, 0);
             if (duration is < 1 or > InputRecorder.MaxDurationMs || duration != Math.Truncate(duration))
-                throw new ScriptRuntimeException("Replay duration must be 1–10000 whole milliseconds.");
+                throw new ScriptRuntimeException($"Replay duration must be 1–{InputRecorder.MaxDurationMs} whole milliseconds.");
             var key = ((int)duration, Text(args, 1), Text(args, 2));
             if (!_replays.TryGetValue(key, out var recording))
             {

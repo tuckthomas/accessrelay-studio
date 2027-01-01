@@ -8,7 +8,7 @@ use std::{
     sync::{
         Arc,
         atomic::Ordering::*,
-        mpsc::{self, Receiver, SyncSender, TryRecvError},
+        mpsc::{self, Receiver, SyncSender, TryRecvError, TrySendError},
     },
     thread::{self, JoinHandle},
 };
@@ -69,9 +69,16 @@ pub(crate) struct Telemetry {
     pub total_gc_us: u64,
 }
 
+type Request = (u64, Tick, Option<u32>);
+type Reply = (u64, Outcome);
+const REQUEST_CAPACITY: usize = 2;
+// After discarding stale replies, only the queued requests, the one being
+// evaluated and the request about to be posted can produce a reply.
+const REPLY_CAPACITY: usize = REQUEST_CAPACITY + 2;
+
 pub(crate) struct Bridge {
-    tx: Option<SyncSender<(u64, Tick, Option<u32>)>>,
-    rx: Receiver<(u64, Outcome)>,
+    tx: Option<SyncSender<Request>>,
+    rx: Receiver<Reply>,
     thread: Option<JoinHandle<()>>,
     pub pending: Option<i64>,
     revision: u64,
@@ -85,13 +92,28 @@ pub(crate) struct Bridge {
     pub status: Telemetry,
 }
 impl Bridge {
+    fn channels(scripts: &Scripts, button: u32) -> (Self, Receiver<Request>, SyncSender<Reply>) {
+        let (tx, requests) = mpsc::sync_channel(REQUEST_CAPACITY);
+        let (results, rx) = mpsc::sync_channel(REPLY_CAPACITY);
+        let bridge = Self {
+            tx: Some(tx),
+            rx,
+            thread: None,
+            pending: None,
+            revision: 0,
+            reset: false,
+            bound: scripts.bindings.iter().fold(0, |mask, b| mask | b.control),
+            consume: scripts.consume,
+            last: None,
+            skip: false,
+            enabled: scripts.enabled,
+            conflict: scripts.conflict(button),
+            status: Telemetry::default(),
+        };
+        (bridge, requests, results)
+    }
     pub fn start(mut scripts: Scripts, port: Arc<Port>, button: u32) -> Option<Self> {
-        let (tx, requests) = mpsc::sync_channel::<(u64, Tick, Option<u32>)>(2);
-        let (results, rx) = mpsc::sync_channel(2);
-        let enabled = scripts.enabled;
-        let conflict = scripts.conflict(button);
-        let bound = scripts.bindings.iter().fold(0, |mask, b| mask | b.control);
-        let consume = scripts.consume;
+        let (mut bridge, requests, results) = Self::channels(&scripts, button);
         let thread = thread::Builder::new()
             .name("ar-script".into())
             .spawn(move || {
@@ -111,7 +133,9 @@ impl Bridge {
                         scripts.previous = Some(pressed);
                     }
                     let outcome = scripts.tick(tick);
-                    if results.try_send((rev, outcome)).is_err() {
+                    // A missing reply expires under the controller's existing
+                    // deadline. Only a disconnected controller ends the worker.
+                    if let Err(TrySendError::Disconnected(_)) = results.try_send((rev, outcome)) {
                         break;
                     }
                     port.wake.signal();
@@ -119,21 +143,8 @@ impl Bridge {
                 port.wake.signal();
             })
             .ok()?;
-        Some(Self {
-            tx: Some(tx),
-            rx,
-            thread: Some(thread),
-            pending: None,
-            revision: 0,
-            reset: false,
-            bound,
-            consume,
-            last: None,
-            skip: false,
-            enabled,
-            conflict,
-            status: Telemetry::default(),
-        })
+        bridge.thread = Some(thread);
+        Some(bridge)
     }
     pub fn cancel(&mut self) {
         self.pending = None;
@@ -179,6 +190,12 @@ impl Bridge {
     pub fn request(&mut self, at: i64, mut tick: Tick, claim: bool) -> bool {
         if self.pending.is_some() {
             return false;
+        }
+        // An interrupted evaluation can complete after cancel or interrupt.
+        // No pending request owns these replies. Later replies remain fenced
+        // by the revision check in poll.
+        if self.skip || self.reset {
+            while self.rx.try_recv().is_ok() {}
         }
         let prior = if self.skip { self.last } else { None };
         self.last = Some(tick.input.pad.mask(tick.input.held));
@@ -322,4 +339,50 @@ pub unsafe extern "C" fn ar_engine_rehearse_v1(
         }
         Ok(())
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn interrupted_replies_leave_room_for_the_current_tick() {
+        let scripts = Scripts::decode(
+            br#"{"enabled":true,"bindings":[],"plans":[],"recordings":[],"scripts":[],"signals":[]}"#,
+        )
+        .unwrap();
+        let (mut bridge, requests, results) = Bridge::channels(&scripts, 0);
+        // Keep interrupting before polling. Completed replies must not pile up.
+        for _ in 0..=REPLY_CAPACITY {
+            assert!(bridge.request(10, Tick::default(), false));
+            let rev = requests.try_recv().unwrap().0;
+            bridge.interrupt();
+            assert!(results.try_send((rev, Outcome::default())).is_ok());
+        }
+        // Simulate the active evaluation and all queued requests returning
+        // after the last drain, ahead of the one response we still own.
+        let mut delayed = Vec::new();
+        for _ in 0..=REQUEST_CAPACITY {
+            assert!(bridge.request(20, Tick::default(), false));
+            delayed.push(requests.try_recv().unwrap().0);
+            bridge.interrupt();
+        }
+        assert!(bridge.request(30, Tick::default(), false));
+        let current = requests.try_recv().unwrap().0;
+        let stale = Outcome {
+            failed: 4096,
+            ..Default::default()
+        };
+        for rev in delayed {
+            assert!(results.try_send((rev, stale)).is_ok());
+        }
+        let fresh = Outcome {
+            completed: 8192,
+            ..Default::default()
+        };
+        assert!(results.try_send((current, fresh)).is_ok());
+        assert_eq!(bridge.poll(31, 1000, 1).unwrap().unwrap().completed, 8192);
+        assert_eq!(bridge.status.failures, 0);
+        assert!(bridge.poll(32, 1000, 1).unwrap().is_none());
+    }
 }
