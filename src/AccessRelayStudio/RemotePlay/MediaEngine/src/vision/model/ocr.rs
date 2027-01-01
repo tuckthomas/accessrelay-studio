@@ -344,6 +344,9 @@ impl Heading {
     }
 }
 #[cfg(test)]
+#[path = "ocr/checks.rs"]
+mod paired;
+#[cfg(test)]
 mod checks {
     use super::*;
     #[test]

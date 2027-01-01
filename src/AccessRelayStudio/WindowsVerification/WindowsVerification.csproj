@@ -34,6 +34,7 @@
     <Compile Include="RecordedDecoderChecks.cs" />
     <Compile Include="RecordedPacketIndex.cs" />
     <Compile Include="RecordedPixelChecks.cs" />
+    <Compile Include="RecordedOcrChecks.cs" />
     <Compile Include="RustControlChecks.cs" />
     <Compile Include="RustRecordedControlChecks.cs" />
     <Compile Include="VerificationTrace.cs" />
