@@ -175,8 +175,8 @@ internal sealed partial class StudioRuntime
         ulong epoch = 0, requestedAfter = 0;
         try
         {
-            await capture.StageMovementAsync(selection, pilot?.MovementId ?? hold?.Id ?? pilot!.Id,
-                pilot?.Models ?? hold!.Plugin.MovementModels, pilot?.ModelRoot ?? hold!.Root, cancellation).ConfigureAwait(false);
+            await capture.StageMovementAsync(selection, pilot?.Models ?? hold!.Plugin.MovementModels,
+                pilot?.ModelRoot ?? hold!.Root, cancellation).ConfigureAwait(false);
             long start = Stopwatch.GetTimestamp();
             while (Stopwatch.GetElapsedTime(start).TotalSeconds < 5)
             {
@@ -188,6 +188,7 @@ internal sealed partial class StudioRuntime
                     if (revision != _motionRevision || owner != _nativeOwner || !owner.HasCapture ||
                         !NativeOutputActive || epoch != 0 && s.Epoch != epoch)
                         throw new InvalidOperationException("Controller ownership changed while starting movement.");
+                    if (owner.CurrentModels?.Error is { } failure) throw new InvalidOperationException(failure);
                     if (requested)
                     {
                         if (s.Sequence <= requestedAfter || (s.Status & MotionConfigured) == 0 || offline && s.Motion == 0)
@@ -254,6 +255,7 @@ internal sealed partial class StudioRuntime
     private void ValidateMotionLocked(VisionMovement.Binding? hold, bool offline)
     {
         RequireTrainingStoppedLocked("enabling movement");
+        if (_nativeOwner?.CurrentModels?.Error is { } failure) throw new InvalidOperationException(failure);
         if (_luaCalibrationControl.HasValue || _luaCalibrationPickupAt != 0)
             throw new InvalidOperationException("End the calibration trial before starting movement.");
         if (VisionArmBlockerLocked(offline) is { } error) throw new InvalidOperationException(error);

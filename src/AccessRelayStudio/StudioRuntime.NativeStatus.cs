@@ -120,13 +120,14 @@ internal sealed partial class StudioRuntime
     private VisionStatusSnapshot NativeVisionStatusLocked()
     {
         var s = _nativeState;
-        bool ready = s.ProviderReady && _nativeOwner?.HasCapture == true;
+        var analysisError = _nativeOwner?.CurrentModels?.Error;
+        bool ready = analysisError == null && s.ProviderReady && _nativeOwner?.HasCapture == true;
         bool armed = ready && s.Armed && NativeOutputActive;
         var phase = !ready ? VisionRunState.Disabled : !armed ? VisionRunState.Observing :
             s.Deadline > 0 ? VisionRunState.ReleaseScheduled :
             s.Receipt != 0 && s.Token == s.Receipt ? VisionRunState.ReleasedLatched :
             s.Token > 0 ? VisionRunState.TrackingShot : VisionRunState.Ready;
-        string message = _nativeError ?? (armed ? "Native assistance is on." :
+        string message = _nativeError ?? analysisError ?? (armed ? "Native assistance is on." :
             _nativeBlocker ?? (ready ? "Ready. Assistance is off." : "Waiting for fresh video evidence."));
         return new(phase, armed, ready, message, _requestedGeneration, (long)s.Token, s.Started,
             (s.Status & 32768) != 0, s.Deadline > 0 ? s.Deadline : null, _captureState.Confidence,
@@ -146,6 +147,8 @@ internal sealed partial class StudioRuntime
             _nativeBlocker = "Assistance is off.";
             return true;
         }
+        // The provider may still have fresh frames from before a failed model change.
+        if (_nativeOwner?.CurrentModels?.Error != null) return false;
         _nativeBlocker = VisionArmBlockerLocked(autopilot);
         if (_nativeBlocker is null && (!_nativeState.ProviderReady || _nativeOwner?.HasCapture != true))
             _nativeBlocker = "Wait for live video and the configured model before enabling assistance.";
@@ -196,7 +199,9 @@ internal sealed partial class StudioRuntime
                 cancellation.ThrowIfCancellationRequested();
                 lock (_sync)
                 {
-                    if (_requestedGeneration != revision || !NativeOutputActive) break;
+                    if (_requestedGeneration != revision || !NativeOutputActive || _nativeOwner?.HasCapture != true) break;
+                    if (_nativeOwner?.CurrentModels?.Error is { } error)
+                        throw new InvalidOperationException(error);
                     if (_nativeState.Armed) { confirmed = true; return; }
                 }
                 await Task.Delay(15, cancellation).ConfigureAwait(false);

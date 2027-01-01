@@ -65,6 +65,12 @@ internal sealed partial class VisionSession
     private void ClearNativeViewLocked()
     {
         _preview?.Dispose(); _preview = null;
+        ClearNativeAnalysisLocked();
+    }
+
+    private void ClearNativeAnalysisLocked()
+    {
+        ActivePoseModel = MovementPoseModel = null;
         Volatile.Write(ref _signal, null);
         Volatile.Write(ref _tracking, null);
         Volatile.Write(ref _pose, null);
@@ -87,7 +93,13 @@ internal sealed partial class VisionSession
             await owner.StartVisionAsync(capture.Profile, capture.Source?.Hwnd ?? 0, capture.Source?.ProcessId ?? 0,
                 stop, capture.Plan).ConfigureAwait(false);
             started = true;
-            lock (_gate) _captureOwner = owner;
+            lock (_gate)
+            {
+                if (_stopping || stop.IsCancellationRequested) throw new OperationCanceledException(stop);
+                if (owner != _runtime.NativeEngine || !ReferenceEquals(_nativeCapture, capture))
+                    throw new InvalidOperationException("The selected controller or source changed. Start preview again.");
+                _captureOwner = owner;
+            }
             long lastRead = 0;
             while (!stop.IsCancellationRequested)
             {
@@ -131,6 +143,8 @@ internal sealed partial class VisionSession
                     {
                         if (_stopping || stop.IsCancellationRequested) break;
                         if (_change != null) continue;
+                        if (owner != _runtime.NativeEngine || owner != _captureOwner)
+                            throw new InvalidOperationException("Controller configuration changed. Restart preview before enabling assistance.");
                         UpdateNativeStatusLocked(capture, state, display);
                         if (!_status.SourceStale && display?.Picture is { } pixels)
                         {
@@ -209,9 +223,11 @@ internal sealed partial class VisionSession
         var models = _captureOwner?.CurrentModels;
         static string? ActiveModel(string? initial, uint rank) =>
             rank > 0 && rank <= RtmoModel.All.Length ? RtmoModel.All[(int)rank - 1].Id : initial;
+        string? analysisError = models?.Error;
         ActivePoseModel = ActiveModel(models?.Primary, (state.Modes >> 17) & 7);
         MovementPoseModel = ActiveModel(models?.Movement, (state.Modes >> 20) & 7);
         if (stale) ClearNativeViewLocked();
+        else if (analysisError != null) ClearNativeAnalysisLocked();
         else if (display != null)
         {
             Volatile.Write(ref _signal, display.Signal);
@@ -225,19 +241,21 @@ internal sealed partial class VisionSession
                     display.ObjectState == VisionObjectState.Failed ? "Native object detection failed." : null, info.Consumers)
                 { Completed = (long)state.ObjectCount, HistoryGaps = (long)state.HistoryGaps };
         }
-        bool ready = !stale && !_trainingInhibited && state.Ready != 0 && _runtime.NativeStatus.ProviderReady;
-        bool loaded = (state.Modes & 5) != 0;
-        string message = state.Capture == 0 ? "Waiting for gameplay frames." :
+        bool loaded = analysisError == null && (state.Modes & 5) != 0;
+        bool ready = loaded && !stale && !_trainingInhibited && state.Capture > 0 &&
+            state.Ready != 0 && _runtime.NativeStatus.ProviderReady;
+        string message = analysisError != null ? analysisError :
+            state.Capture == 0 ? "Waiting for gameplay frames." :
             stale ? "Source paused or stale. Waiting for fresh frames." :
             _trainingInhibited ? "Manual recording in progress. Assistance is off." :
             ready ? "Native analysis is ready." :
             capture.Plan.TrackPlayer && Tracking is not { Valid: true } ? Tracking?.Message ?? "Acquiring the selected player." :
             loaded ? "Waiting for valid model evidence before arming." : "Observing gameplay.";
-        if (models?.Error is { } problem) message += " " + problem;
         if (state.WorkerFailures != 0) message += $" Analysis worker failure (0x{state.WorkerFailures:x}).";
         _status = new(true, loaded, ready, message, (long)state.Observed, (long)state.Decisions, CaptureLoss(state),
             state.Capture > 0 ? Stopwatch.GetElapsedTime(state.Capture, state.Completed).TotalMilliseconds : 0,
-            state.Capture, (int)state.Width, (int)state.Height, (long)state.Expired + _sampleLoss, SourceStale: stale,
+            state.Capture, (int)state.Width, (int)state.Height, (long)state.Expired + _sampleLoss,
+            ModelLoadFailed: analysisError != null, SourceStale: stale,
             CapturePipeline: new CapturePipelineSnapshot(now, (long)state.Received, (long)state.Received,
                 (long)state.Superseded, (long)state.Observed, (long)state.CaptureDrops, 0, 0, null, null)
             { CaptureTimeBasis = capture.Peer != null ? CapturePipelineSnapshot.DecoderReceipt : CapturePipelineSnapshot.WindowReceipt });

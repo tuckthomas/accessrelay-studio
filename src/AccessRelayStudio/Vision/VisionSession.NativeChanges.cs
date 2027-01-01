@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using AccessRelayStudio.Core;
 using AccessRelayStudio.RemotePlay;
 
@@ -10,7 +9,7 @@ internal sealed partial class VisionSession
     private Change? _change;
     private EngineVisionPlan? _basePlan;
 
-    internal Task StageMovementAsync(EngineMovement selection, string id, VisionCaptureModelSet models,
+    internal Task StageMovementAsync(EngineMovement selection, VisionCaptureModelSet models,
         string root, CancellationToken cancellation)
     {
         lock (_gate)
@@ -22,7 +21,9 @@ internal sealed partial class VisionSession
             return QueueNativeChangeLocked(initial with
             {
                 Models = initial.Models ?? models, Root = initial.Models == null ? root : initial.Root,
-                MovementId = id, Movement = selection, Guides = GuideProvider, Pose = PosePolicy,
+                // The active policy owns its pose route. An autopilot's companion
+                // movement ID belongs to its menu and preferences only.
+                MovementId = selection.Plugin.Id, Movement = selection, Guides = GuideProvider, Pose = PosePolicy,
                 Objects = ObjectPolicy, EnablePose = _poseEnabled, Overlay = _poseOverlayActive
             }, cancellation);
         }
@@ -46,47 +47,82 @@ internal sealed partial class VisionSession
     private async Task<NativeCapture> ApplyNativeChangeAsync(NativeCapture capture, RustEngineSession owner,
         Change change, CancellationToken stop)
     {
+        EngineVisionPlan original;
         // Finish an in-flight history read before the engine can be restaged.
         lock (_metricReader)
         {
-            lock (_gate) _captureOwner = null;
+            lock (_gate)
+            {
+                EnsureCurrent();
+                original = _basePlan ?? throw new InvalidOperationException("The preview configuration changed.");
+                _captureOwner = null;
+            }
         }
         _runtime.ReleaseNativeMovement(owner, "Analysis configuration changed.");
         await owner.StopVisionAsync().ConfigureAwait(false);
         stop.ThrowIfCancellationRequested();
-        var revised = capture with { Plan = change.Plan };
-        Exception? failure = null;
+
+        void EnsureCurrent()
+        {
+            if (_stopping || stop.IsCancellationRequested) throw new OperationCanceledException(stop);
+            if (owner != _runtime.NativeEngine || !ReferenceEquals(_nativeCapture, capture) || !ReferenceEquals(_change, change))
+                throw new InvalidOperationException("The controller or capture owner changed.");
+        }
+
         async Task Open(NativeCapture next, CancellationToken token)
         {
-            if (owner != _runtime.NativeEngine) throw new InvalidOperationException("The controller owner changed.");
+            token.ThrowIfCancellationRequested();
+            lock (_gate) EnsureCurrent();
             await owner.StartVisionAsync(next.Profile, next.Source?.Hwnd ?? 0, next.Source?.ProcessId ?? 0,
                 token, next.Plan).ConfigureAwait(false);
         }
+
+        bool Publish(NativeCapture next, Exception? issue)
+        {
+            lock (_gate)
+            {
+                EnsureCurrent();
+                if (issue == null && change.Cancellation.IsCancellationRequested) return false;
+                _captureOwner = owner;
+                _nativeCapture = next;
+                _nativeSource = 0;
+                _rejectedSamples = _sampleLoss = 0;
+                _lastVision = default;
+                _metricCount = _metricIndex = 0;
+                ResetNativePerformanceLocked(next, default, null);
+                _change = null;
+                _status = new(true, false, false, "Waiting for fresh gameplay.", 0, 0, 0, 0, 0);
+                if (issue == null) change.Ready.TrySetResult();
+                else if (issue is OperationCanceledException || change.Cancellation.IsCancellationRequested)
+                    change.Ready.TrySetCanceled(change.Cancellation);
+                else change.Ready.TrySetException(issue);
+                return true;
+            }
+        }
+
+        var revised = capture with { Plan = change.Plan };
+        Exception? failure = null;
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(stop, change.Cancellation);
         try { await Open(revised, linked.Token).ConfigureAwait(false); }
-        catch (Exception error) when (!stop.IsCancellationRequested && _basePlan != null && owner == _runtime.NativeEngine)
+        catch (Exception error) when (!stop.IsCancellationRequested && owner == _runtime.NativeEngine)
         {
-            // An incompatible model or cancelled start must not re-enable old controls.
             failure = error;
-            revised = capture with { Plan = _basePlan! };
-            await Open(revised, stop).ConfigureAwait(false);
         }
-        lock (_gate)
+        if (failure == null)
         {
-            if (_stopping || stop.IsCancellationRequested) throw new OperationCanceledException(stop);
-            _captureOwner = owner;
-            _nativeCapture = revised;
-            _nativeSource = 0;
-            _rejectedSamples = _sampleLoss = 0;
-            _lastVision = default;
-            _metricCount = _metricIndex = 0;
-            ResetNativePerformanceLocked(revised, default, null);
-            _change = null;
-            _status = new(true, false, false, "Waiting for fresh gameplay.", 0, 0, 0, 0, 0);
-            if (failure == null) change.Ready.TrySetResult();
-            else if (failure is OperationCanceledException) change.Ready.TrySetCanceled(change.Cancellation);
-            else change.Ready.TrySetException(failure);
+            if (Publish(revised, null)) return revised;
+            // Cancellation can win after StartVisionAsync has installed a lease.
+            // Close it before restoring the base capture, including its history worker.
+            owner.RevokeNow();
+            await owner.StopVisionAsync().ConfigureAwait(false);
+            failure = new OperationCanceledException(change.Cancellation);
         }
-        return revised;
+
+        // Use the lifetime of the preview for recovery. Never restore an older
+        // movement policy or report a cancelled request as a successful stage.
+        var restored = capture with { Plan = original with { Movement = null, MovementId = null } };
+        await Open(restored, stop).ConfigureAwait(false);
+        Publish(restored, failure);
+        return restored;
     }
 }

@@ -9,7 +9,19 @@ internal sealed partial class RustEngineSession
 {
     internal sealed record ModelSelection(ulong Lease, EngineVisionPlan Plan, VisionCaptureModelSet Set,
         string Root, string? Primary, string? Movement, bool Enabled, VisionObjectPolicy Objects,
-        VisionObjectPlan? Detector, VisionObjectTelemetry Telemetry, string? Error = null);
+        VisionObjectPlan? Detector, VisionObjectTelemetry Telemetry,
+        (bool Enabled, VisionObjectPolicy Objects)? Rejected = null)
+    {
+        internal string? Error => Rejected.HasValue
+            ? "Analysis settings could not be applied. Change the analysis settings or check the installed models and restart preview."
+            : null;
+
+        internal bool AlreadyTried(bool enabled, VisionObjectPolicy objects)
+        {
+            var (lastEnabled, lastObjects) = Rejected ?? (Enabled, Objects);
+            return lastEnabled == enabled && ReferenceEquals(lastObjects, objects);
+        }
+    }
     private volatile ModelSelection? _modelSelection;
     private Task? _analysisRefresh;
     internal ModelSelection? CurrentModels => _modelSelection;
@@ -20,17 +32,19 @@ internal sealed partial class RustEngineSession
     {
         if (_modelSelection is not { } current || current.Plan.RunId != run || current.Plan.TrackPlayer ||
             current.Plan.Mode is EngineVisionMode.Calibration or EngineVisionMode.Acquisition ||
-            current.Enabled == enabled && ReferenceEquals(current.Objects, objects) ||
+            current.AlreadyTried(enabled, objects) ||
             _analysisRefresh is { IsCompleted: false } || stop.IsCancellationRequested) return;
         _analysisRefresh = Task.Run(async () =>
         {
-            var next = current with { Enabled = enabled, Objects = objects, Error = null };
+            var next = current with { Enabled = enabled, Objects = objects, Rejected = null };
+            bool OwnsCapture() => !stop.IsCancellationRequested && _visionActive &&
+                Volatile.Read(ref _id) != 0 && ReferenceEquals(current, _modelSelection);
             try
             {
                 await _visionTransaction.WaitAsync(stop).ConfigureAwait(false);
                 try
                 {
-                    if (!_visionActive || !ReferenceEquals(current, _modelSelection)) return;
+                    if (!OwnsCapture()) return;
                     var id = Id;
                     if (enabled && current.Primary == null)
                     {
@@ -39,12 +53,21 @@ internal sealed partial class RustEngineSession
                         next = next with { Primary = primary };
                         StageHand(id, stop, current.Set, current.Root, current.Lease);
                     }
-                    _modelSelection = SelectObjects(id, next, stop, live: true);
+                    var applied = SelectObjects(id, next, stop, live: true);
+                    if (OwnsCapture()) _modelSelection = applied;
                 }
-                catch (Exception error) when (!stop.IsCancellationRequested)
+                catch (Exception error)
                 {
+                    if (!OwnsCapture()) return;
                     Trace.TraceWarning("Native analysis change failed ({0}).", error.GetType().Name);
-                    _modelSelection = next with { Error = "Analysis settings could not be applied. Check the installed models and restart preview." };
+                    // Remember the rejected request separately from the applied preferences.
+                    // A pose may already be installed, while switching detectors may have
+                    // detached the old one. A changed setting must be able to recover.
+                    _modelSelection = current with
+                    {
+                        Primary = next.Primary, Detector = null, Telemetry = VisionObjectTelemetry.Off,
+                        Rejected = (enabled, objects)
+                    };
                     RevokeNow();
                 }
                 finally { _visionTransaction.Release(); }
@@ -82,6 +105,7 @@ internal sealed partial class RustEngineSession
         }
         void Configure(byte[] values)
         {
+            stop.ThrowIfCancellationRequested();
             if (live)
                 ThrowIfFailed(ar_engine_analysis_v1(id, _generation, selection.Lease,
                     selection.Enabled ? 1u : 0u, in values[0], (nuint)values.Length), nameof(ar_engine_analysis_v1));
