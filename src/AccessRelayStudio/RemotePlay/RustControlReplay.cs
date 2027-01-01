@@ -102,11 +102,15 @@ internal static partial class RustMediaEngineNative
         return JsonSerializer.SerializeToUtf8Bytes(variation);
     }
 
+    // The media ABI probe also creates a D3D12 device. Validate the resolved
+    // module once for offline replay. Failed probes remain retryable.
+    private static readonly Lazy<AbiInfo> ReplayAbi = new(CheckAbi, LazyThreadSafetyMode.PublicationOnly);
+
     internal static ReplayOutput[] Replay(ReplayConfig config, ReplayInput[] events,
         VisionStrokeVariation? variation = null, ulong seed = 1)
     {
         if (events.Length is 0 or > 1_000_000) throw new ArgumentOutOfRangeException(nameof(events));
-        _ = CheckAbi();
+        _ = ReplayAbi.Value;
         var rows = new ReplayOutput[events.Length];
         var bytes = StrokeBytes(variation);
         ThrowIfFailed(ar_controller_replay_v2(in config, (nuint)Marshal.SizeOf<ReplayConfig>(),

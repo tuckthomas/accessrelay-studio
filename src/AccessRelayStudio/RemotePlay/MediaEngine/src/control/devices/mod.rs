@@ -111,6 +111,9 @@ pub struct Frame {
     pub raw: Sample,
     pub navigation: Pad,
     pub connected: u32,
+    // Candidate primary buttons on the exact sample that lost a companion.
+    // This private reader-to-controller field is outside the exported Sample ABI.
+    pub continuing_primary: u16,
     pub loss: u64,
 }
 pub struct Vibration {
@@ -353,6 +356,12 @@ impl Composition {
             | (u32::from(companion.is_some()) << 1)
             | (u32::from(key.2) << 2);
         let identity = readings.map(|p| p.map_or((0, 0), |r| (r.kind, r.token)));
+        let companion_left = cfg.devices[1].enabled()
+            && identity[0].0 != 0
+            && identity[0] == self.identity[0]
+            && self.identity[1].0 != 0
+            && identity[1].0 == 0
+            && revision == self.switch_revision;
         let changed =
             identity != self.identity || revision != self.switch_revision || self.epoch == 0;
         if changed {
@@ -415,6 +424,12 @@ impl Composition {
             },
             navigation,
             connected,
+            continuing_primary: if companion_left {
+                // Exclude Guide, menu chords and buttons assigned only to the other player.
+                navigation.buttons & 0xf3ff & !0x30 & !cfg.owners.companion_only
+            } else {
+                0
+            },
             loss: 0,
         }
     }
@@ -615,6 +630,42 @@ mod tests {
         };
         assert!(!xbox.valid(true));
         assert!(xbox.valid(false));
+    }
+    #[test]
+    fn companion_loss_marks_only_the_same_primary_and_only_once() {
+        let cfg = Configuration {
+            editor: 0,
+            generation: 1,
+            app: PathBuf::new(),
+            devices: [Binding { flags: 1, ..Default::default() }; 2],
+            owners: CoPilot { companion_only: 0x2000, ..Default::default() },
+            switch_id: String::new(),
+            switches: [0; 19],
+        };
+        let primary = Reading {
+            pad: Pad { buttons: 0x3430, ..Default::default() },
+            kind: 2,
+            token: 7,
+            ..Default::default()
+        };
+        let companion = Reading { token: 8, ..primary };
+        let pair = [Some(primary), Some(companion)];
+        let mut state = Composition::default();
+        let mut read = |at, readings, revision| {
+            state.compose(&cfg, readings, (0, 0, false, 0), revision, None, at)
+        };
+        let both = read(10, pair, 1);
+        let left = read(14, [Some(primary), None], 1);
+        assert_ne!(both.raw.device_epoch, left.raw.device_epoch);
+        assert_eq!(left.continuing_primary, 0x1000);
+        assert_eq!(read(18, [Some(primary), None], 1).continuing_primary, 0);
+        assert_eq!(read(22, pair, 1).continuing_primary, 0);
+        let replacement = Reading { token: 9, ..primary };
+        assert_eq!(read(26, [Some(replacement), None], 1).continuing_primary, 0);
+        read(30, pair, 1);
+        assert_eq!(read(34, [Some(primary), None], 2).continuing_primary, 0);
+        read(38, pair, 2);
+        assert_eq!(read(42, [None, Some(companion)], 2).continuing_primary, 0);
     }
     #[test]
     fn switch_tap_and_guide_do_not_cross_owners() {

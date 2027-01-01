@@ -116,7 +116,7 @@ internal static partial class RustMediaEngineNative
     internal static unsafe ScriptOutcome[] Rehearse(StudioProfile profile, VisionControllerAction action, ScriptTick[] ticks)
     {
         if (ticks.Length is 0 or > 100000) throw new ArgumentOutOfRangeException(nameof(ticks));
-        _ = CheckAbi();
+        _ = ReplayAbi.Value;
         byte[] config = ScriptProfile(profile, action);
         var results = new ScriptOutcome[ticks.Length];
         if (!profile.ScriptsEnabled)

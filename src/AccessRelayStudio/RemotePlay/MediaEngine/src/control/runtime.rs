@@ -179,6 +179,35 @@ fn neutral_wireless_change(previous: Frame, next: Frame, settings: &Settings) ->
     neutral(previous) && neutral(next)
 }
 
+// Carry only the intersection of the two physical reports and the last
+// accepted output. A new press or a replacement primary cannot enter here.
+fn surviving_primary(previous: Frame, next: Frame, output: Pad, excluded: u32, hz: i64) -> u16 {
+    if next.continuing_primary == 0
+        || previous.connected & 3 != 3
+        || (previous.connected ^ next.connected) != 2
+        || next.raw.device_epoch != previous.raw.device_epoch.wrapping_add(1).max(1)
+        || next.raw.at <= previous.raw.at
+        || next.raw.at - previous.raw.at > hz / 20
+        || next.loss != previous.loss
+    {
+        return 0;
+    }
+    next.continuing_primary
+        & next.raw.pad.buttons
+        & previous.navigation.buttons
+        & previous.raw.pad.buttons
+        & output.buttons
+        & !(excluded as u16)
+}
+
+fn gated_primary(held: &mut u16, frame: Frame, suppressed: bool) -> Pad {
+    if suppressed || frame.connected & 3 != 1 {
+        *held = 0;
+    }
+    *held &= frame.navigation.buttons & frame.raw.pad.buttons;
+    Pad { buttons: *held, ..Pad::default() }
+}
+
 struct Control {
     port: Arc<Port>,
     epoch: u64,
@@ -194,6 +223,7 @@ struct Control {
     scripts: Option<super::scripts::Bridge>,
     motion: Movement,
     manual: Manual,
+    held_primary: u16,
     capture: Option<Arc<super::practice::Slot>>,
     voice: Option<super::voice::Voice>,
     settings: Settings,
@@ -267,6 +297,7 @@ impl Control {
             scripts,
             motion: Movement::default(),
             manual: Manual::default(),
+            held_primary: 0,
             capture: None,
             voice: None,
             settings: cfg.manual,
@@ -318,6 +349,7 @@ impl Control {
         }
     }
     fn reset_physical(&mut self) {
+        self.held_primary = 0;
         self.guide_until = 0;
         self.trial.cancel();
         self.stop_voice();
@@ -337,7 +369,7 @@ impl Control {
             feedback.cancel();
         }
     }
-    fn cancel(&mut self, now: i64) {
+    fn clear_controls(&mut self) {
         self.reset_physical();
         self.arbiter.arm(false);
         self.motion.stop();
@@ -347,9 +379,59 @@ impl Control {
         self.composed = Pad::default();
         self.neutral = false;
         self.status.output = Pad::default();
+    }
+    fn cancel(&mut self, now: i64) {
+        self.clear_controls();
         if self.route_epoch != 0 {
             let _ = self.route.send(self.route_epoch, Pad::default(), now);
         }
+    }
+    fn device_changed(&mut self, next: Frame, now: i64) {
+        let held = if next.continuing_primary != 0
+            && self.neutral
+            && self.route_epoch != 0
+            && self.route.live()
+            && now - self.frame.raw.at <= self.hz / 20
+            && !self.in_menu
+            && self.navigation.is_none()
+            && !self.editor
+            && !self.trial.active()
+            && self.capture.is_none()
+            && self.voice.is_none()
+            && !self.motion.configured()
+            && !self.arbiter.armed()
+            && !self.virtual_hold
+            && !self.scripts.as_ref().is_some_and(|s| s.status.latest.control != 0)
+            && !self.port.destination.pending()
+            && !self.port.muted.load(Acquire)
+            && !self.port.suppressed.load(Acquire)
+        {
+            let scripted = self
+                .scripts
+                .as_ref()
+                .filter(|s| s.enabled)
+                .map_or(0, |s| s.bound);
+            surviving_primary(
+                self.frame,
+                next,
+                self.status.output,
+                self.settings.sticky | self.settings.reserved | scripted,
+                self.hz,
+            )
+        } else {
+            0
+        };
+        let expected = self.epoch.wrapping_add(1);
+        self.port.revoke();
+        self.epoch = self.port.epoch.load(Acquire);
+        if held == 0 || self.epoch != expected {
+            self.cancel(now);
+            return;
+        }
+        // Retire all automation and require a fresh neutral sample. The gated
+        // report below drops the companion without a false primary release.
+        self.clear_controls();
+        self.held_primary = held;
     }
     fn pilot_can_sleep(&self, now: i64) -> bool {
         self.motion.permits_sleep(
@@ -732,7 +814,7 @@ impl Control {
                 self.reset_physical();
                 self.virtual_hold = self.motion.virtual_hold();
             } else if self.frame.raw.at != 0 {
-                self.revoke(now);
+                self.device_changed(f, now);
             } else {
                 self.cancel(now);
             }
@@ -828,10 +910,11 @@ impl Control {
             self.virtual_hold = false;
             self.motion.stop();
             self.arbiter.reset();
-            self.composed = Pad::default();
-            self.submit(Pad::default(), now, false);
+            self.composed = gated_primary(&mut self.held_primary, f, suppressed);
+            self.submit(self.composed, now, false);
             return;
         }
+        self.held_primary = 0;
         if f.raw.connected == 0 || self.voice.as_ref().is_some_and(|v| !v.active()) {
             self.stop_voice();
         }
@@ -1265,6 +1348,73 @@ impl Drop for Control {
     fn drop(&mut self) {
         self.cancel(qpc_now());
         self.reader.shutdown();
+    }
+}
+
+#[cfg(test)]
+mod copilot_cases {
+    use super::*;
+    use crate::control::input::Sample;
+
+    #[test]
+    fn surviving_primary_is_a_shrinking_set_until_total_release() {
+        let primary = Pad { buttons: 0x1000, ..Default::default() };
+        let merged = Pad { buttons: 0x3000, rx: 21000, ..Default::default() };
+        let previous = Frame {
+            connected: 3,
+            navigation: primary,
+            raw: Sample {
+                at: 10,
+                device_epoch: 1,
+                pad: merged,
+                connected: 1,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        // A new primary B press coincides with the companion dropping B.
+        // Only the continuing A hold may pass through the release gate.
+        let current = Pad { buttons: 0x3000, ..Default::default() };
+        let next = Frame {
+            connected: 1,
+            continuing_primary: current.buttons,
+            navigation: current,
+            raw: Sample { at: 14, device_epoch: 2, pad: current, ..previous.raw },
+            ..Default::default()
+        };
+        let mut held = surviving_primary(previous, next, merged, 0, 1000);
+        let mut gate = Manual::default();
+        let cfg = Settings::default();
+        assert!(gate.sample(next.raw, &cfg, 1000, false).is_none());
+        assert_eq!(gated_primary(&mut held, next, false), primary);
+        let mut released = next;
+        released.navigation.buttons = 0x2000;
+        released.raw.pad = released.navigation;
+        released.raw.at = 18;
+        assert!(gate.sample(released.raw, &cfg, 1000, false).is_none());
+        assert!(gated_primary(&mut held, released, false).neutral());
+        assert!(gated_primary(&mut held, next, false).neutral());
+        let neutral = Sample { at: 22, pad: Pad::default(), ..next.raw };
+        assert_eq!(gate.sample(neutral, &cfg, 1000, false), Some(Pad::default()));
+        let fresh = Sample { at: 26, pad: primary, ..neutral };
+        assert_eq!(gate.sample(fresh, &cfg, 1000, false), Some(primary));
+
+        assert_eq!(surviving_primary(previous, next, Pad::default(), 0, 1000), 0);
+        assert_eq!(surviving_primary(previous, next, merged, 0x1000, 1000), 0);
+        for invalid in [
+            Frame { continuing_primary: 0, ..next },
+            Frame { connected: 5, ..next },
+            Frame { loss: 1, ..next },
+            Frame { raw: Sample { device_epoch: 3, ..next.raw }, ..next },
+            Frame { raw: Sample { at: 61, ..next.raw }, ..next },
+        ] {
+            assert_eq!(surviving_primary(previous, invalid, merged, 0, 1000), 0);
+        }
+        for (frame, suppressed) in [(next, true), (previous, false), (Frame::default(), false)] {
+            let mut hold = primary.buttons;
+            assert!(gated_primary(&mut hold, frame, suppressed).neutral());
+            assert_eq!(hold, 0);
+        }
     }
 }
 
