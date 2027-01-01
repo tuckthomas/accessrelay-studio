@@ -50,7 +50,7 @@ internal sealed partial class VisionSession : IDisposable
     // The frame loop reads this once per frame. A new mode applies without restarting capture.
     internal volatile VisionObjectPolicy ObjectPolicy = VisionObjectPolicy.None;
     private volatile VisionObjectHost? _objects;
-    internal VisionObjectTelemetry ObjectTelemetry => _runtime.UsesNativeEngine ? _nativeObjects : _objects?.Telemetry ?? VisionObjectTelemetry.Off;
+    internal VisionObjectTelemetry ObjectTelemetry => _runtime.UsesNativeEngine ? ReadNativeObjects() : _objects?.Telemetry ?? VisionObjectTelemetry.Off;
     internal string? PosePluginId { get; set; }
     internal volatile string? ActivePoseModel;
     internal volatile string? MovementPoseModel;

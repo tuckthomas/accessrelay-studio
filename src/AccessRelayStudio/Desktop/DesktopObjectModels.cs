@@ -31,6 +31,7 @@ internal sealed partial class DesktopVisionService
             {
                 state = live.State.ToString().ToLowerInvariant(), live.ModelId, live.Provider, live.Reason, live.Consumers, live.Admitted,
                 live.Completed, live.QueueDrops, live.StaleDrops, live.OutOfOrder, live.HistoryGaps, live.Reads, live.LateReads,
+                live.MetricsAvailable, live.ThumbnailDrops, live.InferenceDrops,
                 live.Inference, live.CaptureToUse, live.Copy
             },
             games = (_installedPlugins?.ObjectConsumers() ?? []).GroupBy(c => c.Addon.Key).Select(group =>

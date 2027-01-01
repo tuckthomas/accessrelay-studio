@@ -2,9 +2,11 @@ use super::{
     Result,
     image::{Image, Thumbnail, iou},
     ort::Runner,
+    workers::object_metrics::Counters,
 };
 use crate::{
     control::elapsed_ms,
+    d3d12::qpc_now,
     engine::invalid,
     live_v3::{Detection, Region, Text},
 };
@@ -15,6 +17,8 @@ use std::{collections::VecDeque, sync::Arc};
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct Contract {
     model_id: String,
+    #[serde(default)]
+    metrics_id: u64,
     classes: Vec<String>,
     width: usize,
     height: usize,
@@ -121,6 +125,7 @@ pub(super) struct Batch {
     size: [usize; 2],
 }
 pub(super) struct Sampler {
+    metrics: Arc<Counters>,
     region: Region,
     width: usize,
     height: usize,
@@ -139,8 +144,10 @@ impl Sampler {
         count: usize,
         spacing: f64,
         tolerance: f64,
+        metrics: Arc<Counters>,
     ) -> Self {
         Self {
+            metrics,
             region,
             width,
             height,
@@ -164,14 +171,18 @@ impl Sampler {
             self.revision = revision;
         }
         if self.history.back().is_some_and(|s| s.capture >= capture) {
+            self.metrics.out_of_order();
             return Ok(None);
         }
         let Some(slot) = self.pool.iter_mut().find(|v| Arc::strong_count(v) == 1) else {
+            self.metrics.thumbnail_drop();
             return Ok(None);
         };
         let current = Arc::get_mut(slot).ok_or_else(|| invalid("detector sample lease"))?;
+        let start = qpc_now();
         let size = src.fit(self.region, self.width, self.height);
         current.thumb.copy(src, self.region, size)?;
+        self.metrics.copied(start, qpc_now());
         current.capture = capture;
         let mut frames = Batch {
             items: Default::default(),
@@ -217,6 +228,9 @@ impl Sampler {
         }
         self.history.push_back(slot.clone());
         frames.items[self.count - 1] = Some(slot.clone());
+        if !complete {
+            self.metrics.history_gap();
+        }
         Ok(complete.then_some(frames))
     }
 }
@@ -353,7 +367,10 @@ impl Objects {
         *self = model;
         true
     }
-    pub fn sampler(&self) -> Sampler {
+    pub fn metrics_id(&self) -> u64 {
+        self.contract.metrics_id
+    }
+    pub fn sampler(&self, metrics: Arc<Counters>) -> Sampler {
         let c = &self.contract;
         Sampler::new(
             self.region,
@@ -362,6 +379,7 @@ impl Objects {
             c.frames,
             c.spacing_ms,
             c.tolerance_ms,
+            metrics,
         )
     }
     pub fn infer(&mut self, frames: &Batch, output: &mut Vec<Detection>) -> Result<()> {
@@ -734,7 +752,7 @@ mod checks {
 
     #[test]
     fn selection_keeps_eighth_predecessor_while_an_inference_is_slow() {
-        let mut sampler = Sampler::new(Region::FULL, 32, 32, 3, 40., 2.);
+        let mut sampler = Sampler::new(Region::FULL, 32, 32, 3, 40., 2., Arc::default());
         let pixels = [0; 32 * 32 * 4];
         let src = Image {
             pixels: &pixels,
@@ -763,7 +781,8 @@ mod checks {
     }
     #[test]
     fn midpoint_cannot_supply_two_distinct_frames() {
-        let mut sampler = Sampler::new(Region::FULL, 32, 32, 3, 40., 20.);
+        let metrics = Arc::new(Counters::default());
+        let mut sampler = Sampler::new(Region::FULL, 32, 32, 3, 40., 20., metrics.clone());
         let src = Image {
             pixels: &[0; 32 * 32 * 4],
             w: 32,
@@ -771,6 +790,10 @@ mod checks {
         };
         assert!(sampler.select(src, 1000, 1000, (1, 0)).unwrap().is_none());
         assert!(sampler.select(src, 1060, 1000, (1, 0)).unwrap().is_none());
+        // A duplicate is not a third history gap.
+        assert!(sampler.select(src, 1060, 1000, (1, 0)).unwrap().is_none());
+        let s = metrics.snapshot(1000);
+        assert_eq!((s.history_gaps, s.out_of_order), (2, 1));
     }
     #[test]
     fn scene_threshold_is_strict() {

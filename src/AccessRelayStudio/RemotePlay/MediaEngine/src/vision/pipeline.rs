@@ -3,7 +3,7 @@
 use super::{
     capture::{Capture, Target},
     frame::{Colors, Frame, Metadata},
-    model::{Analysis, Display, Models, Stop},
+    model::{Analysis, Display, Models, Stop, workers::object_metrics::ObjectMetrics},
     provider::{Observation, Provider},
 };
 use crate::{
@@ -19,7 +19,7 @@ use crate::{
 use std::{
     ffi::c_void,
     sync::{
-        Arc, Mutex,
+        Arc, Mutex, TryLockError,
         atomic::{AtomicBool, AtomicU64, Ordering::*},
     },
     thread::{self, JoinHandle},
@@ -529,6 +529,9 @@ fn process(shared: &State, opts: Source, mut providers: Providers) -> Result<(),
         };
         let m = frame.meta;
         if m.capture < floor || m.capture <= cursor.last {
+            if input.epoch == cursor.owner && m.capture <= cursor.last {
+                analysis.object_out_of_order(m);
+            }
             status.expired += 1;
             continue;
         }
@@ -962,7 +965,11 @@ pub unsafe extern "C" fn ar_engine_start_vision_v1(
     status_size: usize,
 ) -> i32 {
     ffi_guard(|| {
-        if options.is_null() || bytes != size_of::<Source>() || status_size != size_of::<Status>() {
+        if options.is_null()
+            || !options.is_aligned()
+            || bytes != size_of::<Source>()
+            || status_size != size_of::<Status>()
+        {
             return Err(invalid("capture ABI"));
         }
         let opts = unsafe { options.read() };
@@ -1021,7 +1028,7 @@ pub unsafe extern "C" fn ar_engine_vision_status_v1(
     bytes: usize,
 ) -> i32 {
     ffi_guard(|| {
-        if out.is_null() || bytes != size_of::<Status>() {
+        if out.is_null() || !out.is_aligned() || bytes != size_of::<Status>() {
             return Err(invalid("vision status layout"));
         }
         let e = engine(id)?;
@@ -1052,6 +1059,42 @@ pub unsafe extern "C" fn ar_engine_vision_status_v1(
     })
 }
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn ar_engine_object_metrics_v1(
+    id: u64,
+    out: *mut ObjectMetrics,
+    bytes: usize,
+) -> i32 {
+    ffi_guard(|| {
+        if out.is_null() || !out.is_aligned() || bytes != size_of::<ObjectMetrics>() {
+            return Err(invalid("object metrics layout"));
+        }
+        let counters = {
+            let e = engine(id)?;
+            let manager = e.vision.try_lock().map_err(|error| match error {
+                TryLockError::WouldBlock => (AR_ERR_NOT_READY, "Vision owner busy".into()),
+                TryLockError::Poisoned(_) => state("Vision owner unavailable"),
+            })?;
+            let s = &manager
+                .active
+                .as_ref()
+                .ok_or_else(|| state("No active capture"))?
+                .state;
+            if !s.capture.running() || s.failed.load(Acquire) {
+                return Err(state("Capture unavailable"));
+            }
+            s.display.selection.metrics()?
+        };
+        // No owner or route lock is held during percentile calculation.
+        // The caller can discard a concurrent replacement by its metrics ID.
+        let snapshot =
+            counters.map_or_else(ObjectMetrics::default, |m| m.snapshot(qpc_frequency()));
+        unsafe {
+            out.write(snapshot);
+        }
+        Ok(())
+    })
+}
+#[unsafe(no_mangle)]
 pub extern "C" fn ar_engine_stop_vision_v1(id: u64) -> i32 {
     ffi_guard(|| {
         let e = engine(id)?;
@@ -1068,6 +1111,37 @@ pub extern "C" fn ar_engine_stop_vision_v1(id: u64) -> i32 {
 #[cfg(test)]
 mod checks {
     use super::*;
+    #[test]
+    fn vision_layout_errors_are_rejected_before_owner_lookup() {
+        let mut buffer = [0u64; 128];
+        let aligned = buffer.as_mut_ptr().cast::<u8>();
+        let misaligned = aligned.wrapping_add(1);
+        unsafe {
+            assert_eq!(
+                ar_engine_object_metrics_v1(0, aligned.cast(), 168),
+                AR_ERR_INVALID_ARG
+            );
+            assert_eq!(
+                ar_engine_object_metrics_v1(0, misaligned.cast(), size_of::<ObjectMetrics>()),
+                AR_ERR_INVALID_ARG
+            );
+            assert_eq!(
+                ar_engine_vision_status_v1(0, misaligned.cast(), size_of::<Status>()),
+                AR_ERR_INVALID_ARG
+            );
+            assert_eq!(
+                ar_engine_start_vision_v1(
+                    0,
+                    0,
+                    misaligned.cast(),
+                    size_of::<Source>(),
+                    size_of::<Status>()
+                ),
+                AR_ERR_INVALID_ARG
+            );
+        }
+        assert_eq!(buffer, [0u64; 128]);
+    }
     #[test]
     fn policy_status_retains_capture_time_and_the_opaque_record() {
         let mut d = crate::motion_v1::Decision {

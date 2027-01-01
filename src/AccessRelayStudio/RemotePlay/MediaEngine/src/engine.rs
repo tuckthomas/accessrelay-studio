@@ -348,9 +348,11 @@ pub unsafe extern "C" fn ar_engine_read_v1(
 ) -> i32 {
     ffi_guard(|| {
         if snapshot.is_null()
+            || !snapshot.is_aligned()
             || count.is_null()
+            || !count.is_aligned()
             || capacity > 128
-            || capacity != 0 && events.is_null()
+            || capacity != 0 && (events.is_null() || !events.is_aligned())
         {
             return Err(invalid("snapshot destination"));
         }
@@ -422,4 +424,30 @@ pub extern "C" fn ar_engine_close_v1(id: u64) -> i32 {
         drop(e);
         Ok(())
     })
+}
+
+#[cfg(test)]
+mod read_layout_checks {
+    use super::*;
+
+    #[test]
+    fn snapshot_buffers_must_be_aligned_before_owner_lookup() {
+        let mut snapshot = Snapshot::default();
+        let mut event = Event::default();
+        let mut count = usize::MAX;
+        let s = &raw mut snapshot;
+        let e = &raw mut event;
+        let n = &raw mut count;
+        for (out, events, length) in [
+            (s.cast::<u8>().wrapping_add(1).cast(), e, n),
+            (s, e.cast::<u8>().wrapping_add(1).cast(), n),
+            (s, e, n.cast::<u8>().wrapping_add(1).cast()),
+        ] {
+            assert_eq!(
+                unsafe { ar_engine_read_v1(0, out, 0, events, 1, length) },
+                AR_ERR_INVALID_ARG
+            );
+        }
+        assert_eq!(count, usize::MAX);
+    }
 }

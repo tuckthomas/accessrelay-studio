@@ -164,7 +164,7 @@ internal sealed partial class RustEngineSession
         throw new InvalidOperationException("No pose candidates are installed.");
     }
 
-    private void StageObjects(ulong id, CancellationToken stop, VisionObjectPlan detector, byte[] choices, ulong lease)
+    private void StageObjects(ulong id, CancellationToken stop, VisionObjectPlan detector, byte[] choices, ulong lease, ulong metricsId)
     {
         var manifest = detector.Manifest;
         manifest.Validate();
@@ -176,7 +176,7 @@ internal sealed partial class RustEngineSession
             manifest.ModelId, manifest.Classes, input.Width, input.Height, input.Frames, input.SpacingMs, input.ToleranceMs,
             input.Scale, mean = input.Mean ?? [0d, 0, 0], deviation = input.Deviation ?? [1d, 1, 1], input.Color, input.Padding,
             region = Region(input.Region ?? new(0, 0, 1, 1)), output.Layout, output.ScoreThreshold, output.IouThreshold,
-            output.MaximumObjects, output.Suppress, manifest.IntervalMs, manifest.MaximumSkewMs, manifest.MaximumAgeMs, modes
+            output.MaximumObjects, output.Suppress, manifest.IntervalMs, manifest.MaximumSkewMs, manifest.MaximumAgeMs, modes, metricsId
         };
         void Load(VisionObjectWeights weights, bool half, VisionExecutionProvider provider, VisionObjectWeights? backup = null)
         {

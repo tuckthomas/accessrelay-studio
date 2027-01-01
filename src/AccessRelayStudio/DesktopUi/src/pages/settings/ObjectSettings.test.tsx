@@ -81,3 +81,23 @@ test('shows measured live timings only during capture', async () => {
   expect(await screen.findByText('5.2 ms median · 7.7 ms P95 · 9.1 ms P99')).toBeTruthy();
   expect(screen.getByText('4 of 120')).toBeTruthy();
 });
+
+test('keeps absent native counters separate from measured zero and separates queues', async () => {
+  harness(state => {
+    state.capturing = true;
+    state.live = { ...state.live, state: 'loading', modelId: 'ball', consumers: 1, metricsAvailable: false };
+  });
+  expect(await screen.findByText('Detector measurements unavailable.')).toBeTruthy();
+  expect(screen.queryByText('0 of 0')).toBeNull();
+  expect(screen.queryByText('ball on undefined')).toBeNull();
+  cleanup();
+  harness(state => {
+    state.capturing = true;
+    state.live = { ...state.live, state: 'current', consumers: 1, metricsAvailable: true, thumbnailDrops: 13,
+      inferenceDrops: 7, reads: 40, lateReads: 0, admitted: 52, completed: 45 };
+  });
+  expect(await screen.findByText('Thumbnail queue drops')).toBeTruthy();
+  expect(screen.getByText('Inference queue drops')).toBeTruthy();
+  expect(screen.getByText('45 of 52')).toBeTruthy();
+  expect(screen.getByText('0 of 40')).toBeTruthy();
+});

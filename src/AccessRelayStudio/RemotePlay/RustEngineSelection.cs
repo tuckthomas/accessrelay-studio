@@ -22,6 +22,7 @@ internal sealed partial class RustEngineSession
             return lastEnabled == enabled && ReferenceEquals(lastObjects, objects);
         }
     }
+    private static long _detectorIds;
     private volatile ModelSelection? _modelSelection;
     private Task? _analysisRefresh;
     internal ModelSelection? CurrentModels => _modelSelection;
@@ -85,6 +86,7 @@ internal sealed partial class RustEngineSession
         byte[] modes = new byte[consumers.Length];
         var policy = selection.Objects;
         VisionObjectPlan? detector = null;
+        ulong metricsId = selection.Telemetry.MetricsId;
         int requested = 0;
         string? reason = null;
         bool conflict = false;
@@ -118,7 +120,8 @@ internal sealed partial class RustEngineSession
         if (detector != null && !detector.Equals(selection.Detector))
         {
             if (selection.Detector != null) Configure(new byte[modes.Length]);
-            try { StageObjects(id, stop, detector, modes, live ? selection.Lease : 0); }
+            metricsId = checked((ulong)Interlocked.Increment(ref _detectorIds));
+            try { StageObjects(id, stop, detector, modes, live ? selection.Lease : 0, metricsId); }
             catch (Exception error) when (error is not OperationCanceledException)
             {
                 Trace.TraceWarning("Object model unavailable ({0}).", error.GetType().Name);
@@ -130,9 +133,9 @@ internal sealed partial class RustEngineSession
         Configure(modes);
         var telemetry = requested == 0 ? VisionObjectTelemetry.Off :
             detector != null ? new VisionObjectTelemetry(detector.Manifest.ModelId, VisionObjectState.Loading, null, null,
-                modes.Count(value => value != 0)) :
+                modes.Count(value => value != 0)) { MetricsId = metricsId, MetricsAvailable = false } :
             new VisionObjectTelemetry(null, reason == null ? VisionObjectState.Missing : VisionObjectState.Failed,
-                null, reason ?? "Install an object model for the selected add-on.", requested);
+                null, reason ?? "Install an object model for the selected add-on.", requested) { MetricsAvailable = false };
         return selection with { Detector = detector, Telemetry = telemetry };
     }
 }

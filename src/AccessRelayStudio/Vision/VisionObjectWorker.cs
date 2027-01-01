@@ -7,6 +7,10 @@ namespace AccessRelayStudio.Vision;
 internal sealed record VisionObjectTelemetry(string? ModelId, VisionObjectState State, string? Provider, string? Reason, int Consumers)
 {
     internal static readonly VisionObjectTelemetry Off = new(null, VisionObjectState.Off, null, null, 0);
+    internal ulong MetricsId { get; init; }
+    public bool MetricsAvailable { get; init; } = true;
+    public long? ThumbnailDrops { get; init; }
+    public long? InferenceDrops { get; init; }
     public long Admitted { get; init; }
     public long Completed { get; init; }
     // A newer frame replaced one that was still waiting.

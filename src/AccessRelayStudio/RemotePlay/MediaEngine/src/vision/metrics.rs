@@ -36,7 +36,7 @@ pub(crate) struct Sample {
     pub shown_decode: i64,
     pub shown: i64,
 }
-// ABI 8, matched by RustMediaEngineNative.FrameSample.
+// Matched by RustMediaEngineNative.FrameSample.
 const _: () = assert!(size_of::<Sample>() == 136);
 const LIMIT: usize = 2048;
 pub(super) struct Metrics {

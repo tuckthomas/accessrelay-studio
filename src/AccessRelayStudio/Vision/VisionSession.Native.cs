@@ -62,6 +62,20 @@ internal sealed partial class VisionSession
         }
     }
 
+    // Sample the bounded timing windows only when the detector panel requests them.
+    // Never sort timings on a frame, preview or controller thread.
+    private VisionObjectTelemetry ReadNativeObjects()
+    {
+        RustEngineSession? owner;
+        VisionObjectTelemetry info;
+        lock (_gate) { owner = _captureOwner; info = _nativeObjects; }
+        if (owner == null || info.MetricsId == 0 || owner != _runtime.NativeEngine) return info;
+        var measured = owner.ReadObjectMetrics(info);
+        lock (_gate)
+            return owner == _captureOwner && owner == _runtime.NativeEngine && _nativeObjects.MetricsId == info.MetricsId
+                ? measured : _nativeObjects;
+    }
+
     private void ClearNativeViewLocked()
     {
         _preview?.Dispose(); _preview = null;
@@ -239,7 +253,7 @@ internal sealed partial class VisionSession
             _nativeObjects = display.ObjectState == VisionObjectState.Off || models?.Detector == null ? info :
                 new(display.Objects?.ModelId ?? info.ModelId, display.ObjectState, (state.Modes & 2048) != 0 ? "CUDA" : "CPU",
                     display.ObjectState == VisionObjectState.Failed ? "Native object detection failed." : null, info.Consumers)
-                { Completed = (long)state.ObjectCount, HistoryGaps = (long)state.HistoryGaps };
+                { MetricsId = info.MetricsId, MetricsAvailable = false };
         }
         bool loaded = analysisError == null && (state.Modes & 5) != 0;
         bool ready = loaded && !stale && !_trainingInhibited && state.Capture > 0 &&

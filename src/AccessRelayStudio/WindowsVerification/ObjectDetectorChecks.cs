@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text.Json;
 using AccessRelayStudio.Core;
+using AccessRelayStudio.RemotePlay;
 using AccessRelayStudio.Vision;
 
 /// <summary>Checks the detector with a hand-calculated model and with one that the test can stall or break.</summary>
@@ -29,6 +30,7 @@ internal static class ObjectDetectorChecks
             ("a stalled model keeps one newer frame", Stall),
             ("multiple-frame history", Temporal),
             ("live mode change and rollback", ModeSwitch),
+            ("native detector metrics and replacement", NativeMetrics),
             ("failure and provider recovery", Failure),
             ("shutdown during inference", Shutdown)
         ];
@@ -52,6 +54,40 @@ internal static class ObjectDetectorChecks
         }
         var timing = VisionObjectBenchmark.Measure(library, manifest, VisionExecutionProvider.Cuda, [Picture(1280, 720)], 40, default);
         Console.WriteLine($"PASS half precision on CUDA. Fixture p50 {timing.MedianMs:0.00} ms, p95 {timing.P95Ms:0.00} ms. This is not a real detector.");
+    }
+
+    private static void NativeMetrics()
+    {
+        var info = new VisionObjectTelemetry("ball", VisionObjectState.Current, "CPU", null, 2)
+        { MetricsId = 7, MetricsAvailable = false };
+        var counters = new RustMediaEngineNative.ObjectMetrics
+        {
+            MetricsId = 7, Admitted = 35, Completed = 27, ThumbnailDrops = 3, InferenceDrops = 4,
+            StaleDrops = 1, OutOfOrder = 2, HistoryGaps = 5, Reads = 19, LateReads = 6,
+            Inference = new() { Count = 27, P50Ms = 2, P95Ms = 5, P99Ms = 8 }
+        };
+        Check(System.Runtime.InteropServices.Marshal.SizeOf<RustMediaEngineNative.ObjectMetrics>() == 176,
+            "Unexpected detector counter layout.");
+        var current = counters.Apply(info);
+        Check(current is { MetricsAvailable: true, Admitted: 35, Completed: 27, QueueDrops: 7,
+            ThumbnailDrops: 3, InferenceDrops: 4, StaleDrops: 1, OutOfOrder: 2, HistoryGaps: 5, Reads: 19, LateReads: 6,
+            Inference: { Count: 27, P50Ms: 2, P95Ms: 5, P99Ms: 8 }, CaptureToUse: null, Copy: null },
+            "Detector counters lost provenance or represented absent timings as zero.");
+        Check(!counters.Apply(info with { MetricsId = 8 }).MetricsAvailable, "A replacement inherited old counters.");
+        counters.LateReads = 20;
+        Check(!counters.Apply(info).MetricsAvailable, "Inconsistent counters were published.");
+        counters.LateReads = 6;
+        foreach (var bad in new RustMediaEngineNative.ObjectTiming[]
+        {
+            new() { Count = 513 }, new() { Count = 1, Reserved = 1 }, new() { Count = 1, P50Ms = -1 },
+            new() { Count = 2, P95Ms = 2, P99Ms = 1 }, new() { Count = 1, P99Ms = double.PositiveInfinity }
+        })
+        {
+            counters.Copy = bad;
+            try { _ = counters.Apply(info); }
+            catch (InvalidDataException) { continue; }
+            throw new InvalidOperationException("Invalid detector timings reached the settings view.");
+        }
     }
 
     private static void Letterbox()

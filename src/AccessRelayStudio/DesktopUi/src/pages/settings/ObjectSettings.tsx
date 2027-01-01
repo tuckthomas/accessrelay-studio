@@ -14,6 +14,7 @@ type Game = { key: string; name: string; selected: string; model?: Model; addons
 type Live = {
   state: string; modelId?: string; provider?: string; reason?: string; consumers: number; admitted: number; completed: number;
   queueDrops: number; staleDrops: number; outOfOrder: number; reads: number; lateReads: number;
+  metricsAvailable?: boolean; thumbnailDrops?: number | null; inferenceDrops?: number | null; historyGaps?: number;
   inference?: Times; captureToUse?: Times; copy?: Times;
 };
 type ObjectState = { provider: string; capturing: boolean; busy: boolean; progress: string; selected: Mode; live: Live; games: Game[] };
@@ -110,16 +111,24 @@ export function ObjectSettings({ command }: Pick<PageProps, 'command'>) {
     </Card>)}
     {data.capturing && data.live.consumers > 0 && <Disclosure title="Live detector" meta={states[data.live.state] ?? data.live.state}>
       <KeyValueList items={[
-        { label: 'Model', value: data.live.modelId ? data.live.modelId + ' on ' + data.live.provider : '—' },
+        { label: 'Model', value: data.live.modelId ? [data.live.modelId, data.live.provider].filter(Boolean).join(' on ') : '—' },
         ...(data.live.reason ? [{ label: 'Reason', value: data.live.reason }] : []),
-        { label: 'Add-ons served', value: data.live.consumers },
+        { label: 'Add-ons served', value: data.live.consumers }
+      ]} />
+      {data.live.metricsAvailable === false ? <StatusText>Detector measurements unavailable.</StatusText> : <KeyValueList items={[
         { label: 'Inference', value: times(data.live.inference) },
         { label: 'Capture to use', value: times(data.live.captureToUse) },
-        { label: 'Capture thread copy', value: times(data.live.copy) },
+        { label: 'Thumbnail preparation', value: times(data.live.copy) },
         { label: 'Frames completed', value: data.live.completed + ' of ' + data.live.admitted },
-        { label: 'Replaced by a newer frame', value: data.live.queueDrops },
+        ...(data.live.thumbnailDrops != null && data.live.inferenceDrops != null ? [
+          { label: 'Thumbnail queue drops', value: data.live.thumbnailDrops },
+          { label: 'Inference queue drops', value: data.live.inferenceDrops }
+        ] : [{ label: 'Replaced by a newer frame', value: data.live.queueDrops }]),
+        { label: 'Stale frames', value: data.live.staleDrops },
+        { label: 'Out-of-order frames', value: data.live.outOfOrder },
+        { label: 'Missing frame history', value: data.live.historyGaps ?? '—' },
         { label: 'Late results', value: data.live.lateReads + ' of ' + data.live.reads }
-      ]} />
+      ]} />}
     </Disclosure>}
     <ConfirmDialog open={!!removing} title="Remove this detector?" confirmLabel="Remove detector" onClose={() => setRemoving(null)}
       description={'Add-ons for ' + (removing?.name ?? 'this game') + ' return to their own detection. You can import the detector again from its folder.'}

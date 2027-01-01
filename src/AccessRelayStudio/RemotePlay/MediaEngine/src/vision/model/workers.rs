@@ -28,6 +28,9 @@ use std::{
 #[path = "selection.rs"]
 mod selection;
 use selection::Selection;
+#[path = "object_metrics.rs"]
+pub(crate) mod object_metrics;
+use object_metrics::{Counters, Queued};
 #[path = "feedback.rs"]
 mod feedback;
 #[path = "hands.rs"]
@@ -279,7 +282,7 @@ impl Display {
     ) -> Option<Arc<Detections>> {
         let now = qpc_now();
         let at = r.capture;
-        self.object_snapshot((role != usize::MAX).then_some(role), r, |v, policy| {
+        self.object_snapshot((role != usize::MAX).then_some(role), r, now, |v, policy| {
             v.tag.matches(tag)
                 && v.capture <= at
                 && elapsed_ms(now, v.capture, hz) <= policy.age
@@ -376,7 +379,10 @@ impl Inference {
             && d.selection.accepts(&self.detector, self.changed)
     }
 }
-fn object_workers(cap: Arc<Capture>, display: Arc<Display>) -> Result<(Worker, Worker<Inference>)> {
+fn object_workers(
+    cap: Arc<Capture>,
+    display: Arc<Display>,
+) -> Result<(Worker<Queued<Job>>, Worker<Queued<Inference>>)> {
     let mut slots = std::array::from_fn::<_, 11, _>(|_| {
         Arc::new(Detections {
             items: Vec::with_capacity(64),
@@ -384,14 +390,16 @@ fn object_workers(cap: Arc<Capture>, display: Arc<Display>) -> Result<(Worker, W
         })
     });
     let hz = qpc_frequency();
-    let inference = Worker::<Inference>::spawn(
+    let inference = Worker::<Queued<Inference>>::spawn(
         "ar-object",
         cap.clone(),
         display.clone(),
         2,
-        Inference::current,
-        move |job, cap, d| {
+        |q, c, d| q.claim(q.value.current(c, d)),
+        move |queued, cap, d| {
+            let job = &queued.value;
             let Some(slot) = slots.iter_mut().find(|x| Arc::strong_count(x) == 1) else {
+                queued.metrics.inference_drop();
                 d.reject();
                 return Ok(());
             };
@@ -416,12 +424,14 @@ fn object_workers(cap: Arc<Capture>, display: Arc<Display>) -> Result<(Worker, W
             dest.capture = job.tag.meta.capture;
             dest.sequence = job.tag.meta.sequence;
             dest.completed = qpc_now();
+            queued.metrics.completed(start, dest.completed);
             d.object_count.fetch_add(1, Relaxed);
             d.object_us.fetch_add(
                 (elapsed_ms(dest.completed, start, hz) * 1000.) as u64,
                 Relaxed,
             );
             if !job.current(cap, d) {
+                queued.metrics.stale();
                 d.reject();
                 return Ok(());
             }
@@ -434,16 +444,20 @@ fn object_workers(cap: Arc<Capture>, display: Arc<Display>) -> Result<(Worker, W
         },
     )?;
     let queue = inference.queue.clone();
-    let admission = Worker::start(
+    let admission = Worker::<Queued<Job>>::spawn(
         "ar-object-thumbnails",
         cap,
         display,
         2,
-        move |job, cap, d| {
+        |q, c, d| q.claim(q.value.current(c, d)),
+        move |queued, cap, d| {
+            let job = &queued.value;
             let Some((owner, policy, changed)) = d.selection.work(job.tag.meta.capture) else {
+                queued.metrics.stale();
                 return Ok(());
             };
-            if owner.failed.load(Acquire) {
+            if owner.failed.load(Acquire) || !Arc::ptr_eq(&owner.metrics, &queued.metrics) {
+                queued.metrics.stale();
                 return Ok(());
             }
             let result = owner.sampler.lock().map_err(|_| FAULT)?.select(
@@ -454,19 +468,25 @@ fn object_workers(cap: Arc<Capture>, display: Arc<Display>) -> Result<(Worker, W
             );
             match result {
                 Ok(Some(frames)) if job.current(cap, d) => {
-                    queue.offer(Inference {
-                        tag: job.tag,
-                        until: job.until,
-                        frames,
-                        detector: owner,
-                        model: policy.id,
-                        changed,
-                    });
+                    queue.offer(Queued::inference(
+                        Inference {
+                            tag: job.tag,
+                            until: job.until,
+                            frames,
+                            detector: owner,
+                            model: policy.id,
+                            changed,
+                        },
+                        queued.metrics.clone(),
+                    ));
                 }
                 Ok(None) => {
                     d.gaps.fetch_add(1, Relaxed);
                 }
-                Ok(_) => d.reject(),
+                Ok(_) => {
+                    queued.metrics.stale();
+                    d.reject();
+                }
                 Err(_) => owner.failed.store(true, Release),
             }
             Ok(())
@@ -702,8 +722,8 @@ pub(crate) struct Analysis {
     pub court: Vec<Point>,
     display: Arc<Display>,
     poses: Option<Worker>,
-    objects: Option<Worker>,
-    inference: Option<Worker<Inference>>,
+    objects: Option<Worker<Queued<Job>>>,
+    inference: Option<Worker<Queued<Inference>>>,
     grading: Option<Worker>,
     policies: Option<motion::Lane>,
     probe: Arc<feedback::Probe>,
@@ -718,6 +738,7 @@ pub(crate) struct Analysis {
     last_whole: i64,
     last_overlay: i64,
     last_object: i64,
+    last_object_seen: Option<(Arc<Counters>, Metadata)>,
     last_focus: Option<(Focus, i64)>,
     overlay: bool,
     has_scene: bool,
@@ -817,6 +838,7 @@ impl Analysis {
             last_whole: 0,
             last_overlay: 0,
             last_object: 0,
+            last_object_seen: None,
             last_focus: None,
             overlay,
             has_scene,
@@ -825,14 +847,14 @@ impl Analysis {
     pub fn reset(&mut self) {
         self.display.revision.fetch_add(1, AcqRel);
         self.display.priority.store(0, Release);
-        for worker in [&self.poses, &self.objects, &self.grading]
-            .into_iter()
-            .flatten()
-        {
+        for worker in [&self.poses, &self.grading].into_iter().flatten() {
             worker.queue.take();
         }
-        if let Some(inference) = &self.inference {
-            inference.queue.take();
+        if let Some(queued) = self.objects.as_ref().and_then(|w| w.queue.take()) {
+            queued.claim(false);
+        }
+        if let Some(queued) = self.inference.as_ref().and_then(|w| w.queue.take()) {
+            queued.claim(false);
         }
         self.probe.reset();
         self.display.urgent.store(0, Release);
@@ -847,6 +869,7 @@ impl Analysis {
         self.last_whole = 0;
         self.last_overlay = 0;
         self.last_object = 0;
+        self.last_object_seen = None;
         self.last_focus = None;
         self.lines.clear();
         if let Ok(mut l) = self.display.prediction.lock() {
@@ -909,6 +932,18 @@ impl Analysis {
             top: (b.top + b.height - 0.56).clamp(0., 0.36),
             width: 0.40,
             height: 0.64,
+        }
+    }
+    pub fn object_out_of_order(&self, m: Metadata) {
+        // The pipeline rejects duplicate captures before detection can see
+        // them. Only count a regression within this detector's source.
+        if let Some((metrics, prior)) = &self.last_object_seen
+            && m.epoch == prior.epoch
+            && m.width == prior.width
+            && m.height == prior.height
+            && m.capture <= prior.capture
+        {
+            metrics.out_of_order();
         }
     }
     pub fn schedule(&mut self, cap: &Capture, frame: &Arc<Frame>, input: &Evidence, r: &Reply) {
@@ -1014,6 +1049,7 @@ impl Analysis {
         // GPU observers above can read their own regions. Never give the CPU
         // pose and detector paths a texture-only frame from the prior state.
         if frame.pixels.is_empty() {
+            self.last_object_seen = None;
             return;
         }
         if (enabled || movement)
@@ -1128,26 +1164,32 @@ impl Analysis {
             }
         }
         if let Some(object) = &self.objects
-            && let Some(policy) = detector
+            && let Some((policy, metrics)) = detector
         {
             let gap = if aligned { 8. } else { policy.interval };
             if (self.last_object == 0 || elapsed_ms(at, self.last_object, self.hz) >= gap)
-                && object.queue.offer(Job {
-                    tag,
-                    frame: frame.clone(),
-                    owner: input.movement,
-                    poses: None,
-                    subject: (0, 0),
-                    context,
-                    focus: Focus::default(),
-                    until: at + ms_ticks(policy.age, self.hz),
-                    movement,
-                    shot: false,
-                    diagnostic: Default::default(),
-                })
+                && object.queue.offer(Queued::thumbnail(
+                    Job {
+                        tag,
+                        frame: frame.clone(),
+                        owner: input.movement,
+                        poses: None,
+                        subject: (0, 0),
+                        context,
+                        focus: Focus::default(),
+                        until: at + ms_ticks(policy.age, self.hz),
+                        movement,
+                        shot: false,
+                        diagnostic: Default::default(),
+                    },
+                    metrics.clone(),
+                ))
             {
                 self.last_object = at;
             }
+            self.last_object_seen = Some((metrics, m));
+        } else {
+            self.last_object_seen = None;
         }
     }
     pub(crate) fn acquisition_snapshot(&self) -> (&[Person], &[Line]) {
@@ -1163,7 +1205,11 @@ impl Analysis {
                 .as_ref()
                 .map_or(0, |w| w.queue.lost.load(Relaxed))
             + self.policies.as_ref().map_or(0, |p| p.lost())
-            + [&self.poses, &self.objects, &self.grading]
+            + self
+                .objects
+                .as_ref()
+                .map_or(0, |w| w.queue.lost.load(Relaxed))
+            + [&self.poses, &self.grading]
                 .into_iter()
                 .flatten()
                 .map(|w| w.queue.lost.load(Relaxed))
