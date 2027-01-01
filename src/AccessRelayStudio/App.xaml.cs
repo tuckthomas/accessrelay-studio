@@ -31,9 +31,10 @@ public partial class App : Microsoft.UI.Xaml.Application
             Exit();
             return;
         }
-        if (BuildInfo.Experimental && !Desktop.DesktopEnvironment.IsVerification)
+        if (BuildInfo.Experimental)
         {
-            // Both builds use the same physical devices. Never take them from a running session.
+            // An isolated data root still opens native readers. Check for a running
+            // Studio before probing the engine or preparing any physical devices.
             var peers = System.Diagnostics.Process.GetProcessesByName("AccessRelayStudio");
             try
             {
@@ -46,9 +47,7 @@ public partial class App : Microsoft.UI.Xaml.Application
                 }
             }
             finally { foreach (var peer in peers) peer.Dispose(); }
-        }
-        if (BuildInfo.Experimental)
-        {
+
             // DesktopWindow field initializers can restore narration before
             // the controller and media sessions have started.
             try { _ = RemotePlay.RustMediaEngineNative.CheckAbi(); }

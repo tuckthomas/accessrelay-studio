@@ -2,7 +2,7 @@
 
 Stable is the current enrolled Studio installation. Its normal publisher remains `scripts/Publish-Beta.ps1 -Local` in the enrolled checkout. The existing desktop and taskbar shortcuts continue to point there.
 
-Experimental belongs to the separate Rust migration worktree. All paths below are relative to that Studio checkout on M. Do not enroll Experimental, redirect either shortcut or copy one installation over the other. Close one build before opening the other because Windows devices and drivers are shared.
+Experimental belongs to the separate Rust migration worktree. All paths below are relative to that Studio checkout on M. Do not enroll Experimental, redirect either shortcut or copy one installation over the other. Close one build before opening the other because Windows devices and drivers are shared. Experimental checks for a running Studio before initialization, including when launched with isolated verification data. That option still uses physical device readers. The enrolled Stable executable is unchanged, so close Experimental before starting Stable.
 
 ## Before publishing
 
