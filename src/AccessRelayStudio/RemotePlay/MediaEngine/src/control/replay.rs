@@ -31,6 +31,7 @@ pub struct ReplayOutput {
     pub cancelled: u64,
 }
 
+#[cfg(test)]
 fn replay(
     cfg: Config,
     events: &[ReplayInput],
@@ -281,6 +282,45 @@ mod ownership {
                 assert_eq!((row.token, row.deadline, row.cancelled), (0, 0, 1));
             }
             assert_eq!((rows[5].changed, rows[5].missed), (0, 0));
+        }
+    }
+
+    #[test]
+    fn physical_release_cannot_restart_a_cancelled_stick_transition() {
+        let cfg = Config {
+            frequency: 1000,
+            kind: 1,
+            curve: 1,
+            duration_ms: 40.,
+            ..Default::default()
+        };
+        // Test a pending down ramp and the first report of the stroke itself.
+        for wake in [24, 41] {
+            let mut events = sequence();
+            events[2].sample.at = 19; // Edge precedes the first output poll.
+            events[3].prediction.release_ms = 40.;
+            events[4].now = wake;
+            events[5] = ReplayInput {
+                now: wake + 1,
+                sample: Sample {
+                    at: wake + 1,
+                    connected: 1,
+                    ..Default::default()
+                },
+                flags: 1,
+                ..Default::default()
+            };
+            let mut rows = [ReplayOutput::default(); 6];
+            replay(cfg, &events, &mut rows).unwrap();
+            assert_eq!((rows[2].pad.ry, rows[2].deadline), (0, 22));
+            assert_eq!((rows[3].accepted, rows[3].anchor), (1, 61));
+            assert!(rows[4].pad.ry < 0);
+            let released = rows[5];
+            assert!(released.pad.neutral());
+            assert_eq!(
+                (released.token, released.deadline, released.cancelled),
+                (0, 0, 1)
+            );
         }
     }
 

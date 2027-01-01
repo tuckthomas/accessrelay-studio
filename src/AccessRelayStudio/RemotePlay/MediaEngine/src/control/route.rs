@@ -162,6 +162,21 @@ impl Drop for Usb {
     }
 }
 
+fn read_ready(output: &mut impl Read) -> bool {
+    let mut greeting = [0u8; 6];
+    if output.read_exact(&mut greeting).is_err() {
+        return false;
+    }
+    match &greeting {
+        b"READY\n" => true,
+        b"READY\r" => {
+            let mut lf = [0u8; 1];
+            output.read_exact(&mut lf).is_ok() && lf[0] == b'\n'
+        }
+        _ => false,
+    }
+}
+
 fn transfer(
     mut output: ChildStdout,
     mut stdin: ChildStdin,
@@ -170,14 +185,8 @@ fn transfer(
     notify: &Handle,
     epoch: u64,
 ) {
-    let mut buf = [0u8; 7];
-    if output.read_exact(&mut buf[..6]).is_err() || &buf[..5] != b"READY" {
+    if !read_ready(&mut output) {
         return;
-    }
-    match buf[5] {
-        b'\n' => {}
-        b'\r' if output.read_exact(&mut buf[6..]).is_ok() && buf[6] == b'\n' => {}
-        _ => return,
     }
     if state.stopping.load(Acquire) || stdin.write_all(&[0; 12]).is_err() {
         return;
@@ -429,4 +438,26 @@ pub extern "C" fn ar_engine_route_v1(id: u64, generation: u64, mode: u32) -> i32
         drop(previous);
         Ok(())
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::read_ready;
+
+    #[test]
+    fn usb_greeting_consumes_exactly_one_complete_ready_line() {
+        for mut data in [&b"READY\nrest"[..], &b"READY\r\nrest"[..]] {
+            assert!(read_ready(&mut data));
+            assert_eq!(data, b"rest");
+        }
+        for mut data in [
+            &b"READY"[..],
+            &b"READX\n"[..],
+            &b"READY\r"[..],
+            &b"READY\rX"[..],
+            &b"READY "[..],
+        ] {
+            assert!(!read_ready(&mut data));
+        }
+    }
 }

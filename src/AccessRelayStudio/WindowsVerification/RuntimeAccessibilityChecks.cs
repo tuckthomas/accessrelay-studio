@@ -356,11 +356,21 @@ internal static class RuntimeAccessibilityChecks
         input.SetState(default(ControllerState) with { Buttons = (ushort)ControlId.X });
         Wait(() => runtime.VisionStatus.ShotToken != 0, "Synthetic feedback shot did not begin.");
         var shot = runtime.VisionStatus;
+        int polls = input.Polls;
         long now = Stopwatch.GetTimestamp();
         if (!runtime.SubmitVisionPrediction(new(shot.SessionGeneration, shot.ShotToken, 1, now, now, 200, 1, 0, true)))
             throw new InvalidOperationException("Synthetic feedback prediction was rejected.");
         Wait(() => output.Cues.Contains(FeedbackCueKind.PlayerLocked), "Accepted player lock did not emit feedback.");
-        Wait(() => runtime.VisionStatus.AutomatedReleases == 1, "Synthetic feedback deadline did not execute.");
+        Wait(() => runtime.VisionStatus.AutomatedReleases == 1, "Synthetic feedback deadline did not execute.", () =>
+        {
+            var receipt = runtime.LastVisionAttempt;
+            var latest = runtime.Latest;
+            string outcome = receipt is null ? "No attempt receipt." :
+                $"{receipt.Outcome} at {Stopwatch.GetElapsedTime(now, receipt.CompletedTimestamp).TotalMilliseconds:F1} ms " +
+                $"for a 200 ms forecast. {receipt.CancellationReason}";
+            return $"{outcome} {runtime.VisionStatus} Polls since forecast {input.Polls - polls}, " +
+                $"recent poll p99 {latest?.P99PollMs:F1} ms, output active {latest?.OutputActive}.";
+        });
         Wait(() => output.Cues.Contains(FeedbackCueKind.Released), "Completed release did not emit feedback.");
         if (output.Cues.Count(kind => kind == FeedbackCueKind.Released) != 1)
             throw new InvalidOperationException("Polling and deadline workers duplicated a release cue.");
@@ -377,9 +387,14 @@ internal static class RuntimeAccessibilityChecks
         public void Dispose() { }
     }
 
-    private static void Wait(Func<bool> condition, string message)
+    private static void Wait(Func<bool> condition, string message, Func<string>? details = null)
     {
         var clock = Stopwatch.StartNew();
-        while (!condition()) { if (clock.ElapsedMilliseconds > 5000) throw new InvalidOperationException(message); Thread.Sleep(5); }
+        while (!condition())
+        {
+            if (clock.ElapsedMilliseconds > 5000)
+                throw new InvalidOperationException(details is null ? message : $"{message} {details()}");
+            Thread.Sleep(5);
+        }
     }
 }

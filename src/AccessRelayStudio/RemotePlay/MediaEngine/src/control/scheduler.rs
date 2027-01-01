@@ -144,7 +144,7 @@ impl Config {
     }
 }
 
-fn curve(kind: u32, t: f64) -> f64 {
+pub(super) fn curve(kind: u32, t: f64) -> f64 {
     let t = t.clamp(0.0, 1.0);
     if t == 0.0 || t == 1.0 {
         return t;
@@ -171,7 +171,7 @@ fn curve(kind: u32, t: f64) -> f64 {
         _ => t,
     }
 }
-fn inverse(kind: u32, target: f64) -> f64 {
+pub(super) fn inverse(kind: u32, target: f64) -> f64 {
     if kind == 0 || target == 0.0 || target == 1.0 {
         return target;
     }
@@ -308,6 +308,7 @@ pub struct Arbiter {
     next_id: u64,
     attempt: Option<Attempt>,
     stick: Option<i16>,
+    down_started: i64,
     transition: Option<i64>,
     returning: Option<(i64, i16, i16)>,
     stick_x: i16,
@@ -347,6 +348,7 @@ impl Arbiter {
             next_id: 0,
             attempt: None,
             stick: None,
+            down_started: 0,
             transition: None,
             returning: None,
             stick_x: 0,
@@ -531,6 +533,7 @@ impl Arbiter {
         self.stick = None;
         self.stick_x = 0;
         self.pressed = None;
+        self.down_started = 0;
         self.transition = None;
         self.returning = None;
         self.holding_cancelled = false;
@@ -632,18 +635,17 @@ impl Arbiter {
         }
         self.held = held;
         if !held && !(self.cfg.tap != 0 && (rising || self.attempt.is_some())) {
-            let from = self.stick;
-            let from_x = self.stick_x;
             self.cancel(false);
             self.holding_cancelled = false;
             if self.returning.is_none() {
-                self.stick = None;
+                // Cancelling an attempt gives the physical stick back immediately.
+                // Only a down ramp without an active attempt may still need a return.
+                let from = self.stick.take();
                 self.transition = None;
                 if (self.cfg.curve != 0 || self.motion.enabled())
                     && let Some(y) = from
                     && y != 0
                 {
-                    self.stick_x = from_x;
                     self.begin_return(now, y);
                 }
             }
@@ -679,6 +681,9 @@ impl Arbiter {
                 self.stick = Some(i16::MIN);
                 self.transition = None;
                 if self.cfg.curve != 0 || self.motion.enabled() {
+                    // Qualification uses the physical edge. The output ramp
+                    // starts when the poll owner actually observes it.
+                    self.down_started = now;
                     self.transition = Some(now);
                 }
             }
@@ -928,8 +933,9 @@ impl Arbiter {
         if self.transition.is_none_or(|due| now < due) {
             return false;
         }
-        let (start, duration) = if let Some((start, x, from)) = self.returning {
-            let u = (self.ms(now, start) / self.motion.decay).clamp(0.0, 1.0);
+        let (start, elapsed, duration) = if let Some((start, x, from)) = self.returning {
+            let elapsed = self.ms(now, start);
+            let u = (elapsed / self.motion.decay).clamp(0.0, 1.0);
             if u >= 1.0 {
                 self.returning = None;
                 self.transition = None;
@@ -940,9 +946,11 @@ impl Arbiter {
             let decay = ((1.0 + 6.0 * u) * (-6.0 * u).exp() - end) / (1.0 - end);
             self.stick = Some((f64::from(from) * decay).round_ties_even() as i16);
             self.stick_x = self.motion.returning(self.cfg.frequency, now, x, u, decay);
-            (start, self.motion.decay)
-        } else if let Some(start) = self.pressed {
-            let u = self.ms(now, start) / self.motion.ramp;
+            (start, elapsed, self.motion.decay)
+        } else if self.pressed.is_some() {
+            let start = self.down_started;
+            let elapsed = self.ms(now, start);
+            let u = elapsed / self.motion.ramp;
             let (x, y) = self.motion.down(self.cfg, now, u);
             self.stick_x = x;
             self.stick = Some(y);
@@ -950,15 +958,15 @@ impl Arbiter {
                 self.transition = None;
                 return true;
             }
-            (start, self.motion.ramp)
+            (start, elapsed, self.motion.ramp)
         } else {
             self.transition = None;
             return false;
         };
-        self.transition = Some(
-            now.saturating_add(ms_ticks(2.0, self.cfg.frequency))
-                .min(start.saturating_add(ms_ticks(duration, self.cfg.frequency))),
-        );
+        // UpdateDownRamp and UpdateReturnDecay round the whole offset from
+        // the transition start. Rounding just the step can move a wake by a tick.
+        let offset = ms_ticks((elapsed + 2.0).min(duration), self.cfg.frequency);
+        self.transition = Some(start.saturating_add(offset));
         true
     }
     pub fn advance(&mut self, now: i64) -> bool {
@@ -1086,6 +1094,35 @@ impl Arbiter {
 #[cfg(test)]
 mod timing_tests {
     use super::*;
+
+    #[test]
+    fn down_and_return_round_the_whole_elapsed_offset_from_their_origin() {
+        let mut control = Arbiter::new(Config {
+            kind: 1,
+            curve: 1,
+            frequency: 10_000_000,
+            ..Default::default()
+        })
+        .unwrap();
+        let start = 1_000_000;
+        control.pressed = Some(start);
+        control.down_started = start;
+        control.transition = Some(start + 20_000);
+        // At 10 MHz, converting 2.4891 ms + 2 ms back to ticks produces
+        // 44891.00000000001 before the reference's ceiling operation.
+        assert!(control.advance(start + 24_891));
+        assert_eq!(control.deadline(), Some(start + 44_892));
+        assert!(control.advance(start + 190_000));
+        assert_eq!(control.deadline(), Some(start + 200_000));
+
+        let release = start + 300_000;
+        control.begin_return(release, i16::MAX);
+        assert!(control.advance(release + 24_891));
+        assert_eq!(control.deadline(), Some(release + 44_892));
+        assert!(control.advance(release + 230_000));
+        assert_eq!(control.deadline(), Some(release + 240_000));
+    }
+
     fn completed() -> (Arbiter, Tune, Delay) {
         let mut control = Arbiter::new(Config {
             kind: 1,

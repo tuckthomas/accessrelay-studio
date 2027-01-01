@@ -173,7 +173,7 @@ fn run(s: &State, rx: Receiver<Cue>, haptics: SyncSender<Vibration>, volume: f64
                 ok = false;
             }
         }
-        if strength > 0.
+        if strength > 0
             && haptics
                 .try_send(Vibration {
                     epoch: cue.device,
@@ -191,7 +191,7 @@ fn run(s: &State, rx: Receiver<Cue>, haptics: SyncSender<Vibration>, volume: f64
             }
             s.wake.wait((remaining * 1000 / hz).max(1) as u32);
         }
-        if strength > 0. {
+        if strength > 0 {
             let _ = haptics.try_send(Vibration {
                 epoch: cue.device,
                 until: 0,
@@ -202,6 +202,35 @@ fn run(s: &State, rx: Receiver<Cue>, haptics: SyncSender<Vibration>, volume: f64
             s.played.fetch_add(1, Relaxed);
         } else {
             s.lost.fetch_add(1, Relaxed);
+        }
+    }
+}
+
+#[cfg(test)]
+mod checks {
+    use super::*;
+
+    #[test]
+    fn cues_are_bounded_stereo_with_silent_edges_and_linear_volume() {
+        for (kind, ms) in [
+            (Kind::Profile, 120),
+            (Kind::Locked, 40),
+            (Kind::Released, 80),
+            (Kind::Test, 100),
+        ] {
+            let full = kind.render(1.0);
+            let half = kind.render(0.5);
+            assert_eq!(full.len(), 2 * SAMPLE_RATE * ms / 1000);
+            assert_eq!(full.len(), half.len());
+            assert_eq!(full[0], 0.0);
+            assert_eq!(full[full.len() - 1], 0.0);
+            assert!(full.iter().any(|x| x.abs() > 0.2));
+            assert!(
+                full.chunks_exact(2)
+                    .all(|f| f[0] == f[1] && f[0].abs() <= 0.25)
+            );
+            assert!(full.iter().zip(half).all(|(&x, y)| x * 0.5 == y));
+            assert!(kind.render(0.0).iter().all(|&x| x == 0.0));
         }
     }
 }

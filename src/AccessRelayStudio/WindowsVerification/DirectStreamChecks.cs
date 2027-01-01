@@ -327,6 +327,14 @@ internal static class DirectStreamChecks
         vision.FinishDiagnosticRecordingAsync(CancellationToken.None).GetAwaiter().GetResult();
     }
 
+    private static void WaitForNeutralPoll(FakeControllerInput input, StudioRuntime runtime)
+    {
+        // A resumed source requires a completed neutral poll before the next edge.
+        int polls = input.Polls;
+        Wait(() => input.Polls > polls + 1 && runtime.VisionStatus is { Armed: true, SourceReady: true, ShootHeld: false },
+            "The fixture did not see a neutral poll on fresh video.");
+    }
+
     // Exercise the real session/arbiter wiring exclusively with the in-memory track
     // and fake devices. Neither action has a meter or produces a forecast.
     internal static void CheckDiagnosticTriggers(string parent)
@@ -357,6 +365,7 @@ internal static class DirectStreamChecks
             Wait(() => vision.Status.CanArm && runtime.SetVisionArmed(true), "Fixture could not arm.");
             void PressAndRelease()
             {
+                WaitForNeutralPoll(input, runtime);
                 long prior = runtime.LastVisionAttempt?.Id ?? 0;
                 input.SetState(paddle ? default : new ControllerState { Buttons = (ushort)settings.ShootButton },
                     paddle ? PaddleButtons.LargeRight : PaddleButtons.None);
@@ -395,6 +404,14 @@ internal static class DirectStreamChecks
             Check(attempt.GetProperty("id").GetInt64() == runtime.LastVisionAttempt!.Id
                 && root.GetProperty("shot").GetProperty("pressTicks").GetInt64() == attempt.GetProperty("triggerSample").GetProperty("timestamp").GetInt64(),
                 "Trigger and actual cancellation were not paired.");
+            // Closing the encoder and reading the report can outlast the 500 ms
+            // content watchdog. Re-establish frame size, then verify the same
+            // armed session has resumed before pressing between frames again.
+            track.Frame(320, 180, 15);
+            Wait(() => predictor.FirstByte == 15, "Missing live frame after closing the encoder.");
+            track.Frame(320, 180, 16);
+            Wait(() => predictor.FirstByte == 16 && runtime.VisionStatus is { Armed: true, SourceReady: true },
+                "Fresh video did not resume armed inference after recording.");
             PressAndRelease();
             track.Frame(320, 180, 17);
             Wait(() => predictor.FirstByte == 17, "Live inference stopped with recording.");
@@ -434,6 +451,7 @@ internal static class DirectStreamChecks
         {
             // Input is accepted again only after a steady run of new frames.
             Wait(() => { track.Frame(320, 180, ++picture); Thread.Sleep(15); return runtime.VisionStatus.SourceReady; }, "The video did not recover.");
+            WaitForNeutralPoll(input, runtime);
             input.SetState(new ControllerState { Buttons = (ushort)settings.ShootButton });
             Wait(() => runtime.VisionStatus.ShotToken != 0, "Synthetic press was not qualified.");
             input.SetState(default);

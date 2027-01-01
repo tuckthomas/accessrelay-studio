@@ -417,7 +417,7 @@ impl Motion {
         let phase = (curve(cfg.curve.max(1), u) + y * wave).clamp(0., 1.);
         (
             axis(self.entry * phase + x * wave),
-            (-32768. * phase).round_ties_even() as i16,
+            (f64::from(i16::MIN) * phase).round_ties_even() as i16,
         )
     }
     pub fn returning(&mut self, hz: i64, now: i64, x: i16, u: f64, decay: f64) -> i16 {
@@ -450,6 +450,31 @@ impl Motion {
 #[cfg(test)]
 mod checks {
     use super::*;
+
+    #[test]
+    fn fixed_curves_reach_the_scheduled_anchor_and_both_endpoints() {
+        for curve in 0..=4 {
+            for anchor in [0., 0.125, 0.5, 0.875, 1.] {
+                let cfg = Config {
+                    kind: 1,
+                    curve,
+                    anchor,
+                    ..Default::default()
+                };
+                let mut motion = Motion::fixed();
+                motion.begin(cfg);
+                let scheduled = motion.sample(cfg, 0., 60.).anchor;
+                assert_eq!(motion.down(cfg, 1, 0.), (0, 0));
+                assert_eq!(motion.down(cfg, 2, 1.), (0, i16::MIN));
+                assert_eq!(motion.stick(cfg, 3, 0.), (0, 0.));
+                let (x, phase) = motion.stick(cfg, 4, scheduled);
+                assert_eq!(x, 0);
+                assert!((phase - anchor).abs() < 1e-6, "{curve} at {anchor}");
+                assert_eq!(motion.stick(cfg, 5, 1.), (0, 1.));
+            }
+        }
+    }
+
     #[test]
     fn first_crossing_wins_even_on_a_physical_reversal() {
         let t = Template {
