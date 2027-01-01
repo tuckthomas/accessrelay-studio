@@ -377,6 +377,9 @@ pub(super) fn worker(run: &Run) {
 }
 
 #[cfg(test)]
+mod recovery;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     #[test]

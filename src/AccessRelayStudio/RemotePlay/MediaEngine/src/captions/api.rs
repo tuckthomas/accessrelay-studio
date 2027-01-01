@@ -379,6 +379,9 @@ pub extern "C" fn ar_caption_close_v1(id: u64) -> i32 {
 }
 
 #[cfg(test)]
+mod snapshot_checks;
+
+#[cfg(test)]
 mod visual_checks;
 
 #[cfg(test)]
