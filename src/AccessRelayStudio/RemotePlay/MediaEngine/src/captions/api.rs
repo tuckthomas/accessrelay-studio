@@ -377,3 +377,103 @@ pub extern "C" fn ar_caption_close_v1(id: u64) -> i32 {
         Ok(())
     })
 }
+
+#[cfg(test)]
+mod visual_checks;
+
+#[cfg(test)]
+mod checks {
+    use super::super::{
+        Launch, SelfMode,
+        checks::{chunk, line, options},
+    };
+    use super::*;
+    use serde_json::Value;
+
+    // No supervisor, global SERVICE, worker process or device is opened.
+    fn start(model: &str) -> Command {
+        let exe = std::env::current_exe().unwrap();
+        let app = exe.parent().unwrap();
+        Command::Start {
+            setup: Box::new(Setup {
+                options: options(SelfMode::Suppress),
+                speech: Launch {
+                    path: app.join("accessrelay_speech_host.exe"),
+                    cwd: app.into(),
+                    args: vec![
+                        "--studio-transcribe-v1".into(),
+                        "--engine".into(),
+                        app.join("Engine").to_string_lossy().into_owned(),
+                        "--family".into(),
+                        "whisper".into(),
+                        "--model".into(),
+                        app.join(model).to_string_lossy().into_owned(),
+                        "--language".into(),
+                        "en".into(),
+                    ],
+                    env: Default::default(),
+                },
+                speaker: None,
+                vad: None,
+                visual: None,
+            }),
+        }
+    }
+
+    #[test]
+    fn model_switch_keeps_finals_and_fences_late_text_and_embeddings() {
+        let manager = Manager {
+            id: 1,
+            desired: Mutex::new(Desired {
+                active: None,
+                closing: false,
+            }),
+            wake: Condvar::new(),
+            transcript: Arc::default(),
+        };
+        let view = |since| {
+            serde_json::from_slice::<Value>(&snapshot(&manager, since).unwrap()).unwrap()
+        };
+        let current = || lock(&manager.desired).active.clone().unwrap();
+        manager.command(start("first")).unwrap();
+        let old = current();
+        old.accept(&chunk(1, true), line(1, true), &[1., 0.]);
+        old.accept(&chunk(2, false), line(2, false), &[]);
+        old.offer(chunk(2, true));
+        let first = view(0);
+        assert_eq!(first["queued"], 1);
+        assert_eq!(first["transcript"]["retained"], serde_json::json!([1, 2]));
+        let since = first["transcript"]["revision"].as_u64().unwrap();
+        assert!(manager.command(Command::Reset { friends: vec![] }).is_err());
+        let mut changed = old.setup.options;
+        changed.loopback = true;
+        assert!(manager.command(Command::Options { options: changed }).is_err());
+        assert!(!old.stopped());
+
+        manager.command(start("second")).unwrap();
+        let new = current();
+        assert!(old.stopped() && !new.stopped());
+        assert!(lock(&old.pending).is_empty());
+        old.accept(&chunk(2, true), line(2, true), &[0., 1.]);
+        old.offer(chunk(3, true));
+        assert!(lock(&old.pending).is_empty());
+        new.accept(&chunk(4, true), line(4, true), &[1., 0.]);
+        let update = view(since);
+        let doc = &update["transcript"];
+        assert_eq!(doc["retained"], serde_json::json!([1, 4]));
+        assert_eq!(doc["lines"].as_array().unwrap().len(), 1);
+        assert_eq!(doc["lines"][0]["id"], 4);
+        assert_eq!(doc["lines"][0]["speaker"], "Speaker 1");
+        assert_eq!(doc["speakers"].as_array().unwrap().len(), 1);
+        let revision = doc["revision"].as_u64().unwrap();
+        assert!(view(revision)["transcript"].is_null());
+
+        manager.command(Command::Stop).unwrap();
+        manager.command(Command::Reset { friends: vec![] }).unwrap();
+        new.accept(&chunk(5, true), line(5, true), &[0., 1.]);
+        let reset = view(revision);
+        assert_eq!(reset["status"], "Off");
+        assert_eq!(reset["transcript"]["retained"], serde_json::json!([]));
+        assert_eq!(reset["transcript"]["speakers"], serde_json::json!([]));
+    }
+}

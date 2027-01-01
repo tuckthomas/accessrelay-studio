@@ -456,8 +456,8 @@ impl Stream {
                 }
                 match self.tx.try_send(samples) {
                     Ok(()) => break,
-                    Err(TrySendError::Disconnected) if cancelled() => return Ok(()),
-                    Err(TrySendError::Disconnected) => return Err(FAILED.into()),
+                    Err(TrySendError::Disconnected(_)) if cancelled() => return Ok(()),
+                    Err(TrySendError::Disconnected(_)) => return Err(FAILED.into()),
                     Err(TrySendError::Full(data)) => {
                         samples = data;
                         thread::sleep(super::POLL);
@@ -640,6 +640,47 @@ mod checks {
         let prefix = "x".repeat(179);
         assert_eq!(label(&format!("{prefix}𝄞")), prefix);
     }
+
+    #[test]
+    fn streamed_24khz_audio_keeps_interpolation_and_gain_across_blocks() {
+        let (tx, rx) = mpsc::sync_channel(3);
+        let mut stream = Stream {
+            tx,
+            volume: 0.5,
+            previous: None,
+        };
+        let mut samples = vec![16384; 2401];
+        samples[2400] = -16384;
+        stream.push(&samples, || false).unwrap();
+        stream.push(&[0], || false).unwrap();
+        assert_eq!(rx.try_recv().unwrap(), vec![0.25; 4800]);
+        assert_eq!(rx.try_recv().unwrap(), [0.0, -0.25]);
+        assert_eq!(rx.try_recv().unwrap(), [-0.125, 0.0]);
+        assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn interrupted_and_failed_playback_have_distinct_results() {
+        let (tx, rx) = mpsc::sync_channel(1);
+        let mut stream = Stream {
+            tx,
+            volume: 1.0,
+            previous: None,
+        };
+        // One block can be queued before cancellation, but no later block.
+        let interrupted = Cell::new(false);
+        stream
+            .push(&[1; 2401], || interrupted.replace(true))
+            .unwrap();
+        assert_eq!(rx.try_recv().unwrap().len(), 4800);
+        assert!(rx.try_recv().is_err());
+        drop(rx);
+        assert_eq!(stream.push(&[1], || false).unwrap_err(), FAILED);
+        // The reader can exit after our first cancellation check.
+        let checked = Cell::new(false);
+        stream.push(&[1], || checked.replace(true)).unwrap();
+    }
+
     #[test]
     fn on_demand_has_no_device_or_thread_before_first_permitted_cue() {
         let cfg = Config {

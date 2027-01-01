@@ -77,6 +77,7 @@ impl Filter {
             };
         }
     }
+    #[allow(dead_code, reason = "The isolated speech host uses whole clips, the engine streams blocks.")]
     pub fn convert(input: &[f32], from: usize, to: usize) -> Vec<f32> {
         let mut result = vec![0.; input.len() * to / from];
         Self::new(from, to).apply(input, 0, &mut result);

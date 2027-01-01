@@ -582,6 +582,9 @@ pub unsafe extern "C" fn ar_audio_route_v1(
 }
 
 #[cfg(test)]
+mod parity;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     #[test]
@@ -616,5 +619,79 @@ mod tests {
         assert!(link.valid(2));
         stop.store(true, Release);
         assert!(!link.valid(2));
+    }
+
+    #[test]
+    fn xbox_route_recovery_discards_partial_input_and_previous_delivery_failures() {
+        // Use an unregistered link, without leasing the process-wide audio route.
+        let link = Link::new(23, Arc::new(AtomicBool::new(false)));
+        let owner = tap::generation();
+        let epoch = tap::generation();
+        link.bound.store(true, Release);
+        link.request.store(owner, Release);
+        link.epoch.store(epoch, Release);
+        let mut route = Xbox {
+            owner,
+            epoch,
+            link: Some(link.clone()),
+            pending: Pending::new(),
+            live: true,
+        };
+        assert!(!route.ready().unwrap());
+        assert!(!route.push(&[0.75; FRAME]));
+        link.allow(true);
+        assert!(route.ready().unwrap());
+        assert!(link.managed(&[1.0; FRAME]).is_err());
+        assert!(route.push(&[0.25; FRAME + 31]));
+        let mut stale = link.pcm.pop().unwrap().stamp;
+        stale.end = qpc_now() - qpc_frequency();
+        assert!(link.tx.push(Opus::empty(stale)));
+        assert!(!link.transmit(|_| panic!("expired frame delivered")));
+        assert!(route.drained().is_err());
+        assert_eq!(link.failed_epoch.load(Acquire), epoch);
+
+        link.allow(false);
+        assert!(!route.ready().unwrap());
+        route.clear();
+        assert!(!link.valid(epoch));
+        assert_ne!(route.epoch, epoch);
+        link.allow(true);
+        assert!(route.ready().unwrap());
+        assert!(route.drained().unwrap());
+        assert!(route.push(&[-0.5; FRAME - 31]));
+        assert!(link.pcm.pop().is_none());
+        assert!(route.push(&[-0.5; 31]));
+        let fresh = link.pcm.pop().unwrap();
+        assert_eq!(fresh.stamp.epoch, route.epoch);
+        assert!(fresh.pcm.iter().all(|&v| v == -0.5));
+        assert!(!route.drained().unwrap());
+        link.completed.store(fresh.stamp.id, Release);
+        assert!(route.drained().unwrap());
+        drop(route);
+        assert_eq!(link.request.load(Acquire), 0);
+        assert_eq!(link.epoch.load(Acquire), 0);
+    }
+
+    #[test]
+    fn finite_playback_cannot_continue_on_a_replaced_link() {
+        let link = Link::new(24, Arc::new(AtomicBool::new(false)));
+        let mut route = Xbox {
+            owner: tap::generation(),
+            epoch: tap::generation(),
+            link: Some(link.clone()),
+            pending: Pending::new(),
+            live: false,
+        };
+        link.bound.store(true, Release);
+        link.request.store(route.owner, Release);
+        link.epoch.store(route.epoch, Release);
+        link.allow(true);
+        assert!(route.ready().unwrap());
+        assert!(route.push(&[1.0; FRAME / 2]));
+        link.invalidate();
+        assert!(route.ready().is_err());
+        assert!(!route.push(&[1.0; FRAME / 2]));
+        assert!(route.drained().is_err());
+        assert!(link.pcm.pop().is_none());
     }
 }

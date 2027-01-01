@@ -65,6 +65,59 @@ struct State {
     epoch: AtomicU64,
     completed: AtomicU64,
 }
+impl State {
+    fn clear(&self, sequence: u64) -> u64 {
+        let epoch = self.epoch.fetch_add(1, AcqRel) + 1;
+        self.completed.store(sequence, Release);
+        epoch
+    }
+}
+
+fn handshake(output: impl Read) -> Result<(), String> {
+    let mut answer = String::new();
+    BufReader::new(output.take(128))
+        .read_line(&mut answer)
+        .map_err(|_| ATTACH_FAILURE)?;
+    match answer.trim_end() {
+        "READY V2" => Ok(()),
+        "READY" => Err(LEGACY_HOST.into()),
+        _ => Err(ATTACH_FAILURE.into()),
+    }
+}
+
+fn write_blocks(
+    input: &mut impl Write,
+    blocks: impl IntoIterator<Item = Block>,
+    state: &State,
+    mut observe: impl FnMut(Option<&[f32; BLOCK]>),
+) -> std::io::Result<()> {
+    let mut bytes = [0u8; BLOCK * 4 + 1];
+    bytes[0] = 1;
+    let mut epoch = 1;
+    for block in blocks {
+        let current = state.epoch.load(Acquire);
+        if epoch != current {
+            input.write_all(&[0])?;
+            observe(None);
+            epoch = current;
+        }
+        if current != block.epoch || block.id == 0 {
+            continue;
+        }
+        for (dst, v) in bytes[1..].chunks_exact_mut(4).zip(&block.pcm) {
+            dst.copy_from_slice(&v.to_le_bytes());
+        }
+        input.write_all(&bytes)?;
+        if state.epoch.load(Acquire) == block.epoch {
+            observe(Some(&block.pcm));
+            // A clear can retire later queued blocks after the epoch check.
+            // Never roll completion back to this older write.
+            state.completed.fetch_max(block.id, Release);
+        }
+    }
+    Ok(())
+}
+
 pub(super) struct Pipe {
     _owner: Owner,
     child: Child,
@@ -149,45 +202,18 @@ impl Pipe {
             thread::Builder::new()
                 .name("ar-virtual-mic".into())
                 .spawn(move || {
-                    let mut answer = String::new();
-                    let mut reader = BufReader::new(output.take(128));
-                    if reader.read_line(&mut answer).is_err() {
+                    if let Err(error) = handshake(output) {
+                        let _ = ready.send(Err(error));
                         return;
                     }
-                    if answer.trim_end() == "READY" {
-                        let _ = ready.send(Err(LEGACY_HOST.to_string()));
+                    if ready.send(Ok(())).is_err() {
                         return;
                     }
-                    if answer.trim_end() != "READY V2" || ready.send(Ok(())).is_err() {
-                        return;
-                    }
-                    let mut bytes = [0u8; BLOCK * 4 + 1];
-                    bytes[0] = 1;
                     let mut outbound = tap::Outbound::default();
-                    let mut epoch = 1;
-                    while let Ok(block) = rx.recv() {
-                        let current = state.epoch.load(Acquire);
-                        if epoch != current {
-                            if input.write_all(&[0]).is_err() {
-                                break;
-                            }
-                            outbound = Default::default();
-                            epoch = current;
-                        }
-                        if current != block.epoch || block.id == 0 {
-                            continue;
-                        }
-                        for (dst, v) in bytes[1..].chunks_exact_mut(4).zip(&block.pcm) {
-                            dst.copy_from_slice(&v.to_le_bytes());
-                        }
-                        if input.write_all(&bytes).is_err() {
-                            break;
-                        }
-                        if state.epoch.load(Acquire) == block.epoch {
-                            outbound.offer(&block.pcm, qpc_now());
-                            state.completed.store(block.id, Release);
-                        }
-                    }
+                    let _ = write_blocks(&mut input, rx, &state, |frame| match frame {
+                        Some(pcm) => outbound.offer(pcm, qpc_now()),
+                        None => outbound = Default::default(),
+                    });
                 })
                 .map_err(|e| format!("Cannot start virtual microphone writer ({e})."))?,
         );
@@ -237,8 +263,7 @@ impl Pipe {
         self.sequence == self.state.completed.load(Acquire)
     }
     pub fn clear(&mut self) {
-        let epoch = self.state.epoch.fetch_add(1, AcqRel) + 1;
-        self.state.completed.store(self.sequence, Release);
+        let epoch = self.state.clear(self.sequence);
         // A full queue already guarantees that the writer wakes and observes
         // the changed epoch. An empty queue needs a wake-up record.
         if let Some(tx) = &self.tx {
@@ -275,5 +300,86 @@ impl Drop for Pipe {
             }
         }
         let _ = self.child.try_wait();
+    }
+}
+
+#[cfg(test)]
+mod checks {
+    use super::*;
+
+    #[test]
+    fn only_the_framed_helper_can_complete_startup() {
+        for greeting in ["READY V2\n", "READY V2\r\n"] {
+            handshake(greeting.as_bytes()).unwrap();
+        }
+        assert_eq!(handshake("READY\n".as_bytes()).unwrap_err(), LEGACY_HOST);
+        for invalid in ["", "READY V", "READY V3\n", "other\nREADY V2\n"] {
+            assert_eq!(handshake(invalid.as_bytes()).unwrap_err(), ATTACH_FAILURE);
+        }
+    }
+
+    #[test]
+    fn clear_during_completion_emits_one_reset_and_never_rewinds_the_drain_counter() {
+        let state = State {
+            epoch: 1.into(),
+            completed: 0.into(),
+        };
+        let frame = |epoch, id, value| Block {
+            epoch,
+            id,
+            pcm: [value; BLOCK],
+        };
+        let blocks = [
+            frame(1, 1, 0.25),
+            frame(1, 2, 0.75),
+            frame(2, 0, 0.0),
+            frame(2, 3, -0.5),
+        ];
+        let mut bytes = Vec::new();
+        let mut observed = Vec::new();
+        write_blocks(&mut bytes, blocks, &state, |pcm| {
+            observed.push(pcm.map(|samples| samples[0]));
+            if observed.len() == 1 {
+                // Pause the writer between its last epoch check and completion.
+                assert_eq!(state.clear(2), 2);
+            } else {
+                assert_eq!(state.completed.load(Acquire), 2);
+            }
+        })
+        .unwrap();
+        assert_eq!(state.completed.load(Acquire), 3);
+        assert_eq!(observed, [Some(0.25), None, Some(-0.5)]);
+        let size = BLOCK * 4 + 1;
+        assert_eq!(bytes.len(), 2 * size + 1);
+        assert_eq!(bytes[size], 0);
+        for (start, value) in [(0, 0.25_f32), (size + 1, -0.5)] {
+            assert_eq!(bytes[start], 1);
+            assert!(
+                bytes[start + 1..start + size]
+                    .chunks_exact(4)
+                    .all(|sample| sample == &value.to_le_bytes())
+            );
+        }
+    }
+
+    #[test]
+    fn a_partial_write_does_not_acknowledge_or_publish_audio() {
+        let state = State {
+            epoch: 1.into(),
+            completed: 0.into(),
+        };
+        let block = Block {
+            epoch: 1,
+            id: 1,
+            pcm: [0.25; BLOCK],
+        };
+        let mut short = [0_u8; 8];
+        assert!(
+            write_blocks(&mut &mut short[..], [block], &state, |_| {
+                panic!("partial audio reached the outbound tap")
+            })
+            .is_err()
+        );
+        assert_eq!(state.completed.load(Acquire), 0);
     }
 }

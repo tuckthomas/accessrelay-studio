@@ -237,11 +237,10 @@ impl Drop for Model {
 #[cfg(test)]
 mod checks {
     use super::*;
-    #[test]
-    fn mute_barrier_discards_queued_replies_and_partial_samples() {
+    fn fixture() -> (Model, Receiver<Block>, SyncSender<Result<Block, String>>) {
         let (submit, recv) = mpsc::sync_channel(WAITING);
         let (send, replies) = mpsc::sync_channel(POOL);
-        let mut model = Model {
+        let model = Model {
             prime_ms: 40,
             pending: Block::new(),
             spare: (1..POOL).map(|_| Block::new()).collect(),
@@ -253,6 +252,57 @@ mod checks {
             state: Arc::new(State::default()),
             io: None,
         };
+        (model, recv, send)
+    }
+
+    #[test]
+    fn slow_failed_and_reopened_workers_never_share_audio() {
+        let (mut slow, queue, replies) = fixture();
+        slow.push(&vec![0.25; BLOCK * WAITING], 100).unwrap();
+        assert!(slow.full());
+        assert_eq!(slow.push(&vec![0.5; BLOCK], 101).unwrap_err(), OVERRUN);
+        assert_eq!(slow.outstanding, WAITING);
+        assert_eq!(slow.state.queued.load(Ordering::Acquire), WAITING);
+        let late = queue.try_recv().unwrap();
+        drop(slow);
+        assert!(replies.try_send(Ok(late)).is_err());
+
+        let (mut failed, queue, replies) = fixture();
+        failed.push(&vec![0.75; BLOCK], 200).unwrap();
+        let _ = queue.try_recv().unwrap();
+        assert!(replies.try_send(Err("model error".into())).is_ok());
+        assert_eq!(
+            failed
+                .read(|_| panic!("failed model returned audio"))
+                .unwrap_err(),
+            "model error"
+        );
+        drop(failed);
+
+        let (mut fresh, queue, replies) = fixture();
+        fresh.push(&vec![-0.25; BLOCK - 3], 1).unwrap();
+        assert!(queue.try_recv().is_err());
+        fresh.push(&[-0.5; 3], 2).unwrap();
+        let packet = queue.try_recv().unwrap();
+        fresh.state.queued.fetch_sub(1, Ordering::AcqRel);
+        assert_eq!(packet.end_qpc, 2);
+        assert!(replies.try_send(Ok(packet)).is_ok());
+        let mut delivered = 0;
+        fresh
+            .read(|pcm| {
+                delivered += 1;
+                assert_eq!(pcm.len(), BLOCK);
+                assert!(pcm[..BLOCK - 3].iter().all(|&x| x == -0.25));
+                assert_eq!(&pcm[BLOCK - 3..], &[-0.5; 3]);
+            })
+            .unwrap();
+        assert_eq!(delivered, 1);
+        assert_eq!(fresh.spare.len(), POOL - 1);
+    }
+
+    #[test]
+    fn mute_barrier_discards_queued_replies_and_partial_samples() {
+        let (mut model, recv, send) = fixture();
         model.push(&vec![0.1; BLOCK * 2 + 20], 10).unwrap();
         assert!(model.full());
         model.discard_pending();
@@ -269,5 +319,17 @@ mod checks {
         assert!(!model.full());
         assert_eq!(model.outstanding, 0);
         assert_eq!(model.spare.len(), POOL - 1);
+        model.push(&vec![0.5; BLOCK], 1).unwrap();
+        let fresh = recv.try_recv().unwrap();
+        model.state.queued.fetch_sub(1, Ordering::AcqRel);
+        assert!(send.try_send(Ok(fresh)).is_ok());
+        let mut count = 0;
+        model
+            .read(|samples| {
+                count += samples.len();
+                assert!(samples.iter().all(|&sample| sample == 0.5));
+            })
+            .unwrap();
+        assert_eq!(count, BLOCK);
     }
 }

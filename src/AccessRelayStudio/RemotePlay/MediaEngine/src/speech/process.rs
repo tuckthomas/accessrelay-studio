@@ -204,24 +204,7 @@ impl Worker {
             return Err("Voice loading cancelled.".into());
         }
         let mut worker = Self::spawn(launch)?;
-        worker.request(timeout, cancelled, |_, output| {
-            let mut ready = [0; 6];
-            output
-                .read_exact(&mut ready)
-                .map_err(|_| "The local model failed during startup.")?;
-            if ready == *b"READY\r" {
-                let mut lf = [0];
-                output
-                    .read_exact(&mut lf)
-                    .map_err(|_| "Invalid voice worker greeting.")?;
-                if lf != [b'\n'] {
-                    return Err("Invalid voice worker greeting.".into());
-                }
-            } else if ready != *b"READY\n" {
-                return Err("Invalid voice worker greeting.".into());
-            }
-            Ok(())
-        })?;
+        worker.request(timeout, cancelled, |_, output| read_greeting(output))?;
         Ok(worker)
     }
     pub fn request<T: Send + 'static>(
@@ -294,6 +277,25 @@ impl Drop for Worker {
     }
 }
 
+fn read_greeting(output: &mut impl Read) -> Result<(), String> {
+    let mut ready = [0; 6];
+    output
+        .read_exact(&mut ready)
+        .map_err(|_| "The local model failed during startup.")?;
+    if ready == *b"READY\r" {
+        let mut lf = [0];
+        output
+            .read_exact(&mut lf)
+            .map_err(|_| "Invalid voice worker greeting.")?;
+        if lf != [b'\n'] {
+            return Err("Invalid voice worker greeting.".into());
+        }
+    } else if ready != *b"READY\n" {
+        return Err("Invalid voice worker greeting.".into());
+    }
+    Ok(())
+}
+
 fn await_reply<T>(
     recv: mpsc::Receiver<Result<T, String>>,
     started: Instant,
@@ -320,8 +322,35 @@ fn await_reply<T>(
 }
 
 #[cfg(test)]
+mod recovery;
+
+#[cfg(test)]
 mod checks {
     use super::*;
+
+    #[test]
+    fn startup_rejects_partial_frames_and_preserves_the_first_binary_reply() {
+        for bad in ["", "READ", "READY\r", "READY\r!", "ready\n", "READY "] {
+            assert!(read_greeting(&mut bad.as_bytes()).is_err());
+        }
+        for mut bytes in [&b"READY\n\x04\0\0\0"[..], &b"READY\r\n\x04\0\0\0"[..]] {
+            read_greeting(&mut bytes).unwrap();
+            assert_eq!(bytes, &4_u32.to_le_bytes());
+        }
+    }
+
+    #[test]
+    fn cancellation_wins_over_a_reply_already_waiting_in_the_pipe() {
+        let (send, recv) = mpsc::sync_channel(1);
+        send.try_send(Ok(42)).unwrap();
+        let checked = std::cell::Cell::new(false);
+        let result = await_reply(recv, Instant::now(), Duration::from_secs(10), || {
+            checked.replace(true)
+        });
+        assert_eq!(result.unwrap_err(), "The local response expired.");
+        assert!(send.try_send(Ok(43)).is_err());
+    }
+
     #[test]
     fn failed_or_expired_exchange_does_not_poison_a_new_request() {
         let timeout = Duration::from_millis(100);

@@ -34,7 +34,7 @@ pub(super) fn fixture(local: SelfMode) -> Arc<Run> {
         Arc::default(),
     )
 }
-fn line(id: i64, complete: bool) -> Line {
+pub(super) fn line(id: i64, complete: bool) -> Line {
     Line {
         id,
         first: 100,
@@ -46,7 +46,7 @@ fn line(id: i64, complete: bool) -> Line {
         complete,
     }
 }
-fn chunk(id: i64, complete: bool) -> Chunk {
+pub(super) fn chunk(id: i64, complete: bool) -> Chunk {
     Chunk {
         id,
         epoch: 1,
