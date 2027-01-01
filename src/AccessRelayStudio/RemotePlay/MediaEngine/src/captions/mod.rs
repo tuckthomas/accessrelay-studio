@@ -7,7 +7,6 @@ mod checks;
 mod fusion;
 mod indicator;
 mod models;
-mod pixels;
 mod stream;
 mod visual;
 

@@ -414,6 +414,25 @@ pub extern "C" fn ar_media_session_send_controller(
     })
 }
 
+/// Experimental authorization (0) or one idle Guide click (1). The native
+/// transport owns both reports, including the release during a handoff.
+#[unsafe(no_mangle)]
+pub extern "C" fn ar_media_controller_idle_v1(handle: *mut c_void, action: u32) -> i32 {
+    ffi_guard(|| {
+        let session = unsafe { session_ref(handle)? };
+        let accepted = match action {
+            0 => session.controller.prepare(),
+            1 => session.controller.idle_guide(),
+            _ => return Err((AR_ERR_INVALID_ARG, "invalid idle controller action".into())),
+        };
+        if !accepted {
+            return Err((AR_ERR_NOT_READY, "controller unavailable or in use".into()));
+        }
+        session.wake();
+        Ok(())
+    })
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn ar_media_controller_attach(handle: *mut c_void, out: *mut u64) -> i32 {
     ffi_guard(|| {
@@ -494,6 +513,18 @@ pub extern "C" fn ar_media_session_recording(handle: *mut c_void, token: u64) ->
         if token != 0 {
             session.video.request_idr.store(true, std::sync::atomic::Ordering::Release);
         }
+        Ok(())
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn ar_media_session_channel_v1(handle:*mut c_void,generation:u64,output:*mut u64)->i32{
+    ffi_guard(|| {
+        let session = unsafe { session_ref(handle)? };
+        if generation!=session.generation || output.is_null() || !output.is_aligned() {
+            return Err((AR_ERR_INVALID_ARG, "invalid channel snapshot".into()));
+        }
+        unsafe {output.write(session.messages.read());}
         Ok(())
     })
 }

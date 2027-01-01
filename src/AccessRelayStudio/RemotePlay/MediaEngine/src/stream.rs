@@ -541,3 +541,73 @@ mod tests {
         assert!(!w.assess(2350, 3000, 5., true, true, None).delay.blocked);
     }
 }
+
+#[derive(Default)]
+pub(crate) struct Overlay {
+    pub feed: Feed,
+    pub version: std::sync::atomic::AtomicU64,
+    pub failure: std::sync::atomic::AtomicU32,
+}
+impl Overlay {
+    fn switch(&self, window: bool) {
+        use std::sync::atomic::Ordering::*;
+        if let Ok(mut lock) = self.feed.lock() {
+            *lock = None;
+        }
+        self.failure.store(0, Release);
+        let base = self.version.load(Relaxed) & !1;
+        self.version
+            .store(base.wrapping_add(2) | u64::from(window), Release);
+    }
+    pub fn begin(&self) {
+        self.switch(true);
+    }
+    pub fn end(&self) {
+        self.switch(false);
+    }
+}
+
+#[repr(C)]
+#[derive(Default, Clone, Copy)]
+pub(crate) struct Summary {
+    pub at: i64,
+    pub flags: u32,
+    pub samples: u32,
+    pub uncertainty: f64,
+    pub adjustment: f64,
+    pub rtt: f64,
+    pub jitter: f64,
+    pub decode: f64,
+    pub fps: f64,
+    pub loss: f64,
+    pub failure: u32,
+    pub reserved: u32,
+}
+impl Window {
+    pub fn restart(&mut self) {
+        self.reset();
+        self.epoch = 0;
+    }
+    pub(crate) fn describe(&self, assessment: Assessment, window: bool, failure: u32) -> Summary {
+        let latest = self.history.back().copied().unwrap_or_default();
+        Summary {
+            at: latest.at,
+            flags: u32::from(assessment.can_adapt)
+                | u32::from(assessment.delay.blocked) << 1
+                | u32::from(assessment.changing) << 2
+                | u32::from(window) << 3
+                | u32::from(latest.overlay) << 4
+                | u32::from(latest.loss.is_some()) << 5,
+            samples: assessment.samples,
+            uncertainty: assessment.delay.extra_uncertainty_ms,
+            adjustment: assessment.delay.adjustment_ms,
+            rtt: latest.rtt.map_or(0., |v| v.1),
+            jitter: latest.jitter.unwrap_or_default(),
+            decode: latest.decode.unwrap_or_default(),
+            fps: latest.fps.unwrap_or_default(),
+            loss: latest.loss.unwrap_or_default(),
+            failure,
+            reserved: 0,
+        }
+    }
+}

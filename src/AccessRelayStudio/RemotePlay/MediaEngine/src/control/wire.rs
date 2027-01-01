@@ -6,10 +6,15 @@ use std::sync::{
     mpsc::{self, Receiver, SyncSender},
 };
 
+// The high bit identifies a transient Guide request. The remaining bits are
+// its QPC timestamp. Foreground epochs are always positive and below this bit.
+const IDLE_GUIDE: u64 = 1 << 63;
+
 #[derive(Default)]
 struct Shared {
     // Zero means detached. Retiring an epoch invalidates even reports already in the channel.
     online: std::sync::atomic::AtomicBool,
+    announce: std::sync::atomic::AtomicBool,
     active: AtomicU64,
     next: AtomicU64,
     mode: AtomicU8,
@@ -33,6 +38,7 @@ pub struct Sender {
 pub struct Writer {
     shared: Arc<Shared>,
     rx: Receiver<Sample>,
+    deferred: Option<Sample>,
     epoch: u64,
     previous: Pad,
     origin: i64,
@@ -40,6 +46,7 @@ pub struct Writer {
     sequence: u32,
     initialized: bool,
     neutral_pending: bool,
+    guide_until: i64,
 }
 
 pub fn channel() -> (Sender, Writer) {
@@ -53,6 +60,7 @@ pub fn channel() -> (Sender, Writer) {
         Writer {
             shared,
             rx,
+            deferred: None,
             epoch: 0,
             previous: Pad::default(),
             origin: 0,
@@ -60,6 +68,7 @@ pub fn channel() -> (Sender, Writer) {
             sequence: 0,
             initialized: false,
             neutral_pending: false,
+            guide_until: 0,
         },
     )
 }
@@ -74,24 +83,68 @@ impl Sender {
             Ok(_) | Err(1)
         )
     }
-    pub fn attach(&self) -> Option<u64> {
-        if !matches!(
+    /// Select native packet framing at authorization without reserving the
+    /// foreground controller. The transport sends the initial capabilities.
+    pub fn prepare(&self) -> bool {
+        if !self.select_framing() {
+            return false;
+        }
+        self.shared.announce.store(true, Release);
+        true
+    }
+    fn select_framing(&self) -> bool {
+        matches!(
             self.shared.mode.compare_exchange(0, 2, AcqRel, Acquire),
             Ok(_) | Err(2)
-        ) {
+        )
+    }
+    pub fn idle_guide(&self) -> bool {
+        if !self.online() || self.shared.mode.load(Acquire) != 2 {
+            return false;
+        }
+        let request = IDLE_GUIDE | qpc_now() as u64;
+        if self
+            .shared
+            .active
+            .compare_exchange(0, request, AcqRel, Acquire)
+            .is_err()
+        {
+            return false;
+        }
+        if !self.online() {
+            let _ = self
+                .shared
+                .active
+                .compare_exchange(request, 0, AcqRel, Acquire);
+            return false;
+        }
+        true
+    }
+    pub fn attach(&self) -> Option<u64> {
+        if !self.select_framing() {
             return None;
         }
         let epoch = self.shared.next.fetch_add(1, AcqRel).checked_add(1)?;
+        if epoch >= IDLE_GUIDE {
+            return None;
+        }
+        // A live writer takes priority over an idle Guide click. drain()
+        // neutralizes a press already on the wire before its first report.
         self.shared
             .active
-            .compare_exchange(0, epoch, AcqRel, Acquire)
+            .fetch_update(AcqRel, Acquire, |active| {
+                (active == 0 || active & IDLE_GUIDE != 0).then_some(epoch)
+            })
             .ok()?;
         Some(epoch)
     }
     pub fn current(&self, epoch: u64) -> bool {
-        epoch != 0 && self.shared.active.load(Acquire) == epoch
+        epoch != 0 && epoch < IDLE_GUIDE && self.shared.active.load(Acquire) == epoch
     }
     pub fn detach(&self, epoch: u64) {
+        if epoch >= IDLE_GUIDE {
+            return;
+        }
         let _ = self
             .shared
             .active
@@ -162,6 +215,30 @@ impl Writer {
             .compare_exchange(self.epoch, 0, AcqRel, Acquire);
         self.neutral_pending |= !self.previous.neutral();
         self.epoch = 0;
+        self.guide_until = 0;
+    }
+    fn guide(&mut self, now: i64, send: &mut impl FnMut(&[u8]) -> bool) {
+        if self.shared.active.load(Acquire) != self.epoch {
+            return;
+        }
+        if self.guide_until != 0 {
+            if now >= self.guide_until {
+                // Revoke remembers any unaccepted neutral for retry.
+                let _ = self.send(Pad::default(), now, send);
+                self.revoke();
+            }
+            return;
+        }
+        let requested = (self.epoch & !IDLE_GUIDE) as i64;
+        let pad = Pad {
+            buttons: 0x0400,
+            ..Default::default()
+        };
+        if requested > now || now - requested > self.hz / 20 || !self.send(pad, now, send) {
+            self.revoke();
+            return;
+        }
+        self.guide_until = now + self.hz / 10;
     }
     fn send(&mut self, pad: Pad, now: i64, send: &mut impl FnMut(&[u8]) -> bool) -> bool {
         let seq = self.sequence.wrapping_add(1);
@@ -188,8 +265,10 @@ impl Writer {
         if active != self.epoch {
             self.neutral_pending |= !self.previous.neutral();
             self.epoch = active;
+            self.guide_until = 0;
         }
-        if !self.initialized && (active != 0 || self.neutral_pending) {
+        let announce = self.shared.announce.swap(false, AcqRel);
+        if !self.initialized && (announce || active != 0 || self.neutral_pending) {
             self.origin = qpc_now();
             let mut info = [0; 15];
             header(&mut info, 8, 0, 0.0);
@@ -206,11 +285,23 @@ impl Writer {
             }
             self.neutral_pending = false;
         }
+        if self.epoch & IDLE_GUIDE != 0 {
+            self.guide(qpc_now(), &mut send);
+            return;
+        }
         for _ in 0..32 {
-            let Ok(s) = self.rx.try_recv() else { break };
-            if s.epoch != self.epoch || s.epoch != self.shared.active.load(Acquire) {
+            let Some(s) = self.deferred.take().or_else(|| self.rx.try_recv().ok()) else {
+                break;
+            };
+            if s.epoch != self.shared.active.load(Acquire) {
                 self.shared.stale.fetch_add(1, Relaxed);
                 continue;
+            }
+            if s.epoch != self.epoch {
+                // A newer foreground lease won while the writer was preparing
+                // its header or neutral. Keep that lease's first report.
+                self.deferred = Some(s);
+                break;
             }
             let now = qpc_now();
             if s.at > now || now.saturating_sub(s.at) > self.hz / 20 {
@@ -260,6 +351,53 @@ mod tests {
         );
         assert_eq!(&packet[16..20], &[0xfe, 0xff, 1, 128]);
         assert_eq!(&packet[26..], &[255, 255, 1, 1, 1, 0, 0, 0, 0, 0, 0, 1]);
+    }
+    #[test]
+    fn idle_guide_releases_and_never_overlaps_foreground() {
+        let (tx, mut writer) = channel();
+        assert!(tx.prepare());
+        assert!(!tx.allow_raw());
+        writer.drain(true, |_| true);
+        assert!(tx.idle_guide());
+        assert!(!tx.idle_guide());
+        writer.drain(true, |_| true);
+        assert_eq!(writer.previous.buttons, 0x0400);
+        let until = writer.guide_until;
+        writer.guide(until - 1, &mut |_| true);
+        assert_eq!(writer.previous.buttons, 0x0400);
+        writer.guide(until, &mut |_| true);
+        assert!(writer.previous.neutral());
+        assert!(tx.idle_guide());
+        writer.drain(true, |_| true);
+        let lease = tx.attach().unwrap();
+        assert!(!tx.idle_guide());
+        assert!(tx.submit(
+            lease,
+            Pad {
+                buttons: 1,
+                ..Default::default()
+            },
+            qpc_now()
+        ));
+        let mut pads = Vec::new();
+        writer.drain(true, |packet| {
+            pads.push(packet[16..18].to_vec());
+            true
+        });
+        assert_eq!(pads, vec![vec![0, 0], vec![0, 1]]);
+        assert!(tx.current(lease));
+    }
+    #[test]
+    fn idle_guide_closed_channel_neutralizes_the_writer() {
+        let (tx, mut writer) = channel();
+        assert!(tx.prepare());
+        assert!(!tx.idle_guide());
+        writer.drain(true, |_| true);
+        assert!(tx.idle_guide());
+        writer.drain(true, |_| true);
+        writer.close(|_| true);
+        assert!(!tx.idle_guide());
+        assert!(writer.previous.neutral());
     }
     #[test]
     fn detached_samples_are_invalid_and_a_new_writer_starts_neutral() {

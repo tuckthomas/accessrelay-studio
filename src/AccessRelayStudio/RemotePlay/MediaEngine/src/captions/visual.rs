@@ -1,10 +1,11 @@
-use super::{Lane, Run, indicator, lock, pixels::Reader, qpc_now, ticks};
+use super::{Lane, Run, indicator, lock, qpc_now, ticks};
 use crate::{
     engine::{Engine, Error, engine, state},
     platform::Apartment,
     vision::{
         capture::Capture,
         frame::{Frame, Latest},
+        pixels::Reader,
         window::CaptionWindow,
     },
 };

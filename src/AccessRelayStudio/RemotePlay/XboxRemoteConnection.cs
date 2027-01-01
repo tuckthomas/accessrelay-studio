@@ -574,8 +574,8 @@ internal sealed class XboxRemoteConnection : IXboxPlayback
         int checkRetries = 0;
         (int Width, int Height) surface = default;
 
-        // Dedicated Vision acquisition worker: blocks cleanly when observation is disabled.
-        var visionWorker = Task.Factory.StartNew(() =>
+        // Only the reference backend needs a managed frame pump.
+        Task visionWorker = StudioRuntime.Experimental && peer is RustMediaPeer ? Task.CompletedTask : Task.Factory.StartNew(() =>
         {
             try
             {

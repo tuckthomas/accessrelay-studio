@@ -45,6 +45,8 @@ enum Command {
 pub(crate) type FrameSlot = Arc<(Mutex<Option<(Publication, u32)>>, Condvar)>;
 
 pub struct MediaSession {
+    pub(crate) messages: Arc<crate::channel::Messages>,
+    pub(crate) generation:u64,
     offer_sdp: String,
     local_addr: SocketAddr,
     stopping: Arc<AtomicBool>,
@@ -126,6 +128,8 @@ impl MediaSession {
         })?;
 
         let (controller, writer) = wire::channel();
+        let messages=Arc::new(crate::channel::Messages::default());
+        let inbox=messages.clone();
         let worker = thread::Builder::new()
             .name("ar-media-session".to_string())
             .spawn(move || {
@@ -141,6 +145,7 @@ impl MediaSession {
                     cbs,
                     generation,
                     worker_audio,
+                    inbox,
                     present_audio,
                     smooth_audio,
                 );
@@ -148,6 +153,7 @@ impl MediaSession {
             .map_err(|e| (AR_ERR_STATE, format!("failed to spawn media session thread: {e}")))?;
 
         Ok(Self {
+            messages, generation,
             offer_sdp,
             local_addr,
             stopping,
@@ -380,6 +386,7 @@ fn run_loop(
     cbs: ArSessionCallbacks,
     generation: u64,
     audio: Arc<AudioLink>,
+    inbox:Arc<crate::channel::Messages>,
     present_audio: bool,
     smooth_audio: bool,
 ) {
@@ -476,6 +483,7 @@ fn run_loop(
                     &mut video,
                     &audio,
                     &cbs,
+                    &inbox,
                     generation,
                     &mut channel_open_mask,
                     &mut peer_state,
@@ -498,6 +506,7 @@ fn run_loop(
                 &mut video,
                 &audio,
                 &cbs,
+                &inbox,
                 generation,
                 &mut channel_open_mask,
                 &mut peer_state,
@@ -562,6 +571,7 @@ fn drain_transport(
     video: &mut Pipeline,
     audio: &AudioLink,
     cbs: &ArSessionCallbacks,
+    inbox:&crate::channel::Messages,
     generation: u64,
     channel_open_mask: &mut u32,
     peer_state: &mut u32,
@@ -595,6 +605,7 @@ fn drain_transport(
                     else if cd.id == transport.input { AR_CHANNEL_INPUT }
                     else if cd.id == transport.message { AR_CHANNEL_MESSAGE }
                     else { 0 };
+                    if kind==AR_CHANNEL_MESSAGE && cbs.on_channel_message.is_none() {inbox.observe(&cd.data);}
                     if kind != 0 && let Some(cb) = cbs.on_channel_message {
                         cb(cbs.ctx, generation, kind, cd.data.as_ptr(), cd.data.len());
                     }

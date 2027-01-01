@@ -5,6 +5,8 @@
 
 pub mod abi;
 pub mod audio;
+pub(crate) mod captions;
+mod channel;
 pub mod clock;
 pub mod control;
 mod engine;
@@ -19,6 +21,7 @@ pub mod d3d12;
 pub mod d3d12_video;
 pub mod decode;
 pub mod session;
+pub(crate) mod speech;
 pub mod stream;
 pub mod sps;
 

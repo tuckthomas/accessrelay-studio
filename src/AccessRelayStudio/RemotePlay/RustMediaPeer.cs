@@ -72,8 +72,8 @@ internal sealed class RustMediaPeer : IXboxMediaPeer, IRustDecodedVideoTrack
     private ulong _lease;
     private bool WriterReady => !_disposed && _handle != 0 && _lease != 0 && ar_media_controller_current(_handle, _lease) == Ok;
     private ulong _engine;
-    private bool AcquireWriter() => WriterReady || (_engine == 0 && _handle != 0 && !_disposed &&
-        ar_media_controller_attach(_handle, out _lease) == Ok);
+    private bool AcquireWriter() => !StudioRuntime.Experimental && (WriterReady ||
+        (_engine == 0 && _handle != 0 && !_disposed && ar_media_controller_attach(_handle, out _lease) == Ok));
     private void ReleaseWriter()
     {
         if (_handle != 0 && _lease != 0) _ = ar_media_controller_detach(_handle, _lease);
@@ -173,9 +173,9 @@ internal sealed class RustMediaPeer : IXboxMediaPeer, IRustDecodedVideoTrack
         var cbs = new SessionCallbacks
         {
             StructSize = (uint)Marshal.SizeOf<SessionCallbacks>(),
-            OnChannelMessage = Marshal.GetFunctionPointerForDelegate(_onChannelMessage),
+            OnChannelMessage = StudioRuntime.Experimental ? 0 : Marshal.GetFunctionPointerForDelegate(_onChannelMessage),
             OnCompressedVideo = StudioRuntime.Experimental ? 0 : Marshal.GetFunctionPointerForDelegate(_onCompressedVideo),
-            OnTrace = Marshal.GetFunctionPointerForDelegate(_onTrace)
+            OnTrace = StudioRuntime.Experimental ? 0 : Marshal.GetFunctionPointerForDelegate(_onTrace)
         };
         ThrowIfFailed(ar_media_session_create(in cfg, in cbs, out _handle), "ar_media_session_create");
         if (!RustEngineAudio.Enabled)
@@ -429,8 +429,29 @@ internal sealed class RustMediaPeer : IXboxMediaPeer, IRustDecodedVideoTrack
         }
     }
 
+    private ulong _lastMessage;
+    private void ReadChannelState()
+    {
+        if (!StudioRuntime.Experimental) return;
+        ulong value;
+        lock (_gate)
+        {
+            if (_disposed || _handle == 0) return;
+            ThrowIfFailed(ar_media_session_channel_v1(_handle, _generation, out value), nameof(ar_media_session_channel_v1));
+            if (_lastMessage == value) return;
+            _lastMessage = value;
+        }
+        if ((value & 1) != 0) Volatile.Write(ref _ack, 1);
+        if ((value & 2) == 0) return;
+        var title = new XboxTitleInfo((uint)(value >> 32), (value & 4) != 0);
+        if (Interlocked.Exchange(ref _title, title) == title) return;
+        try { TitleChanged?.Invoke(title); }
+        catch (Exception e) { Trace.TraceWarning("Title notification failed. {0}", e.GetType().Name); }
+    }
+
     public bool AdvanceHandshake()
     {
+        ReadChannelState();
         if (_authorized) return true;
         var tel = ReadNativeTelemetry();
         if ((tel.ChannelOpenMask & MessageOpen) == 0 || (tel.ChannelOpenMask & ChannelControl) == 0 || (tel.ChannelOpenMask & ChannelInput) == 0)
@@ -451,8 +472,15 @@ internal sealed class RustMediaPeer : IXboxMediaPeer, IRustDecodedVideoTrack
         if (_video.Update is { } update)
             SendText(ChannelControl, JsonSerializer.Serialize(update, json.ResolutionUpdate));
         lock (_gate)
-            if (!AcquireWriter()) throw new XboxPlaybackFault("connectionLost", "The controller channel could not be acquired.");
-        _authorized = true;
+        {
+            // Experimental announces the input protocol without taking a
+            // managed lease. The same native writer also owns idle Guide.
+            bool ready = StudioRuntime.Experimental
+                ? !_disposed && _handle != 0 && ar_media_controller_idle_v1(_handle, 0) == Ok
+                : AcquireWriter();
+            if (!ready) throw new XboxPlaybackFault("connectionLost", "The controller channel could not be acquired.");
+            _authorized = true;
+        }
         return true;
     }
 
@@ -476,7 +504,7 @@ internal sealed class RustMediaPeer : IXboxMediaPeer, IRustDecodedVideoTrack
     {
         lock (_gate)
         {
-            if (_disposed || _handle == 0 || report.IsEmpty) return false;
+            if (StudioRuntime.Experimental || _disposed || _handle == 0 || report.IsEmpty) return false;
             long start = Stopwatch.GetTimestamp();
             bool accepted = ar_media_session_send_controller(_handle, in MemoryMarshal.GetReference(report), (nuint)report.Length) == Ok;
             if (accepted) _sendMs[_sends++ % _sendMs.Length] = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
@@ -486,6 +514,7 @@ internal sealed class RustMediaPeer : IXboxMediaPeer, IRustDecodedVideoTrack
 
     public bool CheckTransport()
     {
+        ReadChannelState();
         uint state = ReadNativeTelemetry().PeerState;
         if (state == 4) throw new XboxPlaybackFault("connectionLost", "Rust MediaEngine transport failed.");
         if (state >= 3 && _authorized) throw new XboxPlaybackFault("connectionLost", "Rust MediaEngine transport closed.");
@@ -718,6 +747,8 @@ internal sealed class RustMediaPeer : IXboxMediaPeer, IRustDecodedVideoTrack
             if (_engine != 0)
                 return !_disposed && EngineView(out var snapshot) && snapshot.Live && snapshot.RouteReady &&
                     ar_engine_command_v1(_engine, snapshot.Generation, snapshot.Epoch, (uint)EngineCommand.Guide, 0) == Ok;
+            if (StudioRuntime.Experimental)
+                return !_disposed && _authorized && _handle != 0 && ar_media_controller_idle_v1(_handle, 1) == Ok;
             if (_disposed || _guideDown || !_authorized || !AcquireWriter()) return false;
             _guideDown = true;
             if (!WritePad(new ControllerState { Buttons = 0x0400 }, 0)) { _guideDown = false; return false; }
@@ -873,6 +904,7 @@ internal sealed class RustMediaPeer : IXboxMediaPeer, IRustDecodedVideoTrack
         lock (_gate)
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
+            if (StudioRuntime.Experimental) throw new InvalidOperationException("Use the native capture subscription in Experimental.");
             if (_frame is not null) throw new InvalidOperationException("An Xbox observation is already active.");
             _subscriptionStart = Stopwatch.GetTimestamp();
             _frame = frame;

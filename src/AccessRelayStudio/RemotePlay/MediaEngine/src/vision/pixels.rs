@@ -1,6 +1,6 @@
-//! Reusable BGRA indicator crop. A GPU source stages only the chosen region.
+//! Reusable BGRA readback for idle observers. A GPU stages only the chosen region.
 //! Keep the immediate context unlocked while waiting for the GPU and copying
-//! mapped bytes. No frame lease survives into OCR or evidence matching.
+//! mapped bytes. Each observer owns its staging texture.
 use crate::{
     engine::{Error, state},
     vision::{
@@ -41,7 +41,7 @@ struct Staging {
     height: u32,
 }
 #[derive(Default)]
-pub(super) struct Reader {
+pub(crate) struct Reader {
     stage: Option<Staging>,
     pub crop: Frame,
 }
@@ -120,18 +120,18 @@ impl Reader {
             };
             let mut destination = None;
             unsafe { device.CreateTexture2D(&desc, None, Some(&mut destination)) }
-                .map_err(|_| state("Cannot stage the speaker crop."))?;
+                .map_err(|_| state("Cannot stage the selected region."))?;
             self.stage = Some(Staging {
                 device: device.clone(),
                 width,
                 height,
-                texture: destination.ok_or_else(|| state("Missing speaker texture."))?,
+                texture: destination.ok_or_else(|| state("Missing staging texture."))?,
             });
         }
         let tex = &self
             .stage
             .as_ref()
-            .ok_or_else(|| state("Missing speaker texture."))?
+            .ok_or_else(|| state("Missing staging texture."))?
             .texture;
         if !self.crop.resize(crop, false) {
             return Ok(false);
@@ -179,7 +179,7 @@ impl Reader {
                     }
                     std::thread::park_timeout(Duration::from_millis(2));
                 }
-                Err(_) => return Err(state("Speaker crop readback failed.")),
+                Err(_) => return Err(state("Region readback failed.")),
             }
         }
         // The staging texture is private to this worker. The D3D11 mapping

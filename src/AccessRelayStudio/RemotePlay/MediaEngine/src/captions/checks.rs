@@ -321,7 +321,7 @@ fn stacked_icons_muted_rows_and_yield() {
                 )
                 .is_empty()
             );
-            let mut reader = pixels::Reader::default();
+            let mut reader = crate::vision::pixels::Reader::default();
             assert!(reader.frame(&frames, [0.0, 0.0, 1.0, 0.16]).unwrap());
             assert_eq!(indicator::rows(&reader.crop, || false).len(), 1);
         }
