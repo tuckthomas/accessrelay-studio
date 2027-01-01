@@ -8,6 +8,8 @@ mod faults;
 mod game;
 mod gst;
 #[cfg(test)]
+mod native_subscribers;
+#[cfg(test)]
 mod roundtrip;
 mod tap;
 mod training;
