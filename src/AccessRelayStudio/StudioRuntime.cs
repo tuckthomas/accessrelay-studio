@@ -52,6 +52,7 @@ internal sealed partial class StudioRuntime : IDisposable, IAsyncDisposable
     private readonly object _sync = new();
     private readonly CancellationTokenSource _stop = new();
     private readonly Thread? _worker;
+    private readonly ManagedControllerSteps? _managedSteps;
     private readonly TaskCompletionSource _pollingEnded = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private volatile bool _applicationExiting;
     private readonly object _shutdown = new();
@@ -297,11 +298,11 @@ internal sealed partial class StudioRuntime : IDisposable, IAsyncDisposable
     private void CancelLuaCalibrationLocked(string message, bool clearReceipt = true)
     {
         if (_trialRequest != 0) { _trialRequest = 0; _nativeOwner?.RevokeNow(); }
-        if (_luaCalibrationPickupAt != 0) { _luaCalibrationPickupAt = 0; _output?.Neutralize(); }
+        if (_luaCalibrationPickupAt != 0) { _luaCalibrationPickupAt = 0; NeutralizeLocked(_output); }
         if (_luaCalibrationControl is { } control)
         {
             _engine.CancelLua(control);
-            if (_luaCalibrationRunning) _output?.Neutralize();
+            if (_luaCalibrationRunning) NeutralizeLocked(_output);
         }
         _luaCalibrationControl = _luaCalibrationTrigger = null; _luaCalibrationRunning = false;
         _luaCalibrationMessage = message;
@@ -497,7 +498,7 @@ internal sealed partial class StudioRuntime : IDisposable, IAsyncDisposable
                 Interlocked.Increment(ref _selectionVersion);
                 _engine.SetEnabled(false); _sticky.Reset(); _smoother.Reset(); _navigation.ResetInput();
                 InvalidateVisionLocked("Input composition changed. Release controls and explicitly enable assistance again.");
-                _output?.Neutralize();
+                NeutralizeLocked(_output);
             }
             // Native enumeration/disposal may wait for a reader. Never hold the
             // controller/deadline lock while configuring physical devices.
@@ -539,7 +540,7 @@ internal sealed partial class StudioRuntime : IDisposable, IAsyncDisposable
             if (settings.Enabled) _engine.SetEnabled(false);
             InvalidateVisionLocked("Controller navigation changed. Assistance is off.");
             RestartNativeLocked();
-            _output?.Neutralize();
+            NeutralizeLocked(_output);
         }
     }
 
@@ -727,13 +728,14 @@ internal sealed partial class StudioRuntime : IDisposable, IAsyncDisposable
     public bool SubmitVisionPrediction(VisionPrediction prediction)
     {
         bool accepted;
-        long token = Volatile.Read(ref _lockMeasurementToken), requested = token != 0 ? Stopwatch.GetTimestamp() : 0;
+        long token = Volatile.Read(ref _lockMeasurementToken);
+        long requested = token != 0 || _managedSteps is not null ? Stopwatch.GetTimestamp() : 0;
         lock (_sync)
         {
             if (token != 0) _lockMeasurements.Record(RuntimeLockPath.VisionSubmission, token, requested, Stopwatch.GetTimestamp());
             var before = _vision.Status;
             accepted = _vision.Submit(prediction, Stopwatch.GetTimestamp());
-            if (accepted && _vision.StrokeStartDue(Stopwatch.GetTimestamp())) AdvanceVisionDeadlineLocked();
+            if (accepted && _vision.StrokeStartDue(Stopwatch.GetTimestamp())) AdvanceVisionDeadlineLocked(requested);
             CancelLostLockFeedbackLocked(before);
             var identity = new FeedbackIdentity(prediction.SessionGeneration, prediction.ShotToken);
             if (accepted && _lockedFeedback != identity)
@@ -808,6 +810,7 @@ internal sealed partial class StudioRuntime : IDisposable, IAsyncDisposable
             _ = Task.Run(RunNativeDesktopAsync);
             return;
         }
+        if (ControllerStepTrace.Enabled) _managedSteps = new();
         _releaseScheduler = new ReleaseScheduler(GetReleaseDeadline, AdvanceReleaseDeadline, HighResolutionReleaseTimer.TryCreate());
         _worker = new Thread(RunPoller) { IsBackground = true, Name = "Gamepad Studio input" };
         _worker.Start();
@@ -870,7 +873,7 @@ internal sealed partial class StudioRuntime : IDisposable, IAsyncDisposable
             _engine.Tick(default, PaddleButtons.None, false, _clock.ElapsedMilliseconds);
             InvalidateVisionLocked("Physical controller selection changed.");
             RestartNativeLocked();
-            _output?.Neutralize();
+            NeutralizeLocked(_output);
         }
     }
 
@@ -1018,7 +1021,7 @@ internal sealed partial class StudioRuntime : IDisposable, IAsyncDisposable
         _outputStatus = status;
         if (output is null)
             return;
-        try { output.Neutralize(); }
+        try { NeutralizeLocked(output); }
         finally
         {
             try { output.Dispose(); }
@@ -1060,7 +1063,11 @@ internal sealed partial class StudioRuntime : IDisposable, IAsyncDisposable
 
     private void RunPoller()
     {
-        try { Poll(); }
+        try
+        {
+            _managedSteps?.Start((ulong)_requestedGeneration);
+            Poll();
+        }
         finally
         {
             List<Action>? releases = _applicationExiting ? [] : null;
@@ -1077,7 +1084,11 @@ internal sealed partial class StudioRuntime : IDisposable, IAsyncDisposable
                 }
             }
             catch (Exception error) { _shutdownFailure = error; }
-            finally { _pollingEnded.TrySetResult(); }
+            finally
+            {
+                _managedSteps?.Stop();
+                _pollingEnded.TrySetResult();
+            }
 
             // Both readers are detached. From this point the poller owns only
             // detached native references and must not touch the runtime or HWND.
@@ -1136,6 +1147,7 @@ internal sealed partial class StudioRuntime : IDisposable, IAsyncDisposable
                 {
                     if (selection != _selectionVersion)
                         continue;
+                    long stepStarted = _managedSteps is not null ? Stopwatch.GetTimestamp() : 0;
                     if (lockToken != 0) _lockMeasurements.Record(RuntimeLockPath.InputPoll, lockToken, lockRequested, Stopwatch.GetTimestamp());
                     if (connection != input.ConnectionVersion)
                     {
@@ -1159,7 +1171,7 @@ internal sealed partial class StudioRuntime : IDisposable, IAsyncDisposable
                         _sticky.Reset(); _smoother.Reset(); _navigation.ResetInput();
                         _engine.Tick(default, PaddleButtons.None, false, now);
                         _feedback?.Stop();
-                        _output?.Neutralize();
+                        NeutralizeLocked(_output);
                     }
                     _inPlayerMenu = inPlayerMenu;
                     ControllerState state;
@@ -1228,7 +1240,7 @@ internal sealed partial class StudioRuntime : IDisposable, IAsyncDisposable
                     if (_vision.ScheduledRelease != beforeSchedule) _releaseScheduler?.Signal();
                     CancelLostLockFeedbackLocked(beforeVision);
                     _latestInputSampleTicks = sampleTicks;
-                    bool accepted = WriteTracedOutputLocked(state, VisionTrainingTraceKind.Poll, sampleTicks, input);
+                    bool accepted = WriteTracedOutputLocked(state, VisionTrainingTraceKind.Poll, sampleTicks, input, stepStarted);
                     CompleteLuaCalibrationLocked(input, state, accepted, now);
                     PublishReleaseFeedbackLocked();
                     Volatile.Write(ref _latest, new(input, state, _output is not null, _outputStatus,
@@ -1367,6 +1379,7 @@ internal sealed partial class StudioRuntime : IDisposable, IAsyncDisposable
 
     private void InvalidateVisionLocked(string reason)
     {
+        _managedSteps?.Invalidate();
         if (UsesNativeEngine) { _motionRevision++; _motionStarting = false; _motionMessage = reason; _motionDetails = null; }
         _nativeOwner?.RevokeNow();
         Movement.Configure(null);
@@ -1389,11 +1402,11 @@ internal sealed partial class StudioRuntime : IDisposable, IAsyncDisposable
         lock (_sync)
         {
             if (token != 0) _lockMeasurements.Record(RuntimeLockPath.ReleaseDeadline, token, requested, Stopwatch.GetTimestamp());
-            AdvanceVisionDeadlineLocked();
+            AdvanceVisionDeadlineLocked(callbackTimestamp);
         }
     }
 
-    private void AdvanceVisionDeadlineLocked()
+    private void AdvanceVisionDeadlineLocked(long started)
     {
         if (_stop.IsCancellationRequested) return;
         var before = _vision.Status;
@@ -1403,7 +1416,7 @@ internal sealed partial class StudioRuntime : IDisposable, IAsyncDisposable
         try
         {
             WriteTracedOutputLocked(_vision.Output, VisionTrainingTraceKind.DeadlineOutput,
-                _latestInputSampleTicks, _latest?.Input ?? default);
+                _latestInputSampleTicks, _latest?.Input ?? default, started);
             PublishReleaseFeedbackLocked();
             if (_latest is { } previous)
                 Volatile.Write(ref _latest, previous with { Output = _vision.Output, OutputActive = _output is not null });
@@ -1432,19 +1445,19 @@ internal sealed partial class StudioRuntime : IDisposable, IAsyncDisposable
     }
 
     private bool WriteTracedOutputLocked(ControllerState state, VisionTrainingTraceKind kind,
-        long sampleTicks, ControllerSample input)
+        long sampleTicks, ControllerSample input, long started)
     {
         var trace = _visionTrainingTrace;
         if (trace is null || sampleTicks < _visionTrainingTraceAttachedAt)
         {
-            bool sent = WriteOutputLocked(state, kind == VisionTrainingTraceKind.Poll && input.IsConnected ? sampleTicks : 0);
+            bool sent = WriteOutputLocked(state, kind, sampleTicks, input.IsConnected, started);
             RecordGameInputLocked(state, sampleTicks, input, sent);
             return sent;
         }
         bool outputAvailable = _output?.IsAvailable == true;
         long before = Stopwatch.GetTimestamp();
         bool accepted = false;
-        try { accepted = WriteOutputLocked(state, kind == VisionTrainingTraceKind.Poll && input.IsConnected ? sampleTicks : 0); return accepted; }
+        try { accepted = WriteOutputLocked(state, kind, sampleTicks, input.IsConnected, started); return accepted; }
         finally
         {
             long after = Stopwatch.GetTimestamp();
@@ -1458,12 +1471,57 @@ internal sealed partial class StudioRuntime : IDisposable, IAsyncDisposable
     private void RecordGameInputLocked(ControllerState state, long sampleTicks, ControllerSample input, bool accepted) =>
         _gameInputLog?.Record(new(sampleTicks, Stopwatch.GetTimestamp(), input.State, state, input.HeldPaddles, input.IsConnected, accepted));
 
-    private bool WriteOutputLocked(ControllerState state, long physicalSample = 0)
+    private void NeutralizeLocked(IControllerOutput? output)
     {
-        // This is the sole report-writing path for polling and deadline wakes alike.
-        if (_output is null) return false;
-        if (physicalSample > 0 && _output is ISampledStreamOutput sampled ? sampled.TryWriteSampled(state, physicalSample) : _output.TryWrite(state)) { _vision.RecordOutputSubmitted(state, Stopwatch.GetTimestamp()); return true; }
-        DisconnectOutput(_output.Status);
+        if (output is null) return;
+        if (_managedSteps is not { } steps)
+        {
+            output.Neutralize();
+            return;
+        }
+        // Neutralize returns void. Record the local handoff, without claiming delivery.
+        bool live = output is IXboxStreamOutput or { UsesVirtualDevice: true };
+        long before = Stopwatch.GetTimestamp();
+        try { output.Neutralize(); }
+        finally
+        {
+            steps.Offer(before, before, before, Stopwatch.GetTimestamp(),
+                command: true, live: live, accepted: false, neutral: true);
+        }
+    }
+
+    private bool WriteOutputLocked(ControllerState state, VisionTrainingTraceKind kind, long sampleTicks,
+        bool connected, long started)
+    {
+        bool command = kind != VisionTrainingTraceKind.Poll;
+        long physicalSample = !command && connected ? sampleTicks : 0;
+        var output = _output;
+        bool accepted = false;
+        long completed = 0;
+        if (_managedSteps is { } steps)
+        {
+            // The waiting placeholder accepts writes but has no destination.
+            bool live = output is IXboxStreamOutput or { UsesVirtualDevice: true };
+            long before = Stopwatch.GetTimestamp();
+            try { accepted = Handoff(output, state, physicalSample); }
+            finally
+            {
+                completed = Stopwatch.GetTimestamp();
+                steps.Offer(sampleTicks, started, before, completed, command, live, accepted);
+            }
+        }
+        else accepted = Handoff(output, state, physicalSample);
+        if (accepted)
+        {
+            _vision.RecordOutputSubmitted(state, completed != 0 ? completed : Stopwatch.GetTimestamp());
+            return true;
+        }
+        if (output is not null) DisconnectOutput(output.Status);
         return false;
     }
+
+    // The sole report-writing path for polling and deadline wakes alike.
+    private static bool Handoff(IControllerOutput? output, ControllerState state, long physicalSample) =>
+        output is not null && (physicalSample > 0 && output is ISampledStreamOutput sampled
+            ? sampled.TryWriteSampled(state, physicalSample) : output.TryWrite(state));
 }

@@ -22,12 +22,32 @@ internal static partial class RustMediaEngineNative
         nuint capacity, nuint bytes, out nuint count, out ulong lost);
 }
 
-internal sealed partial class RustEngineSession
+internal static class ControllerStepTrace
 {
+    internal const int BatchSize = 256;
+    internal const int Capacity = 4096;
+    internal const int IntervalMs = 200;
+
     // A startup benchmark alone must not turn on high-frequency instrumentation.
-    private static bool TraceControllerSteps =>
+    internal static bool Enabled =>
         Environment.GetEnvironmentVariable("ACCESSRELAY_CONTROLLER_TRACE") == "1" &&
         BenchmarkTrace.Enabled && BenchmarkProcess.StartFileTimeUtc.HasValue;
+
+    // Both readers reuse the array after Record finishes serializing this batch.
+    internal static void Write(string engine, ulong session, ulong generation, ulong lost,
+        ControllerStep[] batch, int count) =>
+        BenchmarkTrace.Record("controller.steps", new
+        {
+            engine, pid = Environment.ProcessId, frequency = Stopwatch.Frequency,
+            process_start_filetime = BenchmarkProcess.StartFileTimeUtc,
+            session, generation, lost,
+            steps = new ReadOnlyMemory<ControllerStep>(batch, 0, count)
+        });
+}
+
+internal sealed partial class RustEngineSession
+{
+    private static bool TraceControllerSteps => ControllerStepTrace.Enabled;
 
     // One optional consumer per session. No UI timer, task per poll, button
     // state, synchronous write on the controller or wait on device shutdown.
@@ -37,12 +57,12 @@ internal sealed partial class RustEngineSession
         {
             try
             {
-                var batch = new ControllerStep[256];
+                var batch = new ControllerStep[ControllerStepTrace.BatchSize];
                 nuint size = (nuint)Marshal.SizeOf<ControllerStep>();
                 ulong lastLoss = 0;
                 while (Volatile.Read(ref _id) == id)
                 {
-                    for (int i = 0; i < 16; i++)
+                    for (int i = 0; i < ControllerStepTrace.Capacity / batch.Length; i++)
                     {
                         int result = ar_engine_steps_v1(id, _generation, ref batch[0],
                             (nuint)batch.Length, size, out var count, out var lost);
@@ -51,19 +71,12 @@ internal sealed partial class RustEngineSession
                         if (count > (nuint)batch.Length) throw new InvalidDataException("Invalid controller timing batch.");
                         if (count > 0 || lastLoss != lost)
                         {
-                            // Record serializes immediately. The worker may reuse this array afterward.
-                            BenchmarkTrace.Record("controller.steps", new
-                            {
-                                pid = Environment.ProcessId, frequency = Stopwatch.Frequency,
-                                process_start_filetime = BenchmarkProcess.StartFileTimeUtc,
-                                session = id, generation = _generation, lost,
-                                steps = new ReadOnlyMemory<ControllerStep>(batch, 0, (int)count)
-                            });
+                            ControllerStepTrace.Write("rust", id, _generation, lost, batch, (int)count);
                             lastLoss = lost;
                         }
                         if (count < (nuint)batch.Length || Volatile.Read(ref _id) != id) break;
                     }
-                    await Task.Delay(200).ConfigureAwait(false);
+                    await Task.Delay(ControllerStepTrace.IntervalMs).ConfigureAwait(false);
                 }
             }
             catch (Exception error)

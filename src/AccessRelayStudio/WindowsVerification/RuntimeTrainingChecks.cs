@@ -3,6 +3,7 @@ using AccessRelayStudio;
 using AccessRelayStudio.Core;
 using AccessRelayStudio.Input;
 using AccessRelayStudio.Output;
+using AccessRelayStudio.RemotePlay;
 
 internal static class RuntimeTrainingChecks
 {
@@ -59,6 +60,48 @@ internal static class RuntimeTrainingChecks
         Console.WriteLine("SUCCESS: runtime training entry/enable/recording races, profile guards, manual passthrough, allowed stops and explicit resume verified with simulated devices.");
         TraceCaptureChecks();
         TraceBufferChecks();
+        ControllerStepChecks();
+    }
+
+    private static void ControllerStepChecks()
+    {
+        var trace = new ManagedControllerSteps();
+        var rows = new RustMediaEngineNative.ControllerStep[ControllerStepTrace.BatchSize + 1];
+        Check(System.Runtime.InteropServices.Marshal.SizeOf<RustMediaEngineNative.ControllerStep>() == 56,
+            "Controller step size differs from the native trace.");
+        trace.Offer(100, 110, 120, 130, command: false, live: false, accepted: true);
+        trace.Offer(100, 140, 150, 160, command: true, live: true, accepted: true);
+        trace.Invalidate();
+        trace.Offer(170, 180, 190, 189, command: false, live: true, accepted: false);
+        trace.Offer(200, 210, 220, 230, command: false, live: true, accepted: false);
+        trace.Offer(240, 240, 240, 250, command: true, live: true, accepted: false, neutral: true);
+        Check(trace.Read(rows, out ulong lost) == 4 && lost == 1
+            && rows[0] is { Sequence: 1, Epoch: 1, Sample: 100, Started: 110, Flags: 0 }
+            && rows[1] is { Sequence: 2, Epoch: 1, Sample: 140, Started: 140, Flags: 7 }
+            && rows[2] is { Sequence: 4, Epoch: 2, Before: 220, Completed: 230, Flags: 2 }
+            && rows[3] is { Sequence: 5, Epoch: 2, Before: 240, Completed: 250, Flags: 11 },
+            "Controller timing mixed observation, command, delivery or invalid clocks.");
+        var row = System.Text.Json.JsonSerializer.SerializeToElement(rows[0]);
+        Check(row.EnumerateObject().Select(p => p.Name).Order(StringComparer.Ordinal).SequenceEqual(
+            new[] { "Before", "Completed", "Epoch", "Flags", "Sample", "Sequence", "Started" }),
+            "The controller timing trace must contain only timing, ordering and route status.");
+
+        var pressure = new ManagedControllerSteps();
+        pressure.Offer(1, 2, 3, 4, command: false, live: true, accepted: true);
+        long allocated = GC.GetAllocatedBytesForCurrentThread();
+        for (int i = 1; i < ControllerStepTrace.Capacity + 3; i++)
+            pressure.Offer(1, 2, 3, 4, command: false, live: true, accepted: true);
+        Check(GC.GetAllocatedBytesForCurrentThread() == allocated, "A controller timing append allocated memory.");
+        ulong next = 4;
+        int count;
+        while ((count = pressure.Read(rows, out lost)) != 0)
+        {
+            Check(lost == 3 && count <= 256, "Controller timing lost the overflow count or exceeded the batch limit.");
+            for (int i = 0; i < count; i++)
+                Check(rows[i].Sequence == next++ && rows[i].Flags == 6,
+                    "Controller timing lost chronological order at the ring boundary.");
+        }
+        Check(next == ControllerStepTrace.Capacity + 4 && lost == 3, "Controller timing did not retain the newest reports.");
     }
 
     private static void TraceCaptureChecks()

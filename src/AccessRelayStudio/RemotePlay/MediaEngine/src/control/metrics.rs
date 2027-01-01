@@ -16,6 +16,7 @@ const LIMIT: usize = 4096;
 const COMMAND: u32 = 1;
 const LIVE: u32 = 2;
 const ACCEPTED: u32 = 4;
+pub(super) const NEUTRAL: u32 = 8;
 
 pub(super) fn flags(command: bool, live: bool, accepted: bool) -> u32 {
     (u32::from(command) * COMMAND)
@@ -177,10 +178,12 @@ mod checks {
         steps.offer(7, 10, 11, 12, 13, flags(false, false, true));
         steps.offer(7, 10, 14, 15, 16, flags(true, true, true));
         steps.offer(8, 0, 17, 18, 19, flags(false, true, false));
+        steps.offer(8, 20, 20, 21, 22, flags(true, true, true) | NEUTRAL);
         steps.offer(8, 24, 20, 21, 22, 0);
         steps.offer(8, 23, 24, 25, 24, 0);
         let q = steps.queue.lock().unwrap();
-        assert_eq!(q.len(), 3);
+        assert_eq!(q.len(), 4);
+        assert_eq!((q[3].sample, q[3].flags), (20, 15));
         assert_eq!((q[0].sample, q[0].flags), (10, 0));
         assert_eq!((q[1].sample, q[1].flags), (14, 7));
         assert_eq!((q[2].sample, q[2].flags), (17, 3));

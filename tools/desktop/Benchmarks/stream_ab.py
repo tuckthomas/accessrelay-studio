@@ -171,7 +171,8 @@ def report(rows):
 
 def _trace_bounds(trace, identity):
     """Parse paired restart markers and return a coverage classifier."""
-    if any(type(trace[key]) is not int or trace[key] != n for key, n in identity.items()):
+    if any(type(trace[key]) is not int or trace[key] != identity[key]
+           for key in ("pid", "process_start", "frequency")):
         raise ValueError("GC trace belongs to another process lifetime or QPC clock")
     start, end, pauses = trace["start"], trace["end"], trace["pauses"]
     gaps, lost = trace.get("gaps", []), trace.get("lost_events", 0)
@@ -243,6 +244,16 @@ def correlate_trace(document):
     if any(type(n) is not int or n < 0 for n in identity.values()) or not identity["pid"]:
         raise ValueError("invalid process or clock identity")
     intervals, trace = document["intervals"], document.get("trace")
+    # Keep the exact FILETIME when supplied. It identifies a process, never a QPC tick.
+    if "process_start_filetime" in document:
+        stamp = document["process_start_filetime"]
+        if type(stamp) is not int or stamp <= 0:
+            raise ValueError("invalid process creation FILETIME")
+        identity["process_start_filetime"] = stamp
+    if trace is not None and "process_start_filetime" in trace:
+        stamp = trace["process_start_filetime"]
+        if type(stamp) is not int or stamp != identity.get("process_start_filetime"):
+            raise ValueError("GC events belong to another process lifetime")
     if not isinstance(intervals, list):
         raise ValueError("intervals must be an array")
     # Validate every interval, including unobserved rows, without inferring zero.
@@ -293,6 +304,8 @@ def correlate_vision(document, diagnostic):
     if (engine not in ("managed", "rust") or type(diagnostic.get("version")) is not int
             or diagnostic["version"] != (4 if engine == "managed" else 5)):
         raise ValueError("expected a managed v4 or Rust v5 frame diagnostic with exact timestamps")
+    if document.get("controller_engine", "unspecified") not in (engine, "unspecified"):
+        raise ValueError("controller and vision engines do not match")
     _same_process(document, diagnostic, ("processId", "stopwatchFrequency", "processStartFileTimeUtc"))
     frames, count = diagnostic.get("frames"), diagnostic.get("sampleCount")
     if (not isinstance(frames, list) or type(count) is not int or count != len(frames)
@@ -367,18 +380,28 @@ def include_controller(document, events):
                               or any(type(x) is not int for x in ticks) or not 0 <= ticks[0] < ticks[1]):
         raise ValueError("invalid controller completion window")
     intervals, sessions = list(extra), {}
+    selected = document.get("controller_engine")
+    if "controller_engine" in document and selected not in ("rust", "managed"):
+        raise ValueError("expected controller_engine to be managed or rust")
     for event in events:
         if event.get("stage") != "controller.steps":
             continue
         batch = event["details"]
         _same_process(document, batch)
+        engine = batch.get("engine", "unspecified")
+        if "engine" in batch and engine not in ("managed", "rust"):
+            raise ValueError("unknown controller engine")
+        if selected is not None and selected != engine:
+            raise ValueError("mixed or mismatched controller engines")
+        selected = engine
         session, generation, lost = (batch[k] for k in ("session", "generation", "lost"))
         steps = batch["steps"]
         if (any(type(x) is not int for x in (session, generation, lost)) or min(session, generation) <= 0
                 or lost < 0 or not isinstance(steps, list) or len(steps) > 256):
             raise ValueError("invalid controller batch header")
-        state = sessions.setdefault(session, dict(session=session, generation=generation, lost=0,
-                                                  sequence_gaps=0, last_sequence=0, included=0))
+        state = sessions.setdefault((engine, session), dict(
+            engine=engine, session=session, generation=generation, lost=0,
+            sequence_gaps=0, last_sequence=0, included=0))
         if generation != state["generation"] or lost < state["lost"]:
             raise ValueError("controller generation or loss counter changed unexpectedly")
         state["lost"] = lost
@@ -387,23 +410,26 @@ def include_controller(document, events):
             seq, epoch, sample, started, before, completed, flags = row
             if (any(type(x) is not int for x in row) or seq <= state["last_sequence"] or epoch <= 0
                     or not 0 < sample <= started <= before <= completed
-                    or flags & ~7 or (flags & 4 and not flags & 2)):
+                    or flags & ~15 or (flags & 4 and not flags & 2)
+                    or (flags & 8 and (not flags & 1 or engine == "unspecified"
+                                       or (engine == "managed" and flags & 4)))):
                 raise ValueError("invalid controller sequence, clocks or delivery flags")
             state["sequence_gaps"] += seq - state["last_sequence"] - 1
             state["last_sequence"] = seq
             if ticks is not None and not ticks[0] <= completed < ticks[1]:
                 continue
             state["included"] += 1
-            command = bool(flags & 1)
-            intervals.append(dict(stage="controller_command" if command else "controller_poll",
+            command, neutral = bool(flags & 1), bool(flags & 8)
+            stage = "controller_neutral" if neutral else "controller_command" if command else "controller_poll"
+            intervals.append(dict(stage=stage,
                                   start=started if command else sample, end=completed,
-                                  session=session, generation=generation, epoch=epoch, sequence=seq,
+                                  engine=engine, session=session, generation=generation, epoch=epoch, sequence=seq,
                                   started=started, before_send=before, live=bool(flags & 2),
-                                  accepted=bool(flags & 4),
+                                  accepted=None if neutral and engine == "managed" else bool(flags & 4),
                                   handoff_ms=(completed-before) * 1000 / document["frequency"]))
     if len(intervals) == len(extra):
         raise ValueError("no controller steps in the selected window")
-    return {**document, "intervals": intervals}, list(sessions.values())
+    return {**document, "controller_engine": selected, "intervals": intervals}, list(sessions.values())
 
 
 def correlate_xbox_passes(document, passes):

@@ -124,6 +124,10 @@ class Tests(unittest.TestCase):
                   batch(2, [dict(poll, Sample=1080, Started=1080, Before=1080, Completed=1082, Flags=0)])]
         merged, sessions = include_controller(base, iter(events))
         self.assertEqual(len(base["intervals"]), 1)
+        self.assertEqual(merged["controller_engine"], "unspecified")
+        self.assertEqual(correlate_trace(merged)["process_start_filetime"], identity["process_start_filetime"])
+        with self.assertRaises(ValueError):
+            correlate_trace(dict(merged, trace=dict(trace, process_start_filetime=123)))
         self.assertEqual([(s["lost"], s["sequence_gaps"]) for s in sessions], [(1, 1), (0, 0)])
         rows = correlate_trace(merged)["intervals"]
         self.assertEqual([r["stage"] for r in rows], ["wait", "controller_poll", "controller_command", "controller_poll"])
@@ -135,6 +139,43 @@ class Tests(unittest.TestCase):
         selected, _ = include_controller(dict(base, controller_window=[1026, 1075]), events)
         self.assertEqual(len(selected["intervals"]), 2)
         self.assertEqual(selected["intervals"][-1]["sequence"], 1)
+
+    def test_controller_trace_requires_one_engine_per_measurement(self):
+        doc = dict(pid=8, process_start=1000, frequency=1000, process_start_filetime=123456789)
+        step = dict(Sequence=1, Epoch=1, Sample=1010, Started=1012, Before=1014, Completed=1018, Flags=6)
+        def event(engine, session=1):
+            return dict(stage="controller.steps", details=dict(
+                doc, generation=session, session=session, engine=engine, lost=0, steps=[step]))
+        managed = event("managed")
+        result, sessions = include_controller(dict(doc, controller_engine="managed"), [managed])
+        self.assertEqual(sessions[0]["engine"], "managed")
+        self.assertEqual(result["intervals"][0]["engine"], "managed")
+        window = dict(version=4, engine="managed", processId=8, processStartFileTimeUtc=123456789,
+                      stopwatchFrequency=1000, sampleCount=1,
+                      frames=[dict(sequence=1, captureTicks=1001, startedTicks=1002, completedTicks=1003)])
+        self.assertEqual(len(correlate_vision(result, window)["intervals"]), 3)
+        with self.assertRaisesRegex(ValueError, "engines do not match"):
+            correlate_vision(result, dict(window, version=5, engine="rust"))
+        for events in ([managed, event("rust", 2)], [event("other")], [event(None)]):
+            with self.assertRaises(ValueError):
+                include_controller(doc, events)
+        with self.assertRaises(ValueError):
+            include_controller(dict(doc, controller_engine="rust"), [managed])
+
+    def test_neutral_handoff_distinguishes_missing_acceptance_from_refusal(self):
+        doc = dict(pid=8, process_start=1000, frequency=1000, process_start_filetime=123456789)
+        def neutral(engine, flags):
+            step = dict(Sequence=1, Epoch=1, Sample=1010, Started=1010, Before=1010, Completed=1011, Flags=flags)
+            batch = dict(doc, generation=1, session=1, engine=engine, lost=0, steps=[step])
+            merged, _ = include_controller(doc, [dict(stage="controller.steps", details=batch)])
+            return merged["intervals"][0]
+        self.assertIsNone(neutral("managed", 11)["accepted"])
+        self.assertIs(neutral("rust", 11)["accepted"], False)
+        self.assertIs(neutral("rust", 15)["accepted"], True)
+        self.assertEqual(neutral("rust", 15)["stage"], "controller_neutral")
+        for engine, flags in (("managed", 15), ("rust", 8), ("rust", 16)):
+            with self.assertRaises(ValueError):
+                neutral(engine, flags)
 
     def test_invalid_controller_trace_cannot_create_an_observed_zero(self):
         doc = dict(pid=8, process_start=1000, frequency=1000, process_start_filetime=123456789)

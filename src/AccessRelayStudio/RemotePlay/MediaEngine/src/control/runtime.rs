@@ -1110,7 +1110,7 @@ impl Control {
                 now,
                 before,
                 completed,
-                metrics::flags(deadline, live, accepted),
+                metrics::flags(deadline, live, accepted) | if record { 0 } else { metrics::NEUTRAL },
             );
         }
         accepted
