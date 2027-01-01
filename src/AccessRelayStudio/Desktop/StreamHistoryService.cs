@@ -161,7 +161,7 @@ internal sealed partial class DesktopVisionService
         try
         {
             var baseline = session.HistoryWindow(from, from);
-            long previousDrops = baseline.ReplacedCaptureFrames, previousMisses = baseline.MissedDeadlines;
+            long previousDrops = baseline.ReplacedCaptureFrames, previousMisses = baseline.MissedDeadlines, previousLoss = baseline.LostMetricSamples;
             using var timer = new PeriodicTimer(TimeSpan.FromSeconds(10));
             do
             {
@@ -174,7 +174,8 @@ internal sealed partial class DesktopVisionService
                 if (reading.ElapsedSeconds <= 0) continue;
                 int interval = Interlocked.Increment(ref intervals.Next) - 1;
                 string id = intervals.Id;
-                var row = VisionSummary.Create(id, interval, end, reading, previousDrops, previousMisses);
+                var row = VisionSummary.Create(id, interval, end, reading, previousDrops, previousMisses, previousLoss);
+                previousLoss = reading.LostMetricSamples;
                 previousDrops = reading.ReplacedCaptureFrames;
                 previousMisses = reading.MissedDeadlines;
                 store.Offer(new HistoryEvent($"vision/{id}/{interval}", "VisionMetrics", null, HistoryLane.Sample, 1,
@@ -190,7 +191,7 @@ internal sealed partial class DesktopVisionService
 
 internal static class VisionSummary
 {
-    internal static object Create(string id, int interval, long end, VisionPerformanceSnapshot reading, long previousDrops, long previousMisses)
+    internal static object Create(string id, int interval, long end, VisionPerformanceSnapshot reading, long previousDrops, long previousMisses, long previousLoss = 0)
     {
         var noModel = reading.ModelManifestHash == null;
         return new
@@ -207,7 +208,8 @@ internal static class VisionSummary
             replacedFrames = reading.ReplacedCaptureFrames >= previousDrops ? reading.ReplacedCaptureFrames - previousDrops : (long?)null,
             missedDeadlines = reading.MissedDeadlines >= previousMisses ? reading.MissedDeadlines - previousMisses : (long?)null,
             overBudget = reading.TotalDecisions == 0 ? null : (int?)reading.DecisionBudgetExceededCount,
-            reading.IncompleteWindow, reading.CaptureWidth, reading.CaptureHeight, reading.SettingsFingerprint,
+            IncompleteWindow = reading.IncompleteWindow || reading.LostMetricSamples != previousLoss,
+            reading.CaptureWidth, reading.CaptureHeight, reading.SettingsFingerprint,
             reading.LatestHelperHandoffMs, reading.PreprocessingBackend, reading.Crop, endTicks = end
         };
     }

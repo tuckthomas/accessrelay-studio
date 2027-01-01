@@ -7,6 +7,7 @@ namespace AccessRelayStudio.Core;
 /// Each successfully opened engine worker owns a separate native session and module reference.</summary>
 internal interface INativeLiveProfile
 {
+    string ManifestHash { get; }
     T OpenNative<T>(VisionSettings settings, Func<nint, nint, byte[], T> open);
 }
 
@@ -89,6 +90,7 @@ internal sealed class NativeVisionPlugin : IVisionGamePlugin, IGameControllerPlu
 
     private sealed class Profile(Session root, ProfileData metadata) : IVisionCaptureProfile, INativeLiveProfile
     {
+        public string ManifestHash => root.ManifestHash;
         public T OpenNative<T>(VisionSettings settings, Func<nint, nint, byte[], T> open)
         {
             ValidateLiveAssistance(settings);

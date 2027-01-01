@@ -21,6 +21,10 @@ List every lost span in `trace.gaps` as a half-open tick pair, widened to cover 
 
 The benchmark also accepts controller-only, direct, window and combined workloads. The controller and capture arrays accept intervals, queue depth, drops, deadline errors and misses, along with process GC, allocation and private-memory measurements. All evidence stays outside the repositories.
 
+## Native performance runs
+
+Experimental saves format 5 for native vision windows. The manifest hash identifies the loaded temporal manifest or the installed native provider package. A capture-only run can omit it. A configured GPU preference does not prove a GPU tensor ran. Use the recorded provider, preprocessing path and mode bits. Native observations carry null managed allocation and Gen 0–2 counters. Measure process work separately and join GC pauses using the trace protocol above. Treat a nonzero `lostMetricSamples` as incomplete coverage. The desktop refuses direct timing comparisons between instrumentation revisions or incomplete runs. Use the paired protocol for cross-engine evidence.
+
 ## Paired protocol
 
 Freeze the OS, power mode, CPU/GPU, driver, monitor cadence, model and plugin hashes, settings fingerprint, provider and device. Record the backend actually selected. Alternate baseline and candidate order across at least three pairs per case. Repeat with diagnostics off and on. Isolate idle, steady and peak windows. Run controller-only, direct decode, external window capture and combined pose, voice effects, captions and recording cases separately. Retain the existing 240-frame XboxAbBenchmark as a short decode comparison, separate from the full replay.

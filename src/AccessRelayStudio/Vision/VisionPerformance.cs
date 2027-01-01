@@ -12,7 +12,7 @@ internal readonly record struct VisionLatencyStatistics(int Samples, double? Lat
 
 internal sealed record VisionPerformanceContext(string ExecutionProvider, string? ModelManifestHash,
     string AnimationProfile, string CameraView, VisionCrop Crop, int CaptureWidth, int CaptureHeight,
-    string SettingsFingerprint, long MeasurementGeneration = 0, string PreprocessingBackend = "cpu-rgb-v2");
+    string SettingsFingerprint, long MeasurementGeneration = 0, string PreprocessingBackend = "cpu-rgb-v2", bool NativeEngine = false);
 
 internal readonly record struct VisionPerformanceFrame(long Sequence, long CaptureTimestamp, long StartedTimestamp,
     long CompletedTimestamp, bool HasDecision, double? PreprocessingMs, double? InferenceWithTransfersMs,
@@ -56,10 +56,16 @@ internal sealed record VisionPerformanceSnapshot
     public int DecisionBudgetExceededCount { get; init; }
     public long AutomatedReleases { get; init; }
     public long MissedDeadlines { get; init; }
-    public long WindowAllocatedBytes { get; init; }
-    public long WindowGen0Collections { get; init; }
-    public long WindowGen1Collections { get; init; }
-    public long WindowGen2Collections { get; init; }
+    // Native workers do not sample the managed thread or process GC counters.
+    // Keep unobserved values distinct from a measured zero in exported runs.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool NativeEngine { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public long LostMetricSamples { get; init; }
+    public long? WindowAllocatedBytes { get; init; } = 0;
+    public long? WindowGen0Collections { get; init; } = 0;
+    public long? WindowGen1Collections { get; init; } = 0;
+    public long? WindowGen2Collections { get; init; } = 0;
     public bool RecordingTraining { get; init; }
     public bool Armed { get; init; }
     public double? LatestHelperHandoffMs { get; init; }
@@ -126,7 +132,7 @@ internal sealed class VisionPerformanceBuffer
 
     internal VisionPerformanceSnapshot Snapshot(long replacedCaptureFrames = 0, long automatedReleases = 0,
         long missedDeadlines = 0, double? helperHandoffMs = null, bool armed = false, bool recordingTraining = false, RuntimeLockSnapshot? runtimeLocks = null,
-        long? afterTicks = null, long? throughTicks = null)
+        long? afterTicks = null, long? throughTicks = null, long lostMetricSamples = 0)
     {
         var copy = ArrayPool<VisionPerformanceFrame>.Shared.Rent(Capacity);
         var values = ArrayPool<double>.Shared.Rent(Capacity);
@@ -219,14 +225,18 @@ internal sealed class VisionPerformanceBuffer
                 ElapsedSeconds = elapsed, TotalFrames = totalFrames, TotalDecisions = decisions, TotalInferences = inferences,
                 ReplacedCaptureFrames = replacedCaptureFrames, ProcessingFps = elapsed > 0 ? totalFrames / elapsed : 0,
                 FrameAge = Statistics(0), Processing = Statistics(1), FrameToDecision = Statistics(2),
-                ConfidenceMedian = confidenceMedian, ConfidenceSamples = confidenceSamples, IncompleteWindow = incomplete,
+                ConfidenceMedian = confidenceMedian, ConfidenceSamples = confidenceSamples, IncompleteWindow = incomplete || (!afterTicks.HasValue && lostMetricSamples != 0),
                 Preprocessing = Statistics(3), InferenceWithTransfers = Statistics(4), DecisionBudgetMs = budget,
                 CaptureReadback = Statistics(5), MeasurementGeneration = context.MeasurementGeneration,
                 OptionalImageReadback = Statistics(6), WindowOptionalImageReadbackBytes = optionalBytes, WindowFreshnessReadbackBytes = freshnessBytes,
                 RuntimeLocks = runtimeLocks?.Generation == context.MeasurementGeneration ? runtimeLocks : null,
                 DecisionBudgetExceededCount = exceeded, AutomatedReleases = automatedReleases, MissedDeadlines = missedDeadlines,
-                WindowAllocatedBytes = allocated, WindowGen0Collections = gen0, WindowGen1Collections = gen1,
-                WindowGen2Collections = gen2, RecordingTraining = recordingTraining, Armed = armed,
+                NativeEngine = context.NativeEngine, LostMetricSamples = lostMetricSamples,
+                WindowAllocatedBytes = context.NativeEngine ? null : allocated,
+                WindowGen0Collections = context.NativeEngine ? null : gen0,
+                WindowGen1Collections = context.NativeEngine ? null : gen1,
+                WindowGen2Collections = context.NativeEngine ? null : gen2,
+                RecordingTraining = recordingTraining, Armed = armed,
                 LatestHelperHandoffMs = helperHandoffMs is >= 0 && double.IsFinite(helperHandoffMs.Value) ? helperHandoffMs : null
             };
         }
@@ -243,6 +253,8 @@ internal sealed class VisionPerformanceBuffer
 internal sealed record VisionPerformanceRun
 {
     public int Version { get; init; } = 4;
+    internal static VisionPerformanceRun Create(string label, VisionPerformanceSnapshot snapshot) =>
+        new() { Version = snapshot.NativeEngine ? 5 : 4, Label = label, Snapshot = snapshot };
     public Guid RunId { get; init; } = Guid.NewGuid();
     public string Label { get; init; } = "Performance run";
     public DateTimeOffset CreatedAtUtc { get; init; } = DateTimeOffset.UtcNow;
@@ -284,6 +296,8 @@ internal static class VisionPerformanceRuns
         Validate(baseline); Validate(current);
         if (baseline.Version != current.Version) return new(false, "Measurement format changed. Recollect the baseline with the current instrumentation before comparing runs.");
         var a = baseline.Snapshot; var b = current.Snapshot;
+        if (a.LostMetricSamples != 0 || b.LostMetricSamples != 0)
+            return new(false, "Some frame measurements were lost. Collect complete runs before comparing timings.");
         if (a.ModelManifestHash is null || b.ModelManifestHash is null ||
             a.FrameToDecision.Samples < 100 || b.FrameToDecision.Samples < 100)
             return new(false, "Collect at least 100 model decisions in each run. Capture-only frames do not count as decisions.");
@@ -299,10 +313,15 @@ internal static class VisionPerformanceRuns
 
     private static void Validate(VisionPerformanceRun run)
     {
-        if (run.Version is not (1 or 2 or 3 or 4) || run.RunId == Guid.Empty || string.IsNullOrWhiteSpace(run.Label) || run.Label.Length > 80 ||
+        if (run.Version is not (1 or 2 or 3 or 4 or 5) || run.RunId == Guid.Empty || string.IsNullOrWhiteSpace(run.Label) || run.Label.Length > 80 ||
             run.Label.Any(char.IsControl) || run.Snapshot is not { } data)
             throw new InvalidDataException("The performance run version, label or snapshot is invalid.");
-        if (data.ExecutionProvider is not ("Capture only" or "CPUExecutionProvider" or "CUDAExecutionProvider") ||
+        bool native = run.Version == 5;
+        if (native != data.NativeEngine || data.LostMetricSamples < 0 || (!native && data.LostMetricSamples != 0) ||
+            native != (data.WindowAllocatedBytes is null) || native != (data.WindowGen0Collections is null) ||
+            native != (data.WindowGen1Collections is null) || native != (data.WindowGen2Collections is null) ||
+            (data.ExecutionProvider is not ("Capture only" or "CPUExecutionProvider" or "CUDAExecutionProvider") &&
+                !(native && data.ExecutionProvider == "NativeVisionProvider" && data.ModelManifestHash is not null)) ||
             data.PreprocessingBackend is not ("cpu-rgb-v2" or "d3d11-cuda-rgb-v2-experimental") ||
             (data.PreprocessingBackend == "d3d11-cuda-rgb-v2-experimental" && (data.Armed || data.AutomatedReleases != 0)) ||
             !VisionModelManifest.IsSha256(data.SettingsFingerprint) ||

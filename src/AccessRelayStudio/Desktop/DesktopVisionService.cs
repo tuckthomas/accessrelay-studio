@@ -171,7 +171,7 @@ internal sealed partial class DesktopVisionService : IDesktopModule
         }
         var preview = _direct ? null : Volatile.Read(ref _preview);
         VisionPerformanceComparison? comparison = _baseline is not null && _session is not null && _performance is { TotalFrames: > 0 }
-            ? VisionPerformanceRuns.Compare(_baseline, new VisionPerformanceRun { Label = "Current observation", Snapshot = _performance }) : null;
+            ? VisionPerformanceRuns.Compare(_baseline, VisionPerformanceRun.Create("Current observation", _performance)) : null;
         return new
         {
             notice = _notice, busy = Volatile.Read(ref _busy) != 0 || _areaDetection is { IsCompleted: false }, session = _session?.Status,

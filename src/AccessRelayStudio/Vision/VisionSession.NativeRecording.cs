@@ -72,7 +72,8 @@ internal sealed partial class VisionSession
                     selection = context, settings = capture.Settings,
                     captureTimeBasis = window == 0 ? CapturePipelineSnapshot.DecoderReceipt : CapturePipelineSnapshot.WindowReceipt,
                     appVersion = System.Reflection.Assembly.GetEntryAssembly()?.GetName().Version?.ToString(),
-                    predictor = new { capture.Name, Action = _nativeAction }, engine = "rust", capture.Plan.RunId
+                    predictor = new { capture.Name, Action = _nativeAction }, engine = "rust", capture.Plan.RunId,
+                    modelManifestHash = owner.AnalysisManifestHash
                 };
                 result = await owner.RecordAsync(UsesShotClips ? EngineRecordingMode.Clips : EngineRecordingMode.Images, folder,
                     new(capture.Source?.Title ?? "Xbox Remote Play", "BGRA8", capture.Plan.PrimaryId, selected),

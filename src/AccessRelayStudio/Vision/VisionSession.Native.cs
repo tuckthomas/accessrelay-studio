@@ -34,7 +34,7 @@ internal sealed partial class VisionSession
                 throw new InvalidOperationException("Wait for the previous capture and recording to finish.");
             _nativeAction = descriptor?.Action;
             var run = _runtime.BeginNativeCapture(settings, _nativeAction, peer);
-            var capture = new NativeCapture(peer, source, profile, settings, plan with { RunId = run }, historyOwner, name);
+            var capture = new NativeCapture(peer, source, profile, settings, plan with { RunId = run, ObservePredictor = descriptor is not null }, historyOwner, name);
             _basePlan = capture.Plan;
             _nativeCapture = capture;
             _stop?.Dispose();
@@ -43,7 +43,7 @@ internal sealed partial class VisionSession
             _stopping = false;
             _activeSettings = settings;
             _nativeSource = 0;
-            _sampleLoss = 0; _lastVision = default;
+            _rejectedSamples = _sampleLoss = 0; _lastVision = default;
             _trainingInhibited = false;
             AnalysisEnabled = plan.Mode == EngineVisionMode.Live;
             _poseEnabled = plan.EnablePose;
@@ -57,8 +57,7 @@ internal sealed partial class VisionSession
             _metricCount = _metricIndex = 0;
             _performanceReleaseBaseline = _performanceMissBaseline = _performanceReplacedFrames = 0;
             _lockMeasurementToken = _runtime.BeginLockMeasurements();
-            _performance.Reset(new(name, null, settings.AnimationProfile, settings.CameraView, settings.Crop,
-                0, 0, VisionPerformanceBuffer.Fingerprint(settings), _lockMeasurementToken, settings.PreprocessingBackendName));
+            ResetNativePerformanceLocked(capture, default, null);
             _nativeLoop = Task.Run(() => ObserveNativeAsync(capture, stop));
         }
     }
@@ -79,7 +78,6 @@ internal sealed partial class VisionSession
         RustEngineSession? owner = null;
         Exception? failure = null;
         bool started = false;
-        var batch = new FrameSample[256];
         try
         {
             owner = await _runtime.RequireNativeEngineAsync(stop).ConfigureAwait(false);
@@ -99,7 +97,7 @@ internal sealed partial class VisionSession
                 lock (_gate) change = _change;
                 if (change != null)
                 {
-                    DrainNativeMetrics(owner, batch);
+                    DrainNativeMetrics(owner);
                     capture = await ApplyNativeChangeAsync(capture, owner, change, stop).ConfigureAwait(false);
                     lastRead = 0;
                 }
@@ -117,17 +115,12 @@ internal sealed partial class VisionSession
                     {
                         _nativeSource = (long)state.SourceEpoch;
                         ClearNativeViewLocked();
-                        _performance.Reset(new(capture.Name, _modelHash, capture.Settings.AnimationProfile, capture.Settings.CameraView,
-                            capture.Settings.Crop, (int)state.Width, (int)state.Height, VisionPerformanceBuffer.Fingerprint(capture.Settings),
-                            _lockMeasurementToken, capture.Settings.PreprocessingBackendName));
-                        _performanceReleaseBaseline = _runtime.VisionStatus.AutomatedReleases;
-                        _performanceMissBaseline = _runtime.VisionStatus.MissedDeadlines;
-                        _performanceDropBaseline = (long)state.Dropped;
+                        lastRead = 0;
                     }
                 }
                 if (state.Capture > 0 && (lastRead == 0 || Stopwatch.GetElapsedTime(lastRead).TotalMilliseconds >= 350))
                 {
-                    ReadNativeMetrics(owner, batch, state);
+                    DrainNativeMetrics(owner, oneBatch: true);
                     lastRead = Stopwatch.GetTimestamp();
                 }
                 var display = owner.Presentation(state, picture, _poseOverlayActive && _poseEnabled);
@@ -168,7 +161,7 @@ internal sealed partial class VisionSession
             if (started && owner != null)
             {
                 owner.RevokeNow();
-                DrainNativeMetrics(owner, batch);
+                DrainNativeMetrics(owner);
                 try { await owner.StopVisionAsync().ConfigureAwait(false); }
                 catch (Exception error) { if (owner == _runtime.NativeEngine) failure ??= error; }
             }
@@ -242,8 +235,7 @@ internal sealed partial class VisionSession
             loaded ? "Waiting for valid model evidence before arming." : "Observing gameplay.";
         if (models?.Error is { } problem) message += " " + problem;
         if (state.WorkerFailures != 0) message += $" Analysis worker failure (0x{state.WorkerFailures:x}).";
-        _performanceReplacedFrames = Math.Max(0, (long)state.Dropped - _performanceDropBaseline);
-        _status = new(true, loaded, ready, message, (long)state.Observed, (long)state.Decisions, (long)state.Dropped,
+        _status = new(true, loaded, ready, message, (long)state.Observed, (long)state.Decisions, CaptureLoss(state),
             state.Capture > 0 ? Stopwatch.GetElapsedTime(state.Capture, state.Completed).TotalMilliseconds : 0,
             state.Capture, (int)state.Width, (int)state.Height, (long)state.Expired + _sampleLoss, SourceStale: stale,
             CapturePipeline: new CapturePipelineSnapshot(now, (long)state.Received, (long)state.Received,

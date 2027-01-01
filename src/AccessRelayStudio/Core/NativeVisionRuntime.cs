@@ -33,12 +33,14 @@ internal sealed unsafe class NativeVisionRuntime : System.Runtime.ConstrainedExe
     internal struct Reply { internal nint Session; internal byte* Data; internal nuint Length; }
 
     private readonly nint _module;
+    private readonly string _manifestHash;
     private readonly delegate* unmanaged[Cdecl]<nint, byte*, byte*, nuint, Frame*, Reply*, int> _call;
     private readonly delegate* unmanaged[Cdecl]<byte*, nuint, void> _free;
     private readonly delegate* unmanaged[Cdecl]<nint, void> _close;
 
     internal NativeVisionRuntime(GamePackDefinition pack)
     {
+        _manifestHash = pack.ManifestSha256;
         var runtime = pack.Manifest.Runtime!;
         var asset = pack.Manifest.Assets.Single(a => a.Kind == GamePackAssetKind.Runtime && a.Path == runtime.Assembly);
         using var checkedCopy = CheckedImage(pack, asset);
@@ -136,6 +138,7 @@ internal sealed unsafe class NativeVisionRuntime : System.Runtime.ConstrainedExe
     internal sealed class Session : IDisposable
     {
         private readonly NativeVisionRuntime _runtime;
+        internal string ManifestHash => _runtime._manifestHash;
         private readonly object _gate = new();
         private readonly ArrayBufferWriter<byte> _buffer = new(1024);
         private readonly Utf8JsonWriter _writer;

@@ -17,7 +17,7 @@ internal sealed record EngineVisionPlan(EngineVisionMode Mode = EngineVisionMode
     bool EnablePose = true, bool TrackPlayer = false, bool Feedback = false,
     Action<EngineHistory>? OnHistory = null, VisionCaptureModelSet? FeedbackModels = null,
     string? FeedbackRoot = null, InstalledGamePlugins? Installed = null, EngineMovement? Movement = null, string? RunId = null,
-    IVisionGuideProvider? Guides = null);
+    IVisionGuideProvider? Guides = null, bool ObservePredictor = false);
 
 internal static partial class RustMediaEngineNative
 {
@@ -100,11 +100,11 @@ internal sealed partial class RustEngineSession
         stop.ThrowIfCancellationRequested();
     }
 
-    private void StageTemporal(ulong id, CancellationToken stop)
+    private string StageTemporal(ulong id, CancellationToken stop)
     {
         var settings = _settings.Vision;
         string path = settings.ModelManifestPath;
-        var (manifest, _) = VisionModelManifest.Read(path);
+        var (manifest, hash) = VisionModelManifest.Read(path);
         if (settings.CameraView.Length != 0 && settings.CameraView != manifest.CameraConfiguration)
             throw new InvalidDataException("The temporal model does not match this camera view.");
         string blocker = manifest.CheckArmingEvidence(path, settings, out var report);
@@ -117,6 +117,7 @@ internal sealed partial class RustEngineSession
                 settings.MinimumConfidence, settings.MaximumFrameAgeMs, crop = Region(settings.Crop), validated,
                 gpu = settings.PreprocessingBackend == VisionPreprocessingBackend.D3D11Cuda
             });
+        return hash;
     }
 
     private string StagePose(ulong id, CancellationToken stop, string kind, VisionCaptureModelSet set, string root, RtmoPlan? plan, ulong lease = 0)

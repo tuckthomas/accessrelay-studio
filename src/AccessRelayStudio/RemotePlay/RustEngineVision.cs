@@ -69,6 +69,7 @@ internal sealed partial class RustEngineSession
 {
     private readonly SemaphoreSlim _visionTransaction = new(1, 1);
     private bool _visionActive;
+    internal string? AnalysisManifestHash { get; private set; }
 
     private void Bind(ulong id, INativeLiveProfile profile, uint kind)
     {
@@ -114,7 +115,12 @@ internal sealed partial class RustEngineSession
                 settings.Validate();
                 if (!Enum.IsDefined(plan.Mode)) throw new InvalidDataException("Unknown native vision mode.");
                 bool live = plan.Mode == EngineVisionMode.Live;
-                using var descriptor = live && !tracking ? profile?.CreateLivePredictor(settings) : null;
+                // A preview may show the predictor's signal while live release stays disabled by flag 8.
+                bool observe = plan.Mode == EngineVisionMode.CaptureOnly && plan.ObservePredictor;
+                using var descriptor = (live || observe) && !tracking ? profile?.CreateLivePredictor(settings) : null;
+                if (observe && descriptor is null)
+                    throw new InvalidOperationException("The preview predictor changed. Reopen the selected profile.");
+                string? manifestHash = descriptor is null ? null : native?.ManifestHash;
                 if (descriptor is not null)
                 {
                     if (native is null) throw new InvalidOperationException("Install the native predictor for Experimental.");
@@ -125,6 +131,9 @@ internal sealed partial class RustEngineSession
                         throw new InvalidDataException("The active controller configuration and predictor differ.");
                 }
                 var options = CaptureOptions.Create(window, pid, settings, (descriptor as IVisionClassifiedPredictor)?.ColorRules);
+                // The tensor binding applies only to a temporal ONNX model.
+                // A saved preprocessing preference cannot block a plugin-only predictor.
+                if (!live || descriptor is not null) options.Flags &= ~2u;
                 options.Lease = lease;
                 // Demand for overlays expires when the desktop stops polling.
                 if (!live) options.Flags |= 8;
@@ -145,7 +154,7 @@ internal sealed partial class RustEngineSession
                             throw new InvalidOperationException("Select a model or a configured live predictor.");
                         if (settings.PreprocessingBackend == VisionPreprocessingBackend.D3D11Cuda && (window == 0 || tracking))
                             throw new InvalidOperationException("D3D11/CUDA requires a fixed crop and a selected window.");
-                        StageTemporal(id, cancellation);
+                        manifestHash = StageTemporal(id, cancellation);
                     }
                     if (plan.Movement is not null && (tracking || plan.MovementId is null))
                         throw new InvalidOperationException("Movement requires a live or capture-only source and a configured model.");
@@ -159,6 +168,7 @@ internal sealed partial class RustEngineSession
                     var persistence = plan.Movement?.Pilot as INativePolicySession;
                     if (plan.Feedback || persistence is not null)
                         StartHistory(id, profile?.Id ?? Guid.Empty, plan.OnHistory, persistence);
+                    AnalysisManifestHash = manifestHash;
                     _visionActive = true;
                 }
                 catch
@@ -190,6 +200,7 @@ internal sealed partial class RustEngineSession
             await EndCaptureAsync(id).ConfigureAwait(false);
             await FinishRecordingsAsync(all: false).ConfigureAwait(false);
             _modelSelection = null;
+            AnalysisManifestHash = null;
             _visionActive = false;
         }
         finally { _visionTransaction.Release(); }

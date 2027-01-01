@@ -46,7 +46,11 @@ internal sealed partial class VisionSession
     private async Task<NativeCapture> ApplyNativeChangeAsync(NativeCapture capture, RustEngineSession owner,
         Change change, CancellationToken stop)
     {
-        lock (_gate) _captureOwner = null;
+        // Finish an in-flight history read before the engine can be restaged.
+        lock (_metricReader)
+        {
+            lock (_gate) _captureOwner = null;
+        }
         _runtime.ReleaseNativeMovement(owner, "Analysis configuration changed.");
         await owner.StopVisionAsync().ConfigureAwait(false);
         stop.ThrowIfCancellationRequested();
@@ -73,9 +77,10 @@ internal sealed partial class VisionSession
             _captureOwner = owner;
             _nativeCapture = revised;
             _nativeSource = 0;
-            _sampleLoss = 0;
+            _rejectedSamples = _sampleLoss = 0;
             _lastVision = default;
             _metricCount = _metricIndex = 0;
+            ResetNativePerformanceLocked(revised, default, null);
             _change = null;
             _status = new(true, false, false, "Waiting for fresh gameplay.", 0, 0, 0, 0, 0);
             if (failure == null) change.Ready.TrySetResult();

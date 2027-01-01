@@ -181,36 +181,39 @@ internal sealed partial class VisionSession : IDisposable
     {
         get
         {
-            long replaced, releaseBaseline, missBaseline, lockToken; bool training;
+            long replaced, releaseBaseline, missBaseline, lockToken, lost; bool training;
             lock (_gate)
             {
                 replaced = _performanceReplacedFrames; releaseBaseline = _performanceReleaseBaseline;
                 missBaseline = _performanceMissBaseline; training = _trainingInhibited;
-                lockToken = _lockMeasurementToken;
+                lockToken = _lockMeasurementToken; lost = _sampleLoss;
             }
             var output = _runtime.VisionStatus;
             return _performance.Snapshot(replaced, Math.Max(0, output.AutomatedReleases - releaseBaseline),
-                Math.Max(0, output.MissedDeadlines - missBaseline), _runtime.RecentOutputHandoffMs, output.Armed, training, _runtime.LockMeasurements(lockToken));
+                Math.Max(0, output.MissedDeadlines - missBaseline), _runtime.RecentOutputHandoffMs, output.Armed, training, _runtime.LockMeasurements(lockToken), lostMetricSamples: lost);
         }
     }
     // Only the background sampler asks for an interval. The normal live snapshot stays cumulative.
     internal VisionPerformanceSnapshot HistoryWindow(long afterTicks, long throughTicks)
     {
-        long replaced, misses;
+        // Flush through this boundary before advancing the history cursor.
+        bool covered = !_runtime.UsesNativeEngine || throughTicks <= afterTicks || DrainNativeMetrics();
+        long replaced, misses, lost;
         lock (_gate)
         {
             replaced = _performanceReplacedFrames;
-            misses = _performanceMissBaseline;
+            misses = _performanceMissBaseline; lost = _sampleLoss;
         }
-        return _performance.Snapshot(replaced, missedDeadlines: Math.Max(0, _runtime.VisionStatus.MissedDeadlines - misses),
-            helperHandoffMs: _runtime.RecentOutputHandoffMs, afterTicks: afterTicks, throughTicks: throughTicks);
+        var window = _performance.Snapshot(replaced, missedDeadlines: Math.Max(0, _runtime.VisionStatus.MissedDeadlines - misses),
+            helperHandoffMs: _runtime.RecentOutputHandoffMs, afterTicks: afterTicks, throughTicks: throughTicks, lostMetricSamples: lost);
+        return covered ? window : window with { IncompleteWindow = true };
     }
 
     internal VisionPerformanceRun SavePerformanceRun(string label)
     {
         var snapshot = Performance;
         if (snapshot.TotalFrames == 0) throw new InvalidOperationException("Observe a source before saving a performance run.");
-        return new() { Label = string.IsNullOrWhiteSpace(label) ? snapshot.ExecutionProvider + " observation" : label.Trim(), Snapshot = snapshot };
+        return VisionPerformanceRun.Create(string.IsNullOrWhiteSpace(label) ? snapshot.ExecutionProvider + " observation" : label.Trim(), snapshot);
     }
     internal string TrainingStatus { get { lock (_gate) return _nativeTraining?.Training(_nativeAcquisition).Message ?? _recorder?.Message ?? "No training take is recording."; } }
     internal bool AnalysisEnabled { get; private set; }

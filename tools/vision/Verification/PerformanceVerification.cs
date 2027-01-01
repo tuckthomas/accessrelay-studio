@@ -15,6 +15,7 @@ internal static class PerformanceVerification
         RecordingDoesNotAllocate();
         FingerprintsAndComparisons();
         SavedRunsAndImports();
+        NativeMetricCoverage();
         ReadbackAndMeasurementGenerations();
         ReadbackLeaseMetadata();
         GpuReadbackScopes();
@@ -239,6 +240,43 @@ internal static class PerformanceVerification
         for (int i = 65; i <= 1064; i++) buffer.Record(Frame(i));
         long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
         Require(allocated == 0, "Recording numeric frame telemetry must not allocate on its caller's managed heap.");
+    }
+
+    private static void NativeMetricCoverage()
+    {
+        // Source-only fixtures. No DLL, trace, device or model is needed.
+        var buffer = new VisionPerformanceBuffer(1000, () => 1000);
+        buffer.Reset(Context("NativeVisionProvider") with { NativeEngine = true });
+        for (int i = 1; i <= 100; i++) buffer.Record(Frame(i));
+        var current = VisionPerformanceRun.Create("Native provider", buffer.Snapshot());
+        Require(current.Version == 5 && current.Snapshot.NativeEngine &&
+            current.Snapshot.WindowAllocatedBytes is null && current.Snapshot.WindowGen0Collections is null &&
+            current.Snapshot.WindowGen1Collections is null && current.Snapshot.WindowGen2Collections is null,
+            "An unobserved managed counter was reported as a numeric measurement.");
+        var loss = VisionPerformanceRun.Create("Incomplete", buffer.Snapshot(lostMetricSamples: 1));
+        Require(loss.Snapshot.IncompleteWindow && !VisionPerformanceRuns.Compare(loss, current).Comparable,
+            "A missing measurement must block a complete-window comparison.");
+        Require(!VisionPerformanceRuns.Compare(DecisionRun(), current).Comparable,
+            "Managed and native timing windows have different instrumentation.");
+        string path = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N") + ".json");
+        try
+        {
+            VisionPerformanceRuns.Write(path, current);
+            var copy = VisionPerformanceRuns.Read(path);
+            Require(copy == current && VisionPerformanceRuns.Compare(copy, current).Comparable,
+                "Native provider measurements did not round-trip with the original identity.");
+            Throws(() => VisionPerformanceRuns.Write(path, current with { Version = 4 }));
+            Throws(() => VisionPerformanceRuns.Write(path, current with { Snapshot = current.Snapshot with { WindowGen2Collections = 0 } }));
+            Throws(() => VisionPerformanceRuns.Write(path, current with { Snapshot = current.Snapshot with { ModelManifestHash = null } }));
+            Throws(() => VisionPerformanceRuns.Write(path, current with { Snapshot = current.Snapshot with { LostMetricSamples = -1 } }));
+            buffer.Reset(Context("Capture only") with { NativeEngine = true });
+            buffer.Record(Frame(1, false, null, null));
+            var preview = VisionPerformanceRun.Create("Preview", buffer.Snapshot());
+            VisionPerformanceRuns.Write(path, preview);
+            Require(VisionPerformanceRuns.Read(path) == preview && !VisionPerformanceRuns.Compare(current, preview).Comparable,
+                "Native preview was reported as model inference.");
+        }
+        finally { File.Delete(path); }
     }
 
     private static void SavedRunsAndImports()
