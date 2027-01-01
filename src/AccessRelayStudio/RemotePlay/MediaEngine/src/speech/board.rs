@@ -29,7 +29,7 @@ use windows::Win32::UI::Input::{
 
 type Id = [u8; 16];
 const DUCK: Id = 0xfbe47365cdbc4499b757b600b9ba8423_u128.to_be_bytes();
-const MAX_QUEUE: usize = 64;
+pub(crate) const MAX_QUEUE: usize = 64;
 const IGNORE_KEYS: u32 = 1;
 const BLOCKED: u32 = 2;
 const BUSY: &str = "Stop speech or live voice on this destination before playing a sound.";
@@ -150,29 +150,30 @@ struct Board {
 }
 static BOARD: Mutex<Option<Arc<Board>>> = Mutex::new(None);
 
-pub(crate) fn play_script(port: &Arc<Port>, epoch: u64, at: i64, id: Id) -> bool {
+pub(crate) fn play_scripts(port: &Arc<Port>, epoch: u64, at: i64, ids: &[Id]) -> usize {
     let Ok(board) = BOARD.try_lock() else {
-        return false;
+        return 0;
     };
     let Some(board) = board.as_ref() else {
-        return false;
+        return 0;
     };
     if board.stop.load(Acquire) || board.flags.load(Acquire) & BLOCKED != 0 {
-        return false;
+        return 0;
     }
-    let script = Script {
-        owner: Arc::downgrade(port),
-        epoch,
-        at,
-        id,
-        stop: board.interrupt.load(Acquire),
-    };
-    let ok = board.scripts.try_send(script).is_ok();
-    if !ok {
-        board.lost.store(true, Release);
+    // One interrupt barrier for the whole sample. A stop during submission
+    // invalidates its remaining cues too. Never skip ahead on a full FIFO.
+    let stop = board.interrupt.load(Acquire);
+    let mut accepted = 0;
+    for &id in ids {
+        let script = Script { owner: Arc::downgrade(port), epoch, at, id, stop };
+        if board.scripts.try_send(script).is_err() {
+            board.lost.store(true, Release);
+            break;
+        }
+        accepted += 1;
     }
     board.poll.signal();
-    ok
+    accepted
 }
 impl Board {
     fn open(ticket: u64, catalog: Catalog) -> Result<Arc<Self>, Error> {
@@ -278,12 +279,16 @@ impl Board {
                 if !(0..=qpc_frequency()).contains(&age) || !script.current() {
                     continue;
                 }
+                let owner = script.owner.clone();
                 let cue = Cue {
                     id: script.id,
                     owner: Some(script),
                     preview: None,
                 };
                 if let Err((_, message)) = self.enqueue(cue, true, None) {
+                    if let Some(port) = owner.upgrade() {
+                        port.events_lost.fetch_add(1, Relaxed);
+                    }
                     self.queue.lock().unwrap().error = message;
                 }
             }

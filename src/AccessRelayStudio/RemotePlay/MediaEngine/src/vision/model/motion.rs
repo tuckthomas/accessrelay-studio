@@ -6,7 +6,7 @@ use super::{
 };
 use crate::{
     control::{
-        bus::{Command, Port},
+        bus::{Command, Port, SignalFrame},
         input::Intent,
         scripts::actions::{Bank, Spec},
     },
@@ -96,7 +96,7 @@ impl Policy {
 #[derive(Default)]
 pub(crate) struct Policies {
     control: Option<Policy>,
-    signal: Option<Policy>,
+    signals: Vec<Policy>,
     bank: Bank,
 }
 impl Policies {
@@ -116,12 +116,18 @@ impl Policies {
         {
             return Err(invalid("policy declaration"));
         }
-        let slot = if s.role == SIGNAL {
-            &mut self.signal
-        } else {
-            &mut self.control
-        };
-        if slot.is_some() {
+        if s.role == SIGNAL {
+            if self
+                .signals
+                .iter()
+                .any(|p| p.slot == s.slot || p.info.identity.read().ok() == Some(s.id.as_str()))
+            {
+                return Err(invalid("duplicate pose signal provider or slot"));
+            }
+            self.signals.push(Policy::open(s, Vec::new())?);
+            return Ok(());
+        }
+        if self.control.is_some() {
             return Err(invalid("duplicate policy for this role"));
         }
         let (bank, keys) = Bank::prepare(std::mem::take(&mut s.actions))?;
@@ -130,8 +136,11 @@ impl Policies {
         if is_pilot {
             self.bank = bank;
         }
-        *slot = Some(policy);
+        self.control = Some(policy);
         Ok(())
+    }
+    pub fn drives(&self) -> bool {
+        self.control.is_some()
     }
     pub fn pilot(&self) -> bool {
         self.control
@@ -139,10 +148,10 @@ impl Policies {
             .is_some_and(|p| p.info.roles & PILOT != 0)
     }
     pub fn empty(&self) -> bool {
-        self.control.is_none() && self.signal.is_none()
+        self.control.is_none() && self.signals.is_empty()
     }
     pub fn signal(&self) -> bool {
-        self.signal.is_some()
+        !self.signals.is_empty()
     }
 }
 #[derive(Default)]
@@ -152,13 +161,72 @@ struct Hud {
     ends: [u32; 8],
     lines: Vec<Line>,
 }
-type TextFeed = Arc<Mutex<Option<Arc<Hud>>>>;
+// Completed OCR may contain a stop marker or the last scoreboard update.
+// Keep one completed sample until a pose from this run can consume it. The
+// producer skips a redundant scan instead of overwriting an unread result.
+#[derive(Default)]
+struct TextFeed(Mutex<Option<Arc<Hud>>>);
+enum Reading {
+    AwaitPose,
+    Observe(Option<Arc<Hud>>),
+}
+impl TextFeed {
+    fn pending(&self, owner: u64, tag: Tag) -> Result<bool> {
+        let slot = self.0.lock().map_err(|_| FAULT)?;
+        Ok(slot
+            .as_ref()
+            .is_some_and(|h| h.owner == owner && h.tag.matches(tag)))
+    }
+    fn publish(&self, sample: &Arc<Hud>) -> Result<()> {
+        let mut slot = self.0.lock().map_err(|_| FAULT)?;
+        if slot
+            .as_ref()
+            .is_some_and(|h| h.owner == sample.owner && h.tag.matches(sample.tag))
+        {
+            return Err(FAULT);
+        }
+        *slot = Some(sample.clone());
+        Ok(())
+    }
+    fn read(&self, owner: u64, tag: Tag) -> Result<Reading> {
+        let mut slot = self.0.lock().map_err(|_| FAULT)?;
+        let Some(h) = slot
+            .as_ref()
+            .filter(|h| h.owner == owner && h.tag.matches(tag))
+        else {
+            return Ok(Reading::Observe(None));
+        };
+        if h.tag.meta.capture > tag.meta.capture {
+            return Ok(Reading::AwaitPose);
+        }
+        Ok(Reading::Observe(slot.take()))
+    }
+}
+
+fn same_run(job: &Job, c: &Capture, d: &Display) -> bool {
+    c.running()
+        && job.tag.owner == c.port.epoch.load(Acquire)
+        && job.tag.revision == d.revision()
+        && job.tag.meta.epoch == c.source.load(Acquire)
+        && job.owner.id == c.port.policy_owner.load(Acquire)
+        && job.tag.meta.capture >= job.owner.since
+}
+
+fn can_publish(decision: &Decision, role: u32, age: i64, hz: i64, current: bool) -> bool {
+    // A stop cannot actuate a control. The arbiter still validates the owner,
+    // epoch and timestamp before it releases that particular run.
+    age >= 0
+        && (decision.flags & STOP != 0
+            || role == PILOT && decision.flags & OFFLINE == 0
+            || current && age <= hz / 5)
+}
+
 fn read_hud(
     cap: Arc<Capture>,
     display: Arc<Display>,
     info: Info,
     mut ocr: Ocr,
-    feed: TextFeed,
+    feed: Arc<TextFeed>,
 ) -> Result<Worker> {
     let mut pool: [Arc<Hud>; 3] = std::array::from_fn(|_| {
         Arc::new(Hud {
@@ -169,6 +237,9 @@ fn read_hud(
     let mut scratch = Thumbnail::default();
     let mut lines = Vec::with_capacity(64);
     Worker::start("ar-background-hud", cap, display, 64, move |job, c, d| {
+        if !same_run(job, c, d) || feed.pending(job.owner.id, job.tag)? {
+            return Ok(());
+        }
         let Some(slot) = pool.iter_mut().find(|s| Arc::strong_count(s) == 1) else {
             d.reject();
             return Ok(());
@@ -208,8 +279,8 @@ fn read_hud(
             value.lines.extend_from_slice(&lines);
             value.ends[i] = value.lines.len() as u32;
         }
-        if !cancel() {
-            *feed.lock().map_err(|_| FAULT)? = Some(slot.clone());
+        if same_run(job, c, d) {
+            feed.publish(slot)?;
         }
         Ok(())
     })
@@ -284,7 +355,7 @@ impl Lane {
         let roles = info.map_or(0, |i| i.roles);
         let signals = providers.signal();
         let area = info.map_or(Region::FULL, |i| i.area);
-        let feed = TextFeed::default();
+        let feed = Arc::new(TextFeed::default());
         let hud = if let Some(i) = info.filter(|i| i.roles & PILOT != 0) {
             Some(read_hud(
                 cap.clone(),
@@ -310,39 +381,53 @@ impl Lane {
             if let Some(p) = &mut providers.control
                 && job.movement
                 && p.info.roles & job.owner.role != 0
+                && let Reading::Observe(hud) = feed.read(job.owner.id, job.tag)?
             {
-                let hud = feed.try_lock().ok().and_then(|x| x.clone()).filter(|h| {
-                    h.owner == job.owner.id
-                        && h.tag.matches(job.tag)
-                        && h.tag.meta.capture <= job.tag.meta.capture
-                        && job.tag.meta.capture - h.tag.meta.capture <= 2 * hz
-                });
                 let decision = observe(p, job, c, d, poses, hud.as_deref(), hz)?;
+                // Durable results belong to this observation even if inference
+                // used the rest of its input budget. Never replay the input.
+                let completed = qpc_now();
+                if decision.event.count != 0 && completed >= decision.capture && same_run(job, c, d)
+                {
+                    c.port.journal.post(
+                        crate::journal::Header {
+                            generation: c.port.generation,
+                            epoch: decision.epoch,
+                            token: decision.owner,
+                            captured: decision.capture,
+                            at: completed,
+                            kind: crate::journal::POLICY_EVENT,
+                            ..Default::default()
+                        },
+                        &decision.event.bytes[..decision.event.count as usize],
+                    );
+                }
+                // A controller stop may be visible immediately after send.
+                // Publish the corresponding result before a reader can sample it.
+                let mut latest = c.port.policy_result.lock().map_err(|_| FAULT)?;
+                let current = job.current(c, d) && !feed.pending(job.owner.id, job.tag)?;
                 let now = qpc_now();
-                if job.current(c, d)
-                    && job.owner.id == c.port.policy_owner.load(Acquire)
-                    && now - job.tag.meta.capture <= hz / 5
+                if same_run(job, c, d)
+                    && can_publish(
+                        &decision,
+                        job.owner.role,
+                        now - decision.capture,
+                        hz,
+                        current,
+                    )
                 {
                     if c.port.send(
                         job.tag.owner,
                         now,
                         Command::Move(Intent::new(&decision, roles)),
                     ) {
-                        if decision.event.count != 0 {
-                            c.port.journal.post(
-                                crate::journal::Header {
-                                    generation: c.port.generation,
-                                    epoch: decision.epoch,
-                                    token: decision.owner,
-                                    captured: decision.capture,
-                                    at: now,
-                                    kind: crate::journal::POLICY_EVENT,
-                                    ..Default::default()
-                                },
-                                &decision.event.bytes[..decision.event.count as usize],
-                            );
-                        }
-                        if job.owner.role == PILOT && decision.guides.count != 0 {
+                        *latest = Some(decision);
+                        drop(latest);
+                        if job.owner.role == PILOT
+                            && current
+                            && now - decision.capture <= hz / 5
+                            && decision.guides.count != 0
+                        {
                             d.guides.pilot_drawing(
                                 job.tag.owner,
                                 job.tag.revision,
@@ -352,24 +437,26 @@ impl Lane {
                                 hz,
                             );
                         }
-                        *c.port.policy_result.lock().map_err(|_| FAULT)? = Some(decision);
                     }
                 } else {
                     d.reject();
                 }
             }
-            if let Some(p) = &mut providers.signal
-                && job.current(c, d)
-            {
-                let r = observe(p, job, c, d, poses, None, hz)?;
-                let mut snapshot = crate::control::scripts::Inputs::default();
-                let until = r.signal_at.saturating_add(ms_ticks(320., hz));
-                if r.flags & HAS_SIGNAL != 0 && until >= qpc_now() && job.current(c, d) {
-                    snapshot.values[p.slot.ok_or(INVALID)?] = r.signal;
-                    *c.port.signals.lock().map_err(|_| FAULT)? =
-                        (job.tag.owner, r.signal_at, until, snapshot);
-                } else if let Ok(mut s) = c.port.signals.lock() {
-                    *s = Default::default();
+            if signals && job.current(c, d) {
+                let mut snapshot = SignalFrame::new(job.tag.owner);
+                for p in &mut providers.signals {
+                    if !job.current(c, d) {
+                        return Ok(());
+                    }
+                    let r = observe(p, job, c, d, poses, None, hz)?;
+                    if r.flags & (HAS_SIGNAL | STOP) == HAS_SIGNAL {
+                        let until = r.signal_at.saturating_add(ms_ticks(320., hz));
+                        snapshot.set(p.slot.ok_or(INVALID)?, r.signal_at, until, r.signal);
+                    }
+                }
+                let mut target = c.port.signals.lock().map_err(|_| FAULT)?;
+                if job.current(c, d) {
+                    *target = snapshot;
                 }
             }
             Ok(())
@@ -453,9 +540,75 @@ fn observe(
         r.context.flags |= HAS_TEXT;
         r.lines = Span::of(&h.lines);
     }
-    let objects = d.read_objects(job.tag, r, usize::from(p.slot.is_none()), hz);
+    let objects = d.read_objects(job.tag, r, p.slot.map_or(1, |n| n + 2), hz);
     if let Some(o) = &objects {
         r.objects = Span::of(&o.items);
     }
     p.call(&q)
+}
+
+#[cfg(test)]
+mod cases {
+    use super::*;
+
+    fn pose(at: i64) -> Tag {
+        let mut tag = Tag {
+            owner: 8,
+            revision: 4,
+            ..Default::default()
+        };
+        tag.meta.epoch = 3;
+        tag.meta.capture = at;
+        tag
+    }
+
+    #[test]
+    fn unread_hud_survives_late_poses_and_cannot_cross_owners() {
+        let slot = TextFeed::default();
+        let sample = Arc::new(Hud {
+            tag: pose(1300),
+            owner: 19,
+            ..Default::default()
+        });
+        slot.publish(&sample).unwrap();
+        assert!(slot.pending(19, pose(1700)).unwrap());
+        assert!(
+            slot.publish(&Arc::new(Hud {
+                tag: pose(1700),
+                owner: 19,
+                ..Default::default()
+            }))
+            .is_err()
+        );
+        assert!(matches!(slot.read(19, pose(1299)), Ok(Reading::AwaitPose)));
+        assert!(matches!(
+            slot.read(20, pose(1800)),
+            Ok(Reading::Observe(None))
+        ));
+        let mut another_source = pose(1850);
+        another_source.meta.epoch += 1;
+        assert!(matches!(
+            slot.read(19, another_source),
+            Ok(Reading::Observe(None))
+        ));
+        let Reading::Observe(Some(delivered)) = slot.read(19, pose(3500)).unwrap() else {
+            panic!("The policy must see even a delayed safety marker.");
+        };
+        assert!(Arc::ptr_eq(&delivered, &sample));
+        assert!(!slot.pending(19, pose(3500)).unwrap());
+    }
+
+    #[test]
+    fn expired_actions_cannot_be_issued_but_terminal_results_can_stop() {
+        let mut d = Decision {
+            flags: OFFLINE | ACTIVE | TRIGGER,
+            ..Default::default()
+        };
+        assert!(can_publish(&d, PILOT, 200, 1000, true));
+        assert!(!can_publish(&d, PILOT, 201, 1000, true));
+        assert!(!can_publish(&d, PILOT, 100, 1000, false));
+        d.flags = STOP | PROGRESS;
+        assert!(can_publish(&d, PILOT, 350, 1000, false));
+        assert!(!can_publish(&d, PILOT, -1, 1000, true));
+    }
 }

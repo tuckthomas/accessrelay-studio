@@ -20,7 +20,9 @@ internal sealed partial class RustEngineSession
     private byte[]? _savedPreferences;
     private Guid? _feedbackProfile;
     internal long PreferenceChange => Volatile.Read(ref _preferenceChange);
-    internal bool HasFeedback { get { lock (_preferenceGate) return _feedbackLease != 0 && _feedbackProfile.HasValue; } }
+    // The profile survives a movement restage. Accept edits for the same run
+    // between leases and deliver them to the replacement grading worker.
+    internal bool HasFeedback { get { lock (_preferenceGate) return _feedbackProfile.HasValue; } }
 
     private ulong PrepareCapture(EngineVisionPlan plan, IVisionCaptureProfile? profile)
     {

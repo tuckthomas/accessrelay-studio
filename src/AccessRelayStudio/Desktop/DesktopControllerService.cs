@@ -29,8 +29,8 @@ internal sealed class DesktopControllerService : IDesktopModule, IMarketplaceIns
     private string? _autoConnectError;
     private readonly ControllerIsolationPolicy _hidingPolicy = new();
     private readonly ControllerIsolation _isolation;
-    private bool _hideController;
-    private string? _hideError;
+    private volatile bool _hideController, _nativeLostInput;
+    private volatile string? _hideError;
     private Task _hiding = Task.CompletedTask;
     private readonly CancellationTokenSource _lifetime = new();
     private string _notice = "Ready. Controller output and scripts start only when you turn them on.";
@@ -238,7 +238,12 @@ internal sealed class DesktopControllerService : IDesktopModule, IMarketplaceIns
         _hideController = _store.LoadHideController();
         _isolation = new(new HidHideDriver(), () => HidHideDriver.KernelPath(Environment.ProcessPath!), Path.Combine(_store.DirectoryPath, "hidden-controller.restore"));
         // Undo a session that ended without cleaning up.
-        if (_isolation.NeedsRestore) _hiding = Task.Run(() => ChangeIsolation(_isolation.Release));
+        if (StudioRuntime.Experimental)
+        {
+            var stop = _lifetime.Token;
+            _hiding = Task.Run(() => WatchNativeIsolationAsync(stop));
+        }
+        else if (_isolation.NeedsRestore) _hiding = Task.Run(() => ChangeIsolation(_isolation.Release));
         ApplyInventory(inventory);
         try
         {
@@ -334,8 +339,8 @@ internal sealed class DesktopControllerService : IDesktopModule, IMarketplaceIns
         var recording = runtime?.Recording;
         return new
         {
-            connected = sample?.Input.IsConnected == true, deviceName = sample?.Input.Device?.Name ?? (runtime?.Switches?.Connected == true ? "Adaptive switches" : "No controller connected"),
-            switchesConnected = runtime?.Switches?.Connected == true,
+            connected = sample?.Input.IsConnected == true, deviceName = sample?.Input.Device?.Name ?? (runtime?.SwitchesConnected == true ? "Adaptive switches" : "No controller connected"),
+            switchesConnected = runtime?.SwitchesConnected == true,
             devices = sample?.Input.Devices ?? [], selectedDeviceId = sample?.Input.DeviceId,
             input = sample?.Input.State ?? default, output = sample?.Output ?? default,
             outputActive = runtime?.HasOutput == true, scriptsEnabled = runtime?.ScriptsEnabled == true,
@@ -364,7 +369,7 @@ internal sealed class DesktopControllerService : IDesktopModule, IMarketplaceIns
         switch (action)
         {
             case "state": return GetState();
-            case "deviceRefresh": return GetState();
+            case "deviceRefresh": _runtime()?.RefreshNativeDevices(); return GetState();
             case "navigationSet":
                 Runtime.ConfigureNavigation(new(args.Flag("enabled"), args.EnumValue<ControlId>("step"),
                     args.EnumValue<ControlId>("activate"), args.GetProperty("debounceMs").GetInt32(), args.Flag("automatic")));
@@ -382,6 +387,11 @@ internal sealed class DesktopControllerService : IDesktopModule, IMarketplaceIns
                 return new { queued = Runtime.TestFeedback(), status = Runtime.FeedbackStatus };
             case "gameSwitchDetect":
                 RequireEditable();
+                if (Runtime.UsesNativeEngine)
+                {
+                    var native = await Runtime.RequireNativeEngineAsync(_lifetime.Token);
+                    return await native.DetectSwitchAsync(_lifetime.Token);
+                }
                 var switchReader = Runtime.Switches ?? throw new InvalidOperationException("Keyboard switch input is unavailable.");
                 return await switchReader.DetectAsync(_lifetime.Token);
             case "gameSwitchSave":
@@ -490,7 +500,7 @@ internal sealed class DesktopControllerService : IDesktopModule, IMarketplaceIns
                 _ = TrainingShot(pack, shotId);
                 if (input is not ("rightStick" or "a" or "b" or "x" or "y")) throw new InvalidDataException("Choose the recorded input.");
                 Runtime.SetScriptsEnabled(false);
-                Runtime.StartRecording(RecordedInputTraining.ChannelsFor(input));
+                await Runtime.StartRecordingAsync(RecordedInputTraining.ChannelsFor(input), _lifetime.Token);
                 _trainerRecording = new(args.Text("key"), _active.Id, shotId, input);
                 _notice = "Recording one physical attempt. Release the selected input before stopping.";
                 break;
@@ -707,7 +717,7 @@ internal sealed class DesktopControllerService : IDesktopModule, IMarketplaceIns
                         channels |= value;
                     }
                 if (channels == RecordingChannels.None) throw new InvalidDataException("Choose at least one control to record.");
-                Runtime.StartRecording(channels); _trainerRecording = null; _notice = "Recording physical controller input."; break;
+                await Runtime.StartRecordingAsync(channels, _lifetime.Token); _trainerRecording = null; _notice = "Recording physical controller input."; break;
             }
             case "recordStop": Runtime.StopRecording(); _notice = "Recording stopped. Save it or discard it."; break;
             case "recordDiscard": Runtime.DiscardRecording(); _trainerRecording = null; _notice = "Unsaved recording discarded."; break;
@@ -800,18 +810,83 @@ internal sealed class DesktopControllerService : IDesktopModule, IMarketplaceIns
     {
         if (_disposed || _runtime() is not { Latest: { } sample } runtime) return false;
         bool gamepadConnected = sample.Input.IsConnected &&
-            (runtime.Switches?.Enabled != true || sample.Input.PrimaryConnected || sample.Input.CompanionConnected);
+            (!runtime.SwitchesEnabled || sample.Input.PrimaryConnected || sample.Input.CompanionConnected);
         return _arrivals.Observe(_autoConnect, gamepadConnected, runtime.HasOutput || Output.On || Output.Opening,
             runtime.IsVisionTrainingRecording || runtime.Recording.IsRecording, Environment.TickCount64);
     }
 
-    private string? HideError => _hidingPolicy.LostInput
+    private string? HideError => (StudioRuntime.Experimental ? _nativeLostInput : _hidingPolicy.LostInput)
         ? "Studio stopped receiving the controller after hiding it, so it is visible to other apps again." : _hideError;
+
+    // The desktop owns the recovery journal in both modes. In Experimental one
+    // worker serializes changes and watches the actual controller even when the
+    // dispatcher is blocked. The window timer remains the sole owner in Stable.
+    private async Task WatchNativeIsolationAsync(CancellationToken stop)
+    {
+        bool restore = _isolation.NeedsRestore;
+        try
+        {
+            while (!stop.IsCancellationRequested)
+            {
+                try
+                {
+                    if (restore) restore = !ChangeIsolation(_isolation.Release);
+                    if (!restore) restore = !UpdateNativeIsolation(stop);
+                }
+                catch (Exception error)
+                {
+                    // A retired owner may disappear between obtaining it and
+                    // reading its snapshot. Keep the journal until release works.
+                    _hidingPolicy.Observe(false, false, null, Environment.TickCount64);
+                    restore = !ChangeIsolation(_isolation.Release);
+                    System.Diagnostics.Trace.TraceWarning("Controller isolation interrupted. {0}", error.GetType().Name);
+                }
+                await Task.Delay(restore ? 1000 : 500, stop).ConfigureAwait(false);
+            }
+        }
+        catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+        finally { ChangeIsolation(_isolation.Release); }
+    }
+
+    private bool UpdateNativeIsolation(CancellationToken stop)
+    {
+        var runtime = _runtime();
+        var owner = _hideController ? runtime?.NativeEngine : null;
+        var state = owner is null ? default : owner.Read(0, [], out _);
+        bool valid = owner is not null && !state.Failed && runtime?.NativeEngine == owner
+            && state.At > 0 && System.Diagnostics.Stopwatch.GetElapsedTime(state.At).TotalSeconds < 2;
+        bool live = valid && state.Live && state.RouteReady;
+        Guid first = (state.Connected & 1) == 0 ? Guid.Empty : owner!.Settings.PrimaryContainer;
+        Guid second = (state.Connected & 2) == 0 ? Guid.Empty : owner!.Settings.CompanionContainer;
+        string? connection = state.Physical.Connected != 0 && (first != Guid.Empty || second != Guid.Empty)
+            ? $"{state.Generation}|{state.Physical.DeviceEpoch}|{first}|{second}" : null;
+        var step = _hidingPolicy.Observe(valid, live, connection, Environment.TickCount64);
+        _nativeLostInput = _hidingPolicy.LostInput;
+        if (step == IsolationStep.Release) return ChangeIsolation(_isolation.Release);
+        if (step != IsolationStep.Hide || owner is null) return true;
+
+        _hideError = null;
+        if (ChangeIsolation(() =>
+        {
+            var devices = new[] { first, second }.Where(id => id != Guid.Empty).Distinct()
+                .Select(PhysicalGamepadInventory.FindInstances).ToArray();
+            if (devices.Length == 0 || devices.Any(list => list.Length == 0))
+                throw new InvalidOperationException("A selected controller disappeared.");
+            var current = owner.Read(0, [], out _);
+            if (stop.IsCancellationRequested || !_hideController || runtime?.NativeEngine != owner
+                || current.Failed || !current.Live || !current.RouteReady || current.Epoch != state.Epoch
+                || current.Physical.DeviceEpoch != state.Physical.DeviceEpoch || current.Connected != state.Connected)
+                throw new InvalidOperationException("The controller changed during setup.");
+            _isolation.Hide([.. devices.SelectMany(list => list)]);
+        })) return true;
+        _hidingPolicy.Failed();
+        return ChangeIsolation(_isolation.Release);
+    }
 
     /// <summary>Hides or shows the physical controller to match controller output. Called regularly from the window thread.</summary>
     internal void UpdateHiding()
     {
-        if (_disposed || !_hiding.IsCompleted) return;
+        if (StudioRuntime.Experimental || _disposed || !_hiding.IsCompleted) return;
         var input = _runtime()?.Latest?.Input;
         Guid[] containers = input is null ? [] : [.. new[] { input.Value.Container, input.Value.CompanionContainer }.Where(id => id != Guid.Empty)];
         string? controller = input is { IsConnected: true } connected ? $"{connected.ConnectionVersion}|{string.Join('|', containers)}" : null;

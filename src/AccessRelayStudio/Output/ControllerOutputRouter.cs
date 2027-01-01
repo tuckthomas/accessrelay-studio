@@ -1,4 +1,5 @@
 using AccessRelayStudio.Core;
+using AccessRelayStudio.RemotePlay;
 
 namespace AccessRelayStudio.Output;
 
@@ -15,6 +16,7 @@ internal sealed class ControllerOutputRouter(Func<StudioRuntime?> runtime, Func<
 
     /// <summary>Attaches to the connected console, or returns null while there is none to attach to.</summary>
     internal Func<IControllerOutput?>? Console { get; set; }
+    internal Func<RustMediaPeer?>? NativeConsole { get; set; }
     /// <summary>True while the player has chosen to play on a console, connected or not.</summary>
     internal Func<bool>? ConsoleSelected { get; set; }
     /// <summary>Reports a controller that stopped because it could not return to the PC.</summary>
@@ -27,8 +29,29 @@ internal sealed class ControllerOutputRouter(Func<StudioRuntime?> runtime, Func<
 
     internal Task StartAsync()
     {
+        if (Runtime.UsesNativeEngine)
+        {
+            if (Opening) return _open;
+            return Open(StartNativeAsync);
+        }
         if (JoinConsole() || Runtime.HasOutput) return Task.CompletedTask;
         return Opening ? _open : Open(OpenComputerAsync);
+    }
+
+    private async Task StartNativeAsync(CancellationToken cancellation)
+    {
+        var owner = Runtime;
+        var peer = NativeConsole?.Invoke();
+        if (peer is null && ConsoleSelected?.Invoke() == true)
+            throw new InvalidOperationException("Connect to the console before enabling controller output.");
+        _route = peer is null ? Route.Computer : Route.Console;
+        owner.RequestNativeOutput(peer, peer is null ? EngineRoute.Local : EngineRoute.Remote);
+        try { await owner.WaitForNativeOutputAsync(cancellation); }
+        catch
+        {
+            if (!cancellation.IsCancellationRequested && _route != Route.Off) Stop();
+            throw;
+        }
     }
 
     internal void Stop()
@@ -41,7 +64,18 @@ internal sealed class ControllerOutputRouter(Func<StudioRuntime?> runtime, Func<
     /// <summary>Neutralizes the console and moves a running controller back to this PC.</summary>
     internal void LeaveConsole()
     {
-        if (_route != Route.Console || runtime() is not { } engine) return;
+        if (runtime() is not { } engine) return;
+        if (engine.UsesNativeEngine)
+        {
+            if (_route == Route.Console)
+            {
+                _route = Route.Waiting;
+                engine.RequestNativeOutput(null, EngineRoute.Observe);
+            }
+            else engine.SelectNativePeer(null);
+            return;
+        }
+        if (_route != Route.Console) return;
         // Scripts keep running, and nothing sees the controller as stopped, while the virtual controller opens.
         engine.Attach(new WaitingOutput("Moving the controller back to this PC."));
         _route = Route.Waiting;
@@ -51,7 +85,30 @@ internal sealed class ControllerOutputRouter(Func<StudioRuntime?> runtime, Func<
     /// <summary>Follows consoles that connect or drop. Called regularly.</summary>
     internal void Update(long nowMs)
     {
-        if (_route == Route.Off || runtime() is not { } engine) return;
+        if (runtime() is not { } engine) return;
+        if (engine.UsesNativeEngine)
+        {
+            if (Opening) return;
+            var peer = NativeConsole?.Invoke();
+            if (_route == Route.Off) { engine.SelectNativePeer(peer); return; }
+            if (engine.NativeFailure is { } failed)
+            {
+                Stop();
+                Stopped?.Invoke(failed);
+                return;
+            }
+            // Rust owns transport retries. A desktop source change is a new
+            // session and must retire the old writer before a replacement opens.
+            var wanted = peer is not null ? Route.Console : ConsoleSelected?.Invoke() == true ? Route.Waiting : Route.Computer;
+            if (_route != wanted || engine.NativePeer != peer)
+            {
+                _route = wanted;
+                engine.RequestNativeOutput(peer, wanted == Route.Console ? EngineRoute.Remote :
+                    wanted == Route.Computer ? EngineRoute.Local : EngineRoute.Observe);
+            }
+            return;
+        }
+        if (_route == Route.Off) return;
         if (!engine.HasOutput)
         {
             // Losing the virtual controller stops the controller. Losing a console does not.

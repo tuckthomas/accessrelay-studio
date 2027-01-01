@@ -19,7 +19,7 @@ use crate::{
 };
 use std::{
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicBool, Ordering::*},
         mpsc::{Receiver, TryRecvError},
     },
@@ -55,7 +55,7 @@ impl Drop for Ownership {
 
 pub(crate) struct Runtime {
     pub port: Arc<Port>,
-    worker: Option<JoinHandle<()>>,
+    worker: Mutex<Option<JoinHandle<()>>>,
 }
 impl Runtime {
     pub fn start(setup: Setup) -> Option<Self> {
@@ -71,6 +71,7 @@ impl Runtime {
             return None;
         }
         let (port, rx) = Port::create(setup.shot.generation)?;
+        port.scripts_enabled.store(setup.scripts.enabled, Release);
         OWNED.compare_exchange(false, true, AcqRel, Acquire).ok()?;
         let owner = Ownership;
         let shared = port.clone();
@@ -95,16 +96,20 @@ impl Runtime {
             .ok()?;
         Some(Self {
             port,
-            worker: Some(worker),
+            worker: Mutex::new(Some(worker)),
         })
+    }
+    pub fn close(&self) {
+        self.port.shutdown();
+        let mut worker = self.worker.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(t) = worker.take() {
+            let _ = t.join();
+        }
     }
 }
 impl Drop for Runtime {
     fn drop(&mut self) {
-        self.port.shutdown();
-        if let Some(t) = self.worker.take() {
-            let _ = t.join();
-        }
+        self.close();
     }
 }
 struct Metrics {
@@ -169,6 +174,8 @@ struct Control {
     hz: i64,
     route: Route,
     route_epoch: u64,
+    guide_until: i64,
+    trial: super::trial::Trial,
     feedback: Option<Feedback>,
     reader: Reader,
     arbiter: Arbiter,
@@ -176,6 +183,7 @@ struct Control {
     motion: Movement,
     manual: Manual,
     capture: Option<Arc<super::practice::Slot>>,
+    voice: Option<super::voice::Voice>,
     settings: Settings,
     navigation: Option<Navigation>,
     menu: Menu,
@@ -194,6 +202,7 @@ struct Control {
     adaptive: bool,
     delay: Delay,
     stream_at: i64,
+    stream_source: u64,
     next_meter: i64,
     frame: Frame,
     deferred: Option<Frame>,
@@ -224,11 +233,8 @@ impl Control {
             Destination::Stream(t) => Route::Remote(t),
             Destination::Local => Route::Usb(Usb::start(app, port.wake.clone())?),
         };
-        let feedback = if route.live() {
-            Feedback::new(cfg.volume, cfg.strength, reader.cues.clone())
-        } else {
-            None
-        };
+        port.destination.begin(route.live());
+        let feedback = Feedback::new(cfg.volume, cfg.strength, reader.cues.clone());
         let origin = qpc_now();
         let status = Snapshot {
             generation: port.generation,
@@ -241,6 +247,8 @@ impl Control {
             hz,
             route,
             route_epoch: 0,
+            guide_until: 0,
+            trial: Default::default(),
             feedback,
             reader,
             arbiter,
@@ -248,6 +256,7 @@ impl Control {
             motion: Movement::default(),
             manual: Manual::default(),
             capture: None,
+            voice: None,
             settings: cfg.manual,
             navigation: cfg.navigation,
             menu: Menu::default(),
@@ -266,6 +275,7 @@ impl Control {
             adaptive: cfg.adaptive,
             delay: Delay::default(),
             stream_at: 0,
+            stream_source: 0,
             next_meter: 0,
             frame: Frame::default(),
             deferred: None,
@@ -284,7 +294,21 @@ impl Control {
     fn time_ms(&self, at: i64) -> i64 {
         (i128::from(at.saturating_sub(self.origin)) * 1000 / i128::from(self.hz)) as i64
     }
+    fn stop_voice(&mut self) {
+        if let Some(voice) = self.voice.take() {
+            if voice.external
+                && let Some(scripts) = &mut self.scripts
+            {
+                scripts.interrupt();
+                self.virtual_hold = false;
+            }
+            voice.cancel();
+        }
+    }
     fn cancel(&mut self, now: i64, wireless: bool) {
+        self.guide_until = 0;
+        self.trial.cancel();
+        self.stop_voice();
         if let Some(s) = self.capture.take() {
             s.cancel();
         }
@@ -319,45 +343,82 @@ impl Control {
         self.epoch = self.port.epoch.load(Acquire);
         self.cancel(now, false);
     }
+    fn clear_stream(&mut self, source: u64) {
+        self.stream_source = source;
+        self.stream.restart();
+        self.delay = Delay::default();
+        self.delay.can_adapt = !self.enabled;
+        self.stream_at = 0;
+        self.next_meter = 0;
+        self.status.stream = Default::default();
+        self.status.stream.flags = ((source & 1) as u32) << 3;
+    }
     fn update_delay(&mut self, now: i64) {
+        // Check ownership on every tick, including the 100 ms between polls.
+        let source = self.port.overlay.version();
+        let controller = self.port.epoch.load(Acquire);
+        if source != self.stream_source {
+            self.clear_stream(source);
+        }
+        if !self.port.overlay.current(source, controller) {
+            if self.stream_at != 0 || self.next_meter != 0 {
+                self.clear_stream(source);
+            }
+            return;
+        }
         if now < self.next_meter {
             return;
         }
+        let Some((reading, failure)) = self.port.overlay.snapshot(
+            source,
+            controller,
+            self.feed.as_ref(),
+            now,
+            self.hz,
+        ) else {
+            // An empty direct feed marks a decoder reset. A source switch or
+            // busy OCR writer must never stall the controller either.
+            self.clear_stream(source);
+            self.next_meter = now + self.hz / 10;
+            return;
+        };
         self.next_meter = now + self.hz / 10;
-        if let Some(feed) = &self.feed {
-            if let Ok(lock) = feed.try_lock()
-                && let Some(reading) = *lock
-                && reading.at > self.stream_at
-            {
-                self.stream_at = reading.at;
-                self.stream.observe(reading);
-            }
-            let assessment = self.stream.assess(
-                self.arbiter.started(),
-                now,
-                self.arbiter.cfg.uncertainty_ms,
-                self.enabled,
-                self.adaptive,
-                self.saved,
-            );
-            self.delay = assessment.delay;
-            self.delay.fps = assessment.fps;
-            self.delay.can_adapt = assessment.can_adapt;
-            self.delay.changing = assessment.changing;
-        } else {
-            self.delay.can_adapt = !self.enabled;
+        if let Some(reading) = reading
+            && reading.at > self.stream_at
+            && self.stream.observe(reading)
+        {
+            self.stream_at = reading.at;
         }
-    }
-    fn handle(&mut self, msg: Envelope, now: i64) {
-        if msg.epoch != self.epoch || now < msg.at {
+        let assessment = self.stream.assess(
+            self.arbiter.started(),
+            now,
+            self.arbiter.cfg.uncertainty_ms,
+            self.enabled,
+            self.adaptive,
+            self.saved,
+        );
+        if !self.port.overlay.current(source, self.port.epoch.load(Acquire)) {
+            self.clear_stream(source);
             return;
         }
-        let stale = now - msg.at > self.hz / 4;
+        self.status.stream = self.stream.describe(assessment, source & 1 != 0, failure);
+        self.delay = assessment.delay;
+        self.delay.fps = assessment.fps;
+        self.delay.can_adapt = assessment.can_adapt;
+        self.delay.changing = assessment.changing;
+    }
+    fn handle(&mut self, msg: Envelope, now: i64) {
+        if msg.epoch != self.epoch || msg.epoch != self.port.epoch.load(Acquire) || now < msg.at {
+            return;
+        }
+        let stale = now - msg.at > self.hz / 4
+            || self.port.destination.pending()
+            || self.port.muted.load(Acquire)
+            || self.port.suppressed.load(Acquire);
         if self.capture.is_some()
             && matches!(
                 msg.command,
                 Command::Arm(true)
-                    | Command::Scripts(true)
                     | Command::StartMotion(_)
                     | Command::Move(_)
                     | Command::Prediction(_)
@@ -365,7 +426,94 @@ impl Control {
         {
             return;
         }
+        if self.voice.is_some()
+            && matches!(
+                msg.command,
+                Command::Arm(true)
+                    | Command::StartMotion(_)
+                    | Command::Move(_)
+                    | Command::Prediction(_)
+            )
+        {
+            return;
+        }
+        if self.trial.active()
+            && matches!(
+                msg.command,
+                Command::Arm(true)
+                    | Command::Prediction(_)
+                    | Command::StartMotion(_)
+                    | Command::Guide
+            )
+        {
+            return;
+        }
         match msg.command {
+            Command::Trial(value) => {
+                let available = !stale
+                    && !self.trial.active()
+                    && self.neutral
+                    && !self.stalled
+                    && self.navigation.is_none()
+                    && !self.editor
+                    && !self.in_menu
+                    && self.voice.is_none()
+                    && self.capture.is_none()
+                    && self.guide_until == 0
+                    && self.route_epoch != 0
+                    && self.route.live()
+                    && self
+                        .scripts
+                        .as_ref()
+                        .is_none_or(|s| s.status.latest.control == 0 && s.pending.is_none())
+                    && super::trial::Trial::neutral(self.frame.raw, self.settings);
+                let bound = self
+                    .scripts
+                    .as_ref()
+                    .filter(|s| s.enabled)
+                    .map_or(0, |s| s.bound);
+                if available || self.trial.active() {
+                    self.cancel(now, false);
+                }
+                self.trial.begin(value, now, self.hz, available, bound);
+            }
+            Command::Voice(key) => {
+                let slot = self
+                    .port
+                    .voice
+                    .try_lock()
+                    .ok()
+                    .and_then(|w| w.upgrade())
+                    .filter(|s| s.key == key);
+                if let Some(slot) = slot {
+                    let bound = self
+                        .scripts
+                        .as_ref()
+                        .filter(|s| s.enabled)
+                        .map_or(0, |s| s.bound);
+                    if stale
+                        || self.capture.is_some()
+                        || self.voice.is_some()
+                        || self.trial.active()
+                        || self.stalled
+                        || self.navigation.is_some()
+                        || self.editor
+                        || self.in_menu
+                        || self.frame.raw.connected == 0
+                        || self.route_epoch == 0
+                        || !self.route.live()
+                        || !self.neutral
+                        || slot.sequences & !bound != 0
+                    {
+                        slot.cancel();
+                    } else {
+                        self.arbiter.arm(false);
+                        self.arbiter.reset();
+                        self.motion.stop();
+                        self.voice = super::voice::Voice::grant(slot, self.hz);
+                    }
+                }
+            }
             Command::Manual(key) => {
                 let slot = self
                     .port
@@ -377,6 +525,8 @@ impl Control {
                 if let Some(s) = slot {
                     if stale
                         || self.capture.is_some()
+                        || self.voice.is_some()
+                        || self.trial.active()
                         || self.stalled
                         || self.navigation.is_some()
                         || self.editor
@@ -386,7 +536,8 @@ impl Control {
                         || !self.neutral
                         || self.arbiter.armed()
                         || self.motion.configured()
-                        || self.scripts.as_ref().is_some_and(|s| s.enabled)
+                        || (s.kind == super::practice::TRAINING
+                            && self.scripts.as_ref().is_some_and(|s| s.enabled))
                     {
                         s.cancel();
                     } else {
@@ -400,6 +551,7 @@ impl Control {
             Command::Arm(true)
                 if !stale
                     && self.ready
+                    && self.route.live()
                     && self.neutral
                     && self.route_epoch != 0
                     && !self.stalled
@@ -425,17 +577,26 @@ impl Control {
                     self.arbiter.resume_capture();
                 }
             }
-            Command::Suppress(value) => {
-                if value != self.editor {
-                    self.reader.suppress(value);
-                    self.editor = value;
-                    self.menu.reset();
-                    self.cancel(now, false);
-                }
-            }
             Command::Menu(mode) if mode <= 2 => self.menu.mode = mode,
+            Command::Guide
+                if !stale
+                    && self.route.remote()
+                    && self.route_epoch != 0
+                    && !self.stalled
+                    && !self.editor
+                    && !self.in_menu
+                    && self.navigation.is_none()
+                    && self.capture.is_none()
+                    && self.voice.is_none()
+                    && self.guide_until == 0 =>
+            {
+                self.cancel(now, false);
+                self.guide_until = now + self.hz / 10;
+                self.submit(Pad::default(), now, true);
+            }
             Command::StartMotion(mode)
                 if !stale
+                    && self.route.live()
                     && self.port.policy_until.load(Acquire) > now
                     && self.neutral
                     && !self.stalled
@@ -504,6 +665,7 @@ impl Control {
                     && self.port.alive()
                     && self.port.epoch.load(Acquire) == msg.epoch
                     && self.port.fresh_until.load(Acquire) >= now
+                    && t.capture>self.port.preference_at.load(Acquire)
                     && self.arbiter.can_stage(t, now, self.delay);
                 if self.port.decide(id, valid) {
                     self.arbiter.stage(t);
@@ -518,14 +680,6 @@ impl Control {
                         now,
                         self.hz,
                     );
-                }
-            }
-            Command::Scripts(enabled) if !stale => {
-                if self.scripts.as_ref().is_some_and(|s| s.enabled != enabled) {
-                    self.cancel(now, false);
-                    if let Some(s) = &mut self.scripts {
-                        s.enabled = enabled;
-                    }
                 }
             }
             Command::Profile(id) => {
@@ -550,7 +704,13 @@ impl Control {
                 self.arbiter.armed(),
                 self.route_epoch != 0,
             ) && (f.raw.connected == 0 || f.raw.wireless != 0);
-            self.cancel(now, sleeping);
+            // Do not apply commands queued for an unplugged controller to
+            // its replacement. A configured wireless sleep is the exception.
+            if self.frame.raw.at != 0 && !sleeping {
+                self.revoke(now);
+            } else {
+                self.cancel(now, sleeping);
+            }
             self.menu.reset();
             self.port.emit(
                 f.raw.at,
@@ -593,8 +753,12 @@ impl Control {
             }
         }
         self.frame = f;
-        let suppressed =
-            self.editor || capture || self.navigation.is_some() || self.route_epoch == 0;
+        let suppressed = self.editor
+            || capture
+            || self.navigation.is_some()
+            || self.route_epoch == 0
+            || self.port.muted.load(Acquire)
+            || self.port.suppressed.load(Acquire);
         let sleeping = f.raw.connected == 0
             && self.motion.permits_sleep(
                 self.route.remote(),
@@ -622,9 +786,22 @@ impl Control {
             filtered.held &= !reserved;
             filtered.taps &= !reserved;
         }
+        let Some(trial_trigger) = self.trial.sample(&mut filtered, cfg, now, self.hz) else {
+            self.cancel(now, false);
+            return;
+        };
+        if let Some(pad) = self.trial.preparation() {
+            if suppressed {
+                self.cancel(now, false);
+                return;
+            }
+            self.submit(pad, now, false);
+            return;
+        }
         let manual = self.manual.sample(filtered, &cfg, self.hz, suppressed);
         self.neutral = !suppressed && (manual.is_some() || sleeping);
         if !self.neutral {
+            self.stop_voice();
             if let Some(scripts) = &mut self.scripts {
                 scripts.cancel();
             }
@@ -635,13 +812,17 @@ impl Control {
             self.submit(Pad::default(), now, false);
             return;
         }
+        if f.raw.connected == 0 || self.voice.as_ref().is_some_and(|v| !v.active()) {
+            self.stop_voice();
+        }
+        let external = trial_trigger | self.voice.as_mut().map_or(0, |v| v.sample(now));
         let base = manual.unwrap_or_default();
         if let Some(scripts) = &mut self.scripts
             && scripts.enabled
             && !sleeping
         {
             let claim = self.arbiter.claims(f.raw);
-            if let Some(pad) = scripts.direct(filtered, base, claim, self.virtual_hold, 0) {
+            if let Some(pad) = scripts.direct(filtered, base, claim, self.virtual_hold, external) {
                 self.compose(
                     now,
                     super::scripts::Outcome {
@@ -655,14 +836,16 @@ impl Control {
                 ms,
                 input: filtered,
                 manual: base,
+                external,
+                flags: if self.trial.active() {
+                    super::scripts::CALIBRATING
+                } else {
+                    0
+                },
                 ..Default::default()
             };
-            if let Ok(sig) = self.port.signals.try_lock()
-                && sig.0 == self.epoch
-                && sig.1 <= f.raw.at
-                && sig.2 >= now
-            {
-                tick.signals = sig.3;
+            if let Ok(sig) = self.port.signals.try_lock() {
+                tick.signals = sig.sample(self.epoch, f.raw.at, now);
             }
             if !scripts.request(f.raw.at, tick, self.arbiter.claims(f.raw)) {
                 self.revoke(now);
@@ -682,6 +865,13 @@ impl Control {
         if !self.neutral
             || self.in_menu
             || self.editor
+            || self.port.muted.load(Acquire)
+            || self.port.suppressed.load(Acquire)
+            || self
+                .scripts
+                .as_ref()
+                .is_some_and(|s| s.enabled != self.port.scripts_enabled.load(Acquire))
+            || self.port.destination.pending()
             || self.route_epoch == 0
             || self.stalled
             || self.port.epoch.load(Acquire) != self.epoch
@@ -690,11 +880,22 @@ impl Control {
             self.cancel(now, false);
             return;
         }
+        if let Some(voice) = &mut self.voice {
+            if !voice.active() && result.external {
+                self.stop_voice();
+                return;
+            }
+            voice.external = result.external;
+        }
+        if !self.trial.observe(&result, now) {
+            self.cancel(now, false);
+            return;
+        }
         if result.review {
             self.port.reviews.store(self.epoch, Release);
         }
-        if result.sound != [0; 16] {
-            self.port.play_sound(self.epoch, f.raw.at, result.sound);
+        if !result.sounds.ids().is_empty() {
+            self.port.play_sounds(self.epoch, f.raw.at, &result.sounds);
         }
         if result.completed != 0 {
             self.port.emit(now, 9, result.completed, self.epoch, 0);
@@ -705,7 +906,11 @@ impl Control {
         }
         self.virtual_hold = result.virtual_hold;
         let cfg = self.settings;
-        let base = cfg.filter(result.pad);
+        let mut pad = result.pad;
+        if let Some(voice) = &self.voice {
+            voice.press(&mut pad, now);
+        }
+        let base = cfg.filter(pad);
         let composed = self.motion.apply(
             f.raw,
             base,
@@ -733,14 +938,27 @@ impl Control {
         self.submit(output, now, false);
     }
     fn submit(&mut self, pad: Pad, now: i64, deadline: bool) {
-        if self.port.epoch.load(Acquire) != self.epoch || !self.port.alive() {
+        if self.port.epoch.load(Acquire) != self.epoch
+            || !self.port.alive()
+            || self.port.destination.pending()
+        {
             self.cancel(now, false);
             return;
         }
+        let pad = if self.port.muted.load(Acquire) || self.port.suppressed.load(Acquire) {
+            Pad::default()
+        } else if self.guide_until > now {
+            Pad {
+                buttons: 0x0400,
+                ..Default::default()
+            }
+        } else {
+            pad
+        };
         let at = if deadline { now } else { self.frame.raw.at };
         let before = qpc_now();
         let accepted = self.route.send(self.route_epoch, pad, at);
-        let live = self.route_epoch != 0 && self.route.live();
+        let live = self.route_epoch != 0 && self.route.live() && !self.port.muted.load(Acquire);
         self.port.recordings.input(
             self.frame.raw,
             pad,
@@ -774,7 +992,7 @@ impl Control {
         s.now_ms =
             (i128::from(now.saturating_sub(self.origin)) * 1000 / i128::from(self.hz)) as i64;
         s.status = u32::from(self.route_epoch != 0)
-            | u32::from(self.route.live()) << 1
+            | u32::from(self.route.live() && !self.port.muted.load(Acquire)) << 1
             | u32::from(self.arbiter.armed()) << 2
             | u32::from(self.neutral) << 3
             | u32::from(self.in_menu) << 4
@@ -786,8 +1004,14 @@ impl Control {
             | u32::from(self.scripts.as_ref().is_some_and(|s| s.enabled)) << 10
             | u32::from(self.motion.configured()) << 11
             | u32::from(self.motion.virtual_hold()) << 12
-            | u32::from(self.port.policy_until.load(Acquire) > now) << 13;
+            | u32::from(self.port.policy_until.load(Acquire) > now) << 13
+            | u32::from(self.arbiter.cancelled_hold()) << 14
+            | u32::from(self.arbiter.held_since() != 0) << 15;
         s.route_epoch = self.route_epoch;
+        s.trial_key = self.trial.key;
+        s.trial_phase = self.trial.phase;
+        s.trial_started = self.trial.started;
+        s.trial_ended = self.trial.ended;
         s.menu = self.menu.mode;
         s.nav_epoch = self.navigation.as_ref().map_or(0, |n| n.generation);
         s.motion = self.motion.owner().unwrap_or_default();
@@ -846,12 +1070,41 @@ impl Control {
         while self.port.alive() {
             let now = qpc_now();
             let epoch = self.port.epoch.load(Acquire);
-            if epoch != self.epoch {
+            let editor = self.port.suppressed.load(Acquire);
+            let scripts = self.port.scripts_enabled.load(Acquire);
+            if epoch != self.epoch
+                || self.editor != editor
+                || self.scripts.as_ref().is_some_and(|s| s.enabled != scripts)
+            {
                 self.epoch = epoch;
+                if self.editor != editor {
+                    self.editor = editor;
+                    self.reader.suppress(editor);
+                    self.menu.reset();
+                }
+                if let Some(bridge) = &mut self.scripts {
+                    bridge.enabled = scripts;
+                }
                 self.cancel(now, false);
+            }
+            if self.voice.as_ref().is_some_and(|v| !v.active()) {
+                self.stop_voice();
             }
             if self.capture.as_ref().is_some_and(|s| !s.active()) {
                 self.cancel(now, false);
+            }
+            if self.port.destination.pending() {
+                self.cancel(now, false);
+                if !self.port.destination.swap(&mut self.route) {
+                    continue;
+                }
+                self.route_epoch = 0;
+                self.revoke(now);
+            }
+            if self.guide_until != 0 && self.guide_until <= now {
+                self.guide_until = 0;
+                self.submit(Pad::default(), now, true);
+                self.neutral = false;
             }
             let route = self.route.epoch(now, self.hz);
             if self.route_epoch != route {
@@ -955,11 +1208,20 @@ impl Control {
                 }
             }
             let at = qpc_now();
+            if let Some(pad) = self.trial.advance(at, self.hz) {
+                self.submit(pad, at, true);
+            }
             if self.arbiter.deadline().is_some_and(|due| due <= at) && self.arbiter.advance(at) {
                 self.submit(self.arbiter.output(), at, true);
             }
             self.publish(qpc_now());
             let mut until = at + self.hz / 10;
+            if let Some(due) = self.trial.deadline() {
+                until = until.min(due);
+            }
+            if self.guide_until != 0 {
+                until = until.min(self.guide_until);
+            }
             if let Some(at) = self.scripts.as_ref().and_then(|s| s.pending) {
                 until = until.min(at + self.hz / 50);
             }

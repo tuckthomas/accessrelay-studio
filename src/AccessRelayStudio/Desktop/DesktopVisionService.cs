@@ -303,6 +303,7 @@ internal sealed partial class DesktopVisionService : IDesktopModule
                 throw new InvalidOperationException("Choose an installed autopilot add-on.");
             var settings = args.GetProperty("settings").Clone();
             var updated = provider.UpdateAutopilotSettings(settings);
+            _runtime()?.ClearTerminalProgress(id);
             if (provider is IVisionGuideProvider) RefreshGuideProvider();
             return new { state = updated, live = _runtime()?.AutopilotStatus };
         }
@@ -314,6 +315,7 @@ internal sealed partial class DesktopVisionService : IDesktopModule
             if (_runtime()?.Autopilot.Active != null)
                 throw new InvalidOperationException("Stop Autopilot before resetting goal progress.");
             var updated = provider.ResetAutopilotProgress(args);
+            _runtime()?.ClearTerminalProgress(id);
             return new { state = updated, live = _runtime()?.AutopilotStatus };
         }
         if (action == "autopilotSet" && !args.Flag("enabled"))
@@ -607,6 +609,7 @@ internal sealed partial class DesktopVisionService : IDesktopModule
                                 live ? _runtime()?.VisionStatus.SessionGeneration : null, _feedbackActionKey, _sessionCorrection)
                             : _settingsStore.SaveFeedbackPreferences(target, _settings, preferences);
                         if (live) NotifyFeedbackChanged();
+                        _session?.SetPoseEnabled(target.IsPoseDetectionEnabled(_settings) ?? false);
                         _version++;
                         _notice = enabled switch
                         {
@@ -1291,7 +1294,8 @@ internal sealed partial class DesktopVisionService : IDesktopModule
         var poseProfile = _profile;
         var poseModels = poseProfile?.PoseModels;
         var poseRoot = _installedPlugins is not null && _plugin is { } activePlugin ? _installedPlugins.ModelDirectory(activePlugin.Id) : null;
-        bool poseEnabled = poseProfile?.IsPoseDetectionEnabled(_settings) ?? false;
+        bool poseEnabled = (predictor as IVisionPosePredictor)?.PoseDetectionEnabled ??
+            poseProfile?.IsPoseDetectionEnabled(_settings) ?? false;
         _session ??= new VisionSession(runtime); _session.SetPreviewEnabled(PresentPreview);
         _session.PosePolicy = PosePolicy(captureSettings.ExecutionProvider);
         ApplyObjectPolicy(captureSettings.ExecutionProvider);

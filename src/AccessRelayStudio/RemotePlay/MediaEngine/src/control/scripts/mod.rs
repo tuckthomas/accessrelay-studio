@@ -1,6 +1,8 @@
 //! Script programs are compiled when a profile is loaded, off the output thread.
 //! The same state machine handles hardware samples and device-free rehearsal.
 pub(crate) mod actions;
+#[cfg(test)]
+mod parity;
 mod program;
 pub(crate) mod recording;
 mod worker;
@@ -119,7 +121,42 @@ const CLAIM: u32 = 1;
 const RESET: u32 = 2;
 const DISABLED: u32 = 4;
 const STOP_EXTERNAL: u32 = 8;
-const CALIBRATING: u32 = 16;
+pub(crate) const CALIBRATING: u32 = 16;
+// The VM can resume an old coroutine and start a second one in a single poll.
+// Keep their cue order without allocating, blocking or changing the C layout.
+const CUE_LIMIT: usize = crate::speech::board::MAX_QUEUE;
+#[derive(Clone, Copy)]
+pub(crate) struct Sounds {
+    ids: [[u8; 16]; CUE_LIMIT],
+    count: usize,
+    pub dropped: u32,
+}
+impl Default for Sounds {
+    fn default() -> Self {
+        Self { ids: [[0; 16]; CUE_LIMIT], count: 0, dropped: 0 }
+    }
+}
+impl Sounds {
+    pub fn ids(&self) -> &[[u8; 16]] {
+        &self.ids[..self.count]
+    }
+    fn push(&mut self, id: [u8; 16]) {
+        if self.count == CUE_LIMIT {
+            self.dropped = self.dropped.saturating_add(1);
+        } else {
+            self.ids[self.count] = id;
+            self.count += 1;
+        }
+    }
+    fn drain_to(&mut self, target: &mut Self) {
+        for &id in self.ids() {
+            target.push(id);
+        }
+        target.dropped = target.dropped.saturating_add(self.dropped);
+        self.count = 0;
+        self.dropped = 0;
+    }
+}
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Outcome {
     pub pad: Pad,
@@ -133,7 +170,7 @@ pub(crate) struct Outcome {
     pub review: bool,
     pub completed: u32,
     pub failed: u32,
-    pub sound: [u8; 16],
+    pub sounds: Sounds,
     pub lua_us: u32,
     pub gc_us: u32,
     pub external: bool,
@@ -147,7 +184,7 @@ struct Run {
     total: i64,
 }
 pub(crate) struct Scripts {
-    enabled: bool,
+    pub(super) enabled: bool,
     bindings: Vec<Binding>,
     plans: Vec<Plan>,
     recordings: Vec<Recording>,

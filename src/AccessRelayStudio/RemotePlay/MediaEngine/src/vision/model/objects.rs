@@ -35,12 +35,41 @@ pub(super) struct Contract {
     interval_ms: f64,
     maximum_skew_ms: f64,
     maximum_age_ms: f64,
-    modes: [u32; 2],
+    modes: Vec<u8>,
+}
+// Two game consumers and one independent choice for each script provider.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Modes([u8; 34]);
+impl Default for Modes {
+    fn default() -> Self {
+        Self([0; 34])
+    }
+}
+impl Modes {
+    pub fn parse(bytes: &[u8]) -> Option<Self> {
+        if !(2..=34).contains(&bytes.len()) || bytes.iter().any(|&n| n > 2) {
+            return None;
+        }
+        let mut modes = Self::default();
+        modes.0[..bytes.len()].copy_from_slice(bytes);
+        Some(modes)
+    }
+    pub fn mode(self, role: usize) -> u32 {
+        u32::from(self.0.get(role).copied().unwrap_or_default())
+    }
+    pub fn first(self) -> Option<usize> {
+        self.0.iter().position(|&v| v != 0)
+    }
+    pub fn active(self, movement: bool, signals: bool) -> bool {
+        self.0[0] != 0
+            || movement && self.0[1] != 0
+            || signals && self.0[2..].iter().any(|&v| v != 0)
+    }
 }
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Policy {
     pub id: Text<128>,
-    pub modes: [u32; 2],
+    pub modes: Modes,
     pub interval: f64,
     pub skew: f64,
     pub age: f64,
@@ -117,7 +146,7 @@ impl Objects {
             || !(8.0..=200.).contains(&c.interval_ms)
             || !(1.0..=100.).contains(&c.maximum_skew_ms)
             || !(20.0..=500.).contains(&c.maximum_age_ms)
-            || c.modes.iter().any(|&x| x > 2)
+            || Modes::parse(&c.modes).is_none()
             || c.model_id.is_empty()
             || c.frames > 1
                 && (!(8.0..=100.).contains(&c.spacing_ms)
@@ -169,7 +198,7 @@ impl Objects {
             runner,
             policy: Policy {
                 id,
-                modes: c.modes,
+                modes: Modes::parse(&c.modes).ok_or_else(|| invalid("detector modes"))?,
                 interval: c.interval_ms,
                 skew: c.maximum_skew_ms,
                 age: c.maximum_age_ms,

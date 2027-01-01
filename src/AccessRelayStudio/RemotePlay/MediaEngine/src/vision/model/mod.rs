@@ -64,6 +64,19 @@ pub(crate) struct Models {
 impl Models {
     pub fn stage(&mut self, bytes: &[u8]) -> Result<()> {
         let s: Setup = serde_json::from_slice(bytes).map_err(|_| invalid("model configuration"))?;
+        self.open(s)
+    }
+    pub fn additional(bytes: &[u8]) -> Result<Self> {
+        let s: Setup =
+            serde_json::from_slice(bytes).map_err(|_| invalid("analysis configuration"))?;
+        if !matches!(s.kind.as_str(), "pose" | "hand" | "objects") {
+            return Err(invalid("The model requires a new session"));
+        }
+        let mut next = Self::default();
+        next.open(s)?;
+        Ok(next)
+    }
+    fn open(&mut self, s: Setup) -> Result<()> {
         if self.runtime.is_none() {
             self.runtime = Some(ort::Runtime::load()?);
         }
@@ -142,12 +155,14 @@ impl Models {
     pub fn auxiliary_pixels(&self) -> bool {
         self.primary.is_some() || self.objects.is_some() || self.ocr.is_some()
     }
-    pub fn validate(&self, tracking: bool) -> Result<()> {
+    pub fn validate(&self, tracking: bool, deferred: bool) -> Result<()> {
         if self.detector.is_some()
             || self.hud_detector.is_some()
-            || !self.policies.empty() && (tracking || self.primary.is_none())
+            || deferred && (tracking || self.primary.is_some() || self.policies.drives())
+            || !self.policies.empty() && (tracking || self.primary.is_none() && !deferred)
             || self.policies.pilot() != self.hud.is_some()
-            || self.primary.is_none() && (self.hands.is_some() || self.movement.is_some())
+            || self.primary.is_none()
+                && (self.hands.is_some() || self.movement.is_some() || self.objects.is_some())
             || tracking && (self.movement.is_some() || self.gpu())
             || self.gpu() && !self.release_cuda
         {

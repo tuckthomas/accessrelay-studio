@@ -31,6 +31,9 @@
     <Compile Include="XboxD3D12Nv12Checks.cs" />
     <Compile Include="XboxRustEngineChecks.cs" />
     <Compile Include="RustControlChecks.cs" />
+    <Compile Include="RustLuaParityChecks.cs" />
+    <EmbeddedResource Include="Fixtures/lua-parity.json" LogicalName="Studio.LuaParity.json" />
+    <None Update="Fixtures/Lua/94ee044feb87469ca52af32a21eaeb0c.json" CopyToOutputDirectory="PreserveNewest" />
     <Compile Include="XboxAbBenchmark.cs" />
     <Compile Include="../Diagnostics/SystemPerformanceMonitor.cs" Link="Diagnostics/SystemPerformanceMonitor.cs" />
     <Compile Include="DirectStreamChecks.cs" />

@@ -44,7 +44,8 @@ impl From<Outcome> for OutcomeStatus {
                 | u32::from(v.external) << 3,
             completed: v.completed,
             failed: v.failed,
-            sound: v.sound,
+            // v1 is a snapshot. The controller receives the entire ordered batch.
+            sound: v.sounds.ids().last().copied().unwrap_or_default(),
             lua_us: v.lua_us,
             gc_us: v.gc_us,
         }
@@ -76,7 +77,7 @@ pub(crate) struct Bridge {
     revision: u64,
     reset: bool,
     pub enabled: bool,
-    bound: u32,
+    pub(crate) bound: u32,
     consume: u32,
     last: Option<u32>,
     skip: bool,

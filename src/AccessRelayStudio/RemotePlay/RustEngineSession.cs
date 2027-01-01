@@ -8,13 +8,13 @@ using static AccessRelayStudio.RemotePlay.RustMediaEngineNative;
 namespace AccessRelayStudio.RemotePlay;
 
 internal enum EngineRoute : uint { Observe, Local, Remote }
-internal enum EngineCommand : uint { Arm = 1, Suppress, Menu, CancelMovement, OfflineMovement, HoldMovement, PreviewCue, ProfileChanged, Review, Scripts }
+internal enum EngineCommand : uint { Arm = 1, Suppress, Menu, CancelMovement, OfflineMovement, HoldMovement, PreviewCue, ProfileChanged, Review, Scripts, Guide, Mute, Trial, ResumeRoute }
 
 internal sealed record EngineSettings(long Generation, StudioProfile Profile, VisionSettings Vision,
     VisionControllerAction Action, StickDeadzone Deadzone, FeedbackSettings Feedback,
     SwitchNavigationSettings Navigation, GameSwitchSettings Switches, CoPilotSettings CoPilot,
     ControllerDevice? Primary, Guid PrimaryContainer, ControllerDevice? Companion, Guid CompanionContainer,
-    EngineRoute Route = EngineRoute.Observe);
+    EngineRoute Route = EngineRoute.Observe, nint Editor = 0);
 
 internal static partial class RustMediaEngineNative
 {
@@ -48,6 +48,7 @@ internal static partial class RustMediaEngineNative
         public uint LeftOwner, RightOwner, TriggerOwner, Step, Activate, Debounce;
         public fixed uint Switches[19];
         public fixed byte SwitchId[64];
+        public nint Editor;
 
         public static EngineOptions From(EngineSettings settings)
         {
@@ -68,6 +69,7 @@ internal static partial class RustMediaEngineNative
             var ping = settings.Vision.TimingPing(settings.Action.ConfigurationKey);
             var output = new EngineOptions
             {
+                Editor = settings.Editor,
                 Shot = ReplayConfig.From(settings.Generation, Stopwatch.Frequency, settings.Vision, settings.Action),
                 Primary = EngineDevice.From(settings.Primary, settings.PrimaryContainer, true),
                 Companion = co.Enabled ? EngineDevice.From(settings.Companion, settings.CompanionContainer, false) : default,
@@ -119,6 +121,14 @@ internal static partial class RustMediaEngineNative
         public long NowMs;
         public ulong PaddlePulses;
         public uint LastPaddles, Visible;
+        public long ReceiptPress, ReceiptStart, ActualStart, Completed, Target;
+        public double DurationMs, Fraction, CorrectionMs, TempoMs, RecoveryMs, AdjustmentMs, EndMs, Drift,
+            Jitter, TempoJitter, Context;
+        public uint Curve, More;
+        public ulong Releases;
+        public uint TrialKey, TrialPhase;
+        public long TrialStarted, TrialEnded;
+        public StreamSummary Stream;
         public readonly bool Failed => (Status & 0x8000_0000) != 0;
         public readonly bool RouteReady => (Status & 1) != 0;
         public readonly bool Live => (Status & 2) != 0;
@@ -164,7 +174,7 @@ internal sealed partial class RustEngineSession : IAsyncDisposable
 {
     private static readonly SemaphoreSlim Ownership = new(1, 1);
     private readonly ControllerIsolation? _isolation;
-    private readonly IDisposable? _usb;
+    private IDisposable? _usb;
     private readonly RustMediaPeer? _peer;
     private readonly EngineSettings _settings;
     private readonly ulong _generation;
@@ -180,6 +190,7 @@ internal sealed partial class RustEngineSession : IAsyncDisposable
         _peer = peer;
         _isolation = isolation;
         _usb = usb;
+        _destination = settings.Route;
     }
 
     internal ulong NativeId => Id;
@@ -303,6 +314,7 @@ internal sealed partial class RustEngineSession : IAsyncDisposable
         try
         {
             _ = ar_engine_stop_v1(id);
+            await _routeTransition.WaitAsync().ConfigureAwait(false);
             await _visionTransaction.WaitAsync().ConfigureAwait(false);
             try
             {
@@ -313,7 +325,7 @@ internal sealed partial class RustEngineSession : IAsyncDisposable
                 }
                 finally { await Task.Run(() => ThrowIfFailed(ar_engine_close_v1(id), nameof(ar_engine_close_v1))).ConfigureAwait(false); }
             }
-            finally { _visionTransaction.Release(); }
+            finally { _visionTransaction.Release(); _routeTransition.Release(); }
         }
         finally
         {

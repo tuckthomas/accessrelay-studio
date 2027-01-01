@@ -150,6 +150,7 @@ struct Session {
 impl Drop for Session {
     fn drop(&mut self) {
         self.state.capture.end();
+        self.state.display.selection.stop();
         for stop in &self.state.stops {
             stop.terminate();
         }
@@ -171,7 +172,8 @@ impl Session {
         let colors = (opts.flags & 1 != 0).then_some(opts.colors);
         if opts.lease == 0
             || opts.reserved != 0
-            || opts.flags & !31 != 0
+            || opts.flags & !127 != 0
+            || opts.flags & 32 != 0 && opts.flags & 64 != 0
             || opts.flags & 16 != 0
                 && (opts.hwnd == 0
                     || !opts.statistics.valid()
@@ -188,7 +190,8 @@ impl Session {
         {
             return Err(invalid("GPU preprocessing source or model"));
         }
-        let cpu = !gpu || providers.models.auxiliary_pixels();
+        let deferred = opts.flags & 32 != 0;
+        let cpu = !gpu || providers.models.auxiliary_pixels() || deferred;
         let capture =
             Capture::new(port, colors, gpu, cpu).ok_or_else(|| state("Frame event unavailable"))?;
         let shared = Arc::new(State {
@@ -204,7 +207,12 @@ impl Session {
                     opts.flags & 16 != 0,
                 )
             }),
-            display: Display::new(&providers.models),
+            display: Display::new(
+                &mut providers.models,
+                providers.tracker.is_some(),
+                deferred,
+                opts.flags & 64 != 0,
+            ),
             stops: providers.models.stops(),
             capture,
             latest: Mutex::new(Status::default()),
@@ -411,7 +419,8 @@ fn publish(shared: &State, status: &mut Status) {
     status.pose_us = d.pose_us.load(Relaxed);
     status.object_us = d.object_us.load(Relaxed);
     status.history_gaps = d.gaps.load(Relaxed);
-    status.worker_failures = d.failed.load(Acquire);
+    status.worker_failures = d.failed.load(Acquire) | u32::from(d.selection.failed()) * 2;
+    status.modes = d.selection.modes(status.modes);
     status.received = capture.seen.load(Relaxed);
     status.capture_drops = capture.dropped.load(Relaxed);
     status.superseded = capture.frames.lost.load(Relaxed);
@@ -716,6 +725,71 @@ fn process(shared: &State, opts: Source, mut providers: Providers) -> Result<(),
     }
     Ok(())
 }
+fn analysis_target(id: u64, generation: u64, lease: u64) -> Result<Arc<State>, Error> {
+    let e = engine(id)?;
+    let manager = e
+        .vision
+        .lock()
+        .map_err(|_| state("Vision owner unavailable"))?;
+    let s = manager
+        .active
+        .as_ref()
+        .ok_or_else(|| state("No active capture"))?;
+    if e.port().generation != generation
+        || !e.port().alive()
+        || s.state.lease != lease
+        || !s.state.capture.running()
+        || !s.state.display.selection.supported
+    {
+        return Err(state("Analysis owner changed"));
+    }
+    Ok(s.state.clone())
+}
+
+/// Only optional models may enter a running session. Validate the lease on both
+/// sides of inference session creation. Never load weights under the engine lock.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ar_engine_load_auxiliary_v1(
+    id: u64,
+    generation: u64,
+    lease: u64,
+    data: *const u8,
+    length: usize,
+) -> i32 {
+    ffi_guard(|| {
+        if data.is_null() || !(1..=131072).contains(&length) {
+            return Err(invalid("Auxiliary model configuration"));
+        }
+        let current = analysis_target(id, generation, lease)?;
+        let models = Models::additional(unsafe { std::slice::from_raw_parts(data, length) })?;
+        let after = analysis_target(id, generation, lease)?;
+        if !Arc::ptr_eq(&current, &after) {
+            return Err(state("Capture changed while loading"));
+        }
+        current.display.selection.install(models)
+    })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ar_engine_analysis_v1(
+    id: u64,
+    generation: u64,
+    lease: u64,
+    enabled: u32,
+    modes: *const u8,
+    length: usize,
+) -> i32 {
+    ffi_guard(|| {
+        if modes.is_null() || !(2..=34).contains(&length) || enabled > 1 {
+            return Err(invalid("Analysis choices"));
+        }
+        let session = analysis_target(id, generation, lease)?;
+        session.display.selection.configure(enabled != 0, unsafe {
+            std::slice::from_raw_parts(modes, length)
+        })
+    })
+}
+
 /// Latest preference update, scoped to the exact capture. The grading worker
 /// applies it between operations. The old timing policy is fenced immediately.
 #[unsafe(no_mangle)]
@@ -886,7 +960,9 @@ pub unsafe extern "C" fn ar_engine_start_vision_v1(
             .lock()
             .map_err(|_| state("Vision owner unavailable"))?;
         let staged = &manager.staged;
-        staged.models.validate(staged.tracker.is_some())?;
+        staged
+            .models
+            .validate(staged.tracker.is_some(), opts.flags & 32 != 0)?;
         let predictors =
             u8::from(staged.predictor.is_some()) + u8::from(staged.models.temporal.is_some());
         if manager.active.is_some()
@@ -978,6 +1054,21 @@ pub extern "C" fn ar_engine_stop_vision_v1(id: u64) -> i32 {
 mod checks {
     use super::*;
     #[test]
+    fn policy_status_retains_capture_time_and_the_opaque_record() {
+        let mut d = crate::motion_v1::Decision {
+            capture: 103,
+            owner: 9,
+            ..Default::default()
+        };
+        d.display.bytes[..3].copy_from_slice(&[0, 255, 42]);
+        d.display.count = 3;
+        let mut s = PolicyStatus::default();
+        s.update(&d);
+        assert_eq!(size_of::<PolicyStatus>(), 808);
+        assert_eq!((s.at, s.owner, s.display.count), (103, 9, 3));
+        assert_eq!(&s.display.bytes[..3], &[0, 255, 42]);
+    }
+    #[test]
     fn no_decision_without_a_token() {
         let mut r = Reply {
             generation: 3,
@@ -1011,6 +1102,23 @@ pub struct PolicyStatus {
     progress: [u32; 4],
     message: Text<512>,
     goal: Text<128>,
+    display: crate::motion_v1::DisplayRecord,
+}
+impl PolicyStatus {
+    fn update(&mut self, d: &crate::motion_v1::Decision) {
+        self.epoch = d.epoch;
+        self.owner = d.owner;
+        self.sequence = d.sequence;
+        self.at = d.capture;
+        self.flags = d.flags;
+        self.x = d.x;
+        self.y = d.y;
+        self.target = d.target;
+        self.progress = d.progress;
+        self.message = d.message;
+        self.goal = d.goal;
+        self.display = d.display;
+    }
 }
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn ar_engine_policy_status_v1(
@@ -1035,17 +1143,7 @@ pub unsafe extern "C" fn ar_engine_policy_status_v1(
         if let Some(d) = latest.as_ref().filter(|d| {
             d.epoch == port.epoch.load(Acquire) && d.generation as u64 == port.generation
         }) {
-            status.epoch = d.epoch;
-            status.owner = d.owner;
-            status.sequence = d.sequence;
-            status.at = d.capture;
-            status.flags = d.flags;
-            status.x = d.x;
-            status.y = d.y;
-            status.target = d.target;
-            status.progress = d.progress;
-            status.message = d.message;
-            status.goal = d.goal;
+            status.update(d);
         }
         unsafe {
             out.write(status);

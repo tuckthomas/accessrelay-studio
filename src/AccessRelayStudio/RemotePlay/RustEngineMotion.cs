@@ -26,6 +26,16 @@ internal static partial class RustMediaEngineNative
         public fixed byte Message[512];
         public uint GoalSize;
         public fixed byte Goal[128];
+        public uint DisplaySize;
+        public fixed byte Display[64];
+
+        public string? ReadDisplay()
+        {
+            if (DisplaySize == 0) return null;
+            if (DisplaySize > 64) throw new InvalidDataException("Invalid policy display record.");
+            fixed (byte* ptr = Display)
+                return Convert.ToBase64String(new ReadOnlySpan<byte>(ptr, (int)DisplaySize));
+        }
 
         public string ReadMessage()
         {

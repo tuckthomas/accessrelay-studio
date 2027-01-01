@@ -35,7 +35,7 @@ UI narration uses a separate asynchronous queue. New focus, status or preview re
 
 ## Soundboard
 
-The controller can submit a script cue directly to the native board. Script entries retain a weak controller reference and epoch so an old profile cannot play a deferred cue. The board polls configured keyboard and XInput bindings only while shortcuts are enabled. It primes held keys before accepting an edge and sleeps on an event when polling is disabled. Script ingress and pending playback each have a 64-item limit. Playback serializes clips, respects route ownership and handles stop and replacement through cancellation. Preview and saved sounds are limited to 30 seconds. The built-in Duck cue is synthesized locally.
+The controller can submit a script cue directly to the native board. Script entries retain a weak controller reference and epoch so an old profile cannot play a deferred cue. The board polls configured keyboard and XInput bindings only while shortcuts are enabled. It primes held keys before accepting an edge and sleeps on an event when polling is disabled. The script worker preserves up to 64 requests in call order per sample, including same-sample coroutine handoff. Script ingress and pending playback each have a 64-item limit. Excess requests and rejected submissions increment the controller's lost-event count. The v1 snapshot retains the latest accepted ID. See the [offline Lua comparisons](rust-lua-parity.md). Playback serializes clips, respects route ownership and handles stop and replacement through cancellation. Preview and saved sounds are limited to 30 seconds. The built-in Duck cue is synthesized locally.
 
 ## Interop references
 

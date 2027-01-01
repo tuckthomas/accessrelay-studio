@@ -262,6 +262,12 @@ public sealed partial class DesktopWindow : Window
                 }
 #endif
                 nint hwnd = WindowNative.GetWindowHandle(this);
+                if (StudioRuntime.Experimental)
+                {
+                    var catalog = new NativeInputCatalog(hwnd, _controller!.FeedbackSettings);
+                    _runtime = new StudioRuntime(catalog, _controller.RuntimeProfile with { ScriptsEnabled = false }, _controller.Deadzone);
+                    return;
+                }
                 var input = new CoPilotInputMonitor(new EliteInputMonitor(hwnd, true, null, VerifyGameInput),
                     background => new EliteInputMonitor(hwnd, false, background));
                 var feedback = new FeedbackDispatcher(new WindowsFeedbackOutput(input));

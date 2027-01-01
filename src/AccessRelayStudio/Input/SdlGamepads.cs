@@ -24,12 +24,12 @@ internal static class SdlGamepads
     private static bool _attempted, _started;
 
     /// <summary>Lists the recognized controllers. Starts SDL on first use and returns nothing if it cannot load.</summary>
-    public static IReadOnlyList<SdlGamepadInfo> List()
+    public static IReadOnlyList<SdlGamepadInfo> List(bool update = true)
     {
         lock (Gate)
         {
             if (!Start()) return [];
-            SDL_UpdateGamepads();
+            if (update) SDL_UpdateGamepads();
             nint ids = SDL_GetGamepads(out int count);
             if (ids == 0) return [];
             try

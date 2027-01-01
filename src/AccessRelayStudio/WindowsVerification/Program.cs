@@ -52,6 +52,7 @@ if (args is ["--rtmo-benchmark", var installation, var archives, var framesFile,
 
 if (args is ["--soundboard"]) { SoundboardChecks.Run(); return; }
 
+if (args is ["--rust-lua-replay"]) { RustLuaParityChecks.RunIsolated(); return; }
 if (args is ["--rust-control-replay"]) { RustControlChecks.Run(); return; }
 if (args is ["--xbox-rust-abi"]) { await XboxRustEngineChecks.RunAsync(); return; }
 if (args is ["--xbox-ab-benchmark", var abOutput]) { XboxAbBenchmark.Run(abOutput); return; }

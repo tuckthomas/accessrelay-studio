@@ -5,7 +5,13 @@ use crate::{
 };
 use std::{
     collections::VecDeque,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{
+            AtomicU64,
+            Ordering::{Acquire, Release},
+        },
+    },
 };
 
 #[derive(Clone, Copy, Default, Debug)]
@@ -229,6 +235,7 @@ pub struct Assessment {
     pub changing: bool,
     pub samples: u32,
     pub fps: f64,
+    latest: Option<Reading>,
 }
 
 pub struct Window {
@@ -274,7 +281,12 @@ impl Window {
             || !ok(r.loss, 100.)
             || !ok(r.jitter, 1000.)
             || !ok(r.rtt.map(|v| v.1), 2000.)
-            || r.overlay && r.fps.is_some_and(|fps| fps < 1.)
+            || r.overlay && (r.epoch == 0
+                || !matches!(r.rtt, Some((3, _)))
+                || r.jitter.is_none()
+                || r.decode.is_none()
+                || r.fps.is_none_or(|fps| fps < 1.))
+            || self.history.back().is_some_and(|s| s.at >= r.at)
             || !ok(Some(r.recovery), 17.)
         {
             return false;
@@ -282,9 +294,6 @@ impl Window {
         if r.epoch != self.epoch {
             self.reset();
             self.epoch = r.epoch;
-        }
-        if self.history.back().is_some_and(|s| s.at >= r.at) {
-            return false;
         }
         if self.history.len() == 64 {
             self.history.pop_front();
@@ -340,10 +349,11 @@ impl Window {
     ) -> Assessment {
         let fresh = |t: i64| t > 0 && t <= now && now - t <= self.hz * 3;
         let mut result = Assessment::default();
-        let Some(last) = self.history.iter().rev().find(|r| r.at <= now) else {
+        let Some(last) = self.history.iter().rev().find(|r| fresh(r.at)) else {
             result.can_adapt = !enabled;
             return result;
         };
+        result.latest = Some(*last);
         result.fps = last.fps.unwrap_or_default();
         result.delay.recovery_ms = last.recovery;
         if !enabled {
@@ -366,7 +376,7 @@ impl Window {
             result.delay.adjustment_ms = offset.clamp(-8., 8.);
             let p = &self.ping;
             let usual = saved.filter(|v| v.0 == p.source).or(self.usual);
-            if let Some((_, usual)) = usual {
+            if let Some((_, usual)) = usual.filter(|_| fresh(p.last)) {
                 if let Some(level) = p.level
                     && (level - usual).abs() >= 3.
                 {
@@ -380,9 +390,6 @@ impl Window {
                 result.changing |=
                     p.next > 0 && (p.values[p.next - 1] - p.level.unwrap_or(usual)).abs() > limit;
             }
-        }
-        if !fresh(last.at) {
-            return result;
         }
         let from = if from > 0 { from } else { now };
         let threshold = from.saturating_sub(2 * self.hz);
@@ -438,7 +445,7 @@ impl Window {
                 && let Some(Some(base)) = baselines.get(id as usize)
             {
                 let v = (ms - base).abs();
-                variation += if adaptive && id == self.ping.source {
+                variation += if adaptive && id == self.ping.source && fresh(self.ping.last) {
                     self.ping.level.map_or(v, |p| v.min((ms - p).abs()))
                 } else {
                     v
@@ -540,30 +547,278 @@ mod tests {
         assert!(w.assess(2000, 3000, 5., true, true, None).delay.blocked);
         assert!(!w.assess(2350, 3000, 5., true, true, None).delay.blocked);
     }
+
+    fn window_reading(epoch: u64, at: i64) -> Reading {
+        Reading {
+            epoch,
+            overlay: true,
+            rtt: Some((3, 12.)),
+            ..good(at)
+        }
+    }
+
+    #[test]
+    fn replacement_window_rejects_old_workers_and_direct_sample_before_retirement() {
+        let overlay = Overlay::default();
+        let direct: Feed = Arc::new(Mutex::new(Some(good(100))));
+        let prior = overlay.version();
+        let owner = overlay.begin(150);
+        assert!(overlay.snapshot(prior, 1, Some(&direct), 200, 1000).is_none());
+        assert!(!overlay.publish(owner, 1, 1, 150, Ok(window_reading(1, 150)), || false));
+        assert!(overlay.publish(owner, 1, 1, 200, Ok(window_reading(1, 200)), || false));
+        let first = overlay.version();
+        let other = overlay.begin(250);
+        assert!(!overlay.publish(owner, 1, 1, 300, Ok(window_reading(1, 300)), || false));
+        overlay.unavailable(owner);
+        overlay.end(owner, 350);
+        assert!(!overlay.current(first, 1));
+        let active = overlay.version();
+        assert_eq!(active & 1, 1);
+        let (reading, failure) = overlay.snapshot(active, 1, Some(&direct), 400, 1000).unwrap();
+        assert!(reading.is_none());
+        assert_eq!(failure, 0);
+        overlay.end(other, 400);
+        let restored = overlay.version();
+        assert_eq!(restored & 1, 0);
+        let snapshot = |now| overlay.snapshot(restored, 1, Some(&direct), now, 1000).unwrap().0;
+        assert!(snapshot(500).is_none());
+        *direct.lock().unwrap() = Some(good(400));
+        assert!(snapshot(500).is_none());
+        *direct.lock().unwrap() = Some(good(501));
+        assert!(snapshot(500).is_none());
+        assert_eq!(snapshot(501).unwrap().at, 501);
+        assert!(snapshot(3502).is_none());
+        *direct.lock().unwrap() = None;
+        assert!(overlay.snapshot(restored, 1, Some(&direct), 502, 1000).is_none());
+    }
+
+    #[test]
+    fn revoke_incomplete_frame_and_late_results_invalidate_cached_measurements() {
+        let overlay = Overlay::default();
+        let owner = overlay.begin(1);
+        let emit = |ctrl, epoch, at| {
+            overlay.publish(owner, ctrl, epoch, at, Ok(window_reading(epoch, at)), || false)
+        };
+        assert!(emit(1, 1, 200));
+        let initial = overlay.version();
+        assert!(!emit(1, 1, 200));
+        assert!(!emit(1, 1, 150));
+        assert!(!overlay.publish(owner, 1, 1, 300, Ok(window_reading(1, 300)), || true));
+        assert!(overlay.snapshot(initial, 2, None, 400, 1000).is_none());
+        assert!(emit(2, 2, 400));
+        let changed = overlay.version();
+        assert_ne!(initial, changed);
+        assert!(!emit(1, 2, 410));
+        assert!(!emit(2, 1, 410));
+        assert!(!overlay.current(initial, 2));
+        assert!(overlay.publish(owner, 2, 2, 450, Err(2), || false));
+        assert!(!overlay.current(changed, 2));
+        let version = overlay.version();
+        let (reading, failure) = overlay.snapshot(version, 2, None, 500, 1000).unwrap();
+        assert!(reading.is_none());
+        assert_eq!(failure, 2);
+        assert!(!emit(2, 2, 420));
+        assert!(emit(2, 2, 500));
+        let (reading, failure) = overlay.snapshot(version, 2, None, 500, 1000).unwrap();
+        assert_eq!(reading.unwrap().at, 500);
+        assert_eq!(failure, 0);
+        let _busy = overlay.state.lock().unwrap();
+        assert!(overlay.snapshot(version, 2, None, 500, 1000).is_none());
+    }
+
+    #[test]
+    fn direct_decoder_epoch_waits_for_its_own_measurement_interval() {
+        let mut meter = Meter::default();
+        let telemetry = crate::abi::ArMediaTelemetry::default();
+        let direct: Feed = Arc::new(Mutex::new(None));
+        let overlay = Overlay::default();
+        let mut measure = |epoch, now| {
+            let frame = FrameTiming {
+                epoch,
+                input_qpc: now - 2,
+                output_qpc: now,
+                ..Default::default()
+            };
+            *direct.lock().unwrap() = meter.sample(now, 1000, &[frame], &telemetry, 0, 0);
+            overlay.snapshot(overlay.version(), 1, Some(&direct), now, 1000)
+        };
+        assert!(measure(1, 1000).is_none());
+        assert_eq!(measure(1, 2000).unwrap().0.unwrap().epoch, 1);
+        assert!(measure(2, 3000).is_none());
+        let reading = measure(2, 4000).unwrap().0.unwrap();
+        assert_eq!((reading.epoch, reading.at, reading.decode), (2, 4000, Some(2.)));
+    }
+
+    #[test]
+    fn stale_or_future_metrics_never_surface_as_the_current_result() {
+        let mut w = Window::new(1000);
+        assert!(w.observe(Reading { recovery: 7., ..good(1000) }));
+        assert!(!w.observe(Reading { epoch: 2, ..good(800) }));
+        assert!(!w.observe(Reading { jitter: None, ..window_reading(2, 1200) }));
+        assert!(w.observe(good(5000)));
+        let earlier = w.assess(2000, 2000, 5., true, true, None);
+        assert_eq!(w.describe(earlier, false, 0).at, 1000);
+        for now in [999, 4001, 8001] {
+            let a = w.assess(now, now, 5., true, true, None);
+            assert!(!a.can_adapt);
+            assert_eq!((a.fps, a.delay.recovery_ms, a.delay.adjustment_ms), (0., 0., 0.));
+            let s = w.describe(a, false, 0);
+            assert_eq!((s.at, s.flags, s.samples), (0, 0, 0));
+        }
+        w.restart();
+        assert!(w.observe(window_reading(1, 6000)));
+        assert!(!w.assess(6000, 6000, 5., true, true, None).can_adapt);
+        assert!(w.observe(window_reading(1, 7000)));
+        assert!(w.assess(7000, 7000, 5., true, true, None).can_adapt);
+        assert!(w.observe(Reading { loss: Some(0.001), ..window_reading(1, 8000) }));
+        let loss = w.assess(8000, 8000, 5., true, true, None);
+        assert!(!loss.can_adapt && !loss.delay.blocked);
+        assert!(w.observe(Reading { decode: Some(13.), ..window_reading(1, 9000) }));
+        assert!(w.assess(9000, 9000, 5., true, true, None).delay.blocked);
+    }
+}
+
+/// A window observer owns its source until it is replaced or retired. Version
+/// bit zero selects window vs direct. The remaining bits invalidate the delay
+/// history, including when an OCR result becomes incomplete within one window.
+#[derive(Default)]
+pub(crate) struct Overlay {
+    version: AtomicU64,
+    controller: AtomicU64,
+    state: Mutex<OverlayState>,
 }
 
 #[derive(Default)]
-pub(crate) struct Overlay {
-    pub feed: Feed,
-    pub version: std::sync::atomic::AtomicU64,
-    pub failure: std::sync::atomic::AtomicU32,
+struct OverlayState {
+    owner: u64,
+    capture: u64,
+    since: i64,
+    last: i64,
+    reading: Option<Reading>,
+    failure: u32,
 }
+
 impl Overlay {
-    fn switch(&self, window: bool) {
-        use std::sync::atomic::Ordering::*;
-        if let Ok(mut lock) = self.feed.lock() {
-            *lock = None;
+    pub fn version(&self) -> u64 {
+        self.version.load(Acquire)
+    }
+
+    pub fn current(&self, version: u64, controller: u64) -> bool {
+        let bound = self.controller.load(Acquire);
+        self.version() == version && (version & 1 == 0 || bound == 0 || bound == controller)
+    }
+
+    // Called only with the state lock held. Publish a new version before
+    // accepting a new controller, so cached readings cannot cross a revoke.
+    fn advance(&self, window: bool, controller: u64) -> u64 {
+        let next = (self.version() & !1).wrapping_add(2) | u64::from(window);
+        self.version.store(next, Release);
+        self.controller.store(controller, Release);
+        next
+    }
+
+    pub fn begin(&self, at: i64) -> u64 {
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let owner = self.advance(true, 0);
+        *state = OverlayState {
+            owner,
+            since: at,
+            ..Default::default()
+        };
+        owner
+    }
+
+    pub fn end(&self, owner: u64, at: i64) {
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if owner != 0 && owner == state.owner {
+            self.advance(false, 0);
+            *state = OverlayState {
+                since: at,
+                ..Default::default()
+            };
         }
-        self.failure.store(0, Release);
-        let base = self.version.load(Relaxed) & !1;
-        self.version
-            .store(base.wrapping_add(2) | u64::from(window), Release);
     }
-    pub fn begin(&self) {
-        self.switch(true);
+
+    pub fn unavailable(&self, owner: u64) {
+        if let Ok(mut state) = self.state.lock()
+            && owner != 0
+            && owner == state.owner
+        {
+            state.failure = 1;
+        }
     }
-    pub fn end(&self) {
-        self.switch(false);
+
+    pub fn publish(
+        &self,
+        owner: u64,
+        controller: u64,
+        capture: u64,
+        at: i64,
+        result: Result<Reading, u32>,
+        cancelled: impl FnOnce() -> bool,
+    ) -> bool {
+        let Ok(mut state) = self.state.lock() else {
+            return false;
+        };
+        let bound = self.controller.load(Acquire);
+        if owner == 0
+            || state.owner != owner
+            || controller == 0
+            || controller < bound
+            || capture == 0
+            || capture < state.capture
+            || at <= state.since
+            || at <= state.last
+            || result.as_ref().is_ok_and(|r| !r.overlay || r.epoch != capture || r.at != at)
+            || cancelled()
+        {
+            return false;
+        }
+        if state.capture != capture
+            || bound != controller
+            || result.is_err() && state.reading.is_some()
+        {
+            self.advance(true, controller);
+        }
+        state.capture = capture;
+        state.last = at;
+        state.reading = result.ok();
+        state.failure = result.err().unwrap_or_default();
+        true
+    }
+
+    /// Take a nonblocking, version-checked snapshot on the controller thread.
+    /// A direct feed may have kept publishing throughout window capture. Require
+    /// a new direct measurement strictly after that capture was retired.
+    pub fn snapshot(
+        &self,
+        version: u64,
+        controller: u64,
+        direct: Option<&Feed>,
+        now: i64,
+        hz: i64,
+    ) -> Option<(Option<Reading>, u32)> {
+        let state = self.state.try_lock().ok()?;
+        if !self.current(version, controller) {
+            return None;
+        }
+        let window = version & 1 != 0;
+        let reading = if window {
+            state.reading
+        } else if let Some(feed) = direct {
+            match feed.try_lock() {
+                // An explicitly empty feed invalidates cached direct history.
+                // Contention alone leaves its normal freshness deadline intact.
+                Ok(slot) => Some((*slot)?),
+                Err(_) => None,
+            }
+        } else {
+            None
+        };
+        let reading = reading.filter(|r| {
+            r.overlay == window && r.at > state.since && r.at <= now && now - r.at <= 3 * hz
+        });
+        Some((reading, state.failure))
     }
 }
 
@@ -589,7 +844,7 @@ impl Window {
         self.epoch = 0;
     }
     pub(crate) fn describe(&self, assessment: Assessment, window: bool, failure: u32) -> Summary {
-        let latest = self.history.back().copied().unwrap_or_default();
+        let latest = assessment.latest.unwrap_or_default();
         Summary {
             at: latest.at,
             flags: u32::from(assessment.can_adapt)

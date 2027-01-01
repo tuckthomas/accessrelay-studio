@@ -18,7 +18,6 @@ use crate::{
     },
 };
 use std::{
-    collections::VecDeque,
     sync::{
         Arc, Mutex,
         atomic::{AtomicI64, AtomicU32, AtomicU64, Ordering::*},
@@ -26,6 +25,9 @@ use std::{
     thread::{self, JoinHandle},
 };
 
+#[path = "selection.rs"]
+mod selection;
+use selection::Selection;
 #[path = "feedback.rs"]
 mod feedback;
 #[path = "motion.rs"]
@@ -97,6 +99,7 @@ pub(crate) struct Scene {
 #[derive(Default)]
 pub(crate) struct Detections {
     tag: Tag,
+    pub model: Text<128>,
     pub capture: i64,
     pub sequence: i64,
     pub completed: i64,
@@ -118,8 +121,7 @@ pub(crate) struct Display {
     pub demand: AtomicI64,
     pub poses: Mutex<Option<Arc<Poses>>>,
     pub scene: Mutex<Option<Arc<Scene>>>,
-    pub objects: Mutex<VecDeque<Arc<Detections>>>,
-    pub policy: Policy,
+    pub selection: Selection,
 }
 impl Display {
     pub(crate) fn revision(&self) -> u64 {
@@ -128,7 +130,7 @@ impl Display {
     pub(crate) fn caption_busy(&self) -> bool {
         self.priority.load(Acquire) != 0 || self.urgent.load(Acquire) > qpc_now()
     }
-    pub fn new(models: &Models) -> Arc<Self> {
+    pub fn new(models: &mut Models, tracking: bool, deferred: bool, enabled: bool) -> Arc<Self> {
         Arc::new(Self {
             guides: Default::default(),
             revision: AtomicU64::new(1),
@@ -145,12 +147,7 @@ impl Display {
             demand: AtomicI64::new(0),
             poses: Mutex::new(None),
             scene: Mutex::new(None),
-            objects: Mutex::new(VecDeque::with_capacity(8)),
-            policy: models
-                .objects
-                .as_ref()
-                .map(|o| o.policy)
-                .unwrap_or_default(),
+            selection: Selection::new(models, tracking, deferred, enabled),
         })
     }
     fn tag(&self, owner: u64, meta: Metadata) -> Tag {
@@ -190,8 +187,7 @@ impl Display {
             capture: m.capture,
             ..Default::default()
         };
-        let role = usize::from(self.policy.modes[0] == 0);
-        let objects = self.read_objects(tag, &mut r, role, hz);
+        let objects = self.read_objects(tag, &mut r, usize::MAX, hz);
         (poses, scene, objects, r.object_state)
     }
     fn reject(&self) {
@@ -204,29 +200,14 @@ impl Display {
         role: usize,
         hz: i64,
     ) -> Option<Arc<Detections>> {
-        let policy = self.policy;
-        r.object_mode = policy.modes[role];
-        if r.object_mode == 0 {
-            return None;
-        }
-        r.model = policy.id;
-        if self.failed.load(Acquire) & 2 != 0 {
-            r.object_state = 4;
-            return None;
-        }
-        r.object_state = 3;
         let now = qpc_now();
-        let history = self.objects.try_lock().ok()?;
-        let result = history.iter().rev().find(|v| {
+        let at = r.capture;
+        self.object_snapshot((role != usize::MAX).then_some(role), r, |v, policy| {
             v.tag.matches(tag)
-                && v.capture <= r.capture
+                && v.capture <= at
                 && elapsed_ms(now, v.capture, hz) <= policy.age
-                && elapsed_ms(r.capture, v.capture, hz) <= policy.skew
-        })?;
-        r.object_capture = result.capture;
-        r.object_sequence = result.sequence;
-        r.object_state = 5;
-        Some(result.clone())
+                && elapsed_ms(at, v.capture, hz) <= policy.skew
+        })
     }
 }
 struct Worker {
@@ -287,12 +268,8 @@ impl Drop for Worker {
     }
 }
 
-fn object_worker(
-    cap: Arc<Capture>,
-    display: Arc<Display>,
-    mut detector: Objects,
-) -> Result<Worker> {
-    let mut revision = 0;
+fn object_worker(cap: Arc<Capture>, display: Arc<Display>) -> Result<Worker> {
+    let mut revision = (0, 0);
     let mut slots = std::array::from_fn::<_, 11, _>(|_| {
         Arc::new(Detections {
             items: Vec::with_capacity(64),
@@ -301,8 +278,15 @@ fn object_worker(
     });
     let hz = qpc_frequency();
     Worker::start("ar-object", cap, display, 2, move |job, cap, d| {
-        if revision != job.tag.revision {
-            revision = job.tag.revision;
+        let Some((owner, policy, changed)) = d.selection.work(job.tag.meta.capture) else {
+            return Ok(());
+        };
+        if owner.failed.load(Acquire) {
+            return Ok(());
+        }
+        let mut detector = owner.model.lock().map_err(|_| FAULT)?;
+        if revision != (job.tag.revision, changed) {
+            revision = (job.tag.revision, changed);
             detector.reset();
         }
         let Some(slot) = slots.iter_mut().find(|x| Arc::strong_count(x) == 1) else {
@@ -311,19 +295,25 @@ fn object_worker(
         };
         let dest = Arc::get_mut(slot).ok_or(FAULT)?;
         let start = qpc_now();
-        if !detector
-            .observe(
-                Image::from(job.frame.as_ref()),
-                job.tag.meta.capture,
-                hz,
-                &mut dest.items,
-            )
-            .map_err(|_| FAULT)?
-        {
+        let observation = detector.observe(
+            Image::from(job.frame.as_ref()),
+            job.tag.meta.capture,
+            hz,
+            &mut dest.items,
+        );
+        drop(detector);
+        let Ok(complete) = observation else {
+            // A replaced detector may have had its pending Run cancelled.
+            // Its failure must never take down the replacement.
+            owner.failed.store(true, Release);
+            return Ok(());
+        };
+        if !complete {
             d.gaps.fetch_add(1, Relaxed);
             return Ok(());
         }
         dest.tag = job.tag;
+        dest.model = policy.id;
         dest.capture = job.tag.meta.capture;
         dest.sequence = job.tag.meta.sequence;
         dest.completed = qpc_now();
@@ -336,7 +326,7 @@ fn object_worker(
             d.reject();
             return Ok(());
         }
-        let mut results = d.objects.lock().map_err(|_| FAULT)?;
+        let mut results = owner.results.lock().map_err(|_| FAULT)?;
         if results.len() == 8 {
             results.pop_front();
         }
@@ -347,7 +337,7 @@ fn object_worker(
 
 struct Body {
     policies: Option<Arc<Latest<Job>>>,
-    primary: Pose,
+    primary: Option<Pose>,
     movement: Option<Pose>,
     hands: Option<Hands>,
     scene: Option<Provider>,
@@ -360,6 +350,7 @@ struct Body {
 }
 impl Body {
     fn work(&mut self, job: &Job, cap: &Capture, d: &Display) -> Result<()> {
+        d.selection.attach(self)?;
         let m = job.tag.meta;
         let slot = if job.movement && self.movement.is_some() {
             1
@@ -369,7 +360,7 @@ impl Body {
         let runner = if slot == 1 {
             self.movement.as_mut().unwrap()
         } else {
-            &mut self.primary
+            self.primary.as_mut().ok_or(FAULT)?
         };
         let Some(target) = self.poses.iter_mut().find(|x| Arc::strong_count(x) == 1) else {
             d.reject();
@@ -443,7 +434,7 @@ impl Body {
                 r.context.flags |= HAS_SUBJECT;
                 r.subject = job.focus.subject;
             }
-            let objects = d.read_objects(job.tag, &mut r, usize::from(job.movement), self.hz);
+            let objects = d.read_objects(job.tag, &mut r, 0, self.hz);
             let mut obs = Observation::new(r);
             obs.people = &target.people;
             obs.pixels = thumb.pixels;
@@ -565,8 +556,8 @@ impl Analysis {
     ) -> Result<Self> {
         let hz = qpc_frequency();
         let has_scene = scene.is_some();
-        let objects = if let Some(model) = models.objects.take() {
-            Some(object_worker(cap.clone(), display.clone(), model)?)
+        let objects = if display.selection.supported {
+            Some(object_worker(cap.clone(), display.clone())?)
         } else {
             None
         };
@@ -593,10 +584,10 @@ impl Analysis {
             std::mem::take(&mut models.policies),
             models.hud.take(),
         )?;
-        let poses = if let Some(primary) = models.primary.take() {
+        let poses = if display.selection.supported {
             let mut body = Body {
                 policies: policies.as_ref().map(|l| l.queue()),
-                primary,
+                primary: models.primary.take(),
                 movement: models.movement.take(),
                 hands: models.hands.take(),
                 scene,
@@ -678,15 +669,13 @@ impl Analysis {
         if let Ok(mut l) = self.display.scene.lock() {
             l.take();
         }
-        if let Ok(mut l) = self.display.objects.lock() {
-            l.clear();
-        }
+        self.display.selection.clear();
     }
     pub fn take_pose(&mut self, owner: u64, m: Metadata, r: &mut Request) -> Option<Arc<Poses>> {
         let c = &mut r.context;
         let token = if c.flags & ARMED != 0 { c.token } else { 0 };
         self.display.priority.store(token, Release);
-        if token == 0 || c.anchor != 0 {
+        if token == 0 || c.anchor != 0 || !self.display.selection.enabled.load(Acquire) {
             return None;
         }
         let p = self.display.poses.try_lock().ok()?.clone()?;
@@ -723,7 +712,8 @@ impl Analysis {
         let now = qpc_now();
         let mut aligned = false;
         let movement = input.movement.id != 0;
-        let signals = self.policies.as_ref().is_some_and(|p| p.signals);
+        let enabled = self.display.selection.enabled.load(Acquire);
+        let signals = enabled && self.policies.as_ref().is_some_and(|p| p.signals);
         if movement
             && token == 0
             && let Some(p) = &mut self.policies
@@ -782,11 +772,14 @@ impl Analysis {
         if r.flags & REQUEST_FOCUS != 0 {
             self.last_focus = Some((r.estimate.focus, at));
         }
-        if let Some(pose) = &self.poses {
+        if (enabled || movement)
+            && let Some(pose) = &self.poses
+        {
             let decision = r.flags & (FORECAST | INVALIDATE | CONTINUE | WITHDRAW | BACKUP) != 0;
             if token > 0 {
                 let focus = r.estimate.pose;
-                if !decision
+                if enabled
+                    && !decision
                     && r.flags & REQUEST_POSE != 0
                     && context.anchor == 0
                     && at >= context.started
@@ -855,9 +848,10 @@ impl Analysis {
             }
         }
         if token == 0
+            && (enabled || movement)
             && let Some(object) = &self.objects
+            && let Some(policy) = self.display.selection.scheduled(movement, signals)
         {
-            let policy = self.display.policy;
             let gap = if aligned { 8. } else { policy.interval };
             if (self.last_object == 0 || elapsed_ms(at, self.last_object, self.hz) >= gap)
                 && object.queue.offer(Job {

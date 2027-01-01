@@ -8,7 +8,22 @@ internal sealed partial class VisionSession
 {
     private long _sampleLoss;
     private VisionSnapshot _lastVision;
-    private void ReadNativeMetrics(RustEngineSession owner, FrameSample[] batch, VisionSnapshot state)
+    private void DrainNativeMetrics(RustEngineSession owner, FrameSample[] batch)
+    {
+        try
+        {
+            var state = owner.ReadVision();
+            // At most one full native ring. Cleanup must never chase a live producer.
+            for (int remaining = 2048; remaining > 0; remaining -= batch.Length)
+                if (ReadNativeMetrics(owner, batch, state) < batch.Length) break;
+        }
+        catch (Exception error)
+        {
+            Trace.TraceWarning("Final native metrics unavailable ({0}).", error.GetType().Name);
+        }
+    }
+
+    private int ReadNativeMetrics(RustEngineSession owner, FrameSample[] batch, VisionSnapshot state)
     {
         int count = owner.ReadMetrics(batch, out ulong lost);
         static double? Time(long ticks) => ticks < 0 ? null : ticks * 1000d / Stopwatch.Frequency;
@@ -36,6 +51,7 @@ internal sealed partial class VisionSession
                 _metricCount = Math.Min(_nativeSamples.Length, _metricCount + 1);
             }
         }
+        return count;
     }
 
     private readonly record struct NativeFrame(long Sequence, long CaptureTicks, long StartedTicks, long CompletedTicks,

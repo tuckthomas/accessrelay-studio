@@ -333,7 +333,7 @@ pub unsafe extern "C" fn ar_engine_preview_v1(
         }
         w.number(status);
         if let Some(o) = objects {
-            w.text(&display.policy.id);
+            w.text(&o.model);
             w.tick(o.capture);
             w.tick(o.sequence);
             w.tick(o.completed);

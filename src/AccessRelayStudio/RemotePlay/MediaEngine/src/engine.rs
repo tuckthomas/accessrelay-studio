@@ -51,6 +51,7 @@ pub struct Options {
     pub debounce: u32,
     pub switches: [u32; 19],
     pub switch_id: [u8; 64],
+    pub editor: isize,
 }
 pub(crate) struct Engine {
     id: u64,
@@ -59,6 +60,8 @@ pub(crate) struct Engine {
     pub vision: Mutex<crate::vision::pipeline::Manager>,
     pub recordings: Mutex<crate::recording::Manager>,
     pub source: Option<Arc<video::State>>,
+    pub(crate) remote: Option<crate::control::route::Remote>,
+    pub(crate) local_allowed: bool,
 }
 impl Engine {
     pub fn port(&self) -> &Arc<Port> {
@@ -128,6 +131,8 @@ impl Options {
                 .to_owned()
         };
         let input = Configuration {
+            generation: self.shot.generation,
+            editor: self.editor,
             app,
             devices: self.devices,
             owners,
@@ -225,7 +230,14 @@ pub unsafe extern "C" fn ar_engine_open_v2(
             vision: Default::default(),
             recordings: Default::default(),
             source: media.map(|s| s.video.clone()),
+            remote: media.and_then(MediaSession::controller_endpoint),
+            local_allowed: media.is_none()
+                && cfg.flags & 4 != 0
+                && cfg.devices.iter().all(|d| d.valid(true)),
         }));
+        if let Some(e) = lock.as_ref() {
+            crate::recording::resume_game(e.port());
+        }
         unsafe {
             out.write(id);
         }
@@ -248,7 +260,27 @@ pub extern "C" fn ar_engine_command_v1(
             return Err(state("Engine generation expired"));
         }
         // Disarm is unconditionally available, including while the command queue is full.
+        if op == 12 && value == 0 {
+            port.muted.store(true, Release);
+            port.revoke();
+            return Ok(());
+        }
         if op == 1 && value == 0 {
+            port.revoke();
+            return Ok(());
+        }
+        if op == 10 && value == 0 {
+            port.set_scripts(false);
+            return Ok(());
+        }
+        if op == 2 && value == 1 {
+            port.suppressed.store(true, Release);
+            port.revoke();
+            return Ok(());
+        }
+        // Only the route coordinator resumes a completed, still-current exchange.
+        if op == 14 && value == 0 && !port.destination.pending() {
+            port.muted.store(false, Release);
             port.revoke();
             return Ok(());
         }
@@ -258,7 +290,11 @@ pub extern "C" fn ar_engine_command_v1(
         let roles = port.policy_roles.load(Acquire) as u32;
         let command = match op {
             1 if value == 1 => Command::Arm(true),
-            2 if value <= 1 => Command::Suppress(value != 0),
+            2 if value == 0 => {
+                port.suppressed.store(false, Release);
+                port.revoke();
+                return Ok(());
+            }
             3 if value <= 2 => Command::Menu(value as u32),
             4 if value == 0 => Command::StopMotion,
             5 if value <= 1 && roles & crate::motion_v1::PILOT != 0 => {
@@ -286,7 +322,12 @@ pub extern "C" fn ar_engine_command_v1(
                     .store(epoch, std::sync::atomic::Ordering::Release);
                 return Ok(());
             }
-            10 if value <= 1 => Command::Scripts(value != 0),
+            10 if value == 1 => {
+                port.set_scripts(true);
+                return Ok(());
+            }
+            11 if value == 0 => Command::Guide,
+            13 if value >> 45 != 0 => Command::Trial(value),
             _ => return Err(invalid("controller command")),
         };
         if !port.send(epoch, qpc_now(), command) {
@@ -322,9 +363,20 @@ pub unsafe extern "C" fn ar_engine_read_v1(
             latest.status = 0x8000_0000;
             latest.output = Default::default();
         }
-        if latest.epoch != port.epoch.load(Acquire) {
-            latest.status &= !12;
-            latest.epoch = port.epoch.load(Acquire);
+        let epoch = port.epoch.load(Acquire);
+        if latest.epoch != epoch {
+            latest.status &= !15;
+            latest.output = Default::default();
+            latest.epoch = epoch;
+            latest.trial_phase = 0;
+            latest.trial_key = 0;
+        }
+        if port.muted.load(Acquire) || port.destination.pending() {
+            latest.status &= !15;
+            latest.output = Default::default();
+        }
+        if !port.scripts_enabled.load(Acquire) {
+            latest.status &= !(1 << 10);
         }
         let ring = port
             .events
@@ -363,7 +415,9 @@ pub extern "C" fn ar_engine_close_v1(id: u64) -> i32 {
         }
         let e = lock.take().unwrap();
         drop(lock);
-        e.port().shutdown();
+        // Other readers may still hold Arc<Engine>. Join the actual writer
+        // before managed code releases its peer or USB ownership lease.
+        e.control.close();
         drop(e);
         Ok(())
     })

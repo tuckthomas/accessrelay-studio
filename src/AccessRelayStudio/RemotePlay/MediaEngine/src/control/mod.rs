@@ -11,7 +11,9 @@ pub(crate) mod route;
 pub(crate) mod runtime;
 pub mod scheduler;
 pub(crate) mod scripts;
+mod trial;
 pub(crate) mod variation;
+pub(crate) mod voice;
 pub mod wire;
 
 #[repr(C)]

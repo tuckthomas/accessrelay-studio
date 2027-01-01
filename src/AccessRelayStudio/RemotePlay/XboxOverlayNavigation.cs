@@ -25,8 +25,14 @@ internal sealed class XboxOverlayNavigation(Action<PlayerCommand> post)
     private bool _passed, _captured, _previousGuide;
     private int _direction;
 
-    internal void SetView(bool focused, bool expanded) =>
-        Volatile.Write(ref _mode, !focused ? 0 : expanded ? 2 : 1);
+    internal event Action<int>? ViewChanged;
+    internal int View => Volatile.Read(ref _mode);
+    internal void Forward(PlayerCommand command) => post(command);
+    internal void SetView(bool focused, bool expanded)
+    {
+        int mode = !focused ? 0 : expanded ? 2 : 1;
+        if (Interlocked.Exchange(ref _mode, mode) != mode) ViewChanged?.Invoke(mode);
+    }
 
     internal bool Sample(ref ControllerSample input, long now)
     {

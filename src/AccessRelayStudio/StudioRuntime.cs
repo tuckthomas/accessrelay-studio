@@ -17,7 +17,7 @@ internal readonly record struct RecorderState(bool Connected, bool IsRecording, 
 internal sealed record LuaCalibrationAction(long Id, string RunId, string Key, Guid ProfileId, ControlId Control,
     Guid ScriptId, string SourceSha256, long StartedAtMs, long CompletedAtMs);
 
-internal sealed class StudioRuntime : IDisposable, IAsyncDisposable
+internal sealed partial class StudioRuntime : IDisposable, IAsyncDisposable
 {
     private readonly IControllerInput _input;
     private bool _configuringInput, _inputNeedsNeutral;
@@ -30,9 +30,19 @@ internal sealed class StudioRuntime : IDisposable, IAsyncDisposable
 
     internal void SetPlayerNavigation(XboxOverlayNavigation? navigation)
     {
-        lock (_sync) _playerNavigation = navigation;
+        lock (_sync)
+        {
+            if (UsesNativeEngine)
+            {
+                if (_playerNavigation is not null) _playerNavigation.ViewChanged -= NativeMenuChanged;
+                if (navigation is not null) navigation.ViewChanged += NativeMenuChanged;
+                NativeMenuChanged(navigation?.View ?? 0);
+            }
+            _playerNavigation = navigation;
+        }
     }
     private readonly VoiceCommandArbiter _voiceCommands = new(Stopwatch.Frequency);
+    private RustEngineSpeech.Listener? _nativeListener;
     private readonly RuntimeLockMeasurements _lockMeasurements = new();
     private long _lockMeasurementToken;
     private readonly FeedbackDispatcher? _feedback;
@@ -41,7 +51,7 @@ internal sealed class StudioRuntime : IDisposable, IAsyncDisposable
     private bool _navigationNeedsNeutral;
     private readonly object _sync = new();
     private readonly CancellationTokenSource _stop = new();
-    private readonly Thread _worker;
+    private readonly Thread? _worker;
     private readonly TaskCompletionSource _pollingEnded = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private volatile bool _applicationExiting;
     private readonly object _shutdown = new();
@@ -49,7 +59,27 @@ internal sealed class StudioRuntime : IDisposable, IAsyncDisposable
     private bool _finalized;
     private readonly Stopwatch _clock = Stopwatch.StartNew();
     private readonly ControllerOutputArbiter _vision = new(Stopwatch.Frequency);
-    internal string HistoryRunId => _vision.RunId;
+    private string _requestedRunId = Guid.NewGuid().ToString("N");
+    internal string HistoryRunId => UsesNativeEngine ? Volatile.Read(ref _requestedRunId) : _vision.RunId;
+    internal string BeginNativeCapture(VisionSettings settings, VisionControllerAction? action, RustMediaPeer? peer)
+    {
+        lock (_sync)
+        {
+            if (!UsesNativeEngine) throw new InvalidOperationException("Experimental controller is unavailable.");
+            bool changed = peer is not null && peer != _nativePeer;
+            if (changed)
+            {
+                _nativePeer = peer;
+                if (_requestedRoute != EngineRoute.Observe) _requestedRoute = EngineRoute.Remote;
+            }
+            long generation = _requestedGeneration;
+            ConfigureVision(settings, action);
+            if ((changed || _nativeError is not null) && generation == _requestedGeneration) RestartNativeLocked();
+            InvalidateVisionSession("Preparing native observation.");
+            Volatile.Write(ref _requestedRunId, Guid.NewGuid().ToString("N"));
+            return _requestedRunId;
+        }
+    }
     private readonly VisionStrokeCapture _strokeCapture = new(Stopwatch.Frequency);
     // Keep the owner with each signal. The object detector's mode belongs to the add-on.
     internal volatile PoseSignalSource[] PoseSignals = [];
@@ -68,7 +98,7 @@ internal sealed class StudioRuntime : IDisposable, IAsyncDisposable
     internal string? EnabledMovementId => Autopilot.Active?.Owner.MovementId ?? Movement.Current?.Id;
     internal object MovementStatus => Autopilot.Active?.Owner.MovementId is { } id
         ? new { id, enabled = true, held = false, control = (string?)null, message = "Autopilot is controlling movement." }
-        : Movement.Snapshot;
+        : UsesNativeEngine ? NativeMovementStatus : Movement.Snapshot;
 
     internal async Task StartAutopilotAsync(VisionAutopilot.Binding binding, IVisionAutopilotSession session,
         CancellationToken cancellation)
@@ -86,7 +116,7 @@ internal sealed class StudioRuntime : IDisposable, IAsyncDisposable
                     throw new InvalidOperationException("Connect your physical controller before starting autopilot.");
                 if (_output?.IsAvailable != true)
                     throw new InvalidOperationException("Connect controller output before starting autopilot.");
-                if (_visionTrainingRecording || _recorder is not null)
+                if (_visionTrainingRecording || RecordingLocked)
                     throw new InvalidOperationException("Stop recording before starting autopilot.");
                 if (_navigation.Enabled || _navigationNeedsNeutral || _voiceCommands.Enabled || _configuringInput || _inputNeedsNeutral || _luaCalibrationControl.HasValue || _luaCalibrationPickupAt != 0)
                     throw new InvalidOperationException("Exit navigation, voice commands, and calibration trials before starting autopilot.");
@@ -115,30 +145,47 @@ internal sealed class StudioRuntime : IDisposable, IAsyncDisposable
                         : "Waiting for a fresh controller sample. Check the controller connection.");
             }
         }
-        _releaseScheduler.Signal();
+        _releaseScheduler?.Signal();
     }
     internal void StopAutopilot(string reason = "Autopilot stopped.")
     {
-        lock (_sync) Autopilot.Stop(reason);
+        lock (_sync)
+        {
+            if (UsesNativeEngine)
+            {
+                if (_motionStarting || Autopilot.Active != null) StopNativeMovementLocked(reason);
+            }
+            else Autopilot.Stop(reason);
+        }
+    }
+    private void ValidateHoldLocked(VisionMovement.Binding binding)
+    {
+        if (_visionProfile.StickyControls.Contains(binding.Control) ||
+            _engine.ScriptsEnabled && _visionProfile.GetBinding(binding.Control) is { Enabled: true, Script: not ScriptKind.Passthrough })
+            throw new InvalidOperationException("Choose a control without a script or sticky binding.");
+        if ((_vision.Action.Kind == VisionActionKind.ButtonRelease && binding.Control == _vision.Settings.ShootButton) ||
+            binding.Control == _vision.Action.TriggerControl ||
+            ((uint)binding.Control & _vision.Action.TriggerControlsMask) != 0 ||
+            ((uint)binding.Control & ((uint)_vision.Action.ReservedPaddles << 18)) != 0)
+            throw new InvalidOperationException("Choose a control that is not assigned to the shot trigger.");
     }
     internal void ConfigureMovement(VisionMovement.Binding? binding)
     {
         lock (_sync)
         {
+            if (UsesNativeEngine)
+            {
+                if (binding is not null) throw new InvalidOperationException("Stage the movement policy on the native capture.");
+                StopNativeMovementLocked("Movement off.");
+                return;
+            }
             if (binding is not null)
             {
                 // The overlay suspends output during polling, but may configure assistance.
                 // Use the same conflict check as shot arming, which excludes the menu itself.
                 if (VisionArmBlockerLocked() is { } blocker) throw new InvalidOperationException(blocker);
                 RequireTrainingStoppedLocked("enabling movement");
-                if (_visionProfile.StickyControls.Contains(binding.Control) ||
-                    _engine.ScriptsEnabled && _visionProfile.GetBinding(binding.Control) is { Enabled: true, Script: not ScriptKind.Passthrough })
-                    throw new InvalidOperationException("Choose a control without a script or sticky binding.");
-                if ((_vision.Action.Kind == VisionActionKind.ButtonRelease && binding.Control == _vision.Settings.ShootButton) ||
-                    binding.Control == _vision.Action.TriggerControl ||
-                    ((uint)binding.Control & _vision.Action.TriggerControlsMask) != 0 ||
-                    ((uint)binding.Control & ((uint)_vision.Action.ReservedPaddles << 18)) != 0)
-                    throw new InvalidOperationException("Choose a control that is not assigned to the shot trigger.");
+                ValidateHoldLocked(binding);
             }
             if (Autopilot.Active is not null)
                 Autopilot.Stop("Movement assistance changed. Autopilot stopped.");
@@ -146,7 +193,7 @@ internal sealed class StudioRuntime : IDisposable, IAsyncDisposable
         }
     }
     internal VisionDiagnosticEvents VisionDiagnostics => _vision.Diagnostics;
-    private readonly ReleaseScheduler _releaseScheduler;
+    private readonly ReleaseScheduler? _releaseScheduler;
     private StudioProfile _visionProfile;
     private VisionControllerAction _baseVisionAction = new();
     private StickDeadzone _stickDeadzone;
@@ -187,13 +234,14 @@ internal sealed class StudioRuntime : IDisposable, IAsyncDisposable
         lock (_sync)
         {
             RequireTrainingStoppedLocked("sending a preparation input");
-            if (_latest?.Input is not { IsConnected: true } input || _output?.IsAvailable != true
-                || _recorder is not null || _navigation.Enabled || _navigationNeedsNeutral || _inputNeedsNeutral
-                || _voiceCommands.Enabled || _engine.Status.IsActive || _luaCalibrationControl.HasValue || _luaCalibrationPickupAt != 0
+            if (_latest?.Input is not { IsConnected: true } input || (UsesNativeEngine ? !NativeOutputActive : _output?.IsAvailable != true)
+                || RecordingLocked || _navigation.Enabled || _navigationNeedsNeutral || _inputNeedsNeutral
+                || _voiceCommands.Enabled || (UsesNativeEngine ? _latest?.Macro.IsActive == true : _engine.Status.IsActive) || _luaCalibrationControl.HasValue || _luaCalibrationPickupAt != 0
                 || !LuaCalibrationNeutral(input.State) || input.HeldPaddles != PaddleButtons.None)
                 throw new InvalidOperationException("Finish the current trial and release controls before sending a preparation input.");
             _lastLuaCalibrationAction = null;
-            _vision.SetArmed(false); _releaseScheduler.Signal();
+            _vision.SetArmed(false); _releaseScheduler?.Signal();
+            if (UsesNativeEngine) StartNativeTrialLocked(request.Control, request.DurationMs, Math.Clamp(delayMs, 3000, 10000));
             _practiceButton = (ushort)request.Control;
             _practiceDurationMs = request.DurationMs;
             _luaCalibrationPickupConnection = input.ConnectionVersion;
@@ -207,9 +255,9 @@ internal sealed class StudioRuntime : IDisposable, IAsyncDisposable
         lock (_sync)
         {
             RequireTrainingStoppedLocked("starting a paddle calibration trial");
-            if (_latest?.Input is not { IsConnected: true } input || _output?.IsAvailable != true || !_engine.ScriptsEnabled)
+            if (_latest?.Input is not { IsConnected: true } input || (UsesNativeEngine ? !NativeOutputActive : _output?.IsAvailable != true) || !_engine.ScriptsEnabled)
                 throw new InvalidOperationException("Connect controller output and enable Run scripts before starting a paddle trial.");
-            if (_recorder is not null || _navigation.Enabled || _navigationNeedsNeutral || _inputNeedsNeutral || _voiceCommands.Enabled || _engine.Status.IsActive || _luaCalibrationPickupAt != 0)
+            if (RecordingLocked || _navigation.Enabled || _navigationNeedsNeutral || _inputNeedsNeutral || _voiceCommands.Enabled || (UsesNativeEngine ? _latest?.Macro.IsActive == true : _engine.Status.IsActive) || _luaCalibrationPickupAt != 0)
                 throw new InvalidOperationException("Finish the running script, recording or navigation before starting a paddle trial.");
             if (!LuaCalibrationNeutral(input.State) || input.HeldPaddles != PaddleButtons.None)
                 throw new InvalidOperationException("Release the controller controls before starting the complete scripted replay.");
@@ -222,8 +270,9 @@ internal sealed class StudioRuntime : IDisposable, IAsyncDisposable
             CancelLuaCalibrationLocked("Previous paddle trial cleared.", clearReceipt: true);
             // Arming observes a neutral sample under the polling lock, so a first
             // button edge immediately after Apply is not mistaken for an old hold.
-            _engine.Tick(input.State, PaddleButtons.None, true, _clock.ElapsedMilliseconds);
-            _vision.SetArmed(false); _releaseScheduler.Signal();
+            if (UsesNativeEngine) StartNativeTrialLocked(control, 0, automatic ? Math.Clamp(delayMs, 3000, 10000) : 0);
+            else _engine.Tick(input.State, PaddleButtons.None, true, _clock.ElapsedMilliseconds);
+            _vision.SetArmed(false); _releaseScheduler?.Signal();
             _luaCalibrationControl = control; _luaCalibrationTrigger = automatic ? control : null;
             _luaCalibrationConsumed = control; _luaCalibrationButtonDown = false;
             _luaCalibrationScript = id; _luaCalibrationHash = ReplayIdentity.SourceSha256(script);
@@ -247,6 +296,7 @@ internal sealed class StudioRuntime : IDisposable, IAsyncDisposable
 
     private void CancelLuaCalibrationLocked(string message, bool clearReceipt = true)
     {
+        if (_trialRequest != 0) { _trialRequest = 0; _nativeOwner?.RevokeNow(); }
         if (_luaCalibrationPickupAt != 0) { _luaCalibrationPickupAt = 0; _output?.Neutralize(); }
         if (_luaCalibrationControl is { } control)
         {
@@ -332,16 +382,16 @@ internal sealed class StudioRuntime : IDisposable, IAsyncDisposable
     }
 
     public RuntimeSample? Latest => Volatile.Read(ref _latest);
-    public bool HasOutput { get { lock (_sync) return _output is not null; } }
+    public bool HasOutput { get { lock (_sync) return UsesNativeEngine ? NativeOutputActive : _output is not null; } }
     public bool ScriptsEnabled => _engine.ScriptsEnabled;
     public bool IsVisionTrainingRecording { get { lock (_sync) return _visionTrainingRecording; } }
-    public double? RecentOutputHandoffMs { get { lock (_sync) return (_output as UsbipXboxOutput)?.RecentHandoffMs; } }
+    public double? RecentOutputHandoffMs { get { lock (_sync) return UsesNativeEngine ? (_nativeState.MaxHandoffUs > 0 ? _nativeState.MaxHandoffUs / 1000d : null) : (_output as UsbipXboxOutput)?.RecentHandoffMs; } }
     public VisionStatusSnapshot VisionStatus
     {
         get
         {
             long token = Volatile.Read(ref _lockMeasurementToken), requested = token != 0 ? Stopwatch.GetTimestamp() : 0;
-            lock (_sync) { if (token != 0) _lockMeasurements.Record(RuntimeLockPath.VisionRead, token, requested, Stopwatch.GetTimestamp()); return _vision.Status; }
+            lock (_sync) { if (token != 0) _lockMeasurements.Record(RuntimeLockPath.VisionRead, token, requested, Stopwatch.GetTimestamp()); return UsesNativeEngine ? NativeVisionStatusLocked() : _vision.Status; }
         }
     }
     internal long BeginLockMeasurements()
@@ -361,19 +411,50 @@ internal sealed class StudioRuntime : IDisposable, IAsyncDisposable
         }
         finally { ArrayPool<RuntimeLockSample>.Shared.Return(samples); }
     }
-    internal SwitchNavigationSnapshot NavigationStatus { get { lock (_sync) return _navigation.Snapshot(_clock.ElapsedMilliseconds, _latest?.Input.NavigationConnected == true); } }
-    internal FeedbackStatus? FeedbackStatus => _feedback?.Status;
+    internal SwitchNavigationSnapshot NavigationStatus { get { lock (_sync) return UsesNativeEngine ? new(Catalog.Navigation.Enabled, _navRevision, _nativeState.NowMs, [.. _navEdges], _latest?.Input.NavigationConnected == true) : _navigation.Snapshot(_clock.ElapsedMilliseconds, _latest?.Input.NavigationConnected == true); } }
+    internal FeedbackStatus? FeedbackStatus
+    {
+        get
+        {
+            if (!UsesNativeEngine) return _feedback?.Status;
+            lock (_sync) return new((long)_nativeState.CueCount, (long)_nativeState.CuesLost, _nativeError, 0);
+        }
+    }
     internal CoPilotSettings CoPilotSettings => _input.CoPilotSettings;
     internal Guid ActiveProfileId { get { lock (_sync) return _visionProfile.Id; } }
     internal string ActiveProfileName { get { lock (_sync) return _visionProfile.Name; } }
-    internal VoiceCommandOutputStatus VoiceCommandStatus { get { lock (_sync) return _voiceCommands.Status; } }
+    internal VoiceCommandOutputStatus VoiceCommandStatus
+    {
+        get
+        {
+            lock (_sync)
+                return _nativeListener?.Read().Output ?? _voiceCommands.Status;
+        }
+    }
+    internal void StartNativeVoiceCommands(RustEngineSession owner, RustEngineSpeech.Listener listener, long generation)
+    {
+        lock (_sync)
+        {
+            if (!ReferenceEquals(owner, NativeEngine) || !_voiceCommands.Enabled || generation != _voiceCommands.Generation)
+                throw new InvalidOperationException("Controller setup changed. Restart local commands.");
+            listener.Start();
+            _nativeListener = listener;
+        }
+    }
+    private void ResetVoiceCommandsLocked(string reason)
+    {
+        _nativeListener?.Dispose();
+        _nativeListener = null;
+        _voiceCommands.Reset(reason);
+        _engine.CancelExternal();
+    }
     internal long ActivateVoiceCommands(VoiceCommandSettings settings)
     {
         settings.Validate();
         lock (_sync)
         {
             RequireTrainingStoppedLocked("activating voice commands");
-            if (_latest?.Input.IsConnected != true || _output?.IsAvailable != true || _recorder is not null
+            if (_latest?.Input.IsConnected != true || (UsesNativeEngine ? !HasOutput : _output?.IsAvailable != true) || RecordingLocked
                 || _navigation.Enabled || _navigationNeedsNeutral || _inputNeedsNeutral)
                 throw new InvalidOperationException("Connect physical input and output, finish recording and navigation, and release controls before enabling voice commands.");
             if (settings.Bindings.Any(binding => binding.Action == VoiceCommandAction.Sequence && (!_engine.ScriptsEnabled
@@ -386,12 +467,13 @@ internal sealed class StudioRuntime : IDisposable, IAsyncDisposable
     internal bool EnqueueVoiceCommand(long generation, VoiceCommandObservation observation)
     { lock (_sync) return _voiceCommands.Enqueue(generation, observation, Stopwatch.GetTimestamp()); }
     internal void StopVoiceCommands(long? generation = null)
-    { lock (_sync) { if (generation.HasValue && generation.Value != _voiceCommands.Generation) return; _voiceCommands.Reset("Voice commands stopped."); _engine.CancelExternal(); } }
+    { lock (_sync) { if (generation.HasValue && generation.Value != _voiceCommands.Generation) return; ResetVoiceCommandsLocked("Voice commands stopped."); } }
     internal GameSwitchInput? Switches => _input.Switches;
 
     internal void ConfigureSwitches(GameSwitchSettings settings)
     {
         settings.Validate();
+        if (UsesNativeEngine) { ConfigureInputs(() => Catalog.Keys = settings); return; }
         var reader = Switches ?? throw new InvalidOperationException("Keyboard switch input is unavailable.");
         ConfigureInputs(() => reader.Configure(settings));
     }
@@ -410,7 +492,7 @@ internal sealed class StudioRuntime : IDisposable, IAsyncDisposable
             lock (_sync)
             {
                 RequireTrainingStoppedLocked("changing input devices");
-                if (_recorder is not null) throw new InvalidOperationException("Finish macro recording before changing input contributors.");
+                if (RecordingLocked) throw new InvalidOperationException("Finish macro recording before changing input contributors.");
                 _configuringInput = true; _inputNeedsNeutral = true; begun = true;
                 Interlocked.Increment(ref _selectionVersion);
                 _engine.SetEnabled(false); _sticky.Reset(); _smoother.Reset(); _navigation.ResetInput();
@@ -423,11 +505,20 @@ internal sealed class StudioRuntime : IDisposable, IAsyncDisposable
         }
         finally
         {
-            if (begun) lock (_sync) { _configuringInput = false; _navigation.ResetInput(); Interlocked.Increment(ref _selectionVersion); }
+            if (begun) lock (_sync) { _configuringInput = false; _navigation.ResetInput(); Interlocked.Increment(ref _selectionVersion); RestartNativeLocked(); }
         }
     }
-    internal void ConfigureFeedback(FeedbackSettings settings) => (_feedback ?? throw new InvalidOperationException("Feedback devices are unavailable.")).Configure(settings);
-    internal bool TestFeedback() => _feedback?.TryPublish(FeedbackCueKind.Test, new(-1, Interlocked.Increment(ref _testFeedbackToken)),
+    internal void ConfigureFeedback(FeedbackSettings settings)
+    {
+        settings.Validate();
+        if (UsesNativeEngine)
+        {
+            lock (_sync) { Catalog.Feedback = settings; RestartNativeLocked(); }
+            return;
+        }
+        (_feedback ?? throw new InvalidOperationException("Feedback devices are unavailable.")).Configure(settings);
+    }
+    internal bool TestFeedback() => UsesNativeEngine ? NativeEngine?.TryCommand(NativeStatus.Epoch, EngineCommand.PreviewCue) == true : _feedback?.TryPublish(FeedbackCueKind.Test, new(-1, Interlocked.Increment(ref _testFeedbackToken)),
         _latest?.Input.ConnectionVersion ?? 0) == true;
 
     internal void ConfigureNavigation(SwitchNavigationSettings settings)
@@ -438,14 +529,16 @@ internal sealed class StudioRuntime : IDisposable, IAsyncDisposable
             if (settings.Enabled && _latest?.Input.NavigationConnected != true)
                 throw new InvalidOperationException("Connect the selected physical controller before using controller switches.");
             if (_configuringInput) throw new InvalidOperationException("Controller inputs are being configured. Try again shortly.");
-            if (settings.Enabled && (_visionTrainingRecording || _recorder is not null))
+            if (settings.Enabled && (_visionTrainingRecording || RecordingLocked))
                 throw new InvalidOperationException("Finish recording before routing controller input to Studio navigation.");
             bool wasEnabled = _navigation.Enabled;
             _navigation.Configure(settings);
+            if (UsesNativeEngine) Catalog.Navigation = settings;
             _navigationNeedsNeutral |= wasEnabled || settings.Enabled;
             _sticky.Reset(); _smoother.Reset();
             if (settings.Enabled) _engine.SetEnabled(false);
             InvalidateVisionLocked("Controller navigation changed. Assistance is off.");
+            RestartNativeLocked();
             _output?.Neutralize();
         }
     }
@@ -489,10 +582,12 @@ internal sealed class StudioRuntime : IDisposable, IAsyncDisposable
         {
             CancelLuaCalibrationLocked("Capture configuration changed.");
             _feedback?.Stop();
+            bool restart = UsesNativeEngine && (_vision.Settings != settings || _baseVisionAction != (action ?? new()));
             _baseVisionAction = action ?? new();
             _vision.Configure(settings, ResolveVisionActionLocked(_baseVisionAction));
+            if (restart) RestartNativeLocked();
         }
-        _releaseScheduler.Signal();
+        _releaseScheduler?.Signal();
     }
 
     public bool TryAdjustVisionTiming(Func<VisionSettings, VisionSettings> update, VisionControllerAction? action = null)
@@ -502,12 +597,13 @@ internal sealed class StudioRuntime : IDisposable, IAsyncDisposable
             var resolved = action is null ? null : ResolveVisionActionLocked(action);
             if (!_vision.TryAdjustTiming(update, resolved)) return false;
             if (action is not null) _baseVisionAction = action;
+            RestartNativeLocked();
         }
-        _releaseScheduler.Signal();
+        _releaseScheduler?.Signal();
         return true;
     }
 
-    public VisionActionReceipt? LastVisionAction { get { lock (_sync) return _vision.LastAction; } }
+    public VisionActionReceipt? LastVisionAction { get { lock (_sync) return UsesNativeEngine ? _lastNativeAction : _vision.LastAction; } }
     internal bool StageVisionFeedbackTiming(VisionActionReceipt receipt, double timing, bool review = false, double? tempo = null)
     { lock (_sync) return _vision.StageFeedbackTiming(receipt, timing, review, tempo); }
     internal event Action<Guid> SoundRequested
@@ -517,11 +613,19 @@ internal sealed class StudioRuntime : IDisposable, IAsyncDisposable
     }
 
     internal long ShotReviewRequests => _engine.ShotReviewRequests;
-    public StreamTelemetryAssessment VisionStreamTelemetry { get { lock (_sync) return _vision.StreamTelemetry(Stopwatch.GetTimestamp()); } }
+    public StreamTelemetryAssessment VisionStreamTelemetry
+    {
+        get
+        {
+            lock (_sync) return UsesNativeEngine
+                ? _nativeState.Stream.Display(_vision.Settings.StreamTelemetry.Enabled, _nativePeer?.LatestTelemetry)
+                : _vision.StreamTelemetry(Stopwatch.GetTimestamp());
+        }
+    }
     internal void ObserveVisionStreamTelemetry(DirectStreamMetrics reading) { lock (_sync) _vision.ObserveStreamTelemetry(reading); }
     public void ObserveVisionStreamTelemetry(StreamTelemetryReading reading) { lock (_sync) _vision.ObserveStreamTelemetry(reading); }
-    public VisionActionReceipt? LastVisionAttempt { get { lock (_sync) return _vision.LastAttempt; } }
-    internal VisionActionReceipt[] VisionAttemptsAfter(long id) { lock (_sync) return _vision.AttemptsAfter(id); }
+    public VisionActionReceipt? LastVisionAttempt { get { lock (_sync) return UsesNativeEngine ? _lastNativeAttempt : _vision.LastAttempt; } }
+    internal VisionActionReceipt[] VisionAttemptsAfter(long id) { lock (_sync) return UsesNativeEngine ? _attempts.Where(a => a.Id > id).ToArray() : _vision.AttemptsAfter(id); }
     internal void NoteVisionForecastLimit(long generation, long token, string reason)
     { lock (_sync) _vision.NoteForecastLimit(generation, token, reason); }
     public VisionControllerAction VisionAction { get { lock (_sync) return _vision.Action; } }
@@ -548,14 +652,14 @@ internal sealed class StudioRuntime : IDisposable, IAsyncDisposable
     {
         long generation;
         lock (_sync) { CancelLuaCalibrationLocked("Capture session changed."); _feedback?.Stop(); generation = _vision.BeginSession(); }
-        _releaseScheduler.Signal();
+        _releaseScheduler?.Signal();
         return generation;
     }
 
     public void InvalidateVisionSession(string reason)
     {
-        lock (_sync) { CancelLuaCalibrationLocked(reason); _feedback?.Stop(); _vision.Invalidate(reason, sourceLost: true, disarm: true); }
-        _releaseScheduler.Signal();
+        lock (_sync) { CancelLuaCalibrationLocked(reason); _feedback?.Stop(); _vision.Invalidate(reason, sourceLost: true, disarm: true); _nativeOwner?.RevokeNow(); }
+        _releaseScheduler?.Signal();
     }
 
     internal void PauseVisionCapture(VisionSignalContext observed, long? backupAnchor, bool allowTiming)
@@ -566,7 +670,7 @@ internal sealed class StudioRuntime : IDisposable, IAsyncDisposable
             _feedback?.Stop();
             _vision.PauseCapture(observed, backupAnchor, allowTiming, Stopwatch.GetTimestamp());
         }
-        _releaseScheduler.Signal();
+        _releaseScheduler?.Signal();
     }
 
     public object StartStrokeCapture(bool requireFeedback = false, int targetCount = 15, int existingCount = 0,
@@ -579,18 +683,23 @@ internal sealed class StudioRuntime : IDisposable, IAsyncDisposable
             return _strokeCapture.Snapshot(now);
         }
     }
-    public object StopStrokeCapture() { lock (_sync) { _strokeCapture.Stop(); return _strokeCapture.Snapshot(Stopwatch.GetTimestamp()); } }
-    public object ClearStrokeCapture() { lock (_sync) { _strokeCapture.Clear(); return _strokeCapture.Snapshot(Stopwatch.GetTimestamp()); } }
-    public object StrokeCaptureSnapshot() { lock (_sync) return _strokeCapture.Snapshot(Stopwatch.GetTimestamp()); }
+    public object StopStrokeCapture() { lock (_sync) { if (UsesNativeEngine) return NativeStrokesLocked(stop: true); _strokeCapture.Stop(); return _strokeCapture.Snapshot(Stopwatch.GetTimestamp()); } }
+    public object ClearStrokeCapture() { lock (_sync) { if (UsesNativeEngine) return NativeStrokesLocked(clear: true); _strokeCapture.Clear(); return _strokeCapture.Snapshot(Stopwatch.GetTimestamp()); } }
+    public object StrokeCaptureSnapshot() { lock (_sync) return UsesNativeEngine ? NativeStrokesLocked() : _strokeCapture.Snapshot(Stopwatch.GetTimestamp()); }
     internal (long Id, long CompletedAt)? PendingCapturedStroke { get { lock (_sync) return _strokeCapture.PendingStroke(Stopwatch.GetTimestamp()); } }
     internal StrokeCaptureStatus? ResolveCapturedStroke(long id, bool accepted, string label) { lock (_sync) return _strokeCapture.ResolvePending(id, accepted, label, Stopwatch.GetTimestamp()); }
-    internal StrokeCaptureStatus StrokeCaptureStatusSnapshot() { lock (_sync) return _strokeCapture.Status(Stopwatch.GetTimestamp()); }
+    internal StrokeCaptureStatus StrokeCaptureStatusSnapshot() { lock (_sync) return UsesNativeEngine ? NativeStrokesLocked() : _strokeCapture.Status(Stopwatch.GetTimestamp()); }
 
     public bool SetVisionArmed(bool armed)
     {
         bool accepted;
         lock (_sync)
         {
+            if (UsesNativeEngine)
+            {
+                if (!armed) StopNativeMovementLocked("Assistance disabled.");
+                return NativeArmLocked(armed);
+            }
             if (armed && VisionArmBlockerLocked() is { } blocker)
             {
                 InvalidateVisionLocked(blocker);
@@ -598,7 +707,7 @@ internal sealed class StudioRuntime : IDisposable, IAsyncDisposable
             }
             accepted = SetVisionArmedLocked(armed);
         }
-        _releaseScheduler.Signal();
+        _releaseScheduler?.Signal();
         return accepted;
     }
 
@@ -633,7 +742,7 @@ internal sealed class StudioRuntime : IDisposable, IAsyncDisposable
                 _feedback?.TryPublish(FeedbackCueKind.PlayerLocked, identity, _latest?.Input.ConnectionVersion ?? 0);
             }
         }
-        _releaseScheduler.Signal();
+        _releaseScheduler?.Signal();
         return accepted;
     }
 
@@ -643,7 +752,7 @@ internal sealed class StudioRuntime : IDisposable, IAsyncDisposable
         {
             // The entry check and all script/recording transitions share this lock, so training
             // cannot race an enable request after VisionSession's earlier UI eligibility check.
-            if (recording && (_engine.ScriptsEnabled || _recorder is not null || _navigation.Enabled || _navigationNeedsNeutral || _configuringInput || _inputNeedsNeutral || _voiceCommands.Enabled))
+            if (recording && (_engine.ScriptsEnabled || RecordingLocked || _navigation.Enabled || _navigationNeedsNeutral || _configuringInput || _inputNeedsNeutral || _voiceCommands.Enabled))
                 throw new InvalidOperationException("Turn off sequences and controller navigation, release controls, and finish macro recording before recording manual gameplay training data.");
             _visionTrainingRecording = recording;
             _sticky.Reset();
@@ -651,7 +760,7 @@ internal sealed class StudioRuntime : IDisposable, IAsyncDisposable
             _feedback?.Stop();
             _vision.SetTrainingRecording(recording);
         }
-        _releaseScheduler.Signal();
+        _releaseScheduler?.Signal();
     }
 
     // The input loop writes under the same lock, so detaching also fences the last change.
@@ -675,7 +784,9 @@ internal sealed class StudioRuntime : IDisposable, IAsyncDisposable
         get
         {
             lock (_sync)
-                return new(_latest?.Input.IsConnected == true, _recorder is not null, _recorder?.HasInput == true,
+                return UsesNativeEngine ? new(_latest?.Input.IsConnected == true, _nativeTake is not null || _startingTake,
+                    _takeHasInput, _latest?.Input.SupportsBackgroundInput == true, _takeElapsed, _pending, _recordingNote)
+                    : new(_latest?.Input.IsConnected == true, _recorder is not null, _recorder?.HasInput == true,
                     _latest?.Input.SupportsBackgroundInput == true,
                     _recorder?.ElapsedMs ?? 0, _pending, _recordingNote);
         }
@@ -691,6 +802,12 @@ internal sealed class StudioRuntime : IDisposable, IAsyncDisposable
         PoseSignals = SignalsFor(initial);
         _sticky.Configure(initial.StickyControls);
         _smoother.Configure(initial.Smoothing);
+        if (UsesNativeEngine)
+        {
+            if (!Experimental) throw new InvalidOperationException("Native controller ownership requires Experimental.");
+            _ = Task.Run(RunNativeDesktopAsync);
+            return;
+        }
         _releaseScheduler = new ReleaseScheduler(GetReleaseDeadline, AdvanceReleaseDeadline, HighResolutionReleaseTimer.TryCreate());
         _worker = new Thread(RunPoller) { IsBackground = true, Name = "Gamepad Studio input" };
         _worker.Start();
@@ -710,6 +827,8 @@ internal sealed class StudioRuntime : IDisposable, IAsyncDisposable
             _vision.UpdateAction(ResolveVisionActionLocked(_baseVisionAction));
             _navigation.ResetInput();
             InvalidateVisionLocked("Controller profile changed. Release the activation button, then turn vision assistance back on.");
+            if (changed && UsesNativeEngine) _nextCue = ++_profileFeedbackToken;
+            RestartNativeLocked();
             if (changed) _feedback?.TryPublish(FeedbackCueKind.ProfileChanged, new(0, ++_profileFeedbackToken), _latest?.Input.ConnectionVersion ?? 0);
         }
     }
@@ -721,12 +840,22 @@ internal sealed class StudioRuntime : IDisposable, IAsyncDisposable
             if (enabled) RequireTrainingStoppedLocked("enabling macro scripts");
             _engine.SetEnabled(enabled);
             InvalidateVisionLocked("Macro script state changed. Turn vision assistance back on when the conflict is resolved.");
+            if (UsesNativeEngine)
+            {
+                if (_nativeOwner is null) RestartNativeLocked();
+                else if (!enabled) _nativeOwner.DisableScriptsNow();
+                else
+                {
+                    try { _nativeOwner.Command(EngineCommand.Scripts, 1); }
+                    catch { _engine.SetEnabled(false); throw; }
+                }
+            }
         }
     }
 
     public void SetStickDeadzone(StickDeadzone settings)
     {
-        lock (_sync) { CancelLuaCalibrationLocked("Controller response changed."); _stickDeadzone = settings; _smoother.Reset(); }
+        lock (_sync) { CancelLuaCalibrationLocked("Controller response changed."); _stickDeadzone = settings; _smoother.Reset(); RestartNativeLocked(); }
     }
 
     public void SelectController(string? id)
@@ -740,6 +869,7 @@ internal sealed class StudioRuntime : IDisposable, IAsyncDisposable
             Interlocked.Increment(ref _selectionVersion);
             _engine.Tick(default, PaddleButtons.None, false, _clock.ElapsedMilliseconds);
             InvalidateVisionLocked("Physical controller selection changed.");
+            RestartNativeLocked();
             _output?.Neutralize();
         }
     }
@@ -784,13 +914,17 @@ internal sealed class StudioRuntime : IDisposable, IAsyncDisposable
     public void StopRecording()
     {
         lock (_sync)
-            FinishRecording(_clock.ElapsedMilliseconds, null);
+        {
+            if (UsesNativeEngine) FinishNativeInputLocked();
+            else FinishRecording(_clock.ElapsedMilliseconds, null);
+        }
     }
 
     public void DiscardRecording()
     {
         lock (_sync)
         {
+            if (UsesNativeEngine) CancelNativeTakeLocked();
             _recorder = null;
             _pending = null;
             _recordingNote = null;
@@ -811,6 +945,11 @@ internal sealed class StudioRuntime : IDisposable, IAsyncDisposable
 
     public void Attach(IControllerOutput output)
     {
+        if (UsesNativeEngine)
+        {
+            output.Dispose();
+            throw new InvalidOperationException("A managed controller cannot be attached to the native owner.");
+        }
         lock (_sync)
         {
             if (_stop.IsCancellationRequested)
@@ -838,6 +977,18 @@ internal sealed class StudioRuntime : IDisposable, IAsyncDisposable
     {
         lock (_sync)
         {
+            if (UsesNativeEngine)
+            {
+                RequestNativeOutput(_nativePeer, EngineRoute.Observe);
+                if (stopScripts)
+                {
+                    _engine.SetEnabled(false);
+                    CancelNativeTakeLocked();
+                    _nativeOwner?.DisableScriptsNow();
+                }
+                InvalidateVisionLocked("Controller output stopped.");
+                return;
+            }
             if (stopScripts)
             {
                 _engine.SetEnabled(false);
@@ -1074,7 +1225,7 @@ internal sealed class StudioRuntime : IDisposable, IAsyncDisposable
                     state = _vision.Sample(input.State, state, input.IsConnected, _output?.IsAvailable == true,
                         _recorder is not null || VisionMacroConflict(), Stopwatch.GetTimestamp(), sampleTicks, input.HeldPaddles, input.PressedPaddles,
                         virtualTriggerHeld: virtualTriggerHeld);
-                    if (_vision.ScheduledRelease != beforeSchedule) _releaseScheduler.Signal();
+                    if (_vision.ScheduledRelease != beforeSchedule) _releaseScheduler?.Signal();
                     CancelLostLockFeedbackLocked(beforeVision);
                     _latestInputSampleTicks = sampleTicks;
                     bool accepted = WriteTracedOutputLocked(state, VisionTrainingTraceKind.Poll, sampleTicks, input);
@@ -1123,7 +1274,7 @@ internal sealed class StudioRuntime : IDisposable, IAsyncDisposable
     private void RequestShutdown()
     {
         lock (_shutdown)
-            if (!_finalized && !_stop.IsCancellationRequested) _stop.Cancel();
+            if (!_finalized && !_stop.IsCancellationRequested) { _stop.Cancel(); NativeEngine?.Interrupt(); }
     }
 
     internal void BeginApplicationExit()
@@ -1153,9 +1304,10 @@ internal sealed class StudioRuntime : IDisposable, IAsyncDisposable
         {
             if (_finalized) return;
             using var timing = BenchmarkTrace.Measure("runtime.dispose");
-            if (waitForRelease) using (BenchmarkTrace.Measure("runtime.join")) _worker.Join();
+            if (UsesNativeEngine) _pollingEnded.Task.GetAwaiter().GetResult();
+            else if (waitForRelease) using (BenchmarkTrace.Measure("runtime.join")) _worker!.Join();
             _finalized = true;
-            try { using (BenchmarkTrace.Measure("runtime.scheduler")) _releaseScheduler.Dispose(); }
+            try { using (BenchmarkTrace.Measure("runtime.scheduler")) _releaseScheduler?.Dispose(); }
             finally
             {
                 try { using (BenchmarkTrace.Measure("runtime.feedback")) _feedback?.Dispose(); }
@@ -1174,9 +1326,9 @@ internal sealed class StudioRuntime : IDisposable, IAsyncDisposable
     {
         if (_latest?.Input.IsConnected != true)
             return "Connect your physical controller before turning on assistance.";
-        if (_output?.IsAvailable != true)
+        if (UsesNativeEngine ? !NativeOutputActive : _output?.IsAvailable != true)
             return "Connect controller output before turning on assistance.";
-        if (_recorder is not null)
+        if (RecordingLocked)
             return "Stop macro recording before turning on assistance.";
         if (_navigation.Enabled || _navigationNeedsNeutral)
             return "Turn off controller switch navigation and release controls before turning on assistance.";
@@ -1187,7 +1339,7 @@ internal sealed class StudioRuntime : IDisposable, IAsyncDisposable
         // Autopilot supplies its own virtual shot trigger without a manual button assignment.
         if (!autopilot && !string.IsNullOrEmpty(_baseVisionAction.ControllerActionPluginId) && _vision.Action.TriggerControlsMask == 0 && !_vision.Action.AllowVirtualTrigger)
             return "Assign this add-on (or a chained Lua macro using it) to a button or paddle on the Controls page before turning on assistance.";
-        if (_engine.Status.IsActive || VisionMacroConflict(includePlayerMenu: false))
+        if ((UsesNativeEngine ? _latest?.Macro.IsActive == true : _engine.Status.IsActive) || VisionMacroConflict(includePlayerMenu: false))
             return "Disable conflicting macro scripts or sticky controls before turning on assistance.";
         return null;
     }
@@ -1215,13 +1367,15 @@ internal sealed class StudioRuntime : IDisposable, IAsyncDisposable
 
     private void InvalidateVisionLocked(string reason)
     {
+        if (UsesNativeEngine) { _motionRevision++; _motionStarting = false; _motionMessage = reason; _motionDetails = null; }
+        _nativeOwner?.RevokeNow();
         Movement.Configure(null);
         Autopilot.Stop(reason);
         CancelLuaCalibrationLocked(reason);
-        _voiceCommands.Reset(reason); _engine.CancelExternal();
+        ResetVoiceCommandsLocked(reason);
         _feedback?.Stop();
         _vision.Invalidate(reason, disarm: true);
-        _releaseScheduler.Signal();
+        _releaseScheduler?.Signal();
     }
 
     private ReleaseDeadline? GetReleaseDeadline()

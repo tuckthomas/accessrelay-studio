@@ -1,0 +1,23 @@
+{
+  "version": 6,
+  "profile": {
+    "id": "94ee044f-eb87-469c-a52a-f32a21eaeb0c",
+    "name": "Synthetic controller profile",
+    "scriptsEnabled": true,
+    "bindings": {
+      "a": {
+        "script": "lua",
+        "enabled": true,
+        "consume": false,
+        "luaScriptId": "e1f81870-f9b8-4a84-824a-556f10c78f1c"
+      }
+    },
+    "luaScripts": {
+      "e1f81870-f9b8-4a84-824a-556f10c78f1c": {
+        "id": "e1f81870-f9b8-4a84-824a-556f10c78f1c",
+        "name": "Saved press counter",
+        "source": "state.set('n',state.get('n')+1) output.axis_raw('RightX',state.get('n')) wait(16)"
+      }
+    }
+  }
+}

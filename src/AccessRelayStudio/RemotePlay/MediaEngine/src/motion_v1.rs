@@ -3,7 +3,7 @@
 use crate::live_v3::{INVALID, MAX_LINES, Point, Region, Request, SCENE, Text, View};
 use std::ffi::c_void;
 
-pub const VERSION: u32 = 0x00010002;
+pub const VERSION: u32 = 0x00010003;
 pub const HOLD: u32 = 1;
 pub const PILOT: u32 = 2;
 pub const SIGNAL: u32 = 4;
@@ -267,6 +267,22 @@ impl Default for Record {
         }
     }
 }
+/// Optional package-owned status for the UI. No controller or history consumer
+/// interprets these bytes. An empty record means there are no extra fields.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct DisplayRecord {
+    pub count: u32,
+    pub bytes: [u8; 64],
+}
+impl Default for DisplayRecord {
+    fn default() -> Self {
+        Self {
+            count: 0,
+            bytes: [0; 64],
+        }
+    }
+}
 #[repr(C)]
 #[derive(Clone, Copy, Default, Debug)]
 pub struct Decision {
@@ -298,6 +314,7 @@ pub struct Decision {
     pub progress: [u32; 4],
     pub guides: GuideDrawing,
     pub event: Record,
+    pub display: DisplayRecord,
 }
 impl Decision {
     pub fn stamp(&mut self, q: &Input) {
@@ -357,6 +374,8 @@ impl Decision {
             && self.goal.read().is_ok()
             && self.event.count as usize <= self.event.bytes.len()
             && (self.event.count == 0 || q.owner.role == PILOT)
+            && self.display.count as usize <= self.display.bytes.len()
+            && (self.display.count == 0 || q.owner.role == PILOT)
             && (self.guides.count == 0 || q.guide_mask != 0 && self.guides.valid())
     }
 }
@@ -376,3 +395,24 @@ pub struct Api {
     pub close: Option<Close>,
 }
 pub type Resolve = unsafe extern "C" fn(u32, usize, *mut Api) -> i32;
+
+#[cfg(test)]
+mod display_cases {
+    use super::*;
+    #[test]
+    fn display_is_optional_bounded_and_specific_to_the_pilot() {
+        assert_eq!(size_of::<DisplayRecord>(), 68);
+        let mut q = Input::default();
+        let mut d = Decision::default();
+        let info = Info::default();
+        for role in [HOLD, SIGNAL, PILOT] {
+            q.owner.role = role;
+            d.display.count = 0;
+            assert!(d.valid(&q, &info));
+            d.display.count = 64;
+            assert_eq!(d.valid(&q, &info), role == PILOT);
+            d.display.count = 65;
+            assert!(!d.valid(&q, &info));
+        }
+    }
+}

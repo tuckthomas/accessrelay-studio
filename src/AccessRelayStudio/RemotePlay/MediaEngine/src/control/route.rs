@@ -321,3 +321,112 @@ impl Route {
         }
     }
 }
+
+// Only the setup caller waits or joins the USB child. The deadline owner swaps
+// one pointer-sized mailbox after neutralizing the old writer. A live-to-live
+// transition must finish closing the first route before creating the next one.
+pub(crate) struct Exchange {
+    requested: AtomicBool,
+    done: Handle,
+    value: std::sync::Mutex<Option<Route>>,
+    guard: std::sync::Mutex<()>,
+    live: AtomicBool,
+}
+impl Exchange {
+    pub fn new() -> Option<Self> {
+        Some(Self {
+            requested: AtomicBool::new(false),
+            done: Handle::event(false)?,
+            value: Default::default(),
+            guard: Default::default(),
+            live: AtomicBool::new(false),
+        })
+    }
+    pub fn begin(&self, live: bool) {
+        self.live.store(live, Release);
+    }
+    pub fn pending(&self) -> bool {
+        self.requested.load(Acquire)
+    }
+    pub fn swap(&self, active: &mut Route) -> bool {
+        let Ok(mut slot) = self.value.try_lock() else {
+            return false;
+        };
+        let Some(next) = slot.as_mut() else {
+            return false;
+        };
+        std::mem::swap(active, next);
+        self.live.store(active.live(), Release);
+        self.requested.store(false, Release);
+        self.done.signal();
+        true
+    }
+}
+impl Remote {
+    pub fn endpoint(&self) -> Self {
+        Self::new(self.tx.clone(), self.thread.clone(), self.stop.clone())
+    }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn ar_engine_route_v1(id: u64, generation: u64, mode: u32) -> i32 {
+    use crate::engine::{engine, invalid, state};
+    crate::abi::ffi_guard(|| {
+        let owner = engine(id)?;
+        let port = owner.port();
+        let x = &port.destination;
+        let _transfer = x
+            .guard
+            .try_lock()
+            .map_err(|_| state("Controller handoff is busy"))?;
+        if port.generation != generation || !port.alive() || x.pending() {
+            return Err(state("Controller generation expired"));
+        }
+        if x.live.load(Acquire) && mode != 0 {
+            return Err(state("Close the previous output before connecting another"));
+        }
+        let next = match mode {
+            0 => Route::Observe,
+            1 if owner.local_allowed => {
+                let mut root = std::env::current_exe().map_err(|_| state("No application root"))?;
+                if !root.pop() {
+                    return Err(invalid("application folder"));
+                }
+                Route::Usb(
+                    Usb::start(root, port.wake.clone())
+                        .ok_or_else(|| state("Virtual Xbox host unavailable"))?,
+                )
+            }
+            2 => Route::Remote(
+                owner
+                    .remote
+                    .as_ref()
+                    .ok_or_else(|| state("No matching media session"))?
+                    .endpoint(),
+            ),
+            _ => return Err(invalid("controller destination")),
+        };
+        *x.value
+            .lock()
+            .map_err(|_| state("Controller exchange unavailable"))? = Some(next);
+        // Swapping endpoints does not grant permission to send. A Stop All
+        // may have arrived while setup was opening the virtual USB device.
+        port.muted.store(true, Release);
+        x.requested.store(true, Release);
+        port.revoke();
+        if !x.done.wait(750) || !port.alive() {
+            port.shutdown();
+            // Either side of a timed-out exchange may own a USB child. Do
+            // not leave it in a port retained by an observer after shutdown.
+            let pending = x.value.lock().unwrap_or_else(|e| e.into_inner()).take();
+            drop(pending);
+            return Err(state("Controller handoff failed. The session was stopped."));
+        }
+        let previous = x
+            .value
+            .lock()
+            .map_err(|_| state("Controller exchange failed"))?
+            .take();
+        drop(previous);
+        Ok(())
+    })
+}

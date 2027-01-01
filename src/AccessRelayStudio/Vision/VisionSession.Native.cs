@@ -79,6 +79,7 @@ internal sealed partial class VisionSession
         RustEngineSession? owner = null;
         Exception? failure = null;
         bool started = false;
+        var batch = new FrameSample[256];
         try
         {
             owner = await _runtime.RequireNativeEngineAsync(stop).ConfigureAwait(false);
@@ -89,7 +90,6 @@ internal sealed partial class VisionSession
                 stop, capture.Plan).ConfigureAwait(false);
             started = true;
             lock (_gate) _captureOwner = owner;
-            var batch = new FrameSample[256];
             long lastRead = 0;
             while (!stop.IsCancellationRequested)
             {
@@ -99,9 +99,11 @@ internal sealed partial class VisionSession
                 lock (_gate) change = _change;
                 if (change != null)
                 {
+                    DrainNativeMetrics(owner, batch);
                     capture = await ApplyNativeChangeAsync(capture, owner, change, stop).ConfigureAwait(false);
                     lastRead = 0;
                 }
+                owner.RefreshAnalysis(capture.Plan.RunId, _poseEnabled, ObjectPolicy, stop);
                 var state = owner.ReadVision();
                 if (state.Failed != 0) throw new InvalidOperationException("The native capture or analysis worker stopped. Reopen the gameplay source.");
                 _runtime.ObserveNativeVision(owner, state);
@@ -166,6 +168,7 @@ internal sealed partial class VisionSession
             if (started && owner != null)
             {
                 owner.RevokeNow();
+                DrainNativeMetrics(owner, batch);
                 try { await owner.StopVisionAsync().ConfigureAwait(false); }
                 catch (Exception error) { if (owner == _runtime.NativeEngine) failure ??= error; }
             }
@@ -180,6 +183,7 @@ internal sealed partial class VisionSession
                 _trainingInhibited = false;
                 _directTelemetry = false;
                 _nativeCapture = null;
+                ActivePoseModel = MovementPoseModel = null;
                 _basePlan = null;
                 if (failure == null) _change?.Ready.TrySetCanceled(stop);
                 else _change?.Ready.TrySetException(failure);
@@ -209,18 +213,22 @@ internal sealed partial class VisionSession
             _runtime.SetVisionTrainingRecording(false);
             _trainingInhibited = false;
         }
+        var models = _captureOwner?.CurrentModels;
+        ActivePoseModel = models?.Primary;
+        MovementPoseModel = models?.Movement;
         if (stale) ClearNativeViewLocked();
         else if (display != null)
         {
             Volatile.Write(ref _signal, display.Signal);
             Volatile.Write(ref _tracking, display.Tracking);
             Volatile.Write(ref _pose, _poseOverlayActive && _poseEnabled ? display.Pose : null);
-            Volatile.Write(ref _scene, _poseOverlayActive ? display.Scene : null);
+            Volatile.Write(ref _scene, _poseOverlayActive && _poseEnabled ? display.Scene : null);
             _manualGuides = display.Guides;
-            _nativeObjects = display.ObjectState == VisionObjectState.Off ? VisionObjectTelemetry.Off :
-                new(display.Objects?.ModelId, display.ObjectState, (state.Modes & 1024) != 0 ? "CUDA" : "CPU",
-                    display.ObjectState == VisionObjectState.Failed ? "Native object detection failed." : null,
-                    capture.Plan.Movement is not null ? 2 : 1);
+            var info = models?.Telemetry ?? VisionObjectTelemetry.Off;
+            _nativeObjects = display.ObjectState == VisionObjectState.Off || models?.Detector == null ? info :
+                new(display.Objects?.ModelId ?? info.ModelId, display.ObjectState, (state.Modes & 2048) != 0 ? "CUDA" : "CPU",
+                    display.ObjectState == VisionObjectState.Failed ? "Native object detection failed." : null, info.Consumers)
+                { Completed = (long)state.ObjectCount, HistoryGaps = (long)state.HistoryGaps };
         }
         bool ready = !stale && !_trainingInhibited && state.Ready != 0 && _runtime.NativeStatus.ProviderReady;
         bool loaded = (state.Modes & 5) != 0;
@@ -230,6 +238,7 @@ internal sealed partial class VisionSession
             ready ? "Native analysis is ready." :
             capture.Plan.TrackPlayer && Tracking is not { Valid: true } ? Tracking?.Message ?? "Acquiring the selected player." :
             loaded ? "Waiting for valid model evidence before arming." : "Observing gameplay.";
+        if (models?.Error is { } problem) message += " " + problem;
         if (state.WorkerFailures != 0) message += $" Analysis worker failure (0x{state.WorkerFailures:x}).";
         _performanceReplacedFrames = Math.Max(0, (long)state.Dropped - _performanceDropBaseline);
         _status = new(true, loaded, ready, message, (long)state.Observed, (long)state.Decisions, (long)state.Dropped,

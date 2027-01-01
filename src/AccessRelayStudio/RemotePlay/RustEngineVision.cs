@@ -149,7 +149,7 @@ internal sealed partial class RustEngineSession
                     }
                     if (plan.Movement is not null && (tracking || plan.MovementId is null))
                         throw new InvalidOperationException("Movement requires a live or capture-only source and a configured model.");
-                    StageAnalysis(id, cancellation, plan, profile, descriptor, tracking);
+                    StageAnalysis(id, cancellation, plan, profile, descriptor, tracking, ref options);
                     StageGuides(id, plan);
                     cancellation.ThrowIfCancellationRequested();
                     ThrowIfFailed(ar_engine_start_vision_v1(id, _generation, in options,
@@ -163,6 +163,7 @@ internal sealed partial class RustEngineSession
                 }
                 catch
                 {
+                    _modelSelection = null;
                     DetachFeedback();
                     _ = ar_engine_stop_vision_v1(id);
                     throw;
@@ -188,6 +189,7 @@ internal sealed partial class RustEngineSession
             ulong id = Id;
             await EndCaptureAsync(id).ConfigureAwait(false);
             await FinishRecordingsAsync(all: false).ConfigureAwait(false);
+            _modelSelection = null;
             _visionActive = false;
         }
         finally { _visionTransaction.Release(); }

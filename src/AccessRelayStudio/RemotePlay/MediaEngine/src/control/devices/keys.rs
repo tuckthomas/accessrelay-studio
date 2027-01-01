@@ -68,16 +68,13 @@ unsafe extern "system" {
     fn BCryptCloseAlgorithmProvider(handle: isize, flags: u32) -> i32;
 }
 // Match GameSwitchInput's saved per-device SHA-256. Never expose keyboard paths in telemetry.
-fn configured(path: &str, id: &str) -> bool {
-    if id.len() != 64 || !id.bytes().all(|x| x.is_ascii_hexdigit()) {
-        return false;
-    }
+fn identity(path: &str) -> Option<[u8; 32]> {
     let name = path.to_uppercase();
     let mut h = 0;
     let mut result = [0u8; 32];
     unsafe {
         if BCryptOpenAlgorithmProvider(&mut h, wide("SHA256").as_ptr(), 0, 0) < 0 {
-            return false;
+            return None;
         }
         let status = BCryptHash(
             h,
@@ -89,15 +86,22 @@ fn configured(path: &str, id: &str) -> bool {
             32,
         );
         BCryptCloseAlgorithmProvider(h, 0);
-        status >= 0
-            && result
+        (status >= 0).then_some(result)
+    }
+}
+fn configured(path: &str, id: &str) -> bool {
+    id.len() == 64
+        && id.bytes().all(|x| x.is_ascii_hexdigit())
+        && identity(path).is_some_and(|result| {
+            result
                 .iter()
                 .enumerate()
                 .all(|(i, &b)| u8::from_str_radix(&id[2 * i..2 * i + 2], 16) == Ok(b))
-    }
+        })
 }
 #[link(name = "user32")]
 unsafe extern "system" {
+    fn GetForegroundWindow() -> isize;
     fn CreateWindowExW(
         style: u32,
         class: *const u16,
@@ -128,7 +132,120 @@ unsafe extern "system" {
         header: u32,
     ) -> u32;
 }
+// One explicit ten-second listen in the focused switch editor. A switch returns
+// only its allow-listed index and device digest. Stop when the editor loses focus.
+use std::sync::{
+    Mutex,
+    atomic::{AtomicU64, Ordering::*},
+};
+struct Listen {
+    generation: u64,
+    editor: isize,
+    until: i64,
+    result: Option<(usize, [u8; 32])>,
+}
+static LISTEN: Mutex<Option<Listen>> = Mutex::new(None);
+static REQUESTED: AtomicU64 = AtomicU64::new(0);
+pub(super) fn requested(generation: u64) -> bool {
+    REQUESTED.load(Acquire) == generation && generation != 0
+}
+pub(super) fn editing(editor: isize) -> bool {
+    editor != 0 && unsafe { GetForegroundWindow() } == editor
+}
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ar_engine_detect_switch_v1(
+    id: u64,
+    generation: u64,
+    mode: u32,
+    editor: isize,
+    key: *mut u32,
+    device: *mut u8,
+    bytes: usize,
+) -> i32 {
+    use crate::{
+        abi::ffi_guard,
+        d3d12::{qpc_frequency, qpc_now},
+        engine::*,
+    };
+    ffi_guard(|| {
+        if key.is_null() || !key.is_aligned() || device.is_null() || bytes != 32 || mode > 2 {
+            return Err(invalid("switch detection buffer"));
+        }
+        let owner = engine(id)?;
+        let port = owner.port();
+        if generation == 0 || generation != port.generation || !port.alive() {
+            return Err(state("Controller configuration changed"));
+        }
+        unsafe { key.write(0) };
+        let mut slot = LISTEN
+            .lock()
+            .map_err(|_| state("Switch editor unavailable"))?;
+        if mode == 0 {
+            if editing(editor) {
+                *slot = Some(Listen {
+                    generation,
+                    editor,
+                    until: qpc_now() + 10 * qpc_frequency(),
+                    result: None,
+                });
+                REQUESTED.store(generation, Release);
+                return Ok(());
+            }
+            return Err(state("Focus the Studio editor to detect switches"));
+        }
+        let Some(listen) = slot
+            .as_ref()
+            .filter(|l| l.generation == generation && l.editor == editor)
+        else {
+            unsafe { key.write(u32::MAX) };
+            return Ok(());
+        };
+        if mode == 2 || !editing(editor) || qpc_now() > listen.until {
+            unsafe { key.write(u32::MAX) };
+        } else if let Some((i, digest)) = listen.result {
+            unsafe {
+                key.write(i as u32 + 1);
+                std::ptr::copy_nonoverlapping(digest.as_ptr(), device, 32)
+            };
+        } else {
+            return Ok(());
+        }
+        *slot = None;
+        REQUESTED.store(0, Release);
+        Ok(())
+    })
+}
+fn detect(generation: u64, id: isize, event: &Packet) {
+    if !requested(generation) {
+        return;
+    }
+    let Some(i) = index(event.key, event.flags & 2 != 0) else {
+        return;
+    };
+    let Ok(mut lock) = LISTEN.try_lock() else {
+        return;
+    };
+    let Some(l) = lock.as_mut().filter(|l| l.generation == generation) else {
+        return;
+    };
+    if !editing(l.editor) || crate::d3d12::qpc_now() > l.until {
+        *lock = None;
+        REQUESTED.store(0, Release);
+        return;
+    }
+    if l.result.is_some() {
+        return;
+    }
+    let mut buf = [0u16; 1024];
+    let mut length = 1024;
+    let n = unsafe { GetRawInputDeviceInfoW(id, 0x20000007, buf.as_mut_ptr(), &mut length) };
+    if (1..=1024).contains(&n) {
+        let name = String::from_utf16_lossy(&buf[..n as usize]);
+        l.result = identity(name.trim_end_matches('\0')).map(|d| (i, d));
+    }
+}
 pub(super) struct Keyboard {
+    generation: u64,
     window: isize,
     keypad_enabled: bool,
     switch_id: String,
@@ -160,10 +277,7 @@ fn index(key: u16, extended: bool) -> Option<usize> {
     })
 }
 impl Keyboard {
-    pub fn open(keypad: bool, path: String, targets: [u32; 19]) -> Option<Self> {
-        if !keypad && path.is_empty() {
-            return None;
-        }
+    pub fn open(generation: u64, keypad: bool, path: String, targets: [u32; 19]) -> Option<Self> {
         // Registration is per process. A managed owner has to detach first.
         let size = size_of::<Registration>() as u32;
         let mut items = [Registration::default(); 64];
@@ -195,6 +309,7 @@ impl Keyboard {
             return None;
         }
         let mut k = Self {
+            generation,
             window,
             keypad_enabled: keypad,
             switch_id: path,
@@ -278,6 +393,9 @@ impl Keyboard {
             return;
         }
         let up = event.flags & 1 != 0;
+        if !up && id != self.device {
+            detect(self.generation, id, event);
+        }
         if id == self.device {
             let paddle = match event.key {
                 0x6f => 1,

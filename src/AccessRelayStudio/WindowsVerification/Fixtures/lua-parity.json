@@ -1,0 +1,170 @@
+{
+  "durationMs": 80,
+  "events": [
+    {"timeMs":0,"input":{}},
+    {"timeMs":8,"input":{"buttons":4096,"rightY":8500}},
+    {"timeMs":12,"input":{"buttons":8192,"leftX":15}},
+    {"timeMs":16,"input":{"leftY":19,"rightTrigger":14}},
+    {"timeMs":20,"input":{}},
+    {"timeMs":24,"input":{"buttons":4096}},
+    {"timeMs":28,"input":{}},
+    {"timeMs":32,"input":{"buttons":4096,"rightTrigger":255},"connected":false},
+    {"timeMs":36,"input":{"buttons":4096}},
+    {"timeMs":40,"input":{}},
+    {"timeMs":44,"input":{"buttons":4096}},
+    {"timeMs":48,"input":{}},
+    {"timeMs":60,"input":{"buttons":4096}},
+    {"timeMs":64,"input":{}}
+  ],
+  "cases": [
+    {
+      "name": "button and absolute wait",
+      "source": "output.button('X', true) wait(8) output.release('X') wait_until(16)",
+      "probes": [
+        {"timeMs":8,"output":{"buttons":20480,"rightY":8500},"active":true},
+        {"timeMs":12,"output":{"buttons":24576,"leftX":15},"active":true},
+        {"timeMs":16,"output":{"leftY":19,"rightTrigger":14},"active":true},
+        {"timeMs":24,"output":{"buttons":20480},"active":true},
+        {"timeMs":32,"output":{}}
+      ]
+    },
+    {
+      "name": "state and same-tick retrigger",
+      "source": "state.set('n',state.get('n')+1) output.axis_raw('RightX',state.get('n')) wait(16)",
+      "probes": [
+        {"timeMs":8,"output":{"buttons":4096,"rightY":8500,"rightX":1},"active":true},
+        {"timeMs":24,"output":{"buttons":4096,"rightX":2},"active":true},
+        {"timeMs":36,"output":{"buttons":4096}},
+        {"timeMs":44,"output":{"buttons":4096,"rightX":1},"active":true},
+        {"timeMs":60,"output":{"buttons":4096,"rightX":2},"active":true},
+        {"timeMs":76,"output":{},"completed":true}
+      ]
+    },
+    {
+      "name": "sparse replay",
+      "source": "output.replay(16,'LeftY,RightTrigger',[[0,-32768,0\n8,32767,255]])",
+      "probes": [
+        {"timeMs":8,"output":{"buttons":4096,"rightY":8500,"leftY":-32768},"active":true},
+        {"timeMs":16,"output":{"leftY":32767,"rightTrigger":255},"active":true},
+        {"timeMs":20,"output":{"leftY":32767,"rightTrigger":255},"active":true}
+      ]
+    },
+    {
+      "name": "manual passthrough and review",
+      "source": "output.axis('LeftX', input.axis('RightY')) shot.review_last() wait(8) output.clear() wait(4)",
+      "probes": [
+        {"timeMs":8,"output":{"buttons":4096,"rightY":8500,"leftX":8500},"active":true,"review":true},
+        {"timeMs":12,"output":{"buttons":8192,"leftX":8500},"active":true},
+        {"timeMs":16,"output":{"leftY":19,"rightTrigger":14},"active":true},
+        {"timeMs":20,"output":{},"completed":true}
+      ]
+    },
+    {
+      "name": "fractional waits and expired deadline",
+      "source": "output.axis_raw('RightTrigger',255) wait(0) output.axis_raw('RightTrigger',64) wait(4.1) wait_until(8) output.axis_raw('RightTrigger',elapsed()) wait(4)",
+      "probes": [
+        {"timeMs":8,"output":{"buttons":4096,"rightY":8500,"rightTrigger":255},"active":true},
+        {"timeMs":12,"output":{"buttons":8192,"leftX":15,"rightTrigger":64},"active":true},
+        {"timeMs":16,"output":{"leftY":19,"rightTrigger":64},"active":true},
+        {"timeMs":20,"output":{"rightTrigger":12},"active":true}
+      ]
+    },
+    {
+      "name": "round to nearest even",
+      "source": "output.axis('LeftX',-50) output.axis('RightX',50) output.axis('LeftTrigger',30) output.axis('RightTrigger',70) wait(8)",
+      "probes": [
+        {"timeMs":8,"output":{"buttons":4096,"rightY":8500,"leftX":-16384,"rightX":16384,"leftTrigger":76,"rightTrigger":178},"active":true},
+        {"timeMs":16,"output":{"leftY":19,"rightTrigger":14},"completed":true}
+      ]
+    },
+    {
+      "name": "restricted input and bit operations",
+      "source": "if input.trigger() == 'A' and input.down('A') and input.signal('unbound') == 0 then output.axis_raw('RightX',bit32.extract(154,1,3)) end wait(8)",
+      "probes": [
+        {"timeMs":8,"output":{"buttons":4096,"rightY":8500,"rightX":5},"active":true},
+        {"timeMs":16,"output":{"leftY":19,"rightTrigger":14},"completed":true}
+      ]
+    },
+    {
+      "name": "virtual action release",
+      "source": "action.trigger('fixture','pulse') wait(4) action.trigger('fixture','pulse',false) wait(4)",
+      "probes": [
+        {"timeMs":8,"output":{"buttons":4096,"rightY":8500},"active":true,"hold":true},
+        {"timeMs":12,"output":{"buttons":8192,"leftX":15},"active":true},
+        {"timeMs":16,"output":{"leftY":19,"rightTrigger":14},"completed":true}
+      ]
+    },
+    {
+      "name": "ordered cues on immediate return",
+      "source": "action.sound('00112233-4455-6677-8899-aabbccddeeff') action.sound('fedcba98-7654-3210-ffee-ddccbbaa9988') shot.review_last() shot.review_last()",
+      "probes": [
+        {"timeMs":8,"output":{"buttons":4096,"rightY":8500},"completed":true,"review":true,"sounds":["00112233-4455-6677-8899-aabbccddeeff","fedcba98-7654-3210-ffee-ddccbbaa9988"]},
+        {"timeMs":12,"output":{"buttons":8192,"leftX":15}}
+      ]
+    },
+    {
+      "name": "denied system modules",
+      "source": "if os or io or debug or require or load or dofile then action.unavailable() end output.axis_raw('LeftY',12) wait(4)",
+      "probes": [
+        {"timeMs":8,"output":{"buttons":4096,"rightY":8500,"leftY":12},"active":true},
+        {"timeMs":12,"output":{"buttons":8192,"leftX":15},"completed":true}
+      ]
+    },
+    {
+      "name": "unavailable add-on",
+      "source": "action.unavailable()",
+      "probes": [
+        {"timeMs":8,"output":{"buttons":4096,"rightY":8500},"failed":true}
+      ]
+    },
+    {
+      "name": "invalid raw trigger",
+      "source": "output.axis_raw('RightTrigger',256)",
+      "probes": [
+        {"timeMs":8,"output":{"buttons":4096,"rightY":8500},"failed":true}
+      ]
+    },
+    {
+      "name": "invalid boolean",
+      "source": "output.button('X',1)",
+      "probes": [
+        {"timeMs":8,"output":{"buttons":4096,"rightY":8500},"failed":true}
+      ]
+    },
+    {
+      "name": "invalid replay columns",
+      "source": "output.replay(8,'LeftX,LeftX',[[0,0,1]])",
+      "probes": [
+        {"timeMs":8,"output":{"buttons":4096,"rightY":8500},"failed":true}
+      ]
+    },
+    {
+      "name": "nonfinite state",
+      "source": "state.set('bad',0/0)",
+      "probes": [
+        {"timeMs":8,"output":{"buttons":4096,"rightY":8500},"failed":true}
+      ]
+    },
+    {
+      "name": "invalid wait",
+      "source": "wait(10001)",
+      "probes": [
+        {"timeMs":8,"output":{"buttons":4096,"rightY":8500},"failed":true}
+      ]
+    },
+    {
+      "name": "unknown tuning",
+      "source": "output.axis_raw('LeftX',tuning.get('missing'))",
+      "probes": [
+        {"timeMs":8,"output":{"buttons":4096,"rightY":8500},"failed":true}
+      ]
+    },
+    {
+      "name": "instruction budget",
+      "source": "while true do end",
+      "probes": [
+        {"timeMs":8,"output":{"buttons":4096,"rightY":8500},"failed":true}
+      ]
+    }
+  ]
+}

@@ -8,7 +8,7 @@ The Studio and Marketplace copies of `motion_v1.rs` and `live_v3.rs` must match.
 
 | Entry point | Version | Responsibility |
 | --- | --- | --- |
-| `ar_policy_v1` | `0x00010002` | Existing hold, offline pilot and pose signal roles remain 1, 2 and 4. Only an active pilot receives the guide mask. |
+| `ar_policy_v1` | `0x00010003` | Existing hold, offline pilot and pose signal roles remain 1, 2 and 4. Only an active pilot receives the guide mask and may supply [optional UI status](../extensions/native-policies.md#optional-pilot-status). |
 | `ar_guides_v1` | `0x00010001` | Optional standalone observer with its own open, measure and close functions. |
 | `ar_engine_preview_v1` | Display packet 2 | Delivers guide paths and the original measurement timestamp to Studio. |
 

@@ -59,7 +59,7 @@ impl Binding {
         self.id.vendor == 0x045e
     }
     fn elite(&self) -> bool {
-        self.xbox() && matches!(self.id.product, 0x02e3 | 0x0b00)
+        self.xbox() && matches!(self.id.product, 0x02e3 | 0x0b00 | 0x0b05 | 0x0b22)
     }
     pub fn valid(&self, local: bool) -> bool {
         if !self.enabled() {
@@ -77,6 +77,8 @@ impl Binding {
     }
 }
 pub struct Configuration {
+    pub editor: isize,
+    pub generation: u64,
     pub app: PathBuf,
     pub devices: [Binding; 2],
     pub owners: CoPilot,
@@ -429,11 +431,20 @@ impl Feed {
         } else {
             None
         };
-        let mut keyboard =
-            Keyboard::open(cfg.devices[0].keypad(), cfg.switch_id.clone(), cfg.switches);
-        if (!cfg.switch_id.is_empty() || cfg.devices[0].keypad()) && keyboard.is_none() {
-            return None;
-        }
+        let permanent = !cfg.switch_id.is_empty() || cfg.devices[0].keypad();
+        let open_keyboard = || {
+            Keyboard::open(
+                cfg.generation,
+                cfg.devices[0].keypad(),
+                cfg.switch_id.clone(),
+                cfg.switches,
+            )
+        };
+        let mut keyboard = if permanent {
+            Some(open_keyboard()?)
+        } else {
+            None
+        };
         let game = cfg
             .devices
             .iter()
@@ -454,9 +465,18 @@ impl Feed {
         let mut next_driver = 0;
         while !self.stop.load(Acquire) {
             let start = qpc_now();
+            if !permanent {
+                if keys::requested(cfg.generation) {
+                    if keyboard.is_none() {
+                        keyboard = open_keyboard();
+                    }
+                } else {
+                    keyboard = None;
+                }
+            }
             let key = keyboard
                 .as_mut()
-                .map(|k| k.sample(self.suppressed.load(Acquire)))
+                .map(|k| k.sample(self.suppressed.load(Acquire) || keys::editing(cfg.editor)))
                 .unwrap_or_default();
             let change = game.as_ref().map_or(0, GameInput::revision);
             if change != revision {
@@ -599,6 +619,8 @@ mod tests {
     #[test]
     fn switch_tap_and_guide_do_not_cross_owners() {
         let cfg = Configuration {
+            editor: 0,
+            generation: 1,
             app: PathBuf::new(),
             devices: [Binding::default(); 2],
             owners: CoPilot::default(),

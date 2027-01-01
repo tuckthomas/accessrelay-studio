@@ -1,7 +1,7 @@
 //! The VM never owns device handles or an output route. A worker may only propose
 //! a bounded overlay for the sample it received. Lua values never cross a thread.
 use super::{
-    Code, Inputs, Outcome, Pad, Sample, control, control_name, identifier,
+    Code, Inputs, Outcome, Pad, Sample, Sounds, control, control_name, identifier,
     recording::{Overlay, Recording, axis},
 };
 use mlua::{
@@ -85,7 +85,7 @@ struct Vm {
     wake: i64,
     output: Overlay,
     review: bool,
-    sound: Option<[u8; 16]>,
+    sounds: Sounds,
     expected: Option<(String, String)>,
     plugin: bool,
     matched: bool,
@@ -252,7 +252,8 @@ fn install(lua: &Lua) -> Result<Table> {
     action.set(
         "sound",
         lua.create_function(|l, k: Value| {
-            vm(l).sound = Some(sound(&text(&k)?).ok_or_else(|| fail("Expected a sound ID"))?);
+            let id = sound(&text(&k)?).ok_or_else(|| fail("Expected a sound ID"))?;
+            vm(l).sounds.push(id);
             Ok(())
         })?,
     )?;
@@ -403,7 +404,7 @@ impl Program {
             wake: 0,
             output: Overlay::default(),
             review: false,
-            sound: None,
+            sounds: Sounds::default(),
             expected,
             plugin: false,
             matched: false,
@@ -452,7 +453,8 @@ impl Program {
         s.started = ms;
         s.wake = ms;
         s.review = false;
-        s.sound = None;
+        s.sounds.count = 0;
+        s.sounds.dropped = 0;
         self.running = true;
         Ok(())
     }
@@ -497,9 +499,7 @@ impl Program {
                 .saturating_add(gc.elapsed().as_micros().min(u32::MAX as u128) as u32);
             let mut s = vm(&self.lua);
             out.review |= std::mem::take(&mut s.review);
-            if let Some(id) = s.sound.take() {
-                out.sound = id;
-            }
+            s.sounds.drain_to(&mut out.sounds);
             result?;
             if self.thread.status() == ThreadStatus::Finished {
                 s.clear();
