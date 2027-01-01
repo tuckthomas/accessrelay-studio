@@ -285,6 +285,27 @@ fn read_hud(
         Ok(())
     })
 }
+
+fn clear_signals(slot: &Mutex<SignalFrame>) {
+    // A capture gap can preserve the control epoch. Wait out any reader or
+    // writer on this worker so an unexpired pre-gap value cannot survive.
+    *slot.lock().unwrap_or_else(|e| e.into_inner()) = SignalFrame::default();
+}
+
+fn publish_signals(
+    slot: &Mutex<SignalFrame>,
+    snapshot: SignalFrame,
+    current: impl FnOnce() -> bool,
+) -> Result<()> {
+    let mut target = slot.lock().map_err(|_| FAULT)?;
+    // Analysis advances the revision before clearing the slot. A worker
+    // waiting behind that clear must validate its job after acquiring it.
+    if current() {
+        *target = snapshot;
+    }
+    Ok(())
+}
+
 pub(super) struct Lane {
     port: Arc<Port>,
     policy: Worker,
@@ -306,9 +327,11 @@ impl Drop for Lane {
             drop(actions);
             drop(worker);
         }
-        if let Ok(mut s) = self.port.signals.lock() {
-            *s = Default::default();
+        // Join the writer before the final clear, while no signal lock is held.
+        if let Some(thread) = self.policy.thread.take() {
+            let _ = thread.join();
         }
+        clear_signals(&self.port.signals);
     }
 }
 impl Lane {
@@ -321,9 +344,7 @@ impl Lane {
         if let Some(h) = &self.hud {
             h.queue.take();
         }
-        if let Ok(mut s) = self.port.signals.try_lock() {
-            *s = Default::default();
-        }
+        clear_signals(&self.port.signals);
     }
     pub(super) fn lost(&self) -> u64 {
         self.policy.queue.lost.load(Relaxed)
@@ -454,10 +475,9 @@ impl Lane {
                         snapshot.set(p.slot.ok_or(INVALID)?, r.signal_at, until, r.signal);
                     }
                 }
-                let mut target = c.port.signals.lock().map_err(|_| FAULT)?;
-                if job.current(c, d) {
-                    *target = snapshot;
-                }
+                publish_signals(&c.port.signals, snapshot, || {
+                    job.current(c, d) && job.owner.id == c.port.policy_owner.load(Acquire)
+                })?;
             }
             Ok(())
         })?;
@@ -560,6 +580,31 @@ mod cases {
         tag.meta.epoch = 3;
         tag.meta.capture = at;
         tag
+    }
+
+    #[test]
+    fn capture_gap_fences_delayed_signals_without_changing_control_epoch() {
+        let slot = Mutex::new(SignalFrame::default());
+        let revision = std::sync::atomic::AtomicU64::new(4);
+        let before_gap = revision.load(Acquire);
+        let frame = |value| {
+            let mut frame = SignalFrame::new(8);
+            frame.set(0, 100, 420, value);
+            frame
+        };
+        let read = || slot.lock().unwrap().sample(8, 150, 150).values[0];
+        publish_signals(&slot, frame(-1.), || true).unwrap();
+        assert_eq!(read(), -1.);
+        revision.fetch_add(1, AcqRel);
+        clear_signals(&slot);
+        assert_eq!(read(), 0.);
+        publish_signals(&slot, frame(1.), || true).unwrap();
+        publish_signals(&slot, frame(-1.), || {
+            assert!(slot.try_lock().is_err());
+            revision.load(Acquire) == before_gap
+        })
+        .unwrap();
+        assert_eq!(read(), 1.);
     }
 
     #[test]
