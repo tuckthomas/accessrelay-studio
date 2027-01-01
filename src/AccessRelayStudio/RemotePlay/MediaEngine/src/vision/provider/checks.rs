@@ -1,6 +1,9 @@
 //! Use the actual Studio reader with callbacks from the current test binary.
-//! No external provider, model, window or controller is opened.
+//! Only the opt-in paired replay opens a verified external provider.
 use super::*;
+
+#[path = "paired/mod.rs"]
+mod paired;
 
 #[derive(Clone, Copy)]
 enum Change {
