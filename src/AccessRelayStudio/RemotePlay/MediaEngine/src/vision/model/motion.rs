@@ -258,14 +258,7 @@ fn read_hud(
             if cancel() {
                 return Ok(());
             }
-            let w = (image.w as f64 * crop.width).round_ties_even().max(1.) as usize;
-            let h = (image.h as f64 * crop.height).round_ties_even().max(1.) as usize;
-            let dims = if w.max(h) > 2048 {
-                image.fit(crop, 2048, 2048)
-            } else {
-                [w, h]
-            };
-            scratch.copy(image, crop, dims).map_err(|_| FAULT)?;
+            crate::vision::model::ocr::crop(image, crop, &mut scratch).map_err(|_| FAULT)?;
             lines.clear();
             if !ocr
                 .read(scratch.image(), &mut lines, cancel)

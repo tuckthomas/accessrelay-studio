@@ -19,7 +19,7 @@ impl<'a> From<&'a Frame> for Image<'a> {
     }
 }
 impl Image<'_> {
-    fn valid(self) -> bool {
+    pub(super) fn valid(self) -> bool {
         (1..=16384).contains(&self.w)
             && (1..=16384).contains(&self.h)
             && self.pixels.len() == self.w * self.h * 4

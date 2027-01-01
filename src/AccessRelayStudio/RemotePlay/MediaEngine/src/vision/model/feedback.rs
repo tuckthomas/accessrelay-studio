@@ -422,7 +422,8 @@ impl Reader {
             && let Ok(mut h) = self.probe.heading.lock()
             && (!h.active() || out.flags & RESULT != 0)
         {
-            h.set(image, region, out.heading);
+            // The provider's heading is relative to the OCR crop.
+            h.set(self.pixels.image(), region, out.heading);
         }
         if stroke > 0
             && out.flags & RESULT != 0
@@ -470,14 +471,7 @@ impl Reader {
         Ok(())
     }
     fn crop(&mut self, image: Image<'_>, r: Region) -> Result<()> {
-        let w = ((image.w as f64 * r.width).round_ties_even() as usize).max(1);
-        let h = ((image.h as f64 * r.height).round_ties_even() as usize).max(1);
-        let dims = if w.max(h) > 2048 {
-            image.fit(r, 2048, 2048)
-        } else {
-            [w, h]
-        };
-        self.pixels.copy(image, r, dims).map_err(|_| FAULT)
+        crate::vision::model::ocr::crop(image, r, &mut self.pixels).map_err(|_| FAULT)
     }
     fn environment(&mut self, job: &Job, c: &Capture, d: &Display) -> Result<()> {
         let at = job.tag.meta.capture;
