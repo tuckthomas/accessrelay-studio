@@ -11,6 +11,8 @@ use windows::Win32::{
     Graphics::Direct3D::{D3D_DRIVER_TYPE_UNKNOWN, D3D_DRIVER_TYPE_WARP},
 };
 
+mod measure;
+
 const MEAN: [f32; 3] = [0.13, -0.21, 0.37];
 const DEV: [f32; 3] = [0.31, 0.53, 1.71];
 const CROP: Region = Region {
@@ -59,9 +61,7 @@ impl Source {
         })
     }
 
-    // A new input texture is released after each publication. Inference reads
-    // the retained Surface::copy, never a test-only texture alias.
-    fn publish(&mut self, [w, h]: [u32; 2], pixels: &[u8]) -> Result<&Surface> {
+    fn texture(&self, [w, h]: [u32; 2], pixels: &[u8]) -> Result<ID3D11Texture2D> {
         assert_eq!(pixels.len(), (w * h * 4) as usize);
         let desc = D3D11_TEXTURE2D_DESC {
             Width: w,
@@ -88,8 +88,26 @@ impl Source {
                 .CreateTexture2D(&desc, Some(&initial), Some(&mut input))
         }
         .map_err(error)?;
-        let input = input.ok_or_else(|| state("Missing test texture"))?;
-        Surface::copy(&mut self.slot, &self.device, &self.context, &input, w, h, None)?;
+        input.ok_or_else(|| state("Missing test texture"))
+    }
+
+    // Inference reads the retained Surface::copy, never a test-only texture
+    // alias. Timing cases can submit an already GPU-resident input like WGC.
+    fn publish(&mut self, shape: [u32; 2], pixels: &[u8]) -> Result<&Surface> {
+        let input = self.texture(shape, pixels)?;
+        self.capture(shape, &input)
+    }
+
+    fn capture(&mut self, [w, h]: [u32; 2], input: &ID3D11Texture2D) -> Result<&Surface> {
+        Surface::copy(
+            &mut self.slot,
+            &self.device,
+            &self.context,
+            input,
+            w,
+            h,
+            None,
+        )?;
         self.slot
             .as_ref()
             .ok_or_else(|| state("Missing captured test surface"))
@@ -306,6 +324,37 @@ fn warp_crop_or_size_change_discards_previous_even_for_constant_pixels() -> Resu
     let resized = source.publish([2, 2], &[127; 2 * 2 * 4])?;
     assert!(gpu.prepare(resized, CROP, 0, false, false)?.0);
     assert!(!gpu.prepare(resized, CROP, 1, false, false)?.0);
+    Ok(())
+}
+
+#[test]
+fn warp_invalid_sampling_plan_does_not_publish_or_advance_history() -> Result<()> {
+    let mut source = Source::new(false)?;
+    let surface = source.publish([4, 3], &gradient([4, 3]))?;
+    let mut gpu = software([32, 32]);
+    assert!(gpu.prepare(surface, CROP, 0, false, false)?.0);
+    for crop in [
+        Region {
+            left: f64::NAN,
+            ..CROP
+        },
+        Region { top: -0.1, ..CROP },
+        Region { height: 0., ..CROP },
+        Region { width: 1., ..CROP },
+    ] {
+        assert_eq!(
+            gpu.prepare(surface, crop, 1, false, false),
+            Err(invalid("GPU sampling plan"))
+        );
+    }
+    assert_eq!(gpu.memory.0.lock().unwrap().positions, [(0, false)]);
+    assert!(!gpu.prepare(surface, CROP, 1, false, false)?.0);
+    for shape in [[31, 32], [32, 513]] {
+        assert_eq!(
+            software(shape).prepare(surface, CROP, 0, false, false),
+            Err(invalid("GPU sampling plan"))
+        );
+    }
     Ok(())
 }
 
