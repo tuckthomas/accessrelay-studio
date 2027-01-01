@@ -17,14 +17,19 @@ internal static partial class RustMediaEngineNative
         public float Hue, Tolerance, Peak, Chroma, NeutralFloor, NeutralLimit, RedFloor, RedBlue,
             GreenBlue, RedGreenMin, RedGreenMax;
         public uint Reserved;
+        public double StatsLeft, StatsTop, StatsWidth, StatsHeight;
+        public ulong Lease;
 
         public static CaptureOptions Create(nint window, uint pid, VisionSettings settings, VisionColorRules? rules)
         {
             var c = rules.GetValueOrDefault();
+            var region = settings.StreamTelemetry.Region;
             return new()
             {
                 Window = window, ProcessId = pid, MaximumAge = settings.MaximumFrameAgeMs,
-                Flags = (rules.HasValue ? 1u : 0u) | (settings.PreprocessingBackend == VisionPreprocessingBackend.D3D11Cuda ? 2u : 0u),
+                Flags = (rules.HasValue ? 1u : 0u) | (settings.PreprocessingBackend == VisionPreprocessingBackend.D3D11Cuda ? 2u : 0u) |
+                    (window != 0 && settings.StreamTelemetry.Enabled ? 16u : 0u),
+                StatsLeft = region.Left, StatsTop = region.Top, StatsWidth = region.Width, StatsHeight = region.Height,
                 Hue = (float)c.HueDegrees, Tolerance = (float)c.ToleranceDegrees, Peak = c.MinimumPeak,
                 Chroma = c.MinimumChroma, NeutralFloor = c.NeutralFloor, NeutralLimit = c.NeutralChromaLimit,
                 RedFloor = c.RedFloor, RedBlue = c.RedMinusBlue, GreenBlue = c.GreenMinusBlue,
@@ -46,6 +51,7 @@ internal static partial class RustMediaEngineNative
         public uint WorkerFailures, Modes;
         public int Failed;
         public uint Ready;
+        public ulong Received, CaptureDrops, Superseded;
     }
 
     [LibraryImport(Library)]
@@ -94,12 +100,13 @@ internal sealed partial class RustEngineSession
         var plan = setup ?? new();
         var native = profile as INativeLiveProfile;
         bool tracking = plan.TrackPlayer || plan.Mode is EngineVisionMode.Acquisition or EngineVisionMode.Calibration;
-        if ((profile is not null || tracking) && native is null)
+        if (tracking && native is null)
             throw new InvalidOperationException("Install the matching native vision provider for Experimental.");
         await _visionTransaction.WaitAsync(cancellation).ConfigureAwait(false);
         try
         {
             if (_visionActive) throw new InvalidOperationException("Stop the current capture before changing its source.");
+            ulong lease = PrepareCapture(plan, profile);
             ulong id = Id;
             await Task.Run(() =>
             {
@@ -110,6 +117,7 @@ internal sealed partial class RustEngineSession
                 using var descriptor = live && !tracking ? profile?.CreateLivePredictor(settings) : null;
                 if (descriptor is not null)
                 {
+                    if (native is null) throw new InvalidOperationException("Install the native predictor for Experimental.");
                     var actual = ReplayConfig.From(_settings.Generation, Stopwatch.Frequency, settings, ResolveAction(_settings.Profile, descriptor.Action));
                     var selected = ReplayConfig.From(_settings.Generation, Stopwatch.Frequency, settings, _settings.Action);
                     if (!actual.Equals(selected) || descriptor.Action.ConfigurationKey != _settings.Action.ConfigurationKey ||
@@ -117,8 +125,9 @@ internal sealed partial class RustEngineSession
                         throw new InvalidDataException("The active controller configuration and predictor differ.");
                 }
                 var options = CaptureOptions.Create(window, pid, settings, (descriptor as IVisionClassifiedPredictor)?.ColorRules);
-                if (plan.Overlay) options.Flags |= 4;
-                if (!live || tracking) options.Flags |= 8;
+                options.Lease = lease;
+                // Demand for overlays expires when the desktop stops polling.
+                if (!live) options.Flags |= 8;
                 try
                 {
                     cancellation.ThrowIfCancellationRequested();
@@ -141,10 +150,12 @@ internal sealed partial class RustEngineSession
                     if (plan.Movement is not null && (tracking || plan.MovementId is null))
                         throw new InvalidOperationException("Movement requires a live or capture-only source and a configured model.");
                     StageAnalysis(id, cancellation, plan, profile, descriptor, tracking);
+                    StageGuides(id, plan);
                     cancellation.ThrowIfCancellationRequested();
                     ThrowIfFailed(ar_engine_start_vision_v1(id, _generation, in options,
                         (nuint)Marshal.SizeOf<CaptureOptions>(), (nuint)Marshal.SizeOf<VisionSnapshot>()), nameof(ar_engine_start_vision_v1));
                     cancellation.ThrowIfCancellationRequested();
+                    ActivateFeedback(id, lease);
                     var persistence = plan.Movement?.Pilot as INativePolicySession;
                     if (plan.Feedback || persistence is not null)
                         StartHistory(id, profile?.Id ?? Guid.Empty, plan.OnHistory, persistence);
@@ -152,6 +163,7 @@ internal sealed partial class RustEngineSession
                 }
                 catch
                 {
+                    DetachFeedback();
                     _ = ar_engine_stop_vision_v1(id);
                     throw;
                 }

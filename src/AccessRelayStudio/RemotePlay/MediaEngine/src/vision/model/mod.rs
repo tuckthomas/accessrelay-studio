@@ -5,7 +5,7 @@ pub(crate) mod gpu;
 pub(crate) mod image;
 mod objects;
 pub(crate) mod ocr;
-mod ort;
+pub(crate) mod ort;
 mod pose;
 mod temporal;
 pub(crate) mod workers;

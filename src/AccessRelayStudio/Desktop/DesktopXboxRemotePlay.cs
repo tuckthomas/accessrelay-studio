@@ -172,7 +172,7 @@ internal sealed partial class DesktopVisionService
             updated.Validate();
             _settingsStore.Save(_settingsProfile, updated);
             _settings = updated;
-            _feedbackOcr?.FeedbackTuningChanged(_settings);
+            NotifyFeedbackChanged();
             _session?.SetPoseEnabled(true);
             _version++;
             _notice = "Pose detection enabled.";
@@ -279,6 +279,7 @@ internal sealed partial class DesktopVisionService
     {
         if (_disposed || _session is null) return;
         _session.GuideProvider = PlayerAddons(_runtime()?.Autopilot.Active?.Owner.Id, null).Autopilot as IVisionGuideProvider;
+        _nativeVision?.SetGuides(_session.GuideProvider);
     }
 
     private VisionPlayerMenu? GetPlayerMenu()
@@ -290,8 +291,12 @@ internal sealed partial class DesktopVisionService
         var addons = PlayerAddons(active, enabled);
         var menu = addons.Primary?.DescribePlayerMenu(_settings, runtime?.VisionStatus.Armed == true);
         if (menu is not null)
-            menu = PlayerRecordingControls.Add(PlayerReviewControl.Add(menu, CanReviewLastShot), CanRecordGame && !_gameRecordingStarting && _gameRecorder?.Status is not { IsRecording: false, IsFinished: false },
-                _gameRecorder?.Status.IsRecording == true, _session?.DiagnosticSnapshot?.IsRecording == true);
+        {
+            var recording = CurrentGameRecording;
+            menu = PlayerRecordingControls.Add(PlayerReviewControl.Add(menu, CanReviewLastShot),
+                (CanRecordGame || recording?.IsRecording == true) && !_gameRecordingStarting && recording is not { IsRecording: false, IsFinished: false },
+                recording?.IsRecording == true, _session?.DiagnosticSnapshot?.IsRecording == true);
+        }
 
         return addons.AddCompanions(menu, _settings, active, enabled);
     }
@@ -479,6 +484,10 @@ internal sealed partial class DesktopVisionService
     private bool ControllerReady => _runtime()?.HasOutput == true && (!_direct || _xbox?.ControllerAttached == true);
 
     // A new session selects its source after the channel is ready.
+    private RustMediaPeer? NativeXboxPeer() =>
+        _direct && _selectedSourceId.Length != 0 && _xbox is { Stopping: false, Peer: RustMediaPeer { AvailableToEngine: true } peer } connection
+            && connection != _releasedConnection ? peer : null;
+
     private Output.IControllerOutput? AttachXboxController()
     {
         if (!_direct || _selectedSourceId.Length == 0 || _xbox is not { Stopping: false, Peer: { } peer } connection

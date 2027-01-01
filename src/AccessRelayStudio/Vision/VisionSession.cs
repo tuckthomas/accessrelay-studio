@@ -29,7 +29,7 @@ internal sealed class VisionPreview(byte[] pixels, int width, int height, int st
 internal sealed record CapturedCropFrame(byte[] Pixels, int Width, int Height, int Stride, long CaptureTicks);
 
 /// <summary>Capture and inference live outside controller locks. Only StudioRuntime arbitrates output.</summary>
-internal sealed class VisionSession : IDisposable
+internal sealed partial class VisionSession : IDisposable
 {
     private readonly StudioRuntime _runtime;
     private readonly Func<int, int, DiagnosticVideoPipeline> _createDiagnosticEncoder;
@@ -50,7 +50,7 @@ internal sealed class VisionSession : IDisposable
     // The frame loop reads this once per frame. A new mode applies without restarting capture.
     internal volatile VisionObjectPolicy ObjectPolicy = VisionObjectPolicy.None;
     private volatile VisionObjectHost? _objects;
-    internal VisionObjectTelemetry ObjectTelemetry => _objects?.Telemetry ?? VisionObjectTelemetry.Off;
+    internal VisionObjectTelemetry ObjectTelemetry => _runtime.UsesNativeEngine ? _nativeObjects : _objects?.Telemetry ?? VisionObjectTelemetry.Off;
     internal string? PosePluginId { get; set; }
     internal volatile string? ActivePoseModel;
     internal volatile string? MovementPoseModel;
@@ -138,7 +138,7 @@ internal sealed class VisionSession : IDisposable
         {
             if (Status is not { Running: true, SourceStale: false, CaptureFailed: false } status ||
                 GuideProvider?.GuideControls.Any(c => c.BoolValue) != true) return null;
-            var frame = _runtime.Autopilot.Active is { } active
+            var frame = !_runtime.UsesNativeEngine && _runtime.Autopilot.Active is { } active
                 ? (active.Session as IVisionGuideSession)?.Guides : _manualGuides;
             return frame != null && frame.Width == status.CaptureWidth && frame.Height == status.CaptureHeight &&
                 Stopwatch.GetElapsedTime(frame.CaptureTicks).TotalMilliseconds is >= 0 and <= 300 ? frame : null;
@@ -159,7 +159,7 @@ internal sealed class VisionSession : IDisposable
     }
     private XboxStreamTelemetryReader? _telemetryReader;
     private volatile bool _directTelemetry;
-    internal string StreamTelemetryReaderStatus => _directTelemetry ? "Reading Xbox WebRTC statistics." : _telemetryReader?.Status ?? "Stream statistics reader has not started.";
+    internal string StreamTelemetryReaderStatus => _runtime.UsesNativeEngine ? _runtime.VisionStreamTelemetry.Message : _directTelemetry ? "Reading Xbox WebRTC statistics." : _telemetryReader?.Status ?? "Stream statistics reader has not started.";
     private bool _disposed;
     private readonly record struct FrameMetric(long Sequence, long CaptureTicks, long CompletedTicks,
         double ProcessingMs, bool PredictionSubmitted, bool PredictionAccepted, VisionStatusSnapshot Output,
@@ -176,7 +176,7 @@ internal sealed class VisionSession : IDisposable
         _createDiagnosticEncoder = createDiagnosticEncoder ?? ((width, height) => DiagnosticVideoPipeline.Encoder(width, height));
     }
     internal VisionSessionStatus Status { get { lock (_gate) return _status; } }
-    internal bool IsStopping { get { lock (_gate) return _worker?.IsAlive == true && (_stopping || !_status.Running); } }
+    internal bool IsStopping { get { lock (_gate) return BusyLocked && (_stopping || !_status.Running); } }
     internal VisionPerformanceSnapshot Performance
     {
         get
@@ -212,19 +212,19 @@ internal sealed class VisionSession : IDisposable
         if (snapshot.TotalFrames == 0) throw new InvalidOperationException("Observe a source before saving a performance run.");
         return new() { Label = string.IsNullOrWhiteSpace(label) ? snapshot.ExecutionProvider + " observation" : label.Trim(), Snapshot = snapshot };
     }
-    internal string TrainingStatus { get { lock (_gate) return _recorder?.Message ?? "No training take is recording."; } }
+    internal string TrainingStatus { get { lock (_gate) return _nativeTraining?.Training(_nativeAcquisition).Message ?? _recorder?.Message ?? "No training take is recording."; } }
     internal bool AnalysisEnabled { get; private set; }
-    internal bool IsRecordingTraining { get { lock (_gate) return _recorder?.IsRecording == true; } }
-    internal VisionDiagnosticStatus? DiagnosticSnapshot { get { lock (_gate) return _diagnosticRecorder?.Snapshot; } }
+    internal bool IsRecordingTraining { get { lock (_gate) return _nativeTraining?.Training(_nativeAcquisition).IsRecording ?? _recorder?.IsRecording == true; } }
+    internal VisionDiagnosticStatus? DiagnosticSnapshot { get { lock (_gate) return _nativeDiagnostic?.Diagnostic() ?? _diagnosticRecorder?.Snapshot; } }
     // A configured action may use the host's selected button or the physical stick instead
     // of an assigned trigger. Unconfigured preview and model diagnostics keep stills.
-    internal bool UsesShotClips { get { lock (_gate) return _livePredictor?.Action is
+    internal bool UsesShotClips { get { lock (_gate) return (_nativeAction ?? _livePredictor?.Action) is
         { HasAssignedTrigger: true } or { ConfigurationKey.Length: > 0 }; } }
     internal VisionTrainingStatus TrainingSnapshot
     {
         get
         {
-            lock (_gate) return _recorder?.Snapshot ?? new(false, false, false, false, "", 0, 0,
+            lock (_gate) return _nativeTraining?.Training(_nativeAcquisition) ?? _recorder?.Snapshot ?? new(false, false, false, false, "", 0, 0,
                 "Viewing only. Observation frames are not saved as training data.");
         }
     }
@@ -282,7 +282,7 @@ internal sealed class VisionSession : IDisposable
         TaskCompletionSource<CapturedCropFrame?> tcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
         lock (_gate)
         {
-            if (_disposed || _stopping || _worker?.IsAlive != true) return null;
+            if (_disposed || _stopping || !BusyLocked) return null;
             _cropRequests.RemoveAll(r => r.Completion.Task.IsCompleted);
             if (_cropRequests.Count >= 8) return null;
             _cropRequests.Add((crop, tcs));
@@ -299,7 +299,7 @@ internal sealed class VisionSession : IDisposable
         TaskCompletionSource<Dictionary<string, CapturedCropFrame>?> tcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
         lock (_gate)
         {
-            if (_disposed || _stopping || _worker?.IsAlive != true) return null;
+            if (_disposed || _stopping || !BusyLocked) return null;
             _multiCropRequests.RemoveAll(r => r.Completion.Task.IsCompleted);
             if (_multiCropRequests.Count >= 2) return null;
             _multiCropRequests.Add((crops, tcs));
@@ -331,7 +331,7 @@ internal sealed class VisionSession : IDisposable
         lock (_gate)
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
-            if (_worker?.IsAlive == true) throw new InvalidOperationException("Stop the current observation session first.");
+            if (BusyLocked || _runtime.UsesNativeEngine) throw new InvalidOperationException("Use the selected engine and stop any previous observation session first.");
             if (_diagnosticRecorder?.Snapshot is { IsFinalized: false })
                 throw new InvalidOperationException("Wait for the diagnostic recording to finish saving.");
             _stopping = false;
@@ -963,6 +963,7 @@ internal sealed class VisionSession : IDisposable
 
     private object DiagnosticsReport(long fromTimestamp, long throughTimestamp, string reason)
     {
+        if (_runtime.UsesNativeEngine) return NativeReport(reason, fromTimestamp, throughTimestamp);
         FrameMetric[] metrics;
         VisionSessionStatus status;
         string? modelHash;
@@ -1053,7 +1054,11 @@ internal sealed class VisionSession : IDisposable
         }
     }
 
-    internal void StopTraining() { lock (_gate) _recorder?.Stop(complete: true); }
+    internal void StopTraining()
+    {
+        if (_runtime.UsesNativeEngine) { _ = RequestNativeFinishAsync(true); return; }
+        lock (_gate) _recorder?.Stop(complete: true);
+    }
 
     /// <summary>Starts recording as soon as frames arrive and any previous recording has been saved.</summary>
     internal async Task StartDiagnosticRecordingAsync(string parent, object context, CancellationToken cancellation)
@@ -1061,7 +1066,9 @@ internal sealed class VisionSession : IDisposable
         await WaitForCaptureReadyAsync(cancellation).ConfigureAwait(false);
         if (DiagnosticSnapshot is { IsRecording: false, IsFinalized: false })
             await FinishDiagnosticRecordingAsync(cancellation).ConfigureAwait(false);
-        await Task.Run(() => StartDiagnosticRecording(parent, context), cancellation).ConfigureAwait(false);
+        if (_runtime.UsesNativeEngine)
+            await StartNativeRecordingAsync(parent, null, "", context, null, cancellation).ConfigureAwait(false);
+        else await Task.Run(() => StartDiagnosticRecording(parent, context), cancellation).ConfigureAwait(false);
     }
 
     internal void StartDiagnosticRecording(string parent, object context)
@@ -1112,10 +1119,15 @@ internal sealed class VisionSession : IDisposable
             if (_diagnosticRecorder is ShotClipRecording { AcceptingFrames: true } clips)
                 clips.Feedback(receipt, captured, entry);
     }
-    internal void StopDiagnosticRecording() { lock (_gate) _diagnosticRecorder?.Stop(); }
+    internal void StopDiagnosticRecording()
+    {
+        if (_runtime.UsesNativeEngine) { _ = RequestNativeFinishAsync(false); return; }
+        lock (_gate) _diagnosticRecorder?.Stop();
+    }
 
     internal Task FinishDiagnosticRecordingAsync(CancellationToken cancellation)
     {
+        if (_runtime.UsesNativeEngine) return FinishNativeRecordingAsync(false, cancellation);
         DiagnosticRecording? recorder;
         lock (_gate) { recorder = _diagnosticRecorder; recorder?.Stop(); }
         // Waiting for the capture worker alone does not drain the image writer.
@@ -1155,6 +1167,7 @@ internal sealed class VisionSession : IDisposable
         Stop();
         // The worker owns model/capture disposal and must finish before the controller runtime is disposed.
         if (worker is not null && worker != Thread.CurrentThread) worker.Join();
+        _nativeLoop?.GetAwaiter().GetResult();
         _recorder?.Dispose();
         _diagnosticRecorder?.Dispose();
         lock (_gate) { _stop?.Dispose(); _stop = null; }

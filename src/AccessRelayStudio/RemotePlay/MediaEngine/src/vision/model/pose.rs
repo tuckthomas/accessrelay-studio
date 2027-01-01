@@ -95,6 +95,9 @@ impl Pose {
         }
         Ok(())
     }
+    pub(super) fn acquired(&self) -> &[Person] {
+        &self.scratch
+    }
     pub(super) fn acquire(&mut self, src: Image<'_>, crop: Option<Region>) -> Result<&[Person]> {
         Self::detect(
             &mut self.runner,

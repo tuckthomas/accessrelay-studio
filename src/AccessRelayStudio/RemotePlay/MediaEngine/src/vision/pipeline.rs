@@ -34,6 +34,8 @@ pub struct Source {
     pub max_age_ms: f64,
     pub colors: Colors,
     pub reserved: u32,
+    pub statistics: Region,
+    pub lease: u64,
 }
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
@@ -71,6 +73,9 @@ pub struct Status {
     pub modes: u32,
     pub failed: i32,
     pub ready: u32,
+    pub received: u64,
+    pub capture_drops: u64,
+    pub superseded: u64,
 }
 #[derive(Default)]
 pub(crate) struct Manager {
@@ -80,12 +85,39 @@ pub(crate) struct Manager {
 #[derive(Default)]
 struct Providers {
     models: Models,
+    guides: Option<super::guides::Binding>,
     predictor: Option<Provider>,
     tracker: Option<Provider>,
     scene: Option<Provider>,
     policy: Option<Provider>,
 }
 impl Manager {
+    pub(super) fn install_guides(
+        &mut self,
+        binding: Option<super::guides::Binding>,
+    ) -> Option<super::guides::Binding> {
+        if let Some(session) = self.active.as_ref() {
+            session.state.display.guides.install(binding)
+        } else {
+            std::mem::replace(&mut self.staged.guides, binding)
+        }
+    }
+    pub(super) fn metrics(&self) -> Option<Arc<super::metrics::Metrics>> {
+        self.active.as_ref().map(|s| s.state.metrics.clone())
+    }
+    pub(crate) fn preview(
+        &self,
+    ) -> Option<(Arc<super::preview::Mailbox>, Arc<Capture>, Arc<Display>)> {
+        let s = &self.active.as_ref()?.state;
+        s.capture
+            .running()
+            .then(|| (s.preview.clone(), s.capture.clone(), s.display.clone()))
+    }
+    pub(crate) fn caption_busy(&self) -> bool {
+        self.active
+            .as_ref()
+            .is_some_and(|s| s.state.display.caption_busy())
+    }
     pub(crate) fn grading(&self) -> bool {
         self.active
             .as_ref()
@@ -99,6 +131,10 @@ impl Manager {
 struct State {
     source: (isize, u32),
     grading: bool,
+    lease: u64,
+    preview: Arc<super::preview::Mailbox>,
+    metrics: Arc<super::metrics::Metrics>,
+    overlay: Option<super::overlay::Observer>,
     display: Arc<Display>,
     stops: Vec<Arc<Stop>>,
     capture: Arc<Capture>,
@@ -130,11 +166,17 @@ impl Session {
         port: Arc<Port>,
         target: Target,
         opts: Source,
-        providers: Providers,
+        mut providers: Providers,
     ) -> Result<Self, Error> {
         let colors = (opts.flags & 1 != 0).then_some(opts.colors);
-        if opts.reserved != 0
-            || opts.flags & !15 != 0
+        if opts.lease == 0
+            || opts.reserved != 0
+            || opts.flags & !31 != 0
+            || opts.flags & 16 != 0
+                && (opts.hwnd == 0
+                    || !opts.statistics.valid()
+                    || opts.statistics.left >= 1.
+                    || opts.statistics.top >= 1.)
             || colors.is_some_and(|c| !c.valid())
             || !(1.0..=1000.).contains(&opts.max_age_ms)
         {
@@ -152,6 +194,16 @@ impl Session {
         let shared = Arc::new(State {
             source: (opts.hwnd, opts.pid),
             grading: providers.policy.is_some(),
+            lease: opts.lease,
+            preview: Default::default(),
+            metrics: Default::default(),
+            overlay: (opts.hwnd != 0).then(|| {
+                super::overlay::Observer::new(
+                    capture.clone(),
+                    opts.statistics,
+                    opts.flags & 16 != 0,
+                )
+            }),
             display: Display::new(&providers.models),
             stops: providers.models.stops(),
             capture,
@@ -159,6 +211,9 @@ impl Session {
             failed: AtomicBool::new(false),
             missed: AtomicU64::new(0),
         });
+        if providers.guides.is_some() {
+            drop(shared.display.guides.install(providers.guides.take()));
+        }
         let mut session = Self {
             state: shared.clone(),
             capture: None,
@@ -357,9 +412,10 @@ fn publish(shared: &State, status: &mut Status) {
     status.object_us = d.object_us.load(Relaxed);
     status.history_gaps = d.gaps.load(Relaxed);
     status.worker_failures = d.failed.load(Acquire);
-    status.dropped = capture.dropped.load(Relaxed)
-        + capture.frames.lost.load(Relaxed)
-        + shared.missed.load(Relaxed);
+    status.received = capture.seen.load(Relaxed);
+    status.capture_drops = capture.dropped.load(Relaxed);
+    status.superseded = capture.frames.lost.load(Relaxed);
+    status.dropped = status.capture_drops + status.superseded + shared.missed.load(Relaxed);
     status.readback_us = capture.readback_us.load(Relaxed);
     if let Ok(mut lock) = shared.latest.try_lock() {
         *lock = *status;
@@ -494,20 +550,40 @@ fn process(shared: &State, opts: Source, mut providers: Providers) -> Result<(),
             hz,
         );
         let start = qpc_now();
+        let mut sample = super::metrics::Sample {
+            epoch: m.epoch,
+            sequence: m.sequence,
+            capture: m.capture,
+            started: start,
+            compositor: m.compositor.unwrap_or(0),
+            prepared: -1,
+            inference: -1,
+            readback: frame.readback_us,
+            ..Default::default()
+        };
         let tracked = if let Some(p) = &mut providers.tracker {
             Some(analysis.track(p, &frame, req, cap)?)
         } else {
             None
         };
         let reply = if let Some(p) = &mut providers.predictor {
-            observe(p, &frame, req, &input, &mut analysis)?
+            let result = observe(p, &frame, req, &input, &mut analysis)?;
+            sample.inference = qpc_now() - start;
+            result
         } else if let Some(model) = &mut providers.models.temporal {
             if let Some(t) = tracked.filter(|t| t.flags & ACQUIRED == 0) {
                 model.reset();
                 t
             } else {
                 model
-                    .observe(&frame, &req, tracked.map(|t| t.region), hz, cap)
+                    .observe(
+                        &frame,
+                        &req,
+                        tracked.map(|t| t.region),
+                        hz,
+                        cap,
+                        &mut sample,
+                    )
                     .map_err(|_| FAULT)?
             }
         } else {
@@ -533,6 +609,11 @@ fn process(shared: &State, opts: Source, mut providers: Providers) -> Result<(),
         status.width = m.width as u32;
         status.height = m.height as u32;
         status.backend = m.backend;
+        sample.completed = completed;
+        sample.token = reply.token;
+        sample.flags = reply.flags;
+        sample.confidence = reply.estimate.confidence;
+        sample.disposition = u32::from(port.recordings.training());
         status.token = reply.token;
         status.flags = reply.flags;
         status.region = reply.region;
@@ -543,6 +624,7 @@ fn process(shared: &State, opts: Source, mut providers: Providers) -> Result<(),
         if input.epoch != port.epoch.load(Acquire) || !fresh(cap, m, completed, age, hz, false) {
             status.expired += 1;
             status.ready = 0;
+            shared.metrics.offer(sample);
             port.recordings.frame(
                 cap,
                 &shared.display,
@@ -562,7 +644,7 @@ fn process(shared: &State, opts: Source, mut providers: Providers) -> Result<(),
         }
         let ready = !port.recordings.training()
             && reply.flags & CAN_ARM != 0
-            && providers.tracker.is_none()
+            && tracked.is_none_or(|t| t.flags & ACQUIRED != 0)
             && opts.flags & 8 == 0
             && (opts.flags & 2 == 0 || cap.gpu)
             && completed < m.capture + cursor.limit;
@@ -596,6 +678,8 @@ fn process(shared: &State, opts: Source, mut providers: Providers) -> Result<(),
             queued = port.send(input.epoch, completed, Command::Prediction(p));
         }
         port.wake.signal();
+        sample.disposition |= 2 | (u32::from(submitted) << 2) | (u32::from(queued) << 3);
+        shared.metrics.offer(sample);
         port.recordings.frame(
             cap,
             &shared.display,
@@ -611,10 +695,77 @@ fn process(shared: &State, opts: Source, mut providers: Providers) -> Result<(),
             queued,
         );
         analysis.schedule(&frame, &input, &reply);
+        if input.context.token == 0
+            && !shared.display.caption_busy()
+            && let Some(overlay) = &shared.overlay
+        {
+            overlay.offer(&frame);
+        }
+        if shared.preview.requested() {
+            shared.preview.offer(
+                &frame,
+                input.epoch,
+                &reply,
+                tracked.as_ref(),
+                &analysis,
+                providers.predictor.is_some() || providers.models.temporal.is_some(),
+            );
+        }
         shared.missed.store(analysis.drops(), Relaxed);
         publish(shared, &mut status);
     }
     Ok(())
+}
+/// Latest preference update, scoped to the exact capture. The grading worker
+/// applies it between operations. The old timing policy is fenced immediately.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ar_engine_preferences_v1(
+    id: u64,
+    generation: u64,
+    lease: u64,
+    data: *const u8,
+    length: usize,
+    at: *mut i64,
+) -> i32 {
+    ffi_guard(|| {
+        if data.is_null()
+            || !(1..=MAX_PREFERENCES).contains(&length)
+            || at.is_null()
+            || !at.is_aligned()
+        {
+            return Err(invalid("feedback preferences"));
+        }
+        let bytes = unsafe { std::slice::from_raw_parts(data, length) }.to_vec();
+        let e = engine(id)?;
+        let manager = e
+            .vision
+            .lock()
+            .map_err(|_| state("Vision owner unavailable"))?;
+        let session = manager
+            .active
+            .as_ref()
+            .ok_or_else(|| state("No active capture"))?;
+        let s = &session.state;
+        if e.port().generation != generation
+            || !s.grading
+            || s.lease != lease
+            || !s.capture.running()
+        {
+            return Err(state("Feedback owner changed"));
+        }
+        let mut pending = s
+            .display
+            .preferences
+            .lock()
+            .map_err(|_| state("Feedback reader unavailable"))?;
+        let changed = qpc_now();
+        e.port().preference_at.store(changed, Release);
+        *pending = Some((changed, bytes));
+        unsafe {
+            at.write(changed);
+        }
+        Ok(())
+    })
 }
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn ar_engine_stage_policy_v1(

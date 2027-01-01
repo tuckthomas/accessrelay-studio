@@ -38,7 +38,7 @@ internal static partial class RustMediaEngineNative
 
 internal sealed partial class RustEngineSession
 {
-    internal string RunId { get; } = Guid.NewGuid().ToString("N");
+    internal string RunId { get; private set; } = Guid.NewGuid().ToString("N");
     private CancellationTokenSource? _historyStop;
     private Task? _historyWorker;
     private long _lostHistory;
@@ -117,6 +117,7 @@ internal sealed partial class RustEngineSession
 
     private async Task EndCaptureAsync(ulong id)
     {
+        DetachFeedback();
         try
         {
             await Task.Run(() => ThrowIfFailed(ar_engine_stop_vision_v1(id), nameof(ar_engine_stop_vision_v1))).ConfigureAwait(false);

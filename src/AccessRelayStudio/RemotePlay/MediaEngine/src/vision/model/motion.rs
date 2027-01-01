@@ -342,6 +342,16 @@ impl Lane {
                                 &decision.event.bytes[..decision.event.count as usize],
                             );
                         }
+                        if job.owner.role == PILOT && decision.guides.count != 0 {
+                            d.guides.pilot_drawing(
+                                job.tag.owner,
+                                job.tag.revision,
+                                job.tag.meta,
+                                decision.owner,
+                                &decision.guides,
+                                hz,
+                            );
+                        }
                         *c.port.policy_result.lock().map_err(|_| FAULT)? = Some(decision);
                     }
                 } else {
@@ -404,6 +414,12 @@ fn observe(
         frequency: hz,
         subject_id: job.subject.0,
         subject_index: job.subject.1,
+        guide_mask: if owner.role == PILOT && d.guides.enabled() {
+            d.guides
+                .pilot_mask(p.info.identity.read().unwrap_or_default())
+        } else {
+            0
+        },
         ..Default::default()
     };
     if q.owner.action.at > m.capture {

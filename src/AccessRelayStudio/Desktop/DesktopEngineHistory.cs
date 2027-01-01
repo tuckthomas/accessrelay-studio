@@ -9,6 +9,19 @@ internal sealed partial class DesktopVisionService
     private RustEngineSession? _nativeVision;
     private (string Run, ulong Token, object Entry)? _nativeLastEntry;
 
+    private bool LiveFeedback => _session?.Status.Running == true &&
+        (_feedbackOcr != null || _nativeVision?.HasFeedback == true);
+
+    private void NotifyFeedbackChanged()
+    {
+        if (_nativeVision is { HasFeedback: true } owner)
+        {
+            try { owner.UpdatePreferences(_settingsProfile, _settings); }
+            catch { owner.RevokeNow(); throw; }
+        }
+        else _feedbackOcr?.FeedbackTuningChanged(_settings);
+    }
+
     // Called by the persistence worker. Neither the output owner nor a model worker
     // waits for JSON, disk access, notification delivery or the history database.
     private void AcceptEngineHistory(EngineHistory record)
@@ -32,7 +45,12 @@ internal sealed partial class DesktopVisionService
 
             string? outcome = h.Flags.HasFlag(HistoryDisposition.Rejected) ? "rejected" : null;
             string message = body.GetProperty("message").GetString() ?? "";
-            if (record.Update)
+            if (record.Update && h.Captured <= owner.PreferenceChange)
+            {
+                outcome = "preferencesChanged";
+                message = "Feedback settings changed. The older grade was saved without changing your preferences.";
+            }
+            else if (record.Update)
             {
                 if (h.Flags.HasFlag(HistoryDisposition.Timing)) _sessionCorrection = h.Timing;
                 if (h.Flags.HasFlag(HistoryDisposition.Tempo)) _sessionTempoCorrection = h.Tempo;

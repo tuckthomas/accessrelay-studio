@@ -151,6 +151,7 @@ impl Temporal {
         tracked: Option<Region>,
         hz: i64,
         capture: &crate::vision::capture::Capture,
+        metrics: &mut crate::vision::metrics::Sample,
     ) -> Result<Reply> {
         let mut response = Reply::for_request(r);
         let c = &self.contract;
@@ -159,9 +160,8 @@ impl Temporal {
             if size != [m.width, m.height] {
                 return Err(invalid("calibrated source dimensions"));
             }
-            if tracked.is_none() {
-                response.flags = CAN_ARM;
-            }
+            // The caller has already rejected frames without an acquired region.
+            response.flags = CAN_ARM;
         }
         let crop = tracked.unwrap_or(self.crop);
         response.region = crop;
@@ -228,6 +228,7 @@ impl Temporal {
             }
             changed
         };
+        metrics.prepared = qpc_now() - now;
         if changed {
             self.changed = m.capture;
             if self.frozen {
@@ -240,14 +241,16 @@ impl Temporal {
         if elapsed_ms(now, self.changed, hz) > c.maximum_frame_age_ms {
             self.frozen = true;
             self.have = 0;
-            response.flags |= INVALIDATE;
+            response.flags = INVALIDATE;
             return Ok(response);
         }
         if self.have < c.history_length {
             return Ok(response);
         }
+        let started = qpc_now();
         self.runner.run()?;
         let (_, v) = self.runner.output(0)?;
+        metrics.inference = qpc_now() - started;
         valid(v, c.maximum_prediction_horizon_ms)?;
         let identified = v[0] as f64 >= c.minimum_confidence;
         if !identified && r.context.held_since > 0 {

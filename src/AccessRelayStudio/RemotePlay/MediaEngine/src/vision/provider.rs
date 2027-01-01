@@ -192,7 +192,11 @@ impl Provider {
         self.sequence = self.sequence.checked_add(1).ok_or(STALE)?;
         q.sequence = self.sequence;
         q.generation = self.generation;
-        q.pixels = Span::of(pixels);
+        if q.op == GRADE_CHANGE {
+            q.preferences = Span::of(pixels);
+        } else {
+            q.pixels = Span::of(pixels);
+        }
         q.lines = Span::of(lines);
         unsafe {
             q.view()?;

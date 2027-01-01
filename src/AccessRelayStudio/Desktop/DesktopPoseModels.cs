@@ -59,7 +59,7 @@ internal sealed partial class DesktopVisionService
     private void RequireIdleForBenchmark()
     {
         if (HasActiveTrainingRecording || AssistantBusy || _runtime()?.Autopilot.Active != null ||
-            _runtime()?.Movement.Active != null || _runtime()?.VisionStatus.ShotToken > 0)
+            _runtime()?.Movement.Active != null || _runtime()?.NativeStatus.Motion > 0 || _runtime()?.VisionStatus.ShotToken > 0)
             throw new InvalidOperationException("Finish recording or active assistance before testing models.");
     }
 

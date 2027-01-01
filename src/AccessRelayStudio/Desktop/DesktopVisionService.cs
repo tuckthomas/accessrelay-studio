@@ -79,6 +79,7 @@ internal sealed partial class DesktopVisionService : IDesktopModule
         if (controller is not null)
         {
             controller.Output.Console = AttachXboxController;
+            controller.Output.NativeConsole = NativeXboxPeer;
             controller.Output.ConsoleSelected = () => _direct;
         }
         LoadSettings();
@@ -178,7 +179,7 @@ internal sealed partial class DesktopVisionService : IDesktopModule
             selectedSourceId = _selectedSourceId, captureLayoutConfirmed = _settings.TrainingCapture.Configured,
             stopping = _session?.IsStopping == true, output,
             movement = _runtime()?.MovementStatus,
-            autopilot = _runtime()?.Autopilot.Snapshot,
+            autopilot = _runtime()?.AutopilotStatus,
             guideControls = _session?.GuideProvider?.GuideControls,
             guides = _session?.Guides,
             controllerConnection = new { connected = ControllerReady,
@@ -193,7 +194,9 @@ internal sealed partial class DesktopVisionService : IDesktopModule
             streamTelemetryReader = _session?.StreamTelemetryReaderStatus,
             ocrFeedback = DisplayedHistoryOwner == null || DisplayedHistoryOwner == _plugin?.Id ? Volatile.Read(ref _lastOcrFeedback) : null,
             ocrReaderStatus = _session?.Status.Running == true
-                ? _feedbackOcr?.Status ?? (_feedbackActionKey is null ? null : "This add-on has no feedback reader. Check Marketplace for an update.")
+                ? _nativeVision?.HasFeedback == true
+                    ? "Native feedback reader active."
+                    : _feedbackOcr?.Status ?? (_feedbackActionKey is null ? null : "This add-on has no feedback reader. Check Marketplace for an update.")
                 : null,
             ocrEffectiveTimingMs = EffectiveCorrection(),
             ocrEffectiveTempoMs = EffectiveTempoCorrection(),
@@ -277,8 +280,10 @@ internal sealed partial class DesktopVisionService : IDesktopModule
                 throw new InvalidOperationException("Install the shared pose model before enabling movement.");
             var settings = args.GetProperty("settings").Clone();
             _ = provider.CreateMovementTracker(settings);
-            rt.ConfigureMovement(new(id, control, provider, settings, root));
-            return rt.Movement.Snapshot;
+            var binding = new VisionMovement.Binding(id, control, provider, settings, root);
+            if (rt.UsesNativeEngine) await rt.StartNativeHoldAsync(_session, binding, _operation.Token);
+            else rt.ConfigureMovement(binding);
+            return rt.MovementStatus;
         }
         if ((action is "autopilotState" or "autopilotConfigure" or "autopilotResetProgress" ||
             action == "autopilotSet" && args.Flag("enabled")) &&
@@ -289,7 +294,7 @@ internal sealed partial class DesktopVisionService : IDesktopModule
             var id = args.Text("id");
             if (_plugins().FirstOrDefault(p => p.Id == id) is not IVisionAutopilotPlugin provider)
                 throw new InvalidOperationException("Choose an installed autopilot add-on.");
-            return new { state = provider.ExportAutopilotState(), live = _runtime()?.Autopilot.Snapshot };
+            return new { state = provider.ExportAutopilotState(), live = _runtime()?.AutopilotStatus };
         }
         if (action == "autopilotConfigure")
         {
@@ -299,7 +304,7 @@ internal sealed partial class DesktopVisionService : IDesktopModule
             var settings = args.GetProperty("settings").Clone();
             var updated = provider.UpdateAutopilotSettings(settings);
             if (provider is IVisionGuideProvider) RefreshGuideProvider();
-            return new { state = updated, live = _runtime()?.Autopilot.Snapshot };
+            return new { state = updated, live = _runtime()?.AutopilotStatus };
         }
         if (action == "autopilotResetProgress")
         {
@@ -309,14 +314,14 @@ internal sealed partial class DesktopVisionService : IDesktopModule
             if (_runtime()?.Autopilot.Active != null)
                 throw new InvalidOperationException("Stop Autopilot before resetting goal progress.");
             var updated = provider.ResetAutopilotProgress(args);
-            return new { state = updated, live = _runtime()?.Autopilot.Snapshot };
+            return new { state = updated, live = _runtime()?.AutopilotStatus };
         }
         if (action == "autopilotSet" && !args.Flag("enabled"))
         {
             if (_startingAutopilot) CancelOperation();
             var rt = _runtime();
             rt?.StopAutopilot("Autopilot stopped by player.");
-            return rt?.Autopilot.Snapshot;
+            return rt?.AutopilotStatus;
         }
         if (action == "xboxCancel")
         {
@@ -344,7 +349,7 @@ internal sealed partial class DesktopVisionService : IDesktopModule
         {
             if (_session?.Status.Running != true)
                 throw new InvalidOperationException("Start live gameplay capture before recording flicks.");
-            if (_feedbackOcr is null)
+            if (!LiveFeedback)
                 throw new InvalidOperationException("Shot feedback reader is not ready yet.");
             var rt = _runtime() ?? throw new InvalidOperationException("Connect a physical controller before recording flicks.");
             if (rt.Latest?.Input.IsConnected != true)
@@ -356,7 +361,7 @@ internal sealed partial class DesktopVisionService : IDesktopModule
             int countdownSeconds = Math.Clamp(args.Number("countdownSeconds", 3), 0, 10);
             string profileId = args.Text("profileId");
             if (profileId.Length == 0 && _profile is { } prof) profileId = prof.Id.ToString();
-            var snapshot = rt.StartStrokeCapture(requireFeedback: true, targetCount, existingCount, countdownSeconds, profileId);
+            var snapshot = await rt.StartStrokeCaptureAsync(true, targetCount, existingCount, countdownSeconds, profileId, _operation.Token);
             StartStrokeCaptureHudTimer();
             return snapshot;
         }
@@ -522,7 +527,7 @@ internal sealed partial class DesktopVisionService : IDesktopModule
                         throw;
                     }
                     SelectProfile(profile.Id); ClearPreview(); _calibration = null;
-                    if (args.TryGetProperty("controls", out _)) _runtime()?.ConfigureVision(_settings);
+                    if (args.TryGetProperty("controls", out _) && (!resume || _runtime()?.UsesNativeEngine != true)) _runtime()?.ConfigureVision(_settings);
                     int selectedVersion = _version;
                     _notice = "Game add-on profile saved.";
                     await RefreshModelsAsync(background: true);
@@ -594,14 +599,14 @@ internal sealed partial class DesktopVisionService : IDesktopModule
                     {
                         if (_profile is not { } target || target.Id != args.Id("profileId") || target.Id != _settingsProfile)
                             throw new InvalidOperationException("The selected profile changed. Reopen it before saving.");
-                        bool live = _session?.Status.Running == true && _feedbackOcr is not null;
+                        bool live = LiveFeedback;
                         if (live && _feedbackActionKey != args.Text("configurationKey"))
                             throw new InvalidOperationException("The active settings changed. Refresh the profile before saving.");
                         _settings = enabled is { } value
                             ? _settingsStore.SaveFeedbackTuning(target, _settings, value,
                                 live ? _runtime()?.VisionStatus.SessionGeneration : null, _feedbackActionKey, _sessionCorrection)
                             : _settingsStore.SaveFeedbackPreferences(target, _settings, preferences);
-                        if (live) _feedbackOcr!.FeedbackTuningChanged(_settings);
+                        if (live) NotifyFeedbackChanged();
                         _version++;
                         _notice = enabled switch
                         {
@@ -632,7 +637,7 @@ internal sealed partial class DesktopVisionService : IDesktopModule
                         target.ValidateLiveAssistance(editedControls);
                         _settingsStore.Save(target.Id, editedControls);
                         _settings = editedControls; _version++;
-                        _runtime()?.ConfigureVision(_settings);
+                        if (!resumeControls || _runtime()?.UsesNativeEngine != true) _runtime()?.ConfigureVision(_settings);
                         _notice = "Profile controls saved.";
                         if (resumeControls)
                         {
@@ -667,7 +672,7 @@ internal sealed partial class DesktopVisionService : IDesktopModule
                         await StopSessionForSaveAsync(version, "Finish the recording before changing assistance settings.", cancellation);
                     }
                     RequireStopped();
-                    _settings = candidate; SaveSettings(); _version++;
+                    _settings = candidate; SaveSettings(resume); _version++;
                     if (resume) Start(loadModel: true);
                     _notice = "Settings saved. Assistance is off.";
                     if (resume) await ResumeAssistanceAsync(cancellation);
@@ -721,6 +726,7 @@ internal sealed partial class DesktopVisionService : IDesktopModule
                 }
                 case "connectOutput":
                     await _connectOutput();
+                    if (_runtime() is { UsesNativeEngine: true } connecting) await connecting.WaitForNativeOutputAsync(cancellation);
                     if (_runtime()?.HasOutput != true || (_xbox?.Peer is not null && !ControllerReady)) throw new InvalidOperationException("Controller output did not connect. Check the controller page for the device error.");
                     _notice = "Controller output is connected.";
                     return new { connected = true, message = _notice };
@@ -795,11 +801,11 @@ internal sealed partial class DesktopVisionService : IDesktopModule
         string gameProblem = "";
         bool startedGame = false;
         if (args.ValueKind == JsonValueKind.Object && args.Flag("wholeGame") && !HasActiveGameRecording)
-            try { await StartGameRecordingAsync(args, forDiagnostics: true); startedGame = true; }
+            try { await StartGameRecordingAsync(args, forDiagnostics: true, cancellation: cancellation); startedGame = true; }
             catch (Exception error) when (error is InvalidOperationException or IOException or UnauthorizedAccessException)
             { gameProblem = " The whole game is not being recorded. " + error.Message; }
         var context = new { pluginId = _plugin?.Id, game = _plugin?.Name, profile = _profile?.ExportProfile(), source = SelectedSourceTitle,
-            gameRecording = _gameRecorder?.Status is { IsFinished: false } game ? game.Folder : null };
+            gameRecording = ActiveGameFolder };
         try { await session.StartDiagnosticRecordingAsync(destination, context, cancellation); }
         catch { if (startedGame) StopGameRecording(); throw; }
         _notice = (session.DiagnosticSnapshot?.Message ?? "Recording diagnostics.") + gameProblem;
@@ -844,7 +850,7 @@ internal sealed partial class DesktopVisionService : IDesktopModule
             settings = JsonSerializer.SerializeToElement(values);
         }
         var session = provider.CreateAutopilotSession(settings);
-        var actions = AutopilotActions.Prepare(session, _activeProfile(), _plugins());
+        var actions = rt.UsesNativeEngine ? null : AutopilotActions.Prepare(session, _activeProfile(), _plugins());
         var assistance = dependencies.FirstOrDefault(p => p.OutputContract != "none");
         if (assistance is not null && assistance != _plugin)
         {
@@ -856,13 +862,16 @@ internal sealed partial class DesktopVisionService : IDesktopModule
             await PreparePlayerAssistanceAsync(cancellation);
 
         var capture = _session ?? throw new InvalidOperationException("Start gameplay capture before starting Autopilot.");
-        await capture.WaitForArmReadinessAsync(cancellation);
+        if (rt.UsesNativeEngine) await rt.WaitForNativeOutputAsync(cancellation);
+        await capture.WaitForArmReadinessAsync(cancellation, rt.UsesNativeEngine ? 10 : 3);
         cancellation.ThrowIfCancellationRequested();
         if (rt != _runtime() || capture != _session || capture.IsStopping || !ControllerReady)
             throw new InvalidOperationException("Capture or controller output changed during Autopilot startup.");
-        await rt.StartAutopilotAsync(new(id, provider, settings, root, models, actions, movement?.Id), session, cancellation);
+        var binding = new VisionAutopilot.Binding(id, provider, settings, root, models, actions, movement?.Id);
+        if (rt.UsesNativeEngine) await rt.StartNativePilotAsync(capture, binding, session, cancellation);
+        else await rt.StartAutopilotAsync(binding, session, cancellation);
         _notice = "Live assistance is on.";
-        return rt.Autopilot.Snapshot;
+        return rt.AutopilotStatus;
     }
 
     private async Task PreparePlayerAssistanceAsync(CancellationToken cancellation)
@@ -921,10 +930,10 @@ internal sealed partial class DesktopVisionService : IDesktopModule
                 lock (_ocrGate)
                 {
                     var target = _profile ?? throw new InvalidOperationException("Choose a saved profile first.");
-                    bool live = _session?.Status.Running == true && _feedbackOcr is not null;
+                    bool live = LiveFeedback;
                     _settings = _settingsStore.SaveFeedbackTuning(target, _settings, enabled,
                         live ? _runtime()?.VisionStatus.SessionGeneration : null, _feedbackActionKey, _sessionCorrection);
-                    if (live) _feedbackOcr!.FeedbackTuningChanged(_settings);
+                    if (live) NotifyFeedbackChanged();
                     _version++;
                 }
                 return;
@@ -959,9 +968,9 @@ internal sealed partial class DesktopVisionService : IDesktopModule
                 lock (_ocrGate)
                 {
                     var target = _profile ?? throw new InvalidOperationException("Choose a saved profile first.");
-                    bool live = _session?.Status.Running == true && _feedbackOcr is not null;
+                    bool live = LiveFeedback;
                     _settings = _settingsStore.SaveFeedbackPreferences(target, _settings, preferences);
-                    if (live) _feedbackOcr!.FeedbackTuningChanged(_settings);
+                    if (live) NotifyFeedbackChanged();
                     _session?.SetPoseEnabled(target.IsPoseDetectionEnabled(_settings) ?? false);
                     _version++;
                 }
@@ -1123,7 +1132,13 @@ internal sealed partial class DesktopVisionService : IDesktopModule
                 Crop = new VisionCrop(0, 0, 1, 1), TrainingCapture = new VisionTrainingCaptureSettings() };
         _settings = loaded;
     }
-    private void SaveSettings() { _settings.Validate(); _settingsStore.Save(_settingsProfile, _settings); _runtime()?.ConfigureVision(_settings); }
+    private void SaveSettings(bool resuming = false)
+    {
+        _settings.Validate();
+        _settingsStore.Save(_settingsProfile, _settings);
+        var runtime = _runtime();
+        if (!resuming || runtime?.UsesNativeEngine != true) runtime?.ConfigureVision(_settings);
+    }
     private Task<VisionModelLibrarySnapshot> DiscoverModelsAsync(VisionSettings context) => Task.Run(() =>
     {
 #if STUDIO_PLAYBACK_FIXTURE
@@ -1213,15 +1228,21 @@ internal sealed partial class DesktopVisionService : IDesktopModule
     private async Task ArmWhenReadyAsync(CancellationToken cancellation, double maximumSeconds = 3)
     {
         var session = _session ?? throw new InvalidOperationException("Start gameplay capture before enabling assistance.");
-        if (!ControllerReady)
-            throw new InvalidOperationException("Connect controller output before enabling assistance.");
+        var controller = _runtime() ?? throw new InvalidOperationException("The controller is unavailable.");
         _waitingToArm = true;
-        try { await session.WaitForArmReadinessAsync(cancellation, maximumSeconds); }
+        try
+        {
+            if (controller.UsesNativeEngine) await controller.WaitForNativeOutputAsync(cancellation);
+            if (!ControllerReady) throw new InvalidOperationException("Connect controller output before enabling assistance.");
+            await session.WaitForArmReadinessAsync(cancellation,
+                controller.UsesNativeEngine ? Math.Max(10, maximumSeconds) : maximumSeconds);
+            cancellation.ThrowIfCancellationRequested();
+            if (controller != _runtime() || session != _session || session.IsStopping || !ControllerReady ||
+                !controller.SetVisionArmed(true)) throw new InvalidOperationException(controller.VisionStatus.Message);
+            if (controller.UsesNativeEngine) await controller.WaitForNativeArmAsync(cancellation);
+            _notice = "Live assistance is on.";
+        }
         finally { _waitingToArm = false; }
-        cancellation.ThrowIfCancellationRequested();
-        if (_runtime()?.SetVisionArmed(true) != true)
-            throw new InvalidOperationException(_runtime()?.VisionStatus.Message ?? "Controller output is unavailable.");
-        _notice = "Live assistance is on.";
     }
 
     private void EndHistorySession()
@@ -1265,7 +1286,8 @@ internal sealed partial class DesktopVisionService : IDesktopModule
         var captureSettings = _settings.WithActiveFeedback(EffectiveCorrection(), EffectiveTempoCorrection());
         Volatile.Write(ref _lastOcrFeedback, null);
         var runtime = _runtime() ?? throw new InvalidOperationException("The controller engine is unavailable.");
-        SaveSettings(); ClearPreview();
+        SaveSettings(resuming: true);
+        ClearPreview();
         var poseProfile = _profile;
         var poseModels = poseProfile?.PoseModels;
         var poseRoot = _installedPlugins is not null && _plugin is { } activePlugin ? _installedPlugins.ModelDirectory(activePlugin.Id) : null;
@@ -1278,7 +1300,28 @@ internal sealed partial class DesktopVisionService : IDesktopModule
         _session.IsPriorityOcrBusy = () => _feedbackOcr?.IsGradingShot == true;
         _session.SetPoseOverlayActive(_poseOverlayDesired);
         var captureProvider = _settings.ExecutionProvider;
-        try
+        if (runtime.UsesNativeEngine)
+        {
+            using (predictor)
+            {
+                if (peer != null && peer is not RustMediaPeer)
+                    throw new InvalidOperationException("Experimental needs the Rust Xbox media backend. Reconnect before starting capture.");
+                var evidence = captureSettings.TrainingCapture.EvidenceMode;
+                bool track = predictor is null && evidence is VisionEvidenceMode.Anchored or VisionEvidenceMode.Automatic;
+                bool grading = loadModel && predictor is not null && poseProfile is INativeLiveProfile;
+                var feedbackModels = grading && _plugin is not null ? _installedPlugins?.FeedbackModels(_plugin.Id) : null;
+                if (grading && feedbackModels is null)
+                    throw new InvalidOperationException("Install the matching native feedback model assets before starting analysis.");
+                var mode = loadModel ? EngineVisionMode.Live : track ? EngineVisionMode.Acquisition : EngineVisionMode.CaptureOnly;
+                var plan = new EngineVisionPlan(mode, _plugin?.Id, Root: poseRoot, Models: poseModels,
+                    Pose: _session.PosePolicy, Objects: _session.ObjectPolicy, Overlay: _poseOverlayDesired,
+                    EnablePose: poseEnabled, TrackPlayer: track, Feedback: grading, OnHistory: AcceptEngineHistory,
+                    FeedbackModels: feedbackModels, FeedbackRoot: poseRoot, Installed: _installedPlugins, Guides: _session.GuideProvider);
+                _session.StartNative(peer as RustMediaPeer, source, poseProfile, captureSettings, predictor, plan,
+                    owner => { lock (_ocrGate) { _nativeVision = owner; _nativeLastEntry = null; } });
+            }
+        }
+        else try
         {
             var tracker = predictor is null ? _profile?.CreateRegionTracker(_settings,
                 models => CaptureAnalysis(models, captureProvider, _session.PosePolicy)) : null;
@@ -1298,7 +1341,7 @@ internal sealed partial class DesktopVisionService : IDesktopModule
             History.Sessions.Observe(_historyContext);
             ObserveVisionHistory();
         }
-        if (loadModel && predictor is not null) StartFeedbackOcr(_session, runtime);
+        if (!runtime.UsesNativeEngine && loadModel && predictor is not null) StartFeedbackOcr(_session, runtime);
         _capturedWindow = source?.Hwnd ?? 0;
         ShowGameOverlay();
         _lastObservedSourceId = _selectedSourceId;
@@ -1385,7 +1428,7 @@ internal sealed partial class DesktopVisionService : IDesktopModule
                     if (profile.CalibrationTriggered(physical, _session.Tracking))
                     {
                         var calibration = profile.PrepareCalibrationCapture(_settings, source.CaptureWidth, source.CaptureHeight);
-                        _session.StartTraining(_trainingJob.Configuration.DatasetRoot, profile, SelectedSourceTitle, calibration);
+                        await _session.StartTrainingAsync(_trainingJob.Configuration.DatasetRoot, profile, SelectedSourceTitle, cancellation, calibration);
                         calibrationStarted = true;
                         shotStartedAt = Stopwatch.GetTimestamp();
                         _notice = "Saving the full calibration clip, including the attempt and feedback, while detecting capture areas.";
@@ -1532,7 +1575,7 @@ internal sealed partial class DesktopVisionService : IDesktopModule
             await Task.Delay(40, cancellation);
         }
         CheckOperation(version, cancellation);
-        _session.StartTraining(folderPath, profile, SelectedSourceTitle);
+        await _session.StartTrainingAsync(folderPath, profile, SelectedSourceTitle, cancellation);
         _notice = "Recording up to 10 seconds in the selected gameplay window.";
         return null;
     }
@@ -1952,12 +1995,14 @@ internal sealed partial class DesktopVisionService : IDesktopModule
         }
     }
 
-    private bool CanReviewLastShot => _session?.Status.Running == true && _feedbackOcr is not null && _profile is not null;
+    private bool CanReviewLastShot => _session?.Status.Running == true && _profile is not null &&
+        (_feedbackOcr is not null || _nativeVision?.HasFeedback == true);
 
     private void RequestShotReview()
     {
         if (!CanReviewLastShot) throw new InvalidOperationException("Start assistance and take a shot first.");
-        _feedbackOcr!.RequestReview();
+        if (_nativeVision is { } native) native.Command(EngineCommand.Review);
+        else _feedbackOcr!.RequestReview();
     }
 
     // Someone playing cannot see the Capture page, so answer where their notifications go too.
@@ -2067,7 +2112,7 @@ internal sealed partial class DesktopVisionService : IDesktopModule
         _strokeCaptureHudTimer?.Stop();
         CloseGameOverlay();
         StopGameRecording();
-        if (_luaController is not null) { _luaController.Output.Console = null; _luaController.Output.ConsoleSelected = null; }
+        if (_luaController is not null) { _luaController.Output.Console = null; _luaController.Output.NativeConsole = null; _luaController.Output.ConsoleSelected = null; }
         _playerClosedByUser = true;
         if (_xbox is null) CloseDisconnectedPlayer();
         else _xbox.Cancel();

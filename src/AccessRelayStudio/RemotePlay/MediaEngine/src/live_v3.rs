@@ -5,7 +5,7 @@
 use std::ffi::c_void;
 use std::{mem::size_of, slice, str};
 
-pub const VERSION: u32 = 0x0003_0002;
+pub const VERSION: u32 = 0x0003_0003;
 pub const PREDICT: u32 = 1;
 pub const TRACK: u32 = 2;
 pub const SCENE: u32 = 4;
@@ -658,6 +658,8 @@ pub const REVIEW: u32 = 6;
 pub const COMMIT: u32 = 7;
 pub const GRADE_RESET: u32 = 8;
 pub const STROKE_GRADE: u32 = 9;
+pub const GRADE_CHANGE: u32 = 10;
+pub const MAX_PREFERENCES: usize = 512 * 1024;
 pub const MAX_RECORD: usize = 262_144;
 
 pub const COMPLETED: u32 = 1;
@@ -726,12 +728,15 @@ pub struct PolicyInput {
     pub curve: u32,
     pub outlier: u32,
     pub disposition: Text<512>,
+    pub preferences: Span<u8>,
 }
 impl PolicyInput {
     /// # Safety
     /// The host owns immutable UTF-8 and pixel buffers for this call only.
-    pub unsafe fn view(&self) -> Result<(&[u8], &[Line]), i32> {
-        if !(GRADE_SEARCH..=STROKE_GRADE).contains(&self.op)
+    pub unsafe fn view(&self) -> Result<(&[u8], &[Line], &[u8]), i32> {
+        if !(GRADE_SEARCH..=GRADE_CHANGE).contains(&self.op)
+            || (self.op == GRADE_CHANGE) != (self.preferences.len != 0)
+            || self.op == GRADE_CHANGE && (self.capture <= 0 || self.flags != 0 || self.token != 0)
             || self.flags & !4095 != 0
             || self.sequence <= 0
             || self.generation <= 0
@@ -786,7 +791,8 @@ impl PolicyInput {
             }
             l.text.read()?;
         }
-        Ok((pixels, lines))
+        let preferences = unsafe { self.preferences.get(MAX_PREFERENCES)? };
+        Ok((pixels, lines, preferences))
     }
 }
 #[repr(C)]
@@ -821,7 +827,7 @@ impl PolicyResult {
             GRADE_READ => HEADING | RESULT,
             ENV_READ => ENV_CHANGE,
             EVALUATE | REVIEW => TIMING | TEMPO | SESSION_ONLY,
-            COMMIT | GRADE_RESET => 0,
+            COMMIT | GRADE_RESET | GRADE_CHANGE => 0,
             STROKE_GRADE => STROKE_ACCEPTED,
             _ => return Err(INVALID),
         };

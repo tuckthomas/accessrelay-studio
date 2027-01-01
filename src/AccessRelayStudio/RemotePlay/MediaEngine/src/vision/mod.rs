@@ -1,6 +1,11 @@
 pub(crate) mod capture;
 pub(crate) mod frame;
+pub(crate) mod guides;
+pub(crate) mod metrics;
 pub(crate) mod model;
+pub(crate) mod overlay;
 pub(crate) mod pipeline;
+pub(crate) mod pixels;
+pub(crate) mod preview;
 pub mod provider;
 pub(crate) mod window;

@@ -16,7 +16,8 @@ internal sealed record EngineVisionPlan(EngineVisionMode Mode = EngineVisionMode
     VisionObjectPolicy? Objects = null, bool Overlay = false, bool Text = false,
     bool EnablePose = true, bool TrackPlayer = false, bool Feedback = false,
     Action<EngineHistory>? OnHistory = null, VisionCaptureModelSet? FeedbackModels = null,
-    string? FeedbackRoot = null, InstalledGamePlugins? Installed = null, EngineMovement? Movement = null);
+    string? FeedbackRoot = null, InstalledGamePlugins? Installed = null, EngineMovement? Movement = null, string? RunId = null,
+    IVisionGuideProvider? Guides = null);
 
 internal static partial class RustMediaEngineNative
 {

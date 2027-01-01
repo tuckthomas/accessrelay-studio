@@ -3,7 +3,7 @@
 use crate::live_v3::{INVALID, MAX_LINES, Point, Region, Request, SCENE, Text, View};
 use std::ffi::c_void;
 
-pub const VERSION: u32 = 0x00010001;
+pub const VERSION: u32 = 0x00010002;
 pub const HOLD: u32 = 1;
 pub const PILOT: u32 = 2;
 pub const SIGNAL: u32 = 4;
@@ -66,7 +66,7 @@ pub struct Input {
     pub frequency: i64,
     pub subject_id: i64,
     pub subject_index: u32, // 1-based, zero denotes unavailable.
-    pub reserved: u32,
+    pub guide_mask: u32,    // Display layers only. Never a control role.
     pub hud_capture: i64,
     pub line_ends: [u32; 8], // upper exclusive indexes of the per-crop OCR lines
 }
@@ -92,7 +92,8 @@ impl Input {
             || o.action.at < 0
             || (o.action.sequence == 0) != (o.action.at == 0)
             || o.action.at > q.capture
-            || self.reserved != 0
+            || self.guide_mask > 255
+            || (self.guide_mask != 0 && o.role != PILOT)
             || self.subject_index as usize > q.people.len
             || self.hud_capture < 0
             || self.hud_capture > q.capture
@@ -137,12 +138,119 @@ pub struct Action {
 }
 #[repr(C)]
 #[derive(Clone, Copy, Default, Debug)]
-pub struct Segment {
-    pub a: Point,
-    pub b: Point,
-    pub style: u32,
-    pub reserved: u32,
+pub struct GuidePoint {
+    pub x: f32,
+    pub y: f32,
 }
+#[repr(C)]
+#[derive(Clone, Copy, Default, Debug)]
+pub struct GuidePath {
+    pub end: u16, // exclusive end in GuideDrawing.points
+    pub style: u16,
+}
+pub const GUIDE_PRIMARY: u16 = 0;
+pub const GUIDE_SECONDARY: u16 = 1;
+pub const GUIDE_ACCENT: u16 = 2;
+pub const GUIDE_ESTIMATED: u16 = 4;
+pub const GUIDE_FILL: u16 = 8;
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct GuideDrawing {
+    pub count: u32,
+    pub paths: [GuidePath; 16],
+    pub points: [GuidePoint; 128],
+}
+impl Default for GuideDrawing {
+    fn default() -> Self {
+        Self {
+            count: 0,
+            paths: [GuidePath::default(); 16],
+            points: [GuidePoint::default(); 128],
+        }
+    }
+}
+impl GuideDrawing {
+    pub fn valid(&self) -> bool {
+        let Some(paths) = self.paths.get(..self.count as usize) else {
+            return false;
+        };
+        let mut start = 0;
+        for path in paths {
+            let end = usize::from(path.end);
+            if path.style & !15 != 0
+                || path.style & 3 > GUIDE_ACCENT
+                || end < start + if path.style & GUIDE_FILL != 0 { 3 } else { 2 }
+                || end > self.points.len()
+            {
+                return false;
+            }
+            start = end;
+        }
+        // Allow offscreen endpoints. Studio clips to the fitted picture.
+        self.points[..start]
+            .iter()
+            .all(|p| (-4.0..=5.0).contains(&p.x) && (-4.0..=5.0).contains(&p.y))
+    }
+}
+
+// Independent read-only entry point. Its input contains no action, owner,
+// pose or controller records and its only output is a display list.
+pub const GUIDE_VERSION: u32 = 0x00010001;
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct GuideInput {
+    pub pixels: crate::live_v3::Span<u8>,
+    pub capture: i64,
+    pub now: i64,
+    pub frequency: i64,
+    pub width: u32,
+    pub height: u32,
+    pub stride: u32,
+    pub mask: u32,
+}
+impl GuideInput {
+    /// # Safety
+    /// The host owns the immutable BGRA slice until the call returns.
+    pub unsafe fn bgra(&self) -> Result<&[u8], i32> {
+        let (w, h) = (self.width as usize, self.height as usize);
+        if !(1..=16384).contains(&w)
+            || !(1..=16384).contains(&h)
+            || w * h > 3840 * 2160
+            || self.stride as usize != 4 * w
+            || self.pixels.ptr.is_null()
+            || self.pixels.len != 4 * w * h
+            || (self.pixels.ptr as usize)
+                .checked_add(self.pixels.len)
+                .is_none()
+            || self.capture <= 0
+            || !(1..=10_000_000_000).contains(&self.frequency)
+            || self.now < self.capture
+            || self.now - self.capture > self.frequency * 3 / 10
+            || !(1..=255).contains(&self.mask)
+        {
+            return Err(INVALID);
+        }
+        Ok(unsafe { std::slice::from_raw_parts(self.pixels.ptr, self.pixels.len) })
+    }
+}
+pub type GuideOpen = unsafe extern "C" fn(*mut *mut c_void) -> i32;
+pub type GuideMeasure =
+    unsafe extern "C" fn(*mut c_void, *const GuideInput, *mut GuideDrawing) -> i32;
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct GuideApi {
+    pub version: u32,
+    pub input_size: u32,
+    pub output_size: u32,
+    pub layer_count: u32,
+    pub identity: Text<96>,
+    pub layers: [Text<64>; 8],
+    pub open: Option<GuideOpen>,
+    pub measure: Option<GuideMeasure>,
+    pub close: Option<Close>,
+}
+pub type ResolveGuides = unsafe extern "C" fn(u32, usize, *mut GuideApi) -> i32;
+
 /// Opaque, versioned storage event. Only the owning managed package decodes it.
 /// Never a controller command or an allocation crossing the ABI.
 #[repr(C)]
@@ -188,8 +296,7 @@ pub struct Decision {
     pub message: Text<512>,
     pub goal: Text<128>,
     pub progress: [u32; 4],
-    pub segments: u32,
-    pub guides: [Segment; 32],
+    pub guides: GuideDrawing,
     pub event: Record,
 }
 impl Decision {
@@ -250,10 +357,7 @@ impl Decision {
             && self.goal.read().is_ok()
             && self.event.count as usize <= self.event.bytes.len()
             && (self.event.count == 0 || q.owner.role == PILOT)
-            && self.segments <= 32
-            && self.guides[..self.segments as usize]
-                .iter()
-                .all(|s| s.a.valid() && s.b.valid() && s.reserved == 0 && s.style <= 15)
+            && (self.guides.count == 0 || q.guide_mask != 0 && self.guides.valid())
     }
 }
 

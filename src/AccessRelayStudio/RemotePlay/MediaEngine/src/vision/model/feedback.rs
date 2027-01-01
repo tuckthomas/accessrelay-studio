@@ -236,6 +236,7 @@ impl Reader {
             tempo
         };
         let eligible = current
+            && r.press > self.port.preference_at.load(Acquire)
             && active
             && recognized
             && completed
@@ -319,6 +320,21 @@ impl Reader {
             self.armed = false;
             self.probe.reset();
             self.simple(GRADE_RESET, at, 0.)?;
+        }
+        let update = d.preferences.lock().map_err(|_| FAULT)?.take();
+        if let Some((changed, data)) = update {
+            self.provider.policy(
+                PolicyInput {
+                    op: GRADE_CHANGE,
+                    capture: changed,
+                    ..Default::default()
+                },
+                &[],
+                &data,
+                &mut [],
+            )?;
+            self.env = Candidate::default();
+            self.next_env = at + self.hz;
         }
         self.collect(at)?;
         let armed = job.context.flags & ARMED != 0;

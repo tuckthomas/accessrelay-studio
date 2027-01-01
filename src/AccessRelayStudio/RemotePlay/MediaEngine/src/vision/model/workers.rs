@@ -103,6 +103,7 @@ pub(crate) struct Detections {
     pub items: Vec<Detection>,
 }
 pub(crate) struct Display {
+    pub guides: crate::vision::guides::Overlay,
     revision: AtomicU64,
     priority: AtomicI64,
     urgent: AtomicI64,
@@ -113,6 +114,7 @@ pub(crate) struct Display {
     pub pose_us: AtomicU64,
     pub object_us: AtomicU64,
     pub gaps: AtomicU64,
+    pub preferences: Mutex<Option<(i64, Vec<u8>)>>,
     pub demand: AtomicI64,
     pub poses: Mutex<Option<Arc<Poses>>>,
     pub scene: Mutex<Option<Arc<Scene>>>,
@@ -120,8 +122,15 @@ pub(crate) struct Display {
     pub policy: Policy,
 }
 impl Display {
+    pub(crate) fn revision(&self) -> u64 {
+        self.revision.load(Acquire)
+    }
+    pub(crate) fn caption_busy(&self) -> bool {
+        self.priority.load(Acquire) != 0 || self.urgent.load(Acquire) > qpc_now()
+    }
     pub fn new(models: &Models) -> Arc<Self> {
         Arc::new(Self {
+            guides: Default::default(),
             revision: AtomicU64::new(1),
             priority: AtomicI64::new(0),
             urgent: AtomicI64::new(0),
@@ -132,6 +141,7 @@ impl Display {
             pose_us: AtomicU64::new(0),
             object_us: AtomicU64::new(0),
             gaps: AtomicU64::new(0),
+            preferences: Default::default(),
             demand: AtomicI64::new(0),
             poses: Mutex::new(None),
             scene: Mutex::new(None),
@@ -149,6 +159,40 @@ impl Display {
             revision: self.revision.load(Acquire),
             meta,
         }
+    }
+    pub(crate) fn presentation(
+        &self,
+        epoch: u64,
+        m: Metadata,
+        hz: i64,
+    ) -> (
+        Option<Arc<Poses>>,
+        Option<Arc<Scene>>,
+        Option<Arc<Detections>>,
+        u32,
+    ) {
+        let tag = self.tag(epoch, m);
+        let fresh =
+            |p: &Poses| p.tag.matches(tag) && p.at <= m.capture && m.capture - p.at <= hz * 6 / 5;
+        let poses = self
+            .poses
+            .try_lock()
+            .ok()
+            .and_then(|p| p.clone())
+            .filter(|p| fresh(p));
+        let scene = self
+            .scene
+            .try_lock()
+            .ok()
+            .and_then(|p| p.clone())
+            .filter(|s| fresh(&s.poses));
+        let mut r = Request {
+            capture: m.capture,
+            ..Default::default()
+        };
+        let role = usize::from(self.policy.modes[0] == 0);
+        let objects = self.read_objects(tag, &mut r, role, hz);
+        (poses, scene, objects, r.object_state)
     }
     fn reject(&self) {
         self.rejected.fetch_add(1, Relaxed);
@@ -701,6 +745,21 @@ impl Analysis {
             );
         }
         self.display.priority.store(token, Release);
+        if self.display.guides.enabled() {
+            let pilot = if input.movement.role == crate::motion_v1::PILOT {
+                input.movement.id
+            } else {
+                0
+            };
+            self.display.guides.offer(
+                frame,
+                tag.owner,
+                tag.revision,
+                pilot,
+                self.display.caption_busy(),
+                self.hz,
+            );
+        }
         if let Some(w) = &self.grading
             && !frame.pixels.is_empty()
         {
@@ -817,6 +876,12 @@ impl Analysis {
                 self.last_object = at;
             }
         }
+    }
+    pub(crate) fn acquisition_snapshot(&self) -> (&[Person], &[Line]) {
+        (
+            self.acquisition.as_ref().map_or(&[][..], |p| p.acquired()),
+            &self.lines,
+        )
     }
     pub fn drops(&self) -> u64 {
         self.display.rejected.load(Relaxed)
