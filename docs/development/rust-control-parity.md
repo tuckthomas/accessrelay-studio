@@ -1,10 +1,10 @@
 # Offline controller parity
 
-These are source fixtures. No controller, accessibility or movement result is verified until the corresponding checks have run against the candidate build.
+The isolated [controller replay](rust-verification-results.md#controller-replay) matched across 77,684 scheduler events. Physical accessibility devices, full script composition and output latencies on real routes require separate checks.
 
 ## Windows comparison
 
-When builds and tests are authorized, place the matching Experimental `AccessRelay.MediaEngine.dll` beside the verification executable in an isolated directory. Run `WindowsVerification.exe --rust-control-replay` there. Record the Studio commit, engine build identity, command, exit status and first failure, if any. Keep the verifier separate from the Stable installation and an active play session.
+Place the matching Experimental `AccessRelay.MediaEngine.dll` beside the verification executable in an isolated directory. Run `WindowsVerification.exe --rust-control-replay` there. Record the Studio commit, engine build identity, command, exit status and first failure, if any. Keep the verifier separate from the Stable installation and an active play session.
 
 [WindowsVerification](../../src/AccessRelayStudio/WindowsVerification/RustControlChecks.cs) feeds identical synthetic input, prediction, clock and handoff events to `ControllerOutputArbiter` and the size-checked [native replay export](../../src/AccessRelayStudio/RemotePlay/MediaEngine/src/control/replay.rs). It starts no live controller, network session, output route or model. The normal DLL compatibility check can probe D3D12 hardware. The scheduler cases and the included [Lua comparisons](rust-lua-parity.md) reuse the first successful probe. A failed validation still throws and is never cached.
 

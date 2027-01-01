@@ -10,8 +10,8 @@ The writer owns the input and video subscriptions. The process registry retains 
 
 The version 1 manifest keeps the existing segment and CSV layout. Each segment identifies the encoder used. The manifest also records controller handoffs and controller timing gaps longer than 250 ms as performance-counter intervals. Status reports an active pause and the longest recorded gap. A gap describes elapsed time. Dropped-input counters count observed losses. Video keeps running during a controller handoff.
 
-## Deferred verification
+## Verification
 
-The source fixtures in the native game recorder cover observer lifetime, video subscription retention, idempotent controller replacement, stale input rejection, gap reporting and release of old listeners. Builds, test execution and live measurements remain deferred.
+The source fixtures in the native game recorder cover observer lifetime, video subscription retention, idempotent controller replacement, stale input rejection, gap reporting and release of old listeners. The isolated game recorder, pressure and round-trip cases passed. See [evidence and scope](rust-verification-results.md#recording). Full device and storage measurements remain open.
 
 On an isolated replay, start a game from both the player and Capture page. Close and reopen preview, stop diagnostics, toggle the output route and reload a profile. Confirm the game ticket and original video source remain unchanged. Inspect both CSV timelines and the manifest, then verify playback across segment boundaries. Repeat with the selected window and both hardware encoder paths. Check source loss, a stop during startup, a denied destination, low disk space, a slow encoder, an immediate restart after finalization and application shutdown. Confirm that active folders remain protected from move or delete operations.

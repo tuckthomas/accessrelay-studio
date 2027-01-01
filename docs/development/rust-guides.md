@@ -22,8 +22,8 @@ The observer advertises the package ID and one to eight ordered switch IDs. The 
 * Each drawing has at most 16 paths and 128 total points. Ink, estimated edges and polygon fill survive the display packet. Coordinates may extend beyond the picture so the renderer can clip edges to the fitted surface. The native and managed readers reject nonfinite or unreasonable values.
 * The display retains up to eight drawings. It selects the newest measurement at or before the preview picture and checks source, dimensions, controller epoch, analysis revision and active owner. A missed manual observation may retain a drawing for 250 ms. Pilot drawings expire after 300 ms. A source change, owner change or toggle cannot extend these limits.
 
-## Deferred verification
+## Verification
 
 The Studio source fixtures cover package identity, layer validation, malformed paths, clock skew, owner handoff, disabled state and the one-picture limit. The shared SDK fixtures exercise version and buffer checks, duplicate timestamps and unknown layers. The companion fixtures cover each layer separately, combined geometry, blank frames and camera cuts.
 
-Before enabling this channel, run the paired builds and fixtures. Compare the same recorded frames across the Stable and Experimental overlays, including partial occlusions, zoom, resolution changes, switch changes during an active pilot and repeated capture stops. Verify that manual guides leave controller output and saved progress unchanged. Confirm that disabling every layer releases its worker and that an unavailable guide package leaves capture operational.
+The isolated package and native smoke checks passed. Before enabling this channel, verify the overlays in a controlled session. Compare the same recorded frames across the Stable and Experimental overlays, including partial occlusions, zoom, resolution changes, switch changes during an active pilot and repeated capture stops. Verify that manual guides leave controller output and saved progress unchanged. Confirm that disabling every layer releases its worker and that an unavailable guide package leaves capture operational.

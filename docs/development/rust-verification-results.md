@@ -17,6 +17,18 @@ With output disabled, the two schedulers processed 77,684 identical events inclu
 
 Historical fidelity is a separate question. All 1,519 recorded requested outputs matched the most recent accepted handoff. The left stick and trigger checks matched 1,201 of 1,201 and the observed anchor crossings matched 10 of 10. But only 1,098 of 38,114 complete reports matched the historical report. Of 84 submitted predictions, the original run accepted 81 and the controlled replay accepted 69. Change logs lack the original poll schedule, complete script composition and wake timestamps. The replay also fixed the initial settings and disabled randomized variation. Keep live ownership and historical parity gates open.
 
+## Lua timing
+
+The release VM ran 128 warm-up and 4,096 measured synthetic ticks per case, using a logical tick interval of 4 ms. Three runs in the Rust test process excluded the CLR. Values below are medians of the per-run p99 times. The explicit step measures incremental collection only. Automatic collection inside a resume is included in hook and resume time.
+
+| Case | Resumes | Hook and resume µs | Explicit GC step µs |
+| --- | ---: | ---: | ---: |
+| Persistent state | 4,096 | 5.1 | 7.4 |
+| Temporary tables | 4,096 | 40.4 | 8.5 |
+| Cooperative wait | 1,024 | 3.9 | 6.2 |
+
+The wait case had 3,072 wait-only ticks. Regression cases covered budgets, restricted globals, memory limits, resume after errors, cancellation at wake, ordered audio cues and shared rehearsal. These data cannot establish interactive latency for private scripts or live add-ons.
+
 ## Vision contract
 
 The legacy managed adapter processed 1,200 accepted frames per synthetic case after 120 warmups. Input was 320 × 180 at a simulated 60 Hz. The tracking workload used three calls per frame, the other workloads one. The native column is the median of three separate runs of the V2 entry points on a dedicated thread.
@@ -48,6 +60,17 @@ Three runs of 24 CPU tensor comparisons had a maximum absolute difference of zer
 | 640 square | 4,896.10 | 2,460.45 | 1,186.00 |
 | 640 cropped | 3,867.90 | 1,735.85 | 846.45 |
 
+A test-only D3D11 pose shader used a resident 1440p input, a cached crop plan and full tensor readback. The following wall times include source copy submission, shader dispatch, staging, blocking map and copying to the CPU. Each trial used 12 warm-ups and 100 samples. Three runs matched the scalar reference exactly, with maximum absolute error below 5 × 10⁻¹² against the managed tensor. Capture and model inference were excluded.
+
+| Pose tensor | GPU p50 µs | p95 µs | p99 µs | Sync and host copy p50 µs |
+| --- | ---: | ---: | ---: | ---: |
+| 416 square | 518.25 | 853.50 | 1,337.30 | 463.75 |
+| 416 cropped | 503.85 | 741.60 | 1,355.70 | 449.20 |
+| 640 square | 1,087.40 | 1,587.90 | 1,849.80 | 1,006.10 |
+| 640 cropped | 982.10 | 1,516.50 | 1,685.60 | 918.25 |
+
+Keep AVX2 selected. The prototype was faster only at 640 square without a crop. Under current load the transfer cost dominated, and a clean idle-machine comparison is still needed. The separate D3D11 and CUDA temporal path kept its four-frame history resident. Across 42 cases the maximum absolute error against the managed reference was 2.39 × 10⁻⁷ or less. With a 160-pixel target and 1440p source, p50 was 4.70 ms full and 4.61 ms cropped. Over 4.1 ms of each was spent at the shader and status synchronization boundary. Readback of the entire history was for validation only.
+
 Fixed postprocessing fixtures checked coordinate mapping, confidence boundaries, ordering, invalid joints, ties, filtering and duplicate suppression. Each row below is the median of three runs of 100 samples. The measurements exclude model execution. OCR recognition accuracy on real labeled images still needs a separate comparison.
 
 | Workload | p50 µs | p95 µs | p99 µs |
@@ -55,6 +78,17 @@ Fixed postprocessing fixtures checked coordinate mapping, confidence boundaries,
 | YOLO, 8,400 boxes and two classes | 31.0 | 40.8 | 44.0 |
 | RTMO, 64 boxes and 17 joints | 10.8 | 10.8 | 12.1 |
 | OCR, 36 lines and 80 steps | 246.9 | 322.5 | 378.9 |
+
+## OCR comparison
+
+Three warm CPU trials used the paired text models on the same four rendered text images and one blank. Each trial compared 200 detector resizes and 50 complete OCR runs. Both implementations recognized all 12 labels and all five frames with no extra text. All 844,800 component-mask pixels, 12 boxes, confidences, five detector tensors and the final recognizer tensors of all four text images agreed exactly. The managed OCR code matched the frozen implementation apart from helper visibility.
+
+| Operation | Managed process CPU ms/frame | Rust process CPU ms/frame | Managed wall p50 ms | Rust wall p50 ms |
+| --- | ---: | ---: | ---: | ---: |
+| Detector resize | 3.438 | 0.547 | 3.292 | 0.505 |
+| Full recognition | 211.25 | 185.00 | 88.87 | 73.18 |
+
+Values are medians of three runs under load. Process CPU includes inference worker threads. Full recognition includes connected components and CTC decoding. Real gameplay image accuracy and latency under concurrent inference are unmeasured.
 
 ## Media and voice
 
@@ -65,3 +99,15 @@ On a local encrypted loopback with bridge subscribers, the old network wait sent
 ## GC coverage
 
 The 61 original benchmark tests passed together. The exporter self-test covers mixed GC and non-GC suspensions, restart ambiguity and loss. A real verifier probe produced nine markers for three deliberate blocking collections. The first short traced comparison covered 6,480 stages with 18 suspensions, zero reported lost events and no excluded stages. Its strict and optional late-restart results were identical. These are tool-validation results from before the decoder fix. Keep incomplete coverage unknown and report both restart boundaries.
+
+## Stack attribution
+
+The offline stack reader passed 30 self-tests. Its lifetime, coverage and allocation totals agreed with TraceGc on the deliberate GC probe, short decode comparison and controller replay. No lost events were reported. In controller replay, 447 of 448 allocation samples and 714 of 721 profiler samples had fully resolved stacks. The remaining stacks were partial. Sampling included program setup and report generation. External samples include waiting threads. Do not treat them as time spent running native code.
+
+## Engine subscribers and persistence
+
+Three local Rust-only media loopbacks decoded 142, 138 and 136 frames and received 231, 228 and 224 audio packets. Each sent and verified 30 voice packets and 30 independent outbound caption references. No managed callback was registered. A deliberately retained frame pool forced three drops in each run. A full diagnostic queue dropped 3, 2 and 2 packets and a backed-up caption queue shed or expired 84, 80 and 75 blocks. Fresh video and audio resumed. Conflicting writers were rejected. Voice renegotiation, channel shutdown, reattachment and generation changes were checked. These tests stop at native queue and route boundaries. Physical readers, monitors, device playback and on-disk muxing are separate.
+
+Eight native telemetry tests checked blocked consumers, loss counts, stale ownership, consent and reattachment. The first failed-start test reproduced delivery of a prior capture's event. The new capture boundary retires abandoned events without discarding final events during a normal stop. The updated collector also prevents double counting losses after repeated worker starts.
+
+A linked SQLite fixture reproduced three consent races involving a blocked writer, a pending database open and a stale queued enable request. Revocation now invalidates the previous generation synchronously. Five fresh final runs checked that opt-in remained disabled on reopen, old writes could not restore it, loss was reported and plugin sessions stayed distinct. The fixture used an isolated database with linked production code. Verify the complete published package separately.

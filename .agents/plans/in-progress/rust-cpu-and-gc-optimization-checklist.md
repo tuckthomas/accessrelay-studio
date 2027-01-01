@@ -1,6 +1,6 @@
 # End-to-end Rust real-time engine checklist
 
-**Status** - **43 of 79 items checked (54%)** on the paired migration branches. The remaining 36 items need execution, measured evidence or production approval. [Results and limitations](../../../docs/development/rust-verification-results.md). [Regression guide](../../../docs/development/rust-verification.md). [Implementation inventory](../../../docs/development/rust-engine-progress.md) and [frozen replay protocol](../../../docs/development/rust-replay.md). Builds and tests are authorized. Keep production cutover separate from Experimental verification.
+**Status** - **46 of 79 items checked (58%)** on the paired migration branches. The remaining 33 items need execution, measured evidence or production approval. [Results and limitations](../../../docs/development/rust-verification-results.md). [Regression guide](../../../docs/development/rust-verification.md). [Implementation inventory](../../../docs/development/rust-engine-progress.md) and [frozen replay protocol](../../../docs/development/rust-replay.md). Builds and tests are authorized. Keep production cutover separate from Experimental verification.
 
 **Architecture decision** - Rust owns the entire real-time path from media reception and physical input through presentation, vision, audio processing, output arbitration, deadline scheduling and controller transmission. C# manages the Studio UI, configuration, accounts and session lifecycle through asynchronous commands and telemetry. No frame, audio block, input sample or controller deadline may require managed execution.
 
@@ -22,7 +22,7 @@ A checked source task means its implementation is present. This does not establi
 | 1 | Codex with Claude on GC tooling | Fixed replay staged. GC-1 through GC-3 verified. Paired decoder measurement in progress. |
 | 2 | Codex | Experimental owns media, input, script execution and output. Paired controller replay passed. Physical devices, recovery and session coverage remain open. |
 | 3 | Codex | Both checkouts use live vision 3.3 and motion `0x00010003`. All six companion packages passed offline loading. Recorded parity covers a subset of the live contract. |
-| 4–5 | Codex | Capture, model workers, feedback, recording controls, diagnostics and preview are connected. Model fallback and shared detector routing are in source. Queue pressure and fixed detector references passed. Real model accuracy and full profiling remain open. |
+| 4–5 | Codex | Capture, model workers, feedback, recording controls, diagnostics and preview are connected. Model fallback and shared detector routing are in source. Queue pressure, detector references, GPU and CPU comparisons and labeled OCR passed. Real gameplay accuracy and native allocation tuning remain open. |
 | 6 | Codex audio, speech and caption agents | [Audio](../../../docs/development/rust-audio.md), [speech](../../../docs/development/rust-speech.md) and [caption](../../../docs/development/rust-captions.md) sources integrated. Voice loopback passed. Device and model checks remain open. |
 | 7 | Codex | [Publisher](../../../docs/development/experimental.md), startup guards, history, preview and [regression fixtures](../../../docs/development/rust-verification.md) prepared. Installation and full lifecycle validation remain open. |
 | 8 | Codex | Offline verification and paired measurements in progress. No production promotion. |
@@ -31,7 +31,7 @@ A checked source task means its implementation is present. This does not establi
 
 **GC-1 through GC-3** are integrated. All 61 Python tests passed. The exporter now distinguishes nested GC and non-GC restarts. Real verifier traces passed the strict normalizer. Unlocated loss excludes coverage. The optional late-restart mode also excludes ambiguous intervals. See [trace fields](../../../docs/development/rust-replay.md#offline-gc-correlation).
 
-**[GC-4 and GC-5](claude-gc-4-5.md)** are reserved for Claude. These cover allocation and thread sample stacks in a separate offline tool. Codex owns collection, integration and private measurements.
+**[GC-4 and GC-5](claude-gc-4-5.md)** are integrated. The stack reader passed all 30 self-tests and matched TraceGc allocation totals on three real verifier traces. **[GC-6](claude-gc-6.md)** is reserved for Claude to restrict reports to actual playback. Codex owns private measurement and integration.
 
 ## 0. Set up matching migration branches
 
@@ -94,7 +94,7 @@ These samples cover different builds and gameplay modes. They cannot establish t
 
 ### Script execution, movement and controller policies
 
-- [ ] **Evidence pending** Move `MacroEngine.Tick` and live `LuaControllerScript.cs` execution off MoonSharp in the managed poll loop. Host Lua from Rust and preserve the restricted API, instruction budget, waits, cancellation, tuning, script state and reset rules, replay, sound and plugin actions. Measure script VM pauses separately from .NET GC.
+- [x] [Native Lua replay and VM timing](../../../docs/development/rust-verification-results.md#lua-timing) Move `MacroEngine.Tick` and live `LuaControllerScript.cs` execution off MoonSharp in the managed poll loop. Host Lua from Rust and preserve the restricted API, instruction budget, waits, cancellation, tuning, script state and reset rules, replay, sound and plugin actions. Measure script VM pauses separately from .NET GC.
 - [ ] [Replay cases prepared](../../../docs/development/rust-lua-parity.md) Verify saved scripts, built-in sequences, moved add-on actions, pose signals, practice inputs and calibration trials against the same timestamped inputs. Keep the editor and MCP offline rehearsal synchronized with live semantics by running shared cases against `src/AccessRelayStudio.Application/LuaSimulation.cs` and the native runtime.
 - [x] **Source implemented** Move live `VisionMovement`, `VisionAutopilot`, `AutopilotActions` and goal selection into Rust. Preserve per-axis manual priority, hold ownership, offline-only restrictions, stop on manual input, stale evidence rejection and cancellation when a script starts. Discard delayed worker results after ownership changes.
 - [ ] **Evidence pending** Replace the shared managed lock and timer dependency in polling and scheduled releases. Preserve high-resolution wakes, late-wake freshness checks, cancellation and the single report writer for polling and deadline events. Verify the wireless sleep exception only under its existing Remote Play conditions.
@@ -132,10 +132,10 @@ Stable shares pixels and classification masks with Rust, with C# serializing obs
 
 ## 5. Optimize processing within the Rust engine
 
-- [ ] [Reference corpus prepared](../../../docs/development/rust-verification.md#image-and-detector-comparisons) Benchmark Rust SIMD and GPU paths for pose image resizing, channel conversion and normalization against the C# baseline. Include transfer and synchronization costs.
+- [x] [CPU and GPU compared](../../../docs/development/rust-verification-results.md#model-work) Benchmark Rust SIMD and GPU paths for pose image resizing, channel conversion and normalization against the C# baseline. Include transfer and synchronization costs.
 - [x] [Fixed references passed](../../../docs/development/rust-verification-results.md#model-work) Benchmark Rust pose and object postprocessing for filtering, sorting, keypoint extraction and duplicate suppression. Check detection ordering, confidence thresholds and coordinates against reference outputs.
 - [x] **Source implemented** Share native scene tracking and pose history across workers with explicit ownership and bounded retention.
-- [ ] [OCR fixtures prepared](../../../docs/development/rust-verification.md#image-and-detector-comparisons) Move live OCR preprocessing and connected-component analysis into Rust. Compare CPU cost and recognition accuracy with the baseline.
+- [x] [CPU OCR and labels compared](../../../docs/development/rust-verification-results.md#ocr-comparison) Move live OCR preprocessing and connected-component analysis into Rust. Compare CPU cost and recognition accuracy with the baseline.
 - [ ] Measure native allocations, process memory and CPU alongside managed GC metrics. Use the results to tune buffer sizes, worker counts and CPU or GPU execution.
 
 ## 6. Migrate live audio, voice commands and captions
