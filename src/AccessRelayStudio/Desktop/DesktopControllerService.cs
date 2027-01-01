@@ -343,6 +343,7 @@ internal sealed class DesktopControllerService : IDesktopModule, IMarketplaceIns
             switchesConnected = runtime?.SwitchesConnected == true,
             devices = sample?.Input.Devices ?? [], selectedDeviceId = sample?.Input.DeviceId,
             input = sample?.Input.State ?? default, output = sample?.Output ?? default,
+            engine = runtime?.ActiveControllerEngine,
             outputActive = runtime?.HasOutput == true, scriptsEnabled = runtime?.ScriptsEnabled == true,
             isStarting = Output.Opening, autoConnectError = _autoConnectError, hideControllerError = HideError, outputStatus = sample?.OutputStatus ?? "Controller output is off.",
             macro = sample?.Macro, meanPollMs = dashboard ? null : sample?.MeanPollMs,

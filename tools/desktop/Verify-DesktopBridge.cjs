@@ -12,6 +12,11 @@ const endpoint = argument('--endpoint', 'http://127.0.0.1:9339');
 const dataRoot = path.resolve(argument('--data-root'));
 const sourceHelper = argument('--source-helper');
 const roundTrip = argument('--playback-roundtrip');
+const rustEngine = process.argv.includes('--rust-engine');
+if (rustEngine) {
+  assert(sourceHelper && !roundTrip && !process.argv.includes('--damaged'),
+    'The Rust lifecycle check requires --source-helper and a clean isolated fixture.');
+}
 if (roundTrip) require('./Benchmarks/VerifiedListener.cjs')(new URL(endpoint).port, argument('--browser-pid'));
 assert(argument('--data-root'), 'Provide the isolated verification data root explicitly.');
 assert(['127.0.0.1', 'localhost'].includes(new URL(endpoint).hostname), 'Only a local verification host is supported.');
@@ -54,12 +59,20 @@ assert(['127.0.0.1', 'localhost'].includes(new URL(endpoint).hostname), 'Only a 
     assert(initial.settings.isVerification === true, 'Refusing to mutate a normal user-data session.');
     const relative = path.relative(dataRoot, path.resolve(initial.controller.profileDirectory));
     assert(relative && !relative.startsWith('..') && !path.isAbsolute(relative), 'The native data folder is outside the supplied isolated root.');
-    safeSession = true;
+    if (rustEngine) {
+      assert.equal(initial.settings.experimental, true, 'Expected the isolated Experimental build.');
+      assert(!initial.settings.startupError, 'Experimental startup failed.');
+    }
     assert.equal(initial.controller.status.outputActive, false);
     assert.equal(initial.controller.status.scriptsEnabled, false);
     assert.equal(initial.voice.status.isRunning, false);
     assert(!initial.vision.status.session?.running);
+    safeSession = true;
     group('Native startup preserves stopped controller, microphone and capture state.');
+    if (rustEngine) {
+      await until(async () => (await snapshot()).controller.status.engine === 'rust');
+      group('Experimental controller published a current snapshot with live output disabled.');
+    }
     if (roundTrip) {
       assert.deepEqual(relative, 'ControllerProfiles');
       assert(fs.existsSync(path.join(dataRoot, 'fixture-rollback')));
@@ -170,7 +183,9 @@ assert(['127.0.0.1', 'localhost'].includes(new URL(endpoint).hostname), 'Only a 
     assert(replay.source.includes('output.replay(400,'));
     assert(replay.source.includes('0,0,-32767\n') && replay.source.includes('200,0,32767\n'));
     assert.equal(migrated.bindings.find(b => b.control === 'b').luaScriptId, recordingId);
-    const edited = { ...replay, source: replay.source.replace('output.replay(400,', 'output.replay(450,').replace('0,0,-32767\n', '0,1000,-32767\n') };
+    if (rustEngine) assert.equal(initial.controller.limits.maximumRecordingMs, 15000);
+    const duration = rustEngine ? 15000 : 450;
+    const edited = { ...replay, source: replay.source.replace('output.replay(400,', 'output.replay(' + duration + ',').replace('0,0,-32767\n', '0,1000,-32767\n') };
     await command('controller.luaSave', { script: edited });
     assert.equal((await command('controller.luaGet', { id: recordingId })).source, edited.source);
     await assert.rejects(command('controller.luaSave', { script: { ...edited, source: 'function broken(' } }));
@@ -197,11 +212,45 @@ assert(['127.0.0.1', 'localhost'].includes(new URL(endpoint).hostname), 'Only a 
       const source = await until(async () => {
         assert(sourceProcess.exitCode === null, 'The synthetic source helper exited before a window appeared.');
         await command('vision.sourceRefresh');
-        return (await snapshot()).vision.sources.find(item => item.title === 'AccessRelay synthetic preview source');
+        return (await snapshot()).vision.sources.find(item => item.title === 'AccessRelay synthetic preview source'
+          && (!rustEngine || item.processId === sourceProcess.pid));
       });
       await command('vision.sourceSelect', { id: source.id });
       await command('app.page', { page: 'vision', visible: true });
       await command('vision.start', { loadModel: false });
+      if (rustEngine) {
+        const observe = (prior = 0) => until(async () => {
+          const { controller, vision } = await snapshot();
+          assert.equal(controller.status.outputActive, false);
+          assert.equal(controller.status.scriptsEnabled, false);
+          const { session, performance } = vision.status;
+          if (session?.captureFailed) throw new Error(session.message);
+          if (!session?.running || !(session.frames >= 2) || !performance?.totalFrames
+              || !(performance.measurementGeneration > prior)) return false;
+          assert.equal(controller.status.engine, 'rust');
+          assert.equal(session.canArm, false);
+          assert.equal(performance.nativeEngine, true);
+          assert.equal(performance.armed, false);
+          assert.equal(performance.windowAllocatedBytes, null);
+          assert.equal(performance.windowGen0Collections, null);
+          assert.equal(performance.windowGen1Collections, null);
+          assert.equal(performance.windowGen2Collections, null);
+          return performance.measurementGeneration;
+        });
+        const generation = await observe();
+        await command('vision.armedSet', { armed: false });
+        await command('controller.stopAll');
+        await until(async () => {
+          const { controller, vision, voice } = await snapshot();
+          assert.equal(controller.status.outputActive, false);
+          assert.equal(controller.status.scriptsEnabled, false);
+          assert.equal(voice.status.isRunning, false);
+          return !vision.status.stopping && !vision.status.session?.running && !vision.status.session?.canArm;
+        });
+        await command('vision.start', { loadModel: false, armed: false });
+        await observe(generation);
+        group('Rust window capture, absent managed counters, disarm, Stop All and restart through desktop commands.');
+      }
       const preview = await until(async () => (await snapshot()).vision.status.preview);
       const media = await page.evaluate(async url => {
         const response = await fetch(url), bytes = new Uint8Array(await response.arrayBuffer());

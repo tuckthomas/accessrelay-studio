@@ -36,6 +36,18 @@ internal sealed partial class StudioRuntime
     internal bool UsesNativeEngine => _input is NativeInputCatalog;
     private NativeInputCatalog Catalog => (NativeInputCatalog)_input;
     internal RustEngineSession? NativeEngine => Volatile.Read(ref _nativeOwner);
+    // Report an observed worker, not the chosen channel or an in-progress open.
+    internal string? ActiveControllerEngine
+    {
+        get
+        {
+            if (!UsesNativeEngine) return "managed";
+            lock (_sync)
+                return _nativeOwner is { } owner && owner.Generation == (ulong)_requestedGeneration &&
+                    _nativeState.Generation == owner.Generation && _nativeState.Sequence != 0 && !_nativeState.Failed
+                    ? "rust" : null;
+        }
+    }
     internal bool SwitchesConnected => UsesNativeEngine ? (NativeStatus.Connected & 4) != 0 : Switches?.Connected == true;
     internal bool SwitchesEnabled => UsesNativeEngine ? Catalog.Keys.Enabled : Switches?.Enabled == true;
     internal string? NativeFailure { get { lock (_sync) return _nativeError; } }
