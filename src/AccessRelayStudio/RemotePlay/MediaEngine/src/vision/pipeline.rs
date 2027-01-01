@@ -237,6 +237,7 @@ impl Session {
             capture: None,
             analysis: None,
         };
+        shared.capture.port.journal.begin_capture()?;
         session.capture = Some(shared.capture.spawn(target)?);
         session.analysis = Some(
             thread::Builder::new()

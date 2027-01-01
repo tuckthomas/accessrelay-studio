@@ -29,6 +29,7 @@ var scratch = Directory.CreateTempSubdirectory("AccessRelay-history-");
 try
 {
     if (args is [_, "--streams", var data]) await StreamChecks.Run(scratch.FullName, Path.GetFullPath(data));
+    else if (args is [_, "--telemetry"]) await TelemetryChecks.Run(scratch.FullName);
     else if (args is [_, "--policy"]) PolicyChecks.Run(scratch.FullName);
     else if (args is [_, "--recovery", var edgeData, var definition, .. var packs])
         await RecoveryChecks.Run(scratch.FullName, edgeData, definition, packs);

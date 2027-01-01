@@ -11,6 +11,8 @@ internal sealed partial class DesktopHistoryStore
 {
     private volatile StreamRetention _policy = new();
     private volatile bool _diagnosticsEnabled;
+    private readonly object _policyGate = new();
+    private bool _policyLoaded;
     private int _telemetryGeneration;
     internal int TelemetryGeneration => Volatile.Read(ref _telemetryGeneration);
     internal bool TelemetryEnabled => _diagnosticsEnabled && _policy.Enabled && !_stopping && _reason == null;
@@ -19,25 +21,43 @@ internal sealed partial class DesktopHistoryStore
     {
         // The regular database and a verification database both sit beside their own Diagnostics folder.
         string root = Path.GetDirectoryName(Path.GetDirectoryName(FilePath)!)!;
-        _diagnosticsEnabled = new DiagnosticStore(Path.Combine(root, "Diagnostics")).Read().Enabled;
+        bool savedConsent = new DiagnosticStore(Path.Combine(root, "Diagnostics")).Read().Enabled;
         var policy = db.LoadStreamPolicy();
-        bool revoke = !_diagnosticsEnabled;
-        _policy = revoke ? policy with { Enabled = false } : policy;
-        if (db.HasStreamPolicy) db.ConfigureStreamPolicy(_policy, revoke, false, DateTimeOffset.UtcNow);
+        bool revoke;
+        lock (_policyGate)
+        {
+            // Before Ready, only an explicit revocation can advance this generation.
+            // The reports file may already reflect a later switch back to enabled.
+            if (_telemetryGeneration == 0) _diagnosticsEnabled |= savedConsent;
+            revoke = !_diagnosticsEnabled || _telemetryGeneration != 0;
+            if (revoke) policy = policy with { Enabled = false };
+            _policy = policy;
+            _policyLoaded = true;
+        }
+        if (db.HasStreamPolicy) db.ConfigureStreamPolicy(policy, revoke, false, DateTimeOffset.UtcNow);
     }
 
-    internal async Task DiagnosticConsentAsync(bool enabled)
+    internal Task DiagnosticConsentAsync(bool enabled)
     {
-        _diagnosticsEnabled = enabled;
-        if (enabled || _reason != null) return;
-        Interlocked.Increment(ref _telemetryGeneration);
-        var off = _policy with { Enabled = false };
-        await MaintainAsync(db => db.ConfigureStreamPolicy(off, true, false, DateTimeOffset.UtcNow)).ConfigureAwait(false);
-        _policy = off;
+        StreamRetention off;
+        lock (_policyGate)
+        {
+            _diagnosticsEnabled = enabled;
+            if (enabled) return Task.CompletedTask;
+            // Revocation takes effect before the writer wakes. Turning reports
+            // back on during a blocked purge must not restore stream consent.
+            off = _policy with { Enabled = false };
+            _policy = off;
+            Interlocked.Increment(ref _telemetryGeneration);
+            if (!_policyLoaded) return Ready;
+            if (_reason != null && Ready.IsCompleted) return Task.CompletedTask;
+        }
+        return MaintainAsync(db => db.ConfigureStreamPolicy(off, true, false, DateTimeOffset.UtcNow));
     }
 
     internal async Task<object> StreamCommandAsync(string action, JsonElement args)
     {
+        int generation = TelemetryGeneration;
         await Ready.ConfigureAwait(false);
         if (_reason != null) return new { state = "unavailable", reason = _reason };
         string? Text(string name) => args.ValueKind == JsonValueKind.Object && args.TryGetProperty(name, out var field)
@@ -85,20 +105,29 @@ internal sealed partial class DesktopHistoryStore
         if (args.ValueKind != JsonValueKind.Object || !args.TryGetProperty("policy", out var json) ||
             json.Deserialize<StreamRetention>(JsonSerializerOptions.Web) is not { Valid: true } policy)
             return new { state = "badRequest", reason = "policy" };
-        if (policy.Enabled && !_diagnosticsEnabled) return new { state = "badRequest", reason = "diagnostics" };
+        bool Expired() => policy.Enabled && (!_diagnosticsEnabled || generation != TelemetryGeneration);
+        if (Expired()) return new { state = "badRequest", reason = "diagnostics" };
         bool clear = args.TryGetProperty("clear", out var value) && value.ValueKind == JsonValueKind.True;
         bool preview = action == "streamPreview";
         StreamExpiry? expiry = null;
         await MaintainAsync(db =>
         {
-            if (policy.Enabled && !_diagnosticsEnabled) throw new InvalidOperationException("Diagnostic storage is disabled.");
-            expiry = db.ConfigureStreamPolicy(policy, clear, preview, DateTimeOffset.UtcNow);
-            if (!preview)
+            if (Expired()) return;
+            var result = db.ConfigureStreamPolicy(policy, clear, preview, DateTimeOffset.UtcNow);
+            // Only configuration writers take this gate. No producer or SQLite
+            // operation waits under it. A revoke during the transaction wins.
+            lock (_policyGate)
             {
-                _policy = policy;
-                if (clear || !policy.Enabled) Interlocked.Increment(ref _telemetryGeneration);
+                if (Expired()) return;
+                expiry = result;
+                if (!preview)
+                {
+                    _policy = policy;
+                    if (clear || !policy.Enabled) Interlocked.Increment(ref _telemetryGeneration);
+                }
             }
         }).ConfigureAwait(false);
+        if (expiry == null) return new { state = "badRequest", reason = "diagnostics" };
         return new { state = "ready", expiry };
     }
 }
@@ -115,7 +144,7 @@ internal sealed partial class DesktopVisionService
         internal int Next;
     }
 
-    private static XboxStreamHistory BeginStreamHistory(DesktopHistoryStore store, string? previous)
+    internal static XboxStreamHistory BeginStreamHistory(DesktopHistoryStore store, string? previous)
     {
         int generation = store.TelemetryGeneration;
         return new(store, () => store.TelemetryEnabled && generation == store.TelemetryGeneration, previous);

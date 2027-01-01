@@ -2,8 +2,8 @@
 //! Consumers can drain a stopped capture while the same engine is still attached.
 use crate::{
     abi::ffi_guard,
-    control::scheduler::Receipt,
-    engine::{engine, invalid, state},
+    control::{bus::Port, scheduler::Receipt},
+    engine::{Error, engine, invalid, state},
     live_v3::MAX_RECORD,
 };
 use std::{
@@ -13,6 +13,9 @@ use std::{
         atomic::{AtomicBool, AtomicU64, Ordering::*},
     },
 };
+
+#[cfg(test)]
+mod telemetry_checks;
 
 pub const FEEDBACK: u32 = 1;
 pub const ENVIRONMENT: u32 = 2;
@@ -60,6 +63,19 @@ impl Default for Journal {
     }
 }
 impl Journal {
+    /// Called under the vision lifecycle lock before starting any producer.
+    /// Leave the queue intact at Stop so its old owner can drain final results.
+    /// A failed startup can skip that drain entirely. Never give its documents
+    /// to a new policy or profile on the same controller generation.
+    pub fn begin_capture(&self) -> Result<(), Error> {
+        let mut docs = self.docs.lock().map_err(|_| state("History unavailable"))?;
+        if !docs.is_empty() {
+            self.lost.fetch_add(docs.len() as u64, Relaxed);
+            docs.clear();
+        }
+        Ok(())
+    }
+
     pub fn listen(&self, active: bool) {
         self.enabled.store(false, Release);
         if let Ok(mut q) = self.incoming.lock() {
@@ -110,6 +126,30 @@ impl Journal {
     }
 }
 
+fn take_next(port: &Port, generation: u64) -> Result<(Header, Option<Box<[u8]>>), Error> {
+    if port.generation != generation {
+        return Err(state("History session expired"));
+    }
+    let journal = &port.journal;
+    let doc = journal
+        .docs
+        .lock()
+        .map_err(|_| state("History unavailable"))?
+        .pop_front();
+    let (mut header, body) = match doc {
+        Some(d) => (d.header, Some(d.body)),
+        None => (
+            Header {
+                generation,
+                ..Default::default()
+            },
+            None,
+        ),
+    };
+    header.lost = journal.lost.load(Acquire);
+    Ok((header, body))
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn ar_engine_pull_history_v1(
     id: u64,
@@ -129,27 +169,12 @@ pub unsafe extern "C" fn ar_engine_pull_history_v1(
             return Err(invalid("history ABI"));
         }
         let e = engine(id)?;
-        let port = e.port();
-        if port.generation != generation {
-            return Err(state("History session expired"));
-        }
-        let journal = &port.journal;
-        let doc = journal
-            .docs
-            .lock()
-            .map_err(|_| state("History unavailable"))?
-            .pop_front();
-        let mut result = Header {
-            generation,
-            ..Default::default()
-        };
-        if let Some(d) = doc {
-            result = d.header;
+        let (result, body) = take_next(e.port(), generation)?;
+        if let Some(data) = body {
             unsafe {
-                std::ptr::copy_nonoverlapping(d.body.as_ptr(), output, d.body.len());
+                std::ptr::copy_nonoverlapping(data.as_ptr(), output, data.len());
             }
         }
-        result.lost = journal.lost.load(Acquire);
         unsafe {
             header.write(result);
         }

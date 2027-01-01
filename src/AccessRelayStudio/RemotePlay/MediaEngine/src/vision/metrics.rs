@@ -63,6 +63,21 @@ impl Metrics {
         }
         q.push_back(s);
     }
+
+    fn drain(
+        &self,
+        out: &mut [std::mem::MaybeUninit<Sample>],
+    ) -> Result<(usize, u64), crate::engine::Error> {
+        let mut q = self
+            .queue
+            .lock()
+            .map_err(|_| state("metric queue unavailable"))?;
+        let n = q.len().min(out.len());
+        for (i, item) in q.drain(..n).enumerate() {
+            out[i].write(item);
+        }
+        Ok((n, self.lost.load(Relaxed)))
+    }
 }
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn ar_engine_metrics_v1(
@@ -97,23 +112,18 @@ pub unsafe extern "C" fn ar_engine_metrics_v1(
             .map_err(|_| state("Vision unavailable"))?
             .metrics()
             .ok_or_else(|| state("No capture"))?;
-        let mut q = metrics
-            .queue
-            .lock()
-            .map_err(|_| state("metric queue unavailable"))?;
-        let n = q.len().min(capacity);
-        for (i, item) in q.drain(..n).enumerate() {
-            unsafe {
-                out.add(i).write(item);
-            }
-        }
+        let batch = unsafe { std::slice::from_raw_parts_mut(out.cast(), capacity) };
+        let (n, losses) = metrics.drain(batch)?;
         unsafe {
             count.write(n);
-            lost.write(metrics.lost.load(Relaxed));
+            lost.write(losses);
         }
         Ok(())
     })
 }
+
+#[cfg(test)]
+mod telemetry_checks;
 
 #[cfg(test)]
 mod checks {

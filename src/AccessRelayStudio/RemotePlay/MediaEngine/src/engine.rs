@@ -358,40 +358,13 @@ pub unsafe extern "C" fn ar_engine_read_v1(
         }
         let e = engine(id)?;
         let port = e.port();
-        let mut latest = *port
-            .latest
-            .lock()
-            .map_err(|_| state("Snapshot unavailable"))?;
-        if !port.alive() {
-            latest.status = 0x8000_0000;
-            latest.output = Default::default();
-        }
-        let epoch = port.epoch.load(Acquire);
-        if latest.epoch != epoch {
-            latest.status &= !15;
-            latest.output = Default::default();
-            latest.epoch = epoch;
-            latest.trial_phase = 0;
-            latest.trial_key = 0;
-        }
-        if port.muted.load(Acquire) || port.destination.pending() {
-            latest.status &= !15;
-            latest.output = Default::default();
-        }
-        if !port.scripts_enabled.load(Acquire) {
-            latest.status &= !(1 << 10);
-        }
-        let ring = port
-            .events
-            .lock()
-            .map_err(|_| state("Event history unavailable"))?;
-        let mut used = 0;
-        for event in ring.iter().filter(|x| x.sequence > after).take(capacity) {
-            unsafe {
-                events.add(used).write(*event);
-            }
-            used += 1;
-        }
+        // A zero-capacity read is the health probe and may use a null pointer.
+        let batch = if capacity == 0 {
+            &mut []
+        } else {
+            unsafe { std::slice::from_raw_parts_mut(events.cast(), capacity) }
+        };
+        let (latest, used) = read_snapshot(port, after, batch)?;
         unsafe {
             snapshot.write(latest);
             count.write(used);
@@ -425,6 +398,49 @@ pub extern "C" fn ar_engine_close_v1(id: u64) -> i32 {
         Ok(())
     })
 }
+
+fn read_snapshot(
+    port: &Port,
+    after: u64,
+    out: &mut [std::mem::MaybeUninit<Event>],
+) -> Result<(Snapshot, usize), Error> {
+    let mut latest = *port
+        .latest
+        .lock()
+        .map_err(|_| state("Snapshot unavailable"))?;
+    if !port.alive() {
+        latest.status = 0x8000_0000;
+        latest.output = Default::default();
+    }
+    let epoch = port.epoch.load(Acquire);
+    if latest.epoch != epoch {
+        latest.status &= !15;
+        latest.output = Default::default();
+        latest.epoch = epoch;
+        latest.trial_phase = 0;
+        latest.trial_key = 0;
+    }
+    if port.muted.load(Acquire) || port.destination.pending() {
+        latest.status &= !15;
+        latest.output = Default::default();
+    }
+    if !port.scripts_enabled.load(Acquire) {
+        latest.status &= !(1 << 10);
+    }
+    let ring = port
+        .events
+        .lock()
+        .map_err(|_| state("Event history unavailable"))?;
+    let mut used = 0;
+    for event in ring.iter().filter(|x| x.sequence > after).take(out.len()) {
+        out[used].write(*event);
+        used += 1;
+    }
+    Ok((latest, used))
+}
+
+#[cfg(test)]
+mod telemetry_checks;
 
 #[cfg(test)]
 mod read_layout_checks {

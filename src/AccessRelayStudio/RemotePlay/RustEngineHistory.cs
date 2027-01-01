@@ -29,6 +29,19 @@ internal static partial class RustMediaEngineNative
         public uint Kind;
         public HistoryDisposition Flags;
         public uint Bytes, Reserved;
+
+        internal readonly bool Valid(ulong generation, int capacity)
+        {
+            if (Generation != generation || Reserved != 0 || Bytes > capacity || Lost > long.MaxValue) return false;
+            if (Bytes == 0) return Kind == 0 && Flags == 0;
+            return Kind switch
+            {
+                1 => ((uint)Flags & ~31u) == 0,
+                2 => Flags == 0,
+                4 => Flags == 0 && Token != 0 && Captured > 0 && Captured <= At && Bytes <= 1024,
+                _ => false
+            };
+        }
     }
 
     [LibraryImport(Library)]
@@ -41,8 +54,17 @@ internal sealed partial class RustEngineSession
     internal string RunId { get; private set; } = Guid.NewGuid().ToString("N");
     private CancellationTokenSource? _historyStop;
     private Task? _historyWorker;
-    private long _lostHistory;
-    internal long LostHistory => Interlocked.Read(ref _lostHistory);
+    // The journal lives for the whole controller generation. A new vision
+    // lease on that same controller sees the same cumulative native count.
+    internal sealed class HistoryLoss
+    {
+        private long _native, _rejected;
+        internal long Total => Interlocked.Read(ref _native) + Interlocked.Read(ref _rejected);
+        internal void Observe(ulong cumulative) => Interlocked.Exchange(ref _native, checked((long)cumulative));
+        internal void Reject() => Interlocked.Increment(ref _rejected);
+    }
+    private readonly HistoryLoss _historyLoss = new();
+    internal long LostHistory => _historyLoss.Total;
 
     private void StartHistory(ulong id, Guid profile, Action<EngineHistory>? deliver, INativePolicySession? persistence)
     {
@@ -51,7 +73,6 @@ internal sealed partial class RustEngineSession
         _historyWorker = Task.Run(async () =>
         {
             byte[] bytes = new byte[262144];
-            ulong seen = 0;
             while (true)
             {
                 try
@@ -61,8 +82,13 @@ internal sealed partial class RustEngineSession
                         ThrowIfFailed(ar_engine_pull_history_v1(id, _generation, out var h,
                             (nuint)Marshal.SizeOf<EngineHistoryHeader>(), ref bytes[0], (nuint)bytes.Length),
                             nameof(ar_engine_pull_history_v1));
-                        if (h.Lost > seen) Interlocked.Add(ref _lostHistory, checked((long)(h.Lost - seen)));
-                        seen = h.Lost;
+                        if (!h.Valid(_generation, bytes.Length))
+                        {
+                            _historyLoss.Reject();
+                            if (h.Bytes == 0) return;
+                            continue;
+                        }
+                        _historyLoss.Observe(h.Lost);
                         if (h.Bytes == 0)
                         {
                             if (stop.IsCancellationRequested) return;
@@ -70,14 +96,9 @@ internal sealed partial class RustEngineSession
                         }
                         try
                         {
-                            if (h.Bytes > bytes.Length || h.Generation != _generation || h.Reserved != 0 ||
-                                h.Kind is < 1 or > 4 || ((uint)h.Flags & ~31u) != 0)
-                                throw new InvalidDataException("Invalid history header.");
                             if (h.Kind == 4)
                             {
-                                if (persistence is null || h.Flags != 0 || h.Token == 0 ||
-                                    h.Captured <= 0 || h.Captured > h.At || h.Bytes > 1024)
-                                    throw new InvalidDataException("Invalid policy event.");
+                                if (persistence is null) throw new InvalidDataException("Unexpected policy event.");
                                 persistence.AcceptPolicyEvent(h.Token, h.Captured, bytes.AsSpan(0, (int)h.Bytes));
                                 continue;
                             }
@@ -98,7 +119,7 @@ internal sealed partial class RustEngineSession
                         }
                         catch (Exception error)
                         {
-                            Interlocked.Increment(ref _lostHistory);
+                            _historyLoss.Reject();
                             Trace.TraceWarning("History entry rejected. {0}", error.GetType().Name);
                         }
                     }
@@ -107,7 +128,7 @@ internal sealed partial class RustEngineSession
                 catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
                 catch (Exception error)
                 {
-                    Interlocked.Increment(ref _lostHistory);
+                    _historyLoss.Reject();
                     Trace.TraceWarning("Native history stopped. {0}", error.GetType().Name);
                     return;
                 }

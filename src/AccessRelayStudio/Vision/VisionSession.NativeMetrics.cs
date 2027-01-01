@@ -132,6 +132,7 @@ internal sealed partial class VisionSession
         long lost;
         VisionSessionStatus status;
         string? manifestHash;
+        RustEngineSession? owner;
         lock (_gate)
         {
             int n = _nativeSamples.Length;
@@ -146,7 +147,20 @@ internal sealed partial class VisionSession
             lost = _sampleLoss;
             status = _status;
             manifestHash = _modelHash;
+            owner = _captureOwner;
         }
+        // Controller counters span captures on this generation. An export
+        // racing a replacement must not attribute the new owner's losses to it.
+        var controller = _runtime.NativeStatus;
+        var engineCounters = owner != null && owner == _runtime.NativeEngine &&
+            controller.Generation == owner.Generation && controller.Sequence > 0
+            ? new
+            {
+                controller.Generation, controller.Epoch, controller.Sequence, controller.At,
+                controller.InputLost, controller.PublishLost, controller.CommandsLost,
+                controller.EventsLost, controller.CuesLost, historyLost = owner.LostHistory
+            }
+            : null;
         var processing = frames.Select(s => Stopwatch.GetElapsedTime(s.StartedTicks, s.CompletedTicks).TotalMilliseconds).Order().ToArray();
         double? P(double q) => processing.Length == 0 ? null : processing[(int)Math.Ceiling(processing.Length * q) - 1];
         return new
@@ -161,7 +175,7 @@ internal sealed partial class VisionSession
             sampleCount = frames.Length, p50Ms = P(.5), p95Ms = P(.95), p99Ms = P(.99), maximumMs = P(1),
             counters = new { stats.Observed, stats.Modes, stats.Backend, stats.Decisions, stats.Expired, stats.Dropped, stats.CaptureDrops, stats.Superseded, stats.Gaps,
                 stats.HistoryGaps, stats.PoseCount, stats.ObjectCount, stats.WorkerFailures, stats.PoseUs, stats.ObjectUs,
-                stats.CallsUs, stats.MaxCallUs, lostSamples = lost },
+                stats.CallsUs, stats.MaxCallUs, lostSamples = lost, engineCounters },
             performance = Performance
         };
     }
