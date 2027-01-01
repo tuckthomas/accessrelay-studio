@@ -1,5 +1,6 @@
 import unittest
-from stream_ab import compare, correlate_trace, correlate_vision, include_controller, report, schedule, summary
+from stream_ab import (compare, correlate_trace, correlate_vision, correlate_xbox_passes,
+                       include_controller, report, schedule, summary)
 
 
 class Tests(unittest.TestCase):
@@ -144,6 +145,64 @@ class Tests(unittest.TestCase):
                          dict(steps=[dict(step, Before=9999)]), dict(steps=[])):
             with self.assertRaises(ValueError):
                 include_controller(doc, [dict(stage="controller.steps", details={**metadata, **override})])
+
+    @staticmethod
+    def xbox_pass(decoder="rust-d3d12video", offset=0):
+        times = dict(decoder=decoder, sequence=60)
+        return dict(pid=11, frequency=1000, process_start_filetime=456, qpcFrequency=1000,
+                    backend="gstreamer" if decoder == "d3d12h264dec" else "rust",
+                    pair=1, fixture="fixture", profile="lan", workload="active",
+                    startTicks=1010 + offset, endTicks=1040 + offset,
+                    inputFrames=240, warmupFrames=60, decodeTiers={decoder: 61}, timedDecodeTiers={decoder: 1},
+                    metrics=dict(delivered_frames=[61], vision_ms=[15]),
+                    intervals=[dict(times, stage="decode", start=1012 + offset, end=1022 + offset),
+                               dict(times, stage="vision_processing", start=1022 + offset, end=1027 + offset)])
+
+    def test_xbox_passes_preserve_tiers_gaps_and_missing_frames(self):
+        identity = dict(pid=11, process_start=1000, process_start_filetime=456, frequency=1000)
+        trace = dict(identity, start=1011, end=1124, pauses=[[1013, 1015, 1019]], gaps=[[1022, 1024]])
+        source = dict(identity, trace=trace, intervals=[dict(start=1005, end=1006, stage="unrelated")])
+        rust, gst = self.xbox_pass(), self.xbox_pass("d3d12h264dec", 100)
+        rows = correlate_xbox_passes(source, [rust, dict(workload="idle"), gst])
+        self.assertEqual([(r["backend"], r["observed"], r["excluded"]) for r in rows],
+                         [("rust", 1, 1), ("gstreamer", 1, 1)])
+        self.assertEqual(rows[0]["missing_frames"], 179)
+        self.assertEqual(rows[0]["timed_decode_tiers"], {"rust-d3d12video": 1})
+        decode, vision = rows[0]["intervals"]
+        self.assertEqual((decode["gc_overlap_low_ms"], decode["gc_overlap_high_ms"]), (2, 6))
+        self.assertEqual(vision["gc_coverage"], "trace_gap")
+        self.assertEqual(rows[1]["intervals"][1]["gc_coverage"], "outside_trace")
+        self.assertEqual(rows[1]["intervals"][0]["gc_overlap_ms"], 0)
+        self.assertEqual(len(source["intervals"]), 1)
+        silent = dict(rust, decodeTiers={}, timedDecodeTiers={}, intervals=[], metrics=dict(delivered_frames=[0]))
+        empty, = correlate_xbox_passes(source, [silent])
+        self.assertEqual((empty["missing_frames"], empty["by_stage"]), (180, {}))
+
+    def test_xbox_pass_rejects_mismatched_coverage_and_clock(self):
+        source = dict(pid=11, process_start=1000, process_start_filetime=456, frequency=1000)
+        r = self.xbox_pass()
+        a, b = r["intervals"]
+        for changes in (dict(pid=2), dict(frequency=100), dict(process_start_filetime=5), dict(qpcFrequency=10),
+                        dict(intervals=None), dict(intervals=[a]), dict(intervals=[a, dict(b, start=1023)]),
+                        dict(intervals=[a, dict(b, sequence=61)]), dict(intervals=[a, dict(b, decoder="other")]),
+                        dict(intervals=[dict(a, sequence=59), dict(b, sequence=59)]), dict(endTicks=1025),
+                        dict(timedDecodeTiers={}), dict(decodeTiers={"d3d12h264dec": 61}),
+                        dict(metrics=dict(delivered_frames=[61], vision_ms=[15, 15]),
+                             intervals=[a, b, a, b], timedDecodeTiers={"rust-d3d12video": 2})):
+            with self.assertRaises(ValueError):
+                correlate_xbox_passes(source, [dict(r, **changes)])
+        for rows in ([], [r, r], [dict(workload="idle")]):
+            with self.assertRaises(ValueError):
+                correlate_xbox_passes(source, rows)
+
+    def test_pairing_separates_fallbacks(self):
+        gst = self.xbox_pass("d3d12h264dec")
+        rows = [self.xbox_pass(), gst, dict(self.xbox_pass("rust-sw-mft"), pair=2), dict(gst, pair=2)]
+        paired, missing = compare(rows)
+        self.assertEqual(missing, 0)
+        self.assertEqual([len(v) for k, v in paired.items() if k[-1] == "vision_ms"], [1, 1])
+        self.assertIn("rust-sw-mft", report(rows))
+        self.assertIn("rust-d3d12video", report(rows))
 
     def test_profiles(self):
         for profile, losses in zip(("lan", "single-0.1", "single-1", "burst", "jitter"), (0, 10, 100, 99, 0)):

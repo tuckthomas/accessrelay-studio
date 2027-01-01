@@ -23,7 +23,8 @@ args = filteredArgs.ToArray();
 
 // These opt-in checks must exercise the packaged candidate. Otherwise the
 // development resolver can select an older DLL from a source checkout.
-if (args is ["--rust-caption-document" or "--rust-control-replay" or "--xbox-rust-abi"])
+if (args is ["--rust-caption-document" or "--rust-control-replay" or "--xbox-rust-abi"]
+    or ["--xbox-ab-benchmark", _])
 {
     var engine = new FileInfo(Path.Combine(AppContext.BaseDirectory, "AccessRelay.MediaEngine.dll"));
     if (!engine.Exists || (engine.Attributes & FileAttributes.ReparsePoint) != 0)

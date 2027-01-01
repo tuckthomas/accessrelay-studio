@@ -32,7 +32,7 @@ GROUPS = (
     ("Connection", ("first_decode_ms",)),
     ("Recording", ("vision_delta_ms", "skipped_pct")),
     ("Reliability", ("soak_hours", "crashes", "leaks", "reconnect_failures",
-                     "voice_failures", "display_change_failures")),
+                     "voice_failures", "display_change_failures", "offer_failures", "premature_voice_accepts")),
 )
 METRICS = {key for _, keys in GROUPS for key in keys}
 
@@ -56,14 +56,41 @@ def schedule(profile, count, seed):
 
 
 def summary(values):
-    v = sorted(values)
+    v = list(values)
     if not v or any(type(x) not in (int, float) or not math.isfinite(x) for x in v):
         raise ValueError("measurements must be nonempty finite number arrays")
+    v.sort()
     return median(v), v[math.ceil(len(v) * .95) - 1], v[math.ceil(len(v) * .99) - 1]
 
 
+def _decoder_counts(row, key):
+    tiers = row.get(key)
+    if not isinstance(tiers, dict):
+        raise ValueError("missing decoder counts")
+    for decoder, count in tiers.items():
+        if (not isinstance(decoder, str) or type(count) is not int or count <= 0
+                or (row["backend"] == "gstreamer" and decoder != "d3d12h264dec")
+                or (row["backend"] == "rust" and decoder not in ("rust-d3d12video", "rust-dxva-mft", "rust-sw-mft")
+                    and not (decoder.startswith("rust-tier-") and decoder[10:].isascii() and decoder[10:].isdigit()))):
+            raise ValueError("invalid decoder for this backend")
+    return tiers
+
+
+def _decoder_label(row):
+    if "decodeTiers" not in row and "timedDecodeTiers" not in row:
+        return None
+    all_tiers = _decoder_counts(row, "decodeTiers")
+    timed = _decoder_counts(row, "timedDecodeTiers") if "timedDecodeTiers" in row else all_tiers
+    if any(n > all_tiers.get(k, 0) for k, n in timed.items()):
+        raise ValueError("timed frame count exceeds delivered frame count")
+    label = "+".join(sorted(all_tiers)) or "no-output"
+    if timed.keys() != all_tiers.keys():
+        label += " timed=" + ("+".join(sorted(timed)) or "none")
+    return label
+
+
 def compare(rows):
-    pairs = {}
+    pairs, labels = {}, {}
     for r in rows:
         if r["profile"] not in PROFILES or r["workload"] not in WORKLOADS:
             raise ValueError("unknown workload/profile")
@@ -82,14 +109,19 @@ def compare(rows):
                 raise ValueError("use arrays and one reliability total per pass")
             if k != "vision_delta_ms" and any(type(x) not in (int, float) or x < 0 for x in v):
                 raise ValueError("only vision_delta_ms can be negative")
+        labels[key, backend] = _decoder_label(r)
         pairs[key][backend] = {k: summary(v) for k, v in r["metrics"].items()}
     matched = {}
     missing = 0
-    for (fixture, profile, work, _), pair in pairs.items():
+    for key, pair in pairs.items():
+        fixture, profile, work, _ = key
         if len(pair) != 2:
             missing += 1
             continue
         a, b = pair["gstreamer"], pair["rust"]
+        left, right = labels[key, "gstreamer"], labels[key, "rust"]
+        if left is not None or right is not None:
+            fixture += f" [{left or 'unspecified'} vs {right or 'unspecified'}]"
         missing += len(a.keys() ^ b.keys())
         for k in a.keys() & b.keys():
             matched.setdefault((fixture, profile, work, k), []).append((a[k], b[k]))
@@ -127,6 +159,9 @@ def report(rows):
                 if len(trials) >= 3 and key in ("vision_ms", "single_recovery_ms", "burst_recovery_ms",
                                                "present_interval_ms", "dxgi_drops"):
                     status = "Regression" if any(x > 0 for x in delta[1:]) else "Tails match or improve"
+                if status == "Tails match or improve" and any(
+                        flag in fixture for flag in ("+", "rust-tier-", "unspecified", "no-output", "timed=none")):
+                    status = "Review decoder changes"
                 lines.append(f"| {index}. {title} / {key} | {fixture}, {profile}, {work} | {len(trials)} | "
                              f"{fmt(a)} | {fmt(b)} | {fmt(delta)} | {status} |")
     lines += ["", "**HOLD** until joint review of all metric groups, repeated matched workloads, two-hour soaks,",
@@ -239,23 +274,26 @@ def correlate_trace(document):
             "by_stage_high": _overlap_summary(rows, "gc_overlap_high_ms")}
 
 
-def correlate_vision(document, diagnostic):
-    """Join one bounded diagnostic window by process lifetime, without copying private settings."""
-    engine = diagnostic.get("engine")
-    if (engine not in ("managed", "rust") or type(diagnostic.get("version")) is not int
-            or diagnostic["version"] != (4 if engine == "managed" else 5)):
-        raise ValueError("expected a managed v4 or Rust v5 frame diagnostic with exact timestamps")
-    for field, name in (("processId", "pid"), ("stopwatchFrequency", "frequency"),
-                        ("processStartFileTimeUtc", "process_start_filetime")):
-        value = diagnostic.get(field)
-        if (type(value) is not int or value <= 0 or type(document.get(name)) is not int
-                or document[name] != value):
+def _same_process(document, record, names=("pid", "frequency", "process_start_filetime")):
+    for field, key in zip(names, ("pid", "frequency", "process_start_filetime")):
+        value = record.get(field)
+        if (type(value) is not int or value <= 0 or type(document.get(key)) is not int
+                or document[key] != value):
             raise ValueError(f"missing or mismatched {field}")
     trace = document.get("trace")
     if trace is not None and "process_start_filetime" in trace:
         stamp = trace["process_start_filetime"]
         if type(stamp) is not int or stamp != document["process_start_filetime"]:
             raise ValueError("GC events belong to another process lifetime")
+
+
+def correlate_vision(document, diagnostic):
+    """Join one bounded diagnostic window by process lifetime, without copying private settings."""
+    engine = diagnostic.get("engine")
+    if (engine not in ("managed", "rust") or type(diagnostic.get("version")) is not int
+            or diagnostic["version"] != (4 if engine == "managed" else 5)):
+        raise ValueError("expected a managed v4 or Rust v5 frame diagnostic with exact timestamps")
+    _same_process(document, diagnostic, ("processId", "stopwatchFrequency", "processStartFileTimeUtc"))
     frames, count = diagnostic.get("frames"), diagnostic.get("sampleCount")
     if (not isinstance(frames, list) or type(count) is not int or count != len(frames)
             or not 1 <= count <= 2048):
@@ -328,21 +366,12 @@ def include_controller(document, events):
     if ticks is not None and (not isinstance(ticks, list) or len(ticks) != 2
                               or any(type(x) is not int for x in ticks) or not 0 <= ticks[0] < ticks[1]):
         raise ValueError("invalid controller completion window")
-    identity = ("pid", "frequency", "process_start_filetime")
-    if any(type(document.get(k)) is not int or document[k] <= 0 for k in identity):
-        raise ValueError("expected process identity for the controller trace")
-    trace = document.get("trace")
-    if trace is not None and "process_start_filetime" in trace:
-        stamp = trace["process_start_filetime"]
-        if type(stamp) is not int or stamp != document["process_start_filetime"]:
-            raise ValueError("GC events belong to another process lifetime")
     intervals, sessions = list(extra), {}
     for event in events:
         if event.get("stage") != "controller.steps":
             continue
         batch = event["details"]
-        if any(type(batch.get(k)) is not int or batch[k] != document[k] for k in identity):
-            raise ValueError("controller trace belongs to another process or QPC clock")
+        _same_process(document, batch)
         session, generation, lost = (batch[k] for k in ("session", "generation", "lost"))
         steps = batch["steps"]
         if (any(type(x) is not int for x in (session, generation, lost)) or min(session, generation) <= 0
@@ -377,6 +406,75 @@ def include_controller(document, events):
     return {**document, "intervals": intervals}, list(sessions.values())
 
 
+def correlate_xbox_passes(document, passes):
+    """Keep the synthetic decoder comparison separate from full Studio replays."""
+    results, seen = [], set()
+    for row in passes:
+        if not isinstance(row, dict):
+            raise ValueError("invalid Xbox benchmark row")
+        if not any(k in row for k in ("warmupFrames", "intervals", "timedDecodeTiers")):
+            if row.get("profile") in ("burst", "single-1") or row.get("workload") == "idle":
+                continue  # Recovery and reliability passes have no streaming samples.
+            raise ValueError("missing Xbox timing metadata")
+        _same_process(document, row)
+        backend, pair, fixture, profile, work = (row.get(k) for k in
+                                                 ("backend", "pair", "fixture", "profile", "workload"))
+        if (backend not in ("gstreamer", "rust") or type(pair) is not int or pair <= 0
+                or not isinstance(fixture, str) or not fixture.strip() or profile != "lan"
+                or work not in ("active", "pose", "recording")):
+            raise ValueError("invalid Xbox streaming pass")
+        key = (backend, pair, fixture, profile, work)
+        if key in seen:
+            raise ValueError("duplicate Xbox streaming pass")
+        seen.add(key)
+        start, end, hz, total, warmup = (row.get(k) for k in
+            ("startTicks", "endTicks", "qpcFrequency", "inputFrames", "warmupFrames"))
+        if (any(type(v) is not int for v in (start, end, hz, total, warmup, document.get("process_start")))
+                or not document["process_start"] <= start < end or hz != document["frequency"]
+                or total != 240 or warmup != 60):
+            raise ValueError("invalid Xbox pass clocks or fixture bounds")
+        delivered = _decoder_counts(row, "decodeTiers")
+        timed = _decoder_counts(row, "timedDecodeTiers")
+        counts = sum(timed.values())
+        metrics = row.get("metrics")
+        if (not isinstance(metrics, dict) or metrics.get("delivered_frames") != [sum(delivered.values())]
+                or type(metrics["delivered_frames"][0]) is not int
+                or not isinstance(metrics.get("vision_ms", []), list) or len(metrics.get("vision_ms", [])) != counts
+                or counts > total - warmup or any(n > delivered.get(k, 0) for k, n in timed.items())):
+            raise ValueError("inconsistent Xbox sample counts")
+        intervals = row.get("intervals")
+        if not isinstance(intervals, list) or len(intervals) != 2 * counts:
+            raise ValueError("expected complete decode and vision intervals from ACCESSRELAY_XBOX_AB_TRACE=1")
+        samples, decoders, stages = set(), {}, []
+        for i in range(0, len(intervals), 2):
+            a, b = intervals[i:i + 2]
+            if (not isinstance(a, dict) or not isinstance(b, dict)
+                    or a.get("stage") != "decode" or b.get("stage") != "vision_processing"
+                    or any(type(item.get(k)) is not int for item in (a, b) for k in ("sequence", "start", "end"))
+                    or not start <= a["start"] <= a["end"] == b["start"] <= b["end"] <= end
+                    or a["start"] == b["end"] or a["sequence"] != b["sequence"]
+                    or not warmup <= a["sequence"] < total or a["sequence"] in samples
+                    or not isinstance(a.get("decoder"), str) or a["decoder"] not in timed
+                    or a["decoder"] != b.get("decoder")):
+                raise ValueError("unpaired or invalid Xbox frame timing")
+            samples.add(a["sequence"])
+            decoder = a["decoder"]
+            decoders[decoder] = decoders.get(decoder, 0) + 1
+            for item in (a, b):
+                stages.append({k: item[k] for k in ("stage", "sequence", "start", "end", "decoder")})
+        if decoders != timed:
+            raise ValueError("decoder counts do not match the timed frames")
+        result = correlate_trace({**document, "intervals": stages})
+        result.update(backend=backend, pair=pair, fixture=fixture, profile=profile, workload=work,
+                      start=start, end=end, process_start_filetime=document["process_start_filetime"],
+                      decode_tiers=delivered, timed_decode_tiers=timed, timed_frames=counts,
+                      missing_frames=total - warmup - counts, warmup_frames=warmup)
+        results.append(result)
+    if not results:
+        raise ValueError("no Xbox streaming passes")
+    return results
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--seed", type=int, default=20261225)
@@ -388,9 +486,10 @@ def main():
     action.add_argument("--schema", action="store_true")
     parser.add_argument("--vision", type=Path, help="include a frame diagnostic with --correlate")
     parser.add_argument("--controller", type=Path, help="include the controller steps in a benchmark JSONL trace")
+    parser.add_argument("--xbox-ab", type=Path, help="correlate each traced Xbox benchmark pass separately")
     args = parser.parse_args()
-    if (args.vision or args.controller) and not args.correlate:
-        parser.error("--vision and --controller require --correlate")
+    if (args.vision or args.controller or args.xbox_ab) and not args.correlate:
+        parser.error("--vision, --controller and --xbox-ab require --correlate")
     if args.profiles:
         args.profiles.mkdir(exist_ok=True, parents=True)
         for p in PROFILES:
@@ -400,6 +499,8 @@ def main():
                 writer.writerows(schedule(p, args.packets, args.seed))
     elif args.correlate:
         document = json.loads(args.correlate.read_text(encoding="utf-8-sig"))
+        if args.xbox_ab:
+            document.setdefault("intervals", [])
         if args.controller:
             with args.controller.open(encoding="utf-8-sig") as source:
                 document, sessions = include_controller(document, (json.loads(s) for s in source if s.strip()))
@@ -410,6 +511,9 @@ def main():
             result = correlate_trace(document)
         if args.controller:
             result["controller_sessions"] = sessions
+        if args.xbox_ab:
+            with args.xbox_ab.open(encoding="utf-8-sig") as source:
+                result["xbox_passes"] = correlate_xbox_passes(document, (json.loads(s) for s in source if s.strip()))
         print(json.dumps(result, allow_nan=False))
     elif args.compare:
         print(report(json.loads(s) for s in args.compare.read_text(encoding="utf-8-sig").splitlines() if s.strip()))

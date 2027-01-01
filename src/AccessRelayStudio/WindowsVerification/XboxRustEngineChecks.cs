@@ -127,11 +127,8 @@ internal static class XboxRustEngineChecks
             int rc1;
             fixed (byte* p1 = lowResAnnexB)
                 rc1 = RustMediaEngineNative.ar_media_decoder_submit(decoder, (nint)p1, (nuint)lowResAnnexB.Length, 16_666_600, 1, 1, ref f1);
-            if (rc1 != RustMediaEngineNative.Ok)
-            {
-                fixed (byte* p1 = lowResAnnexB)
-                    rc1 = RustMediaEngineNative.ar_media_decoder_submit(decoder, 0, 0, 0, 0, 0, ref f1);
-            }
+            if (rc1 == RustMediaEngineNative.ErrNotReady)
+                rc1 = RustMediaEngineNative.ar_media_decoder_submit(decoder, 0, 0, 0, 0, 0, ref f1);
             RustMediaEngineNative.ThrowIfFailed(rc1, "StandaloneDecoder 320x180 decode");
             try
             {
@@ -148,7 +145,7 @@ internal static class XboxRustEngineChecks
             int rc2;
             fixed (byte* p2 = hiResAnnexB)
                 rc2 = RustMediaEngineNative.ar_media_decoder_submit(decoder, (nint)p2, (nuint)hiResAnnexB.Length, 33_333_200, 1, 1, ref f2);
-            if (rc2 != RustMediaEngineNative.Ok)
+            if (rc2 == RustMediaEngineNative.ErrNotReady)
                 rc2 = RustMediaEngineNative.ar_media_decoder_submit(decoder, 0, 0, 0, 0, 0, ref f2);
             RustMediaEngineNative.ThrowIfFailed(rc2, "StandaloneDecoder 2560x1440 switch decode");
             try

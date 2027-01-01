@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text.Json;
@@ -11,25 +10,124 @@ using static AccessRelayStudio.RemotePlay.GStreamerNative;
 /// <summary>
 /// Phase 7 paired A/B benchmark runner comparing Stage 1-optimized GStreamer
 /// (`d3d12h264dec` -> `D3D12ClassifiedSurface`) vs Rust `AccessRelay.MediaEngine`
-/// (HW DXVA MFT -> pre-warmed zero-copy D3D11/D3D12 shared NV12 -> `D3D12ClassifiedSurface`)
+/// (automatic selection of D3D12 Video, DXVA MFT or software MFT -> `D3D12ClassifiedSurface`)
 /// on identical 2560x1440/60 H.264 fixtures, emitting JSONL for `stream_ab.py`.
 /// </summary>
 internal static partial class XboxAbBenchmark
 {
     private const int Width = 2560, Height = 1440, FrameCount = 240, Warmup = 60, Pairs = 3;
-    private const int ReconnectCycles = 10;
+    private const int OfferCycles = 10;
     private const string FixtureId = "1440p60-NVENC-27Mbps-240f-D3D12-NV12";
     private const string RecordingCaps = "video/x-h264,stream-format=byte-stream,alignment=au,width=2560,height=1440,framerate=60/1";
     private static readonly VisionColorRules Rules = new(120, 25, 100, 40, 148, 22, 115, 85, 65, 0, 60);
     private static readonly VisionBand[] BenchBands = [new(160, 100, 200, 0, 0, 40), new(1280, 100, 200, 0, 0, 40)];
     private static readonly float[] BenchPositions = [.1f, .4f, .7f];
 
-    private sealed record FixtureFrame(nint Sample, byte[] AnnexB, long PtsNs, bool IsIdr);
+    private sealed record FixtureFrame(nint Sample, byte[] AnnexB, long PtsNs, bool IsIdr, bool HasPts);
+
+    private const string GstDecoder = "d3d12h264dec";
+    private static readonly bool TraceFrames = Environment.GetEnvironmentVariable("ACCESSRELAY_XBOX_AB_TRACE") == "1";
+    private readonly record struct Baseline(string Decoder, double MedianMs);
+    private readonly record struct Interval(string stage, long start, long end, int sequence, string decoder);
+
+    // Use the tier exported with each output. An ABI capability or startup
+    // preference cannot tell us whether the decoder fell back during the pass.
+    private static string RustDecoder(uint tier) => tier switch
+    {
+        1 => "rust-d3d12video",
+        2 => "rust-dxva-mft",
+        3 => "rust-sw-mft",
+        _ => $"rust-tier-{tier}"
+    };
+
+    private static void CountTier(Dictionary<string, int> counts, string decoder) =>
+        counts[decoder] = counts.GetValueOrDefault(decoder) + 1;
+
+    private sealed class StreamingTiming
+    {
+        // The shared fixture uses distinct presentation times. The MFT path
+        // truncates to 100 ns, so use that precision for both backends.
+        private readonly Dictionary<long, int> _sequence = new(FrameCount);
+        private readonly long[] _started;
+        internal readonly Dictionary<string, int> DecodeTiers = new(3);
+        internal readonly Dictionary<string, int> TimedDecodeTiers = new(3);
+        internal readonly List<double> VisionMs = new(FrameCount - Warmup);
+        internal readonly List<Interval>? Intervals = TraceFrames ? new(2 * (FrameCount - Warmup)) : null;
+        internal int Delivered { get; private set; }
+        internal long FirstDecodedTicks { get; private set; }
+
+        internal StreamingTiming(List<FixtureFrame> fixture)
+        {
+            _started = new long[fixture.Count];
+            for (int i = 0; i < fixture.Count; i++)
+            {
+                long key = fixture[i].PtsNs / 100;
+                // Keep the synthetic playback fallback out of timing evidence.
+                if (!fixture[i].HasPts || !_sequence.TryAdd(key, i)) _sequence[key] = -1;
+            }
+        }
+
+        // GStreamer invokes this on its streaming thread. Only the ticks change
+        // after construction. Both backends skip the same input ordinals even
+        // if a warm-up frame is dropped, reordered or returned on drain.
+        internal void Submitted(long ptsNs)
+        {
+            if (ptsNs >= 0 && _sequence.TryGetValue(ptsNs / 100, out int sequence) && sequence >= Warmup)
+                Interlocked.CompareExchange(ref _started[sequence], Stopwatch.GetTimestamp(), 0);
+        }
+
+        internal long Returned()
+        {
+            if (Intervals is null && Delivered != 0) return 0;
+            long now = Stopwatch.GetTimestamp();
+            if (Delivered == 0) FirstDecodedTicks = now;
+            return now;
+        }
+
+        internal void Completed(long ptsNs, long decoded, long end, string decoder)
+        {
+            Delivered++;
+            CountTier(DecodeTiers, decoder);
+            if (ptsNs < 0 || !_sequence.TryGetValue(ptsNs / 100, out int sequence) || sequence < Warmup) return;
+            long start = Interlocked.Exchange(ref _started[sequence], -1); // Consume at most once, including on drain.
+            if (start <= 0 || end <= start) return;
+            VisionMs.Add(Math.Round(Stopwatch.GetElapsedTime(start, end).TotalMilliseconds, 4));
+            CountTier(TimedDecodeTiers, decoder);
+            if (Intervals == null || decoded < start || decoded > end) return;
+            Intervals.Add(new("decode", start, decoded, sequence, decoder));
+            Intervals.Add(new("vision_processing", decoded, end, sequence, decoder));
+        }
+    }
+
+    private static string SerializePass(string backend, int pair, string profile, string workload,
+        Dictionary<string, object> metrics, long start, long end, Dictionary<string, int> decodeTiers,
+        StreamingTiming? streaming = null)
+    {
+        var row = new Dictionary<string, object?>
+        {
+            ["backend"] = backend, ["pair"] = pair, ["fixture"] = FixtureId,
+            ["profile"] = profile, ["workload"] = workload, ["metrics"] = metrics,
+            ["pid"] = Environment.ProcessId, ["process_start_filetime"] = BenchmarkProcess.StartFileTimeUtc,
+            ["startTicks"] = start, ["endTicks"] = end, ["frequency"] = Stopwatch.Frequency,
+            ["qpcFrequency"] = Stopwatch.Frequency, ["decodeTiers"] = decodeTiers
+        };
+        if (streaming != null)
+        {
+            row["inputFrames"] = FrameCount;
+            row["warmupFrames"] = Warmup;
+            row["timedDecodeTiers"] = streaming.TimedDecodeTiers;
+            if (streaming.Intervals != null) row["intervals"] = streaming.Intervals;
+        }
+        return JsonSerializer.Serialize(row);
+    }
 
     internal static void Run(string jsonlPath)
     {
+        if (File.Exists(jsonlPath)) throw new IOException("Choose a new Xbox benchmark output file.");
         Initialize();
         var abi = RustMediaEngineNative.CheckAbi();
+        if (abi.QpcFrequency != Stopwatch.Frequency)
+            throw new InvalidDataException("The Xbox engine and host use different timing frequencies.");
         if ((abi.Capabilities & RustMediaEngineNative.CapD3D12Available) != 0)
             _ = RustMediaEngineNative.ar_media_warmup(Width, Height);
 
@@ -37,15 +135,15 @@ internal static partial class XboxAbBenchmark
         if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
 
         var fixture = BuildSharedFixture();
-        WarmupGStreamer(fixture);
-        var rows = new List<string>();
-        using var pacer = new HighResPacer();
-        using var gpuCounter = new ProcessGpuCounter();
-        gpuCounter.BeginSample();
-        Thread.Sleep(120);
-        _ = gpuCounter.EndSample();
         try
         {
+            WarmupGStreamer(fixture);
+            var rows = new List<string>();
+            using var pacer = new HighResPacer();
+            using var gpuCounter = new ProcessGpuCounter();
+            gpuCounter.BeginSample();
+            Thread.Sleep(120);
+            _ = gpuCounter.EndSample();
             Console.WriteLine($"Encoded shared fixture: {fixture.Count} frames at {Width}x{Height}/60 (GOP=60, zero B-frames, 27 Mbps NVENC). " +
                 $"pacer={(pacer.IsHighRes ? "high-res-timer" : "sleep-fallback")} gpuCounter={(gpuCounter.IsAvailable ? "pdh" : "unavailable")}");
             for (int pair = 1; pair <= Pairs; pair++)
@@ -54,19 +152,20 @@ internal static partial class XboxAbBenchmark
                 string[] order = gstFirst ? ["gstreamer", "rust"] : ["rust", "gstreamer"];
                 foreach (string backend in order)
                 {
-                    var (activeRow, activeMedian) = RunStreamingPass(backend, pair, "lan", "active", fixture,
-                        withPose: false, withRecording: false, baselineMedianMs: null, pacer, gpuCounter);
+                    var (activeRow, activeBaseline) = RunStreamingPass(backend, pair, "lan", "active", fixture,
+                        withPose: false, withRecording: false, baseline: null, pacer, gpuCounter);
                     rows.Add(activeRow);
                     rows.Add(RunStreamingPass(backend, pair, "lan", "pose", fixture,
-                        withPose: true, withRecording: false, baselineMedianMs: null, pacer, gpuCounter).Row);
+                        withPose: true, withRecording: false, baseline: null, pacer, gpuCounter).Row);
                     rows.Add(RunStreamingPass(backend, pair, "lan", "recording", fixture,
-                        withPose: false, withRecording: true, baselineMedianMs: activeMedian, pacer, gpuCounter).Row);
+                        withPose: false, withRecording: true, baseline: activeBaseline, pacer, gpuCounter).Row);
                     rows.Add(RunRecoveryPass(backend, pair, "single-1", fixture, dropCount: 1, pacer));
                     rows.Add(RunRecoveryPass(backend, pair, "burst", fixture, dropCount: 3, pacer));
                     rows.Add(RunReliabilityPass(backend, pair, fixture));
                 }
             }
-            File.WriteAllLines(jsonlPath, rows);
+            using (var writer = new StreamWriter(new FileStream(jsonlPath, FileMode.CreateNew, FileAccess.Write, FileShare.None)))
+                foreach (var row in rows) writer.WriteLine(row);
             Console.WriteLine($"Wrote {rows.Count} paired JSONL records to {jsonlPath}");
         }
         finally
@@ -89,27 +188,38 @@ internal static partial class XboxAbBenchmark
             int idx = 0;
             while (gst_app_sink_try_pull_sample(sink, 10_000_000_000) is var sample && sample != 0)
             {
-                nint buffer = gst_sample_get_buffer(sample);
-                long pts = XboxStatsCollector.PresentationTimestamp(buffer);
-                if (gst_buffer_map(buffer, out Map map, 1) == 0)
-                {
-                    gst_mini_object_unref(sample);
-                    throw new IOException("Failed to map encoded fixture frame.");
-                }
                 try
                 {
-                    byte[] bytes = new byte[(int)map.Size];
-                    Marshal.Copy(map.Data, bytes, 0, bytes.Length);
-                    bool isIdr = ContainsIdrNal(bytes);
-                    list.Add(new(sample, bytes, pts >= 0 ? pts : idx * 16_666_600L, isIdr));
+                    nint buffer = gst_sample_get_buffer(sample);
+                    long pts = XboxStatsCollector.PresentationTimestamp(buffer);
+                    if (gst_buffer_map(buffer, out Map map, 1) == 0)
+                        throw new IOException("Failed to map encoded fixture frame.");
+                    byte[] bytes;
+                    try
+                    {
+                        bytes = new byte[checked((int)map.Size)];
+                        Marshal.Copy(map.Data, bytes, 0, bytes.Length);
+                    }
+                    finally { gst_buffer_unmap(buffer, ref map); }
+                    list.Add(new(sample, bytes, pts >= 0 ? pts : idx * 16_666_600L, ContainsIdrNal(bytes), pts >= 0));
                     idx++;
                 }
-                finally { gst_buffer_unmap(buffer, ref map); }
+                catch
+                {
+                    gst_mini_object_unref(sample);
+                    throw;
+                }
             }
+            if (list.Count != FrameCount)
+                throw new IOException($"Fixture produced {list.Count}/{FrameCount} frames.");
+            return list;
+        }
+        catch
+        {
+            foreach (var item in list) gst_mini_object_unref(item.Sample);
+            throw;
         }
         finally { gst_element_set_state(enc, 1); gst_object_unref(sink); gst_object_unref(enc); }
-        if (list.Count < FrameCount) throw new IOException($"Fixture only produced {list.Count}/{FrameCount} frames.");
-        return list;
     }
 
     private static void WarmupGStreamer(List<FixtureFrame> fixture)
@@ -154,10 +264,11 @@ internal static partial class XboxAbBenchmark
         return false;
     }
 
-    private static (string Row, double MedianMs) RunStreamingPass(string backend, int pair, string profile, string workload,
-        List<FixtureFrame> fixture, bool withPose, bool withRecording, double? baselineMedianMs,
+    private static (string Row, Baseline? Reference) RunStreamingPass(string backend, int pair, string profile, string workload,
+        List<FixtureFrame> fixture, bool withPose, bool withRecording, Baseline? baseline,
         HighResPacer pacer, ProcessGpuCounter gpuCounter)
     {
+        var timing = new StreamingTiming(fixture);
         using var proc = Process.GetCurrentProcess();
         var cpuBefore = proc.TotalProcessorTime;
         var systemBefore = SystemPerformanceMonitor.ReadCpuTimes();
@@ -167,17 +278,14 @@ internal static partial class XboxAbBenchmark
         gpuCounter.BeginSample();
         long wallStart = Stopwatch.GetTimestamp();
 
-        var visionMs = new List<double>(FrameCount);
-        double firstDecodeMs = 0;
-        int delivered = 0;
         byte[] thumb = withPose ? new byte[416 * 180 * 4] : [];
         using CompressedShotRing? ring = withRecording ? new CompressedShotRing() : null;
         var diagEntries = withRecording ? new List<DiagnosticRecording.FrameEntry>(FrameCount) : null;
 
         if (backend == "gstreamer")
-            RunGStreamerStreaming(fixture, withPose, thumb, ring, diagEntries, wallStart, visionMs, ref firstDecodeMs, ref delivered);
+            RunGStreamerStreaming(fixture, withPose, thumb, ring, diagEntries, timing);
         else
-            RunRustStreaming(fixture, withPose, thumb, ring, diagEntries, wallStart, visionMs, ref firstDecodeMs, ref delivered, pacer);
+            RunRustStreaming(fixture, withPose, thumb, ring, diagEntries, timing, pacer);
 
         if (ring is not null && diagEntries is { Count: > 0 })
         {
@@ -185,7 +293,8 @@ internal static partial class XboxAbBenchmark
             ring.SourceEnded("Benchmark pass complete.");
         }
 
-        // These counters span the entire pass including setup and warm-up. Only vision_ms excludes warm-up.
+        // Process counters and initial decode include setup and warm-up.
+        // vision_ms and the optional intervals require a matched post-warm-up input.
         long endTicks = Stopwatch.GetTimestamp();
         long allocated = Math.Max(0L, GC.GetTotalAllocatedBytes(precise: false) - allocBefore);
         double pauseMs = (GC.GetTotalPauseDuration() - pauseBefore).TotalMilliseconds;
@@ -199,16 +308,28 @@ internal static partial class XboxAbBenchmark
         double workingSetMiB = proc.WorkingSet64 / (1024.0 * 1024.0);
         double? vramMiB = TryReadLocalVramMiB();
         double allocMiBSec = allocated / (1024.0 * 1024.0) / wallSec;
+        int delivered = timing.Delivered;
+        var visionMs = timing.VisionMs;
+        double? firstDecodeMs = timing.FirstDecodedTicks > wallStart && timing.FirstDecodedTicks <= endTicks
+            ? Stopwatch.GetElapsedTime(wallStart, timing.FirstDecodedTicks).TotalMilliseconds : null;
         int expectedTimed = FrameCount - Warmup;
         double skippedPct = Math.Max(0.0, (expectedTimed - visionMs.Count) * 100.0 / expectedTimed);
 
         var sorted = visionMs.Order().ToArray();
-        double P(double q) => sorted.Length == 0 ? 0 : sorted[(int)Math.Ceiling(q * sorted.Length) - 1];
-        double medianMs = sorted.Length == 0 ? 0
+        string P(double q) => sorted.Length == 0 ? "n/a" : sorted[(int)Math.Ceiling(q * sorted.Length) - 1].ToString("F2");
+        double? medianMs = sorted.Length == 0 ? null
             : (sorted.Length & 1) == 1 ? sorted[sorted.Length / 2]
             : (sorted[sorted.Length / 2 - 1] + sorted[sorted.Length / 2]) * 0.5;
-        Console.WriteLine($"pair={pair} {backend,-9} {profile}/{workload,-9}: delivered={delivered}/{FrameCount} timed={visionMs.Count} " +
-            $"p50/p95/p99={P(.5):F2}/{P(.95):F2}/{P(.99):F2} ms first={firstDecodeMs:F2} ms cpu={cpuPct:F1}% " +
+        Baseline? current = null;
+        if (medianMs is double median && median > 0 && double.IsFinite(median) && timing.TimedDecodeTiers.Count == 1)
+        {
+            string decoder = timing.TimedDecodeTiers.Keys.Single();
+            if (decoder is GstDecoder or "rust-d3d12video" or "rust-dxva-mft" or "rust-sw-mft")
+                current = new Baseline(decoder, median);
+        }
+        string tiers = timing.DecodeTiers.Count == 0 ? "none" : string.Join(", ", timing.DecodeTiers.Keys);
+        Console.WriteLine($"pair={pair} {backend,-9} {profile}/{workload,-9}: decoder={tiers} delivered={delivered}/{FrameCount} timed={visionMs.Count} " +
+            $"p50/p95/p99={P(.5)}/{P(.95)}/{P(.99)} ms first={firstDecodeMs?.ToString("F2") ?? "n/a"} ms cpu={cpuPct:F1}% " +
             $"gpu={(gpuPct.HasValue ? $"{gpuPct:F1}%" : "n/a")} ws={workingSetMiB:F0} MiB vram={(vramMiB.HasValue ? $"{vramMiB:F0} MiB" : "n/a")}");
 
         var metrics = new Dictionary<string, object>
@@ -219,13 +340,13 @@ internal static partial class XboxAbBenchmark
             ["process_gen2"] = new[] { gen2 },
             ["process_private_mib"] = new[] { proc.PrivateMemorySize64 / 1048576.0 },
             ["delivered_frames"] = new[] { delivered },
-            ["first_decode_ms"] = new[] { Math.Round(firstDecodeMs, 4) },
             ["cpu_pct"] = new[] { Math.Round(cpuPct, 3) },
             ["working_set_mib"] = new[] { Math.Round(workingSetMiB, 2) },
             ["allocated_mib_sec"] = new[] { Math.Round(allocMiBSec, 3) },
             ["skipped_pct"] = new[] { Math.Round(skippedPct, 3) },
             ["crashes"] = new[] { 0 }
         };
+        if (firstDecodeMs is double first) metrics["first_decode_ms"] = new[] { Math.Round(first, 4) };
         if (visionMs.Count != 0) metrics["vision_ms"] = visionMs;
         if (delivered > 0) metrics["process_bytes_per_frame"] = new[] { (double)allocated / delivered };
         if (systemBefore is { } before && systemAfter is { } after &&
@@ -235,25 +356,18 @@ internal static partial class XboxAbBenchmark
             metrics["gpu_pct"] = new[] { Math.Round(g, 3) };
         if (vramMiB is { } v && double.IsFinite(v) && v >= 0)
             metrics["vram_mib"] = new[] { Math.Round(v, 2) };
-        if (baselineMedianMs is { } baseMed && visionMs.Count > 0)
-            metrics["vision_delta_ms"] = visionMs.Select(ms => Math.Round(ms - baseMed, 4)).ToArray();
+        if (baseline is { } reference && current is { } measured && reference.Decoder == measured.Decoder)
+            metrics["vision_delta_ms"] = visionMs.Select(ms => Math.Round(ms - reference.MedianMs, 4)).ToArray();
 
-        string row = JsonSerializer.Serialize(new { backend, pair, fixture = FixtureId, profile, workload, metrics,
-            startTicks = wallStart, endTicks, qpcFrequency = Stopwatch.Frequency, warmupFrames = Warmup });
-        return (row, medianMs);
+        string row = SerializePass(backend, pair, profile, workload, metrics, wallStart, endTicks, timing.DecodeTiers, timing);
+        return (row, current);
     }
 
     private static void RunGStreamerStreaming(List<FixtureFrame> fixture, bool withPose, byte[] thumb,
         CompressedShotRing? ring, List<DiagnosticRecording.FrameEntry>? diagEntries,
-        long wallStart, List<double> visionMs, ref double firstDecodeMs, ref int delivered)
+        StreamingTiming timing)
     {
-        var pushTimes = new ConcurrentDictionary<long, long>();
-        int inputIdx = 0;
-        MessageHandler before = (_, b, _) =>
-        {
-            long pts = XboxStatsCollector.PresentationTimestamp(b);
-            if (++inputIdx > Warmup) pushTimes[pts] = Stopwatch.GetTimestamp();
-        };
+        MessageHandler before = (_, b, _) => timing.Submitted(XboxStatsCollector.PresentationTimestamp(b));
         nint pipe = XboxColorConversionBenchmark.Parse(
             "appsrc name=source format=time is-live=true ! clocksync sync-to-first=true ! h264parse ! video/x-h264,alignment=au ! " +
             "identity name=before ! d3d12h264dec discard-corrupted-frames=true ! video/x-raw(memory:D3D12Memory),format=NV12 ! " +
@@ -268,26 +382,25 @@ internal static partial class XboxAbBenchmark
             foreach (var f in fixture)
             {
                 ring?.Add(new CompressedShotRing.Picture(f.PtsNs, Stopwatch.GetTimestamp(), f.IsIdr ? RecordingCaps : null, f.AnnexB));
-                gst_app_src_push_sample(src, f.Sample);
+                if (gst_app_src_push_sample(src, f.Sample) != 0)
+                    throw new IOException("GStreamer benchmark submission failed.");
             }
-            gst_app_src_end_of_stream(src);
+            if (gst_app_src_end_of_stream(src) != 0) throw new IOException("GStreamer benchmark drain failed.");
             while (gst_app_sink_try_pull_sample(sink, 5_000_000_000) is var sample && sample != 0)
             {
                 try
                 {
+                    long decoded = timing.Returned();
                     nint buffer = gst_sample_get_buffer(sample);
                     long pts = XboxStatsCollector.PresentationTimestamp(buffer);
                     _ = D3D12ClassifiedSurface.Scan(ref surface, buffer, Width, Height, Rules);
                     var d12 = (D3D12ClassifiedSurface)surface!;
                     _ = d12.TryMeasureBands(BenchBands, BenchPositions, new(.4f, 0, 255, 255, 255, 1, true), null, null, bandOut);
-                    if (withPose && (delivered & 1) == 0)
+                    if (withPose && (timing.Delivered & 1) == 0)
                         d12.CopyThumbnail(new(.125, .25, .65, .5), 416, 180, thumb);
                     long now = Stopwatch.GetTimestamp();
-                    diagEntries?.Add(MakeDiagEntry(delivered, now, pts));
-                    if (delivered == 0) firstDecodeMs = Stopwatch.GetElapsedTime(wallStart).TotalMilliseconds;
-                    delivered++;
-                    if (pushTimes.TryRemove(pts, out long started))
-                        visionMs.Add(Math.Round(Stopwatch.GetElapsedTime(started).TotalMilliseconds, 4));
+                    diagEntries?.Add(MakeDiagEntry(timing.Delivered, now, pts));
+                    timing.Completed(pts, decoded, now, GstDecoder);
                 }
                 finally { gst_mini_object_unref(sample); }
             }
@@ -303,12 +416,11 @@ internal static partial class XboxAbBenchmark
 
     private static unsafe void RunRustStreaming(List<FixtureFrame> fixture, bool withPose, byte[] thumb,
         CompressedShotRing? ring, List<DiagnosticRecording.FrameEntry>? diagEntries,
-        long wallStart, List<double> visionMs, ref double firstDecodeMs, ref int delivered, HighResPacer pacer)
+        StreamingTiming timing, HighResPacer pacer)
     {
         RustMediaEngineNative.ThrowIfFailed(
             RustMediaEngineNative.ar_media_decoder_create_ex(0, Width, Height, 0, 0, out nint decoder),
             "ar_media_decoder_create_ex");
-        var pushTimes = new Dictionary<long, long>(FrameCount);
         ICapturedFrameSurface? surface = null;
         Span<VisionBandResult> bandOut = stackalloc VisionBandResult[2];
         long paceStart = Stopwatch.GetTimestamp();
@@ -321,21 +433,25 @@ internal static partial class XboxAbBenchmark
 
                 var f = fixture[i];
                 ring?.Add(new CompressedShotRing.Picture(f.PtsNs, Stopwatch.GetTimestamp(), f.IsIdr ? RecordingCaps : null, f.AnnexB));
-                long pts100ns = f.PtsNs / 100;
-                if (i >= Warmup) pushTimes[pts100ns] = Stopwatch.GetTimestamp();
                 var outFrame = new RustMediaEngineNative.VideoFrame { StructSize = (uint)Marshal.SizeOf<RustMediaEngineNative.VideoFrame>() };
                 int rc;
                 fixed (byte* p = f.AnnexB)
+                {
+                    timing.Submitted(f.PtsNs);
                     rc = RustMediaEngineNative.ar_media_decoder_submit(decoder, (nint)p, (nuint)f.AnnexB.Length, f.PtsNs,
                         f.IsIdr ? (byte)1 : (byte)0, 0, ref outFrame);
-                if (rc == RustMediaEngineNative.Ok)
-                    ProcessRustFrame(ref surface, ref outFrame, withPose, thumb, diagEntries, wallStart, pushTimes, visionMs, bandOut, ref firstDecodeMs, ref delivered);
+                }
+                if (rc == RustMediaEngineNative.ErrNotReady) continue;
+                RustMediaEngineNative.ThrowIfFailed(rc, "benchmark decoder submit");
+                ProcessRustFrame(ref surface, ref outFrame, withPose, thumb, diagEntries, timing, timing.Returned(), bandOut);
             }
             for (int i = 0; i < 16; i++)
             {
                 var outFrame = new RustMediaEngineNative.VideoFrame { StructSize = (uint)Marshal.SizeOf<RustMediaEngineNative.VideoFrame>() };
-                if (RustMediaEngineNative.ar_media_decoder_submit(decoder, 0, 0, 0, 0, 0, ref outFrame) != RustMediaEngineNative.Ok) break;
-                ProcessRustFrame(ref surface, ref outFrame, withPose, thumb, diagEntries, wallStart, pushTimes, visionMs, bandOut, ref firstDecodeMs, ref delivered);
+                int rc = RustMediaEngineNative.ar_media_decoder_submit(decoder, 0, 0, 0, 0, 0, ref outFrame);
+                if (rc == RustMediaEngineNative.ErrNotReady) break;
+                RustMediaEngineNative.ThrowIfFailed(rc, "benchmark decoder drain");
+                ProcessRustFrame(ref surface, ref outFrame, withPose, thumb, diagEntries, timing, timing.Returned(), bandOut);
             }
         }
         finally
@@ -347,8 +463,7 @@ internal static partial class XboxAbBenchmark
 
     private static void ProcessRustFrame(ref ICapturedFrameSurface? surface, ref RustMediaEngineNative.VideoFrame outFrame,
         bool withPose, byte[] thumb, List<DiagnosticRecording.FrameEntry>? diagEntries,
-        long wallStart, Dictionary<long, long> pushTimes, List<double> visionMs,
-        Span<VisionBandResult> bandOut, ref double firstDecodeMs, ref int delivered)
+        StreamingTiming timing, long decoded, Span<VisionBandResult> bandOut)
     {
         try
         {
@@ -356,15 +471,11 @@ internal static partial class XboxAbBenchmark
                 outFrame.FenceValue, (int)outFrame.Width, (int)outFrame.Height, Rules);
             var d12 = (D3D12ClassifiedSurface)surface!;
             _ = d12.TryMeasureBands(BenchBands, BenchPositions, new(.4f, 0, 255, 255, 255, 1, true), null, null, bandOut);
-            if (withPose && (delivered & 1) == 0)
+            if (withPose && (timing.Delivered & 1) == 0)
                 d12.CopyThumbnail(new(.125, .25, .65, .5), 416, 180, thumb);
             long now = Stopwatch.GetTimestamp();
-            diagEntries?.Add(MakeDiagEntry(delivered, now, outFrame.PtsNs));
-            if (delivered == 0) firstDecodeMs = Stopwatch.GetElapsedTime(wallStart).TotalMilliseconds;
-            delivered++;
-            long key = outFrame.PtsNs / 100;
-            if (pushTimes.Remove(key, out long started))
-                visionMs.Add(Math.Round(Stopwatch.GetElapsedTime(started).TotalMilliseconds, 4));
+            diagEntries?.Add(MakeDiagEntry(timing.Delivered, now, outFrame.PtsNs));
+            timing.Completed(outFrame.PtsNs, decoded, now, RustDecoder(outFrame.DecodeTier));
         }
         finally
         {
@@ -382,9 +493,12 @@ internal static partial class XboxAbBenchmark
     {
         const int dropStart = 85;
         int dropEnd = dropStart + dropCount;
+        var tiers = new Dictionary<string, int>(3);
+        long startTicks = Stopwatch.GetTimestamp();
         double measuredMs = backend == "gstreamer"
-            ? MeasureGStreamerRecovery(fixture, dropStart, dropEnd, pacer)
-            : MeasureRustRecovery(fixture, dropStart, dropEnd, pacer);
+            ? MeasureGStreamerRecovery(fixture, dropStart, dropEnd, tiers)
+            : MeasureRustRecovery(fixture, dropStart, dropEnd, pacer, tiers);
+        long endTicks = Stopwatch.GetTimestamp();
         string metricKey = dropCount == 1 ? "single_recovery_ms" : "burst_recovery_ms";
         Console.WriteLine($"pair={pair} {backend,-9} {profile,-8}/active   : recovery={measuredMs:F2} ms");
         var metrics = new Dictionary<string, object>
@@ -392,10 +506,11 @@ internal static partial class XboxAbBenchmark
             [metricKey] = new[] { Math.Round(measuredMs, 3) },
             ["crashes"] = new[] { 0 }
         };
-        return JsonSerializer.Serialize(new { backend, pair, fixture = FixtureId, profile, workload = "active", metrics });
+        return SerializePass(backend, pair, profile, "active", metrics, startTicks, endTicks, tiers);
     }
 
-    private static double MeasureGStreamerRecovery(List<FixtureFrame> fixture, int dropStart, int dropEnd, HighResPacer pacer)
+    private static double MeasureGStreamerRecovery(List<FixtureFrame> fixture, int dropStart, int dropEnd,
+        Dictionary<string, int> tiers)
     {
         long idrPts = fixture.Skip(dropEnd).First(f => f.IsIdr).PtsNs;
         nint pipe = XboxColorConversionBenchmark.Parse(
@@ -406,11 +521,12 @@ internal static partial class XboxAbBenchmark
         ICapturedFrameSurface? surface = null;
         long dropAt = 0;
         double recoveryMs = 0;
-        var stop = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        Task? pusher = null;
         try
         {
             if (gst_element_set_state(pipe, 4) == 0) throw new IOException("GStreamer recovery pipeline failed.");
-            var pusher = Task.Run(() =>
+            pusher = Task.Run(() =>
             {
                 using var threadPacer = new HighResPacer();
                 long paceStart = Stopwatch.GetTimestamp();
@@ -419,9 +535,10 @@ internal static partial class XboxAbBenchmark
                     threadPacer.WaitUntil(paceStart + (long)i * Stopwatch.Frequency / 60);
                     if (i == dropStart) Volatile.Write(ref dropAt, Stopwatch.GetTimestamp());
                     if (i >= dropStart && i < dropEnd) continue;
-                    gst_app_src_push_sample(src, fixture[i].Sample);
+                    if (gst_app_src_push_sample(src, fixture[i].Sample) != 0)
+                        throw new IOException("GStreamer recovery input failed.");
                 }
-                gst_app_src_end_of_stream(src);
+                if (gst_app_src_end_of_stream(src) != 0) throw new IOException("GStreamer recovery drain failed.");
             });
             while (gst_app_sink_try_pull_sample(sink, 5_000_000_000) is var sample && sample != 0)
             {
@@ -430,6 +547,7 @@ internal static partial class XboxAbBenchmark
                     nint buffer = gst_sample_get_buffer(sample);
                     long pts = XboxStatsCollector.PresentationTimestamp(buffer);
                     _ = D3D12ClassifiedSurface.Scan(ref surface, buffer, Width, Height, Rules);
+                    CountTier(tiers, GstDecoder);
                     long started = Volatile.Read(ref dropAt);
                     if (started > 0 && pts >= idrPts && recoveryMs == 0)
                     {
@@ -440,20 +558,25 @@ internal static partial class XboxAbBenchmark
                 }
                 finally { gst_mini_object_unref(sample); }
             }
-            pusher.Wait();
         }
         finally
         {
-            stop.Dispose();
-            (surface as IDisposable)?.Dispose();
-            gst_element_set_state(pipe, 1);
-            foreach (var o in new[] { src, sink, pipe }) gst_object_unref(o);
+            // Join before releasing the source and shared sample handles, even if a scan failed.
+            stop.Cancel();
+            try { pusher?.GetAwaiter().GetResult(); }
+            finally
+            {
+                (surface as IDisposable)?.Dispose();
+                gst_element_set_state(pipe, 1);
+                foreach (var o in new[] { src, sink, pipe }) gst_object_unref(o);
+            }
         }
         if (recoveryMs <= 0) throw new IOException("GStreamer did not recover after packet drop.");
         return recoveryMs;
     }
 
-    private static unsafe double MeasureRustRecovery(List<FixtureFrame> fixture, int dropStart, int dropEnd, HighResPacer pacer)
+    private static unsafe double MeasureRustRecovery(List<FixtureFrame> fixture, int dropStart, int dropEnd,
+        HighResPacer pacer, Dictionary<string, int> tiers)
     {
         long idrPts100ns = fixture.Skip(dropEnd).First(f => f.IsIdr).PtsNs / 100;
         RustMediaEngineNative.ThrowIfFailed(
@@ -479,12 +602,14 @@ internal static partial class XboxAbBenchmark
                 fixed (byte* p = f.AnnexB)
                     rc = RustMediaEngineNative.ar_media_decoder_submit(decoder, (nint)p, (nuint)f.AnnexB.Length, f.PtsNs,
                         f.IsIdr ? (byte)1 : (byte)0, disc ? (byte)1 : (byte)0, ref outFrame);
-                if (rc == RustMediaEngineNative.Ok)
+                if (rc != RustMediaEngineNative.ErrNotReady)
                 {
+                    RustMediaEngineNative.ThrowIfFailed(rc, "benchmark recovery submit");
                     try
                     {
                         _ = D3D12ClassifiedSurface.ScanResource(ref surface, outFrame.D3D12Resource, outFrame.D3D12Fence,
                             outFrame.FenceValue, (int)outFrame.Width, (int)outFrame.Height, Rules);
+                        CountTier(tiers, RustDecoder(outFrame.DecodeTier));
                         if (dropAt > 0 && outFrame.PtsNs / 100 >= idrPts100ns && recoveryMs == 0)
                         {
                             recoveryMs = Stopwatch.GetElapsedTime(dropAt).TotalMilliseconds;
@@ -510,89 +635,63 @@ internal static partial class XboxAbBenchmark
 
     private static string RunReliabilityPass(string backend, int pair, List<FixtureFrame> fixture)
     {
-        int reconnectFailures = 0;
-        int voiceFailures = 0;
+        var tiers = new Dictionary<string, int>(3);
+        long startTicks = Stopwatch.GetTimestamp();
+        int offerFailures = 0, prematureVoiceAccepts = 0, voiceProbes = 0;
+        float[] silence = new float[960];
         int leaks = 0;
         int displayChangeFailures = 0;
         byte[] lowResAnnexB = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "Fixtures", "bars-320x180.h264"));
         var cts = new CancellationTokenSource(TimeSpan.FromSeconds(15));
         try
         {
-            for (int i = 0; i < ReconnectCycles; i++)
+            for (int i = 0; i < OfferCycles; i++)
             {
                 try
                 {
-                    if (backend == "gstreamer")
-                    {
-                        using var peer = new GStreamerPeer(present: false, trace: null, playbackWindow: 0, forceCpu: false, compose: false);
-                        if (string.IsNullOrWhiteSpace(peer.CreateOffer(cts.Token))) reconnectFailures++;
-                    }
-                    else
-                    {
-                        using var peer = new RustMediaPeer(present: false, trace: null, playbackWindow: 0, compose: false, loopbackOnly: true);
-                        if (string.IsNullOrWhiteSpace(peer.CreateOffer(cts.Token))) reconnectFailures++;
-                    }
+                    using IXboxMediaPeer peer = backend == "gstreamer"
+                        ? new GStreamerPeer(present: false, trace: null, playbackWindow: 0, forceCpu: false, compose: false)
+                        : new RustMediaPeer(present: false, trace: null, playbackWindow: 0, compose: false, loopbackOnly: true);
+                    if (backend == "gstreamer") peer.UseLoopbackOnly();
+                    if (string.IsNullOrWhiteSpace(peer.CreateOffer(cts.Token))) { offerFailures++; continue; }
+                    // Neither local peer has an answer or permission to transmit.
+                    // Successful outbound voice requires the separate loopback trials.
+                    if (peer.SendVoice(silence, 20)) prematureVoiceAccepts++;
+                    voiceProbes++;
                 }
-                catch { reconnectFailures++; }
+                catch { offerFailures++; }
             }
 
-            if (backend == "gstreamer")
-            {
-                nint pipe = 0;
-                try
-                {
-                    pipe = XboxColorConversionBenchmark.Parse("audiotestsrc num-buffers=5 ! audio/x-raw,rate=48000,channels=1 ! opusenc ! opusdec ! fakesink sync=false");
-                    if (gst_element_set_state(pipe, 4) == 0) voiceFailures++;
-                    else Thread.Sleep(40);
-                }
-                catch { voiceFailures++; }
-                finally
-                {
-                    if (pipe != 0) { gst_element_set_state(pipe, 1); gst_object_unref(pipe); }
-                }
-            }
-            else
-            {
-                try
-                {
-                    using var peer = new RustMediaPeer(present: false, trace: null, playbackWindow: 0, compose: false, loopbackOnly: true);
-                    float[] pcm = new float[960 * 3];
-                    for (int n = 0; n < pcm.Length; n++)
-                        pcm[n] = MathF.Sin(2f * MathF.PI * 440f * n / 48000f) * 0.3f;
-                    if (!peer.SendVoice(pcm, 20)) voiceFailures++;
-                }
-                catch { voiceFailures++; }
-            }
-
-            leaks = MeasureHandleLeaks(backend, fixture[0]);
-            displayChangeFailures = MeasureDisplayChanges(backend, lowResAnnexB, fixture[0]);
+            leaks = MeasureHandleLeaks(backend, fixture[0], tiers);
+            displayChangeFailures = MeasureDisplayChanges(backend, lowResAnnexB, fixture[0], tiers);
         }
         finally { cts.Dispose(); }
+        long endTicks = Stopwatch.GetTimestamp();
 
-        Console.WriteLine($"pair={pair} {backend,-9} lan     /idle     : reconnect_fail={reconnectFailures}/{ReconnectCycles} voice_fail={voiceFailures} leaks={leaks} display_fail={displayChangeFailures}");
+        Console.WriteLine($"pair={pair} {backend,-9} lan     /idle     : offer_fail={offerFailures}/{OfferCycles} early_voice_accept={prematureVoiceAccepts}/{voiceProbes} leaks={leaks} display_fail={displayChangeFailures}");
         var metrics = new Dictionary<string, object>
         {
-            ["reconnect_failures"] = new[] { reconnectFailures },
-            ["voice_failures"] = new[] { voiceFailures },
+            ["offer_failures"] = new[] { offerFailures },
             ["leaks"] = new[] { leaks },
             ["display_change_failures"] = new[] { displayChangeFailures },
             ["crashes"] = new[] { 0 }
         };
-        return JsonSerializer.Serialize(new { backend, pair, fixture = FixtureId, profile = "lan", workload = "idle", metrics });
+        if (voiceProbes == OfferCycles || prematureVoiceAccepts != 0) metrics["premature_voice_accepts"] = new[] { prematureVoiceAccepts };
+        return SerializePass(backend, pair, "lan", "idle", metrics, startTicks, endTicks, tiers);
     }
 
-    private static unsafe int MeasureHandleLeaks(string backend, FixtureFrame idrFrame)
+    private static unsafe int MeasureHandleLeaks(string backend, FixtureFrame idrFrame, Dictionary<string, int> tiers)
     {
         const int cycles = 20;
         using var proc = Process.GetCurrentProcess();
         // Warm up one cycle so driver/thread-pool one-time allocations do not count as leaks.
-        DecodeOneIdrCycle(backend, idrFrame);
+        DecodeOneIdrCycle(backend, idrFrame, tiers);
         GC.Collect();
         GC.WaitForPendingFinalizers();
         proc.Refresh();
         int before = proc.HandleCount;
         for (int i = 0; i < cycles; i++)
-            DecodeOneIdrCycle(backend, idrFrame);
+            DecodeOneIdrCycle(backend, idrFrame, tiers);
         GC.Collect();
         GC.WaitForPendingFinalizers();
         proc.Refresh();
@@ -600,7 +699,7 @@ internal static partial class XboxAbBenchmark
         return delta > 20 ? delta : 0;
     }
 
-    private static unsafe void DecodeOneIdrCycle(string backend, FixtureFrame idrFrame)
+    private static unsafe void DecodeOneIdrCycle(string backend, FixtureFrame idrFrame, Dictionary<string, int> tiers)
     {
         if (backend == "gstreamer")
         {
@@ -611,11 +710,13 @@ internal static partial class XboxAbBenchmark
             nint src = gst_bin_get_by_name(pipe, "source"), sink = gst_bin_get_by_name(pipe, "frames");
             try
             {
-                if (gst_element_set_state(pipe, 4) == 0) return;
-                gst_app_src_push_sample(src, idrFrame.Sample);
-                gst_app_src_end_of_stream(src);
+                if (gst_element_set_state(pipe, 4) == 0 || gst_app_src_push_sample(src, idrFrame.Sample) != 0
+                    || gst_app_src_end_of_stream(src) != 0)
+                    throw new IOException("GStreamer IDR leak probe failed.");
                 nint sample = gst_app_sink_try_pull_sample(sink, 3_000_000_000);
-                if (sample != 0) gst_mini_object_unref(sample);
+                if (sample == 0) throw new IOException("GStreamer IDR leak probe returned no frame.");
+                gst_mini_object_unref(sample);
+                CountTier(tiers, GstDecoder);
             }
             finally
             {
@@ -634,17 +735,19 @@ internal static partial class XboxAbBenchmark
                 int rc;
                 fixed (byte* p = idrFrame.AnnexB)
                     rc = RustMediaEngineNative.ar_media_decoder_submit(decoder, (nint)p, (nuint)idrFrame.AnnexB.Length, idrFrame.PtsNs, 1, 1, ref frame);
-                if (rc == RustMediaEngineNative.Ok)
-                {
-                    if (frame.D3D12Resource != 0) Marshal.Release(frame.D3D12Resource);
-                    if (frame.D3D12Fence != 0) Marshal.Release(frame.D3D12Fence);
-                }
+                if (rc == RustMediaEngineNative.ErrNotReady)
+                    rc = RustMediaEngineNative.ar_media_decoder_submit(decoder, 0, 0, 0, 0, 0, ref frame);
+                RustMediaEngineNative.ThrowIfFailed(rc, "IDR leak probe");
+                if (frame.D3D12Resource != 0) Marshal.Release(frame.D3D12Resource);
+                if (frame.D3D12Fence != 0) Marshal.Release(frame.D3D12Fence);
+                CountTier(tiers, RustDecoder(frame.DecodeTier));
             }
             finally { _ = RustMediaEngineNative.ar_media_decoder_destroy(decoder); }
         }
     }
 
-    private static unsafe int MeasureDisplayChanges(string backend, byte[] lowResAnnexB, FixtureFrame hiResIdr)
+    private static unsafe int MeasureDisplayChanges(string backend, byte[] lowResAnnexB, FixtureFrame hiResIdr,
+        Dictionary<string, int> tiers)
     {
         int failures = 0;
         (int W, int H)[] sizes = [(1920, 1080), (2560, 1440), (1280, 720)];
@@ -704,6 +807,7 @@ internal static partial class XboxAbBenchmark
                     if (outSample == 0) failures++;
                     else
                     {
+                        CountTier(tiers, GstDecoder);
                         nint outCaps = gst_sample_get_caps(outSample);
                         nint s = outCaps != 0 ? gst_caps_get_structure(outCaps, 0) : 0;
                         int w = 0, h = 0;
@@ -748,8 +852,9 @@ internal static partial class XboxAbBenchmark
                         int rc;
                         fixed (byte* p = bytes)
                             rc = RustMediaEngineNative.ar_media_decoder_submit(decoder, (nint)p, (nuint)bytes.Length, pts, 1, 1, ref frame);
-                        if (rc != RustMediaEngineNative.Ok)
+                        if (rc == RustMediaEngineNative.ErrNotReady)
                             rc = RustMediaEngineNative.ar_media_decoder_submit(decoder, 0, 0, 0, 0, 0, ref frame);
+                        if (rc == RustMediaEngineNative.Ok) CountTier(tiers, RustDecoder(frame.DecodeTier));
                         if (rc != RustMediaEngineNative.Ok || frame.Width != (uint)expW || frame.Height != (uint)expH)
                             failures++;
                         if (frame.D3D12Resource != 0) Marshal.Release(frame.D3D12Resource);
