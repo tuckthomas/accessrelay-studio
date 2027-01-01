@@ -183,3 +183,129 @@ impl D3D12Presenter {
         decoder.after_present(&self.fence, self.fence_value)
     }
 }
+
+#[cfg(test)]
+mod checks {
+    use super::*;
+    use crate::{
+        d3d12::readback::Readback,
+        vision::frame::{Colors, Frame, Metadata},
+    };
+
+    #[test]
+    fn retained_nv12_copies_keep_their_pixels_and_release_only_after_the_last_reader() {
+        // Uneven final mask word, row pitch padding and a partial compute group.
+        const W: usize = 66;
+        const H: usize = 34;
+        let mut gpu = D3D12Presenter::create(W as u32, H as u32, false, false, true).unwrap();
+        let mut y = vec![16u8; W * H];
+        let mut uv = vec![128u8; W * H / 2];
+        for row in y.chunks_exact_mut(W) {
+            row[16..32].fill(173); // green
+            row[32..48].fill(219); // yellow
+            row[48..].fill(235);
+        }
+        for row in uv.chunks_exact_mut(W) {
+            for pair in row[16..32].chunks_exact_mut(2) {
+                pair.copy_from_slice(&[42, 26]);
+            }
+            for pair in row[32..48].chunks_exact_mut(2) {
+                pair.copy_from_slice(&[16, 139]);
+            }
+        }
+        let at = qpc_now();
+        let (w, h) = (W as u32, H as u32);
+        assert!(gpu.upload_cpu_nv12(&y[1..], &uv, w, h, 0, at).is_err());
+        assert!(gpu.upload_cpu_nv12(&y, &uv[1..], w, h, 0, at).is_err());
+        assert!(gpu.upload_cpu_nv12(&y, &uv, w - 1, h, 0, at).is_err());
+        let src = gpu.upload_cpu_nv12(&y, &uv, w, h, 123, at).unwrap();
+        let mut held: Vec<_> = (0..SLOTS)
+            .map(|_| gpu.publish(&src).unwrap().unwrap())
+            .collect();
+        gpu.wait_for_fence(gpu.fence_value).unwrap();
+        assert!(gpu.publish(&src).unwrap().is_none());
+        let reader = held.last().unwrap().clone();
+        drop(held.pop());
+        assert!(gpu.publish(&src).unwrap().is_none());
+
+        // Reuse the producer's texture. A previously published frame remains independent.
+        y.fill(16);
+        uv.fill(128);
+        let dark = gpu.upload_cpu_nv12(&y, &uv, w, h, 456, at + 1).unwrap();
+        drop(reader);
+        let replacement = gpu.publish(&dark).unwrap().unwrap();
+        assert_eq!(replacement.frame.pts_ns, 456);
+        assert_eq!(held[0].frame.pts_ns, 123);
+        let meta = Metadata {
+            epoch: 1,
+            sequence: 1,
+            capture: at,
+            width: W,
+            height: H,
+            ..Default::default()
+        };
+        let rules = Colors {
+            values: [120., 25., 100., 40., 148., 22., 115., 85., 65., 0., 60.],
+        };
+        let mut lane = Readback::acquire().unwrap();
+        let mut frame = Frame::default();
+        assert!(
+            lane.convert(
+                &held[0],
+                &mut frame,
+                Metadata {
+                    width: W - 2,
+                    ..meta
+                },
+                None
+            )
+            .is_err()
+        );
+        let mut obtain =
+            |src: &Publication, out: &mut Frame, meta: Metadata, colors: Option<Colors>| {
+                for _ in 0..32 {
+                    if lane.convert(src, out, meta, colors).unwrap() {
+                        return;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(2));
+                }
+                panic!("WARP readback did not finish");
+            };
+        obtain(&held[0], &mut frame, meta, Some(rules));
+        for row in frame.pixels.chunks_exact(W * 4) {
+            assert_eq!(&row[..4], &[0, 0, 0, 255]);
+            assert_eq!(&row[W * 4 - 4..], &[255; 4]);
+        }
+        for words in frame.mask.chunks_exact(W.div_ceil(8)) {
+            assert_eq!(
+                words,
+                &[
+                    0, 0, 0x11111111, 0x11111111, 0x44444444, 0x44444444, 0x22222222, 0x22222222,
+                    0x22
+                ]
+            );
+        }
+        let shader_mask = std::mem::take(&mut frame.mask);
+        rules.classify(&mut frame);
+        assert_eq!(frame.mask, shader_mask);
+        obtain(
+            &replacement,
+            &mut frame,
+            Metadata {
+                capture: at + 1,
+                sequence: 2,
+                ..meta
+            },
+            None,
+        );
+        assert_eq!(frame.meta.sequence, 2);
+        assert!(frame.mask.is_empty());
+        assert_eq!(frame.pixels.len(), W * H * 4);
+        assert!(
+            frame
+                .pixels
+                .chunks_exact(4)
+                .all(|pixel| pixel == [0, 0, 0, 255])
+        );
+    }
+}

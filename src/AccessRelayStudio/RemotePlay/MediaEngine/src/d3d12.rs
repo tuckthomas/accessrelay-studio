@@ -787,6 +787,14 @@ impl D3D12Presenter {
         pts_ns: i64,
         decoded_qpc: i64,
     ) -> Result<ExportedD3D12Frame, (i32, String)> {
+        // Validate the complete, tightly packed planes before any raw row copy.
+        if !(2..=16384).contains(&width) || !(2..=16384).contains(&height)
+            || (width | height) & 1 != 0
+            || y.len() < width as usize * height as usize
+            || uv.len() < width as usize * (height / 2) as usize
+        {
+            return Err((AR_ERR_GPU, "Invalid NV12 dimensions or incomplete planes.".into()));
+        }
         self.wait_for_fence(self.fence_value)?;
         if self.cpu_upload.as_ref().is_none_or(|u| u.width != width || u.height != height) {
             let y_pitch = (width + 255) & !255;

@@ -75,10 +75,42 @@ fn invalid_handles_and_repeated_teardown_stress() {
         };
         assert_eq!(ar_media_session_telemetry(handle, &mut tel), AR_OK);
         assert_eq!(tel.generation, generation);
+        if generation == 1 {
+            verify_empty_observation(handle);
+        }
 
         assert_eq!(ar_media_session_stop(handle), AR_OK);
         assert_eq!(ar_media_session_destroy(handle), AR_OK);
     }
+}
+
+fn verify_empty_observation(handle: *mut c_void) {
+    use crate::clock::FrameTiming;
+    let mut row = FrameTiming::default();
+    let mut count = usize::MAX;
+    let size = size_of::<FrameTiming>();
+    for (ticks, capacity, stride) in [(-1, 1, size), (0, 0, size), (0, 1, size - 1), (0, 241, size)] {
+        assert_eq!(
+            ar_media_session_timings(handle, 0, ticks, &mut row, capacity, stride, &mut count),
+            AR_ERR_INVALID_ARG
+        );
+    }
+    for ticks in [0, 1] {
+        assert_eq!(ar_media_session_timings(handle, 0, ticks, &mut row, 1, size, &mut count), AR_OK);
+        assert_eq!(count, 0, "a missing decoder timestamp must have no timing row");
+    }
+    let mut frame = ArVideoFrame::default();
+    let mut ticket: *const c_void = std::ptr::null();
+    assert_eq!(ar_media_session_pull_frame(handle, 0, &mut frame, &mut ticket), AR_ERR_INVALID_ARG);
+    frame.struct_size = size_of::<ArVideoFrame>() as u32;
+    assert_eq!(ar_media_session_pull_frame(handle, 0, &mut frame, std::ptr::null_mut()), AR_ERR_INVALID_ARG);
+    assert_eq!(ar_media_session_pull_frame(handle, 0, &mut frame, &mut ticket), AR_ERR_NOT_READY);
+    assert!(ticket.is_null() && frame.d3d12_resource.is_null() && frame.d3d12_fence.is_null());
+    let mut snapshot = 17;
+    assert_eq!(ar_media_session_channel_v1(handle, 2, &mut snapshot), AR_ERR_INVALID_ARG);
+    assert_eq!(snapshot, 17);
+    assert_eq!(ar_media_session_channel_v1(handle, 1, &mut snapshot), AR_OK);
+    assert_eq!(snapshot, 0);
 }
 
 #[test]
@@ -98,6 +130,15 @@ fn d3d12_hardware_and_warp_probe() {
 
 #[test]
 fn ffi_two_peer_udp_loopback_sctp_and_controller() {
+    channel_loopback(false);
+}
+
+#[test]
+fn native_channel_snapshot_and_controller_announcement() {
+    channel_loopback(true);
+}
+
+fn channel_loopback(native: bool) {
     let received: Arc<Mutex<Vec<(u32, Vec<u8>)>>> = Arc::new(Mutex::new(Vec::new()));
     let ctx_ptr = Arc::into_raw(Arc::clone(&received)) as *mut c_void;
     extern "C" fn on_msg(ctx: *mut c_void, _gen: u64, kind: u32, data: *const u8, len: usize) {
@@ -119,7 +160,7 @@ fn ffi_two_peer_udp_loopback_sctp_and_controller() {
     let cbs = ArSessionCallbacks {
         struct_size: size_of::<ArSessionCallbacks>() as u32,
         ctx: ctx_ptr,
-        on_channel_message: Some(on_msg),
+        on_channel_message: if native { None } else { Some(on_msg) },
         ..Default::default()
     };
 
@@ -166,6 +207,7 @@ fn ffi_two_peer_udp_loopback_sctp_and_controller() {
     let mut remote_input_id = None;
     let mut remote_message_id = None;
     let mut remote_got_report = false;
+    let mut snapshot = 0;
     let mut sent_controller = false;
     let mut sent_hello = false;
     let mut remote_timeout: Option<Instant> = None;
@@ -215,11 +257,19 @@ fn ffi_two_peer_udp_loopback_sctp_and_controller() {
             {
                 let mut report = [0u8; 15];
                 report[0] = 8;
-                assert_eq!(ar_media_session_send_controller(handle, report.as_ptr(), report.len()), AR_OK);
+                if native {
+                    assert_eq!(ar_media_controller_idle_v1(handle, 0), AR_OK);
+                    assert_eq!(ar_media_session_send_controller(handle, report.as_ptr(), report.len()), AR_ERR_STATE);
+                } else {
+                    assert_eq!(ar_media_session_send_controller(handle, report.as_ptr(), report.len()), AR_OK);
+                }
                 sent_controller = true;
             }
         }
-        if remote_got_report && !received.lock().unwrap().is_empty() {
+        if native {
+            assert_eq!(ar_media_session_channel_v1(handle, cfg.generation, &mut snapshot), AR_OK);
+        }
+        if remote_got_report && (snapshot & 1 != 0 || !received.lock().unwrap().is_empty()) {
             break;
         }
         std::thread::sleep(Duration::from_millis(5));
@@ -238,6 +288,11 @@ fn ffi_two_peer_udp_loopback_sctp_and_controller() {
         tel.peer_state, tel.channel_open_mask, tel.accepted_writes, tel.rejected_writes, msgs.len()
     );
     assert!(tel.accepted_writes >= 1, "Rust transport should record accepted controller write");
+    if native {
+        assert_eq!(snapshot & 1, 1, "the native ACK must survive without a host callback");
+        assert!(msgs.is_empty());
+        return;
+    }
     assert!(
         msgs.iter().any(|(k, b)| *k == AR_CHANNEL_MESSAGE && b == b"{\"type\":\"HandshakeAck\"}"),
         "host callback should receive HandshakeAck on message channel"
@@ -248,8 +303,9 @@ fn ffi_two_peer_udp_loopback_sctp_and_controller() {
 fn h264_hardware_dxva_to_d3d12_nv12_decode() {
     let fixture = include_bytes!("../../../WindowsVerification/Fixtures/bars-320x180.h264");
     let mut frame = ArVideoFrame::default();
-    let rc = ar_media_decode_annex_b_test(fixture.as_ptr(), fixture.len(), 0, &mut frame);
+    let rc = ar_media_decode_annex_b_test_tier(fixture.as_ptr(), fixture.len(), 1, &mut frame);
     assert_eq!(rc, AR_OK, "HW DXVA H.264 decode failed");
+    assert_eq!(frame.decode_tier, decode::DecodeTier::D3D11Mft as u32);
     assert_eq!(frame.width, 320);
     assert_eq!(frame.height, 180);
     assert!(!frame.d3d12_resource.is_null());
@@ -270,14 +326,21 @@ fn h264_software_mft_fallback_decode() {
     let mut decoder = decode::H264Decoder::new(true).expect("SW MFT init");
     let mut non_zero_y = false;
     let mut last_dims = (0, 0);
+    let mut observe = |f| {
+        if let decode::DecodedFrame::CpuNv12 { y, width, height, .. } = f {
+            last_dims = (width, height);
+            non_zero_y |= y.iter().any(|&v| v > 16);
+        }
+    };
     for (i, (au, idr)) in aus.iter().enumerate() {
         for f in decoder.decode_au(au, (i as u32) * 1500, *idr, false, d3d12::qpc_now()).expect("SW decode") {
-            if let decode::DecodedFrame::CpuNv12 { y, width, height, .. } = f {
-                last_dims = (width, height);
-                if y.iter().any(|&v| v > 16) { non_zero_y = true; }
-            }
+            observe(f);
         }
     }
+    for f in decoder.flush(d3d12::qpc_now()).expect("SW drain") {
+        observe(f);
+    }
+    assert_eq!(decoder.tier, decode::DecodeTier::Software);
     assert_eq!(last_dims, (320, 180));
     assert!(non_zero_y, "decoded NV12 Y plane should contain non-black bars");
 }
@@ -380,6 +443,15 @@ fn standalone_decoder_streaming_pts_roundtrip() {
 
 #[test]
 fn outbound_voice_opus_rtp_loopback() {
+    voice_loopback(false);
+}
+
+#[test]
+fn outbound_voice_after_late_permission() {
+    voice_loopback(true);
+}
+
+fn voice_loopback(late: bool) {
     let cfg = ArSessionConfig {
         struct_size: size_of::<ArSessionConfig>() as u32,
         abi_version: AR_MEDIA_ABI_VERSION,
@@ -415,7 +487,15 @@ fn outbound_voice_opus_rtp_loopback() {
             remote_rtc.add_remote_candidate(c);
         }
     }
-    let offer = access_relay_transport::str0m::change::SdpOffer::from_sdp_string(&offer_sdp).unwrap();
+    // The second peer starts send-only in the late-chat case. Present a
+    // receive-only initial audio direction to its local answer generator.
+    let initial = if late {
+        assert!(offer_sdp.contains("a=sendrecv"));
+        offer_sdp.replacen("a=sendrecv", "a=recvonly", 1)
+    } else {
+        offer_sdp
+    };
+    let offer = access_relay_transport::str0m::change::SdpOffer::from_sdp_string(&initial).unwrap();
     let answer = remote_rtc.sdp_api().accept_offer(offer).unwrap();
     let answer_sdp = answer.to_sdp_string();
 
@@ -489,7 +569,23 @@ fn outbound_voice_opus_rtp_loopback() {
                 let mut voffer_len = 0usize;
                 assert_eq!(ar_media_session_create_voice_offer(handle, voffer.as_mut_ptr(), voffer.len(), &mut voffer_len), AR_OK);
                 let voffer_sdp = std::str::from_utf8(&voffer[..voffer_len]).unwrap();
-                assert!(voffer_sdp.contains("m=audio") && voffer_sdp.contains("a=sendrecv"));
+                assert_eq!(ar_media_session_send_voice_pcm(handle, pcm.as_ptr(), pcm.len(), 20), AR_ERR_STATE);
+                if late {
+                    assert!(voffer_sdp.contains("m=audio") && voffer_sdp.contains("a=sendrecv"));
+                    // A signaling retry must resend the same offer without an ICE restart.
+                    let mut retry = vec![0u8; 32_768];
+                    let mut n = 0;
+                    assert_eq!(ar_media_session_create_voice_offer(handle, retry.as_mut_ptr(), retry.len(), &mut n), AR_OK);
+                    assert_eq!(&retry[..n], voffer_sdp.as_bytes());
+                    let offer = access_relay_transport::str0m::change::SdpOffer::from_sdp_string(voffer_sdp).unwrap();
+                    let answer = remote_rtc.sdp_api().accept_offer(offer).unwrap().to_sdp_string();
+                    assert_eq!(ar_media_session_accept_answer(handle, answer.as_ptr(), answer.len()), AR_OK);
+                } else {
+                    assert!(voffer_sdp.is_empty(), "already negotiated chat must reuse the accepted audio track");
+                }
+                let mut unused = usize::MAX;
+                assert_eq!(ar_media_session_create_voice_offer(handle, voffer.as_mut_ptr(), voffer.len(), &mut unused), AR_OK);
+                assert_eq!(unused, 0, "no outstanding voice change after an accepted answer");
                 assert_eq!(ar_media_session_allow_voice(handle, 1), AR_OK);
                 assert_eq!(ar_media_session_send_voice_pcm(handle, pcm.as_ptr(), pcm.len(), 20), AR_OK);
                 voice_sent = true;

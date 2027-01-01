@@ -72,7 +72,7 @@ internal static class CaptionModelChecks
         else Console.WriteLine("SKIP speech model unavailable.");
     }
 
-    private static void VerifyNativeDocument()
+    internal static void VerifyNativeDocument()
     {
         using var doc = new RustEngineCaptions([new("profile-1", "North", [1, 0, 0])]);
         Require(doc.Speakers is [{ Name: "North", Pinned: true, CanPin: true }], "native speaker import");

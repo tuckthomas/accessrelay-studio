@@ -21,8 +21,24 @@ for (int i = 0; i < args.Length; i++)
 }
 args = filteredArgs.ToArray();
 
+// These opt-in checks must exercise the packaged candidate. Otherwise the
+// development resolver can select an older DLL from a source checkout.
+if (args is ["--rust-caption-document" or "--rust-control-replay" or "--xbox-rust-abi"])
+{
+    var engine = new FileInfo(Path.Combine(AppContext.BaseDirectory, "AccessRelay.MediaEngine.dll"));
+    if (!engine.Exists || (engine.Attributes & FileAttributes.ReparsePoint) != 0)
+        throw new InvalidDataException("Place the matching Experimental engine beside WindowsVerification.");
+}
+
 if (args is ["--caption-fusion"]) { CaptionFusionChecks.Run(); GameOverlayChecks.CheckCaptions(); return; }
 if (args is ["--caption-audio"]) { CaptionAudioChecks.Run(); return; }
+if (args is ["--rust-caption-document"])
+{
+    AppContext.SetSwitch("AccessRelayStudio.Experimental", true);
+    CaptionModelChecks.VerifyNativeDocument();
+    Console.WriteLine("PASS native caption document, speaker editing, revision and storage.");
+    return;
+}
 if (args is ["--caption-models-check"]) { await CaptionModelChecks.RunAsync(); return; }
 if (args is ["--caption-models-vulkan"]) { await CaptionModelChecks.RunAsync(vulkan: true); return; }
 if (args is ["--caption-models-probe"]) { CaptionModelChecks.Probe(); return; }

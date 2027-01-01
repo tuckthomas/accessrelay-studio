@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using AccessRelayStudio;
 using AccessRelayStudio.Core;
 using AccessRelayStudio.RemotePlay;
 using AccessRelayStudio.Vision;
@@ -13,6 +14,7 @@ internal static class XboxRustEngineChecks
         if (abi.QpcFrequency <= 0) throw new InvalidOperationException("Rust MediaEngine returned invalid QPC frequency.");
         Console.WriteLine($"PASS Rust MediaEngine ABI v{abi.AbiVersion}: qpc={abi.QpcFrequency}, caps=0x{abi.Capabilities:X}, tier={abi.DetectedDecodeTier}.");
 
+        var previousBackend = XboxMediaBackendSelection.Override;
         XboxMediaBackendSelection.Override = XboxMediaBackend.Rust;
         try
         {
@@ -20,11 +22,26 @@ internal static class XboxRustEngineChecks
             if (rustFactory.Backend != XboxMediaBackend.Rust) throw new InvalidOperationException("Backend toggle did not select Rust.");
             rustFactory.CheckInstallation();
         }
-        finally { XboxMediaBackendSelection.Override = null; }
+        finally { XboxMediaBackendSelection.Override = previousBackend; }
 
-        var defaultFactory = XboxMediaBackendSelection.CreateFactory();
-        if (defaultFactory.Backend != XboxMediaBackend.GStreamer)
-            throw new InvalidOperationException("Default backend should remain GStreamer.");
+        bool experimental = StudioRuntime.Experimental;
+        var selected = XboxMediaBackendSelection.CreateFactory().Backend;
+        bool preferRust = experimental || (previousBackend.HasValue ? previousBackend == XboxMediaBackend.Rust :
+            string.Equals(Environment.GetEnvironmentVariable("ACCESSRELAY_MEDIA_BACKEND"), "rust", StringComparison.OrdinalIgnoreCase));
+        if (selected != (preferRust ? XboxMediaBackend.Rust : XboxMediaBackend.GStreamer))
+            throw new InvalidOperationException("The installed channel did not honor its media selection.");
+        try
+        {
+            AppContext.SetSwitch("AccessRelayStudio.Experimental", true);
+            XboxMediaBackendSelection.Override = XboxMediaBackend.GStreamer;
+            if (XboxMediaBackendSelection.CreateFactory().Backend != XboxMediaBackend.Rust)
+                throw new InvalidOperationException("Experimental allowed a managed backend override.");
+        }
+        finally
+        {
+            XboxMediaBackendSelection.Override = previousBackend;
+            AppContext.SetSwitch("AccessRelayStudio.Experimental", experimental);
+        }
 
         for (int i = 0; i < 20; i++)
         {
@@ -42,15 +59,23 @@ internal static class XboxRustEngineChecks
                 throw new InvalidOperationException($"Rust peer iteration {i} failed SetPlaybackVolume.");
             if (i == 0)
             {
-                string voffer = peer.CreateVoiceOffer(CancellationToken.None);
-                if (!voffer.Contains("m=audio", StringComparison.Ordinal))
-                    throw new InvalidOperationException("Rust peer CreateVoiceOffer missing audio m-line.");
-                peer.AllowVoice(true);
+                if (XboxVoiceRoute.AudioDirection(offer) != "sendrecv")
+                    throw new InvalidOperationException("The first Rust offer did not request bidirectional audio.");
+                bool rejected = false;
+                try { _ = peer.CreateVoiceOffer(CancellationToken.None); }
+                catch (InvalidOperationException error) when (error.Message.StartsWith(
+                    $"ar_media_session_create_voice_offer failed ({RustMediaEngineNative.ErrTransport})", StringComparison.Ordinal))
+                {
+                    rejected = true;
+                }
+                if (!rejected || peer.SendVoice(new float[960], 20) ||
+                    peer.CreateOffer(CancellationToken.None) != offer)
+                    throw new InvalidOperationException("Chat accepted an early send or replaced the unanswered game offer.");
                 _ = peer.TakeVideoInterval();
                 _ = peer.DecoderSequence;
             }
         }
-        Console.WriteLine("PASS Rust MediaEngine C# interop: backend toggle, voice offer/allow, telemetry, and 20 create/offer/ICE/stats/dispose cycles.");
+        Console.WriteLine("PASS Rust MediaEngine C# interop: channel selection, early voice rejection, telemetry, and 20 create/offer/ICE/stats/dispose cycles.");
 
         // Verify CompressedShotRing.OfferBytes works directly on raw Annex B H.264 bytes.
         string fixturePath = Path.Combine(AppContext.BaseDirectory, "Fixtures", "bars-320x180.h264");
@@ -61,8 +86,8 @@ internal static class XboxRustEngineChecks
         ring.SourceEnded("check done");
         Console.WriteLine("PASS CompressedShotRing.OfferBytes verified.");
 
-        // End-to-end Phase 6/7 check: ALL 3 decode tiers -> D3D12 NV12 -> C# D3D12ClassifiedSurface
-        VerifyDecodeToVision(annexB, mode: 0, label: "Tier 1 ID3D12VideoDecoder");
+        // Auto can fall back. Report its actual tier and require exact matches for forced modes.
+        VerifyDecodeToVision(annexB, mode: 0, label: "automatic decode");
         VerifyDecodeToVision(annexB, mode: 1, label: "Tier 2 DXVA MFT");
         VerifyDecodeToVision(annexB, mode: 2, label: "Tier 3 SW MFT fallback");
 
@@ -199,6 +224,9 @@ internal static class XboxRustEngineChecks
         {
             if (frame.Width != 320 || frame.Height != 180 || frame.D3D12Resource == 0 || frame.D3D12Fence == 0)
                 throw new InvalidOperationException($"Unexpected Rust decoded frame metadata ({label}): {frame.Width}x{frame.Height}.");
+
+            if (frame.DecodeTier is < 1 or > 3 || (mode != 0 && frame.DecodeTier != mode + 1))
+                throw new InvalidOperationException($"Rust {label} selected unexpected tier {frame.DecodeTier}.");
 
             ulong hash = D3D12ClassifiedSurface.ScanResource(
                 ref surface, frame.D3D12Resource, frame.D3D12Fence, frame.FenceValue,
