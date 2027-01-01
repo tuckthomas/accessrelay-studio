@@ -55,7 +55,8 @@ pub struct Transport {
     pli_at: Option<Instant>,
     budget_ms: u64,
     audio_seq: u64,
-    last_offer: String,
+    voice_pending: Option<String>,
+    audio_send_negotiated: bool,
     clean_intervals: u32,
     prev_nacks: u64,
     prev_missing: u64,
@@ -114,7 +115,8 @@ impl Transport {
                 pli_at: None,
                 budget_ms,
                 audio_seq: 1,
-                last_offer: offer_sdp.clone(),
+                voice_pending: None,
+                audio_send_negotiated: false,
                 clean_intervals: 0,
                 prev_nacks: 0,
                 prev_missing: 0,
@@ -124,10 +126,12 @@ impl Transport {
     }
     pub fn answer(&mut self, text: &str) -> Result<(), String> {
         let answer = SdpAnswer::from_sdp_string(text).map_err(|e| e.to_string())?;
-        self.rtc
-            .sdp_api()
-            .accept_answer(self.pending.take().ok_or("no outstanding offer")?, answer)
-            .map_err(|e| e.to_string())
+        let pending = self.pending.take().ok_or("no outstanding offer")?;
+        self.voice_pending = None;
+        self.rtc.sdp_api().accept_answer(pending, answer).map_err(|e| e.to_string())?;
+        self.audio_send_negotiated = self.rtc.media(self.audio)
+            .is_some_and(|m| matches!(m.direction(), Direction::SendRecv | Direction::SendOnly));
+        Ok(())
     }
     pub fn candidates(&mut self, lines: &[&str], configured: &[SocketAddr]) -> Result<(), String> {
         let mut advertised = vec![];
@@ -172,15 +176,20 @@ impl Transport {
         }
     }
     pub fn voice_offer(&mut self) -> Result<String, String> {
+        // A failed signaling exchange may retry the same outstanding change.
+        // Never send an already answered offer or invent a new ICE session.
+        if let Some(offer) = &self.voice_pending { return Ok(offer.clone()); }
+        if self.pending.is_some() { return Err("Initial negotiation has not completed".into()); }
+        if self.audio_send_negotiated { return Ok(String::new()); }
         let mut change = self.rtc.sdp_api();
         change.set_direction(self.audio, Direction::SendRecv);
         if let Some((offer, pending)) = change.apply() {
             let sdp = offer.to_sdp_string();
             self.pending = Some(pending);
-            self.last_offer = sdp.clone();
+            self.voice_pending = Some(sdp.clone());
             Ok(sdp)
         } else {
-            Ok(self.last_offer.clone())
+            Err("The current audio direction cannot be negotiated".into())
         }
     }
     pub fn request_keyframe(&mut self, now: Instant) -> bool {
@@ -203,7 +212,7 @@ impl Transport {
         true
     }
     pub fn send_audio_opus(&mut self, payload: &[u8], rtp_time: u32, now: Instant) -> bool {
-        if payload.is_empty() {
+        if payload.is_empty() || !self.audio_send_negotiated {
             return false;
         }
         let mut direct = self.rtc.direct_api();

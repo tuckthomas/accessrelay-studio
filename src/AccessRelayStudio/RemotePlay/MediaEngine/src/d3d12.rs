@@ -3,7 +3,7 @@ mod compute;
 pub(crate) mod readback;
 use publication::gpu_error;
 use std::ffi::c_void;
-use std::sync::{Mutex, OnceLock};
+use std::sync::Mutex;
 
 use windows::Win32::{
     Foundation::{CloseHandle, HANDLE, HWND},
@@ -147,8 +147,8 @@ struct CachedD3D12Device(ID3D12Device);
 unsafe impl Send for CachedD3D12Device {}
 unsafe impl Sync for CachedD3D12Device {}
 
-static HW_D3D12_DEVICE: OnceLock<Option<CachedD3D12Device>> = OnceLock::new();
-static WARP_D3D12_DEVICE: OnceLock<Option<CachedD3D12Device>> = OnceLock::new();
+static HW_D3D12_DEVICE: Mutex<Option<CachedD3D12Device>> = Mutex::new(None);
+static WARP_D3D12_DEVICE: Mutex<Option<CachedD3D12Device>> = Mutex::new(None);
 
 pub(crate) fn shared_hw_d3d12_device() -> Result<ID3D12Device, (i32, String)> {
     let factory = unsafe {
@@ -163,9 +163,14 @@ fn get_or_create_d3d12_device(
     warp: bool,
 ) -> Result<ID3D12Device, (i32, String)> {
     let cache = if warp { &WARP_D3D12_DEVICE } else { &HW_D3D12_DEVICE };
-    let opt = cache.get_or_init(|| unsafe {
+    let mut opt = cache.lock().map_err(|_| (AR_ERR_GPU, "D3D12 device cache unavailable".to_string()))?;
+    if let Some(device) = opt.as_ref() && unsafe { device.0.GetDeviceRemovedReason() }.is_ok() {
+        return Ok(device.0.clone());
+    }
+    opt.take();
+    *opt = (|| unsafe {
         let adapter: Option<IDXGIAdapter1> = if warp {
-            factory.EnumWarpAdapter::<IDXGIAdapter1>().ok()
+            Some(factory.EnumWarpAdapter::<IDXGIAdapter1>().ok()?)
         } else {
             None
         };
@@ -177,13 +182,14 @@ fn get_or_create_d3d12_device(
         } else {
             None
         }
-    });
+    })();
     opt.as_ref()
         .map(|c| c.0.clone())
         .ok_or_else(|| (AR_ERR_GPU, format!("D3D12CreateDevice(warp={warp}) failed")))
 }
 
 struct SharedBridge {
+    source: ID3D11Device,
     width: u32,
     height: u32,
     slots: Vec<SharedSlot>,
@@ -253,7 +259,8 @@ impl D3D12Presenter {
     /// Reuses a headless hardware `D3D12Presenter` across sessions/decoders to avoid
     /// paying ~75 ms of `CreateCommandQueue` driver overhead and WDDM queue handle retention.
     pub fn acquire_headless(width: u32, height: u32, low_latency: bool) -> Result<Self, (i32, String)> {
-        if let Some(mut p) = HEADLESS_HW_PRESENTER.lock().ok().and_then(|mut g| g.take()) {
+        let pooled = HEADLESS_HW_PRESENTER.lock().ok().and_then(|mut g| g.take());
+        if let Some(mut p) = pooled && unsafe { p.device.GetDeviceRemovedReason() }.is_ok() {
             p.low_latency = low_latency;
             p.width = width.max(2);
             p.height = height.max(2);
@@ -263,7 +270,7 @@ impl D3D12Presenter {
     }
 
     pub fn recycle_headless(self) {
-        if self.warp || self.swapchain.is_some() {
+        if self.warp || self.swapchain.is_some() || unsafe { self.device.GetDeviceRemovedReason() }.is_err() {
             return;
         }
         self.wait_for_fence(self.fence_value);
@@ -328,9 +335,6 @@ impl D3D12Presenter {
             let fence: ID3D12Fence = device
                 .CreateFence(0, D3D12_FENCE_FLAG_NONE)
                 .map_err(|e| (AR_ERR_GPU, format!("CreateFence failed: {e}")))?;
-            let fence_event = CreateEventW(None, false, false, None)
-                .map_err(|e| (AR_ERR_GPU, format!("CreateEventW failed: {e}")))?;
-
             let flags = if low_latency {
                 DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT.0 as u32
             } else {
@@ -384,6 +388,9 @@ impl D3D12Presenter {
                 None
             };
 
+            // Do not allocate a raw handle until both fallible swap-chain paths have finished.
+            let fence_event = CreateEventW(None, false, false, None)
+                .map_err(|e| (AR_ERR_GPU, format!("CreateEventW failed: {e}")))?;
             Ok(Self {
                 device,
                 queue,
@@ -422,7 +429,7 @@ impl D3D12Presenter {
         if width == 0 || height == 0 {
             return Ok(());
         }
-        if self.shared_bridge.as_ref().is_none_or(|b| b.width != width || b.height != height) {
+        if self.shared_bridge.as_ref().is_none_or(|b| b.width != width || b.height != height || b.source.as_raw() != d3d11_dev.as_raw()) {
             self.wait_for_fence(self.fence_value);
             let bridge = self.create_shared_bridge(d3d11_dev, d3d11_ctx, width, height)?;
             self.shared_bridge = Some(bridge);
@@ -458,7 +465,7 @@ impl D3D12Presenter {
         pts_ns: i64,
         decoded_qpc: i64,
     ) -> Result<ExportedD3D12Frame, (i32, String)> {
-        if self.shared_bridge.as_ref().is_none_or(|b| b.width != width || b.height != height) {
+        if self.shared_bridge.as_ref().is_none_or(|b| b.width != width || b.height != height || b.source.as_raw() != d3d11_dev.as_raw()) {
             self.wait_for_fence(self.fence_value);
             let bridge = self.create_shared_bridge(d3d11_dev, d3d11_ctx, width, height)?;
             self.shared_bridge = Some(bridge);
@@ -571,6 +578,7 @@ impl D3D12Presenter {
                 d3d12_fence.ok_or((AR_ERR_GPU, "OpenSharedHandle(fence) returned null".into()))?;
 
             Ok(SharedBridge {
+                source: d3d11_dev.clone(),
                 width,
                 height,
                 slots,
@@ -905,6 +913,11 @@ void main(uint3 id : SV_DispatchThreadID) {
         self.width = width;
         self.height = height;
         Ok(())
+    }
+
+    pub fn submission_count(&self) -> Option<u32> {
+        let sc = self.swapchain.as_ref()?;
+        unsafe { sc.GetLastPresentCount() }.ok()
     }
 
     pub fn frame_statistics_qpc(&self) -> Option<(u32, i64)> {

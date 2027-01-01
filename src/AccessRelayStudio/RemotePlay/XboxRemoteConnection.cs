@@ -118,11 +118,11 @@ internal sealed class XboxRemoteConnection : IXboxPlayback
         try
         {
             string? voiceOffer = CreateChatOffer(peer, _firstAnswerAcceptsVoice, ct);
-            if (voiceOffer is null)
+            if (voiceOffer is null || peer.Backend == XboxMediaBackend.Rust && voiceOffer.Length == 0)
             {
                 peer.AllowVoice(true);
                 Volatile.Write(ref _voice, (int)XboxVoiceState.Sending);
-                Trace("Voice: using the initial Rust audio negotiation.");
+                Trace("Voice: using the accepted Rust audio negotiation.");
                 return null;
             }
             Trace($"Voice: asking the Xbox to open chat audio ({VoiceOfferSummary(_initialOffer, voiceOffer)}).");
@@ -202,7 +202,7 @@ internal sealed class XboxRemoteConnection : IXboxPlayback
                 Volatile.Write(ref _status, !connected ? e.Message : Interruption switch
                 {
                     null => "Xbox Remote Play disconnected.",
-                    "mediaStalled" => "Xbox audio and video stopped arriving. Check your connection and choose Connect again.",
+                    "mediaStalled" => "The Xbox media stream stalled. Check your connection and choose Connect again.",
                     "sessionCheck" => "Studio could not confirm the Xbox session. Choose Connect to start a new session.",
                     "connectionLost" => "The Xbox connection was lost. Choose Connect to start a new session.",
                     "channelAssociation" or "channelSend" or "channelTransport" =>
@@ -555,7 +555,7 @@ internal sealed class XboxRemoteConnection : IXboxPlayback
         };
         peer.TitleChanged += onTitleChanged;
         Volatile.Write(ref _livePeer, peer);
-        if (RustEngineAudio.Enabled && peer is RustMediaPeer opening) _audioStatus = opening.AudioRoute(1);
+        if (RustEngineAudio.Enabled && peer is RustMediaPeer audioPeer) _audioStatus = audioPeer.AudioRoute(1);
         _ready.TrySetResult(peer);
         peer.TakeVideoInterval(); // Exclude session allocation and negotiation from the first playback interval.
         peer.TakeDisplayOverruns();

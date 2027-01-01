@@ -140,7 +140,7 @@ pub struct ArMediaTelemetry {
     pub last_send_ns: u64,
     pub max_send_ns: u64,
     pub present_count: u32,
-    pub _pad1: u32,
+    pub decoded_frames: u32, // Former ABI-7 padding. Includes intentional headless decode.
     pub sync_qpc_time: i64,
     pub rendered_frames: u64,
     pub dropped_frames: u64,
@@ -839,11 +839,13 @@ pub(crate) fn export_frame(
 ) -> Result<d3d12::ExportedD3D12Frame, (i32, String)> {
     match frame {
         DecodedFrame::D3D12Texture(exported) => Ok(exported),
-        DecodedFrame::D3D11Texture { texture, subresource, width, height, pts_ns, decoded_qpc } => {
+        DecodedFrame::D3D11Texture { sample, texture, subresource, width, height, pts_ns, decoded_qpc } => {
             let (Some(dev), Some(ctx)) = (decoder.d3d11_device(), decoder.d3d11_context()) else {
                 return Err((AR_ERR_GPU, "missing D3D11 device for DXVA frame".into()));
             };
-            presenter.import_d3d11_nv12(dev, ctx, &texture, subresource, width, height, pts_ns, decoded_qpc)
+            let result = presenter.import_d3d11_nv12(dev, ctx, &texture, subresource, width, height, pts_ns, decoded_qpc);
+            drop(sample);
+            result
         }
         DecodedFrame::CpuNv12 { y, uv, width, height, pts_ns, decoded_qpc } => {
             presenter.upload_cpu_nv12(&y, &uv, width, height, pts_ns, decoded_qpc)

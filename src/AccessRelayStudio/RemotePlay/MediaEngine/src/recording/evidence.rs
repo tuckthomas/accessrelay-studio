@@ -71,7 +71,9 @@ impl Evidence {
             "predictionAccepted":false,"predictionAcknowledged":false,"sourcePtsNs":m.pts,"imageStatus":"pending","file":null,
             "copyMs":0.0,"queueMs":queue,"writeMs":0.0,"compressedBytes":0,
             "capturePipeline":{"backend":m.backend,"firstPacket":t.first_qpc,"marker":t.marker_qpc,"exit":t.exit_qpc,
-                "decoderInput":t.input_qpc,"decoderOutput":t.output_qpc,"presentSubmitted":t.submitted_qpc}
+                "decoderInput":t.input_qpc,"decoderOutput":t.output_qpc,"presentSubmitted":t.submitted_qpc,
+                "presentation":(t.shown_qpc > 0).then(|| json!({"count":t.shown_count,
+                    "decoderOutput":t.shown_decode_qpc,"display":t.shown_qpc}))}
         });
         if self.epoch != m.epoch || self.owner != o.owner {
             self.epoch = m.epoch;

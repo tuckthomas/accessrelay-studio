@@ -116,7 +116,7 @@ internal static partial class RustMediaEngineNative
         public ulong LastSendNs;
         public ulong MaxSendNs;
         public uint PresentCount;
-        public uint Pad1;
+        public uint DecodedFrames;
         public long SyncQpcTime;
         public ulong RenderedFrames;
         public ulong DroppedFrames;
@@ -279,6 +279,8 @@ internal static partial class RustMediaEngineNative
     {
         public ulong Sequence, Epoch;
         public long PtsNs, First, Marker, Exit, Input, Output, Submitted;
+        public uint Submission, ShownCount;
+        public long ShownDecode, Shown;
     }
 
     [LibraryImport(Library)] internal static partial int ar_media_session_recording(nint handle, ulong token);

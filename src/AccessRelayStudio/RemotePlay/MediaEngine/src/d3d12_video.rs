@@ -457,7 +457,7 @@ impl D3D12VideoDecoder {
     /// paying the ~140-160 ms NVDEC heap allocation on every reconnect or benchmark pass.
     pub fn acquire(hint_width: u32, hint_height: u32) -> Result<Self, String> {
         let pooled = VIDEO_DECODER_POOL.lock().ok().and_then(|mut g| g.take());
-        if let Some(mut vdec) = pooled {
+        if let Some(mut vdec) = pooled && unsafe { vdec.device.GetDeviceRemovedReason() }.is_ok() {
             if hint_width > 0 && hint_height > 0 {
                 if let Err(D3D12DecodeError::Fatal(msg)) = vdec.ensure_heap(hint_width, hint_height, 4) {
                     return Err(msg);
@@ -471,6 +471,7 @@ impl D3D12VideoDecoder {
     }
 
     pub fn recycle(mut self) {
+        if unsafe { self.device.GetDeviceRemovedReason() }.is_err() { return; }
         self.wait_for_fence(self.fence_value);
         self.reset_dpb();
         self.sps_map.clear();

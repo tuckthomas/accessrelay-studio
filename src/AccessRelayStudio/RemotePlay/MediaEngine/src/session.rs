@@ -13,7 +13,7 @@ use std::{
 use access_relay_transport::{
     Action, Transport,
     str0m::{
-        Event, Input, Output,
+        Event, IceConnectionState, Input, Output,
         change::SdpAnswer,
         net::{Protocol, Receive},
     },
@@ -32,8 +32,12 @@ use crate::{
     control::wire,
 };
 
+#[path = "session/watch.rs"]
+mod watch;
+use watch::{Progress, Watch};
+
 enum Command {
-    AcceptAnswer(String),
+    AcceptAnswer(String, SyncSender<Result<(), (i32, String)>>),
     AddRemoteIce { lines: String, configured_csv: String },
     SendText { channel_kind: u32, text: String },
     SendController(Vec<u8>),
@@ -81,17 +85,25 @@ impl MediaSession {
         let (caps, detected_tier) = d3d12::probe_capabilities();
         let decode_tier = DecodeTier::from_preference(cfg.decoder_preference, detected_tier);
 
+        let width = if cfg.width > 0 { cfg.width } else { 1920 };
+        let height = if cfg.height > 0 { cfg.height } else { 1080 };
+        let low_latency = cfg.low_latency_present != 0;
         let presenter = if cfg.compose != 0 {
-            let width = if cfg.width > 0 { cfg.width } else { 1920 };
-            let height = if cfg.height > 0 { cfg.height } else { 1080 };
-            D3D12Presenter::create(width, height, true, cfg.low_latency_present != 0, false).ok()
+            Some(D3D12Presenter::create(width, height, true, low_latency, false)?)
+        } else if cfg.present != 0 {
+            if cfg.hwnd == 0 || cfg.hwnd > usize::MAX as u64 {
+                return Err((AR_ERR_INVALID_ARG, "Video playback requires a window or composition target".into()));
+            }
+            Some(D3D12Presenter::create_for_hwnd(cfg.hwnd as isize, width, height, low_latency)?)
         } else if (caps & crate::abi::AR_CAP_D3D12_AVAILABLE) != 0 {
-            let width = if cfg.width > 0 { cfg.width } else { 1920 };
-            let height = if cfg.height > 0 { cfg.height } else { 1080 };
-            D3D12Presenter::acquire_headless(width, height, cfg.low_latency_present != 0).ok()
+            Some(D3D12Presenter::acquire_headless(width, height, low_latency)?)
         } else {
             None
         };
+        let present_video = presenter.as_ref().is_some_and(D3D12Presenter::has_swapchain);
+        if (cfg.present != 0 || cfg.compose != 0) && !present_video {
+            return Err((AR_ERR_GPU, "The selected video target has no swap chain".into()));
+        }
 
         let presenter_arc = Arc::new(Mutex::new(presenter));
         let latest_frame: FrameSlot = Arc::new((Mutex::new(None), Condvar::new()));
@@ -123,7 +135,7 @@ impl MediaSession {
             stopping: stopping.clone(), telemetry: telemetry_arc.clone(),
             sequence: decoder_sequence.clone(), presenter: presenter_arc.clone(),
             frames: latest_frame.clone(), state: video.clone(), callbacks: cbs, generation,
-            mode: cfg.decoder_preference.min(2), compose: cfg.compose != 0,
+            mode: cfg.decoder_preference.min(2), present_video,
             width: cfg.width, height: cfg.height,
         })?;
 
@@ -204,7 +216,10 @@ impl MediaSession {
     pub fn accept_answer(&self, text: &str) -> Result<(), (i32, String)> {
         let _ = SdpAnswer::from_sdp_string(text)
             .map_err(|e| (AR_ERR_INVALID_ARG, format!("invalid SDP answer: {e}")))?;
-        self.enqueue(Command::AcceptAnswer(text.to_string()))
+        let (tx, rx) = mpsc::sync_channel(1);
+        self.enqueue(Command::AcceptAnswer(text.to_string(), tx))?;
+        rx.recv_timeout(Duration::from_secs(3))
+            .map_err(|_| (AR_ERR_TRANSPORT, "Media answer was not acknowledged".into()))?
     }
 
     pub fn add_remote_ice(&self, lines: &str, configured_csv: &str) -> Result<(), (i32, String)> {
@@ -397,6 +412,7 @@ fn run_loop(
     let mut last_deadline: Option<Instant> = None;
     let mut voice_rtp_time: u32 = 0;
     let mut last_pli = None;
+    let mut progress = Watch::default();
 
     'outer: loop {
         if stopping.load(Ordering::Acquire) { break; }
@@ -415,10 +431,12 @@ fn run_loop(
         for _ in 0..32 {
             let Ok(cmd) = rx.try_recv() else { break };
             match cmd {
-                Command::AcceptAnswer(sdp) => {
-                    if let Err(e) = transport.answer(&sdp) {
-                        trace_cb(&cbs, generation, &format!("accept_answer failed: {e}"));
-                    }
+                Command::AcceptAnswer(sdp, reply) => {
+                    // Signaling waits for this receipt. A rejected optional voice
+                    // change cannot terminate an otherwise healthy game session.
+                    let result = transport.answer(&sdp)
+                        .map_err(|_| (AR_ERR_TRANSPORT, "Media answer rejected".into()));
+                    let _ = reply.try_send(result);
                 }
                 Command::AddRemoteIce { lines, configured_csv } => {
                     let line_vec: Vec<&str> = lines.lines().filter(|l| !l.trim().is_empty()).collect();
@@ -436,7 +454,10 @@ fn run_loop(
                     } else {
                         transport.message
                     };
-                    let _ = transport.send_message(id, &text);
+                    if !matches!(transport.send_message(id, &text), Ok(true)) {
+                        peer_state = 6;
+                        break 'outer;
+                    }
                 }
                 Command::SendController(bytes) => {
                     let _ = transport.controller(&bytes);
@@ -488,6 +509,7 @@ fn run_loop(
                     &mut channel_open_mask,
                     &mut peer_state,
                 ));
+                if peer_state >= 3 { break 'outer; }
             }
         }
 
@@ -513,7 +535,7 @@ fn run_loop(
             )
         };
         last_deadline = Some(next_deadline);
-        if peer_state == 4 { break; }
+        if peer_state >= 3 { break; }
 
         if let Ok(mut t) = telemetry.lock() {
             t.peer_state = peer_state;
@@ -535,10 +557,23 @@ fn run_loop(
             let current = |at: Option<Instant>| at.is_some_and(|s| s.elapsed() <= Duration::from_secs(3));
             t.timing_flags = if current(transport.metrics.rtt_at) { transport.metrics.rtt_kind } else { 0 };
             if current(transport.metrics.jitter_at) { t.timing_flags |= 4; }
-            if t.rendered_frames > 0 { t.timing_flags |= 8; }
+            if t.decoded_frames > 0 { t.timing_flags |= 8; }
             video.measure(&t, writer.totals());
             t.video_bytes_rx = transport.metrics.video_bytes_rx;
             audio.telemetry(&mut t);
+            if present_audio && writer.authorized() {
+                match progress.update(now, t.decoded_frames, t.video_packets) {
+                    Progress::Healthy => {}
+                    Progress::RequestKeyframe => {
+                        drop(t);
+                        if last_pli.is_none_or(|at| now.saturating_duration_since(at) >= Duration::from_millis(250)) {
+                            let _ = transport.request_keyframe(now);
+                            last_pli = Some(now);
+                        }
+                    }
+                    Progress::Stalled => { peer_state = 7; break 'outer; }
+                }
+            }
         }
 
         let wait = next_deadline
@@ -549,6 +584,7 @@ fn run_loop(
         }
     }
 
+    stopping.store(true, Ordering::Release);
     // Stop must not depend on the managed queue draining. Flush a final neutral report when possible.
     writer.close(|packet| matches!(transport.controller(packet), Ok(true)));
     for _ in 0..64 {
@@ -559,7 +595,7 @@ fn run_loop(
         }
     }
     if let Ok(mut t) = telemetry.lock() {
-        t.peer_state = if peer_state == 4 { 4 } else { 5 };
+        t.peer_state = if peer_state >= 3 { peer_state } else { 5 };
         t.channel_open_mask = 0;
     }
 }
@@ -586,6 +622,10 @@ fn drain_transport(
                 return at.min(Instant::now() + Duration::from_millis(5));
             }
             Ok(Action::Network(Output::Event(ev))) => match ev {
+                Event::IceConnectionStateChange(IceConnectionState::Disconnected) => {
+                    *peer_state = 3;
+                    return Instant::now();
+                }
                 Event::Connected => {
                     *peer_state = 2;
                     trace_cb(cbs, generation, "Rust str0m transport connected.");
@@ -599,6 +639,10 @@ fn drain_transport(
                     if id == transport.control { *channel_open_mask &= !AR_CHANNEL_CONTROL; }
                     else if id == transport.input { *channel_open_mask &= !AR_CHANNEL_INPUT; }
                     else if id == transport.message { *channel_open_mask &= !crate::abi::AR_OPEN_MESSAGE; }
+                    else { continue; }
+                    // An ordered channel cannot silently be replaced under a live writer.
+                    *peer_state = 6;
+                    return Instant::now();
                 }
                 Event::ChannelData(cd) => {
                     let kind = if cd.id == transport.control { AR_CHANNEL_CONTROL }

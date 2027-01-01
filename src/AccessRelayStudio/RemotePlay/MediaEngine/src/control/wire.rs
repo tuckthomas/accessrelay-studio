@@ -253,6 +253,9 @@ impl Writer {
         self.sequence = seq;
         true
     }
+    pub fn authorized(&self) -> bool {
+        self.shared.mode.load(Acquire) == 2
+    }
     pub fn drain(&mut self, open: bool, mut send: impl FnMut(&[u8]) -> bool) {
         self.shared.online.store(open, Release);
         if !open {
@@ -273,6 +276,7 @@ impl Writer {
             let mut info = [0; 15];
             header(&mut info, 8, 0, 0.0);
             if !send(&info) {
+                self.shared.announce.store(true, Release);
                 self.revoke();
                 return;
             }

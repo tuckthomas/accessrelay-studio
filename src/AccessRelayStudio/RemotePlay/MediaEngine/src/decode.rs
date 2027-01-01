@@ -1,5 +1,5 @@
 use std::mem::size_of;
-use std::sync::OnceLock;
+use std::sync::Mutex;
 
 use windows::Win32::{
     Graphics::{
@@ -57,6 +57,8 @@ impl DecodeTier {
 pub enum DecodedFrame {
     D3D12Texture(ExportedD3D12Frame),
     D3D11Texture {
+        // The sample owns this array slice until the import copy has been queued.
+        sample: IMFSample,
         texture: ID3D11Texture2D,
         subresource: u32,
         width: u32,
@@ -78,10 +80,15 @@ struct CachedD3D11Device(ID3D11Device, ID3D11DeviceContext);
 unsafe impl Send for CachedD3D11Device {}
 unsafe impl Sync for CachedD3D11Device {}
 
-static SHARED_D3D11_VIDEO: OnceLock<Option<CachedD3D11Device>> = OnceLock::new();
+static SHARED_D3D11_VIDEO: Mutex<Option<CachedD3D11Device>> = Mutex::new(None);
 
 fn get_or_create_d3d11_video_device() -> Result<(ID3D11Device, ID3D11DeviceContext), String> {
-    let opt = SHARED_D3D11_VIDEO.get_or_init(|| unsafe {
+    let mut opt = SHARED_D3D11_VIDEO.lock().map_err(|_| "D3D11 video cache unavailable")?;
+    if let Some(device) = opt.as_ref() && unsafe { device.0.GetDeviceRemovedReason() }.is_ok() {
+        return Ok((device.0.clone(), device.1.clone()));
+    }
+    opt.take();
+    *opt = (|| unsafe {
         let levels = [D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0];
         let mut dev: Option<ID3D11Device> = None;
         let mut ctx: Option<ID3D11DeviceContext> = None;
@@ -105,7 +112,7 @@ fn get_or_create_d3d11_video_device() -> Result<(ID3D11Device, ID3D11DeviceConte
             let _ = mt.SetMultithreadProtected(true);
         }
         Some(CachedD3D11Device(dev, ctx))
-    });
+    })();
     opt.as_ref()
         .map(|c| (c.0.clone(), c.1.clone()))
         .ok_or_else(|| "D3D11CreateDevice(VIDEO_SUPPORT) failed".into())
@@ -552,8 +559,10 @@ impl H264Decoder {
                 if dxgi_buf.GetResource(&ID3D11Texture2D::IID, &mut tex_opt as *mut _ as *mut _).is_ok()
                     && let Some(texture) = tex_opt
                 {
-                    let sub = dxgi_buf.GetSubresourceIndex().unwrap_or(0);
+                    let sub = dxgi_buf.GetSubresourceIndex()
+                        .map_err(|e| format!("Missing DXVA array slice ({e})"))?;
                     return Ok(Some(DecodedFrame::D3D11Texture {
+                        sample: sample.clone(),
                         texture,
                         subresource: sub,
                         width: w,

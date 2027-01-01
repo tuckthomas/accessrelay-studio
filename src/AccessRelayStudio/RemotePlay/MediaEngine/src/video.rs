@@ -94,7 +94,7 @@ pub(crate) struct Workers {
     pub callbacks: ArSessionCallbacks,
     pub generation: u64,
     pub mode: u32,
-    pub compose: bool,
+    pub present_video: bool,
     pub width: u32,
     pub height: u32,
 }
@@ -157,12 +157,12 @@ impl Pipeline {
         };
         let count = history.read(0, &mut frames);
         drop(history);
-        if let Some(m) = self
-            .meter
-            .sample(now, hz, &frames[..count], t, handed, elapsed)
-            && let Ok(mut last) = self.ctx.state.measurements.try_lock()
-        {
-            *last = Some(m);
+        // None is a reset marker on a decoder epoch change. Reserve the slot
+        // before advancing the meter so a busy reader cannot lose that reset.
+        if let Ok(mut last) = self.ctx.state.measurements.try_lock() {
+            *last = self
+                .meter
+                .sample(now, hz, &frames[..count], t, handed, elapsed);
         }
     }
 
@@ -295,6 +295,7 @@ fn decode(ctx: Arc<Workers>, rx: mpsc::Receiver<(Arc<Picture>, bool)>) {
     let state = &ctx.state;
     let mut decoder: Option<H264Decoder> = None;
     let mut correlation = Correlation::new();
+    let mut presentation = crate::clock::Presentations::default();
     let mut recover = false;
     let mut mode = ctx.mode;
     let mut epoch = 0;
@@ -396,12 +397,19 @@ fn decode(ctx: Arc<Workers>, rx: mpsc::Receiver<(Arc<Picture>, bool)>) {
             last_output = decoded.max(last_output + 1);
             surface.decoded_qpc = last_output;
             let mut timing = correlation.complete(surface.pts_ns, last_output);
-            if ctx.compose {
+            if ctx.present_video {
                 if presenter.present_nv12(&surface).is_err() {
                     state.failed.store(true, Release);
                     return;
                 }
                 timing.submitted_qpc = qpc_now();
+                presentation.observe(
+                    &mut timing,
+                    (surface.width, surface.height),
+                    presenter.submission_count(),
+                    presenter.frame_statistics_qpc(),
+                    qpc_frequency(),
+                );
             }
             // A second observer (diagnostic reference or managed preview) takes its own ticket.
             // Never transition a single resource concurrently on two queues.
@@ -435,7 +443,7 @@ fn decode(ctx: Arc<Workers>, rx: mpsc::Receiver<(Arc<Picture>, bool)>) {
             } else {
                 None
             };
-            if (ctx.compose || observation.is_some() || native.is_some())
+            if (ctx.present_video || observation.is_some() || native.is_some())
                 && presenter.finish_picture(dec, &surface).is_err()
             {
                 state.failed.store(true, Release);
@@ -446,7 +454,10 @@ fn decode(ctx: Arc<Workers>, rx: mpsc::Receiver<(Arc<Picture>, bool)>) {
             if let Ok(mut t) = ctx.telemetry.lock() {
                 t.width = surface.width;
                 t.height = surface.height;
-                t.rendered_frames += 1;
+                t.decoded_frames = t.decoded_frames.wrapping_add(1);
+                if ctx.present_video {
+                    t.rendered_frames += 1;
+                }
             }
             if let Ok(mut history) = state.history.lock() {
                 history.push(timing);

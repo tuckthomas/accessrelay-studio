@@ -91,7 +91,6 @@ internal sealed class RustMediaPeer : IXboxMediaPeer, IRustDecodedVideoTrack
     private OutputLease? _output;
     private bool _guideDown;
     private readonly XboxStatsCollector _stats = new();
-    private readonly XboxPresentationStats.DxgiPresentTracker _presentTracker = new();
     private IStreamRecorder? _recorder, _diagnostics;
     private ulong _recordingToken, _lastTiming, _recordingLost, _lastEpoch;
     private readonly NativeTiming[] _timings = new NativeTiming[240];
@@ -107,7 +106,7 @@ internal sealed class RustMediaPeer : IXboxMediaPeer, IRustDecodedVideoTrack
     private int _hasActiveFrame;
     private bool _spsPatched;
     private int _actualWidth, _actualHeight;
-    private ulong _prevRendered;
+    private uint _prevDecoded;
     private long _prevStatsTicks;
     private string? _decoderSeqCache;
     private long _decoderSeqReadAt;
@@ -454,6 +453,7 @@ internal sealed class RustMediaPeer : IXboxMediaPeer, IRustDecodedVideoTrack
         ReadChannelState();
         if (_authorized) return true;
         var tel = ReadNativeTelemetry();
+        if (tel.PeerState >= 3) throw new XboxPlaybackFault("connectionLost", "The Xbox transport closed during channel setup.");
         if ((tel.ChannelOpenMask & MessageOpen) == 0 || (tel.ChannelOpenMask & ChannelControl) == 0 || (tel.ChannelOpenMask & ChannelInput) == 0)
             return false;
         if (!_handshakeSent)
@@ -517,6 +517,8 @@ internal sealed class RustMediaPeer : IXboxMediaPeer, IRustDecodedVideoTrack
         ReadChannelState();
         uint state = ReadNativeTelemetry().PeerState;
         if (state == 4) throw new XboxPlaybackFault("connectionLost", "Rust MediaEngine transport failed.");
+        if (state == 6) throw new XboxPlaybackFault("channelTransport", "An Xbox data channel closed.");
+        if (state == 7) throw new XboxPlaybackFault("mediaStalled", "No Xbox video frames are arriving.");
         if (state >= 3 && _authorized) throw new XboxPlaybackFault("connectionLost", "Rust MediaEngine transport closed.");
         return true;
     }
@@ -572,7 +574,6 @@ internal sealed class RustMediaPeer : IXboxMediaPeer, IRustDecodedVideoTrack
             long decodedQpc = frame.DecodedQpc > 0 ? frame.DecodedQpc : now;
             Volatile.Write(ref _actualWidth, (int)frame.Width);
             Volatile.Write(ref _actualHeight, (int)frame.Height);
-            if (_swapChain != 0) _presentTracker.OnDisplayBuffer(_swapChain, decodedQpc, _stats.Clock.Stages);
             long? receipt = decodedQpc;
             if (onTexture is not null)
             {
@@ -652,6 +653,8 @@ internal sealed class RustMediaPeer : IXboxMediaPeer, IRustDecodedVideoTrack
                 _stats.FrameAt(row.PtsNs, false, row.Input, snapshot.SpsPatched != 0);
             }
             _stats.FrameAt(row.PtsNs, true, row.Output, snapshot.SpsPatched != 0, native: true);
+            if (row.ShownDecode > 0 && row.Shown >= row.ShownDecode)
+                _stats.Clock.Stages.Presented(row.ShownDecode, row.Shown);
         }
     }
 
@@ -661,7 +664,6 @@ internal sealed class RustMediaPeer : IXboxMediaPeer, IRustDecodedVideoTrack
         ReadTimings(t);
         double[] timings;
         lock (_gate) timings = _sendMs[..(int)Math.Min(_sendMs.Length, _sends)];
-        if (_swapChain != 0) _presentTracker.Poll(_swapChain, _stats.Clock.Stages);
         Volatile.Write(ref _spsPatched, t.SpsPatched != 0);
         long now = t.TimestampQpc > 0 ? t.TimestampQpc : Stopwatch.GetTimestamp();
         var gaps = _stats.ReadGaps(now);
@@ -670,9 +672,9 @@ internal sealed class RustMediaPeer : IXboxMediaPeer, IRustDecodedVideoTrack
         double? decodeMs = (t.TimingFlags & 8) != 0 ? t.LastDecodeUs / 1000.0 : null;
         double? videoMbps = _stats.SampleVideoBytes(sameStream: true, t.VideoBytesRx > 0 ? t.VideoBytesRx : null, now);
         double? decodedFps = null;
-        if (_prevStatsTicks > 0 && now > _prevStatsTicks && t.RenderedFrames >= _prevRendered)
-            decodedFps = (t.RenderedFrames - _prevRendered) / Stopwatch.GetElapsedTime(_prevStatsTicks, now).TotalSeconds;
-        _prevRendered = t.RenderedFrames;
+        if (_prevStatsTicks > 0 && now > _prevStatsTicks)
+            decodedFps = unchecked(t.DecodedFrames - _prevDecoded) / Stopwatch.GetElapsedTime(_prevStatsTicks, now).TotalSeconds;
+        _prevDecoded = t.DecodedFrames;
         _prevStatsTicks = now;
         string rttSource = (t.TimingFlags & 3) switch
         {
