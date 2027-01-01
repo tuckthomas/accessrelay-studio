@@ -95,7 +95,7 @@ impl Options {
         scripts: crate::control::scripts::Scripts,
     ) -> Result<Setup, Error> {
         if self.shot.generation > i64::MAX as u64
-            || self.flags & !15 != 0
+            || self.flags & !31 != 0
             || self.ping_kind > 3
             || !(0.0..=2000.0).contains(&self.ping_ms)
         {
@@ -168,6 +168,7 @@ impl Options {
             feed: media.map(|s| s.video.measurements.clone()),
             enabled: self.flags & 8 != 0,
             adaptive: self.flags & 1 != 0,
+            timing: self.flags & 16 != 0,
             saved: (self.ping_kind != 0).then_some((self.ping_kind, self.ping_ms)),
             volume: self.volume,
             strength: self.strength,

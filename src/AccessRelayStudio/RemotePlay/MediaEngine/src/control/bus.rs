@@ -371,6 +371,7 @@ pub(crate) struct Port {
     pub journal: crate::journal::Journal,
     pub practice: Mutex<std::sync::Weak<super::practice::Slot>>,
     pub recordings: crate::recording::Taps,
+    pub(super) steps: Option<Box<super::metrics::Steps>>,
     pub scripts: Mutex<super::scripts::Telemetry>,
     pub signals: Mutex<SignalFrame>,
     pub voice: Mutex<std::sync::Weak<super::voice::Slot>>,
@@ -383,7 +384,11 @@ pub(crate) struct Port {
     pub evidence: Mutex<Evidence>,
 }
 impl Port {
+    #[cfg(test)]
     pub fn create(generation: u64) -> Option<(Arc<Self>, Receiver<Envelope>)> {
+        Self::open(generation, false)
+    }
+    pub(super) fn open(generation: u64, timing: bool) -> Option<(Arc<Self>, Receiver<Envelope>)> {
         let (tx, rx) = mpsc::sync_channel(64);
         Some((
             Arc::new(Self {
@@ -412,6 +417,7 @@ impl Port {
                 journal: Default::default(),
                 practice: Default::default(),
                 recordings: Default::default(),
+                steps: timing.then(Box::default),
                 scripts: Default::default(),
                 signals: Default::default(),
                 voice: Default::default(),

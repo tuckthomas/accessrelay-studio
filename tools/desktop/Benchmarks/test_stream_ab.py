@@ -1,5 +1,5 @@
 import unittest
-from stream_ab import compare, correlate_trace, correlate_vision, report, schedule, summary
+from stream_ab import compare, correlate_trace, correlate_vision, include_controller, report, schedule, summary
 
 
 class Tests(unittest.TestCase):
@@ -109,6 +109,41 @@ class Tests(unittest.TestCase):
         for stream in (None, dict(decoderInput=0, decoderOutput=1100, submitted=0, shownDecode=0, shown=0)):
             result = correlate_vision(identity, dict(window, frames=[dict(frame, stream=stream)]))
             self.assertEqual(result["vision_window"]["stages"], {"vision_wait": 1, "vision_processing": 1})
+
+    def test_controller_steps_keep_identity_delivery_and_queue_loss(self):
+        identity = dict(pid=8, process_start=1000, frequency=1000, process_start_filetime=134432895123456789)
+        trace = dict(identity, start=1000, end=1100, pauses=[[1021, 1022, 1025]], gaps=[[1072, 1074]])
+        base = dict(identity, intervals=[dict(stage="wait", start=1000, end=1010)], trace=trace)
+        poll = dict(Sequence=1, Epoch=2, Sample=1020, Started=1022, Before=1025, Completed=1026, Flags=6)
+        neutral = dict(Sequence=3, Epoch=3, Sample=1070, Started=1070, Before=1071, Completed=1075, Flags=3)
+        def batch(session, steps, lost=0):
+            return dict(stage="controller.steps", details=dict(identity, session=session, generation=1,
+                                                               steps=steps, lost=lost))
+        events = [dict(stage="desktop.queued"), batch(1, [poll]), batch(1, [neutral], 1),
+                  batch(2, [dict(poll, Sample=1080, Started=1080, Before=1080, Completed=1082, Flags=0)])]
+        merged, sessions = include_controller(base, iter(events))
+        self.assertEqual(len(base["intervals"]), 1)
+        self.assertEqual([(s["lost"], s["sequence_gaps"]) for s in sessions], [(1, 1), (0, 0)])
+        rows = correlate_trace(merged)["intervals"]
+        self.assertEqual([r["stage"] for r in rows], ["wait", "controller_poll", "controller_command", "controller_poll"])
+        self.assertEqual([r.get("accepted") for r in rows[1:]], [True, False, False])
+        self.assertEqual([r["live"] for r in rows[1:]], [True, True, False])
+        self.assertEqual(rows[1]["handoff_ms"], 1)
+        self.assertEqual((rows[1]["gc_overlap_low_ms"], rows[1]["gc_overlap_high_ms"]), (1, 4))
+        self.assertEqual(rows[2]["gc_coverage"], "trace_gap")
+        selected, _ = include_controller(dict(base, controller_window=[1026, 1075]), events)
+        self.assertEqual(len(selected["intervals"]), 2)
+        self.assertEqual(selected["intervals"][-1]["sequence"], 1)
+
+    def test_invalid_controller_trace_cannot_create_an_observed_zero(self):
+        doc = dict(pid=8, process_start=1000, frequency=1000, process_start_filetime=123456789)
+        step = dict(Sequence=1, Epoch=1, Sample=1010, Started=1012, Before=1014, Completed=1018, Flags=6)
+        metadata = dict(doc, generation=1, session=2, lost=0, steps=[step])
+        for override in (dict(pid=7), dict(process_start_filetime=1), dict(frequency=999),
+                         dict(steps=[step,step]), dict(steps=[dict(step, Flags=4)]),
+                         dict(steps=[dict(step, Before=9999)]), dict(steps=[])):
+            with self.assertRaises(ValueError):
+                include_controller(doc, [dict(stage="controller.steps", details={**metadata, **override})])
 
     def test_profiles(self):
         for profile, losses in zip(("lan", "single-0.1", "single-1", "burst", "jitter"), (0, 10, 100, 99, 0)):

@@ -8,6 +8,7 @@ use super::{
     feedback::{Feedback, Kind},
     input::{Manual, Movement, Navigation, Settings, SwitchAction},
     menu::Menu,
+    metrics,
     ms_ticks,
     route::{Remote, Route, Usb},
     scheduler::{Arbiter, Config, Delay},
@@ -41,6 +42,7 @@ pub(crate) struct Setup {
     pub feed: Option<Feed>,
     pub enabled: bool,
     pub adaptive: bool,
+    pub timing: bool,
     pub saved: Option<(u32, f64)>,
     pub volume: f64,
     pub strength: f64,
@@ -70,7 +72,7 @@ impl Runtime {
         {
             return None;
         }
-        let (port, rx) = Port::create(setup.shot.generation)?;
+        let (port, rx) = Port::open(setup.shot.generation, setup.timing)?;
         port.scripts_enabled.store(setup.scripts.enabled, Release);
         OWNED.compare_exchange(false, true, AcqRel, Acquire).ok()?;
         let owner = Ownership;
@@ -206,6 +208,12 @@ fn gated_primary(held: &mut u16, frame: Frame, suppressed: bool) -> Pad {
     }
     *held &= frame.navigation.buttons & frame.raw.pad.buttons;
     Pad { buttons: *held, ..Pad::default() }
+}
+
+enum Submission {
+    Poll,
+    Scheduled,
+    Neutral,
 }
 
 struct Control {
@@ -383,7 +391,7 @@ impl Control {
     fn cancel(&mut self, now: i64) {
         self.clear_controls();
         if self.route_epoch != 0 {
-            let _ = self.route.send(self.route_epoch, Pad::default(), now);
+            self.send_selected(Pad::default(), now, Submission::Neutral);
         }
     }
     fn device_changed(&mut self, next: Frame, now: i64) {
@@ -1058,23 +1066,54 @@ impl Control {
         } else {
             pad
         };
-        let at = if deadline { now } else { self.frame.raw.at };
-        let before = qpc_now();
-        let accepted = self.route.send(self.route_epoch, pad, at);
-        let live = self.route_epoch != 0 && self.route.live() && !self.port.muted.load(Acquire);
-        self.port.recordings.input(
-            self.frame.raw,
-            pad,
-            live && accepted,
-            deadline,
-            before,
-            live,
-        );
+        let source = if deadline {
+            Submission::Scheduled
+        } else {
+            Submission::Poll
+        };
+        let accepted = self.send_selected(pad, now, source);
         self.arbiter.submitted(pad, now, accepted);
         self.status.output = if accepted { pad } else { Pad::default() };
         if !accepted && self.route_epoch != 0 {
             self.revoke(now);
         }
+    }
+    fn send_selected(&mut self, pad: Pad, now: i64, source: Submission) -> bool {
+        let deadline = !matches!(source, Submission::Poll);
+        let record = !matches!(source, Submission::Neutral);
+        let at = if deadline { now } else { self.frame.raw.at };
+        let steps = self.port.steps.as_deref();
+        // Ordinary reports already timestamp the recording tap. A safety
+        // neutral bypasses that tap and needs no clock reads without timing.
+        let before = if record || steps.is_some() {
+            qpc_now()
+        } else {
+            0
+        };
+        let accepted = self.route.send(self.route_epoch, pad, at);
+        let timed = steps.map(|s| (s, qpc_now()));
+        let live = self.route_epoch != 0 && self.route.live() && !self.port.muted.load(Acquire);
+        if record {
+            self.port.recordings.input(
+                self.frame.raw,
+                pad,
+                live && accepted,
+                deadline,
+                before,
+                live,
+            );
+        }
+        if let Some((steps, completed)) = timed {
+            steps.offer(
+                self.epoch,
+                at,
+                now,
+                before,
+                completed,
+                metrics::flags(deadline, live, accepted),
+            );
+        }
+        accepted
     }
     fn publish(&mut self, now: i64) {
         let owner = self.motion.evidence();

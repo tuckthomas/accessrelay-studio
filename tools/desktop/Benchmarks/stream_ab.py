@@ -319,6 +319,64 @@ def correlate_vision(document, diagnostic):
     return result
 
 
+def include_controller(document, events):
+    """Read one PID lifetime from the opt-in JSONL trace, retaining no pad data."""
+    extra = document.get("intervals", [])
+    if not isinstance(extra, list):
+        raise ValueError("intervals must be an array")
+    ticks = document.get("controller_window")
+    if ticks is not None and (not isinstance(ticks, list) or len(ticks) != 2
+                              or any(type(x) is not int for x in ticks) or not 0 <= ticks[0] < ticks[1]):
+        raise ValueError("invalid controller completion window")
+    identity = ("pid", "frequency", "process_start_filetime")
+    if any(type(document.get(k)) is not int or document[k] <= 0 for k in identity):
+        raise ValueError("expected process identity for the controller trace")
+    trace = document.get("trace")
+    if trace is not None and "process_start_filetime" in trace:
+        stamp = trace["process_start_filetime"]
+        if type(stamp) is not int or stamp != document["process_start_filetime"]:
+            raise ValueError("GC events belong to another process lifetime")
+    intervals, sessions = list(extra), {}
+    for event in events:
+        if event.get("stage") != "controller.steps":
+            continue
+        batch = event["details"]
+        if any(type(batch.get(k)) is not int or batch[k] != document[k] for k in identity):
+            raise ValueError("controller trace belongs to another process or QPC clock")
+        session, generation, lost = (batch[k] for k in ("session", "generation", "lost"))
+        steps = batch["steps"]
+        if (any(type(x) is not int for x in (session, generation, lost)) or min(session, generation) <= 0
+                or lost < 0 or not isinstance(steps, list) or len(steps) > 256):
+            raise ValueError("invalid controller batch header")
+        state = sessions.setdefault(session, dict(session=session, generation=generation, lost=0,
+                                                  sequence_gaps=0, last_sequence=0, included=0))
+        if generation != state["generation"] or lost < state["lost"]:
+            raise ValueError("controller generation or loss counter changed unexpectedly")
+        state["lost"] = lost
+        for step in steps:
+            row = [step[k] for k in ("Sequence", "Epoch", "Sample", "Started", "Before", "Completed", "Flags")]
+            seq, epoch, sample, started, before, completed, flags = row
+            if (any(type(x) is not int for x in row) or seq <= state["last_sequence"] or epoch <= 0
+                    or not 0 < sample <= started <= before <= completed
+                    or flags & ~7 or (flags & 4 and not flags & 2)):
+                raise ValueError("invalid controller sequence, clocks or delivery flags")
+            state["sequence_gaps"] += seq - state["last_sequence"] - 1
+            state["last_sequence"] = seq
+            if ticks is not None and not ticks[0] <= completed < ticks[1]:
+                continue
+            state["included"] += 1
+            command = bool(flags & 1)
+            intervals.append(dict(stage="controller_command" if command else "controller_poll",
+                                  start=started if command else sample, end=completed,
+                                  session=session, generation=generation, epoch=epoch, sequence=seq,
+                                  started=started, before_send=before, live=bool(flags & 2),
+                                  accepted=bool(flags & 4),
+                                  handoff_ms=(completed-before) * 1000 / document["frequency"]))
+    if len(intervals) == len(extra):
+        raise ValueError("no controller steps in the selected window")
+    return {**document, "intervals": intervals}, list(sessions.values())
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--seed", type=int, default=20261225)
@@ -329,9 +387,10 @@ def main():
     action.add_argument("--correlate", type=Path)
     action.add_argument("--schema", action="store_true")
     parser.add_argument("--vision", type=Path, help="include a frame diagnostic with --correlate")
+    parser.add_argument("--controller", type=Path, help="include the controller steps in a benchmark JSONL trace")
     args = parser.parse_args()
-    if args.vision and not args.correlate:
-        parser.error("--vision requires --correlate")
+    if (args.vision or args.controller) and not args.correlate:
+        parser.error("--vision and --controller require --correlate")
     if args.profiles:
         args.profiles.mkdir(exist_ok=True, parents=True)
         for p in PROFILES:
@@ -341,11 +400,16 @@ def main():
                 writer.writerows(schedule(p, args.packets, args.seed))
     elif args.correlate:
         document = json.loads(args.correlate.read_text(encoding="utf-8-sig"))
+        if args.controller:
+            with args.controller.open(encoding="utf-8-sig") as source:
+                document, sessions = include_controller(document, (json.loads(s) for s in source if s.strip()))
         if args.vision:
             diagnostic = json.loads(args.vision.read_text(encoding="utf-8-sig"))
             result = correlate_vision(document, diagnostic)
         else:
             result = correlate_trace(document)
+        if args.controller:
+            result["controller_sessions"] = sessions
         print(json.dumps(result, allow_nan=False))
     elif args.compare:
         print(report(json.loads(s) for s in args.compare.read_text(encoding="utf-8-sig").splitlines() if s.strip()))

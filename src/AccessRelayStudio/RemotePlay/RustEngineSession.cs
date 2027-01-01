@@ -224,6 +224,7 @@ internal sealed partial class RustEngineSession : IAsyncDisposable
         {
             settings = settings with { Action = ResolveAction(settings.Profile, settings.Action) };
             var options = EngineOptions.From(settings);
+            if (TraceControllerSteps) options.Flags |= 16u;
             _ = CheckAbi();
             if (settings.Route == EngineRoute.Local)
                 usb = await VirtualOutput.ReserveNativeAsync(cancellation).ConfigureAwait(false);
@@ -248,6 +249,7 @@ internal sealed partial class RustEngineSession : IAsyncDisposable
             cancellation.ThrowIfCancellationRequested();
             var session = new RustEngineSession(id, settings, peer, isolation, usb);
             session.Watch();
+            if ((options.Flags & 16u) != 0) session.StartStepTrace(id);
             return session;
         }
         catch

@@ -40,3 +40,23 @@ internal static class BenchmarkTrace
         catch (IOException) { /* Diagnostics must never block cleanup on a full disk. */ }
     }
 }
+
+internal static class BenchmarkProcess
+{
+    // This value identifies the process lifetime across PID reuse. It is never
+    // used as a clock for frame durations or subtracted from QPC timestamps.
+    internal static readonly long? StartFileTimeUtc = ReadDiagnosticProcessStart();
+    private static long? ReadDiagnosticProcessStart()
+    {
+        try
+        {
+            using var process = Process.GetCurrentProcess();
+            return process.StartTime.ToFileTimeUtc();
+        }
+        catch (Exception error) when (error is InvalidOperationException or System.ComponentModel.Win32Exception
+            or NotSupportedException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+}

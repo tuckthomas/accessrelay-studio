@@ -213,8 +213,8 @@ internal static partial class RustMediaEngineNative
         uint cbSize = (uint)Marshal.SizeOf<SessionCallbacks>();
         uint telSize = (uint)Marshal.SizeOf<Telemetry>();
         uint frameSize = (uint)Marshal.SizeOf<VideoFrame>();
-        if (Marshal.SizeOf<FrameSample>() != 136)
-            throw new InvalidOperationException("Unexpected Rust frame metric layout.");
+        if (Marshal.SizeOf<FrameSample>() != 136 || Marshal.SizeOf<ControllerStep>() != 56)
+            throw new InvalidOperationException("Unexpected Rust frame or controller metric layout.");
         if (info.AbiVersion != AbiVersion ||
             info.StructSizeConfig != cfgSize ||
             info.StructSizeCallbacks != cbSize ||
