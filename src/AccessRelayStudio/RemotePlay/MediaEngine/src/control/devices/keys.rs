@@ -2,6 +2,8 @@
 //! switch controls and the four controller keypad buttons. No text conversion or key log.
 use crate::platform::wide;
 use std::mem::size_of;
+#[cfg(test)]
+mod checks;
 const KEYBOARD: u32 = 1;
 #[repr(C)]
 #[derive(Default, Clone, Copy)]
@@ -249,6 +251,13 @@ pub(super) struct Keyboard {
     window: isize,
     keypad_enabled: bool,
     switch_id: String,
+    buttons: Buttons,
+    pub revision: u64,
+    pub changed: bool,
+}
+// Device-bound edges are independent of the HWND and raw-input registration.
+#[derive(Default)]
+struct Buttons {
     targets: [u32; 19],
     device: isize,
     switch: isize,
@@ -258,8 +267,6 @@ pub(super) struct Keyboard {
     pressed: u32,
     blocked: u32,
     suppressed: bool,
-    pub revision: u64,
-    pub changed: bool,
 }
 fn index(key: u16, extended: bool) -> Option<usize> {
     Some(match key {
@@ -313,15 +320,10 @@ impl Keyboard {
             window,
             keypad_enabled: keypad,
             switch_id: path,
-            targets,
-            device: 0,
-            switch: 0,
-            down: 0,
-            taps: 0,
-            held: 0,
-            pressed: 0,
-            blocked: 0,
-            suppressed: false,
+            buttons: Buttons {
+                targets,
+                ..Default::default()
+            },
             revision: 0,
             changed: false,
         };
@@ -376,25 +378,39 @@ impl Keyboard {
         if ambiguous {
             switch = 0;
         }
-        if pad != self.device || switch != self.switch {
-            self.down = 0;
-            self.taps = 0;
-            self.held = 0;
-            self.pressed = 0;
-            self.blocked = 0;
+        if self.buttons.select(pad, switch) {
             self.revision = self.revision.wrapping_add(1);
-            self.device = pad;
-            self.switch = switch;
         }
     }
-    fn process(&mut self, event: &Packet) {
+}
+impl Buttons {
+    fn select(&mut self, pad: isize, switch: isize) -> bool {
+        if pad == self.device && switch == self.switch {
+            return false;
+        }
+        if pad != self.device {
+            self.down = 0;
+            self.taps = 0;
+            self.device = pad;
+        }
+        if switch != self.switch {
+            // Like GameSwitchInput.SetDevices, a key held through reconnect
+            // cannot rearm on an OS repeat. Wait for that key's break.
+            self.blocked |= self.held;
+            self.held = 0;
+            self.pressed = 0;
+            self.switch = switch;
+        }
+        true
+    }
+    fn process(&mut self, event: &Packet, identify: impl FnOnce(isize, &Packet)) {
         let id = event.header.device;
         if id == 0 || event.header.kind != KEYBOARD {
             return;
         }
         let up = event.flags & 1 != 0;
         if !up && id != self.device {
-            detect(self.generation, id, event);
+            identify(id, event);
         }
         if id == self.device {
             let paddle = match event.key {
@@ -430,13 +446,32 @@ impl Keyboard {
             }
         }
     }
-    pub fn sample(&mut self, suppressed: bool) -> (u8, u8, bool, u32) {
+    fn suppress(&mut self, suppressed: bool) {
         if suppressed != self.suppressed {
             self.suppressed = suppressed;
             self.pressed = 0;
             self.taps = 0;
             self.blocked |= self.held;
         }
+    }
+    fn sample(&mut self) -> (u8, u8, bool, u32) {
+        let mut keys = (self.held | std::mem::take(&mut self.pressed)) & !self.blocked;
+        let mut controls = 0;
+        while keys != 0 {
+            controls |= self.targets[keys.trailing_zeros() as usize];
+            keys &= keys - 1;
+        }
+        (
+            self.down,
+            std::mem::take(&mut self.taps),
+            self.switch != 0,
+            if self.suppressed { 0 } else { controls },
+        )
+    }
+}
+impl Keyboard {
+    pub fn sample(&mut self, suppressed: bool) -> (u8, u8, bool, u32) {
+        self.buttons.suppress(suppressed);
         let mut msg = Message::default();
         self.changed = false;
         for _ in 0..128 {
@@ -459,25 +494,15 @@ impl Keyboard {
                     )
                 } == size_of::<Packet>() as u32
                 {
-                    self.process(&packet);
+                    self.buttons
+                        .process(&packet, |id, event| detect(self.generation, id, event));
                 }
             }
             unsafe {
                 DispatchMessageW(&msg);
             }
         }
-        let mut keys = (self.held | std::mem::take(&mut self.pressed)) & !self.blocked;
-        let mut controls = 0;
-        while keys != 0 {
-            controls |= self.targets[keys.trailing_zeros() as usize];
-            keys &= keys - 1;
-        }
-        (
-            self.down,
-            std::mem::take(&mut self.taps),
-            self.switch != 0,
-            if suppressed { 0 } else { controls },
-        )
+        self.buttons.sample()
     }
 }
 impl Drop for Keyboard {

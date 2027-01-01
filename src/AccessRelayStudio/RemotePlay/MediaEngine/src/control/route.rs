@@ -10,7 +10,7 @@ use std::{
     io::{Read, Write},
     os::windows::process::CommandExt,
     path::{Path, PathBuf},
-    process::{ChildStdin, ChildStdout, Command, Stdio},
+    process::{Command, Stdio},
     sync::{
         Arc,
         atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering::*},
@@ -179,12 +179,13 @@ fn read_ready(output: &mut impl Read) -> bool {
 }
 
 fn transfer(
-    mut output: ChildStdout,
-    mut stdin: ChildStdin,
+    mut output: impl Read,
+    mut stdin: impl Write,
     rx: &mut Receiver<Report>,
     state: &State,
     notify: &Handle,
     epoch: u64,
+    clock: impl Fn() -> i64,
 ) {
     if !read_ready(&mut output) {
         return;
@@ -201,7 +202,7 @@ fn transfer(
             Ok(_) | Err(mpsc::RecvTimeoutError::Timeout) => continue,
             Err(_) => break,
         };
-        let now = qpc_now();
+        let now = clock();
         if report.at > now
             || now.saturating_sub(report.at) > hz / 20
             || state.online.load(Acquire) != epoch
@@ -212,7 +213,7 @@ fn transfer(
         if stdin.write_all(&report.pad.usb()).is_err() {
             break;
         }
-        let elapsed = qpc_now().saturating_sub(report.at);
+        let elapsed = clock().saturating_sub(report.at);
         state.busy.store(0, Release);
         state.max_us.fetch_max(
             (elapsed as u64).saturating_mul(1_000_000) / hz as u64,
@@ -254,7 +255,7 @@ fn supervise(
         let sink = thread::Builder::new()
             .name("ar-usbip-reports".into())
             .spawn_scoped(scope, move || {
-                transfer(out, stdin, rx, state, notify, epoch)
+                transfer(out, stdin, rx, state, notify, epoch, qpc_now)
             });
         let start = Instant::now();
         let mut started = false;
@@ -358,6 +359,9 @@ impl Exchange {
     pub fn pending(&self) -> bool {
         self.requested.load(Acquire)
     }
+    fn permits_handoff(&self, mode: u32) -> bool {
+        !self.live.load(Acquire) || mode == 0
+    }
     pub fn swap(&self, active: &mut Route) -> bool {
         let Ok(mut slot) = self.value.try_lock() else {
             return false;
@@ -391,7 +395,7 @@ pub extern "C" fn ar_engine_route_v1(id: u64, generation: u64, mode: u32) -> i32
         if port.generation != generation || !port.alive() || x.pending() {
             return Err(state("Controller generation expired"));
         }
-        if x.live.load(Acquire) && mode != 0 {
+        if !x.permits_handoff(mode) {
             return Err(state("Close the previous output before connecting another"));
         }
         let next = match mode {
@@ -440,6 +444,9 @@ pub extern "C" fn ar_engine_route_v1(id: u64, generation: u64, mode: u32) -> i32
         Ok(())
     })
 }
+
+#[cfg(test)]
+mod checks;
 
 #[cfg(test)]
 mod tests {

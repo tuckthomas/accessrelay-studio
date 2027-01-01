@@ -404,8 +404,7 @@ impl Composition {
             } else {
                 source.paddles | hardware
             };
-            (held, taps) = self.paddles.read(direct | pressed, key.0, key.1);
-            held &= direct | key.0;
+            (held, taps) = self.paddles.read_driver(direct, pressed, key.0, key.1);
             if changed {
                 taps = 0;
             }

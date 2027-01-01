@@ -28,18 +28,23 @@ pub struct Paddles {
 
 impl Paddles {
     pub fn read(&mut self, direct: u8, keys: u8, taps: u8) -> (u8, u8) {
+        self.read_driver(direct, 0, keys, taps)
+    }
+    pub(super) fn read_driver(&mut self, direct: u8, pressed: u8, keys: u8, taps: u8) -> (u8, u8) {
         let down = keys | taps != 0;
         if self.direct == 0 {
             self.key_during_press = false;
         }
         self.key_during_press |= down;
-        let mut rising = direct & !self.direct;
+        // A full press/release can occur between polls. It contributes an
+        // edge, never a held bit that masks a second tap on the next poll.
+        let mut rising = (direct | pressed) & !self.direct;
         if down && !self.keypad {
             self.keypad = true;
             rising = taps & !self.held;
         } else if self.keypad {
             rising = taps;
-            if direct == 0 && self.direct != 0 && !self.key_during_press {
+            if direct == 0 && (self.direct | pressed) != 0 && !self.key_during_press {
                 self.keypad = false;
             }
         }

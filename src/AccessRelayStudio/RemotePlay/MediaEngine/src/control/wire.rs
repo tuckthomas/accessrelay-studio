@@ -256,7 +256,15 @@ impl Writer {
     pub fn authorized(&self) -> bool {
         self.shared.mode.load(Acquire) == 2
     }
-    pub fn drain(&mut self, open: bool, mut send: impl FnMut(&[u8]) -> bool) {
+    pub fn drain(&mut self, open: bool, send: impl FnMut(&[u8]) -> bool) {
+        self.drain_at(open, send, qpc_now);
+    }
+    fn drain_at(
+        &mut self,
+        open: bool,
+        mut send: impl FnMut(&[u8]) -> bool,
+        clock: impl Fn() -> i64,
+    ) {
         self.shared.online.store(open, Release);
         if !open {
             self.shared.active.store(0, Release);
@@ -272,7 +280,7 @@ impl Writer {
         }
         let announce = self.shared.announce.swap(false, AcqRel);
         if !self.initialized && (announce || active != 0 || self.neutral_pending) {
-            self.origin = qpc_now();
+            self.origin = clock();
             let mut info = [0; 15];
             header(&mut info, 8, 0, 0.0);
             if !send(&info) {
@@ -284,13 +292,13 @@ impl Writer {
             self.sequence = 0;
         }
         if self.neutral_pending {
-            if !self.send(Pad::default(), qpc_now(), &mut send) {
+            if !self.send(Pad::default(), clock(), &mut send) {
                 return;
             }
             self.neutral_pending = false;
         }
         if self.epoch & IDLE_GUIDE != 0 {
-            self.guide(qpc_now(), &mut send);
+            self.guide(clock(), &mut send);
             return;
         }
         for _ in 0..32 {
@@ -307,7 +315,7 @@ impl Writer {
                 self.deferred = Some(s);
                 break;
             }
-            let now = qpc_now();
+            let now = clock();
             if s.at > now || now.saturating_sub(s.at) > self.hz / 20 {
                 self.shared.stale.fetch_add(1, Relaxed);
                 self.revoke();
@@ -336,6 +344,9 @@ impl Writer {
         }
     }
 }
+
+#[cfg(test)]
+mod checks;
 
 #[cfg(test)]
 mod tests {
