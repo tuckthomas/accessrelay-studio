@@ -1,6 +1,6 @@
 # End-to-end Rust real-time engine checklist
 
-**Status** - In development on paired migration branches. [Implementation inventory](../../../docs/development/rust-engine-progress.md) and [frozen replay protocol](../../../docs/development/rust-replay.md). Live measurement, builds, test execution and production cutover are deferred during active use.
+**Status** - **37 of 79 items checked (47%)** on the paired migration branches. The remaining 42 items need execution, measured evidence or production approval. [Regression guide](../../../docs/development/rust-verification.md). [Implementation inventory](../../../docs/development/rust-engine-progress.md) and [frozen replay protocol](../../../docs/development/rust-replay.md). Live measurement, builds, test execution and production cutover are deferred during active use.
 
 **Architecture decision** - Rust owns the entire real-time path from media reception and physical input through presentation, vision, audio processing, output arbitration, deadline scheduling and controller transmission. C# manages the Studio UI, configuration, accounts and session lifecycle through asynchronous commands and telemetry. No frame, audio block, input sample or controller deadline may require managed execution.
 
@@ -19,12 +19,12 @@ A checked source task means its implementation is present. This does not establi
 | Phase | Owner | Current state |
 | --- | --- | --- |
 | 0 | Codex | Paired branches pushed. Recheck the recorded baselines at measurement time. |
-| 1 | Codex, Claude for GC-1 only | Replay selected. Counters and offline correlation added. Collection deferred. |
+| 1 | Codex, Claude for GC-1 only | Replay selected. GC-1 reviewed and integrated with frame, controller and Xbox timestamps. Collection deferred. |
 | 2 | Codex | Experimental owns media, input, script execution and output. Device, recovery and controller replay evidence is open. |
 | 3 | Codex | Both checkouts use live vision 3.3 and motion `0x00010003`. Companion package rebuilds and comparisons are pending. |
 | 4–5 | Codex | Capture, model workers, feedback, recording controls, diagnostics and preview are connected. Model fallback and shared detector routing are in source. Accuracy and profiling need measurement. |
 | 6 | Codex audio, speech and caption agents | [Audio](../../../docs/development/rust-audio.md), [speech](../../../docs/development/rust-speech.md) and [caption](../../../docs/development/rust-captions.md) sources integrated. No live checks yet. |
-| 7 | Codex | [Publisher](../../../docs/development/experimental.md), startup guards, history, preview and guide changes are in source. Package verification and regression fixtures remain open. |
+| 7 | Codex | [Publisher](../../../docs/development/experimental.md), startup guards, history, preview and [regression fixtures](../../../docs/development/rust-verification.md) prepared. Installation and command execution remain open. |
 | 8 | Codex | All builds, test runs and benchmark measurements deferred. |
 
 ### Claude assignment GC-1 · Source received and reviewed · Extra reasoning
@@ -68,8 +68,8 @@ These samples cover different builds and gameplay modes. They cannot establish t
 - [ ] Capture system CPU and Studio process CPU separately using `SystemPerformanceMonitor.cs`. Measure the engine, WebView and voice, speaker and narration helpers separately to catch work shifted between processes. Profile CPU time by thread and call stack across capture, decoding, presentation, vision, inference, controller output, audio, UI and recording.
 - [ ] Record managed allocation rate in MiB/s, bytes per frame, allocation stacks, Gen 0/1/2 collections, large object heap allocations and individual GC pause durations. Distinguish process-wide totals from capture-thread measurements in `VisionSession.cs` and `VisionPerformance.cs`.
 - [ ] **Evidence pending** Claude delivered GC-1. Codex owns measurements. Align GC events with decode, presentation, prediction and controller timestamps. Record p50, p95 and p99 intervals, dropped frames, queue depth and missed deadlines. Investigate stalls without GC separately, including CPU scheduling delays, GPU waits and network gaps.
-- [ ] Reuse `XboxAbBenchmark.cs`, `StreamPressure.cs` and `GStreamerStages.cs` where applicable. Measure profiling overhead and record normal run-to-run variation before setting acceptance thresholds.
-- [ ] **Evidence pending** Add test cases for controller-only operation, direct Remote Play, external window capture and simultaneous vision, captions, voice effects and recording. Record which backend actually ran. Measure inactive, steady-state and peak load separately.
+- [ ] [Paired timing prepared](../../../docs/development/rust-replay.md#paired-xbox-decoder-passes) Reuse `XboxAbBenchmark.cs`, `StreamPressure.cs` and `GStreamerStages.cs` where applicable. Measure profiling overhead and record normal run-to-run variation before setting acceptance thresholds.
+- [ ] [Workloads specified](../../../docs/development/rust-verification.md#public-studio-commands) Add test cases for controller-only operation, direct Remote Play, external window capture and simultaneous vision, captions, voice effects and recording. Record which backend actually ran. Measure inactive, steady-state and peak load separately.
 
 ## 2. Transfer real-time ownership to Rust
 
@@ -77,7 +77,7 @@ These samples cover different builds and gameplay modes. They cannot establish t
 - [x] **Source implemented** Move media scheduling, frame queues, GPU surface lifetimes and presentation into Rust. Keep rendering and controller delivery independent of slow inference, diagnostic writes and UI updates.
 - [x] **Source implemented** Move physical and accessible input sampling, prediction submission, output arbitration, release scheduling and controller transmission into Rust. Use `StudioRuntime.SubmitVisionPrediction`, `ControllerOutputArbiter.cs` and `ReleaseScheduler.cs` as behavioral references.
 - [x] **Source implemented** Preserve physical input priority, accessibility controls, cancellation, stale-session rejection, release deadlines and disconnect behavior. Ensure exactly one component can issue live output.
-- [ ] Replay identical controller events through the existing and Rust schedulers with live output disabled. Compare output sequences and deadline errors before transferring control to Rust.
+- [ ] [Shared timelines prepared](../../../docs/development/rust-control-parity.md) Replay identical controller events through the existing and Rust schedulers with live output disabled. Compare output sequences and deadline errors before transferring control to Rust.
 - [x] **Source implemented** Define asynchronous configuration and session commands from Studio. Publish bounded telemetry snapshots that the UI can consume at its own rate. Keep managed locks, synchronous callbacks and acknowledgments out of the real-time loop.
 
 ### Media transport, capture and clocks
@@ -138,10 +138,10 @@ Stable shares pixels and classification masks with Rust, with C# serializing obs
 
 ## 5. Optimize processing within the Rust engine
 
-- [ ] Benchmark Rust SIMD and GPU paths for pose image resizing, channel conversion and normalization against the C# baseline. Include transfer and synchronization costs.
-- [ ] Benchmark Rust pose and object postprocessing for filtering, sorting, keypoint extraction and duplicate suppression. Check detection ordering, confidence thresholds and coordinates against reference outputs.
+- [ ] [Reference corpus prepared](../../../docs/development/rust-verification.md#image-and-detector-comparisons) Benchmark Rust SIMD and GPU paths for pose image resizing, channel conversion and normalization against the C# baseline. Include transfer and synchronization costs.
+- [ ] [Fixed workloads prepared](../../../docs/development/rust-verification.md#image-and-detector-comparisons) Benchmark Rust pose and object postprocessing for filtering, sorting, keypoint extraction and duplicate suppression. Check detection ordering, confidence thresholds and coordinates against reference outputs.
 - [x] **Source implemented** Share native scene tracking and pose history across workers with explicit ownership and bounded retention.
-- [ ] **Evidence pending** Move live OCR preprocessing and connected-component analysis into Rust. Compare CPU cost and recognition accuracy with the baseline.
+- [ ] [OCR fixtures prepared](../../../docs/development/rust-verification.md#image-and-detector-comparisons) Move live OCR preprocessing and connected-component analysis into Rust. Compare CPU cost and recognition accuracy with the baseline.
 - [ ] Measure native allocations, process memory and CPU alongside managed GC metrics. Use the results to tune buffer sizes, worker counts and CPU or GPU execution.
 
 ## 6. Migrate live audio, voice commands and captions
@@ -160,9 +160,11 @@ Stable shares pixels and classification masks with Rust, with C# serializing obs
 - [ ] **Evidence pending** Publish bounded engine counters and event streams for diagnostics, the statistics overlay, stream history and `PluginHistoryChannel`. Preserve timestamps, session IDs, loss counters and recording consent. Keep SQLite writes, reports and notifications off frame and input threads. Test slow consumers and a closed UI.
 - [x] **Source implemented** Define startup, readiness, configuration changes, disarm, cancellation and teardown across the engine boundary. Reject stale commands after reconnects. On engine or host failure, neutralize output and release devices, threads and GPU resources without requiring a UI acknowledgment.
 - [ ] **Evidence pending** Update project boundaries, plugin SDK documentation and packaging checks for the engine and its native dependencies. Verify clean installs and updates include required binaries, notices and model runtime libraries. Exercise missing or mismatched components before output can start.
-- [ ] Use existing controller, Lua, accessibility, movement, caption, voice, recording, GPU and Xbox verification fixtures as regression references. Port checks tied to retired managed classes to the native implementation. Preserve end-to-end coverage through Studio's public commands.
+- [x] [Regression sources](../../../docs/development/rust-verification.md) Use existing controller, Lua, accessibility, movement, caption, voice, recording, GPU and Xbox verification fixtures as regression references. Port checks tied to retired managed classes to the native implementation. Preserve end-to-end coverage through Studio's public commands.
 
 ## 8. Validate the end-to-end engine
+
+Follow the [verification guide](../../../docs/development/rust-verification.md) and [paired protocol](../../../docs/development/rust-replay.md#paired-protocol) when authorized. A missing trace, stale detector snapshot, silent decoder or skipped device case is missing evidence. Keep the two repositories on the matching branch until joint sign-off.
 
 - [ ] Before merging either migration branch into `main`, record both candidate commit SHAs and test them together. Verify that Studio loads the Marketplace vision plugin and processes a replay through the shared engine contract. Verify the planned merge order works with the versions that will be deployed together.
 
