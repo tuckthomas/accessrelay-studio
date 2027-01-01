@@ -11,7 +11,7 @@ internal sealed class TemporaryVoiceClip : IDisposable
 
     internal static TemporaryVoiceClip Create(int rate, Func<Stream, int> writeSamples, CancellationToken cancellation)
     {
-        string path = System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"AccessRelay-voice-{Guid.NewGuid():N}.wav");
+        string path = System.IO.Path.Combine(Core.StudioDataPaths.TemporaryDirectory, $"AccessRelay-voice-{Guid.NewGuid():N}.wav");
         using var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.Read);
         try
         {

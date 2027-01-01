@@ -78,7 +78,7 @@ internal sealed class RtmoLibrary(string directory)
             HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
         response.EnsureSuccessStatusCode();
         await using var source = await response.Content.ReadAsStreamAsync(ct);
-        await using var archive = new FileStream(Path.Combine(Path.GetTempPath(), Path.GetRandomFileName()), FileMode.CreateNew,
+        await using var archive = new FileStream(Path.Combine(StudioDataPaths.TemporaryDirectory, Path.GetRandomFileName()), FileMode.CreateNew,
             FileAccess.ReadWrite, FileShare.None, 65536, FileOptions.DeleteOnClose | FileOptions.Asynchronous);
         var buffer = new byte[65536];
         int count;

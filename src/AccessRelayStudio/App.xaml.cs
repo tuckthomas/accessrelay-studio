@@ -13,6 +13,7 @@ public partial class App : Microsoft.UI.Xaml.Application
         if (BuildInfo.Experimental)
         {
             AppContext.SetSwitch("AccessRelayStudio.Experimental", true);
+            AppContext.SetData(Core.StudioDataPaths.RootKey, Desktop.DesktopEnvironment.DataDirectory(""));
         }
         InitializeComponent();
     }

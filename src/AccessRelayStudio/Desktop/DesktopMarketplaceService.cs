@@ -300,7 +300,7 @@ internal sealed class DesktopMarketplaceService(IMarketplaceInstallation control
     public void Dispose() { _stop.Cancel(); _http.Dispose(); }
     private async Task CacheCoversAsync(MarketplaceClient client, MarketplaceCatalog catalog, CancellationToken cancellation)
     {
-        string coverDirectory = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "MarketplaceCache", "covers"));
+        string coverDirectory = Path.GetFullPath(Path.Combine(StudioDataPaths.ExperimentalRoot ?? AppContext.BaseDirectory, "MarketplaceCache", "covers"));
         foreach (var entry in catalog.Entries)
         {
             cancellation.ThrowIfCancellationRequested();

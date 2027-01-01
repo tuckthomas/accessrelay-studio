@@ -64,8 +64,8 @@ internal sealed unsafe class NativeVisionRuntime : System.Runtime.ConstrainedExe
         // Windows locks an image until the last session exits. Keep activation,
         // package refresh and removal independent of that lifetime. Never execute
         // a cached image until its hash has been rechecked under a read lock.
-        var cache = Directory.CreateDirectory(AppContext.TryGetSwitch("AccessRelayStudio.Experimental", out bool experimental) && experimental
-            ? Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "Data", "NativeVision"))
+        var cache = Directory.CreateDirectory(StudioDataPaths.ExperimentalRoot is { } root
+            ? Path.Combine(root, "NativeVision")
             : Path.Combine(Path.GetTempPath(), "AccessRelayStudio", "NativeVision")).FullName;
         var image = Path.Combine(cache, asset.Sha256.ToLowerInvariant() + ".dll");
         if (!File.Exists(image))
@@ -100,7 +100,7 @@ internal sealed unsafe class NativeVisionRuntime : System.Runtime.ConstrainedExe
         using var factory = new Session(this, 0);
         var plugin = factory.Open("$open", new {
             context.PackageDirectory, context.ProfileDirectory, context.DataDirectory, context.AppDirectory,
-            defaultProfileDirectory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AccessRelayStudio"),
+            defaultProfileDirectory = StudioDataPaths.ExperimentalRoot ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AccessRelayStudio"),
             ticksPerSecond = Stopwatch.Frequency
         });
         try { return new NativeVisionPlugin(plugin); }

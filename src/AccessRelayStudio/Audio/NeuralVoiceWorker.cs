@@ -218,7 +218,7 @@ internal sealed class NeuralVoiceWorker : IDisposable
             phase += (140 + 40 * Math.Sin(index * 4.0 / VoiceSignal.SampleRate)) / VoiceSignal.SampleRate;
             sound[index] = (float)((phase % 1 - 0.5) * 0.3);
         }
-        string reference = Path.Combine(Path.GetTempPath(), "AccessRelay-voice-test-" + Guid.NewGuid().ToString("N") + ".wav");
+        string reference = Path.Combine(StudioDataPaths.TemporaryDirectory, "AccessRelay-voice-test-" + Guid.NewGuid().ToString("N") + ".wav");
         try
         {
             using (var file = new WaveFileWriter(reference, new WaveFormat(VoiceSignal.SampleRate, 16, 1)))

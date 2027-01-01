@@ -68,7 +68,8 @@ internal sealed partial class DesktopVisionService
 
     private sealed class RefreshStore : IXboxRefreshStore
     {
-        private const string Resource = "AccessRelayStudio.XboxHome";
+        // Signing out or renewing one channel must not replace the other channel’s saved login.
+        private static string Resource => BuildInfo.Experimental ? "AccessRelayStudio.Experimental.XboxHome" : "AccessRelayStudio.XboxHome";
         private const string User = "Microsoft account";
         public string? Read()
         {
