@@ -10,6 +10,9 @@ use mlua::{
 };
 use std::{collections::HashMap, sync::Arc, time::Instant};
 
+#[cfg(test)]
+mod checks;
+
 fn fail(msg: &str) -> Error {
     Error::RuntimeError(msg.into())
 }
@@ -358,6 +361,10 @@ pub struct Program {
     entry: Function,
     thread: Thread,
     running: bool,
+    // Preserve sub-microsecond samples from the existing timers for offline
+    // measurements. No extra clock reads or ABI fields in the live engine.
+    #[cfg(test)]
+    last_resume: Option<(std::time::Duration, std::time::Duration, bool)>,
 }
 impl Program {
     pub fn compile(
@@ -424,6 +431,8 @@ impl Program {
             entry,
             thread,
             running: false,
+            #[cfg(test)]
+            last_resume: None,
         })
     }
     pub fn cancel(&mut self, reset: bool) {
@@ -485,14 +494,20 @@ impl Program {
                     Err(fail("Script exceeded 4000 instructions without a wait"))
                 })?;
             let result = self.thread.resume::<()>(());
+            let elapsed = started.elapsed();
             out.lua_us = out
                 .lua_us
-                .saturating_add(started.elapsed().as_micros().min(u32::MAX as u128) as u32);
+                .saturating_add(elapsed.as_micros().min(u32::MAX as u128) as u32);
             let gc = Instant::now();
-            let _ = self.lua.gc_step_kbytes(2)?;
+            let _cycle_finished = self.lua.gc_step_kbytes(2)?;
+            let step = gc.elapsed();
             out.gc_us = out
                 .gc_us
-                .saturating_add(gc.elapsed().as_micros().min(u32::MAX as u128) as u32);
+                .saturating_add(step.as_micros().min(u32::MAX as u128) as u32);
+            #[cfg(test)]
+            {
+                self.last_resume = Some((elapsed, step, _cycle_finished));
+            }
             let mut s = vm(&self.lua);
             out.review |= std::mem::take(&mut s.review);
             s.sounds.drain_to(&mut out.sounds);
