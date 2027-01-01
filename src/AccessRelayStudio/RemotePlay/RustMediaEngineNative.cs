@@ -145,11 +145,16 @@ internal static partial class RustMediaEngineNative
         public ulong MaxHandoffUs;
     }
 
-    private static int _resolverRegistered;
+    private static readonly object ResolverGate = new();
+    private static bool _resolverRegistered;
     internal static void EnsureResolver()
     {
-        if (Interlocked.Exchange(ref _resolverRegistered, 1) == 0)
+        lock (ResolverGate)
+        {
+            if (_resolverRegistered) return;
             GStreamerNative.RegisterExtraResolver(Resolve);
+            _resolverRegistered = true;
+        }
     }
 
     private static nint Resolve(string name, Assembly assembly, DllImportSearchPath? searchPath)
@@ -157,12 +162,24 @@ internal static partial class RustMediaEngineNative
         if (name != Library) return 0;
         if (TryFindLibrary() is { } path && NativeLibrary.TryLoad(path, out nint handle))
             return handle;
+        if (Experimental)
+            throw new DllNotFoundException("The installed Experimental media engine is missing or could not load. Republish Experimental.");
         return 0;
     }
+
+    private static bool Experimental =>
+        AppContext.TryGetSwitch("AccessRelayStudio.Experimental", out bool enabled) && enabled;
 
     internal static string? TryFindLibrary()
     {
         string baseDir = AppContext.BaseDirectory;
+        if (Experimental)
+        {
+            // Never probe another channel or a checkout for a replacement engine.
+            var installed = new FileInfo(Path.Combine(baseDir, "AccessRelay.MediaEngine.dll"));
+            return installed.Exists && (installed.Attributes & FileAttributes.ReparsePoint) == 0
+                ? installed.FullName : null;
+        }
         string[] candidates =
         [
             Path.Combine(baseDir, "AccessRelay.MediaEngine.dll"),
@@ -249,6 +266,7 @@ internal static partial class RustMediaEngineNative
         public readonly Core.ControllerState Value => new(Buttons, LeftTrigger, RightTrigger, LeftX, LeftY, RightX, RightY);
     }
 
+    [LibraryImport(Library)] internal static partial int ar_media_controller_idle_v1(nint handle, uint action);
     [LibraryImport(Library)] internal static partial int ar_media_controller_attach(nint handle, out ulong id);
     [LibraryImport(Library)] internal static partial int ar_media_controller_detach(nint handle, ulong id);
     [LibraryImport(Library)] internal static partial int ar_media_controller_current(nint handle, ulong id);

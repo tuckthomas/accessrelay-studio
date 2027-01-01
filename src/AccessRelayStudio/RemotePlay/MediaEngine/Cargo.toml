@@ -9,6 +9,14 @@ publish = false
 name = "access_relay_media_engine"
 crate-type = ["cdylib", "rlib"]
 
+[features]
+experimental-speech-host = []
+
+[[bin]]
+name = "accessrelay_speech_host"
+path = "src/bin/accessrelay_speech_host.rs"
+required-features = ["experimental-speech-host"]
+
 [dependencies]
 access-relay-transport = { path = "transport" }
 opus-rs = "0.1.42"
@@ -20,6 +28,11 @@ flate2 = "1"
 ort-sys = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "api-31", "disable-linking"] }
 windows = { version = "0.62", features = [
     "Gaming_Input",
+    "Globalization",
+    "Graphics_Imaging",
+    "Media_Ocr",
+    "Security_Cryptography",
+    "Storage_Streams",
     "Graphics_Capture",
     "Graphics_DirectX_Direct3D11",
     "Win32_System_WinRT_Graphics_Capture",
@@ -33,13 +46,19 @@ windows = { version = "0.62", features = [
     "Win32_Graphics_Dxgi_Common",
     "Win32_Media_Audio",
     "Win32_Media_MediaFoundation",
+    "Win32_Media_Speech",
     "Win32_Security",
     "Win32_System_Com",
     "Win32_System_Com_StructuredStorage",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_RemoteDesktop",
+    "Win32_System_JobObjects",
     "Win32_System_Ole",
     "Win32_System_Performance",
     "Win32_System_Threading",
     "Win32_System_Variant",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Input_XboxController",
 ] }
 
 [profile.release]

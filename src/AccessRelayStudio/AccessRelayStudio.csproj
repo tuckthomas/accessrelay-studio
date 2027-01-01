@@ -37,6 +37,8 @@
     <DefineConstants>$(DefineConstants);STUDIO_EXPERIMENTAL</DefineConstants>
     <Product>AccessRelay Studio Experimental</Product>
     <AssemblyTitle>AccessRelay Studio Experimental</AssemblyTitle>
+    <_ExperimentalMedia>$(STUDIO_EXPERIMENTAL_STAGE)\media</_ExperimentalMedia>
+    <_ExperimentalRelease>$(_ExperimentalMedia)\x86_64-pc-windows-msvc\release</_ExperimentalRelease>
   </PropertyGroup>
   <PropertyGroup Condition="'$(StudioPlaybackFixture)' == 'true'">
     <DefineConstants>$(DefineConstants);STUDIO_PLAYBACK_FIXTURE</DefineConstants>
@@ -64,7 +66,7 @@
     <PackageReference Include="Microsoft.ML.OnnxRuntime.Gpu.Windows" Version="1.31.1" GeneratePathProperty="true" />
     <None Include="..\..\scripts\Install-XboxRemotePlay.ps1" Link="RemotePlay\Install-XboxRemotePlay.ps1"
           CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
-    <None Include="RemotePlay\MediaEngine\AccessRelay.MediaEngine.dll" Condition="Exists('RemotePlay\MediaEngine\AccessRelay.MediaEngine.dll')"
+    <None Include="RemotePlay\MediaEngine\AccessRelay.MediaEngine.dll" Condition="'$(StudioExperimental)' != 'true' And Exists('RemotePlay\MediaEngine\AccessRelay.MediaEngine.dll')"
           TargetPath="AccessRelay.MediaEngine.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <None Update="Assets\Lua-LICENSE.txt" TargetPath="Notices\Lua-LICENSE.txt"
           CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
@@ -124,8 +126,24 @@
     <Content Include="../../tools/desktop/VoiceTraining/studio_voice.py;../../tools/desktop/VoiceTraining/requirements-windows.txt;../../tools/desktop/VoiceTraining/Notices/*.txt"
              Link="VoiceTraining/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
-  <Target Name="BuildRustMediaEngine" BeforeTargets="PrepareForBuild" Condition="'$(SkipRustMediaEngine)' != 'true' and ('$(BuildRustMediaEngine)' == 'true' or '$(Configuration)' == 'Release')">
-    <Exec Command="cargo build --release --manifest-path &quot;$(MSBuildProjectDirectory)\RemotePlay\MediaEngine\Cargo.toml&quot;" />
+  <ItemGroup Condition="'$(StudioExperimental)' == 'true'">
+    <!-- Bind explicit generated files before evaluation of the publish list.
+         The publisher builds both virtual helpers separately, straight into staging. -->
+    <None Remove="RemotePlay\MediaEngine\AccessRelay.MediaEngine.dll;Audio\VirtualMicHost\AccessRelay.VirtualXboxHost.exe;Audio\VirtualMicHost\AccessRelay.VirtualMicHost.exe;Audio\VirtualMicHost\AccessRelay.VirtualMicUsbId.txt;diagnostics-contact.txt" />
+    <None Include="$(_ExperimentalRelease)\access_relay_media_engine.dll" TargetPath="AccessRelay.MediaEngine.dll"
+          CopyToOutputDirectory="Always" CopyToPublishDirectory="Always" />
+    <None Include="$(_ExperimentalRelease)\accessrelay_speech_host.exe" TargetPath="accessrelay_speech_host.exe"
+          CopyToOutputDirectory="Always" CopyToPublishDirectory="Always" />
+    <None Include="..\..\LICENSE;..\..\THIRD-PARTY-NOTICES.md" TargetPath="Notices\%(Filename)%(Extension)"
+          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+  <Target Name="BuildExperimentalMedia" BeforeTargets="PrepareForBuild" DependsOnTargets="GuardExperimentalStudio" Condition="'$(StudioExperimental)' == 'true'">
+    <Exec Command="cargo build --locked --release --target x86_64-pc-windows-msvc --target-dir &quot;$(_ExperimentalMedia)&quot; --features experimental-speech-host --lib --bin accessrelay_speech_host --manifest-path &quot;$(MSBuildProjectDirectory)\RemotePlay\MediaEngine\Cargo.toml&quot;" />
+    <Error Condition="!Exists('$(_ExperimentalRelease)\accessrelay_speech_host.exe') Or !Exists('$(_ExperimentalRelease)\access_relay_media_engine.dll')"
+           Text="The Experimental media library and isolated speech host must be built together." />
+  </Target>
+  <Target Name="BuildRustMediaEngine" BeforeTargets="PrepareForBuild" Condition="'$(StudioExperimental)' != 'true' and '$(SkipRustMediaEngine)' != 'true' and ('$(BuildRustMediaEngine)' == 'true' or '$(Configuration)' == 'Release')">
+    <Exec Command="cargo build --release --lib --manifest-path &quot;$(MSBuildProjectDirectory)\RemotePlay\MediaEngine\Cargo.toml&quot;" />
     <Copy SourceFiles="$(MSBuildProjectDirectory)\RemotePlay\MediaEngine\target\release\access_relay_media_engine.dll"
           DestinationFiles="$(MSBuildProjectDirectory)\RemotePlay\MediaEngine\AccessRelay.MediaEngine.dll" SkipUnchangedFiles="true" />
   </Target>
@@ -155,7 +173,7 @@
              RemoveProperties="RuntimeIdentifier;SelfContained;PublishReadyToRun;TargetFramework;WindowsAppSDKSelfContained"
              Properties="Configuration=$(Configuration);OutputPath=$([System.IO.Path]::GetFullPath('$(PublishDir)'));AppendTargetFrameworkToOutputPath=false;AppendRuntimeIdentifierToOutputPath=false" />
   </Target>
-  <Target Name="PublishVoiceHost" AfterTargets="Publish">
+  <Target Name="PublishVoiceHost" AfterTargets="Publish" Condition="'$(StudioExperimental)' != 'true'">
     <MSBuild Projects="../../tools/desktop/VoiceHost/AccessRelay.VoiceHost.csproj" Targets="Restore;Build"
              RemoveProperties="RuntimeIdentifier;SelfContained;PublishReadyToRun;TargetFramework;WindowsAppSDKSelfContained"
              Properties="Configuration=$(Configuration);OutputPath=$([System.IO.Path]::GetFullPath('$(PublishDir)'));AppendTargetFrameworkToOutputPath=false;AppendRuntimeIdentifierToOutputPath=false" />
@@ -191,7 +209,7 @@
           Condition="'$(StudioExperimental)' == 'true'">
     <Error Condition="'$(StudioPlaybackFixture)' == 'true' Or '$(SkipRustMediaEngine)' == 'true' Or '$(Configuration)' != 'Release'"
            Text="Experimental Studio requires the Release configuration and its own Rust engine." />
-    <Exec Command="pwsh -NoProfile -File &quot;$(MSBuildProjectDirectory)\..\..\scripts\Publish-Experimental.ps1&quot; -GuardOnly -BuildOutput &quot;$([MSBuild]::EnsureTrailingSlash('$(OutDir)')).&quot; -PublishOutput &quot;$([MSBuild]::EnsureTrailingSlash('$(PublishDir)')).&quot;" />
+    <Exec Command="pwsh -NoProfile -File &quot;$(MSBuildProjectDirectory)\..\..\scripts\Publish-Experimental.ps1&quot; -GuardOnly -MediaOutput &quot;$(_ExperimentalMedia)&quot; -BuildOutput &quot;$([MSBuild]::EnsureTrailingSlash('$(OutDir)')).&quot; -PublishOutput &quot;$([MSBuild]::EnsureTrailingSlash('$(PublishDir)')).&quot;" />
   </Target>
   <Target Name="ProbeLocalStudio" BeforeTargets="PrepareForBuild;PrepareForPublish;ValidateDesktopInterface" Condition="'$(_StudioGate)' != '' And '$(_StudioChannel)' != 'Release' And '$(StudioExperimental)' != 'true'">
     <Exec Command="pwsh -NoProfile -File &quot;$(_StudioGate)&quot; -ProbeOnly $(_StudioGuardOnly)" ConsoleToMSBuild="true">
@@ -222,11 +240,11 @@
     <Error Condition="!Exists('$(MSBuildProjectDirectory)/DesktopUi/dist/index.html') Or !Exists('$(MSBuildProjectDirectory)/DesktopUi/dist/preferences.html')"
            Text="Build the bundled desktop interface with scripts/Build-DesktopUi.ps1 before building the Windows app." />
   </Target>
-  <Target Name="ValidateVirtualMicrophoneInputs" BeforeTargets="PrepareForBuild;PrepareForPublish" Condition="'$(RequireVirtualMicrophone)' == 'true'">
+  <Target Name="ValidateVirtualMicrophoneInputs" BeforeTargets="PrepareForBuild;PrepareForPublish" Condition="'$(RequireVirtualMicrophone)' == 'true' And '$(StudioExperimental)' != 'true'">
     <Error Condition="!Exists('$(_VirtualMicSourceDirectory)$(_VirtualMicIdentityFile)') Or !Exists('$(_VirtualMicSourceDirectory)$(_VirtualMicHostFile)')"
            Text="Virtual microphone output was requested. Stage its USB identity and helper with scripts/Build-VirtualDevices.ps1 before building." />
   </Target>
-  <Target Name="ValidatePublishedVirtualMicrophone" AfterTargets="Publish" Condition="'$(RequireVirtualMicrophone)' == 'true'">
+  <Target Name="ValidatePublishedVirtualMicrophone" AfterTargets="Publish" Condition="'$(RequireVirtualMicrophone)' == 'true' And '$(StudioExperimental)' != 'true'">
     <Error Condition="!Exists('$(PublishDir)VirtualMicrophone\$(_VirtualMicIdentityFile)') Or !Exists('$(PublishDir)VirtualMicrophone\$(_VirtualMicHostFile)')"
            Text="The published VirtualMicrophone folder is missing its USB identity or helper." />
   </Target>
