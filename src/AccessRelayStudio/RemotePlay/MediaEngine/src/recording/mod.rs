@@ -3,8 +3,12 @@
 mod clips;
 mod diagnostic;
 mod evidence;
+#[cfg(test)]
+mod faults;
 mod game;
 mod gst;
+#[cfg(test)]
+mod roundtrip;
 mod tap;
 mod training;
 mod video;
@@ -260,6 +264,13 @@ impl Job {
             s.finish()
         }
     }
+    fn finish(&self, status: Status, result: io::Result<&'static str>) {
+        self.pause();
+        match result {
+            Ok(message) => self.publish(status, 3, message),
+            Err(err) => self.publish(status, 4, &err.to_string()),
+        }
+    }
     fn idr(&self) {
         if let Some(s) = &self.source {
             s.request_idr.store(true, Release);
@@ -352,13 +363,7 @@ fn run(job: &Job, rx: tap::Inlet) -> io::Result<()> {
         TRAINING => training::write(job, rx, &mut s),
         _ => diagnostic::write(job, rx, &mut s),
     };
-    job.pause();
-    match result {
-        Ok(message) => job.publish(s, 3, message),
-        Err(err) => {
-            job.publish(s, 4, &err.to_string());
-        }
-    }
+    job.finish(s, result);
     Ok(())
 }
 #[unsafe(no_mangle)]
@@ -564,7 +569,10 @@ pub unsafe extern "C" fn ar_engine_record_status_v1(
                 .as_ref()
                 .filter(|s| s.job.cfg.mode == mode && s.job.cfg.ticket == ticket)
                 .ok_or_else(|| state("No such recording"))?;
-            (recording.job.status.clone(), false)
+            (
+                recording.job.status.clone(),
+                recording.writer.as_ref().is_some_and(|t| !t.is_finished()),
+            )
         };
         let cell = status
             .lock()

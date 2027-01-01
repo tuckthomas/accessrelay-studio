@@ -61,10 +61,46 @@ impl Images {
         drop(f);
         fs::rename(pending, path)
     }
-    fn consume(&mut self, job: &Job, rx: tap::Inlet, s: &mut Status) -> io::Result<&'static str> {
+    fn store(
+        &self,
+        job: &Job,
+        s: &mut Status,
+        row: &mut Value,
+        frame: &crate::vision::frame::Frame,
+        space: &mut impl FnMut(&Path) -> io::Result<u64>,
+    ) -> io::Result<Option<&'static str>> {
+        s.free = space(&job.cfg.root)?;
+        if s.free <= RESERVE + (64 << 20) + frame.pixels.len() as u64 {
+            return Ok(Some(DISK_LIMIT));
+        }
+        let mut encoder = GzEncoder::new(Vec::new(), Compression::fast());
+        encoder.write_all(&frame.pixels)?;
+        let image = encoder.finish()?;
+        if image.len() as u64 > self.limit.saturating_sub(s.bytes) {
+            return Ok(Some(LIMIT));
+        }
+        let name = format!("frame-{:08}.bgra.gz", frame.meta.sequence);
+        let path = job.cfg.folder().join(&name);
+        let tmp = path.with_extension("gz.tmp");
+        File::create_new(&tmp)?.write_all(&image)?;
+        fs::rename(tmp, path)?;
+        row["file"] = json!(name);
+        row["compressedBytes"] = json!(image.len());
+        s.saved += 1;
+        s.bytes += image.len() as u64;
+        Ok(None)
+    }
+    fn consume(
+        &mut self,
+        job: &Job,
+        rx: tap::Inlet,
+        s: &mut Status,
+        mut space: impl FnMut(&Path) -> io::Result<u64>,
+    ) -> io::Result<&'static str> {
         let mut reason = None;
         let mut last = job.start;
-        let mut budget = false;
+        let mut skip = None;
+        let mut failure = None;
         loop {
             if reason.is_none() {
                 reason = job.reason();
@@ -74,7 +110,7 @@ impl Images {
             }
             let Ok(q) = rx.recv_timeout(Duration::from_millis(25)) else {
                 if let Some(stop) = reason {
-                    return Ok(stop);
+                    return failure.map_or(Ok(stop), Err);
                 }
                 continue;
             };
@@ -92,45 +128,37 @@ impl Images {
                     s.width = m.width as u32;
                     s.height = m.height as u32;
                     let mut row = self.evidence.frame(&entry, ms(now - q.at));
-                    let mut result = if budget {
-                        "sizeLimit"
+                    let result = if let Some(status) = skip {
+                        status
                     } else if now - q.at > qpc_frequency() {
                         "writerExpired"
+                    } else if let Some(f) = pixels
+                        && f.pixels.len() == m.stride() * m.height
+                    {
+                        match self.store(job, s, &mut row, &f, &mut space) {
+                            Ok(None) => "saved",
+                            Ok(Some(stop)) => {
+                                reason = Some(stop);
+                                let status = if stop == DISK_LIMIT {
+                                    "diskReserve"
+                                } else {
+                                    "sizeLimit"
+                                };
+                                skip = Some(status);
+                                status
+                            }
+                            Err(error) => {
+                                // Retain this observation and drain already queued
+                                // metadata and decisions, without further image writes.
+                                job.pause();
+                                failure = Some(error);
+                                skip = Some("writerFailed");
+                                "writeFailed"
+                            }
+                        }
                     } else {
                         "writerQueueFull"
                     };
-                    if !budget
-                        && now - q.at <= qpc_frequency()
-                        && let Some(f) = pixels
-                        && f.pixels.len() == m.stride() * m.height
-                    {
-                        s.free = available(&job.cfg.root)?;
-                        if s.free <= RESERVE + (64 << 20) + f.pixels.len() as u64 {
-                            reason = Some(DISK_LIMIT);
-                            budget = true;
-                            result = "diskReserve";
-                        } else {
-                            let mut encoder = GzEncoder::new(Vec::new(), Compression::fast());
-                            encoder.write_all(&f.pixels)?;
-                            let image = encoder.finish()?;
-                            if image.len() as u64 > self.limit.saturating_sub(s.bytes) {
-                                reason = Some(LIMIT);
-                                budget = true;
-                                result = "sizeLimit";
-                            } else {
-                                let name = format!("frame-{:08}.bgra.gz", m.sequence);
-                                let path = job.cfg.folder().join(&name);
-                                let tmp = path.with_extension("gz.tmp");
-                                File::create_new(&tmp)?.write_all(&image)?;
-                                fs::rename(tmp, path)?;
-                                row["file"] = json!(name);
-                                row["compressedBytes"] = json!(image.len());
-                                s.saved += 1;
-                                s.bytes += image.len() as u64;
-                                result = "saved";
-                            }
-                        }
-                    }
                     row["imageStatus"] = json!(result);
                     row["writeMs"] = json!(ms(qpc_now() - now));
                     let bytes = serde_json::to_vec(&row)?;
@@ -138,7 +166,7 @@ impl Images {
                     self.rows.push((m.capture, bytes));
                     if self.rows.len() >= MAX_FRAMES || self.size >= MAX_REPORT {
                         job.pause();
-                        return Ok(LIMIT);
+                        return failure.map_or(Ok(LIMIT), Err);
                     }
                     s.observed = job.counts.frames.load(Relaxed);
                     s.missed = s.observed.saturating_sub(s.saved);
@@ -164,6 +192,14 @@ pub(super) fn write(job: &Job, rx: tap::Inlet, s: &mut Status) -> io::Result<&'s
     if job.cfg.mode == CLIPS {
         return super::clips::write(job, rx, s);
     }
+    write_images(job, rx, s, available)
+}
+pub(super) fn write_images(
+    job: &Job,
+    rx: tap::Inlet,
+    s: &mut Status,
+    space: impl FnMut(&Path) -> io::Result<u64>,
+) -> io::Result<&'static str> {
     let mut images = Images {
         rows: Vec::new(),
         ack: HashMap::new(),
@@ -176,7 +212,7 @@ pub(super) fn write(job: &Job, rx: tap::Inlet, s: &mut Status) -> io::Result<&'s
         },
     };
     images.report(job, s, false, false, "Recording diagnostics.")?;
-    let result = images.consume(job, rx, s);
+    let result = images.consume(job, rx, s, space);
     job.pause();
     s.observed = job.counts.frames.load(Relaxed);
     s.missed = s.observed.saturating_sub(s.saved);

@@ -14,6 +14,7 @@ use std::{
 };
 const MAX_RING: usize = 64 << 20;
 const MAX_ROWS: usize = 16 << 20;
+const MAX_CUTS: usize = 3;
 fn ticks(n: i32) -> i64 {
     ms_ticks(f64::from(n), qpc_frequency())
 }
@@ -340,11 +341,14 @@ fn report(
     )
 }
 fn save(job: &Job, s: &mut Status, cut: Cut) -> io::Result<Value> {
+    save_with_space(job, s, cut, available(&job.cfg.root)?)
+}
+fn save_with_space(job: &Job, s: &mut Status, cut: Cut, free: u64) -> io::Result<Value> {
     let number = cut.shot.number;
     let name = format!("shot-{number:05}");
     let mut video = None;
     let mut count = 0;
-    s.free = available(&job.cfg.root)?;
+    s.free = free;
     let need = cut.packets.iter().map(|p| p.data.len() as u64).sum::<u64>();
     if s.free <= RESERVE + need + (16 << 20) {
         return Err(io::Error::other(DISK_LIMIT));
@@ -353,7 +357,6 @@ fn save(job: &Job, s: &mut Status, cut: Cut) -> io::Result<Value> {
         let file = format!("{name}.mp4");
         s.bytes += video::save(job, &file, &cut.packets)?;
         video = Some(file);
-        s.clips += 1;
     }
     let mut rows = Vec::with_capacity(cut.rows.len());
     for row in &cut.rows {
@@ -367,11 +370,6 @@ fn save(job: &Job, s: &mut Status, cut: Cut) -> io::Result<Value> {
         });
         if stored {
             count += 1;
-            if !row.counted.swap(true, AcqRel) {
-                s.saved += 1;
-            }
-        } else if !row.counted.swap(true, AcqRel) {
-            s.missed += 1;
         }
         rows.push(data);
     }
@@ -388,13 +386,27 @@ fn save(job: &Job, s: &mut Status, cut: Cut) -> io::Result<Value> {
     });
     document["frames"] = Value::Array(rows);
     atomic(&job.cfg.folder().join(format!("{name}.json")), &document)?;
+    // Cuts share their rows. Commit each observation exactly once and only
+    // after its shot report exists, even if another overlapping cut succeeds.
+    if video.is_some() {
+        s.clips += 1;
+    }
+    for row in &cut.rows {
+        if !row.counted.swap(true, AcqRel) {
+            if cut.matched.contains(&row.at) {
+                s.saved += 1;
+            } else {
+                s.missed += 1;
+            }
+        }
+    }
     Ok(clip)
 }
 pub(super) fn write(job: &Job, rx: tap::Inlet, s: &mut Status) -> io::Result<&'static str> {
     let mut clips = Vec::new();
     report(job, s, &clips, false, false, "Recording shot clips.")?;
     let result = thread::scope(|scope| -> io::Result<&'static str> {
-        let (tx, cuts) = mpsc::sync_channel(3);
+        let (tx, cuts) = mpsc::sync_channel(MAX_CUTS);
         let capture = scope.spawn(move || Ring::default().run(job, rx, tx));
         let mut failure = None;
         let mut check = 0;
@@ -556,5 +568,79 @@ mod tests {
         let cut = ring.cut(shot(ticks(150)));
         assert!(cut.packets.is_empty());
         assert!(cut.matched.is_empty());
+    }
+
+    #[test]
+    fn overlapping_cuts_share_evidence_and_report_a_saturated_writer() {
+        let mut ring = Ring::default();
+        ring.add(packet(ticks(100), 1, 1, true));
+        ring.rows.push_back(row(ticks(110), 1));
+        ring.ack.insert(ticks(110), true);
+        for n in 0..=MAX_CUTS {
+            let mut current = shot(ticks(120 + n as i32));
+            current.number = n as u32 + 1;
+            ring.shots.push(current);
+        }
+        let (tx, rx) = mpsc::sync_channel(MAX_CUTS);
+        ring.ready(&tx, false).unwrap();
+        assert!(rx.try_recv().is_err());
+        let error = ring.ready(&tx, true).unwrap_err();
+        assert_eq!(error.to_string(), "Clip storage queue full or unavailable");
+        let cuts = rx.try_iter().collect::<Vec<_>>();
+        assert_eq!(cuts.len(), MAX_CUTS);
+        for (i, cut) in cuts.iter().enumerate() {
+            assert_eq!(cut.shot.number, i as u32 + 1);
+            assert_eq!(cut.reason, "stopped");
+            assert!(Arc::ptr_eq(&cut.rows[0], &ring.rows[0]));
+            assert!(Arc::ptr_eq(&cut.packets[0].data, &ring.packets[0].data));
+            assert_eq!(cut.packets[0].at, ticks(110));
+            assert_eq!(cut.ack[&ticks(110)], true);
+        }
+    }
+
+    #[test]
+    #[ignore = "requires a private ACCESSRELAY_RECORDING_TEST_ROOT on M:"]
+    fn interrupted_shot_does_not_count_a_row_before_an_overlapping_report_commits() {
+        let test = super::super::faults::Scratch::new(CLIPS, 0);
+        let job = &test.0;
+        let mut ring = Ring::default();
+        let at = job.start + ticks(20);
+        ring.rows.push_back(Arc::new(Row {
+            at,
+            pts: Some(1),
+            bytes: serde_json::to_vec(&json!({"captureTicks":at})).unwrap(),
+            counted: AtomicBool::new(false),
+        }));
+        ring.ack.insert(at, false);
+        let cut = |number| {
+            let mut current = shot(at + ticks(number));
+            current.number = number as u32;
+            ring.cut(current)
+        };
+        let mut s = Status::default();
+        let error = save_with_space(job, &mut s, cut(1), RESERVE).unwrap_err();
+        assert_eq!(error.to_string(), DISK_LIMIT);
+        let pending = job.cfg.folder().join("shot-00001.json.tmp");
+        File::create_new(&pending).unwrap();
+        assert!(save_with_space(job, &mut s, cut(1), u64::MAX).is_err());
+        assert!(!ring.rows[0].counted.load(Acquire));
+        assert_eq!((s.saved, s.missed, s.clips), (0, 0, 0));
+        assert!(!job.cfg.folder().join("shot-00001.json").exists());
+        fs::remove_file(pending).unwrap();
+
+        // Both cuts have metadata but no corresponding source packet. No
+        // encoder is opened. Count the missing picture once across reports.
+        for number in [1, 2] {
+            let clip = save_with_space(job, &mut s, cut(number), u64::MAX).unwrap();
+            assert!(clip["video"].is_null());
+            assert_eq!(clip["skippedFrames"], 1);
+            assert_eq!((s.saved, s.missed, s.clips), (0, 1, 0));
+            let report = test.report(clip["report"].as_str().unwrap());
+            let frame = &report["frames"][0];
+            assert_eq!(frame["captureTicks"], at);
+            assert_eq!(frame["imageStatus"], "unmatchedSourcePts");
+            assert_eq!(frame["predictionAcknowledged"], true);
+            assert_eq!(frame["predictionAccepted"], false);
+        }
     }
 }

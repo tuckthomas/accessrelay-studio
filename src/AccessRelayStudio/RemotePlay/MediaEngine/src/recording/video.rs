@@ -271,3 +271,28 @@ pub(super) fn save(job: &Job, name: &str, frames: &[Packet]) -> io::Result<u64> 
     fs::rename(&pending, &path)?;
     Ok(fs::metadata(path)?.len())
 }
+
+#[cfg(test)]
+mod faults {
+    use super::*;
+
+    #[test]
+    fn stalled_encoder_cannot_silently_finish_pending_frames() {
+        let mut window = Window::default();
+        // Model a codec which accepted a frame but never returned a picture.
+        // No codec or clock delay is needed to exercise both writer checks.
+        window.pending.push_back(Metadata {
+            capture: qpc_now() - 5 * qpc_frequency(),
+            ..Default::default()
+        });
+        let mut output = Vec::new();
+        let error = window.poll(true, &mut output).unwrap_err();
+        assert_eq!(error.to_string(), "Window encoder returned no picture");
+        let error = window.finish(true, &mut output).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "Window recording ended with pending frames"
+        );
+        assert!(output.is_empty());
+    }
+}
