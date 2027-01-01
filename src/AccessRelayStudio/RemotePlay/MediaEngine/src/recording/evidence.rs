@@ -3,6 +3,7 @@ use super::{ms, tap::Observation};
 use crate::{
     control::{Pad, scheduler::Receipt},
     live_v3::*,
+    vision::model::workers::Poses,
 };
 use serde_json::{Value, json};
 pub(super) fn pad(p: Pad) -> Value {
@@ -10,6 +11,37 @@ pub(super) fn pad(p: Pad) -> Value {
 }
 pub(super) fn region(r: Region) -> Value {
     json!({"left":r.left,"top":r.top,"width":r.width,"height":r.height})
+}
+fn joints(points: &[Joint]) -> Vec<Value> {
+    points
+        .iter()
+        .map(|p| {
+            json!({
+                "x":p.x, "y":p.y, "confidence":p.confidence, "z":p.z
+            })
+        })
+        .collect()
+}
+fn pose(sample: &Poses, generation: i64) -> Value {
+    let people = sample.people.iter().map(|p| json!({
+        "bounds":region(p.bounds), "confidence":p.confidence, "keypoints":joints(&p.keypoints)
+    })).collect::<Vec<_>>();
+    let hands = sample.hand.get().map(|(h, elapsed)| {
+        let ball = (h.flags & 1 != 0).then(|| json!({
+            "centerX":h.center_x, "centerY":h.center_y, "radius":h.radius,
+            "confidence":h.confidence, "palmDistance":h.palm_distance, "fingertipDistance":h.tip_distance
+        }));
+        [json!({
+            "side":if h.side == 2 {"right"} else {"left"}, "crop":region(h.region),
+            "score":h.score, "handedness":h.handedness, "keypoints":joints(&h.joints),
+            "analysisMs":elapsed, "ball":ball
+        })]
+    });
+    json!({
+        "sessionGeneration":generation, "shotToken":sample.token, "captureTicks":sample.at,
+        "people":people, "analysisMs":sample.elapsed + sample.hand.get().map_or(0., |(_, ms)| *ms),
+        "provider":sample.provider.read().unwrap_or(""), "hands":hands
+    })
 }
 pub(super) fn receipt(r: Receipt) -> Value {
     json!({
@@ -75,6 +107,9 @@ impl Evidence {
                 "presentation":(t.shown_qpc > 0).then(|| json!({"count":t.shown_count,
                     "decoderOutput":t.shown_decode_qpc,"display":t.shown_qpc}))}
         });
+        if let Some(sample) = o.pose.as_deref() {
+            row["physicalContext"]["pose"] = pose(sample, r.generation);
+        }
         if self.epoch != m.epoch || self.owner != o.owner {
             self.epoch = m.epoch;
             self.owner = o.owner;
@@ -107,5 +142,43 @@ impl Evidence {
                 "completedTicks":d.completed,"processingMs":ms(d.completed-d.capture)});
         }
         row
+    }
+}
+
+#[cfg(test)]
+mod checks {
+    use super::*;
+    use crate::vision::model::Hand;
+
+    #[test]
+    fn physical_pose_uses_original_token_time_and_all_hand_landmarks() {
+        let mut sample = Poses::default();
+        sample.at = 123;
+        sample.token = 7;
+        sample.elapsed = 2.;
+        sample.people.push(Person::default());
+        assert!(pose(&sample, 21)["hands"].is_null());
+        let mut hand = Hand {
+            side: 2,
+            flags: 1,
+            region: Region::FULL,
+            ..Default::default()
+        };
+        hand.joints[20].z = -0.125;
+        hand.center_x = 0.75;
+        assert!(sample.hand.set((hand, 3.)).is_ok());
+        let value = pose(&sample, 21);
+        assert_eq!(value["sessionGeneration"], 21);
+        assert_eq!(value["captureTicks"], 123);
+        assert_eq!(value["shotToken"], 7);
+        assert_eq!(value["analysisMs"], 5.);
+        assert_eq!(
+            value["people"][0]["keypoints"].as_array().unwrap().len(),
+            17
+        );
+        assert_eq!(value["hands"][0]["side"], "right");
+        assert_eq!(value["hands"][0]["keypoints"].as_array().unwrap().len(), 21);
+        assert_eq!(value["hands"][0]["keypoints"][20]["z"], -0.125);
+        assert_eq!(value["hands"][0]["ball"]["centerX"], 0.75);
     }
 }

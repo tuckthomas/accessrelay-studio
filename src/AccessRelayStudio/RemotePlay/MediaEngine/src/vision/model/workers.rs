@@ -5,7 +5,7 @@ use super::{
     image::Image,
     objects::{Batch, Objects, Policy},
     ocr::Ocr,
-    pose::{Hand, Hands, Pose},
+    pose::{Hand, HandPatch, Hands, Pose},
 };
 use crate::{
     control::{bus::Evidence, elapsed_ms, ms_ticks},
@@ -19,7 +19,7 @@ use crate::{
 };
 use std::{
     sync::{
-        Arc, Mutex,
+        Arc, Mutex, OnceLock,
         atomic::{AtomicI64, AtomicU32, AtomicU64, Ordering::*},
     },
     thread::{self, JoinHandle},
@@ -30,6 +30,8 @@ mod selection;
 use selection::Selection;
 #[path = "feedback.rs"]
 mod feedback;
+#[path = "hands.rs"]
+mod hands;
 #[path = "motion.rs"]
 pub(crate) mod motion;
 
@@ -58,6 +60,7 @@ struct Job {
     focus: Focus,
     movement: bool,
     shot: bool,
+    diagnostic: bool,
     owner: crate::motion_v1::Owner,
     poses: Option<Arc<Poses>>,
     subject: (i64, u32),
@@ -68,6 +71,7 @@ impl Job {
             && self.tag.owner == c.port.epoch.load(Acquire)
             && self.tag.revision == d.revision.load(Acquire)
             && self.tag.meta.epoch == c.source.load(Acquire)
+            && (!self.diagnostic || c.port.recordings.diagnostic(c))
             && qpc_now() <= self.until
             && (if self.shot {
                 self.context.token == d.priority.load(Acquire)
@@ -76,7 +80,7 @@ impl Job {
             })
     }
 }
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct Poses {
     tag: Tag,
     pub at: i64,
@@ -85,9 +89,10 @@ pub(crate) struct Poses {
     pub token: i64,
     pub elapsed: f64,
     pub people: Vec<Person>,
-    pub hand: Option<Hand>,
+    pub hand: OnceLock<(Hand, f64)>,
     pub provider: Text<96>,
     pub shot: bool,
+    diagnostic: bool,
     pub region: Region,
 }
 #[derive(Default)]
@@ -119,6 +124,7 @@ pub(crate) struct Display {
     pub gaps: AtomicU64,
     pub preferences: Mutex<Option<(i64, Vec<u8>)>>,
     pub demand: AtomicI64,
+    prediction: Mutex<Option<Arc<Poses>>>,
     pub poses: Mutex<Option<Arc<Poses>>>,
     pub scene: Mutex<Option<Arc<Scene>>>,
     pub selection: Selection,
@@ -145,6 +151,7 @@ impl Display {
             gaps: AtomicU64::new(0),
             preferences: Default::default(),
             demand: AtomicI64::new(0),
+            prediction: Mutex::new(None),
             poses: Mutex::new(None),
             scene: Mutex::new(None),
             selection: Selection::new(models, tracking, deferred, enabled),
@@ -155,6 +162,16 @@ impl Display {
             owner,
             revision: self.revision.load(Acquire),
             meta,
+        }
+    }
+    // A late optional completion may enrich its own sample only. It must
+    // never replace a newer pose or become a prediction for another frame.
+    fn present(&self, sample: &Arc<Poses>) {
+        if let Ok(mut latest) = self.poses.lock()
+            && sample.tag.revision == self.revision.load(Acquire)
+            && latest.as_ref().is_none_or(|old| old.at < sample.at)
+        {
+            *latest = Some(sample.clone());
         }
     }
     pub(crate) fn presentation(
@@ -402,13 +419,15 @@ struct Body {
     policies: Option<Arc<Latest<Job>>>,
     primary: Option<Pose>,
     movement: Option<Pose>,
-    hands: Option<Hands>,
+    hands: hands::Lane,
     scene: Option<Provider>,
     cuda: [bool; 2],
     revision: u64,
     hz: i64,
     filtered: Vec<Person>,
-    poses: [Arc<Poses>; 5],
+    // A predictor, a displayed sample, up to three scenes, two hand jobs
+    // and one movement job can each retain a different immutable sample.
+    poses: [Arc<Poses>; 10],
     scenes: [Arc<Scene>; 3],
 }
 impl Body {
@@ -460,8 +479,9 @@ impl Body {
         p.until = job.until;
         p.elapsed = elapsed_ms(ended, start, self.hz);
         p.shot = job.shot;
+        p.diagnostic = job.diagnostic;
         p.region = job.focus.region;
-        p.hand = None;
+        let _ = p.hand.take();
         p.provider.put(if self.cuda[slot] {
             "CUDAExecutionProvider+CPU-operators"
         } else {
@@ -475,8 +495,8 @@ impl Body {
         }
         // Give time-sensitive predictions the body immediately. Scene analysis and
         // optional hand inference cannot hold up a pending release.
-        if job.shot {
-            *d.poses.lock().map_err(|_| FAULT)? = Some(target.clone());
+        if job.shot && !job.diagnostic {
+            *d.prediction.lock().map_err(|_| FAULT)? = Some(target.clone());
         }
         let mut scene_result = None;
         if let Some(provider) = &mut self.scene {
@@ -541,41 +561,37 @@ impl Body {
             d.reject();
             return Ok(());
         }
-        if !job.shot {
-            if !job.movement
-                && let Some(hands) = &mut self.hands
+        let mut pending_hand = false;
+        if !job.movement && self.hands.active() {
+            let filtered = &mut self.filtered;
+            filtered.clear();
+            // Shot requests are already localized to the shooter's crop.
+            // For overlays retain the scene's subject/spectator filtering.
+            let selected = if !job.shot
+                && let Some(scene) = scene_result.as_ref()
             {
-                let p = Arc::get_mut(target).ok_or(FAULT)?;
-                let filtered = &mut self.filtered;
-                filtered.clear();
-                let selected = if let Some(scene) = scene_result.as_ref() {
-                    let live = scene
-                        .tracks
-                        .iter()
-                        .filter(|t| t.flags & 3 == 1 && t.index >= 0);
-                    let subject = live.clone().any(|t| t.role == 1);
-                    filtered.extend(
-                        live.filter(|t| !subject || t.role == 1)
-                            .filter_map(|t| p.people.get(t.index as usize))
-                            .copied(),
-                    );
-                    filtered.as_slice()
-                } else {
-                    &p.people
-                };
-                match hands.detect(image, job.focus.region, selected) {
-                    Ok(hand) => p.hand = hand,
-                    Err(_) => {
-                        self.hands = None;
-                        d.failed.fetch_or(8, Release);
-                    }
-                }
-            }
-            if !job.current(cap, d) {
-                d.reject();
-                return Ok(());
-            }
-            *d.poses.lock().map_err(|_| FAULT)? = Some(target.clone());
+                let live = scene
+                    .tracks
+                    .iter()
+                    .filter(|t| t.flags & 3 == 1 && t.index >= 0);
+                let subject = live.clone().any(|t| t.role == 1);
+                filtered.extend(
+                    live.filter(|t| !subject || t.role == 1)
+                        .filter_map(|t| target.people.get(t.index as usize))
+                        .copied(),
+                );
+                filtered.as_slice()
+            } else {
+                &target.people
+            };
+            pending_hand = self.hands.offer(image, target, selected);
+        }
+        if !job.current(cap, d) {
+            d.reject();
+            return Ok(());
+        }
+        if !pending_hand {
+            d.present(target);
         }
         if !job.shot
             && let Some(queue) = &self.policies
@@ -671,7 +687,7 @@ impl Analysis {
                 policies: policies.as_ref().map(|l| l.queue()),
                 primary: models.primary.take(),
                 movement: models.movement.take(),
-                hands: models.hands.take(),
+                hands: hands::Lane::new(cap.clone(), display.clone(), models.hands.take(), hz),
                 scene,
                 revision: 0,
                 cuda: models.cuda,
@@ -749,6 +765,9 @@ impl Analysis {
         self.last_object = 0;
         self.last_focus = None;
         self.lines.clear();
+        if let Ok(mut l) = self.display.prediction.lock() {
+            l.take();
+        }
         if let Ok(mut l) = self.display.poses.lock() {
             l.take();
         }
@@ -764,8 +783,9 @@ impl Analysis {
         if token == 0 || c.anchor != 0 || !self.display.selection.enabled.load(Acquire) {
             return None;
         }
-        let p = self.display.poses.try_lock().ok()?.clone()?;
+        let p = self.display.prediction.try_lock().ok()?.clone()?;
         if !p.shot
+            || p.diagnostic
             || p.token != token
             || p.at <= self.last_used
             || p.at < c.started
@@ -785,6 +805,28 @@ impl Analysis {
         r.provider = p.provider;
         Some(p)
     }
+    fn diagnostic_region(&self, tag: Tag, token: i64) -> Region {
+        let recent = self.display.poses.try_lock().ok().and_then(|p| p.clone());
+        let Some(sample) = recent.filter(|p| {
+            p.shot
+                && p.token == token
+                && p.tag.matches(tag)
+                && p.at <= tag.meta.capture
+                && tag.meta.capture - p.at <= self.hz
+        }) else {
+            return Region::FULL;
+        };
+        let Some(player) = HandPatch::subject(sample.region, &sample.people) else {
+            return Region::FULL;
+        };
+        let b = player.bounds;
+        Region {
+            left: (b.left + b.width * 0.5 - 0.20).clamp(0., 0.60),
+            top: (b.top + b.height - 0.56).clamp(0., 0.36),
+            width: 0.40,
+            height: 0.64,
+        }
+    }
     pub fn schedule(&mut self, cap: &Capture, frame: &Arc<Frame>, input: &Evidence, r: &Reply) {
         let m = frame.meta;
         let at = m.capture;
@@ -799,6 +841,8 @@ impl Analysis {
         let mut aligned = false;
         let movement = input.movement.id != 0;
         let enabled = self.display.selection.enabled.load(Acquire);
+        let diagnostic =
+            enabled && token > 0 && context.anchor > 0 && cap.port.recordings.diagnostic(cap);
         let signals = enabled && self.policies.as_ref().is_some_and(|p| p.signals);
         let overlay =
             self.overlay || signals || movement || self.display.demand.load(Acquire) >= now;
@@ -810,7 +854,8 @@ impl Analysis {
         if cap.gpu {
             // A GPU-only frame can precede an enable or demand edge. Request
             // pixels for subsequent captures before considering any CPU jobs.
-            let pose = enabled && (overlay || token > 0 && r.flags & REQUEST_POSE != 0);
+            let pose =
+                enabled && (overlay || diagnostic || token > 0 && r.flags & REQUEST_POSE != 0);
             cap.set_model_demand(movement || pose || detector.is_some(), at, self.hz);
         }
         if movement
@@ -827,6 +872,7 @@ impl Analysis {
                     until: at + ms_ticks(1250., self.hz),
                     movement,
                     shot: false,
+                    diagnostic: false,
                     owner: input.movement,
                     poses: None,
                     subject: (0, 0),
@@ -866,6 +912,7 @@ impl Analysis {
                     until: at + ms_ticks(500., self.hz),
                     movement: false,
                     shot: false,
+                    diagnostic: false,
                 });
             }
         }
@@ -882,14 +929,36 @@ impl Analysis {
         {
             let decision = r.flags & (FORECAST | INVALIDATE | CONTINUE | WITHDRAW | BACKUP) != 0;
             if token > 0 {
-                let focus = r.estimate.pose;
-                if enabled
-                    && !decision
-                    && r.flags & REQUEST_POSE != 0
+                // A committed stroke is never reopened by diagnostic poses.
+                // Before the anchor only provider requests may use this lane.
+                let requested = r.flags & REQUEST_POSE != 0;
+                let mut focus = r.estimate.pose;
+                let prediction = !decision
+                    && requested
                     && context.anchor == 0
+                    && elapsed_ms(focus.until, now, self.hz) >= 25.;
+                let cadence = if !diagnostic {
+                    40.
+                } else if self.display.selection.primary_cuda() {
+                    12.
+                } else {
+                    33.
+                };
+                if diagnostic {
+                    if !requested {
+                        focus = Focus {
+                            region: self.diagnostic_region(tag, token),
+                            ..Default::default()
+                        };
+                    }
+                    focus.until = at + ms_ticks(110., self.hz);
+                }
+                if enabled
+                    && (prediction || diagnostic)
                     && at >= context.started
-                    && elapsed_ms(focus.until, now, self.hz) >= 25.
-                    && (self.last_token != token || elapsed_ms(at, self.last_shot, self.hz) >= 40.)
+                    && now < focus.until
+                    && (self.last_token != token
+                        || elapsed_ms(at, self.last_shot, self.hz) >= cadence)
                 {
                     aligned = pose.queue.offer(Job {
                         tag,
@@ -902,6 +971,7 @@ impl Analysis {
                         until: focus.until,
                         movement: false,
                         shot: true,
+                        diagnostic,
                     });
                     if aligned {
                         self.last_token = token;
@@ -946,6 +1016,7 @@ impl Analysis {
                     until: at + ms_ticks(250., self.hz),
                     movement,
                     shot: false,
+                    diagnostic: false,
                 });
                 if aligned {
                     self.last_overlay = at;
@@ -968,6 +1039,7 @@ impl Analysis {
                     until: at + ms_ticks(policy.age, self.hz),
                     movement,
                     shot: false,
+                    diagnostic: false,
                 })
             {
                 self.last_object = at;

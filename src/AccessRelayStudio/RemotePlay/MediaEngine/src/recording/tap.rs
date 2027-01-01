@@ -13,7 +13,7 @@ use crate::{
         frame::{Frame, Metadata},
         model::{
             Display,
-            workers::{Detections, Scene},
+            workers::{Detections, Poses, Scene},
         },
     },
 };
@@ -135,6 +135,7 @@ pub(super) struct Observation {
     pub fresh: bool,
     pub submitted: bool,
     pub queued: bool,
+    pub pose: Option<Box<Poses>>,
     pub scene: Option<Arc<Scene>>,
     pub objects: Option<Arc<Detections>>,
 }
@@ -157,6 +158,22 @@ pub(super) struct Ticket {
     bytes: u64,
     image: bool,
 }
+impl Ticket {
+    fn extend(&mut self, bytes: u64) -> bool {
+        if self
+            .counts
+            .memory
+            .fetch_update(Relaxed, Relaxed, |n| {
+                (n + bytes <= BUDGET).then_some(n + bytes)
+            })
+            .is_err()
+        {
+            return false;
+        }
+        self.bytes += bytes;
+        true
+    }
+}
 impl Drop for Ticket {
     fn drop(&mut self) {
         self.counts.queued.fetch_sub(1, Relaxed);
@@ -173,6 +190,7 @@ pub(super) struct Queued {
 }
 pub(super) struct Sink {
     job: Arc<Job>,
+    last_pose: AtomicI64,
     tx: SyncSender<Queued>,
 }
 pub(super) type Inlet = Receiver<Queued>;
@@ -181,6 +199,7 @@ pub(super) fn open(job: &Arc<Job>) -> (Arc<Sink>, Inlet) {
     (
         Arc::new(Sink {
             job: job.clone(),
+            last_pose: AtomicI64::new(0),
             tx,
         }),
         rx,
@@ -246,6 +265,17 @@ impl Taps {
     }
     pub fn training(&self) -> bool {
         self.0[1].mode.load(Acquire) == u64::from(TRAINING)
+    }
+    pub(crate) fn diagnostic(&self, capture: &Capture) -> bool {
+        let mode = self.0[1].mode.load(Acquire);
+        (mode == u64::from(IMAGES) || mode == u64::from(CLIPS))
+            && self.0[1].get().is_some_and(|s| {
+                matches!(s.job.cfg.mode, IMAGES | CLIPS)
+                    && s.job
+                        .capture
+                        .as_ref()
+                        .is_some_and(|c| std::ptr::eq(capture, c.as_ref()))
+            })
     }
     pub fn packet(&self, picture: &Arc<Picture>, serial: u64) {
         for link in &self.0 {
@@ -366,11 +396,41 @@ impl Taps {
         } else {
             0
         };
-        let Some(ticket) = s.reserve(cost, image).or_else(|| s.reserve(0, false)) else {
+        let Some(mut ticket) = s.reserve(cost, image).or_else(|| s.reserve(0, false)) else {
             counts.events.fetch_add(1, Relaxed);
             return;
         };
         let pixels = ticket.image.then(|| frame.clone());
+        let hz = qpc_frequency();
+        let (pose, scene, objects, _) = if fresh && matches!(s.job.cfg.mode, IMAGES | CLIPS) {
+            d.presentation(input.epoch, m, hz)
+        } else {
+            Default::default()
+        };
+        // Queue at most one detached copy of a completed pose. Slow writers
+        // must never retain the predictor's reusable body samples.
+        let pose = pose
+            .filter(|p| {
+                p.at >= s.job.start
+                    && p.at > s.last_pose.load(Acquire)
+                    && p.at < m.capture
+                    && (!p.shot
+                        || (p.token == input.context.token
+                            && input.context.flags & crate::live_v3::ARMED != 0
+                            && p.at >= input.context.started
+                            && at <= p.until
+                            && m.capture - p.at <= hz * 110 / 1000))
+            })
+            .and_then(|p| {
+                let bytes = size_of::<Poses>() + std::mem::size_of_val(p.people.as_slice());
+                if ticket.extend(bytes as u64) {
+                    Some(Box::new((*p).clone()))
+                } else {
+                    counts.events.fetch_add(1, Relaxed);
+                    None
+                }
+            });
+        let pose_at = pose.as_ref().map(|p| p.at);
         let entry = Observation {
             meta: m,
             owner: input.epoch,
@@ -392,11 +452,14 @@ impl Taps {
             fresh,
             submitted,
             queued,
-            scene: d.scene.try_lock().ok().and_then(|v| v.clone()),
-            objects: d.objects.try_lock().ok().and_then(|v| v.back().cloned()),
+            pose,
+            scene,
+            objects,
         };
         if !s.send(ticket, Item::Frame(Box::new(entry), pixels)) {
             counts.events.fetch_add(1, Relaxed);
+        } else if let Some(at) = pose_at {
+            s.last_pose.store(at, Release);
         }
     }
 }

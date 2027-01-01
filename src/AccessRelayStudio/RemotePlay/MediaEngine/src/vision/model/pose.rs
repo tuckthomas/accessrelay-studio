@@ -244,7 +244,6 @@ pub(crate) struct Hand {
 pub(super) struct Hands {
     pub runner: Runner,
     sample: Sampler,
-    patch: Thumbnail,
 }
 impl Hands {
     pub fn new(mut runner: Runner) -> Result<Self> {
@@ -255,15 +254,20 @@ impl Hands {
         Ok(Self {
             runner,
             sample: Sampler::default(),
-            patch: Thumbnail::default(),
         })
     }
-    pub fn detect(
-        &mut self,
-        src: Image<'_>,
-        crop: Region,
-        people: &[Person],
-    ) -> Result<Option<Hand>> {
+}
+
+#[derive(Default)]
+pub(super) struct HandPatch {
+    image: Thumbnail,
+    crop: Region,
+    region: Region,
+    local: Region,
+    side: u32,
+}
+impl HandPatch {
+    pub fn subject(crop: Region, people: &[Person]) -> Option<&Person> {
         let metric = |p: &Person| {
             if crop.width < 0.99 || crop.height < 0.99 {
                 (p.bounds.left + 0.5 * p.bounds.width - crop.left - 0.5 * crop.width).powi(2)
@@ -272,8 +276,11 @@ impl Hands {
                 1. - p.confidence
             }
         };
-        let Some(p) = people.iter().min_by(|a, b| metric(a).total_cmp(&metric(b))) else {
-            return Ok(None);
+        people.iter().min_by(|a, b| metric(a).total_cmp(&metric(b)))
+    }
+    pub fn prepare(&mut self, src: Image<'_>, crop: Region, people: &[Person]) -> Result<bool> {
+        let Some(p) = Self::subject(crop, people) else {
+            return Ok(false);
         };
         let (r, l) = (p.keypoints[10], p.keypoints[9]);
         let (wrist, side) = if r.confidence >= 0.25 && (l.confidence < 0.25 || r.y <= l.y) {
@@ -281,7 +288,7 @@ impl Hands {
         } else if l.confidence >= 0.25 {
             (l, 1)
         } else {
-            return Ok(None);
+            return Ok(false);
         };
         let width = (p.bounds.height * 0.44).clamp(0.14, 0.24).min(crop.width);
         let height = (width * src.w as f64 / src.h as f64).min(crop.height);
@@ -293,15 +300,17 @@ impl Hands {
             width,
             height,
         };
+        let x = ((left - crop.left) / crop.width).clamp(0., 0.99);
+        let y = ((top - crop.top) / crop.height).clamp(0., 0.99);
         let local = Region {
-            left: ((left - crop.left) / crop.width).clamp(0., 0.99),
-            top: ((top - crop.top) / crop.height).clamp(0., 0.99),
-            width: width / crop.width,
-            height: height / crop.height,
+            left: x,
+            top: y,
+            width: (width / crop.width).clamp(0.01, 1. - x),
+            height: (height / crop.height).clamp(0.01, 1. - y),
         };
         let (pw, ph) = (crop.width * src.w as f64, crop.height * src.h as f64);
         let scale = (1024. / pw.max(ph)).min(1.);
-        self.patch.copy(
+        self.image.copy(
             src,
             crop,
             [
@@ -309,11 +318,27 @@ impl Hands {
                 ((ph * scale).round_ties_even() as usize).clamp(1, 1024),
             ],
         )?;
-        let patch = self.patch.image();
+        self.crop = crop;
+        self.region = region;
+        self.local = local;
+        self.side = side;
+        Ok(true)
+    }
+}
+impl Hands {
+    pub fn detect(&mut self, input: &HandPatch) -> Result<Option<Hand>> {
+        let patch = input.image.image();
+        let region = input.region;
+        let Region {
+            left,
+            top,
+            width,
+            height,
+        } = region;
         let data = self.runner.prepare(&[1, 3, 224, 224])?;
         self.sample.fill(
             patch,
-            local,
+            input.local,
             [224; 2],
             [224; 2],
             Normalize::Rgb(1. / 255., 0.),
@@ -340,7 +365,7 @@ impl Hands {
         }
         let mut hand = Hand {
             region,
-            side,
+            side: input.side,
             score,
             handedness,
             ..Default::default()
@@ -360,7 +385,7 @@ impl Hands {
                 },
             };
         }
-        hand.held_object(patch, crop, local);
+        hand.held_object(patch, input.crop, input.local);
         Ok(Some(hand))
     }
 }
@@ -419,5 +444,63 @@ impl Hand {
                 distance(p.x, p.y)
             })
             .fold(f64::INFINITY, f64::min);
+    }
+}
+
+#[cfg(test)]
+mod hand_checks {
+    use super::*;
+
+    #[test]
+    fn localized_hand_patch_prefers_nearest_player_and_higher_wrist() {
+        let bytes = [7, 13, 21, 255].repeat(100 * 60);
+        let image = Image {
+            pixels: &bytes,
+            w: 100,
+            h: 60,
+        };
+        let crop = Region {
+            left: 0.2,
+            top: 0.1,
+            width: 0.4,
+            height: 0.6,
+        };
+        let mut player = Person {
+            bounds: Region {
+                left: 0.3,
+                top: 0.2,
+                width: 0.2,
+                height: 0.4,
+            },
+            confidence: 0.7,
+            ..Default::default()
+        };
+        let mut other = player;
+        other.confidence = 0.99;
+        other.bounds.left = 0.75;
+        player.keypoints[9] = Joint {
+            x: 0.35,
+            y: 0.3,
+            confidence: 0.9,
+            z: 0.,
+        };
+        player.keypoints[10] = Joint {
+            x: 0.59,
+            y: 0.11,
+            confidence: 0.7,
+            z: 0.,
+        };
+        let mut patch = HandPatch::default();
+        assert!(patch.prepare(image, crop, &[other, player]).unwrap());
+        assert_eq!(patch.side, 2);
+        assert!(patch.local.valid());
+        assert!((patch.region.top - crop.top).abs() < 1e-9);
+        assert!((patch.region.left + patch.region.width - crop.left - crop.width).abs() < 1e-9);
+        assert_eq!((patch.image.image().w, patch.image.image().h), (40, 36));
+        player.keypoints[10].confidence = 0.1;
+        assert!(patch.prepare(image, crop, &[player]).unwrap());
+        assert_eq!(patch.side, 1);
+        player.keypoints[9].confidence = 0.1;
+        assert!(!patch.prepare(image, crop, &[player]).unwrap());
     }
 }

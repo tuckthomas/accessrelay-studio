@@ -296,8 +296,9 @@ pub unsafe extern "C" fn ar_engine_preview_v1(
             w.scalar(sample.elapsed);
             w.text(&sample.provider);
             w.people(&sample.people);
-            w.number(u32::from(sample.hand.is_some()));
-            if let Some(hand) = &sample.hand {
+            let hand = sample.hand.get();
+            w.number(u32::from(hand.is_some()));
+            if let Some((hand, _)) = hand {
                 w.number(hand.side);
                 w.region(hand.region);
                 w.scalar(hand.score);

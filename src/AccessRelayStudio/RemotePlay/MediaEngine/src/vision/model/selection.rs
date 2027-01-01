@@ -97,6 +97,9 @@ impl Selection {
         current & !(POSE | HAND | CUDA | OBJECTS | OBJECTS_CUDA | FALLBACKS)
             | self.flags.load(Acquire)
     }
+    pub(super) fn primary_cuda(&self) -> bool {
+        self.flags.load(Acquire) & CUDA != 0
+    }
     pub(super) fn pose_changed(&self, slot: usize, rank: u32) {
         let shift = 17 + 3 * slot;
         let _ = self
@@ -197,7 +200,8 @@ impl Selection {
         Ok(())
     }
     pub(super) fn attach(&self, body: &mut Body) -> Result<(), i32> {
-        if body.primary.is_none() || (body.hands.is_none() && self.flags.load(Acquire) & HAND != 0)
+        if body.primary.is_none()
+            || (!body.hands.installed() && self.flags.load(Acquire) & HAND != 0)
         {
             let mut p = self.pending.lock().map_err(|_| FAULT)?;
             if let Some((primary, cuda)) = p.pose.take() {
@@ -205,7 +209,8 @@ impl Selection {
                 body.cuda[0] = cuda;
             }
             if let Some(hand) = p.hand.take() {
-                body.hands = Some(hand);
+                drop(p);
+                body.hands.install(hand);
             }
         }
         Ok(())
