@@ -20,7 +20,8 @@ beforeEach(() => {
   write('docs/releases/installing.md', '## Installing\n\nRun it.\n');
   commit('Set the Studio version to 1.0.0-beta.9');
 });
-afterEach(() => rmSync(root, { recursive: true, force: true }));
+// On Windows the last Git file handle can briefly outlive the command.
+afterEach(() => rmSync(root, { recursive: true, force: true, maxRetries: 4, retryDelay: 100 }));
 
 it('sorts versions by number and puts a stable release above its betas', () => {
   expect(['1.0.0-beta.9', '1.0.0', '1.0.0-beta.10', '0.9.9'].sort(compareVersions)).toEqual(['1.0.0', '1.0.0-beta.10', '1.0.0-beta.9', '0.9.9']);

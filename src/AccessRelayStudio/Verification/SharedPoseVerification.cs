@@ -24,7 +24,15 @@ internal static class SharedPoseVerification
         }
     }
 
-    internal static async Task Run(params string[] manifests)
+    internal static Task Run(params string[] manifests) => Verify(false, manifests);
+
+    internal static Task VerifyExperimental(string[] manifests)
+    {
+        if (manifests.Length == 0) throw new ArgumentException("Supply the Experimental vision package manifests.");
+        return Verify(true, manifests);
+    }
+
+    private static async Task Verify(bool experimental, string[] manifests)
     {
         string temp = Directory.CreateTempSubdirectory("AccessRelay.SharedPose.").FullName;
         try
@@ -104,9 +112,23 @@ internal static class SharedPoseVerification
             Check(loader.Errors.Length == 0 && loader.Plugins.Count == manifests.Length, string.Join(" ", loader.Errors));
             string file = Directory.GetFiles(real, "pose.onnx", SearchOption.AllDirectories).Single();
             string digest = Hash(File.ReadAllBytes(file));
+            int consumers = 0, policies = 0;
             foreach (var pack in installed.Packs)
             {
-                var asset = pack.Manifest.Assets.Single(a => a.Shared);
+                var plugin = loader.Plugins.Single(p => p.Id == pack.Manifest.GameId);
+                if (experimental && pack.Manifest.Runtime!.Factory != NativeVisionRuntime.Entry)
+                {
+                    CheckPolicy(loader, plugin, pack);
+                    policies++;
+                }
+                var asset = pack.Manifest.Assets.SingleOrDefault(a => a.Shared && a.Path == SharedPoseStore.AssetPath);
+                if (asset is null)
+                {
+                    Check(experimental && plugin is not (IVisionMovementPlugin or IVisionAutopilotPlugin),
+                        "Missing shared pose dependency.");
+                    continue;
+                }
+                consumers++;
                 Check(asset.Sha256 == digest && pack.ResourcePath(asset) == file &&
                     SharedPoseStore.ForInference(loader.ModelDirectory(pack.Manifest.GameId), digest) == file, "Inconsistent model location.");
             }
@@ -120,9 +142,38 @@ internal static class SharedPoseVerification
                     new[] { "hand.onnx", "text-rec.onnx", "text-det.onnx" }.All(name => File.Exists(Path.Combine(directory, name))),
                     "The pose dependency displaced game-specific models.");
             }
-            Console.WriteLine($"PASS {installed.Packs.Length} loaded implementations, one pose file, game-specific assets intact.");
+            Check(consumers > 0 && loader.PoseGames().Length == consumers, "Pose consumer inventory disagrees.");
+            Console.WriteLine($"PASS {installed.Packs.Length} loaded implementations, {consumers} pose consumers, one pose file, game-specific assets intact.");
+            if (experimental) Console.WriteLine($"PASS {policies} motion companions verified with missing, modified and restored files.");
         }
         finally { Directory.Delete(temp, recursive: true); }
+    }
+
+    // Exercise only the temporary import. A previously verified cache entry must
+    // not hide a missing or changed package when starting a new session.
+    private static void CheckPolicy(InstalledGamePlugins loader, IVisionGamePlugin plugin, GamePackDefinition pack)
+    {
+        var asset = pack.Manifest.Assets.Single(a => a.Path == $"runtime/{pack.Manifest.Id}-motion.dll");
+        string path = pack.ResourcePath(asset);
+        string backup = path + ".original";
+        using (var image = loader.OpenPolicy(plugin))
+            Check(image.Length == asset.Bytes, "Wrong motion companion length.");
+        File.Move(path, backup);
+        try
+        {
+            try { using var missing = loader.OpenPolicy(plugin); throw new Exception("Accepted missing motion companion."); }
+            catch (FileNotFoundException) { }
+            var changed = File.ReadAllBytes(backup);
+            changed[^1] ^= 1;
+            File.WriteAllBytes(path, changed);
+            try { using var stale = loader.OpenPolicy(plugin); throw new Exception("Accepted changed motion companion."); }
+            catch (InvalidDataException) { }
+        }
+        finally { File.Move(backup, path, overwrite: true); }
+        using var restored = loader.OpenPolicy(plugin);
+        restored.Position = 0; // OpenPolicy already hashed the file before returning the read lock.
+        Check(Convert.ToHexStringLower(SHA256.HashData(restored)).Equals(asset.Sha256, StringComparison.OrdinalIgnoreCase),
+            "Motion companion did not recover.");
     }
 
     // The detector uses the same store as the pose model. Its rules are separate, so an older

@@ -14,6 +14,7 @@ if (args is ["--controller-trainer-fixture", var trainerRoot, var trainerManifes
 if (args is ["--goals"]) { GoalEngineVerification.Run(); return; }
 if (args is ["--input-scheduling"]) { InputSchedulingVerification.Run(); return; }
 
+if (args is ["--experimental-packages", .. var experimentalPacks]) { await SharedPoseVerification.VerifyExperimental(experimentalPacks); return; }
 if (args is ["--shared-pose", .. var posePacks]) { await SharedPoseVerification.Run(posePacks); return; }
 if (args is ["--movement-pack", var movementManifest, var modelManifest]) { MovementVerification.VerifyPackages(movementManifest, modelManifest); return; }
 if (args is ["--player-menu"]) { PlayerQuickChoices(); PlayerRecordingSwitches(); PlayerShotReview(); Console.WriteLine("PASS player menus."); return; }
