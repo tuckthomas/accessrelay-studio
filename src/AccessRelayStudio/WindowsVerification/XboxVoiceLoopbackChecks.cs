@@ -157,7 +157,7 @@ internal static class XboxVoiceLoopbackChecks
         }
     }
 
-    private static async Task SpeakAsync(GStreamerPeer client, nint heard, int frequency, CancellationToken ct)
+    internal static async Task SpeakAsync(IXboxMediaPeer client, nint heard, int frequency, CancellationToken ct)
     {
         List<short> received = [];
         var block = new float[Rate / 100];
@@ -183,7 +183,7 @@ internal static class XboxVoiceLoopbackChecks
         int windows = 0, matching = 0;
         for (int offset = 0; offset + 960 <= tone.Length && windows < 100; offset += 960, windows++)
             if (Share(tone.Slice(offset, 960), frequency) > .9) matching++;
-        Console.WriteLine($"{frequency} Hz: {matching} of {windows} 20 ms windows matched.");
+        Console.WriteLine($"{frequency} Hz: {matching} of {windows} 20 ms windows matched ({received.Count} samples, onset {first}).");
         Check(windows == 100 && matching >= 95, "The received voice was incomplete or distorted.");
     }
 

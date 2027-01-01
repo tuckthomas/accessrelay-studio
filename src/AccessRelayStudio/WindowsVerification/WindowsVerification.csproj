@@ -30,8 +30,15 @@
     <Compile Include="XboxTextureChecks.cs" />
     <Compile Include="XboxD3D12Nv12Checks.cs" />
     <Compile Include="XboxRustEngineChecks.cs" />
+    <Compile Include="XboxRustLoopbackChecks.cs" />
+    <Compile Include="RecordedDecoderChecks.cs" />
+    <Compile Include="RecordedPacketIndex.cs" />
+    <Compile Include="RecordedPixelChecks.cs" />
     <Compile Include="RustControlChecks.cs" />
+    <Compile Include="RustRecordedControlChecks.cs" />
+    <Compile Include="VerificationTrace.cs" />
     <Compile Include="RustImageReference.cs" />
+    <Compile Include="RustAudioReference.cs" />
     <Compile Include="RustLuaParityChecks.cs" />
     <EmbeddedResource Include="Fixtures/lua-parity.json" LogicalName="Studio.LuaParity.json" />
     <None Update="Fixtures/Lua/94ee044feb87469ca52af32a21eaeb0c.json" CopyToOutputDirectory="PreserveNewest" />

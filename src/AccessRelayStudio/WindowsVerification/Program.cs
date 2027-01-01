@@ -3,6 +3,9 @@ using System.Runtime.InteropServices;
 using AccessRelayStudio.RemotePlay;
 using AccessRelayStudio.Vision;
 
+using var verificationTrace = VerificationTrace.Open();
+if (args is ["--gc-trace-probe"]) { VerificationTrace.Probe(); return; }
+
 // Allow optional --xbox-backend gstreamer|rust anywhere on the command line.
 var filteredArgs = new List<string>(args.Length);
 for (int i = 0; i < args.Length; i++)
@@ -23,7 +26,9 @@ args = filteredArgs.ToArray();
 
 // These opt-in checks must exercise the packaged candidate. Otherwise the
 // development resolver can select an older DLL from a source checkout.
-if (args is ["--rust-caption-document" or "--rust-control-replay" or "--xbox-rust-abi"]
+if (args is ["--rust-caption-document" or "--rust-control-replay" or "--xbox-rust-loopback" or "--xbox-rust-abi"]
+    or ["--rust-recorded-control", _, _]
+    or ["--recorded-decode", _, _, "rust", _, _, _]
     or ["--xbox-ab-benchmark", _])
 {
     var engine = new FileInfo(Path.Combine(AppContext.BaseDirectory, "AccessRelay.MediaEngine.dll"));
@@ -47,6 +52,11 @@ if (args is ["--caption-visuals", .. var cropFiles]) { CaptionVisualChecks.Run(c
 if (args is ["--rust-image-reference", var destination])
 {
     RustImageReference.Write(destination);
+    return;
+}
+if (args is ["--rust-audio-reference", var audioDestination])
+{
+    RustAudioReference.Write(audioDestination);
     return;
 }
 if (args is ["--rtmo-checks"])
@@ -76,6 +86,17 @@ if (args is ["--soundboard"]) { SoundboardChecks.Run(); return; }
 
 if (args is ["--rust-lua-replay"]) { RustLuaParityChecks.RunIsolated(); return; }
 if (args is ["--rust-control-replay"]) { RustControlChecks.Run(); return; }
+if (args is ["--rust-recorded-control", var recordedGame, var recordedDiagnostics])
+{
+    RustRecordedControlChecks.Run(recordedGame, recordedDiagnostics);
+    return;
+}
+if (args is ["--recorded-decode", var gameRoot, var packetTable, var decoderKind, var length, var ringMode, var resultsFile])
+{
+    XboxAbBenchmark.RecordedDecode(gameRoot, packetTable, decoderKind, length, ringMode, resultsFile);
+    return;
+}
+if (args is ["--xbox-rust-loopback"]) { await XboxRustLoopbackChecks.RunAsync(); return; }
 if (args is ["--xbox-rust-abi"]) { await XboxRustEngineChecks.RunAsync(); return; }
 if (args is ["--xbox-ab-benchmark", var abOutput]) { XboxAbBenchmark.Run(abOutput); return; }
 if (args is ["--xbox-recording-overhead", "--exact-gpu"]) { XboxDecoderBenchmark.RecordingOverhead(true); return; }
