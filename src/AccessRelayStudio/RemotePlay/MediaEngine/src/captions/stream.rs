@@ -514,4 +514,46 @@ mod tests {
         assert_eq!(complete.voiced_ms, 9000);
         assert_ne!(complete.id, partial.id);
     }
+
+    #[test]
+    fn simultaneous_outbound_audio_does_not_suppress_an_unrelated_teammate() {
+        let run = fixture(SelfMode::You);
+        let mut stage = Stage {
+            run: &run,
+            model: None,
+            echo: Echo::default(),
+        };
+        let mut local = Segment::new(true);
+        let mut remote = Segment::new(false);
+        // Both waveforms have the same energy but remain orthogonal after 8:1 averaging.
+        let wave = |period: usize| -> Vec<i16> {
+            (0..BLOCK)
+                .map(|i| if i % period < period / 2 { 4000 } else { -4000 })
+                .collect()
+        };
+        let outgoing = wave(16);
+        let teammate = wave(32);
+        let mut at = ticks(1_000);
+        for i in 0..6 {
+            at += duration(BLOCK);
+            stage.echo.add(&outgoing, at);
+            local.append(&mut stage, &outgoing, at);
+            let input = if i == 0 { &outgoing } else { &teammate };
+            remote.append(&mut stage, input, at);
+        }
+        local.gap(&mut stage, at + ticks(500));
+        remote.gap(&mut stage, at + ticks(500));
+
+        let pending = lock(&run.pending);
+        assert_eq!(pending.len(), 2);
+        let mine = pending.iter().find(|c| c.local).unwrap();
+        let theirs = pending.iter().find(|c| !c.local).unwrap();
+        assert!(mine.complete && theirs.complete);
+        assert_ne!(mine.id, theirs.id);
+        assert_eq!((mine.voiced_ms, theirs.voiced_ms), (600, 500));
+        assert_eq!(theirs.pcm.len(), 6 * BLOCK);
+        assert!(theirs.pcm[..BLOCK].iter().all(|&v| v == 0));
+        assert_eq!(&theirs.pcm[BLOCK..2 * BLOCK], teammate.as_slice());
+        assert!((mine.end - theirs.end).abs() <= ticks(1));
+    }
 }

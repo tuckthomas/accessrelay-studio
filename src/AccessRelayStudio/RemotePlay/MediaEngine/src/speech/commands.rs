@@ -162,51 +162,81 @@ impl Phrases {
     }
 }
 
+// The first capture packet may report a discontinuity during WASAPI startup.
+// Once any samples have arrived, a gap must not splice together a command.
+struct Frames {
+    pcm: [i16; FRAME],
+    count: usize,
+    last: i64,
+    gaps: Option<u64>,
+}
+impl Frames {
+    fn new() -> Self {
+        Self {
+            pcm: [0; FRAME],
+            count: 0,
+            last: 0,
+            gaps: None,
+        }
+    }
+
+    fn continuous(&self, gaps: u64) -> Result<(), String> {
+        if self.gaps.is_some_and(|prior| prior != gaps) {
+            return Err(
+                "The command microphone was interrupted. Restart listening explicitly.".into(),
+            );
+        }
+        Ok(())
+    }
+
+    fn append(
+        &mut self,
+        samples: &[i16],
+        end: i64,
+        gaps: u64,
+        hz: i64,
+        tx: &SyncSender<Frame>,
+        shared: &Shared,
+    ) -> Result<(), String> {
+        self.continuous(gaps)?;
+        self.gaps = Some(gaps);
+        let mut at = 0;
+        while at < samples.len() {
+            let n = (samples.len() - at).min(FRAME - self.count);
+            self.pcm[self.count..self.count + n].copy_from_slice(&samples[at..at + n]);
+            self.count += n;
+            at += n;
+            if self.count == FRAME {
+                let ticks = end - (samples.len() - at) as i64 * hz / 16000;
+                if ticks <= self.last
+                    || tx.try_send(Frame { samples: self.pcm, at: ticks }).is_err()
+                {
+                    return Err(
+                        "Recognition fell behind the microphone. Restart listening explicitly.".into(),
+                    );
+                }
+                self.last = ticks;
+                self.count = 0;
+                shared.captured.fetch_add(1, Relaxed);
+            }
+        }
+        Ok(())
+    }
+}
+
 fn capture(device: &str, shared: &Shared, tx: SyncSender<Frame>, hz: i64) -> Result<(), String> {
     let _mta = Apartment::mta().ok_or("Cannot initialize microphone access.")?;
     let mut capture = Capture::mic16(device)?;
-    let mut pcm = [0i16; FRAME];
-    let mut count = 0;
-    let mut last = 0;
+    let mut frames = Frames::new();
     let mut deadline = Instant::now();
     shared.ready.store(true, Release);
     while !shared.stopped() {
-        let mut failed = false;
-        capture.read(|samples, end| {
-            if samples.is_empty() {
-                return;
-            }
+        capture.read(|samples, end, gaps| {
             deadline = Instant::now();
-            let mut at = 0;
-            while at < samples.len() && !failed {
-                let n = (samples.len() - at).min(FRAME - count);
-                pcm[count..count + n].copy_from_slice(&samples[at..at + n]);
-                count += n;
-                at += n;
-                if count == FRAME {
-                    let ticks = end - ((samples.len() - at) as i64 * hz / 16000);
-                    if ticks <= last
-                        || tx
-                            .try_send(Frame {
-                                samples: pcm,
-                                at: ticks,
-                            })
-                            .is_err()
-                    {
-                        failed = true;
-                        return;
-                    }
-                    last = ticks;
-                    count = 0;
-                    shared.captured.fetch_add(1, Relaxed);
-                }
-            }
+            frames.append(samples, end, gaps, hz, &tx, shared)
         })?;
-        if failed {
-            return Err(
-                "Recognition fell behind the microphone. Restart listening explicitly.".into(),
-            );
-        }
+        // A rejected packet can finish the drain without a PCM callback.
+        frames.continuous(capture.discontinuities())?;
         if deadline.elapsed() > Duration::from_secs(2) {
             return Err("The microphone stopped returning samples.".into());
         }
@@ -214,6 +244,7 @@ fn capture(device: &str, shared: &Shared, tx: SyncSender<Frame>, hz: i64) -> Res
     }
     Ok(())
 }
+
 fn recognize(
     rx: Receiver<Frame>,
     shared: &Shared,
@@ -431,4 +462,36 @@ pub extern "C" fn ar_voice_stop_v1(ticket: u64) -> i32 {
         }
         Ok(())
     })
+}
+
+#[cfg(test)]
+mod checks {
+    use super::*;
+
+    #[test]
+    fn microphone_gaps_and_backpressure_stop_before_a_command_can_be_spliced() {
+        let shared = Shared::default();
+        let (tx, rx) = mpsc::sync_channel(1);
+        let mut frames = Frames::new();
+        // Accept an initial device discontinuity. Neither half can be sent alone.
+        frames.append(&[4; 160], 10, 1, 1000, &tx, &shared).unwrap();
+        assert!(frames.append(&[9; 160], 20, 2, 1000, &tx, &shared).is_err());
+        assert!(rx.try_recv().is_err());
+        assert_eq!(shared.captured.load(Relaxed), 0);
+
+        let mut frames = Frames::new();
+        frames.append(&[4; 160], 10, 1, 1000, &tx, &shared).unwrap();
+        let error = frames
+            .append(&[7; 480], 40, 1, 1000, &tx, &shared)
+            .unwrap_err();
+        shared.fail(error);
+        assert!(shared.stopped());
+        assert!(shared.error.get().is_some());
+        assert_eq!(shared.captured.load(Relaxed), 1);
+        let only = rx.try_recv().unwrap();
+        assert_eq!(only.at, 20);
+        assert_eq!(&only.samples[..160], &[4; 160]);
+        assert_eq!(&only.samples[160..], &[7; 160]);
+        assert!(rx.try_recv().is_err());
+    }
 }

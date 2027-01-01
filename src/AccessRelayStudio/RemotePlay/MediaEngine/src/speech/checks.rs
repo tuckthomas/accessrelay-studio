@@ -77,3 +77,29 @@ fn whole_and_sliced_speech_resampling_agree() {
     assert_eq!(&all[379..507], &slice);
     assert!(slice.iter().all(|v| (v - 0.25).abs() < 0.0001));
 }
+
+#[test]
+fn equal_duration_personal_sounds_are_distinguished_by_spectrum() {
+    // Same 200 ms reference tones and thresholds as VoiceCommandVerification.Run.
+    let tone = |hz: f64| -> Vec<i16> {
+        (0..10 * FRAME)
+            .map(|i| {
+                let phase = std::f64::consts::TAU * hz * i as f64 / 16_000.;
+                (14_000. * phase.sin()) as i16
+            })
+            .collect()
+    };
+    let mut analyzer = Analyzer::new();
+    let reference = analyzer.extract(&tone(440.)).clone();
+    let other = analyzer.extract(&tone(1600.));
+    assert!(reference.valid() && other.valid());
+    assert!(reference.similarity(&reference) >= 0.999);
+    assert!(reference.similarity(other) <= 0.9);
+
+    // Reject a persisted template whose duration does not match its frame count.
+    let mut saved = serde_json::to_value(&reference).unwrap();
+    assert_eq!(saved["durationMs"], 200);
+    saved["durationMs"] = 220.into();
+    let bad: super::acoustic::Template = serde_json::from_value(saved).unwrap();
+    assert!(!bad.valid());
+}

@@ -40,6 +40,23 @@ pub(crate) struct Packet {
     pub len: usize,
     pub pcm: [i16; 960],
 }
+struct LoopbackClock {
+    stream: u64,
+    gaps: u64,
+}
+
+impl LoopbackClock {
+    fn observe(&mut self, feed: &Feed, gaps: u64) {
+        if self.gaps != gaps {
+            // Rotate even when the device reports a gap inside one drain.
+            // Older packets can still precede this packet in the mailbox.
+            self.stream = generation();
+            feed.lost.fetch_add(gaps.saturating_sub(self.gaps), Relaxed);
+            self.gaps = gaps;
+        }
+    }
+}
+
 struct Feed {
     id: u64,
     xbox: bool,
@@ -87,11 +104,14 @@ impl Feed {
         if ready.send(Ok(())).is_err() {
             return Ok(());
         }
-        let generation = generation();
+        let mut clock = LoopbackClock { stream: generation(), gaps: 0 };
         while !self.stop.load(Acquire) {
-            let lost = input.discontinuities();
-            input.read(|samples, end| self.offer(generation, false, end, samples))?;
-            self.lost.fetch_add(input.discontinuities() - lost, Relaxed);
+            input.read(|samples, end, gaps| {
+                clock.observe(self, gaps);
+                self.offer(clock.stream, false, end, samples);
+                Ok(())
+            })?;
+            clock.observe(self, input.discontinuities());
             thread::park_timeout(Duration::from_millis(4));
         }
         Ok(())
@@ -254,17 +274,38 @@ impl Outbound {
 mod tests {
     use super::*;
 
-    #[test]
-    fn caption_queue_bounds_pressure_and_fences_stopped_sources() {
-        let feed = Feed {
+    fn source(xbox: bool) -> Feed {
+        Feed {
             id: generation(),
-            xbox: true,
+            xbox,
             queue: Mutex::new(VecDeque::with_capacity(CAPACITY)),
             lost: 0.into(),
             stop: false.into(),
             started: 0,
             error: Mutex::new(None),
-        };
+        }
+    }
+
+    #[test]
+    fn loopback_changes_generation_before_delivering_a_post_gap_packet() {
+        let feed = source(false);
+        let mut clock = LoopbackClock { stream: generation(), gaps: 0 };
+        let span = duration(160, 16_000);
+        for (i, gaps) in [0, 0, 2, 2].into_iter().enumerate() {
+            clock.observe(&feed, gaps);
+            feed.offer(clock.stream, false, (i + 1) as i64 * span, &[7; 160]);
+        }
+        assert_eq!(feed.lost.load(Relaxed), 2);
+        let q = feed.queue.lock().unwrap();
+        assert_eq!(q.len(), 4);
+        assert_eq!(q[0].generation, q[1].generation);
+        assert_ne!(q[1].generation, q[2].generation);
+        assert_eq!(q[2].generation, q[3].generation);
+    }
+
+    #[test]
+    fn caption_queue_bounds_pressure_and_fences_stopped_sources() {
+        let feed = source(true);
         let span = duration(160, 16_000);
         for index in 1..=CAPACITY + 1 {
             feed.offer(

@@ -232,3 +232,61 @@ fn native_settings_enforce_the_managed_ranges() {
     settings.preset = 5;
     assert!(!settings.valid());
 }
+
+fn render(signal: &mut Signal, samples: &[f32], width: usize) -> Vec<f32> {
+    let mut output = vec![0.; samples.len()];
+    for (src, dst) in samples.chunks(width).zip(output.chunks_mut(width)) {
+        signal.write(src);
+        assert!(signal.read(dst, true));
+    }
+    output
+}
+
+#[test]
+fn live_eq_bypass_preserves_both_curves_and_combined_gain() {
+    // VoiceEffectsChecks.CheckEqualizers measures the settled half of a 1 kHz tone.
+    let tone: Vec<f32> = (0..24_000)
+        .map(|i| 0.03 * (std::f64::consts::TAU * i as f64 / 48.).sin() as f32)
+        .collect();
+    let energy = |values: &[f32]| {
+        values[12_000..].iter().map(|&v| f64::from(v).powi(2)).sum::<f64>()
+    };
+    let mut settings = Settings::default();
+    settings.effects.pre_eq_db[5] = -12.;
+    settings.effects.post_eq_db[5] = 6.;
+    let mut signal = Signal::new(Settings::default(), false, 0);
+    for (pre, post, expected) in [
+        (true, false, 6.),
+        (false, true, -12.),
+        (false, false, -6.),
+        (true, true, 0.),
+    ] {
+        settings.effects.bypass_pre_eq = pre;
+        settings.effects.bypass_post_eq = post;
+        signal.set(settings);
+        let output = render(&mut signal, &tone, 480);
+        let db = 10. * (energy(&output) / energy(&tone)).log10();
+        assert!((db - expected).abs() < 0.1, "expected {expected} dB, got {db}");
+    }
+}
+
+#[test]
+fn echo_feedback_stays_sample_exact_across_packet_boundaries() {
+    let mut settings = Settings::default();
+    settings.effects.echo = 0.5;
+    settings.effects.echo_ms = 100.;
+    settings.effects.echo_feedback = 0.5;
+    let mut impulse = vec![0.; 9_601];
+    impulse[0] = 0.25;
+    let mut expected = impulse.clone();
+    expected[4_800] = 0.125;
+    expected[9_600] = 0.0625;
+    let mut signal = Signal::new(settings, false, 0);
+    for width in [31, 441, 480, BATCH] {
+        signal.clear(false, 0);
+        let actual = render(&mut signal, &impulse, width);
+        for (i, (value, wanted)) in actual.iter().zip(&expected).enumerate() {
+            assert_eq!(value, wanted, "sample {i} with block size {width}");
+        }
+    }
+}

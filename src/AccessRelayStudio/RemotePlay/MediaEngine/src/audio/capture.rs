@@ -203,7 +203,7 @@ impl Capture {
             started,
         })
     }
-    pub(super) fn discontinuities(&self) -> u64 {
+    pub(crate) fn discontinuities(&self) -> u64 {
         self.discontinuities
     }
     /// Copy then release before handing a packet to processing. The device
@@ -255,23 +255,24 @@ impl Capture {
         };
         let reset = flags & DISCONTINUITY != 0
             || self.last_end > 0 && (end - span - self.last_end).abs() > hz / 25;
-        if reset {
+        let discard = end <= self.started || now - end > hz / 5 || now <= self.last_end;
+        if reset || discard {
             self.decimator = Decimator::default();
             self.discontinuities += 1;
         }
-        if end <= self.started || now - end > hz / 5 {
-            self.discontinuities += 1;
+        if discard {
             return Ok(None);
         }
         end = end.max(self.last_end + 1).min(now);
-        if end <= self.last_end {
-            self.discontinuities += 1;
-            return Ok(None);
-        }
         self.last_end = end;
         Ok(Some((n, end)))
     }
-    pub(crate) fn read(&mut self, mut sink: impl FnMut(&[i16], i64)) -> Result<(), String> {
+    /// Expose each packet's continuity before the consumer sees its samples.
+    /// One drain can contain packets from both sides of a capture gap.
+    pub(crate) fn read(
+        &mut self,
+        mut sink: impl FnMut(&[i16], i64, u64) -> Result<(), String>,
+    ) -> Result<(), String> {
         let mut pcm = [0i16; 960];
         for _ in 0..8 {
             let Some((n, end)) = self.packet()? else {
@@ -282,7 +283,11 @@ impl Capture {
                 let stop = (start + BATCH).min(n);
                 let len = self.decimator.convert(&self.raw[start..stop], &mut pcm);
                 if len != 0 {
-                    sink(&pcm[..len], end - duration(n - stop, SAMPLE_RATE));
+                    sink(
+                        &pcm[..len],
+                        end - duration(n - stop, SAMPLE_RATE),
+                        self.discontinuities,
+                    )?;
                 }
                 start = stop;
             }
